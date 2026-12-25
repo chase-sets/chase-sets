@@ -93,7 +93,9 @@ export function createWalletFundingRoutes(services: WalletFundingServices) {
         },
         context,
       );
-      return c.json({ refund: result }, result.status === "refused" ? 409 : 202);
+      // The processor's answer to a refused creation and its failure detail are for operators.
+      const { rejection: _rejection, absenceEvidenceId: _absence, failure: _failure, ...refund } = result;
+      return c.json({ refund }, result.status === "refused" ? 409 : 202);
     } catch (error) {
       return c.json(
         { error: { code: error instanceof PaymentsDomainError ? error.code : "refund_request_failed" } },

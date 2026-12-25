@@ -12,7 +12,75 @@ export type WalletFundingRefundStatus =
   | "committed"
   | "failure-awaiting-release"
   | "released"
+  | "failure-awaiting-credit"
+  | "credited"
   | "refused";
+
+/**
+ * The processor's answer to a refund creation it refused for good, as closed fields only. It is kept
+ * so the check that no refund was made can be run again without sending the creation again.
+ */
+export type WalletFundingRefundRejection = Readonly<{
+  httpStatus: number;
+  providerRequestId: string | null;
+  type: string | null;
+  code: string | null;
+  messageCode: string | null;
+  declineCode: string | null;
+  param: string | null;
+}>;
+
+/** A refund the processor lists for the payment, as the check that none was made saw it. */
+export type WalletFundingListedRefund = Readonly<{
+  processorRefundReference: string;
+  status: string;
+  refundId: string | null;
+  paymentId: string | null;
+  purpose: string | null;
+}>;
+
+/**
+ * Whether an answer says the processor will never make this refund as it was sent. Only a 400 the
+ * processor itself calls an invalid request, with its request id, counts. A fault of access, rate,
+ * availability or idempotency does not: the same creation could still have happened or still happen.
+ */
+export function isDefiniteRefundRejection(rejection: WalletFundingRefundRejection): boolean {
+  return (
+    rejection.httpStatus === 400 &&
+    rejection.type === "invalid_request_error" &&
+    Boolean(rejection.providerRequestId) &&
+    rejection.code !== "idempotency_key_in_use" &&
+    rejection.code !== "lock_timeout"
+  );
+}
+
+/** The one code that names a refused creation to Settlement and to an operator. */
+export function refundRejectionCode(rejection: WalletFundingRefundRejection): string {
+  return rejection.code ?? rejection.messageCode ?? rejection.type ?? "unknown";
+}
+
+/**
+ * The listed refunds that are not this funding's own and may still pay out. One of them means the
+ * list does not show that the refused creation left the payment as this funding knows it.
+ */
+export function unknownLiveRefunds(
+  fundingId: string,
+  knownRefundIds: ReadonlySet<string>,
+  listed: readonly WalletFundingListedRefund[],
+): readonly WalletFundingListedRefund[] {
+  return listed.filter(
+    (refund) =>
+      refund.status !== "failed" &&
+      refund.status !== "canceled" &&
+      refund.status !== "cancelled" &&
+      !(
+        refund.refundId !== null &&
+        knownRefundIds.has(refund.refundId) &&
+        refund.paymentId === fundingId &&
+        refund.purpose === "wallet-funding"
+      ),
+  );
+}
 
 export type WalletFundingRefundOperation = PrepaidRefundIdentity &
   Readonly<{
@@ -29,7 +97,16 @@ export type WalletFundingRefundOperation = PrepaidRefundIdentity &
       | "authority-unavailable"
       | "authority-refused"
       | "malformed-grant"
+      | "create-rejected-proof-pending"
+      | "create-rejected-proof-indeterminate"
+      | "create-rejected-unknown-live-refund"
       | null;
+    /** Present once the processor refused the creation for good. Absent on every other operation. */
+    rejection?: WalletFundingRefundRejection | null;
+    /** The processor's complete list that showed the refused creation left no refund. */
+    absenceEvidenceId?: string | null;
+    /** What the processor said of a refund that failed or was cancelled after it had been paid. */
+    failure?: Readonly<{ reason: string | null; balanceTransactionReference: string | null }> | null;
   }>;
 
 export type WalletFundingRefundObservation = Readonly<{
@@ -40,6 +117,9 @@ export type WalletFundingRefundObservation = Readonly<{
   status: WalletFundingRefundOperation["processorStatus"];
   evidenceId: string;
   at: string;
+  /** Only a failed or cancelled refund carries these. */
+  failureReason?: string | null;
+  failureBalanceTransactionReference?: string | null;
 }>;
 
 export type WalletFundingRefundObservationConflict =
@@ -143,12 +223,14 @@ export function refundObservationConflict(
     return "refund_provider_reference_conflict";
   if (!operation.reservationId || operation.status === "intent" || operation.status === "reserved")
     return "refund_submission_required";
-  const success = operation.status === "committed" || operation.status === "success-awaiting-commit";
-  const failure = operation.status === "released" || operation.status === "failure-awaiting-release";
-  if (
-    (success && (observation.status === "failed" || observation.status === "cancelled")) ||
-    (failure && observation.status === "succeeded")
-  )
+  // A refund the processor refused to create was never given a reference. One that then reports as
+  // paid or on its way contradicts the release and needs a person. For a refund with a reference, the processor's
+  // own order is pending, then succeeded, then failed or cancelled, so a success that arrives after
+  // a failure of the same reference is only late and changes nothing.
+  const releasedWithoutRefund =
+    (operation.status === "released" || operation.status === "failure-awaiting-release") &&
+    operation.processorRefundReference === null;
+  if (releasedWithoutRefund && observation.status !== "failed" && observation.status !== "cancelled")
     return "refund_terminal_outcome_conflict";
   return null;
 }
@@ -160,9 +242,32 @@ export function observeRefund(
   const conflict = refundObservationConflict(operation, observation);
   if (conflict) refuse(conflict);
   const success = operation.status === "committed" || operation.status === "success-awaiting-commit";
-  const failure = operation.status === "released" || operation.status === "failure-awaiting-release";
-  // Late nonterminal observations cannot downgrade durable terminal evidence.
-  if (success || failure) return operation;
+  const failed = observation.status === "failed" || observation.status === "cancelled";
+  // A refund that was paid and then failed or was cancelled goes back to the balance as a credit.
+  // It is never released: its reservation was, or is about to be, turned into a debit.
+  if (success && failed) {
+    return {
+      ...operation,
+      status: "failure-awaiting-credit",
+      processorStatus: observation.status,
+      outcomeEvidenceId: observation.evidenceId,
+      failure: {
+        reason: observation.failureReason ?? null,
+        balanceTransactionReference: observation.failureBalanceTransactionReference ?? null,
+      },
+      updatedAt: observation.at,
+      exception: null,
+    };
+  }
+  // Late observations cannot change durable terminal evidence.
+  if (
+    success ||
+    operation.status === "released" ||
+    operation.status === "failure-awaiting-release" ||
+    operation.status === "failure-awaiting-credit" ||
+    operation.status === "credited"
+  )
+    return operation;
   const status =
     observation.status === "succeeded"
       ? "success-awaiting-commit"
@@ -180,13 +285,52 @@ export function observeRefund(
   };
 }
 
+/**
+ * Records a refused creation. Only the submission that is still open can be refused, and only an
+ * answer that is definite is kept; the check that no refund was made then decides what follows.
+ */
+export function rejectRefundCreation(
+  operation: WalletFundingRefundOperation,
+  rejection: WalletFundingRefundRejection,
+  at: string,
+): WalletFundingRefundOperation {
+  if (operation.status !== "submitting") return operation;
+  if (!isDefiniteRefundRejection(rejection)) refuse("refund_rejection_not_definite");
+  return { ...operation, status: "unknown", rejection, updatedAt: at, exception: "create-rejected-proof-pending" };
+}
+
+/**
+ * Records that a refused creation left no refund at the processor: its reservation may now be
+ * released. It needs the recorded refusal and the id of the complete list that showed the absence.
+ */
+export function recordRefundNonExecution(
+  operation: WalletFundingRefundOperation,
+  absenceEvidenceId: string,
+  at: string,
+): WalletFundingRefundOperation {
+  if (operation.status === "failure-awaiting-release" || operation.status === "released") return operation;
+  if (operation.status !== "unknown" || !operation.rejection || operation.processorRefundReference !== null)
+    refuse("refund_rejection_required");
+  if (!absenceEvidenceId.trim()) refuse("refund_absence_evidence_required");
+  return { ...operation, status: "failure-awaiting-release", absenceEvidenceId, updatedAt: at, exception: null };
+}
+
 export function settleRefundAuthority(
   operation: WalletFundingRefundOperation,
-  outcome: "committed" | "released",
+  outcome: "committed" | "released" | "credited",
   at: string,
 ): WalletFundingRefundOperation {
   if (operation.status === outcome) return operation;
-  const expected = outcome === "committed" ? "success-awaiting-commit" : "failure-awaiting-release";
+  // Committing a refund that has since failed is still owed to Settlement, but it is not where the
+  // operation ends: the credit is.
+  if (outcome === "committed" && (operation.status === "failure-awaiting-credit" || operation.status === "credited"))
+    return operation;
+  const expected =
+    outcome === "committed"
+      ? "success-awaiting-commit"
+      : outcome === "released"
+        ? "failure-awaiting-release"
+        : "failure-awaiting-credit";
   if (operation.status !== expected) refuse("refund_terminal_authority_conflict");
   return { ...operation, status: outcome, updatedAt: at, exception: null };
 }

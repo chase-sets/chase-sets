@@ -5,19 +5,25 @@ import {
   compareMoney,
   normalizeMoneyAmount,
   PaymentsDomainError,
+  subtractMoney,
 } from "../../../support/runtime-support/common";
 import {
   claimRefundSubmission,
   observeRefund,
+  recordRefundNonExecution,
   refundIntent,
+  rejectRefundCreation,
   reserveRefund,
   settleRefundAuthority,
   normalizeRefundOperation,
   refundAttentionKey,
   refundObservationConflict,
+  unknownLiveRefunds,
+  type WalletFundingListedRefund,
   type WalletFundingRefundAttention,
   type WalletFundingRefundOperation,
   type WalletFundingRefundObservation,
+  type WalletFundingRefundRejection,
 } from "./refund-operation";
 import {
   matchesPrepaidRefundIdentity,
@@ -62,6 +68,15 @@ export type WalletFundingRefundFact = WalletFundingFact &
     reservationId: string;
     processorRefundReference: string;
     factId: string;
+  }>;
+/**
+ * A Wallet Funding Refund Failure: a refund that was reported paid and that the processor then
+ * failed or cancelled, so its money did not reach the card. It carries the paid refund's payload.
+ */
+export type WalletFundingRefundFailedFact = WalletFundingRefundFact &
+  Readonly<{
+    failureReason: string | null;
+    failureBalanceTransactionReference: string | null;
   }>;
 export type WalletFundingDisputeFact = WalletFundingFact &
   Readonly<{
@@ -110,6 +125,7 @@ export type WalletFundingEvent =
   | DomainEvent<"payments.wallet-funding-refund-operation-recorded", WalletFundingRefundOperation>
   | DomainEvent<"payments.wallet-funding-refund-attention-recorded", WalletFundingRefundAttention>
   | DomainEvent<"payments.wallet-funding-refunded", WalletFundingRefundFact>
+  | DomainEvent<"payments.wallet-funding-refund-failed", WalletFundingRefundFailedFact>
   | DomainEvent<"payments.wallet-funding-dispute-recorded", WalletFundingDisputeFact>
   | DomainEvent<"payments.wallet-funding-fraud-warning-recorded", WalletFundingFact & Readonly<{ warningId: string }>>;
 
@@ -139,7 +155,20 @@ export type WalletFundingCommand =
   | Readonly<{ type: "ClaimRefundSubmission"; refundId: string; at: string }>
   | Readonly<{ type: "ObserveRefund"; observation: WalletFundingRefundObservation }>
   | Readonly<{ type: "RecordRefundAttention"; attention: WalletFundingRefundAttention }>
-  | Readonly<{ type: "SettleRefundAuthority"; refundId: string; outcome: "committed" | "released"; at: string }>
+  | Readonly<{ type: "RecordRefundRejection"; refundId: string; rejection: WalletFundingRefundRejection; at: string }>
+  | Readonly<{
+      type: "RecordRefundNonExecution";
+      refundId: string;
+      absenceEvidenceId: string;
+      listedRefunds: readonly WalletFundingListedRefund[];
+      at: string;
+    }>
+  | Readonly<{
+      type: "SettleRefundAuthority";
+      refundId: string;
+      outcome: "committed" | "released" | "credited";
+      at: string;
+    }>
   | Readonly<{
       type: "RecordRefundException";
       refundId: string;
@@ -199,6 +228,11 @@ export function evolveWalletFunding(state: WalletFundingState, event: WalletFund
         : { ...state, refundAttention: [...(state.refundAttention ?? []), event.data] };
     case "payments.wallet-funding-refunded": {
       const next = { ...state, refundedAmount: addMoney(state.refundedAmount, event.data.refundAmount) };
+      return { ...next, status: state.status === "disputed" ? "disputed" : capturedStatus(next) };
+    }
+    case "payments.wallet-funding-refund-failed": {
+      // The refund did not reach the card, so it no longer counts as refunded.
+      const next = { ...state, refundedAmount: subtractMoney(state.refundedAmount, event.data.refundAmount) };
       return { ...next, status: state.status === "disputed" ? "disputed" : capturedStatus(next) };
     }
     case "payments.wallet-funding-dispute-recorded": {
@@ -350,7 +384,7 @@ export function decideWalletFunding(
     fundingRule(amount === command.identity.amount, "refund_amount_invalid");
     // This is only a processor/principal cap. Settlement must separately reserve unspent money.
     const pending = Object.values(state.refunds)
-      .filter((r) => r.status !== "released" && r.status !== "refused")
+      .filter((r) => r.status !== "released" && r.status !== "refused" && r.status !== "credited")
       .reduce((sum, r) => addMoney(sum, r.amount), "0.00");
     fundingRule(
       compareMoney(addMoney(pending, amount), state.quote.requestedAmount) <= 0,
@@ -382,9 +416,26 @@ export function decideWalletFunding(
     return attentionEvents({ reason: "reservation-after-refusal", reservation: command.reservation, at: command.at });
   }
   if (
+    command.type === "RecordRefundNonExecution" &&
+    prior.status === "unknown" &&
+    unknownLiveRefunds(state.quote.fundingId, new Set(Object.keys(state.refunds)), command.listedRefunds).length > 0
+  ) {
+    // The payment holds a refund this funding did not make, so the list cannot show that the refused
+    // creation left it untouched. The reservation stays until a person has looked.
+    return prior.exception === "create-rejected-unknown-live-refund"
+      ? []
+      : [
+          {
+            type: "payments.wallet-funding-refund-operation-recorded",
+            data: { ...prior, exception: "create-rejected-unknown-live-refund", updatedAt: command.at },
+          },
+        ];
+  }
+  if (
     command.type === "RecordRefundException" &&
     (prior.status === "committed" ||
       prior.status === "released" ||
+      prior.status === "credited" ||
       prior.status === "refused" ||
       ((command.exception === "authority-refused" || command.exception === "malformed-grant") &&
         prior.status !== "intent"))
@@ -399,18 +450,26 @@ export function decideWalletFunding(
           ? observeRefund(prior, command.observation)
           : command.type === "SettleRefundAuthority"
             ? settleRefundAuthority(prior, command.outcome, command.at)
-            : {
-                ...prior,
-                status:
-                  prior.status === "intent" &&
-                  (command.exception === "authority-refused" || command.exception === "malformed-grant")
-                    ? ("refused" as const)
-                    : prior.status === "submitting" && command.exception === "provider-outcome-unknown"
-                      ? ("unknown" as const)
-                      : prior.status,
-                exception: command.exception,
-                updatedAt: command.at,
-              };
+            : command.type === "RecordRefundRejection"
+              ? rejectRefundCreation(prior, command.rejection, command.at)
+              : command.type === "RecordRefundNonExecution"
+                ? recordRefundNonExecution(prior, command.absenceEvidenceId, command.at)
+                : prior.exception === command.exception &&
+                    !(prior.status === "submitting" && command.exception === "provider-outcome-unknown")
+                  ? // The same exception again is not news: a pass that finds nothing new records nothing.
+                    prior
+                  : {
+                      ...prior,
+                      status:
+                        prior.status === "intent" &&
+                        (command.exception === "authority-refused" || command.exception === "malformed-grant")
+                          ? ("refused" as const)
+                          : prior.status === "submitting" && command.exception === "provider-outcome-unknown"
+                            ? ("unknown" as const)
+                            : prior.status,
+                      exception: command.exception,
+                      updatedAt: command.at,
+                    };
   if (next === prior || JSON.stringify(next) === JSON.stringify(prior)) return [];
   const events: WalletFundingEvent[] = [{ type: "payments.wallet-funding-refund-operation-recorded", data: next }];
   if (next.status === "success-awaiting-commit" && prior.status !== "success-awaiting-commit") {
@@ -424,6 +483,26 @@ export function decideWalletFunding(
         reservationId: next.reservationId,
         processorRefundReference: next.processorRefundReference,
         factId: `payments.wallet-funding-refunded:${state.quote.fundingId}:${refundId}`,
+      },
+    });
+  }
+  if (
+    next.status === "failure-awaiting-credit" &&
+    (prior.status === "committed" || prior.status === "success-awaiting-commit")
+  ) {
+    // Written once, on the one step from paid to failed, and always after the paid refund's own fact.
+    fundingRule(next.reservationId && next.processorRefundReference, "refund_failure_identity_required");
+    events.push({
+      type: "payments.wallet-funding-refund-failed",
+      data: {
+        ...fact(state, next.updatedAt),
+        refundId,
+        refundAmount: next.amount,
+        reservationId: next.reservationId,
+        processorRefundReference: next.processorRefundReference,
+        failureReason: next.failure?.reason ?? null,
+        failureBalanceTransactionReference: next.failure?.balanceTransactionReference ?? null,
+        factId: `payments.wallet-funding-refund-failed:${state.quote.fundingId}:${refundId}`,
       },
     });
   }

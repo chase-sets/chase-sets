@@ -141,7 +141,10 @@ describe("wallet-funding-capture-once", () => {
       expect((await runtime.walletFunding.reconcile(context)).checked).toBe(0);
       const sql = query.mock.calls.find(([sql]) => sql.includes("ORDER BY reconciled_at"))?.[0];
       expect(sql).toBeDefined();
-      const mutant = sql!.replace("'committed', 'released', 'refused'", "'committed', 'released'");
+      const mutant = sql!.replace(
+        "'committed', 'released', 'credited', 'refused'",
+        "'committed', 'released', 'credited'",
+      );
       expect(mutant).not.toBe(sql);
       expect((await pools.payments.query(sql!)).rows).toEqual([]);
       expect((await pools.payments.query(mutant)).rows).toEqual([{ funding_id: fundingId }]);
@@ -203,6 +206,7 @@ describe("wallet-funding-capture-once", () => {
       })),
       commit: vi.fn<PrepaidRefundAuthority["commit"]>(async () => ({ outcome: "committed" })),
       release: vi.fn<PrepaidRefundAuthority["release"]>(async () => ({ outcome: "released" })),
+      credit: vi.fn<PrepaidRefundAuthority["credit"]>(async () => ({ outcome: "credited" })),
     };
   }
   it("recovers a missed post-commit settlement after inbox replay and restart without resubmitting the refund", async () => {
