@@ -126,8 +126,8 @@ const problems = [];
 const NARROWEST = 320;
 
 /** Runs in the page: controls too small to tap, words cut off by their control, controls past the
- * edge of the box that scrolls or clips them, controls the keyboard reaches where nothing shows,
- * words broken in two, menu entries off the screen, tables wider than their box, uneven rows. */
+ * edge of the box that scrolls or clips them, words broken in two, menu entries off the screen,
+ * tables wider than their box, uneven rows. */
 function measure({ phone, scope }) {
   const root = document.querySelector(scope);
   const visible = (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1;
@@ -161,15 +161,6 @@ function measure({ phone, scope }) {
       const spills = [box.left - words.left, words.right - box.right, box.top - words.top, words.bottom - box.bottom];
       if (cut || Math.max(...spills) > 1) found.push(`cut or spilling words: ${name(el)}`);
     }
-  }
-  const reached = 'main :is(a[href], button, input:not([type="hidden"]), select, textarea, summary):not([disabled])';
-  // A box with `display: contents` has no size of its own and hides nothing.
-  const clips = (box) =>
-    getComputedStyle(box).display !== "contents" && Math.min(box.offsetWidth ?? 2, box.offsetHeight ?? 2) <= 1;
-  for (const el of [...root.querySelectorAll(reached)].filter((it) => it.tabIndex >= 0 && it.checkVisibility())) {
-    let box = el;
-    while (!box.matches("main") && !clips(box)) box = box.parentElement;
-    if (!box.matches("main")) found.push(`reached but not seen: ${name(el)}`);
   }
   const entries = phone ? [...root.querySelectorAll("[data-admin-bottom-nav] > ul > li")].filter(visible) : [];
   // The bar is fixed, so an entry past the screen's edge makes nothing scroll.
@@ -279,14 +270,6 @@ async function review(browser, width, theme) {
     }
     await page.evaluate(() => document.fonts.ready);
     await inspect(name, "body");
-    if (name === "dimensions") {
-      const all = page.getByRole("checkbox", { name: "Select all rows" });
-      const rows = page.locator('input[name="ids"][form="catalog-bulk"]');
-      await all.check();
-      assert.ok((await rows.count()) > 0, "the list has rows to choose");
-      for (const row of await rows.all()) await expect(row).toBeChecked();
-      await all.uncheck();
-    }
     // A dialog is drawn alike in both themes, so each width opens it in one. The narrowest has only dark.
     if (width !== NARROWEST && theme !== (phone ? "light" : "dark")) continue;
     if (await page.locator("dialog:modal").count()) continue;

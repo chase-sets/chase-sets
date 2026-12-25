@@ -92,16 +92,12 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
 }
 
 /// The select-all box in a list's head, in the bulk form. Without JavaScript it is hidden (it
-/// could do nothing); the bar's script shows it. On a phone the head's names are not drawn, so
-/// the box is a line above the rows with its words beside it.
+/// could do nothing); the bar's script shows it.
 #[component(css = BulkRows)]
 pub fn SelectAll(p: Pilot) -> impl Render {
     let f = BulkInput::FIELDS;
     html! {
-        <label class={Every}>
-            <input type="checkbox" class={Box} name={f.all} form={ids::BULK} aria-label={p.bulk_select_all()} hidden>
-            <span class={EveryWords} aria-hidden="true">{p.bulk_select_all()}</span>
-        </label>
+        <input type="checkbox" class={Box} name={f.all} form={ids::BULK} aria-label={p.bulk_select_all()} hidden>
     }
 }
 
