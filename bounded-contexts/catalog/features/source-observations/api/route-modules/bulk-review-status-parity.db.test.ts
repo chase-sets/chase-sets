@@ -393,7 +393,7 @@ async function seedCancelledCandidate(db: PgQueryable, jobId: string, scopeRecor
       boundaryTimestamp,
     ],
   );
-  const store = createPostgresDurableJobStore({ query: (sql, values) => db.query(sql, values) }, bulkStatusTables);
+  const store = createPostgresDurableJobStore({ query: db.query.bind(db) }, bulkStatusTables);
   const stored = await store.cancel({
     jobId,
     progress: { phase: "cancelled", completed: 1, total: 3, currentName: null, status: null },
