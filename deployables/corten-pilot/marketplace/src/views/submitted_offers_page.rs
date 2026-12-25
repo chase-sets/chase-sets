@@ -494,7 +494,11 @@ fn OfferCard<'a>(
             if standing == Standing::Accepted {
                 <RecordActions>
                     if let Some(order) = order {
-                        <a class={outline()} href={&order_href(order)} aria-label={p.submitted_offers_open_order_for(title).to_string()}>
+                        <a
+                            class={outline()}
+                            href={&order_href(order)}
+                            aria-label={p.submitted_offers_open_order_for(title).to_string()}
+                        >
                             {p.submitted_offers_open_order()}
                         </a>
                     } else {
