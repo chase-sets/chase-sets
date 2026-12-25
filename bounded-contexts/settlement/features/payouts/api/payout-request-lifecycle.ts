@@ -1043,7 +1043,6 @@ export function createPayoutRequestLifecycle(
             amount: netAmount,
             currencyCode,
           },
-          createdAt: requestedAt,
         });
         // The provider is asked only while this request has held the payout without a gap since before it read it.
         if (!(await attempt.stillHeld())) {

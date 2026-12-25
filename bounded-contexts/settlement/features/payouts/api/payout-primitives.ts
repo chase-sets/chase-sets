@@ -23,6 +23,7 @@ import {
 } from "@chase-sets/http/provider-errors";
 import type { SettlementOperationsRecorder } from "./operations";
 import {
+  CLOSED_PAYOUT_TRANSFER_NOT_RETURNED,
   claimPayoutProviderAttempt,
   getPayout,
   isPayoutProviderAttemptHeldByAnother,
@@ -79,6 +80,16 @@ const PAYOUT_REVIEW_OPERATION_KIND = "payout-review-required";
 export const PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS = "A payout has not been sent after repeated attempts.";
 const PAYOUT_REFUSED_AFTER_IT_WAS_SENT =
   "The provider refused a payout that was already sent or has a provider payout on record.";
+export const PAYOUT_HAS_NO_ACCOUNT_TO_BE_SENT_TO = "A payout has no provider account to be sent to.";
+export const PAYOUT_HAS_NO_ACCOUNT_TO_BE_CHECKED_ON = "A payout has no provider account to be checked on.";
+export const CLOSED_PAYOUT_HAS_A_TRANSFER_ON_RECORD = "A payout that must not be sent has a transfer on record.";
+const FAILED_PAYOUT_TRANSFER_NOT_RETURNED = "The provider did not return a failed payout's transfer.";
+export const FAILED_PAYOUT_HAS_NO_ACCOUNT_TO_CHECK =
+  "A failed payout has a transfer attempt on record and no provider account to check it against. Look for a transfer in the payout's transfer group at the provider.";
+export const FAILED_PAYOUT_TRANSFER_COULD_NOT_BE_ASKED_ABOUT =
+  "The provider could not be asked whether a failed payout's transfer was made. Look for a transfer in the payout's transfer group at the provider.";
+/** How a review starts when the provider could not say which transfer an earlier attempt left. */
+export const EARLIER_TRANSFER_NOT_CONFIRMED = "An earlier transfer attempt could not be confirmed.";
 
 /** Why a payout whose provider payout the provider will not report on is reviewed. */
 export function providerSilentAboutPayout(answer: "missing" | "refused", sentFromOnRecord: boolean) {
@@ -101,7 +112,28 @@ const REVIEWS_ANSWERED_BY_COMPLETION = [
   providerSilentAboutPayout("missing", false),
   providerSilentAboutPayout("refused", true),
   providerSilentAboutPayout("refused", false),
+  PAYOUT_HAS_NO_ACCOUNT_TO_BE_SENT_TO,
+  PAYOUT_HAS_NO_ACCOUNT_TO_BE_CHECKED_ON,
 ];
+
+/**
+ * The reviews answered when a payout settles by failure: the platform has its money, and the wallet gets it back. A
+ * review that asks whether the seller was paid as well stays open for a person.
+ */
+const REVIEWS_ANSWERED_BY_FAILURE = [
+  ...REVIEWS_ANSWERED_BY_COMPLETION,
+  CLOSED_PAYOUT_HAS_A_TRANSFER_ON_RECORD,
+  FAILED_PAYOUT_TRANSFER_NOT_RETURNED,
+  FAILED_PAYOUT_HAS_NO_ACCOUNT_TO_CHECK,
+  FAILED_PAYOUT_TRANSFER_COULD_NOT_BE_ASKED_ABOUT,
+];
+
+function reviewReason(operation: SettlementProviderOperationRow): string | null {
+  const request = operation.request_json as Readonly<{ reason?: unknown }> | null;
+  return operation.operation_kind === PAYOUT_REVIEW_OPERATION_KIND && typeof request?.reason === "string"
+    ? request.reason
+    : null;
+}
 
 /** Where a payout's review for `reason` is kept. One reason is kept, and reported, once for a payout. */
 function payoutReviewOperationKey(payoutId: string, reason: string) {
@@ -315,6 +347,23 @@ export function createPayoutPrimitives(
     }
   }
 
+  /** Marks the payout's open reviews done that what happened to it has answered. */
+  async function closeAnsweredReviews(
+    operations: readonly SettlementProviderOperationRow[],
+    answered: (reason: string) => boolean,
+    providerObjectReference: string | null,
+  ) {
+    for (const operation of operations) {
+      const reason = reviewReason(operation);
+      if (operation.status === "pending" && reason !== null && answered(reason)) {
+        await recordSettlementProviderOperationSucceeded(deps.db, {
+          operationKey: operation.operation_key,
+          providerObjectReference,
+        });
+      }
+    }
+  }
+
   /**
    * Takes the payout for one caller, or answers null while another caller holds it. Only the holder sends the
    * payout's transfer or provider payout, and it reads the payout again after taking it. A failure recorded while
@@ -420,17 +469,11 @@ export function createPayoutPrimitives(
       await recordOperation({ ...operation, kind: "payout-completed" });
     }
     // The payout is paid, which answers the reviews that asked whether it would be.
-    const answered = new Set(
-      REVIEWS_ANSWERED_BY_COMPLETION.map((reason) => payoutReviewOperationKey(params.payoutId, reason)),
+    await closeAnsweredReviews(
+      await listSettlementProviderOperationsForPayout(deps.db, params.payoutId),
+      (reason) => REVIEWS_ANSWERED_BY_COMPLETION.includes(reason),
+      params.providerPayoutReference,
     );
-    for (const review of await listSettlementProviderOperationsForPayout(deps.db, params.payoutId)) {
-      if (review.status === "pending" && answered.has(review.operation_key)) {
-        await recordSettlementProviderOperationSucceeded(deps.db, {
-          operationKey: review.operation_key,
-          providerObjectReference: params.providerPayoutReference,
-        });
-      }
-    }
     return { changed: result.newEvents.length > 0, needsReview: false };
   }
 
@@ -578,6 +621,7 @@ export function createPayoutPrimitives(
     const transfer = providerOperationByKind(operations, "platform-transfer-create");
     const providerPayout = providerOperationByKind(operations, "connected-account-payout-create");
     return {
+      operations,
       attempted: transfer !== null,
       reference: payout.provider_transfer_reference ?? transfer?.provider_object_reference ?? null,
       returned: providerOperationByKind(operations, "platform-transfer-reversal")?.status === "succeeded",
@@ -602,12 +646,12 @@ export function createPayoutPrimitives(
     if (!transfer.reference) {
       const nothingSent =
         cause === "transfer-refused" || transferNotMade || (!transfer.attempted && cause === undefined);
-      return nothingSent ? null : "A payout that must not be sent has a transfer on record.";
+      return nothingSent ? null : CLOSED_PAYOUT_HAS_A_TRANSFER_ON_RECORD;
     }
     // A refused payout left its transfer in the connected account; any provider payout on record contradicts that.
     const payoutNeverCreated = cause === "payout-refused" && transfer.payoutReference === null;
     if (transfer.payoutAttempted && cause !== "payout-failed" && !payoutNeverCreated) {
-      return "A payout that must not be sent has a transfer on record.";
+      return CLOSED_PAYOUT_HAS_A_TRANSFER_ON_RECORD;
     }
 
     const operationKey = `payout:${payout.payout_id}:transfer-reversal`;
@@ -636,7 +680,7 @@ export function createPayoutPrimitives(
         operationKey,
         errorMessage: providerErrorMessage(error, "Provider transfer reversal failed."),
       });
-      return "The provider did not return a failed payout's transfer.";
+      return FAILED_PAYOUT_TRANSFER_NOT_RETURNED;
     }
     await recordSettlementProviderOperationSucceeded(deps.db, { operationKey, providerObjectReference });
     await recordSettlementProviderIdempotencyKey(deps.db, {
@@ -649,7 +693,8 @@ export function createPayoutPrimitives(
 
   /**
    * Records the failure, then gives the wallet its money back once the platform has it. `changed` says whether this
-   * call recorded anything; `needsReview` that money is still unaccounted for, which reconciliation tries again.
+   * call recorded anything; `needsReview` that money is still unaccounted for; `waitsForPass` that reconciliation
+   * can still settle that by itself.
    * `attemptId` names the provider attempt the caller holds for the payout, when it holds one. `transferNotMade`
    * says the caller asked the provider and it has no transfer for a transfer attempt that left no answer.
    */
@@ -685,7 +730,14 @@ export function createPayoutPrimitives(
       // The refusal answers a request that another caller may have repeated since. That caller settles the payout.
       const current = await repository.load(`settlement.payout-${params.payoutId}`);
       const kept = requirePayoutSnapshot(current.state, current.version);
-      return { payoutId: params.payoutId, version: current.version, payout: kept, changed: false, needsReview: true };
+      return {
+        payoutId: params.payoutId,
+        version: current.version,
+        payout: kept,
+        changed: false,
+        needsReview: true,
+        waitsForPass: true,
+      };
     }
     const payout =
       (await getPayout(deps.db, params.payoutId, params.accountId)) ??
@@ -725,15 +777,23 @@ export function createPayoutPrimitives(
         providerPayoutReference: kept.provider_payout_reference,
         reason: PAYOUT_REFUSED_AFTER_IT_WAS_SENT,
       });
-      return { payoutId: params.payoutId, version: current.version, payout: kept, changed: false, needsReview: true };
+      return {
+        payoutId: params.payoutId,
+        version: current.version,
+        payout: kept,
+        changed: false,
+        needsReview: true,
+        waitsForPass: true,
+      };
     }
     let changed = result.changed;
-    const outcome = (needsReview: boolean) => ({
+    const outcome = (needsReview: boolean, waitsForPass: boolean) => ({
       payoutId: params.payoutId,
       version: result.version,
       payout: result.payout,
       changed,
       needsReview,
+      waitsForPass,
     });
 
     // While another caller may be asking the provider to send this payout, nothing is returned. A later pass returns
@@ -741,7 +801,7 @@ export function createPayoutPrimitives(
     if (
       await isPayoutProviderAttemptHeldByAnother(deps.db, { payoutId: params.payoutId, attemptId: params.attemptId })
     ) {
-      return outcome(true);
+      return outcome(true, true);
     }
 
     // A refusal is kept with the failure, so a later pass can finish returning the money without being told why.
@@ -750,25 +810,32 @@ export function createPayoutPrimitives(
     const cause = params.cause ?? keptRefusal;
     const transfer = await loadPayoutTransfer(result.payout);
     const committedEntry = await loadCommittedPayoutLedger(payout.account_id);
-    const awaitsCredit =
-      committedEntry(payoutDebitLedgerEntryId(payout.payout_id)) !== null &&
-      committedEntry(payoutReversalLedgerEntryId(payout.payout_id)) === null;
-    const reviewReason = awaitsCredit
+    const credited = committedEntry(payoutReversalLedgerEntryId(payout.payout_id)) !== null;
+    const awaitsCredit = committedEntry(payoutDebitLedgerEntryId(payout.payout_id)) !== null && !credited;
+    const openReason = awaitsCredit
       ? await returnPayoutTransfer(result.payout, transfer, cause, params.transferNotMade === true)
       : transfer.reference && !transfer.returned
-        ? "A closed payout still has a transfer that was not returned."
+        ? CLOSED_PAYOUT_TRANSFER_NOT_RETURNED
         : null;
-    if (reviewReason) {
+    if (openReason) {
       await recordOperation({
         kind: "payout-review-required",
         accountId: payout.account_id,
         payoutId: payout.payout_id,
         providerTransferReference: transfer.reference,
-        reason: reviewReason,
+        reason: openReason,
       });
       if (awaitsCredit) {
-        return outcome(true);
+        return outcome(true, true);
       }
+    } else if (awaitsCredit || credited || transfer.returned || params.transferNotMade) {
+      // Done before the credit: a run that stops in between leaves a payout the wallet still holds money for, which
+      // the next one finishes. After the credit no run would come back to close them.
+      await closeAnsweredReviews(
+        transfer.operations,
+        (reason) => REVIEWS_ANSWERED_BY_FAILURE.includes(reason) || reason.startsWith(EARLIER_TRANSFER_NOT_CONFIRMED),
+        transfer.reference,
+      );
     }
 
     const reversals = [
@@ -835,7 +902,7 @@ export function createPayoutPrimitives(
       });
     }
 
-    return outcome(reviewReason !== null);
+    return outcome(openReason !== null, false);
   }
 
   return {
