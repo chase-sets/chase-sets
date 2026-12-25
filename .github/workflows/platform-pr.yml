@@ -424,8 +424,8 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: postgres
           # Suites run many context pools at once, and each drops its whole schema between tests, so they need more
-          # locks and connections than the defaults. The runner discards this database with the job, so it does not
-          # need to survive a crash; a shard used to spend minutes flushing to disk.
+          # locks and connections than the defaults; 300 is headroom, not a measured peak. The runner discards this
+          # database with the job, so it does not need to survive a crash; a shard used to spend minutes flushing to disk.
           POSTGRES_INITDB_ARGS: >-
             -c max_locks_per_transaction=512
             -c max_connections=300

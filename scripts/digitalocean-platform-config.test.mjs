@@ -5628,6 +5628,11 @@ describe("DigitalOcean platform configuration", () => {
     expect(dbProfileJob).toContain(
       'expected="fsync=off full_page_writes=off max_connections=300 max_locks_per_transaction=512 max_wal_size=4GB"',
     );
+    const confirmStep = parse(platformPrWorkflow).jobs["db-tests"].steps.find(
+      ({ name }) => name === "Confirm PostgreSQL settings for DB Profile",
+    );
+    expect(confirmStep.run).toContain("psql -h 127.0.0.1 ");
+    expect(confirmStep.run).toMatch(/if \[ "\$effective" != "\$expected" \]; then\n(?:  .*\n)*  exit 1\nfi/);
     const settingsCheck = dbProfileJob.indexOf('if [ "$effective" != "$expected" ]; then');
     expect(settingsCheck).toBeGreaterThan(-1);
     expect(settingsCheck).toBeLessThan(dbProfileJob.indexOf("- name: Run DB-profile tests"));
