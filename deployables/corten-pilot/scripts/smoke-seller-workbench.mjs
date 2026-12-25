@@ -766,7 +766,12 @@ async function panels(width, theme) {
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
-    ["listing-no-photos", "lister", "/account/listings/lst_bare", "This is the catalog's picture, not a photo of your item."],
+    [
+      "listing-no-photos",
+      "lister",
+      "/account/listings/lst_bare",
+      "This is the catalog's picture, not a photo of your item.",
+    ],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
