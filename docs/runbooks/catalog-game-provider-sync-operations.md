@@ -85,6 +85,7 @@ Use the narrowest switch that stops the unsafe behavior:
 - One game unit only: `CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP_UNITS=<unit key>`.
 - Stop live option queries while keeping cached choices visible: `CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES=cache-only`.
 - Stop or cache-only one provider/product-line selector: `CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_UNITS_DISABLED=<unit key>` or `CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_UNITS_CACHE_ONLY=<unit key>`.
+- A unit switch covers that unit's imports or option queries as listed for its control, and the provider's other units continue. A stopped unit is also left out of the provider list. A scheduled scope refresh that needs a stopped unit fails with the control's message and records no scope observations for that provider until the switch is cleared.
 - Stop imports for one provider: `CATALOG_INTEGRATION_IMPORTS_DISABLED=<provider>`.
 - Stop one import lane without blocking the same provider elsewhere: `CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED=<unit key>`.
 - Stop writes into Catalog truth: `CATALOG_INTEGRATION_PROMOTION_DISABLED=<provider>`.
