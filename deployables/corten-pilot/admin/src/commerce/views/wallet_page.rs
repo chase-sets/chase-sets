@@ -13,6 +13,7 @@ use platform::{
     buttons::{destructive, outline, primary},
     ui::{
         badge::BadgeTone,
+        button::Button,
         table::{CellLabel, Table as KitTable, TableLayout, TableNumeric},
     },
 };
@@ -133,11 +134,13 @@ fn Figure<'a, V: Render>(label: &'a str, value: V) -> impl Render {
 }
 
 /// A command that asks first: the button opens a dialog that says what will happen and sends the
-/// form, with the fields the command takes.
+/// form, with the fields the command takes. `opener` is that button's look; red is for the
+/// confirmation.
 #[component(css = WalletPage)]
 fn Ask<'a, C: Render>(
     id: &'a str,
     label: &'a str,
+    opener: Button,
     danger: bool,
     title: &'a str,
     description: &'a str,
@@ -150,8 +153,7 @@ fn Ask<'a, C: Render>(
     children: C,
 ) -> impl Render {
     let f = CommandForm::FIELDS;
-    // Red is for the confirmation, not for the button that opens it.
-    let (opener, tone) = if danger { (outline(), destructive()) } else { (primary(), primary()) };
+    let tone = if danger { destructive() } else { primary() };
     html! {
         <button type="button" class={opener} command="show-modal" commandfor={id} disabled={disabled}>{label}</button>
         <dialog class={Confirm} id={id} role="alertdialog" aria-label={title}>
@@ -201,6 +203,7 @@ fn Approval<'a>(
             <Ask
                 id={&approve}
                 label={t.wa_approval_approve()}
+                opener={primary()}
                 danger={false}
                 title={t.wa_approval_approve_title()}
                 description={&description}
@@ -228,6 +231,7 @@ fn Approval<'a>(
             <Ask
                 id={&reject}
                 label={t.wa_approval_reject()}
+                opener={outline()}
                 danger={true}
                 title={t.wa_approval_reject_title()}
                 description={t.wa_approval_reject_description()}
@@ -259,6 +263,7 @@ fn Reversal<'a>(t: Com, screen: &'a WalletScreen, row: &'a Adjustment, label: &'
         <Ask
             id={&id}
             label={t.wa_reversal_reverse()}
+            opener={outline()}
             danger={true}
             title={t.wa_reversal_confirm_title()}
             description={&description}
@@ -416,6 +421,7 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
                             <Ask
                                 id="wallet-confirm"
                                 label={t.wa_flow_confirm_and_submit()}
+                                opener={primary()}
                                 danger={debit}
                                 title={t.wa_flow_confirm_title()}
                                 description={&confirm}

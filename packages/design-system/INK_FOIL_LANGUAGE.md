@@ -52,10 +52,10 @@ fold open when somebody has to act on what is inside, such as a refused form. Do
 that is empty or a single value: say it in plain view. Keep the button that adds to a list outside
 the list's fold.
 
-A page has at most one filled primary action. Red is for the button that confirms something that
-cannot be undone. The button that opens that question is outlined, and so is one that takes a row off
-a list it can be put back on. In Corten, `check:corten-paint-drift` refuses a red button or summary
-that opens a question.
+Aim for one filled primary action on a page. Red is for the button that does what cannot be undone,
+whether it confirms a question or acts at once. A control that only opens that question is not red,
+and neither is one that takes a row off a list it can be put back on. In Corten,
+`check:corten-paint-drift` refuses a red link or summary, and a red button that opens a dialog.
 
 The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute

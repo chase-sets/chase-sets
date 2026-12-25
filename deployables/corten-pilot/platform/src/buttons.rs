@@ -1,8 +1,8 @@
 //! The kit's Button in the kinds pages use, at the usual size:
 //! `<button type="submit" class={primary()}>`. A page has one primary action; what stands beside it
-//! is `outline`, a way out or a lesser choice is `ghost`, and `destructive` is for the confirmation
-//! of something that cannot be undone, not for the button that opens it, nor for taking a row off a
-//! list it can be put back on. `check:corten-paint-drift` refuses a `destructive` opener.
+//! is `outline`, a way out or a lesser choice is `ghost`, and `destructive` does what cannot be
+//! undone: not the button that only opens that question, nor one that takes a row off a list it can
+//! be put back on. `check:corten-paint-drift` refuses a `destructive` opener.
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 
 const fn button(variant: ButtonVariant) -> Button {

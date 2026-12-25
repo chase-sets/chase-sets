@@ -180,15 +180,22 @@ export function checkLocalPhoneSummaries(sources) {
   });
 }
 
-/** Red is for the confirmation of something that cannot be undone, so the control that opens it is quiet. */
+/** A tag up to its own end: a `>` inside a quoted value or a braced expression does not close it. */
+const braced = (depth) => (depth === 0 ? String.raw`\{[^{}]*\}` : String.raw`\{(?:[^{}]|${braced(depth - 1)})*\}`);
+const openerTag = new RegExp(String.raw`<(button|summary|a)\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
+
+/**
+ * Red is for what cannot be undone, so the control that only asks about it is quiet: one that opens
+ * a dialog or a fold, and a link, which never acts by itself.
+ */
 export function checkQuietOpeners(sources) {
   const violations = [];
   for (const [file, source] of Object.entries(sources)) {
-    for (const tag of source.matchAll(/<(button|summary)\b[^>]*>/g)) {
-      const opens = tag[1] === "summary" || /command="show-modal"/.test(tag[0]);
+    for (const tag of source.matchAll(openerTag)) {
+      const opens = tag[1] !== "button" || /command="show-modal"/.test(tag[0]);
       if (opens && /destructive\(\)|ButtonVariant::Destructive/.test(tag[0])) {
         const line = source.slice(0, tag.index).split("\n").length;
-        violations.push(`${file}:${line}: draw the button that opens a question as outline; only its confirm is red.`);
+        violations.push(`${file}:${line}: draw the control that opens a question as outline; only its confirm is red.`);
       }
     }
   }

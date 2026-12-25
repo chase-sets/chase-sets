@@ -348,7 +348,7 @@ pub fn item_rows<'a>(
 fn DraftsButton<'a>(t: Cat, action: &'a str) -> impl Render {
     let f = ItemBulkInput::FIELDS;
     html! {
-        <button type="submit" class={small::destructive()} name={f.mode} value="ids" formaction={action} data-checked>
+        <button type="submit" class={small::outline()} name={f.mode} value="ids" formaction={action} data-checked>
             {t.item_list_remove_drafts_from_selected()}
         </button>
     }
