@@ -56,7 +56,8 @@ describe("Corten admin staging deployment", () => {
       // Then for checking its configuration through one tested script shared with preview and staging.
       // Then for keying the restore point to the Helm revision, which moves the Kubernetes context before it, running its
       // script from the workflow's commit and renewing the registry login on retries.
-      "deploy-production": "198247e4a8733f2defc97b06abef621911183e9de67be75119e89a0b8bf0bd5f",
+      // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
+      "deploy-production": "a7497eab46ebc22ccab0cde740cf3724f05b87baec745277a558f3ff34463333",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",
@@ -845,10 +846,13 @@ describe("admin-corten serves admin.staging", () => {
     expect(parseArgs(["deploy"], { GITHUB_STEP_SUMMARY: "s.md" }).githubSummaryPath).toBeUndefined();
   });
 
-  it("says in the runbook that rollback is an earlier release", () => {
+  it("says in the runbook that rollback is a revert, or staging-only recovery for staging alone", () => {
     const runbook = read("docs/runbooks/staging-admin-app.md");
     expect(runbook).toContain("admin-corten serves admin.staging on every staging deploy.");
-    expect(runbook).toContain("To roll back, deploy an earlier release_ref.");
+    expect(runbook).toContain("To roll back, revert the change on `main` and let the revert release.");
+    expect(runbook).toContain("staging-only recovery (`staging_recovery_only=true`");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier release_ref");
     expect(runbook).not.toContain("gh variable set STAGING_ADMIN_APP");
     expect(read("docs/README.md")).toContain("(./runbooks/staging-admin-app.md)");
   });
