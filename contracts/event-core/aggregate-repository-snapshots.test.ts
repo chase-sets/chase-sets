@@ -321,6 +321,17 @@ describe("aggregate repository snapshots (m113)", () => {
       expect(counter.store.snapshotsByStreamId.get(streamId)).toMatchObject({ state: 4 });
     });
 
+    it("saves nothing when the append only replays an event already stored", async () => {
+      const counter = openCounter(5);
+      vi.mocked(counter.eventStore.appendToStream).mockImplementationOnce(async () =>
+        buildStoredEvents(streamId, [1, 1, 1, 1, 1]).slice(-1),
+      );
+      await expect(counter.commit()).resolves.toMatchObject({ version: 5 });
+      expect(counter.saved()).toEqual([]);
+      await counter.commit();
+      expect(counter.store.snapshotsByStreamId.get(streamId)).toMatchObject({ streamVersion: 6, state: 6 });
+    });
+
     it("does not queue more saves, or hold up commands, behind one that is still running", async () => {
       const counter = openCounter(2);
       let finishSave = () => {};

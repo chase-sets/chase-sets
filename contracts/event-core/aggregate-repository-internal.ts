@@ -90,32 +90,35 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
             input: Parameters<NonNullable<AggregateRepository<State, Event>["scheduleSnapshot"]>>[0],
           ) => {
             if (
-              input.version - (input.loaded.snapshotVersion ?? 0) < snapshots.everyNEvents ||
-              savingStreamIds.has(input.streamId)
+              // An append that only replays stored events moves nothing, but `state` has folded them twice.
+              input.version <= input.loaded.version ||
+              input.version - (input.loaded.snapshotVersion ?? 0) < snapshots.everyNEvents
             ) {
               return;
             }
 
-            savingStreamIds.add(input.streamId);
-            const onFailed = (error: unknown) =>
-              snapshots.onSnapshotWriteFailed?.(error, { streamId: input.streamId, streamVersion: input.version });
-            void (async () => {
+            const saveUnlessSaving = async (save: () => Promise<void>) => {
+              if (savingStreamIds.has(input.streamId)) return;
+              savingStreamIds.add(input.streamId);
               try {
-                await snapshots.store.save(
-                  {
-                    streamId: input.streamId,
-                    streamVersion: input.version,
-                    schemaVersion: snapshots.schemaVersion,
-                    state: input.state,
-                  },
-                  onFailed,
-                );
+                await save();
               } catch (error) {
-                onFailed(error);
+                snapshots.onSnapshotWriteFailed?.(error, { streamId: input.streamId, streamVersion: input.version });
               } finally {
                 savingStreamIds.delete(input.streamId);
               }
-            })();
+            };
+            void saveUnlessSaving(() =>
+              snapshots.store.save(
+                {
+                  streamId: input.streamId,
+                  streamVersion: input.version,
+                  schemaVersion: snapshots.schemaVersion,
+                  state: input.state,
+                },
+                saveUnlessSaving,
+              ),
+            );
           },
         }
       : {}),

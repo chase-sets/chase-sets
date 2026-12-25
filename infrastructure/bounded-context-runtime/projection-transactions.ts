@@ -197,7 +197,7 @@ async function runProjectionTransaction<T>(
     mutableClient.query = async <Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) => {
       timeoutGuard();
       const result = await originalQuery<Row>(text, values);
-      if (isRollbackToSavepoint(text)) afterCommit.clear();
+      if (isRollback(text)) afterCommit.clear();
       if (appendAdvisoryLockAcquiredAtMs === null && isGlobalAppendAdvisoryLockQuery(text, values)) {
         appendAdvisoryLockAcquiredAtMs = Date.now();
       }
@@ -390,8 +390,9 @@ function isGlobalAppendAdvisoryLockQuery(text: string, values: readonly unknown[
   );
 }
 
-function isRollbackToSavepoint(text: string): boolean {
-  return /^\s*ROLLBACK\s+(?:(?:WORK|TRANSACTION)\s+)?TO\b/i.test(text);
+/** To a savepoint or of the whole transaction: a handler that swallows a refused nested COMMIT goes on after either. */
+function isRollback(text: string): boolean {
+  return /^\s*(?:ROLLBACK|ABORT)\b/i.test(text);
 }
 
 function createNestedProjectionClient(scopedDb: PgQueryable): PgPoolClient {

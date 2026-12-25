@@ -81,11 +81,9 @@ export function createPostgresAggregateSnapshotStore<State>(
         return row ? mapAggregateSnapshotRow<State>(row) : null;
       }),
 
-    save: async (snapshot, onDeferredSaveFailed) => {
+    save: async (snapshot, runDeferredSave = (save) => save()) => {
       const deferred = config.db.runAfterCommit?.(`${tableName}:${snapshot.streamId}`, () =>
-        write(config.db.independentConnectionPool ?? config.db, snapshot).catch((error: unknown) =>
-          onDeferredSaveFailed?.(error),
-        ),
+        runDeferredSave(() => write(config.db.independentConnectionPool ?? config.db, snapshot)),
       );
       if (!deferred) await write(config.db, snapshot);
     },

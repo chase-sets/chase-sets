@@ -84,7 +84,10 @@ Invariants, by design:
   that another writer completed, or whose save failed, is saved by the next
   command. A snapshot of another schema version counts as none, so the next
   command replaces it. `load()` already read the version, so the write path has
-  no extra round trip. A repository runs one save per stream at a time.
+  no extra round trip. A repository runs one save per stream at a time, also
+  after a handler's COMMIT. A save that comes due meanwhile is skipped, and the
+  interval counts from the one that lands. An append that only replays stored
+  events saves nothing.
 - **Commit-position/expected-version semantics are unchanged.** `append()`
   itself is untouched by this feature; snapshots only affect where `load()`
   starts folding from.

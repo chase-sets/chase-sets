@@ -43,8 +43,11 @@ export type AggregateSnapshotStore<State = unknown> = Readonly<{
    * Inside the caller's open transaction, an implementation must neither
    * write there, where a refused write would abort the caller's work, nor
    * keep a state whose events roll back. It may resolve first and save after
-   * the commit; only a failure of such a later save goes to
-   * `onDeferredSaveFailed`.
+   * the commit; it must then run that later save through `runDeferredSave`,
+   * which skips it while another save of the stream runs and reports its failure.
    */
-  save: (snapshot: AggregateSnapshotToStore<State>, onDeferredSaveFailed?: (error: unknown) => void) => Promise<void>;
+  save: (
+    snapshot: AggregateSnapshotToStore<State>,
+    runDeferredSave?: (save: () => Promise<void>) => Promise<void>,
+  ) => Promise<void>;
 }>;

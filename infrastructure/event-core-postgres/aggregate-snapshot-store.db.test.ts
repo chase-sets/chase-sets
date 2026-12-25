@@ -174,6 +174,39 @@ describeDb("postgres aggregate snapshot store real database integration", () => 
     expect(latestSnapshot?.streamVersion).toBeGreaterThanOrEqual(30);
   });
 
+  it("saves nothing for an append that replays an event already stored", async () => {
+    const streamId = "counter-replayed";
+    const snapshotStore = createPostgresAggregateSnapshotStore<number>({ db: schema.pool });
+    const save = vi.spyOn(snapshotStore, "save");
+    const eventStore = createPostgresEventStore({ pool: schema.pool });
+    const passthrough = createPassthroughDomainEventCodec<CounterEvent>();
+    const createIncrement = (everyNEvents: number) =>
+      createAggregateCommandHandler<number, CounterCommand, CounterEvent>({
+        eventStore,
+        codec: {
+          ...passthrough,
+          encode: (event) => ({ ...passthrough.encode(event), eventId: `evt_replayed_${event.data.by}` as never }),
+        },
+        initialState: () => 0,
+        evolve: (state, event) => state + event.data.by,
+        decide: (_state, command) => [{ type: "counter.incremented" as const, data: { by: command.by } }],
+        snapshots: { store: snapshotStore, schemaVersion: SNAPSHOT_SCHEMA_VERSION, everyNEvents },
+      }).commandHandler;
+    const increment = (by: number, everyNEvents = 1000) =>
+      createIncrement(everyNEvents)({ streamId, command: { type: "Increment", by }, context: eventContext() });
+    await increment(1);
+    await increment(100);
+
+    // The stream is overdue for a snapshot, and the replayed 100 is folded a second time.
+    await expect(increment(100, 1)).resolves.toMatchObject({ version: 2, state: 201 });
+    expect(save).not.toHaveBeenCalled();
+
+    await increment(5, 1);
+    await vi.waitFor(async () => {
+      await expect(snapshotStore.loadLatest(streamId)).resolves.toMatchObject({ streamVersion: 3, state: 106 });
+    });
+  });
+
   it("replays only the post-snapshot tail on a 500-event stream", async () => {
     const eventStore = createPostgresEventStore({ pool: schema.pool });
     const snapshotStore = createPostgresAggregateSnapshotStore<number>({ db: schema.pool });

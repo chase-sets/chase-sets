@@ -7,6 +7,7 @@ import {
 import {
   createPostgresAggregateSnapshotStore,
   createPostgresEventStore,
+  withPgTransaction,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { bootstrapContextDatabase } from "./schema";
@@ -158,6 +159,57 @@ describeDb("aggregate snapshots of commands run by a projection handler", () => 
     ).rejects.toThrow("outer handler failed");
 
     await expectOnlyCommittedStateSaved();
+  });
+
+  it.each([
+    [
+      "a refused nested COMMIT",
+      (db: PgTransactionalPool) =>
+        withPgTransaction(db, async (client) => {
+          await client.query("SELECT 1 / 0").catch(() => undefined);
+        }).catch(() => undefined),
+    ],
+    ["ABORT", (db: PgTransactionalPool) => db.query("ABORT")],
+  ])("saves nothing when %s undoes the whole transaction and the handler goes on", async (_label, undo) => {
+    await createIncrement(pools.ordering)(10);
+    await inHandler(async (db) => {
+      await createIncrement(db)(1);
+      await undo(db);
+    });
+
+    await expectOnlyCommittedStateSaved();
+  });
+
+  it("runs one save per stream at a time, also after the commits of successive handlers", async () => {
+    await createIncrement(pools.ordering)(1);
+    await vi.waitFor(async () => expect(await snapshots()).toHaveLength(1));
+    const increment = createIncrement(createProjectionAwarePool(pools.ordering));
+    const handle = (by: number) => inHandler(async () => void (await increment(by)));
+    // Work that a rollback drops must not count as a running save.
+    await inHandler(async () => {
+      await increment(100);
+      throw new Error("handler failed");
+    }).catch((error: Error) => expect(error.message).toBe("handler failed"));
+
+    const query = vi.spyOn(pools.ordering, "query");
+    const saves = () => query.mock.calls.filter(([sql]) => sql.includes("INSERT INTO event_store_aggregate_snapshots"));
+    const blocker = await pools.ordering.connect();
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT 1 FROM event_store_aggregate_snapshots FOR UPDATE");
+      for (const by of [2, 3, 4]) await handle(by);
+      expect(saves()).toHaveLength(1);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+      await Promise.allSettled(query.mock.results.map((result) => result.value));
+      query.mockRestore();
+    }
+
+    await vi.waitFor(async () => expect(await snapshots()).toEqual([{ stream_version: "2", state: 3 }]));
+    await handle(5);
+    await vi.waitFor(async () => expect(await snapshots()).toEqual([{ stream_version: "5", state: 15 }]));
+    expect(onSnapshotWriteFailed).not.toHaveBeenCalled();
   });
 
   it("saves nothing when COMMIT ends an already failed transaction", async () => {
