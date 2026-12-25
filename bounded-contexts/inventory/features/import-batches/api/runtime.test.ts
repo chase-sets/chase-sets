@@ -631,6 +631,7 @@ function itemServices(
     },
     ensureListingStock: vi.fn(async () => undefined) as never,
     readIntakeCards: async () => [],
+    previewIntakeCost: vi.fn(async () => undefined) as never,
     intakeStock: vi.fn(async () => undefined) as never,
     listItems: async () => ({ items: [], total: 0 }),
     getItem: async () => null,
