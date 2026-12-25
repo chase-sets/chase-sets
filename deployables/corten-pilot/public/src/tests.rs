@@ -1128,7 +1128,11 @@ async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_in
     }
 
     // Help: the questions, the fees page and the press sheet.
-    assert!(faq.contains("Trading isn&#39;t open yet. When it opens, it starts by invitation.") && faq.contains(r#"href="/founders""#), "{faq}");
+    assert!(
+        faq.contains("Trading isn&#39;t open yet. When it opens, it starts by invitation.")
+            && faq.contains(r#"href="/founders""#),
+        "{faq}"
+    );
     assert!(faq.contains("The Founders offer is a draft under review and is not a current discount"), "{faq}");
     assert!(fees.contains(">Founders offer (draft)</h2>") && fees.contains("It is not in effect"), "{fees}");
     assert!(fees.contains("joining the waitlist does not guarantee an invitation"), "{fees}");
