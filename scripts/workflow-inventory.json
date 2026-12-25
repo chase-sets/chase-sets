@@ -21949,11 +21949,11 @@
     {
       "file": ".github/workflows/release-route-pictures.yml",
       "name": "Release Route Pictures",
-      "triggers": ["workflow_dispatch", "workflow_run"],
+      "triggers": ["schedule", "workflow_dispatch"],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "release-route-pictures${{ github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy') && format('-{0}', github.run_id) || '' }}"
+        "group": "release-route-pictures"
       },
       "jobs": [
         {
@@ -22093,7 +22093,7 @@
           "id": "released",
           "name": "Find the Released Commit",
           "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy')",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-24.04",
           "timeoutMinutes": 5,
