@@ -604,7 +604,7 @@ pub fn RowForm<'a>(
             for (name, value) in hidden {
                 <input type="hidden" name={*name} value={*value}>
             }
-            <button type="submit" class={small::destructive()}>{label}</button>
+            <button type="submit" class={small::outline()}>{label}</button>
             {errors.form_message()}
         </form>
     }
