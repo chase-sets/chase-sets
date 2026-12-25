@@ -342,7 +342,7 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "32326a9a256bb5facda55fccd932e8e5a8422a81e33bdd2f5afd54d3d1b8fcb5",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "2f39c984b96536d47a90a7b705587e3925bfe43a4275c4da1b88952fcf953747",
+    "src/projections/jobs.rs": "70636610cf405980395ecad542eef7fadbf829c076eb4df09f5d1de53819636c",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
     // Runs the retention job against the parity test's databases.
@@ -358,7 +358,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "4c1e6d1cb61f79be2f38c29727401d442653637de2cce952e39c4a70d567505a",
+    "src/projections/tests.rs": "c14ebe33ea939121c57f6d50d1ef225a7ffd9f941ffb12fec815d64eb72e29dc",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
   },
