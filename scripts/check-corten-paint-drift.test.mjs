@@ -7,8 +7,10 @@ import {
   checkSpotlightTheme,
   checkTouchHover,
   collectLocalButtonCounts,
+  collectLocalNoticeCounts,
   compareCortenPaintCounts,
   compareLocalButtonCounts,
+  compareLocalNoticeCounts,
   countPaintLiterals,
 } from "./check-corten-paint-drift.mjs";
 
@@ -139,6 +141,26 @@ describe("Corten paint drift guard", () => {
     ]);
   });
 
+  it("holds the admin's statuses and tags to the kit's badge", () => {
+    const views = "deployables/corten-pilot/admin/src/";
+    expect(
+      checkLocalBadges({
+        [`${views}support/views/lookup_page.css`]: ".pills {\n  display: flex;\n}\n/* .pill is the kit's */",
+      }),
+    ).toEqual([]);
+    expect(
+      checkLocalBadges({
+        [`${views}support/views/lookup_page.css`]: ".row {\n  gap: 0;\n}\n.pill {\n  color: green;\n}",
+        [`${views}policy_console/views/policy_console_page.css`]: '.tag[data-tone="good"] { color: green; }',
+        [`${views}views/market_nav.css`]: ".badge { position: absolute; }",
+      }),
+    ).toEqual([
+      `${views}support/views/lookup_page.css:4: draw .pill with platform::ui::badge::Badge instead of a page's own rule.`,
+      `${views}policy_console/views/policy_console_page.css:1: draw .tag with platform::ui::badge::Badge instead of a page's own rule.`,
+      `${views}views/market_nav.css:1: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
+    ]);
+  });
+
   it("holds the folded summary on a phone to the kit's", () => {
     const page = "deployables/corten-pilot/marketplace/src/views/payment_page.css";
     expect(
@@ -169,5 +191,22 @@ describe("Corten paint drift guard", () => {
       `${page}: 2 button rules, 1 allowed; use platform::ui::button::Button.`,
     ]);
     expect(compareLocalButtonCounts(counts, {})).toHaveLength(1);
+  });
+
+  it("lets the boxes pages fill with a status color only go down", () => {
+    const page = "deployables/corten-pilot/admin/src/views/page.css";
+    const counts = collectLocalNoticeCounts({
+      [page]:
+        "/* background: var(--color-info-soft) */\n.said {\n  color: var(--color-danger);\n  background: var(--color-danger-soft);\n}\n@media (width < 48rem) {\n  .tip { background-color: color-mix(in srgb, var(--color-info-soft) 38%, var(--color-surface)); }\n}\n.quiet { background: var(--color-surface-2); border-color: var(--color-warning-soft); }",
+      "deployables/corten-pilot/platform/src/section.css": ".banner { background: var(--color-info-soft); }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalNoticeCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalNoticeCounts(counts, { [page]: 3 })).toEqual([
+      `${page}: 2 notice rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    ]);
+    expect(compareLocalNoticeCounts(counts, {})).toEqual([
+      `${page}: 2 notice rules, 0 allowed; use platform::callout::Callout.`,
+    ]);
   });
 });

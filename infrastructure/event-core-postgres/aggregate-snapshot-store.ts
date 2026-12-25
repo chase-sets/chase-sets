@@ -25,6 +25,13 @@ export type PostgresAggregateSnapshotStoreConfig = Readonly<{
 
 const DEFAULT_AGGREGATE_SNAPSHOTS_TABLE = "event_store_aggregate_snapshots";
 
+const runningSaves = new Set<Promise<void>>();
+
+/** Waits until no snapshot save of this process is running, for callers about to drop the tables or close the pools. */
+export async function settleAggregateSnapshotSaves(): Promise<void> {
+  while (runningSaves.size > 0) await Promise.allSettled(runningSaves);
+}
+
 /**
  * Postgres-backed `AggregateSnapshotStore`. The table is a pure
  * load-time cache -- `event_store_events` stays canonical -- so this
@@ -62,8 +69,8 @@ export function createPostgresAggregateSnapshotStore<State>(
     WHERE EXCLUDED.stream_version > ${tableName}.stream_version
   `;
 
-  const write = (db: PgQueryable, snapshot: AggregateSnapshotToStore<State>) =>
-    observeEventStoreOperation("aggregate_snapshot_save", {}, async () => {
+  const write = (db: PgQueryable, snapshot: AggregateSnapshotToStore<State>) => {
+    const save = observeEventStoreOperation("aggregate_snapshot_save", {}, async () => {
       await db.query(upsertSql, [
         snapshot.streamId,
         snapshot.streamVersion,
@@ -72,6 +79,11 @@ export function createPostgresAggregateSnapshotStore<State>(
         now(),
       ]);
     });
+    const finish = () => void runningSaves.delete(save);
+    runningSaves.add(save);
+    save.then(finish, finish);
+    return save;
+  };
 
   return {
     loadLatest: async (streamId) =>

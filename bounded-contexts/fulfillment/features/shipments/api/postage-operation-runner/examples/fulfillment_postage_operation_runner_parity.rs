@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use url::Url;
 
 const DB: &str = "fulfillment_postage_operation_runner_parity";
-const OWNER: &str = "label-void-native";
+const OWNER: &str = "postage-operation-native";
 
 fn endpoint<'a>(
     v: &'a Value,
@@ -79,7 +79,11 @@ async fn probe(data: Value) -> Option<String> {
         return None;
     }
     let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
-    let pass = run_label_voids(interval, target, control, OWNER).await;
+    let pass = match data.get("job")?.as_str()? {
+        "voids" => run_label_voids(interval, target, control, OWNER).await,
+        "operations" => run_postage_operations(interval, target, control, OWNER).await,
+        _ => return None,
+    };
     Some(match pass {
         Ok(done) => match done.pass {
             JobPass::Contended => "contended".into(),

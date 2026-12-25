@@ -71,35 +71,8 @@
   flex-wrap: wrap;
   gap: var(--space-1);
 }
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-2);
-}
-.banner p {
-  margin: 0;
-}
 .banner-title {
   font-weight: 600;
-}
-.info {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
-}
-.success {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.warning {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
 }
 /* The journey's stages: a row on a wide screen, a list on a phone. */
 .stages {
@@ -151,6 +124,10 @@
   gap: var(--space-2);
   align-items: center;
 }
+/* A candidate's buttons line up with the reason's box, not with its label. */
+.candidate > .actions {
+  align-items: flex-end;
+}
 .actions form {
   display: contents;
 }
@@ -160,28 +137,11 @@
   gap: var(--space-1);
   align-items: flex-start;
 }
-.small {
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}
-.danger-button {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-danger-contrast);
+.row-actions + .fold {
+  margin-block-start: var(--space-1);
 }
 /* A reject or revoke: its button opens the reason under it, without JavaScript. */
 .fold > summary {
-  display: inline-flex;
-  align-items: center;
-  border: 1px solid;
-  border-radius: var(--radius-md);
-  cursor: pointer;
   list-style: none;
 }
 .fold > summary::-webkit-details-marker {
@@ -212,13 +172,6 @@
 .propose {
   display: grid;
   gap: var(--space-3);
-}
-.form-error {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-md);
-  background: var(--color-danger-soft);
 }
 .buttons {
   display: flex;
@@ -399,17 +352,11 @@
     grid-template-columns: 1fr;
   }
   .actions > *,
+  .actions form > button,
   .buttons > * {
     flex: 1 1 100%;
   }
   .reason-form {
     max-width: none;
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
   }
 }

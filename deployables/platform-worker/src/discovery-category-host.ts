@@ -5,14 +5,18 @@ import { mkdtemp, readFile, rm, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoveryLocalHost } from "./config";
+import { nativeCatalogProviderEnvironment } from "./native-catalog-jobs";
 import {
   isNativeJobName,
   isNativeJobReason,
   NATIVE_JOBS,
   nativeEmailEnvironment,
+  nativeGoogleMerchantEnvironment,
   nativeGoogleShoppingEnvironment,
   nativeJobAlarms,
+  nativeJobAsksCatalogProviders,
   nativeJobAsksEasyPost,
+  nativeJobAsksGoogle,
   nativeJobAsksStripe,
   nativeJobAsksVoyage,
   nativeJobFurtherContexts,
@@ -23,6 +27,7 @@ import {
   nativeVoyageEnvironment,
   validNativeEasyPostAccount,
   validNativeEmail,
+  validNativeGoogleMerchant,
   validNativeGoogleShopping,
   validNativeJobInterval,
   validNativeJobRecipients,
@@ -30,6 +35,7 @@ import {
   validNativeVoyageAccount,
   type NativeEasyPostAccount,
   type NativeEmail,
+  type NativeGoogleMerchant,
   type NativeGoogleShopping,
   type NativeJobName,
   type NativeJobSchedule,
@@ -533,9 +539,10 @@ export type CommitWakes = (contextName: string) => boolean;
  * the worker's marketplace indexing decision for a group that reads it, and
  * whether an appending group's appends notify the wake relay, and each selected
  * job's socket with its interval and the same wake decision), the Stripe, EasyPost or
- * Voyage account a selected job asks, what one that queues work for Google queues, how
- * one that sends notifications sends email, its bindings and the CA selectors, nothing
- * else.
+ * Voyage account a selected job asks, what one that queues work for Google queues, the
+ * merchant account of one that asks Google and how far it may go, how one that sends
+ * notifications sends email, what the operator set about asking Catalog's providers for
+ * the job that does, its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -553,6 +560,7 @@ export function categoryHostEnvironment(
   easyPost?: NativeEasyPostAccount,
   voyage?: NativeVoyageAccount,
   googleShopping?: NativeGoogleShopping,
+  googleMerchant?: NativeGoogleMerchant,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -606,6 +614,14 @@ export function categoryHostEnvironment(
     if (!googleShopping || !validNativeGoogleShopping(googleShopping)) refused();
     Object.assign(env, nativeGoogleShoppingEnvironment(googleShopping));
   }
+  // The merchant account and how far it may be used, with a lane that asks Google.
+  if (jobs.some(({ name }) => nativeJobAsksGoogle(name))) {
+    if (!googleMerchant || !validNativeGoogleMerchant(googleMerchant)) refused();
+    Object.assign(env, nativeGoogleMerchantEnvironment(googleMerchant));
+  }
+  // What this worker's operator set about asking Catalog's providers, with the job that asks them.
+  if (jobs.some(({ name }) => nativeJobAsksCatalogProviders(name)))
+    Object.assign(env, nativeCatalogProviderEnvironment(inherited));
   // And how to send email, with a job that sends notifications.
   if (jobs.some(({ name }) => nativeJobSends(name))) {
     if (!email || !validNativeEmail(email)) refused();
@@ -689,6 +705,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   voyage?: NativeVoyageAccount;
   /** What the worker queues for Google; required when a selected job queues it. */
   googleShopping?: NativeGoogleShopping;
+  /** The merchant account the worker syncs with, and how far; required when a selected lane asks Google. */
+  googleMerchant?: NativeGoogleMerchant;
   /** How the worker sends email; required when a selected job sends notifications. */
   email?: NativeEmail;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
@@ -771,7 +789,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
-  const { stripe, easyPost, voyage, googleShopping, email } = options;
+  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email } = options;
   if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
   if (jobs.some(({ name }) => nativeJobAsksEasyPost(name)) && !(easyPost && validNativeEasyPostAccount(easyPost)))
     refused();
@@ -779,6 +797,11 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   if (
     jobs.some(({ name }) => nativeJobQueuesForGoogle(name)) &&
     !(googleShopping && validNativeGoogleShopping(googleShopping))
+  )
+    refused();
+  if (
+    jobs.some(({ name }) => nativeJobAsksGoogle(name)) &&
+    !(googleMerchant && validNativeGoogleMerchant(googleMerchant))
   )
     refused();
   if (jobs.some(({ name }) => nativeJobSends(name)) && !(email && validNativeEmail(email))) refused();
@@ -813,6 +836,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       easyPost,
       voyage,
       googleShopping,
+      googleMerchant,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -1982,6 +2006,8 @@ export async function startDiscoveryCategoryNative(
     voyage?: NativeVoyageAccount;
     /** What this worker queues for Google, for the host of a job that queues it. */
     googleShopping?: NativeGoogleShopping;
+    /** The merchant account this worker syncs with, for the host of a lane that asks Google; absent without one it takes. */
+    googleMerchant?: NativeGoogleMerchant;
     /** How this worker sends email, for the host of a job that sends notifications; absent when the host cannot do the same. */
     email?: NativeEmail;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
@@ -2077,6 +2103,12 @@ export async function startDiscoveryCategoryNative(
       refuseJob(name, "host", "google-shopping");
     jobs = jobs.filter((job) => !nativeJobQueuesForGoogle(job.name));
   }
+  // One that asks Google is served only beside an account the host takes, approval included.
+  if (!input.googleMerchant || !validNativeGoogleMerchant(input.googleMerchant)) {
+    for (const { name } of jobs.filter((job) => nativeJobAsksGoogle(job.name)))
+      refuseJob(name, "host", "google-merchant");
+    jobs = jobs.filter((job) => !nativeJobAsksGoogle(job.name));
+  }
   // And one that sends notifications only once the host can send email as this worker does.
   if (!input.email || !validNativeEmail(input.email)) {
     for (const { name } of jobs.filter((job) => nativeJobSends(job.name))) refuseJob(name, "host", "email");
@@ -2139,6 +2171,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.easyPost ? { easyPost: input.easyPost } : {}),
       ...(input.voyage ? { voyage: input.voyage } : {}),
       ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}),
+      ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}),
       ...(input.email ? { email: input.email } : {}),
       ...(input.local ? { local: input.local } : {}),
     };

@@ -1,11 +1,13 @@
 use crate::jobs::{self, HostedJob, JOBS};
 use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
+use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_google_shopping_sync_runner as google;
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
 use chase_sets_discovery_voyage::{self as voyage, Voyage};
 use chase_sets_easypost::{EasyPost, Mode};
+use chase_sets_google_merchant::{self as merchant, Approval, Merchant};
 use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
 use chase_sets_ses_email::{Ses, Settings};
 use chase_sets_stripe::Stripe;
@@ -101,6 +103,11 @@ pub struct Config {
     pub voyage: Option<Voyage>,
     /// What the jobs that queue work for Google queue: present exactly with one of them.
     pub google_shopping: Option<google::Settings>,
+    /// The account the lanes that ask Google use, and how far they may go: present exactly
+    /// with one of them.
+    pub merchant: Option<Merchant>,
+    /// How the job that asks Catalog's providers may ask them: present exactly with it.
+    pub catalog_providers: Option<provider_scopes::Settings>,
     /// The account the jobs that send notifications email with. None with one of
     /// them is a worker that sends no email.
     pub ses: Option<Ses>,
@@ -204,6 +211,72 @@ fn identifier(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && !s.starts_with("pg_")
+}
+
+/// The address of a stand-in for a service, which may only be on this machine: what goes to
+/// it carries the service's key. None refuses the host; `Some(None)` is the service itself.
+fn stand_in(address: Option<String>) -> Option<Option<String>> {
+    let Some(address) = address else {
+        return Some(None);
+    };
+    let url = Url::parse(&address).ok()?;
+    let here = matches!(url.host_str()?, "localhost" | "127.0.0.1" | "[::1]");
+    here.then_some(Some(address))
+}
+
+/// The merchant account of the lanes that ask Google, if there are any. None for anything the
+/// incumbent's configuration refuses, above all a live sync nobody approved, and for a setting
+/// that has no use: an account while the sync is off, or a credential that would not be sent.
+pub fn merchant_account(
+    asked: bool,
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<Option<Merchant>> {
+    let reach = get(jobs::MERCHANT_REACH);
+    let account = jobs::MERCHANT.map(&get);
+    let approval = get(jobs::MERCHANT_APPROVAL);
+    let credential = get(jobs::MERCHANT_CREDENTIAL);
+    let base = stand_in(get(jobs::MERCHANT_BASE))?;
+    let others = [&approval, &credential, &base];
+    let alone = account.iter().chain(others).all(Option::is_none);
+    let named = |reach: &str| {
+        let [
+            Some(account),
+            Some(data_source),
+            Some(country),
+            Some(language),
+            Some(feed_label),
+            Some(secret_name),
+        ] = &account
+        else {
+            return None;
+        };
+        let settings = merchant::Settings {
+            account,
+            data_source,
+            country,
+            language,
+            feed_label,
+            secret_name,
+        };
+        // One that is given names a record, in a dry run too.
+        let approval = match &approval {
+            Some(reference) => Some(Approval::recorded(reference)?),
+            None => None,
+        };
+        match (reach, approval, &credential, &base) {
+            ("dry-run", _, None, None) => Merchant::dry_run(settings),
+            ("live", Some(approval), Some(credential), base) => {
+                Merchant::live(settings, approval, credential, base.as_deref())
+            }
+            _ => None,
+        }
+    };
+    match reach.as_deref() {
+        None if !asked && alone => Some(None),
+        Some("off") if asked && alone => Some(Some(Merchant::off())),
+        Some(reach) if asked => named(reach).map(Some),
+        _ => None,
+    }
 }
 
 impl Config {
@@ -357,6 +430,7 @@ impl Config {
                 _ => return None,
             };
         let embeds = jobs.iter().any(|j| j.job.name() == jobs::EMBEDDING);
+        let voyage_base = stand_in(get(jobs::VOYAGE_BASE))?;
         let voyage = match jobs::VOYAGE.map(&get) {
             [
                 Some(key),
@@ -376,9 +450,11 @@ impl Config {
                     backoff: millis(&backoff)?,
                     longest_backoff: millis(&longest_backoff)?,
                 };
-                Some(Voyage::new(&key, None, settings)?)
+                Some(Voyage::new(&key, voyage_base.as_deref(), settings)?)
             }
-            settings if !embeds && settings.iter().all(Option::is_none) => None,
+            settings if !embeds && settings.iter().chain([&voyage_base]).all(Option::is_none) => {
+                None
+            }
             _ => return None,
         };
         let queues = jobs.iter().any(|j| jobs::QUEUING.contains(&j.job.name()));
@@ -394,7 +470,19 @@ impl Config {
             settings if !queues && settings.iter().all(Option::is_none) => None,
             _ => return None,
         };
+        let lists = jobs.iter().any(|j| j.job.name() == jobs::LISTING);
+        // Each is given, set or not: one that is missing may have stopped a provider.
+        if jobs::catalog_providers().any(|name| get(name).is_some() != lists) {
+            return None;
+        }
+        let catalog_providers = if lists {
+            Some(provider_scopes::Settings::read(&get, None).ok()?)
+        } else {
+            None
+        };
         let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
+        let asks = |job: &Scheduled| jobs::MERCHANDISING.contains(&job.job.name());
+        let merchant = merchant_account(jobs.iter().any(asks), &get)?;
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
             (Some("noop"), settings) if sends && settings.iter().all(Option::is_none) => None,
@@ -498,6 +586,8 @@ impl Config {
             easypost,
             voyage,
             google_shopping,
+            merchant,
+            catalog_providers,
             ses,
             targets,
             contexts,

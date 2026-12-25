@@ -21,6 +21,7 @@ function shipment(
     buyer_display_name: "Buyer",
     current_exception_type: null,
     current_exception_notes: null,
+    first_item_title: "Charizard ex",
     line_count: 1,
     total_quantity: 1,
     created_at: "2026-07-10T00:00:00.000Z",

@@ -2,13 +2,16 @@
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { SupportRequestListItem } from "./contracts";
+import type { SupportReturnEnding } from "../domain/return-ending";
+import type { CustomerSupportRequestListItem } from "./contracts";
 import { ReturnShippingStatus } from "./return-shipping-status";
 
 afterEach(cleanup);
 
-function request(labelStatus: "ready" | "failed", costPayer: "buyer" | "seller"): SupportRequestListItem {
+function request(labelStatus: "ready" | "failed", costPayer: "buyer" | "seller") {
   return {
+    order_id: "ord_1",
+    returnEnding: null,
     return_shipping: {
       return_shipment_id: "rsh_1",
       status: "ready-to-ship",
@@ -22,7 +25,7 @@ function request(labelStatus: "ready" | "failed", costPayer: "buyer" | "seller")
       ship_by_deadline_at: "2026-07-29T00:00:00.000Z",
       return_by_deadline_at: "2026-08-14T00:00:00.000Z",
     },
-  } as SupportRequestListItem;
+  } as unknown as CustomerSupportRequestListItem;
 }
 
 describe("ReturnShippingStatus", () => {
@@ -33,10 +36,63 @@ describe("ReturnShippingStatus", () => {
     expect(screen.getByText("$2.75 will be deducted from the buyer refund.")).not.toBeNull();
   });
 
-  it("shows the seller the automatic fallback without exposing the buyer label", () => {
-    render(<ReturnShippingStatus request={request("failed", "seller")} role="seller" />);
+  it("does not expose the buyer's label to the seller", () => {
+    render(<ReturnShippingStatus request={request("ready", "seller")} role="seller" />);
     expect(screen.queryByRole("link", { name: "Open return label" })).toBeNull();
-    expect(screen.getByText(/couldn't create the label automatically/i)).not.toBeNull();
     expect(screen.getByText("Return postage will be deducted from the seller balance.")).not.toBeNull();
+  });
+
+  it.each(["buyer", "seller"] as const)("promises the %s nothing about a label that failed", (role) => {
+    render(<ReturnShippingStatus request={request("failed", "seller")} role={role} />);
+    expect(screen.getByText("No return label")).not.toBeNull();
+    expect(screen.queryByText(/support will provide|deducted/i)).toBeNull();
+  });
+
+  const ended = (ending: SupportReturnEnding) => ({ ...request("ready", "seller"), returnEnding: ending });
+  const shipByDeadlineAt = "2026-07-29T00:00:00.000Z";
+  it.each([
+    [
+      { kind: "report-again", flowType: "product-damaged", reportBy: null } as const,
+      "Report the problem again",
+      "/account/support?orderId=ord_1&flow=product-damaged",
+    ],
+    [
+      { kind: "ask-support", flowType: "refund-status" } as const,
+      "Ask about your refund",
+      "/account/support?orderId=ord_1&flow=refund-status",
+    ],
+    [
+      { kind: "newer-request", supportRequestId: "sup_2", displayReference: "SUP-2" } as const,
+      "Open SUP-2",
+      "/account/support/sup_2",
+    ],
+  ])("gives the buyer of an ended return one next step: %j", (nextStep, name, href) => {
+    render(<ReturnShippingStatus request={ended({ reason: "no-label", shipByDeadlineAt, nextStep })} role="buyer" />);
+    expect(screen.getByText("Return ended")).not.toBeNull();
+    expect(screen.getByText("The refund for this return hasn't been sent.")).not.toBeNull();
+    expect(screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      [name, href],
+    ]);
+    expect(screen.queryByText(/deducted|Tracking/)).toBeNull();
+  });
+
+  it("tells the seller of an ended return why, with nothing to do", () => {
+    render(
+      <ReturnShippingStatus request={ended({ reason: "cancelled", shipByDeadlineAt, nextStep: null })} role="seller" />,
+    );
+    expect(screen.getByText("The return was cancelled.")).not.toBeNull();
+    expect(screen.getByText("No action is needed right now.")).not.toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it.each(["cancelled", "expired"])("stops waiting for a label when the return is %s", (status) => {
+    const open = request("failed", "seller").return_shipping!;
+    const shipping = { ...open, status, label_status: "pending" };
+    render(
+      <ReturnShippingStatus request={{ ...request("failed", "seller"), return_shipping: shipping }} role="buyer" />,
+    );
+    expect(screen.getByText("No return label")).not.toBeNull();
+    expect(screen.queryByText("Creating label")).toBeNull();
+    expect(screen.queryByText(/deducted/i)).toBeNull();
   });
 });

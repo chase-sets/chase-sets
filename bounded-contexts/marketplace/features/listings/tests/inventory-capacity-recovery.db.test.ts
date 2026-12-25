@@ -100,6 +100,8 @@ describeDb("inventory capacity recovery through stored events and projections", 
       ).toHaveLength(0);
       const pause = (await f.events("lst_one")).find((e) => e.eventType === "marketplace.listing.paused");
       expect(pause?.performedByUserId).toBe("usr_marketplace_system");
+      // The seller's own tenant, so the pause belongs to the Listing's history like every other change.
+      expect(pause).toMatchObject({ tenantId: "tnt_identity", forAccountId: "acc_seller" });
       const shortageCount = await f.count();
       await f.reconcile();
       expect(await f.count()).toBe(shortageCount);

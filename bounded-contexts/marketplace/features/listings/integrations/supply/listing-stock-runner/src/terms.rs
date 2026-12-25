@@ -1,6 +1,9 @@
 //! `resolveListingTerms` and the fee-lock tranche it gives added units.
 use crate::Stop;
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
 use serde_json::{Value, json};
 use std::fmt;
 
@@ -59,6 +62,21 @@ pub struct Policy {
     pub shipping: Option<i32>,
 }
 
+/// Whether a founders window covers `at`: its start is in it and its end is not.
+/// The end is read once the window has begun.
+fn covers((start, end): &(Option<String>, Option<String>), at: &str) -> Result<bool, Stop> {
+    let ms = |text: &str| match time::parse(text) {
+        Parsed::Ms(ms) => Ok(ms),
+        Parsed::NaN => Err(Stop::Poison),
+        Parsed::Unknown => Err(Stop::Stall),
+    };
+    let (Some(start), Some(end)) = (start, end) else {
+        return Ok(false);
+    };
+    let at = ms(at)?;
+    Ok(ms(start)? <= at && ms(end)? > at)
+}
+
 /// `addedUnitsFeeLock`: `units` at the terms in force `at`, for a listing at
 /// `price`. An agreement comes before the schedule, one value at a time.
 pub fn tranche(
@@ -76,14 +94,8 @@ pub fn tranche(
     if !sells || (schedule.is_none() && agreement.is_none()) {
         return Err(Stop::Poison);
     }
-    // The incumbent compares PostgreSQL's text with an ISO one, so a window that
-    // starts or ends today is decided by the character after the date.
-    let founder = matches!(
-        &account.founders,
-        (Some(start), Some(end)) if start.as_str() <= at && end.as_str() > at
-    );
     let free = |p: &Policy| p.bps == Some(0) && p.fixed.as_deref() == Some("0.00");
-    if founder && !agreement.is_some_and(free) {
+    if covers(&account.founders, at)? && !agreement.is_some_and(free) {
         return Err(Stop::Poison);
     }
 

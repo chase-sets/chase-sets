@@ -30,3 +30,10 @@ tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_jso
 chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
 bytes = { version = "1", optional = true }
+
+[dev-dependencies]
+url = "2"
+
+[[example]]
+name = "durable_job_lane_runner_parity"
+required-features = ["native-postgres"]

@@ -8,7 +8,9 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::Callout;
 use platform::{
+    buttons::{outline, primary},
     surface::{Elevation, Surface},
     ui::{
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -19,7 +21,7 @@ use platform::{
 use crate::{
     growth::google_shopping::{FILTERS, Job, LIMITS, REFRESH_DAYS, Row, ShoppingScreen, url},
     text::{Gro, Ops},
-    views::{LiveStatus, LiveWords},
+    views::{LiveStatus, LiveWords, small, toned_by_name},
 };
 
 /// admin-web's launch gate for live Merchant writes.
@@ -144,9 +146,9 @@ fn live_words(o: Ops) -> LiveWords {
 }
 
 /// A status as a badge: the API's words, in a tone.
-#[component(css = GoogleShoppingPage)]
+#[component]
 fn Badge<'a>(words: &'a str, tone: &'static str) -> impl Render {
-    html! { <span class={Badge} data-tone={tone}>{words}</span> }
+    html! { <span class={toned_by_name(tone)} data-tone={tone}>{words}</span> }
 }
 
 #[component(css = GoogleShoppingPage)]
@@ -211,7 +213,7 @@ fn JobPart<'a>(t: Gro, id: &'a str, job: Option<&'a Job>) -> impl Render {
                 <Figure label={t.gs_job_excluded()} value={n(progress.excluded)} />
             </dl>
             if let Some(message) = job.and_then(|j| j.error_message.as_deref()) {
-                <p class={(Alert, Words)} role="alert">{message}</p>
+                <p class={Callout::DANGER} role="alert">{message}</p>
             }
         </section>
     }
@@ -262,11 +264,11 @@ fn Detail<'a>(t: Gro, row: &'a Row, view: &'a url::View) -> impl Render {
             <div class={Line}>
                 <h2 class={(Heading, Words)} id="gs-detail">{title}</h2>
                 <div class={Actions}>
-                    <button type="button" class={(Button, Secondary, Small)} disabled>{t.gs_targeted_retry_gated()}</button>
-                    <a class={(Button, Secondary, Small)} href={LIVE_GATE} target="_blank" rel="noreferrer">
+                    <button type="button" class={small::outline()} disabled>{t.gs_targeted_retry_gated()}</button>
+                    <a class={small::outline()} href={LIVE_GATE} target="_blank" rel="noreferrer">
                         {t.gs_live_gate_action()}
                     </a>
-                    <a class={(Button, Secondary, Small)} href={close}>{t.gs_close_detail()}</a>
+                    <a class={small::outline()} href={close}>{t.gs_close_detail()}</a>
                 </div>
             </div>
             <a class={Words} href={&row.canonical_url} target="_blank" rel="noreferrer">{t.gs_public_listing()}</a>
@@ -418,7 +420,7 @@ fn FeedRow<'a>(t: Gro, row: &'a Row, screen: &'a ShoppingScreen) -> impl Render 
             </td>
             <td>
                 <CellLabel>{t.gs_action()}</CellLabel>
-                <a class={(Button, Secondary, Small)} href={&inspect}>{t.gs_inspect()}</a>
+                <a class={small::outline()} href={&inspect}>{t.gs_inspect()}</a>
             </td>
         </tr>
     }
@@ -472,31 +474,31 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
             </header>
             <div class={Actions}>
                 <form method="post" action={&action}>
-                    <button type="submit" class={Button} name="intent" value="dry-run-full-sync">
+                    <button type="submit" class={primary()} name="intent" value="dry-run-full-sync">
                         {t.gs_dry_run_full_sync()}
                     </button>
                 </form>
                 <form method="post" action={&action}>
-                    <button type="submit" class={(Button, Secondary)} name="intent" value="dry-run-maintenance-sync">
+                    <button type="submit" class={outline()} name="intent" value="dry-run-maintenance-sync">
                         {t.gs_dry_run_maintenance()}
                     </button>
                 </form>
                 <form method="post" action={&action}>
-                    <button type="submit" class={(Button, Secondary)} name="intent" value="dry-run-diagnostics-refresh">
+                    <button type="submit" class={outline()} name="intent" value="dry-run-diagnostics-refresh">
                         {t.gs_dry_run_diagnostics()}
                     </button>
                 </form>
-                <button type="button" class={(Button, Secondary)} disabled>{t.gs_live_full_sync_gated()}</button>
-                <button type="button" class={(Button, Secondary)} disabled>{t.gs_live_maintenance_gated()}</button>
+                <button type="button" class={outline()} disabled>{t.gs_live_full_sync_gated()}</button>
+                <button type="button" class={outline()} disabled>{t.gs_live_maintenance_gated()}</button>
                 if screen.links.projections {
-                    <a class={(Button, Secondary)} href={projections}>{t.gs_projections()}</a>
+                    <a class={outline()} href={projections}>{t.gs_projections()}</a>
                 }
-                <a class={(Button, Secondary)} href={RUNBOOK} target="_blank" rel="noreferrer">{t.gs_runbook()}</a>
+                <a class={outline()} href={RUNBOOK} target="_blank" rel="noreferrer">{t.gs_runbook()}</a>
             </div>
             if let Some(error) = &screen.error {
-                <p class={(Alert, Words)} role="alert">{error}</p>
+                <p class={Callout::DANGER} role="alert">{error}</p>
             } else if let Some(said) = notice(t, &screen.queued) {
-                <p class={(Done, Words)} role="status">{said}</p>
+                <p class={Callout::SUCCESS} role="status">{said}</p>
             }
             if let Some(id) = job {
                 if following {
@@ -509,7 +511,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                     <Badge words={t.gs_live_gate_badge()} tone="warning" />
                     <span class={Strong}>{t.gs_live_gate_message()}</span>
                 </p>
-                <a class={(Button, Secondary, Small)} href={LIVE_GATE} target="_blank" rel="noreferrer">
+                <a class={small::outline()} href={LIVE_GATE} target="_blank" rel="noreferrer">
                     {t.gs_live_gate_action()}
                 </a>
             </div>
@@ -580,9 +582,9 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                         </select>
                     </label>
                     <div class={Actions}>
-                        <button type="submit" class={Button}>{t.gs_apply_filters()}</button>
+                        <button type="submit" class={primary()}>{t.gs_apply_filters()}</button>
                         if view.applied() {
-                            <a class={(Button, Secondary)} href={url::Shopping::default()}>{t.gs_clear_filters()}</a>
+                            <a class={outline()} href={url::Shopping::default()}>{t.gs_clear_filters()}</a>
                         }
                     </div>
                 </form>

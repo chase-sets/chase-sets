@@ -282,10 +282,12 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner",
   "bounded-contexts/catalog/features/product-measures/read-model/measure-resolution-runner",
   "bounded-contexts/catalog/features/product-measures/read-model/measures-runner",
+  "bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner",
   "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner",
   "bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner",
   "bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner",
   "bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner",
+  "bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner",
   "bounded-contexts/channels/features/connection-health/api/connection-health-runner",
   "bounded-contexts/channels/features/connections/read-model/connection-runner",
   "bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner",
@@ -463,6 +465,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
+  "bounded-contexts/pricing/support/runtime-support/native-js-math",
   "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
   "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
   "bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner",
@@ -502,6 +505,7 @@ const categoryHostImagePatterns = categoryHostImageCrates.map(
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
 const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
+  /^deployables\/platform-api\/native\//,
 ];
 const imageAssetPatterns = [
   /^\.dockerignore$/,

@@ -92,6 +92,9 @@ infrastructure/**/target
 !bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/*.rs
 !bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/Cargo.lock
+!bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/**/*.rs
+!bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/**/Cargo.toml
+!bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/**/Cargo.lock
 !bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/*.rs
 !bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/Cargo.lock
@@ -104,6 +107,9 @@ infrastructure/**/target
 !bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner/**/*.rs
 !bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner/**/Cargo.toml
 !bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner/**/Cargo.lock
+!bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner/**/*.rs
+!bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner/**/Cargo.toml
+!bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner/**/Cargo.lock
 !bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/*.rs
 !bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/Cargo.toml
 !bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/Cargo.lock
@@ -637,6 +643,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/*.rs
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/Cargo.lock
+!bounded-contexts/pricing/support/runtime-support/native-js-math/**/*.rs
+!bounded-contexts/pricing/support/runtime-support/native-js-math/**/Cargo.toml
+!bounded-contexts/pricing/support/runtime-support/native-js-math/**/Cargo.lock
 !bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/*.rs
 !bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/Cargo.toml
 !bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/Cargo.lock
@@ -750,10 +759,12 @@ bounded-contexts/catalog/features/fields/read-model/field-runner/**/target
 bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner/**/target
 bounded-contexts/catalog/features/product-measures/read-model/measure-resolution-runner/**/target
 bounded-contexts/catalog/features/product-measures/read-model/measures-runner/**/target
+bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/**/target
 bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner/**/target
 bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner/**/target
 bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner/**/target
 bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner/**/target
+bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner/**/target
 bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/target
 bounded-contexts/channels/features/connections/read-model/connection-runner/**/target
 bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/target
@@ -931,6 +942,7 @@ bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-
 bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner/**/target
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target
+bounded-contexts/pricing/support/runtime-support/native-js-math/**/target
 bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/target
 bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/target
 bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/target
@@ -962,6 +974,8 @@ infrastructure/platform-runtime/native/**/target
 infrastructure/ses-email/native/**/target
 infrastructure/stripe-connect/native/**/target
 deployables/platform-worker/native/**/target
+# No image runs the native platform API host yet.
+deployables/platform-api/native
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy
 # policy compile in the build stage still reads the pilot sources its facts cite, so exactly those
 # files come back for it; the runtime stage deletes them again. A cited path this file excludes

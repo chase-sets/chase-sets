@@ -7,8 +7,18 @@ import type { RefundId } from "../../../../support/runtime-support/common";
 import type { RefundServices } from "../../api/runtime";
 import type { RefundCausationInput } from "../../domain/causation";
 import { refundIdForRemedy, refundIdForSupportRequest } from "../../domain/causation";
-import { getCapturedPaymentByOrderId, getOrderPaymentInput } from "../../../payments/read-model/queries";
-import { recordRefundEffectFailure } from "../refund-effect-retry";
+import {
+  awaitOrderInputForRefundEffect,
+  readCapturedPaymentForRefundEffect,
+  reserveRefundForEffect,
+} from "../refund-effect-retry";
+import {
+  decideRefundEffectInTurn,
+  deliverRefundEffectEvent,
+  type RefundEffectDecider,
+  type RefundEffectDecisionEvent,
+} from "../refund-effect-waits";
+import { getOrderPaymentInput } from "../../../payments/read-model/queries";
 import {
   moneyToCents,
   centsToMoneyAmount,
@@ -63,6 +73,23 @@ function remainingRefundableOrderAmount(
   return clampMoneyDifference(cap, refunded);
 }
 
+/**
+ * The captured payment and the total of the order a support refund is for, or null when no captured
+ * payment is recorded for it. Both are written by projections that run on their own, so a capture
+ * that is recorded and not on the payment page yet, or an order with a captured payment that
+ * Payments has not read yet, puts the decision off instead of being taken as absent.
+ */
+async function readOrderForSupportRefund(db: PgQueryable, refunds: RefundServices, orderId: string) {
+  const orderInput = await getOrderPaymentInput(db, orderId);
+  const payment = await readCapturedPaymentForRefundEffect(db, refunds, {
+    orderId,
+    buyerAccountId: orderInput?.buyer_account_id ?? null,
+  });
+  if (!payment) return null;
+  if (!orderInput) return awaitOrderInputForRefundEffect(orderId, "the creation");
+  return { payment, orderInput };
+}
+
 export function createPaymentsSupportRefundEffectId(supportRequestId: string): string {
   return `sre_${supportRequestId.replace(/^sup_/, "")}`;
 }
@@ -91,7 +118,14 @@ async function insertSkippedSupportRefundEffect(
        created_at,
        updated_at
      ) VALUES ($1, $2, $3, $4, $5, NULL, 'skipped', $6, $7, $7)
-     ON CONFLICT (support_request_id) DO NOTHING`,
+     ON CONFLICT (support_request_id) DO UPDATE
+     SET payment_id = EXCLUDED.payment_id,
+         resolution_type = EXCLUDED.resolution_type,
+         requested_amount = NULL,
+         status = EXCLUDED.status,
+         failure_message = EXCLUDED.failure_message,
+         updated_at = EXCLUDED.updated_at
+     WHERE payments_support_refund_effects.status = 'awaiting-source'`,
     [
       params.supportRequestId,
       createPaymentsSupportRefundEffectId(params.supportRequestId),
@@ -138,7 +172,7 @@ async function claimSupportRefundEffect(
          status = EXCLUDED.status,
          failure_message = NULL,
          updated_at = EXCLUDED.updated_at
-     WHERE payments_support_refund_effects.status = 'failed'
+     WHERE payments_support_refund_effects.status IN ('failed', 'awaiting-source')
      RETURNING support_request_id, refund_id`,
     [
       params.supportRequestId,
@@ -179,7 +213,14 @@ async function insertPendingReturnRefundEffect(
        created_at,
        updated_at
      ) VALUES ($1, $2, $3, $4, 'return-for-refund', $5, 'awaiting-return', NULL, $6, $6)
-     ON CONFLICT (support_request_id) DO NOTHING`,
+     ON CONFLICT (support_request_id) DO UPDATE
+     SET payment_id = EXCLUDED.payment_id,
+         resolution_type = EXCLUDED.resolution_type,
+         requested_amount = EXCLUDED.requested_amount,
+         status = EXCLUDED.status,
+         failure_message = NULL,
+         updated_at = EXCLUDED.updated_at
+     WHERE payments_support_refund_effects.status = 'awaiting-source'`,
     [
       params.supportRequestId,
       createPaymentsSupportRefundEffectId(params.supportRequestId),
@@ -288,9 +329,11 @@ async function issueClaimedRefund(
     context: EventStoreContext;
   }>,
 ) {
-  let result: Awaited<ReturnType<RefundServices["issueRefund"]>>;
-  try {
-    result = await refunds.issueRefund(
+  // A refund that cannot be reserved fails this decision as a whole, so nothing half-recorded is
+  // left behind. A payment that is not ready yet puts the decision off; any other refusal stops
+  // the request's events until an operator has looked at it.
+  const result = await reserveRefundForEffect(() =>
+    refunds.issueRefund(
       {
         refundId: params.refundId,
         paymentId: params.paymentId as PaymentId,
@@ -301,17 +344,8 @@ async function issueClaimedRefund(
         capToRemainingRefundable: params.capToRemainingRefundable ?? false,
       },
       params.context,
-    );
-  } catch (error) {
-    await recordRefundEffectFailure(db, {
-      table: "payments_support_refund_effects",
-      keyColumn: "support_request_id",
-      keyValue: params.supportRequestId,
-      failureMessage: error instanceof Error ? error.message : "Support refund failed.",
-      now: new Date().toISOString(),
-    });
-    return;
-  }
+    ),
+  );
 
   if (result.outcome === "not-refundable") {
     await db.query(
@@ -326,14 +360,43 @@ async function issueClaimedRefund(
     return;
   }
 
-  if (result.outcome === "gateway-failed") {
-    await recordRefundEffectFailure(db, {
-      table: "payments_support_refund_effects",
-      keyColumn: "support_request_id",
-      keyValue: params.supportRequestId,
-      failureMessage: result.failureMessage,
-      now: new Date().toISOString(),
-    });
+  if (result.outcome === "parked") {
+    // The refund waits for an operator to resume it. Later events of the request still go through.
+    await db.query(
+      `UPDATE payments_support_refund_effects
+       SET status = 'manual-review',
+           payment_id = $2,
+           refund_id = $3,
+           requested_amount = $4,
+           failure_message = $5,
+           updated_at = $6
+       WHERE support_request_id = $1
+         AND status = 'processing'`,
+      [
+        params.supportRequestId,
+        params.paymentId,
+        result.refundId,
+        result.amount,
+        result.reason,
+        new Date().toISOString(),
+      ],
+    );
+    return;
+  }
+
+  if (result.outcome === "reserved") {
+    // The refund is recorded with a fixed amount and is submitted after this event commits. The
+    // effect stays in progress until the processor has it, so a redelivery never reserves again.
+    await db.query(
+      `UPDATE payments_support_refund_effects
+       SET payment_id = $2,
+           refund_id = $3,
+           requested_amount = $4,
+           updated_at = $5
+       WHERE support_request_id = $1
+         AND status = 'processing'`,
+      [params.supportRequestId, params.paymentId, result.refundId, result.amount, new Date().toISOString()],
+    );
     return;
   }
 
@@ -350,10 +413,24 @@ async function issueClaimedRefund(
   );
 }
 
-export function buildPaymentsSupportRefundEffectHandlers(
-  db: PgQueryable,
-  refunds: RefundServices,
-): ProjectorHandlerMap {
+/**
+ * Waits until no refund decision of the label's support request is under way. A decision copies the
+ * postage of a label that is ready, and Payment reconciliation can make one while a label report is
+ * delivered. Without a turn each could miss what the other wrote, and the buyer's postage with it.
+ */
+async function takeReturnLabelTurn(db: PgQueryable, returnShipmentId: string): Promise<void> {
+  const source = await db.query<{ support_request_id: string }>(
+    `SELECT support_request_id
+     FROM payments_return_label_sources
+     WHERE return_shipment_id = $1`,
+    [returnShipmentId],
+  );
+  const supportRequestId = source.rows[0]?.support_request_id;
+  if (supportRequestId) await decideRefundEffectInTurn(db, "support", supportRequestId);
+}
+
+/** What a return label costs the buyer is kept as it is reported. These never decide a refund. */
+function supportReturnLabelHandlers(db: PgQueryable): ProjectorHandlerMap {
   return {
     "fulfillment.return-shipment.requested.v2": async (event) => {
       const data = event.data as {
@@ -378,6 +455,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         readyAt: string;
       };
       const amount = centsToMoneyAmount(data.postageAmountCents ?? 0);
+      await takeReturnLabelTurn(db, data.returnShipmentId);
       await db.query(
         `WITH source AS (
            UPDATE payments_return_label_sources
@@ -400,6 +478,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
     "fulfillment.return-shipment.label-voided.v1": async (event) => {
       const data = event.data as { returnShipmentId: string; refundStatus: string; voidedAt: string };
       if (data.refundStatus.trim().toLowerCase() !== "refunded") return;
+      await takeReturnLabelTurn(db, data.returnShipmentId);
       await db.query(
         `WITH source AS (
            UPDATE payments_return_label_sources
@@ -418,26 +497,56 @@ export function buildPaymentsSupportRefundEffectHandlers(
         [data.returnShipmentId, data.voidedAt],
       );
     },
+  };
+}
+
+type SupportRefundDecision = (event: RefundEffectDecisionEvent) => Promise<void>;
+
+type SupportRequestResolvedData = Readonly<{
+  supportRequestId: string;
+  orderId: string;
+  resolution: Readonly<{
+    resolutionType: string;
+    refundAmount: string | null;
+    summary: string;
+    resolvedAt: string;
+  }>;
+}>;
+
+// Each of these payloads is read in one place, for the event's delivery and for its decision.
+const supportRequestResolvedData = (event: Readonly<{ data: unknown }>) => event.data as SupportRequestResolvedData;
+
+// A release that is not valid is refused here, before any refund is decided for it.
+const supportRefundReleasedFact = (event: Readonly<{ data: unknown }>) =>
+  normalizeSupportRequestRefundReleasedV1(event.data as Parameters<typeof normalizeSupportRequestRefundReleasedV1>[0]);
+
+function supportRequestIdOf(event: Readonly<{ data: unknown }>): string {
+  const { data } = event;
+  if (
+    typeof data === "object" &&
+    data !== null &&
+    "supportRequestId" in data &&
+    typeof data.supportRequestId === "string"
+  ) {
+    return data.supportRequestId;
+  }
+  throw new Error("The support event names no support request.");
+}
+
+/** The decisions a support request's events make about its refund, by event type. They are made in the order the events were recorded. */
+function supportRefundDecisions(
+  db: PgQueryable,
+  refunds: RefundServices,
+): Readonly<Record<string, SupportRefundDecision>> {
+  return {
     "support.support-request.resolved": async (event) => {
-      const data = event.data as {
-        supportRequestId: string;
-        orderId: string;
-        resolution: {
-          resolutionType: string;
-          refundAmount: string | null;
-          summary: string;
-          resolvedAt: string;
-        };
-      };
+      const data = supportRequestResolvedData(event);
       if (!refundResolutionTypes.has(data.resolution.resolutionType)) {
         return;
       }
 
-      const [payment, orderInput] = await Promise.all([
-        getCapturedPaymentByOrderId(db, data.orderId),
-        getOrderPaymentInput(db, data.orderId),
-      ]);
-      if (!payment || !orderInput) {
+      const order = await readOrderForSupportRefund(db, refunds, data.orderId);
+      if (!order) {
         await insertSkippedSupportRefundEffect(db, {
           supportRequestId: data.supportRequestId,
           orderId: data.orderId,
@@ -448,6 +557,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         });
         return;
       }
+      const { payment, orderInput } = order;
 
       const requestedAmount =
         data.resolution.resolutionType === "partial-refund"
@@ -521,9 +631,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
       // carries the authorized allocation and (for platform-funded remedies) the
       // approved coverage reference; the normalizer rejects a platform-funded
       // release that lacks coverage before any provider work is attempted.
-      const fact = normalizeSupportRequestRefundReleasedV1(
-        event.data as Parameters<typeof normalizeSupportRequestRefundReleasedV1>[0],
-      );
+      const fact = supportRefundReleasedFact(event);
 
       const existing = await db.query<{ order_id: string; payment_id: string | null; status: string }>(
         `SELECT order_id, payment_id, status
@@ -544,11 +652,8 @@ export function buildPaymentsSupportRefundEffectHandlers(
         return;
       }
 
-      const [payment, orderInput] = await Promise.all([
-        getCapturedPaymentByOrderId(db, row.order_id),
-        getOrderPaymentInput(db, row.order_id),
-      ]);
-      if (!payment || !orderInput) {
+      const order = await readOrderForSupportRefund(db, refunds, row.order_id);
+      if (!order) {
         await db.query(
           `UPDATE payments_support_refund_effects
            SET status = 'failed',
@@ -559,6 +664,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         );
         return;
       }
+      const { payment, orderInput } = order;
 
       const remainingOrderAmount = remainingRefundableOrderAmount(payment, row.order_id, orderInput.total_amount);
       if (compareMoney(remainingOrderAmount, "0.00") <= 0) {
@@ -678,11 +784,8 @@ export function buildPaymentsSupportRefundEffectHandlers(
         return;
       }
 
-      const [payment, orderInput] = await Promise.all([
-        getCapturedPaymentByOrderId(db, data.orderId),
-        getOrderPaymentInput(db, data.orderId),
-      ]);
-      if (!payment || !orderInput) {
+      const order = await readOrderForSupportRefund(db, refunds, data.orderId);
+      if (!order) {
         await db.query(
           `UPDATE payments_support_refund_effects
            SET status = 'failed',
@@ -693,6 +796,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         );
         return;
       }
+      const { payment, orderInput } = order;
 
       // Re-derive the safe-to-refund amount against live payment state: the
       // promised amount was capped once already at resolution time, but
@@ -739,5 +843,76 @@ export function buildPaymentsSupportRefundEffectHandlers(
         context: { tenantId: event.tenantId, audit: event.audit, trace: event.trace },
       });
     },
+  };
+}
+
+/** How support refund effects decide an event for one support request, on delivery and when a waiting one is taken up. */
+export function createPaymentsSupportRefundEffectDecider(
+  db: PgQueryable,
+  refunds: RefundServices,
+  options: Pick<RefundEffectDecider, "retryDelaysMs"> = {},
+): RefundEffectDecider {
+  const decisions = supportRefundDecisions(db, refunds);
+  return {
+    ...options,
+    kind: "support",
+    owner: refunds,
+    async decide(_supportRequestId, event) {
+      const decide = decisions[event.type];
+      if (!decide) throw new Error(`Support refund effects do not decide on ${event.type}.`);
+      await decide(event);
+    },
+  };
+}
+
+export function buildPaymentsSupportRefundEffectHandlers(
+  db: PgQueryable,
+  refunds: RefundServices,
+  options: Pick<RefundEffectDecider, "retryDelaysMs"> = {},
+): ProjectorHandlerMap {
+  const decider = createPaymentsSupportRefundEffectDecider(db, refunds, options);
+  const deliver = async (
+    event: Omit<RefundEffectDecisionEvent, "type">,
+    type: string,
+    supportRequestId: string,
+    placeholder: Readonly<{ orderId: string; resolutionType: string }> | null = null,
+  ) => {
+    const askAgain = await deliverRefundEffectEvent(
+      db,
+      decider,
+      {
+        kind: "support",
+        key: supportRequestId,
+        placeholder: placeholder && {
+          ...placeholder,
+          refundEffectId: createPaymentsSupportRefundEffectId(supportRequestId),
+        },
+      },
+      { ...event, type },
+    );
+    if (askAgain) throw askAgain;
+  };
+  const ofRequest = (type: string) => async (event: Omit<RefundEffectDecisionEvent, "type">) =>
+    deliver(event, type, supportRequestIdOf(event));
+
+  return {
+    ...supportReturnLabelHandlers(db),
+    "support.support-request.resolved": async (event) => {
+      const data = supportRequestResolvedData(event);
+      // A resolution that refunds nothing records no effect, so it never waits and is never kept.
+      if (!refundResolutionTypes.has(data.resolution.resolutionType)) return;
+      await deliver(event, "support.support-request.resolved", data.supportRequestId, {
+        orderId: data.orderId,
+        resolutionType: data.resolution.resolutionType,
+      });
+    },
+    "support.support-request.refund-released.v1": async (event) => {
+      // A release that is not valid fails here, before it is decided or kept.
+      const fact = supportRefundReleasedFact(event);
+      await deliver(event, "support.support-request.refund-released.v1", fact.supportRequestId);
+    },
+    "support.support-request.return-delivered": ofRequest("support.support-request.return-delivered"),
+    "support.support-request.return-condition-disputed": ofRequest("support.support-request.return-condition-disputed"),
+    "support.support-request.return-refund-released": ofRequest("support.support-request.return-refund-released"),
   };
 }

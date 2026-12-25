@@ -176,10 +176,10 @@ it("keeps sibling filters, selections, ordering and market counts on real incumb
   const bindings = (item: Result) => item.read.statement.bindings;
   expect(bindings(field).slice(-2)).toEqual(["material", ["gloss"]]);
   expect(bindings(field).filter((value) => value === "material")).toHaveLength(1);
-  expect(bindings(field)).toContain("rarity");
+  expect(bindings(field)).toContainEqual(["6:raritystandard"]);
   expect(sql(field)).toContain("CASE WHEN sort_kind = 'date-desc' THEN sort_value END");
   expect(bindings(reference).slice(-2)).toEqual(["set", ["sv4"]]);
-  expect(bindings(reference)).toContain("series");
+  expect(bindings(reference)).toContainEqual(["6:seriesseries a"]);
   expect(sql(reference)).toContain("selected_market.total_visible_quantity > 0");
   expect(bindings(empty).slice(-2)).toEqual(["finish", []]);
   expect(sql(sortOnly)).toContain("selected_market.catalog_catalog_item_id = item.catalog_item_id");
@@ -233,7 +233,9 @@ it("refuses market-unit, option-slot, sibling-scope, limit and selected-value ch
     );
   });
   wrong(0, ({ read }) => {
-    read.statement.bindings = read.statement.bindings.filter((value) => value !== "rarity");
+    read.statement.bindings = read.statement.bindings.filter(
+      (value) => !(Array.isArray(value) && value[0] === "6:raritystandard"),
+    );
   });
   wrong(3, ({ read }) => {
     read.statement.sql = read.statement.sql.replace("facet_rank <= 50", "facet_rank <= 49");

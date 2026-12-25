@@ -73,6 +73,10 @@
   justify-content: space-between;
 }
 .gate p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
   margin: 0;
 }
 .small {
@@ -135,90 +139,10 @@
   font: inherit;
   font-weight: 400;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  justify-self: start;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-.button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-background);
-  color: var(--color-text);
-}
-.small.button {
-  min-height: 2.25rem;
-  margin: 0;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-  color: var(--color-text);
-}
 .pills {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-}
-.badge {
-  display: inline-flex;
-  align-items: center;
-  max-inline-size: 100%;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-  border-color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  border-color: var(--color-warning);
-}
-.badge[data-tone="danger"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  border-color: var(--color-danger);
-}
-.badge[data-tone="info"] {
-  background: var(--color-info-soft);
-  color: var(--color-info);
-  border-color: var(--color-info);
-}
-.alert {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-}
-.done {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-success);
-  border-radius: var(--radius-lg);
-  background: var(--color-success-soft);
-  font-weight: 600;
 }
 .scroll {
   overflow-x: auto;
@@ -246,7 +170,14 @@
   min-inline-size: 8rem;
 }
 .table td.words {
-  min-inline-size: 14rem;
+  min-inline-size: 13rem;
+}
+/* The last column is a button, which is as wide as its words. */
+.table td:last-child {
+  min-inline-size: 0;
+}
+.table [data-tone] {
+  white-space: nowrap;
 }
 .table tr:last-child td {
   border-bottom: 0;
@@ -279,12 +210,5 @@
   }
   .table tbody tr:not(:last-child) {
     border-bottom: 1px solid var(--color-border);
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small.button {
-    min-height: var(--control-height-sm);
   }
 }

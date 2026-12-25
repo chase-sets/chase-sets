@@ -123,7 +123,7 @@ async function context(options = {}) {
 }
 const main = (page) => page.evaluate(() => document.querySelector("main")?.innerText.replace(/\s+/g, " ") ?? "");
 async function openSettings(page) {
-  const settings = page.locator("details:has(> summary #time-away-title)");
+  const settings = page.locator("[data-time-away] details");
   if (!(await settings.evaluate((node) => node.open))) await settings.locator("summary").click();
 }
 
@@ -277,11 +277,17 @@ try {
   {
     const { ctx, page, problems } = await context({ javaScriptEnabled: false, refusals: true });
     await page.goto(`${base}/account/listings`);
-    await page.getByLabel("Status").selectOption("draft");
-    await submit(page, page.getByRole("button", { name: "Apply filters" }));
+    await submit(
+      page,
+      page.locator('[aria-labelledby="health-title"]').getByRole("link", { name: "Draft", exact: true }),
+    );
+    await page.getByRole("searchbox", { name: "Search by title" }).fill("a");
+    await submit(page, page.locator("[data-listings-search]").getByRole("button", { name: "Search", exact: true }));
     check(
-      page.url().includes("status=draft") && (await main(page)).includes("Status: Draft"),
-      "the filters are a GET form with chips",
+      page.url().includes("status=draft") &&
+        page.url().includes("search=a") &&
+        (await main(page)).includes("Status: Draft"),
+      "a status tile is a link, and the search is a GET form that keeps it, with chips",
     );
     if (before.availability?.status === "available" && !before.availability.away_window_starts_at) {
       await page.goto(`${base}/account/listings`);

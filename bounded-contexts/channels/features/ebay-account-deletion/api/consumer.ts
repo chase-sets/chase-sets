@@ -4,6 +4,7 @@ import { RowLeaseLostError, tryWithRowLease, type RowLease } from "@chase-sets/e
 import type { ConnectionEpochs } from "../../connections/api/owner-epochs";
 import type { ConnectorFeedServices } from "../../connector-feed/api/runtime";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
+import { forgetEbaySeller } from "../../ebay-connection/read-model/binding";
 import { ebayReceiptRetention } from "../domain/policy";
 import { ebayDeletionConsumerLeaseTable } from "../read-model/consumer-schema";
 import { EbayReceiptError, parseEbaySubjectFingerprint } from "../domain/subject";
@@ -83,12 +84,7 @@ export function createEbayAccountDeletionConsumer(deps: {
             deps.context(target.account_id),
             "unconfirmed",
           );
-          await db.query("DELETE FROM channels_ebay_listing_checks WHERE binding_id=$1", [target.binding_id]);
-          await db.query(
-            `UPDATE channels_ebay_seller_bindings SET subject_fingerprint=NULL,subject_key_id=NULL,
-                iv=NULL,ciphertext=NULL,tag=NULL WHERE binding_id=$1`,
-            [target.binding_id],
-          );
+          await forgetEbaySeller(db, target.binding_id);
           await db.query(
             `INSERT INTO channels_ebay_account_deletion_completions
                 (notification_id,connection_id,acted_at,remote_revocation)

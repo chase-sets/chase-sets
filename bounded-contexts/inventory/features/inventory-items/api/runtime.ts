@@ -2,6 +2,7 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { EventStreamInvalidHistoryError } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -24,7 +25,12 @@ import {
   type InventoryGradedClassification,
 } from "../integrations/catalog/graded-selection";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
-import { assert, InventoryDomainError, normalizeOptionalText } from "../../../support/runtime-support/common";
+import {
+  assert,
+  InventoryDomainError,
+  normalizeOptionalText,
+  StockHistoryUnreadableError,
+} from "../../../support/runtime-support/common";
 import { parseReceiptCost, type ReceiptCost, type ReceiptEntry } from "../domain/receipt-cost";
 import { correctReceiptCost, readReceiptHistory } from "./receipt-history";
 import {
@@ -171,6 +177,8 @@ export type InventoryItemServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ itemId: string; version: number; receiptEntryId?: string }>;
   listItems: (params: Parameters<typeof listInventoryItems>[1]) => ReturnType<typeof listInventoryItems>;
+  /** One item's total from its own events, for a caller that can't wait for the stock list to show it. */
+  readCurrentTotal: (params: Readonly<{ accountId: AccountId; itemId: string }>) => Promise<number>;
   getItem: (
     itemId: string,
     accountId: string,
@@ -471,6 +479,14 @@ export function createInventoryItemRuntime(
       };
     },
     listItems: (params) => listInventoryItems(deps.db, params),
+    readCurrentTotal: async ({ accountId, itemId }) => {
+      const { state } = await repository.load(`inventory.item-${itemId}`).catch((error: unknown) => {
+        const unreadable = error instanceof EventStreamInvalidHistoryError || error instanceof InventoryDomainError;
+        throw unreadable ? new StockHistoryUnreadableError() : error;
+      });
+      if (state.id !== itemId || state.accountId !== accountId) throw new StockHistoryUnreadableError();
+      return state.totalQuantity;
+    },
     getItem: async (itemId, accountId) => {
       const item = await getInventoryItem(deps.db, itemId, accountId);
       if (!item) return null;
