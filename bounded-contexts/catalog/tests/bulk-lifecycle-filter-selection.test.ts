@@ -1,10 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { Hono, type Env } from "hono";
+import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { blueprintRoutes } from "../features/blueprints/api/route";
 import { listBlueprintIds, listBlueprints } from "../features/blueprints/read-model/queries";
+import { catalogItemRoutes } from "../features/catalog-items/api/route";
+import { categoryRoutes } from "../features/categories/api/route";
 import { listCategories, listCategoryIds } from "../features/categories/read-model/queries";
+import { componentRoutes } from "../features/components/api/route";
 import { listComponentIds, listComponents } from "../features/components/read-model/queries";
+import { dimensionRoutes } from "../features/dimensions/api/route";
 import { listDimensionIds, listDimensions } from "../features/dimensions/read-model/queries";
+import { fieldRoutes } from "../features/fields/api/route";
 import { listFieldIds, listFields } from "../features/fields/read-model/queries";
+import { referenceDataRoutes } from "../features/reference-data/api/route";
 import {
   listReferenceRecordIds,
   listReferenceRecords,
@@ -97,6 +105,43 @@ describe("selecting every record a list filter matches", () => {
     await expect(bulk.preview(selection, "publish")).resolves.toMatchObject({ total: MATCHES, ready_count: MATCHES });
     await expect(bulk.execute(selection, "publish", {} as never)).resolves.toMatchObject({ succeeded_count: MATCHES });
     expect(new Set(changed).size).toBe(MATCHES);
+  });
+});
+
+type Routes = (services: never, jobs: never) => Hono<Env>;
+
+describe("asking for a bulk change by filter", () => {
+  it.each([
+    ["Blueprints", blueprintRoutes, "/bulk-lifecycle", "bulkLifecycle"],
+    ["Categories", categoryRoutes, "/bulk-lifecycle", "bulkLifecycle"],
+    ["Components", componentRoutes, "/bulk-lifecycle", "bulkLifecycle"],
+    ["Dimensions", dimensionRoutes, "/bulk-lifecycle", "bulkLifecycle"],
+    ["Fields", fieldRoutes, "/bulk-lifecycle", "bulkLifecycle"],
+    ["Reference Types", referenceDataRoutes, "/reference-types/bulk-lifecycle", "referenceTypeBulkLifecycle"],
+    ["Reference Records", referenceDataRoutes, "/reference-records/bulk-lifecycle", "referenceRecordBulkLifecycle"],
+    ["Catalog Items", catalogItemRoutes, "/bulk-lifecycle", "bulkLifecycle"],
+    ["Catalog Item edits", catalogItemRoutes, "/bulk-edit", "bulkLifecycle"],
+  ] as const)("keeps the %s that match then, not the filter", async (_name, routes, path, operations) => {
+    const matched = { mode: "ids", ids: ["one", "two"] } as const;
+    const resolveSelection = vi.fn(async (_selection: unknown) => matched);
+    const enqueue = vi.fn(async (_input: { selection?: unknown }) => ({}));
+    const app = (routes as unknown as Routes)({ [operations]: { resolveSelection } } as never, { enqueue } as never);
+
+    const response = await app.request(`${path}/confirm`, {
+      method: "POST",
+      body: JSON.stringify({
+        action: "archive",
+        operation: { action: "clearTags" },
+        selection: { mode: "filter", query: { status: "active" } },
+      }),
+    });
+
+    expect(response.status).toBe(202);
+    expect(resolveSelection).toHaveBeenCalledExactlyOnceWith({
+      mode: "filter",
+      query: expect.objectContaining({ status: "active" }),
+    });
+    expect(enqueue).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: matched }));
   });
 });
 

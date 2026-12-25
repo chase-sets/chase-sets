@@ -16,10 +16,12 @@ import {
 } from "@chase-sets/platform-runtime/durable-job-work-units";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { z } from "zod";
-import type {
-  BulkLifecycleExecutionOptions,
-  BulkLifecycleExecutionProgress,
-  BulkSelection,
+import {
+  normalizeBulkIds,
+  type BulkIdSelection,
+  type BulkLifecycleExecutionOptions,
+  type BulkLifecycleExecutionProgress,
+  type BulkSelection,
 } from "../runtime-support/bulk-lifecycle";
 import type { BulkEditCatalogItemOperation } from "../../features/catalog-items/api/runtime";
 import type { CatalogServices } from "./services";
@@ -40,6 +42,7 @@ export type CatalogAuthoringBulkJobKind =
 export type CatalogAuthoringBulkJobPayload = Readonly<{
   kind: CatalogAuthoringBulkJobKind;
   action: string;
+  /** Only a job queued by an earlier release still has a filter here. */
   selection?: BulkSelection<unknown>;
   itemIds?: readonly string[];
   operation?: unknown;
@@ -100,7 +103,7 @@ export type CatalogAuthoringBulkJobServices = Readonly<{
   enqueue: (input: {
     kind: CatalogAuthoringBulkJobKind;
     action: string;
-    selection?: BulkSelection<unknown>;
+    selection?: BulkIdSelection;
     itemIds?: readonly string[];
     operation?: unknown;
     context: EventStoreContext;
@@ -189,7 +192,7 @@ export function createCatalogAuthoringBulkJobServices(db: PgQueryable): CatalogA
       const payload: CatalogAuthoringBulkJobPayload = {
         kind: input.kind,
         action: input.action,
-        selection: input.selection,
+        selection: input.selection && { mode: "ids", ids: normalizeBulkIds(input.selection.ids) },
         itemIds: unitItemIds.length > 0 ? unitItemIds : input.itemIds,
         operation: input.operation,
       };
@@ -198,7 +201,7 @@ export function createCatalogAuthoringBulkJobServices(db: PgQueryable): CatalogA
           jobId: createId("job"),
           jobKind: input.kind,
           payload,
-          progress: progress("queued", 0, unitItemIds.length > 0 ? unitItemIds.length : 1),
+          progress: progress("queued", 0, unitItemIds.length > 0 ? unitItemIds.length : selectedTotal(payload)),
           eventContext: input.context,
         });
         if (unitItemIds.length > 0) {
@@ -280,6 +283,8 @@ export function createCatalogAuthoringBulkJobServices(db: PgQueryable): CatalogA
         return true;
       }
 
+      const total = selectedTotal(job.payload);
+      let reached = { completed: 0, total };
       try {
         throwIfCatalogAuthoringBulkJobCancelled(input);
         await requireCatalogAuthoringBulkJobClaim(
@@ -287,7 +292,7 @@ export function createCatalogAuthoringBulkJobServices(db: PgQueryable): CatalogA
             jobId: job.jobId,
             claimOwnerId: input.claimOwnerId,
             claimTtlMs,
-            progress: progress("running"),
+            progress: progress("running", 0, total),
           }),
         );
         const jobContext = createDurableJobExecutionContext(store, {
@@ -299,13 +304,20 @@ export function createCatalogAuthoringBulkJobServices(db: PgQueryable): CatalogA
           cancelledMessage: "Catalog authoring bulk job was cancelled.",
           claimLostMessage: "Catalog authoring bulk job claim was lost before the status update completed.",
         });
-        const result = await executeCatalogAuthoringBulkJob(input.services, job.payload, context, jobContext);
+        const options = catalogAuthoringProgressOptions(jobContext);
+        const result = await executeCatalogAuthoringBulkJob(input.services, job.payload, context, {
+          ...options,
+          onProgress: (update) => {
+            reached = update;
+            return options.onProgress?.(update);
+          },
+        });
         jobContext.throwIfCancelled();
         await requireCatalogAuthoringBulkJobClaim(
           store.complete({
             jobId: job.jobId,
             claimOwnerId: input.claimOwnerId,
-            progress: progress("completed"),
+            progress: progress("completed", total, total),
             result,
           }),
         );
@@ -317,7 +329,7 @@ export function createCatalogAuthoringBulkJobServices(db: PgQueryable): CatalogA
           store.fail({
             jobId: job.jobId,
             claimOwnerId: input.claimOwnerId,
-            progress: progress("failed"),
+            progress: progress("failed", reached.completed, reached.total),
             errorMessage: error instanceof Error ? error.message : String(error),
           }),
         );
@@ -640,9 +652,8 @@ async function executeCatalogAuthoringBulkJob(
   services: CatalogServices,
   payload: CatalogAuthoringBulkJobPayload,
   context: EventStoreContext,
-  jobContext: DurableJobExecutionContext<CatalogAuthoringBulkJobProgress, CatalogAuthoringBulkJobResult>,
+  progressOptions: BulkLifecycleExecutionOptions,
 ) {
-  const progressOptions = catalogAuthoringProgressOptions(jobContext);
   switch (payload.kind) {
     case "catalog.authoring.dimensions.lifecycle":
       return services.dimensions.bulkLifecycle.execute(
@@ -704,6 +715,11 @@ async function executeCatalogAuthoringBulkJob(
     default:
       throw new Error(`Unsupported Catalog authoring bulk job kind: ${payload.kind}`);
   }
+}
+
+/** How many records a job names; a job that still has a filter counts as one until it ends. */
+function selectedTotal(payload: CatalogAuthoringBulkJobPayload): number {
+  return payload.selection?.mode === "ids" ? uniqueStrings(payload.selection.ids).length : 1;
 }
 
 function requireSelection(payload: CatalogAuthoringBulkJobPayload): BulkSelection<never> {

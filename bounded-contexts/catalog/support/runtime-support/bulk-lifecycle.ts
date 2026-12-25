@@ -3,9 +3,9 @@ import type { CommandHandler, CommandHandlerInput } from "@chase-sets/event-core
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { CatalogDomainError } from "./common";
 
-export type BulkSelection<Query> =
-  | Readonly<{ mode: "ids"; ids: readonly string[] }>
-  | Readonly<{ mode: "filter"; query: Query }>;
+export type BulkIdSelection = Readonly<{ mode: "ids"; ids: readonly string[] }>;
+
+export type BulkSelection<Query> = BulkIdSelection | Readonly<{ mode: "filter"; query: Query }>;
 
 export type BulkLifecycleCandidateOutcome = "ready" | "blocked" | "succeeded" | "skipped" | "failed";
 
@@ -65,6 +65,11 @@ export type BulkLifecycleRow = Readonly<{
 
 export type BulkLifecycleOperations<Query, Command, State, Event extends DomainEvent> = Readonly<{
   preview: (selection: BulkSelection<Query>, action: string) => Promise<BulkLifecyclePreview>;
+  /**
+   * The records a selection names now. A job keeps these and not a filter: run again after a
+   * restart, a filter no longer finds what the job already changed, and finds what came later.
+   */
+  resolveSelection: (selection: BulkSelection<Query>) => Promise<BulkIdSelection>;
   execute: (
     selection: BulkSelection<Query>,
     action: string,
@@ -173,7 +178,14 @@ export function createBulkLifecycleOperations<Query, Command, State, Event exten
     };
   }
 
-  return { preview, execute };
+  return {
+    preview,
+    resolveSelection: async (selection) => ({
+      mode: "ids",
+      ids: normalizeBulkIds(await config.resolveIds(selection)),
+    }),
+    execute,
+  };
 }
 
 export function normalizeBulkSelection<Query>(
@@ -247,7 +259,7 @@ async function classifyCandidates<Command>(
   });
 }
 
-function normalizeBulkIds(ids: readonly string[]): string[] {
+export function normalizeBulkIds(ids: readonly string[]): string[] {
   const normalized = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
 
   if (normalized.length === 0) {

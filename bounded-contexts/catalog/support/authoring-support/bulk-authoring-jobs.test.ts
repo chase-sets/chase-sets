@@ -140,6 +140,9 @@ function workerHarness(db: PgQueryable = { query: async () => ({ rows: [] }) }) 
       .fn<DurableJobStore<CatalogAuthoringBulkJobPayload, CatalogAuthoringBulkJobProgress, unknown>["claimNext"]>()
       .mockResolvedValue(null),
     get: vi.fn(async () => job()),
+    updateProgress: vi.fn(async (_input: { progress: CatalogAuthoringBulkJobProgress }) => true),
+    complete: vi.fn(async (_input: { progress: CatalogAuthoringBulkJobProgress; result: unknown }) => true),
+    fail: vi.fn(async (_input: { progress: CatalogAuthoringBulkJobProgress; errorMessage: string }) => true),
     listEvents: vi.fn(async () => []),
     listActive: vi.fn(async (_input?: { jobKinds?: readonly string[] }): Promise<Job[]> => []),
     cancel: vi.fn(async (_input: { jobId: string; progress: CatalogAuthoringBulkJobProgress; errorMessage: string }) =>
@@ -433,6 +436,104 @@ describe("bulk draft removal jobs", () => {
         expect(h.unitStore.reconcileTerminalParent).not.toHaveBeenCalled();
         expect(h.parentStore.cancel).not.toHaveBeenCalled();
       },
+    );
+  });
+});
+
+describe("bulk lifecycle jobs", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const lifecycle = "catalog.authoring.fields.lifecycle" as const;
+  const running = (completed: number, total: number) =>
+    ({ phase: "running", completed, total, currentName: null, status: "running" }) as const;
+
+  function claimedLifecycleJob(overrides: Partial<Job>) {
+    const h = workerHarness();
+    const execute = vi.fn<CatalogServices["fields"]["bulkLifecycle"]["execute"]>();
+    const services = { fields: { bulkLifecycle: { execute } } } as unknown as CatalogServices;
+    h.parentStore.claimNext.mockResolvedValueOnce(job({ jobKind: lifecycle, status: "running", ...overrides }));
+    return { ...h, execute, process: () => h.jobs.processNext({ claimOwnerId: "worker", services }) };
+  }
+
+  it("L1: is queued with the records it will change and their number", async () => {
+    const h = workerHarness();
+    const ask = (ids: readonly string[]) =>
+      h.jobs.enqueue({ kind: lifecycle, action: "publish", selection: { mode: "ids", ids }, context: removalContext });
+
+    await ask(["fld_1", " fld_2 ", "fld_1"]);
+
+    expect(h.parentStore.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ selection: { mode: "ids", ids: ["fld_1", "fld_2"] } }),
+        progress: expect.objectContaining({ phase: "queued", completed: 0, total: 2 }),
+      }),
+    );
+    await expect(ask([" "])).rejects.toThrow("Choose at least one record.");
+    expect(h.parentStore.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("L2: keeps its records and their number when another worker goes on with it", async () => {
+    const selection = { mode: "ids", ids: ["fld_1", "fld_2", "fld_3"] } as const;
+    const h = claimedLifecycleJob({
+      payload: { kind: lifecycle, action: "publish", selection },
+      progress: running(2, 3),
+      attemptCount: 2,
+    });
+    const result = { action: "publish", ids: selection.ids, total: 3, succeeded_count: 1, skipped_count: 2 };
+    h.execute.mockResolvedValueOnce({ ...result, failed_count: 0, candidates: [] });
+
+    expect(await h.process()).toBe(true);
+
+    expect(h.execute).toHaveBeenCalledExactlyOnceWith(selection, "publish", removalContext, expect.anything());
+    expect(h.parentStore.updateProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ progress: expect.objectContaining({ phase: "running", total: 3 }) }),
+    );
+    expect(h.parentStore.complete).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        progress: expect.objectContaining({ phase: "completed", completed: 3, total: 3 }),
+        result: expect.objectContaining({ total: 3, succeeded_count: 1, skipped_count: 2 }),
+      }),
+    );
+  });
+
+  it("L3: still runs a job that was queued with a filter", async () => {
+    const selection = { mode: "filter", query: { status: "draft" } } as const;
+    const h = claimedLifecycleJob({ payload: { kind: lifecycle, action: "publish", selection } });
+    h.execute.mockResolvedValueOnce({
+      action: "publish",
+      ids: ["fld_1"],
+      total: 1,
+      succeeded_count: 1,
+      skipped_count: 0,
+      failed_count: 0,
+      candidates: [],
+    });
+
+    expect(await h.process()).toBe(true);
+
+    expect(h.execute).toHaveBeenCalledExactlyOnceWith(selection, "publish", removalContext, expect.anything());
+    expect(h.parentStore.complete).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ progress: expect.objectContaining({ phase: "completed", completed: 1, total: 1 }) }),
+    );
+  });
+
+  it("L4: says how far it got when it cannot go on", async () => {
+    const h = claimedLifecycleJob({
+      payload: { kind: lifecycle, action: "publish", selection: { mode: "ids", ids: ["fld_1", "fld_2"] } },
+      progress: { phase: "queued", completed: 0, total: 2, currentName: null, status: "queued" },
+    });
+    h.execute.mockImplementationOnce(async (_selection, _action, _context, options) => {
+      await options?.onProgress?.({ completed: 1, total: 2, currentName: "One", status: "succeeded" });
+      throw new Error("synthetic read failure");
+    });
+
+    expect(await h.process()).toBe(true);
+
+    expect(h.parentStore.fail).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        progress: expect.objectContaining({ phase: "failed", completed: 1, total: 2 }),
+        errorMessage: "synthetic read failure",
+      }),
     );
   });
 });

@@ -182,6 +182,10 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
         blocked_count: 0,
         candidates: [],
       }),
+      resolveSelection: async (selection) => ({
+        mode: "ids",
+        ids: selection.mode === "ids" ? selection.ids : ["cat_1"],
+      }),
       execute: async () => ({
         action: "archive",
         ids: [],

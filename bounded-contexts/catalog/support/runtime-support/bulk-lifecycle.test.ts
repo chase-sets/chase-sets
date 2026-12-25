@@ -92,4 +92,27 @@ describe("bulk lifecycle operations", () => {
     });
     expect(result.candidates.map((candidate) => candidate.outcome)).toEqual(["succeeded", "skipped"]);
   });
+
+  it("turns a filter into the records it matches now, and refuses one that matches none", async () => {
+    const matching = [" one ", "two", "one", ""];
+    const bulkLifecycle = createBulkLifecycleOperations<{ status?: string }, TestCommand, TestState, TestEvent>({
+      actions: [],
+      commandHandler: vi.fn(),
+      resolveIds: async (selection) =>
+        selection.mode === "ids" ? selection.ids : selection.query.status === "draft" ? matching : [],
+      loadRows: async () => [],
+    });
+
+    await expect(bulkLifecycle.resolveSelection({ mode: "filter", query: { status: "draft" } })).resolves.toEqual({
+      mode: "ids",
+      ids: ["one", "two"],
+    });
+    await expect(bulkLifecycle.resolveSelection({ mode: "ids", ids: ["two", "one"] })).resolves.toEqual({
+      mode: "ids",
+      ids: ["two", "one"],
+    });
+    await expect(bulkLifecycle.resolveSelection({ mode: "filter", query: {} })).rejects.toThrow(
+      "Choose at least one record.",
+    );
+  });
 });
