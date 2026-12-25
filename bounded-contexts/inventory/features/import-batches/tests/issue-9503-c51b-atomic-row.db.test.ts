@@ -998,6 +998,24 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       }
     });
 
+    it.each([
+      { name: "one row", file: ["native-csv", `catalogItemId,totalQuantity\n${card},3`], added: 3 },
+      { name: "another graded card", file: ["ebay-csv", slabs([[1, 1, "22222222"]])], added: 1 },
+    ] as const)("leaves the only entry empty when it is another card's, for $name", async ({ file, added }) => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, [0]);
+      await pools.inventory.query(
+        `UPDATE inventory_items SET graded_card = '{"gradingCompany":"PSA","grade":"10","certificationNumber":"33333333"}'`,
+      );
+      for (const upload of ["first", "second"]) {
+        const checked = await checkFile(inventory, file[0], file[1]);
+        expect((await importChecked(inventory, checked.batch_id)).rows, upload).toMatchObject([
+          { status: "committed", validation_errors: [] },
+        ]);
+        expect(await totals(), upload).toEqual([0, added]);
+      }
+    });
+
     it("refuses one graded card that would empty an entry of several, before the import starts", async () => {
       const inventory = createInventoryServices(pools.inventory);
       await stockCopies(inventory, [3]);

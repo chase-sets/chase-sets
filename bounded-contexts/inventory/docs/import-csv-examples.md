@@ -97,9 +97,9 @@ A seller can have several inventory items for one product at one storage locatio
 | --- | --- |
 | The totals match, as in an unedited export | Accepted. Stock stays as it is. |
 | The file says 0 | Every item is set to 0, or none is when one of them is held. Rows that each name one graded card are rejected instead when the items hold more cards than that. |
-| Every item is at 0, and every row is an eBay graded card with a grader and a certificate number | Each row creates an item of its own. One row for a single item at 0 restocks that item instead. |
-| Several items, all at 0, and one other row | The newest item that was not added with a certificate number is set to the row's quantity. If there is none, the row creates an item. |
-| One item or none, and one row | The item is set to the row's quantity, or created. |
+| Every item is at 0, and every row is an eBay graded card with a grader and a certificate number | Each row creates an item of its own. One row restocks a single item that was not added with a certificate number instead. |
+| Every item is at 0, and one other row | The newest item that was not added with a certificate number is set to the row's quantity. If there is none, the row creates an item. |
+| One item with stock, or none, and one row | The item is set to the row's quantity, or created. |
 | No item, and every row is an eBay graded card with a grader and a certificate number | Each row creates an item of its own. |
 | One item or none, and any other set of several rows | All rows are rejected, and the message names them and what to change. |
 | Several items, and the totals differ | Rejected. Nothing in the file says which item to change, so change each one from its stock page. |
