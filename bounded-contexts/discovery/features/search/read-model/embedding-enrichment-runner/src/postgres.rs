@@ -277,7 +277,9 @@ async fn ask(
         let wait = settings.wait(attempt, error);
         let end = steps.elapsed().saturating_add(wait);
         let late = end.saturating_add(settings.timeout) > ASKING;
-        if !error.passing() || attempt >= settings.attempts || late {
+        // A wait longer than any backoff is for the schedule, not for this pass.
+        let long = wait > settings.longest_backoff;
+        if !error.passing() || attempt >= settings.attempts || long || late {
             steps.again_in(wait.clamp(RETRY, LONGEST_RETRY));
             return Ok(Err(error));
         }

@@ -30,9 +30,11 @@ No transaction is open while Voyage is asked.
 
 ## Differences from the incumbent
 
-- When Voyage asks for a wait the pass has no time for, the pass ends. The job is due
-  again when Voyage asked for it, after half a minute at least and an hour at most, and the
-  schedule holds every worker to that.
+- When Voyage asks for a wait longer than the longest backoff, the pass ends, as the
+  incumbent's does. It also ends when the wait is longer than the pass has time for. The
+  job is due again when Voyage asked for it, after half a minute at least and an hour at
+  most. The schedule holds every worker to that; the incumbent holds only the worker that
+  was asked.
 - After any batch Voyage did not answer, or an item it could not store, the job is due
   again after half a minute. The incumbent's worker waits longer after each failure, up
   to half a minute, and each worker for itself.

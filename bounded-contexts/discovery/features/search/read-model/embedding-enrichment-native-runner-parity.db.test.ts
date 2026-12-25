@@ -743,6 +743,7 @@ it.skipIf(!config)(
           refuses(503, { "retry-after": new Date(Date.now() + 90_000).toUTCString() })(response, texts);
         for (const [tag, answer, given] of [
           ["f-refused", refuses(401)],
+          ["f-wait-past-backoff", refuses(429, { "retry-after": "11" })],
           ["f-wait", refuses(429, { "retry-after": "120" })],
           ["f-wait-until", until],
           ["f-wait-too-long", refuses(429, { "retry-after": "999999" })],
@@ -985,6 +986,7 @@ e-silent=ran 2 0 0 voyage-4-lite:voyage-unreachable | failed timeout | 2 | e1~ e
 e-answered-last=ran 2 2 2 totalTokensAmount=30.00 | processed 2 embedded 2 tokens 30 | 4 | e1+ e2+
 e-told-to-wait=ran 1 1 1 totalTokensAmount=15.00 | processed 1 embedded 1 tokens 15 | 2 | e3+
 f-refused=ran 1 0 0 voyage-4-lite:voyage-refused-401 | 1 | f1~ | again in 30 s
+f-wait-past-backoff=ran 1 0 0 voyage-4-lite:voyage-refused-429 | 1 | f1~ | again in 30 s
 f-wait=ran 1 0 0 voyage-4-lite:voyage-refused-429 | 1 | f1~ | again in 120 s
 f-wait-until=ran 1 0 0 voyage-4-lite:voyage-refused-503 | 1 | f1~ | again in 90 s
 f-wait-too-long=ran 1 0 0 voyage-4-lite:voyage-refused-429 | 1 | f1~ | again in 3600 s
