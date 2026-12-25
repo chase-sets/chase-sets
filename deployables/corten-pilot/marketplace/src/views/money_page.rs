@@ -717,6 +717,7 @@ fn activity(p: Pilot, entry: &WalletEntry) -> &'static str {
         ("adjustment", _) => p.money_activity_adjustment(),
         ("wallet-funding", true) => p.money_activity_added(),
         ("wallet-funding-refund", false) => p.money_activity_added_back(),
+        ("wallet-funding-refund-failure", true) => p.money_activity_added_back_failed(),
         ("wallet-funding-clawback", false) => p.money_activity_added_dispute(),
         _ => p.money_activity_other(),
     }

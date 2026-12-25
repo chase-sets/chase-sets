@@ -42,7 +42,7 @@ export const walletRefundCaptures = {
       path: "/v1/refunds",
       httpStatus: 400,
       requestId: "req_707dd1e736",
-      idempotentReplayed: false,
+      idempotentReplayed: true,
       requestFields: {
         reason: "requested_by_customer",
         payment_intent: "pi_62013e485a",

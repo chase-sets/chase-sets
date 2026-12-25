@@ -22435,10 +22435,16 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
                 entry
             };
-            let added = (session == "busy_banker").then(|| {
-                entry("led_wallet_funding_wfp_1", "wallet-funding", "credit", "40.00", json!({ "funds_status": "prepaid" }))
-            });
-            let count = 9 + added.iter().count();
+            let added: Vec<Value> = if session == "busy_banker" {
+                vec![
+                    entry("led_wallet_funding_wfp_1", "wallet-funding", "credit", "40.00", json!({ "funds_status": "prepaid" })),
+                    entry("led_wallet_funding_refund_failure_wfr_1", "wallet-funding-refund-failure", "credit", "3.00",
+                        json!({ "funds_status": "prepaid" })),
+                ]
+            } else {
+                vec![]
+            };
+            let count = 9 + added.len();
             let items: Vec<Value> = added.into_iter().chain([
                 entry("led_purchase", "platform-purchase", "debit", "10.00", json!({ "payment_id": "pay_1" })),
                 entry("led_moving", "payout", "debit", "10.00", json!({ "payout_id": "pyo_moving" })),
@@ -22924,6 +22930,8 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
         "{shown}"
     );
     assert!(shown.contains("Money added by card Oct 23, 2026 +$40.00"), "{shown}");
+    // A card refund of added money that failed after it was paid is named, not shown as "Other".
+    assert!(shown.contains("Card refund failed, money returned to your balance Oct 23, 2026 +$3.00"), "{shown}");
     // An account that never added money sees no such line.
     let (_, _, html) = pilot.send(get(MONEY, Some("banker"))).await;
     assert!(!text(&html).contains("Prepaid balance"), "{html}");
