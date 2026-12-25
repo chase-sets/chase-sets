@@ -7302,7 +7302,7 @@ async fn a_guest_sees_what_an_offer_pays_and_saves_it_or_its_product_to_a_sell_l
     // 380.00 x 2: a 5% fee, the rest paid out, and 5% of the offer's value for shipping.
     assert!(page.contains("$760.00 offer"), "{page}");
     assert!(page.contains("Requested 2 requested"), "{page}");
-    assert!(page.contains("You get $722.00 after the $38.00 sales fee, before shipping and order protection"), "{page}");
+    assert!(page.contains("You get (estimated) $722.00 after the $38.00 sales fee, before shipping and order protection"), "{page}");
     assert!(page.contains("Shipping allowance $38.00 (5%)"), "{page}");
     let calls = sell_calls(&pilot);
     assert_eq!(calls.len(), 1, "the terms for the offer shown, once");
@@ -10385,7 +10385,7 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 ///
 /// Payments (`account_payments`): `ord_paid`, `ord_free` and, with others, `ord_packed` and
 /// `ord_free_pair` were paid with theirs; `ord_new`'s has not been taken, `ord_part`'s cannot be read
-/// and `ord_unshipped`'s is for another order. `ord_paying` names the payment being confirmed and
+/// and `ord_unshipped`'s is for another order. `ord_paying` names the payment it started and
 /// `ord_unnamed` does not. The offer `off_taken` became `ord_open`.
 fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
     let path = uri.path();
@@ -10600,12 +10600,12 @@ async fn pay_now_is_offered_only_to_a_buyer_who_may_pay_and_the_others_are_told_
 }
 
 #[tokio::test]
-async fn a_purchase_whose_payment_was_started_says_it_is_being_confirmed_and_cannot_be_cancelled() {
+async fn a_purchase_whose_payment_was_started_says_so_and_cannot_be_cancelled() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/purchases/ord_paying", Some("shopper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Payment is still being confirmed"), "{shown}");
+    assert!(shown.contains("This payment isn&#39;t finished yet"), "{shown}");
     assert!(shown.contains("A payment was started for this purchase."), "{shown}");
     assert!(!shown.contains("Cancel purchase") && !html.contains("/cancel\""), "{html}");
     // Waiting is the next step, so the link to that payment does not lead.
@@ -10776,13 +10776,13 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
         shown.contains("Twilight Masquerade Elite Trainer Box +1 more Purchase \u{b7} Oct 25, 2026 \u{b7} ORD-OPEN Payment due"),
         "{shown}"
     );
-    // The one that still needs paying leads with that. One whose payment is being confirmed has
-    // nothing to pay, so it only opens, like the rest.
+    // The one that still needs paying leads with that. One whose payment was started
+    // says so and only opens, like the rest: its page links to that payment.
     assert!(shown.contains("Quantity 2 Total $57.32 Pay by Oct 25, 2026, 3:10 PM UTC View and pay"), "{shown}");
     assert_eq!(shown.matches("Pay by").count(), 1, "only on the one to pay: {shown}");
     assert!(!shown.contains("You get") && !shown.contains("Buyer’s total"), "a buyer sees no seller figure: {shown}");
     assert_eq!(hrefs(&html, "View and pay"), ["/account/purchases/ord_open"], "{html}");
-    assert!(shown.contains("ORD-PAYING Confirming payment") && !shown.contains("ORD-PAYING Payment due"), "{shown}");
+    assert!(shown.contains("ORD-PAYING Payment started") && !shown.contains("ORD-PAYING Payment due"), "{shown}");
     assert_eq!(hrefs(&html, "Open order"), ["/account/purchases/ord_paying", "/account/purchases/ord_packed"], "{html}");
     // Page 2 of 3, as links that work without a script.
     assert!(html.contains(r#"href="/account/purchases?limit=100&amp;offset=0">Previous page</a>"#), "{html}");

@@ -785,7 +785,7 @@
     "status": {
       "reserving": "Reserving items",
       "payment_due": "Payment due",
-      "confirming": "Confirming payment",
+      "confirming": "Payment started",
       "awaiting_payment": "Waiting for payment",
       "paid": "Paid",
       "cancelled": "Cancelled"
@@ -812,7 +812,7 @@
       "sale_reserving": "We’re reserving your stock",
       "sale_awaiting": "Waiting for the buyer to pay",
       "sale_awaiting_by": "They have until {deadline}. Don’t send anything yet.",
-      "sale_confirming": "The buyer’s payment is being confirmed",
+      "sale_confirming": "The buyer’s payment isn’t finished yet",
       "sale_wait": "Don’t send anything until the order is paid.",
       "sale_ready": "Ready to pack",
       "sale_ready_text": "The buyer has paid.",

@@ -275,7 +275,8 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
     let href = crate::orders::order_href(side, &order.order_id, None);
-    // A bank payment can take days to confirm, and until it does there is nothing more to pay.
+    // A payment exists from the moment its page is opened, so this is a card not yet entered as well as
+    // a bank payment that takes days. The order's page says which payment and links to it.
     let confirming =
         order.status == "pending-payment" && order.cancellation_unavailable_reason.as_deref() == Some("payment-unresolved");
     let status = if confirming { p.order_status_confirming().to_owned() } else { status_words(p, side, &order.status) };
@@ -740,7 +741,7 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
             }
             <div class={Row}>
                 if let Some(pay) = &pay {
-                    // While a payment is being confirmed the next step is to wait, so this does not lead.
+                    // The payment may already be on its way, so this does not lead.
                     // Without that payment's id it is the start page, which cannot resume it.
                     if facts.state == State::Confirming {
                         <a class={outline()} href={pay}>{p.order_go_to_payment()}</a>
