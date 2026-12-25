@@ -10,7 +10,7 @@ It is neither a Shipment nor a buyer Order. It grants no payment, inventory, set
 
 ## Channel Pick List
 
-A **Channel Pick List** groups the exact products needed for a selection of ready Channel Fulfillment Records. The Storage Location's ship-from code orders locations and its seller-assigned name labels the shelf or bin. The stable Storage Location ID, never a label or an address, determines access and grouping. An allocation identifies a package within one record, not by package ID alone. A refused sale quantity is already short, even before the picker reports missing units.
+A **Channel Pick List** groups the exact products needed for a selection of ready Channel Fulfillment Records. The Storage Location's ship-from code orders locations and its seller-assigned name labels the shelf or bin. Within a location, rows are sorted by set and collector number, or by name if the picker last chose that. The stable Storage Location ID, never a label or an address, determines access and grouping. An allocation identifies a package within one record, not by package ID alone. A refused sale quantity is already short, even before the picker reports missing units.
 
 ## Channel Package
 
@@ -103,6 +103,7 @@ Notes:
 
 - Packing Slips are owned by Fulfillment.
 - Packing Slips do not include prices or payment details.
+- A channel order's Packing Slip names each card's set, number, condition, printing and language when they are known, and never its Storage Location or SKU.
 - A **Letter Packing Slip** is formatted for standard 8.5x11 paper workflows.
 - A **Thermal 4x6 Packing Slip** is formatted for thermal-label printer workflows.
 
