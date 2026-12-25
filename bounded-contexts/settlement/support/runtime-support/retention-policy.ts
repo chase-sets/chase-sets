@@ -24,6 +24,12 @@ export const settlementRetentionSweeps: readonly BcRetentionSweep[] = [
 
 export const settlementRetentionExemptions: readonly BcRetentionExemption[] = [
   {
+    tableName: "settlement_wallet_funding_kept_fact_actions",
+    owner: "settlement",
+    reason:
+      "Operator actions on kept Wallet Funding facts say who set a fact aside or returned it and why; they are an audit record and require archive policy.",
+  },
+  {
     tableName: "settlement_wallet_prepaid_items",
     owner: "settlement",
     reason:

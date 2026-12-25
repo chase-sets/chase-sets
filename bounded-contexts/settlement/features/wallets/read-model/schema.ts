@@ -112,7 +112,9 @@ CREATE TABLE IF NOT EXISTS settlement_wallet_funding_kept_facts (
   next_attempt_at timestamptz NULL,
   operator_user_id text NULL,
   operator_action_at timestamptz NULL,
-  kept_at timestamptz NOT NULL DEFAULT now()
+  kept_at timestamptz NOT NULL DEFAULT now(),
+  applying_until timestamptz NULL,
+  last_failure_reason text NULL
 );
 
 CREATE INDEX IF NOT EXISTS settlement_wallet_funding_kept_facts_order_idx
@@ -120,6 +122,23 @@ CREATE INDEX IF NOT EXISTS settlement_wallet_funding_kept_facts_order_idx
 
 CREATE INDEX IF NOT EXISTS settlement_wallet_funding_kept_facts_account_idx
   ON settlement_wallet_funding_kept_facts (account_id, kept_sequence);
+
+CREATE TABLE IF NOT EXISTS settlement_wallet_funding_kept_fact_actions (
+  action_sequence bigserial PRIMARY KEY,
+  event_id text NOT NULL,
+  event_type text NOT NULL,
+  account_id text NOT NULL,
+  funding_id text NOT NULL,
+  action text NOT NULL
+    CHECK (action IN ('set-aside', 'returned', 'applied')),
+  fact_count integer NOT NULL,
+  operator_user_id text NULL,
+  reason text NOT NULL,
+  acted_at timestamptz NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS settlement_wallet_funding_kept_fact_actions_funding_idx
+  ON settlement_wallet_funding_kept_fact_actions (account_id, funding_id, action_sequence);
 `;
 
 const settlementWalletSpendHoldsTableSql = `CREATE TABLE IF NOT EXISTS settlement_wallet_spend_holds (
@@ -226,8 +245,10 @@ const settlementWalletPrepaidItemsOpenIndexSql = `CREATE INDEX CONCURRENTLY IF N
 // wallet funding source reaction). attempt_count and next_attempt_at are set on an account's oldest
 // waiting row each time it could not be applied, and say when that account is tried again.
 // operator_user_id and operator_action_at name the operator who last set the row aside or returned
-// it. It is an ordinary logged table and no projection group owns it, so neither a crash nor a
-// rebuild empties it.
+// it. applying_until is set when a pass begins applying the row: until then the row cannot be set
+// aside, so a fact is never answered as set aside while it is being applied. last_failure_reason
+// says why the row could not be applied when it was last tried. It is an ordinary logged table and
+// no projection group owns it, so neither a crash nor a rebuild empties it.
 const settlementWalletFundingKeptFactsTableSql = `CREATE TABLE IF NOT EXISTS settlement_wallet_funding_kept_facts (
   event_id text PRIMARY KEY,
   kept_sequence bigserial NOT NULL,
@@ -241,7 +262,9 @@ const settlementWalletFundingKeptFactsTableSql = `CREATE TABLE IF NOT EXISTS set
   next_attempt_at timestamptz NULL,
   operator_user_id text NULL,
   operator_action_at timestamptz NULL,
-  kept_at timestamptz NOT NULL DEFAULT now()
+  kept_at timestamptz NOT NULL DEFAULT now(),
+  applying_until timestamptz NULL,
+  last_failure_reason text NULL
 );`;
 
 const settlementWalletFundingKeptFactsOrderIndexSql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS settlement_wallet_funding_kept_facts_order_idx
@@ -249,6 +272,37 @@ const settlementWalletFundingKeptFactsOrderIndexSql = `CREATE INDEX CONCURRENTLY
 
 const settlementWalletFundingKeptFactsAccountIndexSql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS settlement_wallet_funding_kept_facts_account_idx
   ON settlement_wallet_funding_kept_facts (account_id, kept_sequence);`;
+
+// A database that ran the migration above before these two columns existed gets them here. Both
+// are nullable with no default, so adding them rewrites nothing and repeating it changes nothing.
+const settlementWalletFundingKeptFactsApplyingColumnsSql = `ALTER TABLE settlement_wallet_funding_kept_facts
+  ADD COLUMN IF NOT EXISTS applying_until timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS last_failure_reason text NULL;`;
+
+// Every operator action on a kept Wallet Funding fact: who set it aside or returned it, why and
+// when. A row is written in the statement that changes the kept fact and is never changed or
+// deleted, so it outlives the kept row, which is deleted once its fact has been applied.
+//   action 'set-aside' and 'returned': an operator's action; operator_user_id names the operator.
+//   action 'applied': a pass removed a fact that was set aside while that pass was already applying
+//     it; operator_user_id is null.
+// event_id is the fact the action named, and fact_count how many kept facts it changed. It is an
+// ordinary logged table and no projection group owns it.
+const settlementWalletFundingKeptFactActionsTableSql = `CREATE TABLE IF NOT EXISTS settlement_wallet_funding_kept_fact_actions (
+  action_sequence bigserial PRIMARY KEY,
+  event_id text NOT NULL,
+  event_type text NOT NULL,
+  account_id text NOT NULL,
+  funding_id text NOT NULL,
+  action text NOT NULL
+    CHECK (action IN ('set-aside', 'returned', 'applied')),
+  fact_count integer NOT NULL,
+  operator_user_id text NULL,
+  reason text NOT NULL,
+  acted_at timestamptz NOT NULL
+);`;
+
+const settlementWalletFundingKeptFactActionsFundingIndexSql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS settlement_wallet_funding_kept_fact_actions_funding_idx
+  ON settlement_wallet_funding_kept_fact_actions (account_id, funding_id, action_sequence);`;
 
 export const settlementWalletSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -293,6 +347,17 @@ export const settlementWalletSchemaMigrations: readonly BcSchemaMigration[] = [
       settlementWalletFundingKeptFactsTableSql,
       settlementWalletFundingKeptFactsOrderIndexSql,
       settlementWalletFundingKeptFactsAccountIndexSql,
+    ],
+  },
+  {
+    migrationId: "20261226_settlement_wallet_funding_kept_fact_actions",
+    description:
+      "Record operator actions on kept Wallet Funding facts, and when a kept fact is being applied and why it last failed.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      settlementWalletFundingKeptFactsApplyingColumnsSql,
+      settlementWalletFundingKeptFactActionsTableSql,
+      settlementWalletFundingKeptFactActionsFundingIndexSql,
     ],
   },
 ];

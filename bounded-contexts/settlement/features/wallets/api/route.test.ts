@@ -164,7 +164,21 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       funding_id: "wfp_8",
       attempt_count: 3,
       next_attempt_at: "2026-12-02T03:08:00.000Z",
+      last_failure_reason: "Funding wfp_8 is already held for another amount.",
+      applying_until: null,
       kept_at: "2026-12-02T03:00:00.000Z",
+    };
+    const action = {
+      action_id: "7",
+      action: "returned",
+      event_id: "evt_set_aside_1",
+      event_type: "payments.wallet-funding-captured",
+      account_id: "acc_third",
+      funding_id: "wfp_7",
+      fact_count: 2,
+      by: "usr_operator",
+      reason: "Payments corrected the amount, so it can be applied.",
+      at: "2026-12-02T04:00:00.000Z",
     };
     const listOpenPrepaidItems = vi.fn(async () => ({
       items: [item],
@@ -174,13 +188,21 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       held_funding_facts: [heldFact],
       failing_funding_fact_count: 1,
       failing_funding_facts: [failingFact],
+      kept_funding_fact_action_count: 3,
+      kept_funding_fact_actions: [action],
     }));
     const app = createApp({ listOpenPrepaidItems, prepaidBalanceEnabled: () => false }, ["payouts.reconcile"]);
 
     const response = await app.request("/wallet/prepaid/attention?limit=1&offset=3");
 
     expect(response.status).toBe(200);
-    expect(listOpenPrepaidItems).toHaveBeenCalledWith({ limit: 1, offset: 3, heldOffset: 0, failingOffset: 0 });
+    expect(listOpenPrepaidItems).toHaveBeenCalledWith({
+      limit: 1,
+      offset: 3,
+      heldOffset: 0,
+      failingOffset: 0,
+      actionsOffset: 0,
+    });
     await expect(response.json()).resolves.toEqual({
       prepaid_balance_enabled: false,
       kept_funding_fact_count: 2,
@@ -188,13 +210,15 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       held_funding_facts: [heldFact],
       failing_funding_fact_count: 1,
       failing_funding_facts: [failingFact],
+      kept_funding_fact_action_count: 3,
+      kept_funding_fact_actions: [action],
       items: [item],
       total: 4,
       count: 1,
     });
   });
 
-  it("pages the held and failing facts with the same limit and their own offsets", async () => {
+  it("pages the held and failing facts and the operator actions with the same limit and their own offsets", async () => {
     const listOpenPrepaidItems = vi.fn(async () => ({
       items: [],
       total: 0,
@@ -203,12 +227,20 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       held_funding_facts: [],
       failing_funding_fact_count: 0,
       failing_funding_facts: [],
+      kept_funding_fact_action_count: 0,
+      kept_funding_fact_actions: [],
     }));
     const app = createApp({ listOpenPrepaidItems, prepaidBalanceEnabled: () => true }, ["payouts.reconcile"]);
 
-    await app.request("/wallet/prepaid/attention?limit=20&held_offset=40&failing_offset=60");
+    await app.request("/wallet/prepaid/attention?limit=20&held_offset=40&failing_offset=60&actions_offset=80");
 
-    expect(listOpenPrepaidItems).toHaveBeenCalledWith({ limit: 20, offset: 0, heldOffset: 40, failingOffset: 60 });
+    expect(listOpenPrepaidItems).toHaveBeenCalledWith({
+      limit: 20,
+      offset: 0,
+      heldOffset: 40,
+      failingOffset: 60,
+      actionsOffset: 80,
+    });
   });
 
   it("sets aside the kept fact an account is stuck on, for the operator who asked", async () => {
@@ -220,10 +252,18 @@ describe("settlement wallet reads for Prepaid Balance", () => {
     }));
     const app = createApp({ setAsideKeptFundingFact }, ["payouts.reconcile"]);
 
-    const response = await app.request("/wallet/prepaid/kept-facts/evt_failing_1/set-aside", { method: "POST" });
+    const response = await app.request("/wallet/prepaid/kept-facts/evt_failing_1/set-aside", {
+      method: "POST",
+      body: JSON.stringify({ reason: "  Payments holds this funding for another amount.  " }),
+      headers: { "Content-Type": "application/json" },
+    });
 
     expect(response.status).toBe(200);
-    expect(setAsideKeptFundingFact).toHaveBeenCalledWith("evt_failing_1", context);
+    expect(setAsideKeptFundingFact).toHaveBeenCalledWith(
+      "evt_failing_1",
+      { reason: "Payments holds this funding for another amount." },
+      context,
+    );
     await expect(response.json()).resolves.toEqual({
       outcome: "set-aside",
       event_id: "evt_failing_1",
@@ -236,10 +276,18 @@ describe("settlement wallet reads for Prepaid Balance", () => {
     const returnKeptFundingFacts = vi.fn(async () => ({ outcome: "returned" as const, returned_fact_count: 2 }));
     const app = createApp({ returnKeptFundingFacts }, ["payouts.reconcile"]);
 
-    const response = await app.request("/wallet/prepaid/kept-facts/evt_failing_1/return", { method: "POST" });
+    const response = await app.request("/wallet/prepaid/kept-facts/evt_failing_1/return", {
+      method: "POST",
+      body: JSON.stringify({ reason: "The amount was corrected." }),
+      headers: { "Content-Type": "application/json" },
+    });
 
     expect(response.status).toBe(200);
-    expect(returnKeptFundingFacts).toHaveBeenCalledWith("evt_failing_1", context);
+    expect(returnKeptFundingFacts).toHaveBeenCalledWith(
+      "evt_failing_1",
+      { reason: "The amount was corrected." },
+      context,
+    );
     await expect(response.json()).resolves.toEqual({ outcome: "returned", returned_fact_count: 2 });
   });
 
@@ -247,24 +295,75 @@ describe("settlement wallet reads for Prepaid Balance", () => {
     ["set-aside", "setAsideKeptFundingFact"],
     ["return", "returnKeptFundingFacts"],
   ])(
-    "answers 409 when there is nothing to %s, and keeps it from accounts that cannot reconcile",
+    "answers 409 when the fact is not in a state to %s, 404 when no such fact is kept, and keeps it from accounts that cannot reconcile",
     async (action, name) => {
-      const service = vi.fn(async () => ({ outcome: "refused" as const, reason: "not-applicable" as const }));
+      const service = vi.fn(
+        async (): Promise<Record<string, string>> => ({ outcome: "refused", reason: "already-held" }),
+      );
       const path = `/wallet/prepaid/kept-facts/evt_1/${action}`;
+      const request = {
+        method: "POST",
+        body: JSON.stringify({ reason: "Asked by the account." }),
+        headers: { "Content-Type": "application/json" },
+      };
 
-      const refused = await createApp({ [name]: service }, ["payouts.reconcile"]).request(path, { method: "POST" });
+      const refused = await createApp({ [name]: service }, ["payouts.reconcile"]).request(path, request);
       expect(refused.status).toBe(409);
-      await expect(refused.json()).resolves.toEqual({ outcome: "refused", reason: "not-applicable" });
+      await expect(refused.json()).resolves.toEqual({ outcome: "refused", reason: "already-held" });
+
+      service.mockResolvedValueOnce({
+        outcome: "refused",
+        reason: "being-applied",
+        retry_at: "2026-12-02T03:02:00.000Z",
+      });
+      const applying = await createApp({ [name]: service }, ["payouts.reconcile"]).request(path, request);
+      expect(applying.status).toBe(409);
+      await expect(applying.json()).resolves.toEqual({
+        outcome: "refused",
+        reason: "being-applied",
+        retry_at: "2026-12-02T03:02:00.000Z",
+      });
+
+      service.mockResolvedValueOnce({ outcome: "refused", reason: "not-found" });
+      const unknown = await createApp({ [name]: service }, ["payouts.reconcile"]).request(path, request);
+      expect(unknown.status).toBe(404);
+      await expect(unknown.json()).resolves.toEqual({ outcome: "refused", reason: "not-found" });
 
       service.mockClear();
-      const forbidden = await createApp({ [name]: service }, ["payouts.view", "payouts.manage"]).request(path, {
-        method: "POST",
-      });
+      const forbidden = await createApp({ [name]: service }, ["payouts.view", "payouts.manage"]).request(path, request);
       expect(forbidden.status).toBe(403);
-      expect((await createApp({ [name]: service }, null).request(path, { method: "POST" })).status).toBe(401);
+      expect((await createApp({ [name]: service }, null).request(path, request)).status).toBe(401);
       expect(service).not.toHaveBeenCalled();
     },
   );
+
+  it.each([
+    ["set-aside", "setAsideKeptFundingFact"],
+    ["return", "returnKeptFundingFacts"],
+  ])("refuses to %s without a reason that can be kept, before anything is changed", async (action, name) => {
+    const service = vi.fn();
+    const app = createApp({ [name]: service }, ["payouts.reconcile"]);
+    const path = `/wallet/prepaid/kept-facts/evt_1/${action}`;
+    const json = { "Content-Type": "application/json" };
+
+    for (const body of [
+      undefined,
+      "not json",
+      JSON.stringify({}),
+      JSON.stringify({ reason: "   " }),
+      JSON.stringify({ reason: 7 }),
+      JSON.stringify({ reason: "x".repeat(501) }),
+    ]) {
+      const response = await app.request(path, { method: "POST", body, headers: json });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({ error: { code: "validation_failed" } });
+    }
+    expect(service).not.toHaveBeenCalled();
+
+    service.mockResolvedValueOnce({ outcome: "refused", reason: "not-found" });
+    await app.request(path, { method: "POST", body: JSON.stringify({ reason: "x".repeat(500) }), headers: json });
+    expect(service).toHaveBeenCalledWith("evt_1", { reason: "x".repeat(500) }, context);
+  });
 
   it("reads one account's Prepaid Balance for a reconciling operator", async () => {
     const detail = { accountId: "acc_seller", currencyCode: "usd", prepaidBalanceAmount: "10.00", lots: [] };
