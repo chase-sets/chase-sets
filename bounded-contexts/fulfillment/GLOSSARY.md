@@ -86,6 +86,7 @@ Notes:
 - `failed-safe` means the operation no longer holds its label target, so a new one may start. A purchase closed this way bought nothing, or its label was voided since.
 - `confirming` is a client read-only state while a keyed owner receipt is absent or unavailable.
 - `effect-applied` means the matching subject fact is authoritative; it is the only provider-operation success state exposed by recovery.
+- The labels support asks for on a Return Shipment have a ledger of their own. A purchase whose answer was lost stays open for 30 minutes after it was started while its label is looked for. One that another postage account started, or that names a label nobody can look up, stays open for 48 hours and then closes as `failed`, and the Return Shipment records `label-purchase-unconfirmed` for support to check. The ledger's `orphan-label-void` gives back a label found for a return that closed without it or already has another one. The purchase stays `succeeded`, because the label was bought. The void is asked about once a day until the provider decides, and a refused refund is recorded on the Return Shipment as `unused-label-refund-refused`. When another postage account is configured and the one that bought the label has not touched the void for 48 hours, the void closes unasked and the Return Shipment records `unused-label-account-changed`. A Return Shipment that has a label of its own, in use or voided, records none of these reasons. The row keeps the reason, and the job also logs one that has to be checked in another account.
 
 ## Package Plan
 
