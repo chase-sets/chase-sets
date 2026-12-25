@@ -572,7 +572,7 @@ describeDb("Inventory stock reservation handshake", () => {
 
   it.each(writers.map(([name, write, setup]) => ({ name, write, setup })))(
     "$name: abort-first, terminal-first, unknown and enrollment omission",
-    async ({ write, setup }) => {
+    async ({ name, write, setup }) => {
       await setup?.();
       const first = await prepare();
       await write();
@@ -591,7 +591,15 @@ describeDb("Inventory stock reservation handshake", () => {
       await setup?.();
       const unknown = await prepare(randomUUID(), false);
       const before = await eventCount();
-      await expect(write()).rejects.toBeInstanceOf(InventoryStockChangePending);
+      const refused = await write().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      if (name === "offline sale batch") {
+        // Its form must keep the key, so the pending change reaches the route as an unconfirmed sale.
+        expect(refused).toMatchObject({ name: "InventoryOfflineSaleUnconfirmedError", reason: "stock-changing" });
+        expect((refused as Error).cause).toBeInstanceOf(InventoryStockChangePending);
+      } else expect(refused).toBeInstanceOf(InventoryStockChangePending);
       expect(await eventCount()).toBe(before);
       expect((await authority.status("inventory.item-inv_stock"))?.status).not.toBe("APPLIED");
       // Named omission switch: bypass this writer's shared physical fence, not a modeled callback.

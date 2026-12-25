@@ -31,6 +31,7 @@ export async function withConfigurationEpochTransaction<T>(
 ): Promise<T> {
   const bounded: PgTransactionalPool = {
     query: pool.query.bind(pool),
+    idleInTransactionSessionTimeoutMillis: pool.idleInTransactionSessionTimeoutMillis,
     async connect() {
       const failure = new ConfigurationEpochError("participation connection timed out; closure remains pending");
       let expired = false;

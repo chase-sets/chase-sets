@@ -134,6 +134,29 @@ describe("ebay-sandbox-setup-selection", () => {
     ).rejects.toThrow();
     expect(await s.snapshot()).toEqual(before);
   });
+  it("stops waiting for eBay before the database ends the transaction that is saving the choice", async () => {
+    const s = await setup();
+    const before = await s.snapshot();
+    const deadline = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      // The database ends a transaction that is idle for 15 seconds; a longer wait never ends here.
+      if (ms < 15_000) setTimeout(() => controller.abort(), 50);
+      return controller.signal;
+    });
+    const silent: SetupRead = (_url, _token, signal) =>
+      new Promise((_resolve, reject) => {
+        if (signal.aborted) reject(new Error("aborted"));
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    try {
+      await expect(s.runtime(silent).select(s.target, choice(), context())).rejects.toMatchObject({
+        code: "incomplete",
+      });
+    } finally {
+      deadline.mockRestore();
+    }
+    expect(await s.snapshot()).toEqual(before);
+  });
   it("rolls selection and selected event back if the shipped activation guard refuses", async () => {
     const s = await setup();
     const before = await s.snapshot();

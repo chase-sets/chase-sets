@@ -1,6 +1,7 @@
 import type { InventoryItemServices } from "../../features/inventory-items/api/runtime";
 import type { InventoryHoldServices } from "../../features/holds/api/runtime";
 import type { StorageLocationServices } from "../../features/storage-locations/api/runtime";
+import { runOfflineSale } from "../../features/hold-collisions/api/offline-sale-outcome";
 import type { InventoryHoldCollisionServices } from "../../features/hold-collisions/api/runtime";
 import type { RestockDecisionServices } from "../../features/restock-decisions/api/runtime";
 import type { createInventoryMutationRuntime } from "./mutation-attempt";
@@ -131,7 +132,11 @@ export function recoverInventoryReductions(
     ...raw,
     reduceItem: (params, context) =>
       params.offlineSale
-        ? raw.reduceItem(params, context)
+        ? // Its own idempotency key is the receipt: the claim, the sale and the result commit together or not at all.
+          runOfflineSale(
+            (sale) => mutations.transaction(context, sale),
+            () => raw.reduceItem(params, context),
+          )
         : mutations.execute("item-adjust", params.itemId, params.accountId, params, context, () =>
             raw.reduceItem(params, context),
           ),

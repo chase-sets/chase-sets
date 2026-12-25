@@ -650,9 +650,13 @@ pub fn SaleForm<'a, A: AttrValue>(
         "card-show" => t.sale_channel_card_show(),
         _ => t.sale_channel_other(),
     };
+    let key = match &input.idempotency_key {
+        Some(sent) if draft.unconfirmed => sent.again(f.idempotency_key),
+        _ => SubmitKey::field(f.idempotency_key),
+    };
     html! {
         <form id={SaleFormId} class={Form} method="post" action={action} data-patch>
-            {SubmitKey::field(f.idempotency_key)}
+            {key}
             {errors.form_message()}
             <div class={Field}>
                 <label class={Field}>

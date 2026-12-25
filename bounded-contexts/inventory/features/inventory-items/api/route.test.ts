@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { InventoryApiEnv } from "../../../api";
 import type { InventoryHoldServices } from "../../holds/api/runtime";
+import { InventoryOfflineSaleUnconfirmedError } from "../../hold-collisions/api/offline-sale-outcome";
 import type { InventoryHoldCollisionServices } from "../../hold-collisions/api/runtime";
 import { inventoryItemRoutes } from "./route";
 import type { InventoryItemServices } from "./runtime";
@@ -565,6 +566,42 @@ describe("inventory item routes", () => {
       context,
     );
   });
+
+  it.each([
+    ["unknown", "We couldn't confirm this sale", "If it isn't there, open the item again and enter the sale."],
+    [
+      "other-details",
+      "You already sent this form with different details",
+      "If it isn't there, or this is another sale",
+    ],
+    ["stock-changing", "The item's stock was still changing", "If you keep seeing this, contact support."],
+  ] as const)(
+    "answers an offline sale that may be recorded with a retryable 503 (%s)",
+    async (reason, says, advises) => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const reduceItem = vi.fn<InventoryHoldCollisionServices["reduceItem"]>(async () => {
+        throw new InventoryOfflineSaleUnconfirmedError("Synthetic internal cause", { reason });
+      });
+      const app = buildApp(createItemServices(), { holdCollisions: { reduceItem, projectors: [] } });
+      try {
+        const response = await app.request("/items/inv_1/offline-sales", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ quantity: 1, channel: "card-show", idempotencyKey: "sale-1" }),
+        });
+        expect(response.status).toBe(503);
+        const body = await response.json();
+        expect(body).toEqual({ error: { code: "offline_sale_unconfirmed", message: expect.stringContaining(says) } });
+        expect(body.error.message).toContain(advises);
+        // Whatever the reason, a sale is only entered anew once an earlier copy can no longer record it.
+        expect(body.error.message).toMatch(/wait 10 minutes after your last try/iu);
+        expect(JSON.stringify(body)).not.toContain("Synthetic internal cause");
+        expect(logged).toHaveBeenCalledOnce();
+      } finally {
+        logged.mockRestore();
+      }
+    },
+  );
 
   it.each(["125", "abc", "-1.00", "1e5", "", "99999999999.00"])(
     "rejects malformed canonical money %j before offline-sale reduction",

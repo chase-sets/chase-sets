@@ -3,6 +3,10 @@ import { Hono } from "hono";
 import type { InventoryApiEnv } from "../../../api";
 import type { InventoryHoldServices } from "../../holds/api/runtime";
 import type { InventoryItemServices } from "./runtime";
+import {
+  InventoryOfflineSaleUnconfirmedError,
+  type UnconfirmedOfflineSaleReason,
+} from "../../hold-collisions/api/offline-sale-outcome";
 import type { InventoryHoldCollisionServices } from "../../hold-collisions/api/runtime";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import {
@@ -65,6 +69,19 @@ function parseShipFromAddress(value: unknown) {
     phone: source.phone == null ? null : String(source.phone),
     email: source.email == null ? null : String(source.email),
   };
+}
+
+function unconfirmedOfflineSaleMessage(reason: UnconfirmedOfflineSaleReason): string {
+  switch (reason) {
+    case "other-details":
+      return t("inventory.features.inventoryItems.api.route.offline.sale.sent.with.other.details");
+    case "stock-changing":
+      return t("inventory.features.inventoryItems.api.route.offline.sale.stock.changing");
+    case "unknown":
+      // Ten minutes: a submission may record for one (`OFFLINE_SALE_RECORDING_LIMIT_MS`), and Stock
+      // history, a read model, needs time to show what it recorded.
+      return t("inventory.features.inventoryItems.api.route.offline.sale.unconfirmed");
+  }
 }
 
 export function inventoryItemRoutes(
@@ -429,6 +446,19 @@ export function inventoryItemRoutes(
       );
       return c.json(result);
     } catch (error) {
+      if (error instanceof InventoryOfflineSaleUnconfirmedError) {
+        console.error("Offline sale not confirmed:", error);
+        // Not a 4xx: a seller's form takes a new key after one, and the next press would record a second sale.
+        return c.json(
+          {
+            error: {
+              code: "offline_sale_unconfirmed",
+              message: unconfirmedOfflineSaleMessage(error.reason),
+            },
+          },
+          503,
+        );
+      }
       if (error instanceof InventoryDomainError) {
         return c.json({ error: { code: "validation_failed", message: error.message } }, 400);
       }
