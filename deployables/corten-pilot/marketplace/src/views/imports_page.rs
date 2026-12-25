@@ -67,6 +67,11 @@ fn mode_effect(p: Pilot, key: &str) -> &'static str {
     if key == "replace" { p.imports_replace_hint() } else { p.imports_add_hint() }
 }
 
+/// What sending the whole file again would do: adding counts stock twice, and either mode can start a second draft.
+fn upload_again(p: Pilot, key: &str) -> &'static str {
+    if key == "replace" { p.imports_upload_fixed_only_replace() } else { p.imports_upload_fixed_only() }
+}
+
 /// A marketplace's name, or the key itself for one the page does not know.
 fn provider(t: ImportsMsg, key: &str) -> &str {
     match key {
@@ -559,9 +564,8 @@ fn Review<'a>(
                 <div class={(Card, Commit)} data-imported>
                     <div class={Next}>
                         <p class={Strong}>{p.imports_imported(batch.committed_count)}</p>
-                        // Setting stock again does not count it twice; adding it again does.
-                        if batch.rejected_count > 0 && batch.quantity_mode == "add" {
-                            <p class={Muted}>{p.imports_upload_fixed_only()}</p>
+                        if batch.rejected_count > 0 {
+                            <p class={Muted}>{upload_again(p, &batch.quantity_mode)}</p>
                         }
                     </div>
                     <p class={Actions}>

@@ -4215,7 +4215,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity cap, the import can also create a ",
+              " adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity limit, the import can also create a ",
           },
           {
             type: "strong",

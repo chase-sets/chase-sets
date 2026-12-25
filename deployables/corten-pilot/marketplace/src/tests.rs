@@ -27231,13 +27231,22 @@ async fn an_import_says_which_rows_start_no_draft_and_which_found_nothing_to_cha
         }
     }
 
-    // After it: a row that set nothing says so, and only an Add import warns against sending the whole file again.
-    let only_fixed = "If you fix the rows that weren&#39;t imported, upload only those rows. Adding the whole file again would count the others twice.";
-    for (batch, warns) in [("imb_added", true), ("imb_replaced", false), ("imb_done", false)] {
+    // The upload form says what starts a draft before a file is chosen.
+    let (_, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("seller"))).await;
+    assert!(text(&html).contains("A TCGplayer Live export only changes stock."), "{html}");
+
+    // After it: a row that set nothing says so, and refused rows warn what sending the whole file again would do.
+    let only_fixed = "If you fix the rows that weren&#39;t imported, upload only those rows.";
+    let twice = "Adding the whole file again would count the others twice.";
+    let drafts = "Uploading the whole file again can start second draft listings.";
+    for (batch, warning) in [("imb_added", Some(twice)), ("imb_replaced", Some(drafts)), ("imb_done", None)] {
         let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         let shown = text(&html);
-        assert_eq!(shown.contains(only_fixed), warns, "{batch}: {shown}");
+        assert_eq!(shown.contains(only_fixed), warning.is_some(), "{batch}: {shown}");
+        for said in [twice, drafts] {
+            assert_eq!(shown.contains(&format!("{only_fixed} {said}")), warning == Some(said), "{batch}: {shown}");
+        }
         assert!(!shown.contains("Not imported yet"), "{batch}: {shown}");
         let nothing = shown.matches("You had none of this item at this location, so there was nothing to change.").count();
         assert_eq!(nothing, usize::from(batch != "imb_done"), "{batch}: {shown}");
