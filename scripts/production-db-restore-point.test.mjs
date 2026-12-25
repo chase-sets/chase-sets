@@ -165,6 +165,7 @@ describe("production database restore point", () => {
       helmNamespace: "chase-sets-platform",
     };
     const history = (...entries) => entries.map(([revision, status]) => ({ revision, status }));
+    const unusableHistory = "Helm returned no usable production release history";
     const keyAt = (revision) => `production-marker:${markerCommit}/helm-revision:${revision}`;
 
     // One provider and one Helm release shared by consecutive runs, as in production.
@@ -247,23 +248,22 @@ describe("production database restore point", () => {
       [
         "the command fails",
         Object.assign(new Error("token=do-not-print"), { code: 1, stderr: "do-not-print", stdout: "do-not-print" }),
-        "exit code 1",
+        "Production Helm history could not be read (helm exit code 1)",
       ],
       [
         "the command times out",
         Object.assign(new Error("do-not-print"), { code: null, killed: true, signal: "SIGTERM" }),
-        "signal SIGTERM",
+        "Production Helm history could not be read (helm signal SIGTERM)",
       ],
-      ["the output is not JSON", "do-not-print", "exit code 0"],
-      ["the history is empty", "[]", "exit code 0"],
-      ["a revision is not a positive integer", '[{"revision":1576},{"revision":"1577"}]', "exit code 0"],
-    ])("refuses a required fork when %s", async (_case, helmHistory, outcome) => {
+      ["the output is not JSON", "do-not-print", unusableHistory],
+      ["the history is empty", "[]", unusableHistory],
+      ["a revision is not a positive integer", '[{"revision":1576},{"revision":"1577"}]', unusableHistory],
+    ])("refuses a required fork when %s", async (_case, helmHistory, problem) => {
       const { state, run } = production(helmHistory);
       const result = await run("100", "2026-06-28T09:30:00.000Z");
       expect(result.passesRestorePointGate).toBe(false);
-      expect(result.record.errors).toContain(
-        `Production Helm history could not be read (helm ${outcome}), so the pre-migrate state is unknown.`,
-      );
+      // The only error: a second one asking for a state key would lead an operator to switch the revision check off.
+      expect(result.record.errors).toEqual([`${problem}, so the pre-migrate state is unknown.`]);
       expect(JSON.stringify(result.record)).not.toContain("do-not-print");
       expect(state.calls.filter(([command]) => command === "doctl")).toEqual([]);
     });

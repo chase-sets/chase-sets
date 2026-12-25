@@ -54,7 +54,9 @@ describe("Corten admin staging deployment", () => {
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for resolving the release record's metadata in one script shared with staging.
       // Then for checking its configuration through one tested script shared with preview and staging.
-      "deploy-production": "cd752e7ff715150e46f5bb6e471727eb6dbd921995b1bbbc538d0a0d86729b43",
+      // Then for keying the restore point to the Helm revision, which moves the Kubernetes context before it, running its
+      // script from the workflow's commit and renewing the registry login on retries.
+      "deploy-production": "198247e4a8733f2defc97b06abef621911183e9de67be75119e89a0b8bf0bd5f",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",

@@ -140,13 +140,12 @@ export function parseDoctlDatabaseListOutput(stdout) {
 
 export function selectRestorePointCleanupCandidates(clusters, options) {
   const holds = new Set(options.holdNames ?? []);
-  const isOld = (cluster) => {
-    const createdAt = Date.parse(cluster.createdAt);
-    return Number.isFinite(createdAt) && createdAt <= options.cutoff.getTime();
-  };
+  // An unreadable creation time is neither old nor recent: such a fork is not deleted, and is never reused either.
+  const isOld = (cluster) => Date.parse(cluster.createdAt) <= options.cutoff.getTime();
+  const isRecent = (cluster) => Date.parse(cluster.createdAt) > options.cutoff.getTime();
   // A listed second fork is what stops a release from reusing the first one, so it stays until the first is old too.
   const marksRecentFirstFork = (cluster) =>
-    clusters.some((other) => `${other.name}${SECOND_RESTORE_POINT_SUFFIX}` === cluster.name && !isOld(other));
+    clusters.some((other) => `${other.name}${SECOND_RESTORE_POINT_SUFFIX}` === cluster.name && isRecent(other));
   return clusters.filter((cluster) => {
     if (!cluster.name.startsWith(options.prefix)) {
       return false;

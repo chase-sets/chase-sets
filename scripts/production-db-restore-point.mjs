@@ -124,7 +124,7 @@ async function resolvePreMigrateStateKey(options, exec) {
   if (explicitKey || !markerCommit) {
     return { key: explicitKey, errors: [] };
   }
-  let helmOutcome = "exit code 0";
+  let problem = "Helm returned no usable production release history";
   try {
     const { stdout } = await exec(
       "helm",
@@ -132,7 +132,8 @@ async function resolvePreMigrateStateKey(options, exec) {
       { maxBuffer: 1024 * 1024 * 4, timeout: HELM_HISTORY_TIMEOUT_MS },
     ).catch((error) => {
       const code = readErrorField(error, "code");
-      helmOutcome = code === null ? `signal ${readErrorField(error, "signal") ?? "unknown"}` : `exit code ${code}`;
+      const outcome = code === null ? `signal ${readErrorField(error, "signal") ?? "unknown"}` : `exit code ${code}`;
+      problem = `Production Helm history could not be read (helm ${outcome})`;
       throw error;
     });
     const revisions = JSON.parse(stdout).map((entry) => entry.revision);
@@ -144,7 +145,7 @@ async function resolvePreMigrateStateKey(options, exec) {
   }
   return {
     key: null,
-    errors: [`Production Helm history could not be read (helm ${helmOutcome}), so the pre-migrate state is unknown.`],
+    errors: [`${problem}, so the pre-migrate state is unknown.`],
   };
 }
 
@@ -319,10 +320,7 @@ export async function createProductionDbRestorePoint(options, dependencies = {})
   const exec = normalizedDependencies.execFile;
   const preMigrateState = await resolvePreMigrateStateKey(options, exec);
   const preMigrateStateKey = preMigrateState.key;
-  const errors = validateOptions({ ...options, preMigrateStateKey });
-  if (!options.bypass && !options.skip) {
-    errors.push(...preMigrateState.errors);
-  }
+  const errors = validateOptions({ ...options, preMigrateStateKey, preMigrateStateErrors: preMigrateState.errors });
   const preMigrateStateFingerprint = preMigrateStateKey ? buildPreMigrateStateFingerprint(preMigrateStateKey) : null;
   const baseRecord = {
     schemaVersion: PRODUCTION_DB_RESTORE_POINT_VERSION,
@@ -901,7 +899,12 @@ function validateOptions(options) {
     errors.push("PRODUCTION_DATABASE_CLUSTER_ID is required.");
   }
   if (!options.bypass && !options.skip && !isNonEmptyString(options.preMigrateStateKey)) {
-    errors.push("PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is required.");
+    // After a failed Helm read, asking for the key would invite a fixed one, which hides later migrations from reuse.
+    errors.push(
+      ...(options.preMigrateStateErrors?.length
+        ? options.preMigrateStateErrors
+        : ["PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is required."]),
+    );
   }
   if (options.bypass && options.skip) {
     errors.push("PRODUCTION_DB_RESTORE_POINT_BYPASS and PRODUCTION_DB_RESTORE_POINT_SKIP cannot both be true.");
