@@ -272,9 +272,7 @@ function createPaymentRuntime(
     ...deps.eventStore,
     readStreamInTransaction: (_client, input) => deps.eventStore.readStream(input),
     appendToStreamInTransaction: (_client, input) => deps.eventStore.appendToStream(input),
-    appendToStreamsInTransaction: async () => {
-      throw new Error("Synthetic payment runtime does not use transaction-local multi-stream appends.");
-    },
+    appendToStreamsInTransaction: (_client, inputs) => deps.eventStore.appendToStreams!(inputs),
   };
   return createRuntime({
     cardDeclineStore: { check: vi.fn(async () => null), record: vi.fn(async () => undefined) },
