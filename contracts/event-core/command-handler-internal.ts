@@ -37,7 +37,7 @@ export function createCommandHandler<State, Command, Event extends DomainEvent>(
     try {
       config.repository.scheduleSnapshot?.({
         streamId: input.streamId,
-        priorVersion: loaded.version,
+        snapshotVersion: loaded.snapshotVersion,
         version,
         state,
       });

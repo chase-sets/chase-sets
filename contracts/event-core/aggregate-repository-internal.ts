@@ -23,10 +23,13 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
     assertPositiveInteger(snapshots.schemaVersion, "snapshots.schemaVersion");
     assertPositiveInteger(snapshots.everyNEvents, "snapshots.everyNEvents");
   }
+  /** Until a save lands, every command on its stream finds the interval due; they must not queue up behind it. */
+  const savingStreamIds = new Set<string>();
 
   return {
     load: async (streamId) => {
-      const snapshotBase = snapshots ? await loadSnapshotBase(snapshots, streamId) : null;
+      const stored = snapshots ? await loadStoredSnapshot(snapshots, streamId) : null;
+      const snapshotBase = stored && stored.schemaVersion === snapshots?.schemaVersion ? stored : null;
 
       const storedEvents = await readCompleteStream(config.eventStore, {
         streamId,
@@ -49,6 +52,7 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
         version,
         events: domainEvents,
         storedEvents,
+        ...(snapshots ? { snapshotVersion: snapshotVersionToCountFrom(stored, snapshots.schemaVersion) } : {}),
       };
     },
 
@@ -86,58 +90,58 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
           scheduleSnapshot: (
             input: Parameters<NonNullable<AggregateRepository<State, Event>["scheduleSnapshot"]>>[0],
           ) => {
-            if (!crossesSnapshotThreshold(input.priorVersion, input.version, snapshots.everyNEvents)) {
+            if (
+              input.version - (input.snapshotVersion ?? 0) < snapshots.everyNEvents ||
+              savingStreamIds.has(input.streamId)
+            ) {
               return;
             }
 
-            void snapshots.store
-              .save({
-                streamId: input.streamId,
-                streamVersion: input.version,
-                schemaVersion: snapshots.schemaVersion,
-                state: input.state,
-              })
-              .catch((error: unknown) => {
+            savingStreamIds.add(input.streamId);
+            void (async () => {
+              try {
+                await snapshots.store.save({
+                  streamId: input.streamId,
+                  streamVersion: input.version,
+                  schemaVersion: snapshots.schemaVersion,
+                  state: input.state,
+                });
+              } catch (error) {
                 snapshots.onSnapshotWriteFailed?.(error, {
                   streamId: input.streamId,
                   streamVersion: input.version,
                 });
-              });
+              } finally {
+                savingStreamIds.delete(input.streamId);
+              }
+            })();
           },
         }
       : {}),
   };
 }
 
-type SnapshotBase<State> = Readonly<{ streamVersion: number; state: State }>;
+type StoredSnapshot<State> = Readonly<{ streamVersion: number; schemaVersion: number; state: State }>;
 
-/**
- * Reads the latest snapshot for a stream, ignoring (never throwing on) a
- * missing row, a schema-version mismatch after an `evolve` change, or a
- * failed read -- every one of those cases must fall back to full replay
- * exactly as if no snapshot existed.
- */
-async function loadSnapshotBase<State>(
+/** Reads the latest snapshot for a stream. A failed read must fall back to full replay, as if none existed. */
+async function loadStoredSnapshot<State>(
   snapshots: AggregateRepositorySnapshotConfig<State>,
   streamId: string,
-): Promise<SnapshotBase<State> | null> {
+): Promise<StoredSnapshot<State> | null> {
   try {
-    const stored = await snapshots.store.loadLatest(streamId);
-    if (!stored || stored.schemaVersion !== snapshots.schemaVersion) {
-      return null;
-    }
-    return { streamVersion: stored.streamVersion, state: stored.state };
+    return await snapshots.store.loadLatest(streamId);
   } catch {
     return null;
   }
 }
 
-/** True when `version` crossed a multiple of `everyNEvents` that `priorVersion` had not yet reached. */
-function crossesSnapshotThreshold(priorVersion: number, version: number, everyNEvents: number): boolean {
-  if (everyNEvents <= 0 || version <= priorVersion) {
-    return false;
-  }
-  return Math.floor(version / everyNEvents) > Math.floor(priorVersion / everyNEvents);
+/**
+ * A snapshot of an older schema is replaced by the next command. One of a newer schema still counts, although
+ * this image cannot fold from it: during a rollout both images would otherwise replace each other's snapshot
+ * on every command.
+ */
+function snapshotVersionToCountFrom(stored: StoredSnapshot<unknown> | null, schemaVersion: number): number {
+  return stored && stored.schemaVersion >= schemaVersion ? stored.streamVersion : 0;
 }
 
 function assertPositiveInteger(value: number, label: string): void {

@@ -215,39 +215,143 @@ describe("aggregate repository snapshots (m113)", () => {
     expect(eventStore.readStream).toHaveBeenNthCalledWith(1, { streamId, fromVersion: 1, limit: 500 });
   });
 
-  it("schedules a write-behind save only when the command crosses the snapshot threshold", async () => {
-    const streamId = "counter-threshold";
-    const snapshotStore = createInMemorySnapshotStore<number>();
-    const saveSpy = vi.spyOn(snapshotStore, "save");
-    const eventStore = createFakeEventStore([]);
+  describe("when a snapshot is saved", () => {
+    const streamId = "counter-interval";
 
-    const repository = createAggregateRepository<number, CounterEvent>({
-      eventStore,
-      codec: createPassthroughDomainEventCodec<CounterEvent>(),
-      initialState: () => 0,
-      evolve,
-      snapshots: { store: snapshotStore, schemaVersion: SCHEMA_VERSION, everyNEvents: 3 },
+    /** A counter that saves every three events, on a stream other writers can append to. */
+    function openCounter(history: number, schemaVersion = SCHEMA_VERSION) {
+      const stream = buildStoredEvents(
+        streamId,
+        Array.from({ length: history }, () => 1),
+      );
+      const otherWriter = (events: number) => {
+        stream.push(
+          ...buildStoredEvents(
+            streamId,
+            Array.from({ length: stream.length + events }, () => 1),
+          ).slice(stream.length),
+        );
+      };
+      const eventStore: EventStore = {
+        ...createFakeEventStore(stream),
+        appendToStream: vi.fn<EventStore["appendToStream"]>(async (input) => {
+          if (input.expectedVersion !== stream.length) {
+            throw Object.assign(new Error("The stream moved on."), { code: "concurrency_conflict" });
+          }
+          otherWriter(input.events.length);
+          return stream.slice(-input.events.length);
+        }),
+      };
+      const store = createInMemorySnapshotStore<number>();
+      const save = vi.spyOn(store, "save");
+      const { commandHandler } = createAggregateCommandHandler<number, CounterCommand, CounterEvent>({
+        eventStore,
+        codec: createPassthroughDomainEventCodec<CounterEvent>(),
+        initialState: () => 0,
+        evolve,
+        decide: (_state, command) =>
+          Array.from({ length: command.by }, () => ({ type: "counter.incremented" as const, data: { by: 1 } })),
+        snapshots: { store, schemaVersion, everyNEvents: 3 },
+      });
+      /** Commits `events` events in one command and lets its save finish. */
+      const commit = async (events = 1) => {
+        const result = await commandHandler({ streamId, command: { type: "Increment", by: events }, context });
+        await new Promise((resolve) => setImmediate(resolve));
+        return result;
+      };
+      return {
+        commit,
+        otherWriter,
+        eventStore,
+        store,
+        save,
+        saved: () => save.mock.calls.map(([s]) => s.streamVersion),
+      };
+    }
+
+    it("saves once per interval while one writer appends", async () => {
+      const counter = openCounter(0);
+      for (let command = 0; command < 10; command += 1) await counter.commit();
+      expect(counter.saved()).toEqual([3, 6, 9]);
+      expect(counter.store.snapshotsByStreamId.get(streamId)).toMatchObject({ streamVersion: 9, state: 9 });
     });
 
-    repository.scheduleSnapshot?.({ streamId, priorVersion: 0, version: 2, state: 2 });
-    expect(saveSpy).not.toHaveBeenCalled();
+    it("saves on the next command when another writer completed the interval", async () => {
+      const counter = openCounter(0);
+      await counter.commit(3);
+      counter.otherWriter(4);
+      await counter.commit();
+      expect(counter.saved()).toEqual([3, 8]);
+      expect(counter.store.snapshotsByStreamId.get(streamId)).toMatchObject({ streamVersion: 8, state: 8 });
+    });
 
-    repository.scheduleSnapshot?.({ streamId, priorVersion: 2, version: 3, state: 3 });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(saveSpy).toHaveBeenCalledWith({ streamId, streamVersion: 3, schemaVersion: SCHEMA_VERSION, state: 3 });
+    it("saves a long stream without a snapshot once, not on every command", async () => {
+      const counter = openCounter(100);
+      for (let command = 0; command < 3; command += 1) await counter.commit();
+      expect(counter.saved()).toEqual([101]);
+    });
 
-    repository.scheduleSnapshot?.({ streamId, priorVersion: 3, version: 5, state: 5 });
-    expect(saveSpy).toHaveBeenCalledTimes(1);
+    it("saves one snapshot, of the last version, for a command that spans several intervals", async () => {
+      const counter = openCounter(0);
+      await counter.commit(8);
+      expect(counter.saved()).toEqual([8]);
+      expect(counter.store.snapshotsByStreamId.get(streamId)).toMatchObject({ streamVersion: 8, state: 8 });
+    });
 
-    // A multi-event append that crosses the threshold within one command
-    // (e.g. version jumps 5 -> 7 across a 3-event append) still schedules
-    // exactly one save at the post-command version.
-    repository.scheduleSnapshot?.({ streamId, priorVersion: 5, version: 7, state: 7 });
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(saveSpy).toHaveBeenCalledTimes(2);
-    expect(saveSpy).toHaveBeenLastCalledWith({ streamId, streamVersion: 7, schemaVersion: SCHEMA_VERSION, state: 7 });
+    it("tries again on the next command after a save failed", async () => {
+      const counter = openCounter(2);
+      counter.save.mockRejectedValueOnce(new Error("snapshot write failed"));
+      await counter.commit();
+      expect(counter.store.snapshotsByStreamId.has(streamId)).toBe(false);
+      await counter.commit();
+      await counter.commit();
+      expect(counter.saved()).toEqual([3, 4]);
+    });
+
+    it("saves nothing for a command that lost its race, and once for the retry", async () => {
+      const counter = openCounter(2);
+      vi.mocked(counter.eventStore.appendToStream).mockImplementationOnce(async () => {
+        counter.otherWriter(1);
+        throw Object.assign(new Error("The stream moved on."), { code: "concurrency_conflict" });
+      });
+      await expect(counter.commit()).rejects.toThrow("The stream moved on.");
+      expect(counter.saved()).toEqual([]);
+      await counter.commit();
+      expect(counter.saved()).toEqual([4]);
+      expect(counter.store.snapshotsByStreamId.get(streamId)).toMatchObject({ state: 4 });
+    });
+
+    it("does not queue more saves, or hold up commands, behind one that is still running", async () => {
+      const counter = openCounter(2);
+      let finishSave = () => {};
+      counter.save.mockImplementationOnce(() => new Promise((resolve) => (finishSave = resolve)));
+      for (let command = 0; command < 5; command += 1) await counter.commit();
+      expect(counter.saved()).toEqual([3]);
+      finishSave();
+      await new Promise((resolve) => setImmediate(resolve));
+      await counter.commit();
+      expect(counter.saved()).toEqual([3, 8]);
+    });
+
+    it("replaces a snapshot of an older schema on the next command", async () => {
+      const counter = openCounter(6, 2);
+      await counter.store.save({ streamId, streamVersion: 6, schemaVersion: 1, state: -1000 });
+      counter.save.mockClear();
+      await expect(counter.commit()).resolves.toMatchObject({ state: 7 });
+      await counter.commit();
+      expect(counter.saved()).toEqual([7]);
+    });
+
+    it("leaves a newer image's snapshot alone until it is an interval old", async () => {
+      const counter = openCounter(6, 1);
+      await counter.store.save({ streamId, streamVersion: 6, schemaVersion: 2, state: -1000 });
+      counter.save.mockClear();
+      await expect(counter.commit()).resolves.toMatchObject({ state: 7 });
+      await counter.commit();
+      expect(counter.saved()).toEqual([]);
+      await counter.commit();
+      expect(counter.saved()).toEqual([9]);
+    });
   });
 
   it("never fails a command when the write-behind snapshot save rejects", async () => {

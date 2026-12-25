@@ -10,6 +10,8 @@ export type LoadedAggregate<State, Event extends DomainEvent> = Readonly<{
   version: number;
   events: readonly Event[];
   storedEvents: readonly StoredEvent[];
+  /** With `snapshots` only: the stored snapshot's version that the next save counts from, or 0 without one. */
+  snapshotVersion?: number;
 }>;
 
 export type AppendDomainEventsInput<Event extends DomainEvent> = Readonly<{
@@ -36,7 +38,11 @@ export type AggregateRepositorySnapshotConfig<State> = Readonly<{
    * snapshot existed.
    */
   schemaVersion: number;
-  /** Write a snapshot after a command whose resulting version crosses a multiple of this threshold. */
+  /**
+   * Write a snapshot after a command that leaves the stream at least this many events past the stored one.
+   * It does not matter who appended them, so an interval another writer completed, or whose save failed, is
+   * saved by the next command.
+   */
   everyNEvents: number;
   /**
    * Optional observer for write-behind snapshot failures. Snapshot writes
@@ -48,7 +54,8 @@ export type AggregateRepositorySnapshotConfig<State> = Readonly<{
 
 export type ScheduleAggregateSnapshotInput<State> = Readonly<{
   streamId: string;
-  priorVersion: number;
+  /** `LoadedAggregate.snapshotVersion` of the load the command decided from. */
+  snapshotVersion: number | undefined;
   version: number;
   state: State;
 }>;
@@ -58,8 +65,8 @@ export type AggregateRepository<State, Event extends DomainEvent> = Readonly<{
   append: (input: AppendDomainEventsInput<Event>) => Promise<readonly StoredEvent[]>;
   /**
    * Present only when the repository is configured with `snapshots`.
-   * Schedules (never awaits) a write-behind snapshot save once the
-   * configured event threshold is crossed. Called by the command handler
+   * Schedules (never awaits) a write-behind snapshot save once the stream is
+   * `everyNEvents` past the stored snapshot. Called by the command handler
    * after a successful append with the fully-folded post-command state --
    * never in the append/command critical path, and never throws.
    */
