@@ -87,6 +87,7 @@ describe("Catalog primary workbench read model - health triage", () => {
       ["degraded", "Check what this control limits before you start provider work."],
       ["open", "No operator action is needed for this rollout control."],
     ]);
+    expect(health.summary.rolloutStops).toBe(1);
   });
 
   it("retains the eight recent jobs and six audit preview bounds without replacing entity evidence", () => {

@@ -20,9 +20,6 @@
   align-content: center;
   cursor: pointer;
 }
-.disclosure[open] > summary {
-  margin-block-end: var(--space-3);
-}
 .part {
   display: grid;
   gap: var(--space-3);

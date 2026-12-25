@@ -69,18 +69,23 @@
   padding-inline: var(--space-1);
   font-weight: 600;
 }
+/* A row of an option's labels: the locale, its words and Remove, which goes under them on a narrow
+   screen. */
 .row {
-  display: grid;
-  grid-template-columns: 1fr 2fr auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: end;
 }
+.row > .field {
+  flex: 1 1 4.5rem;
+  min-width: 0;
+}
+.row:not(.rule-row) > .field + .field {
+  flex: 2 1 7rem;
+}
 /* A Set dialog's rule row: the id takes the room, Required and Remove only what they need; on a
    narrow screen the id has the row to itself and they go under it. */
-.rule-row {
-  display: flex;
-  flex-wrap: wrap;
-}
 .rule-row > .field {
   flex: 1 1 12rem;
 }

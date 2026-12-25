@@ -567,6 +567,11 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         }
         return reported_content(&method, rest, &body);
     }
+    if let Some(account) =
+        uri.path().strip_prefix("/api/marketplace/operations/accounts/").and_then(|rest| rest.strip_suffix("/unshipped-orders"))
+    {
+        return unshipped_orders(account, cookie.contains("lagging"));
+    }
     if let Some(rest) = uri.path().strip_prefix("/api/identity/") {
         if rest == "access-hub/accounts/acc_1"
             && cookie.contains("lagging")
@@ -621,6 +626,22 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         (Method::POST, "/opp_seed/activate") => written(StatusCode::OK, "opp_seed"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// What Fulfillment counts an account still has to ship: `acc_1` has orders on both channels and
+/// here, any other account none, and `down` answers that they cannot be counted.
+fn unshipped_orders(account: &str, down: bool) -> Response {
+    if down {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "unshipped_orders_unavailable", "Unavailable.");
+    }
+    let orders = match account {
+        "acc_1" => json!({
+            "channels": [{ "providerKey": "ebay", "orders": 1 }, { "providerKey": "tcgplayer", "orders": 12 }],
+            "shipments": 2,
+        }),
+        _ => json!({ "channels": [], "shipments": 0 }),
+    };
+    Json(orders).into_response()
 }
 
 /// An account with thousands of members, as Identity answers its workspace: the first page (a row
@@ -6751,6 +6772,48 @@ async fn an_accounts_workspace_draws_each_tab_from_one_read() {
     assert_eq!(writes, 0, "a refused or unknown form writes nothing");
 }
 
+/// Closing an account first says what it still has to ship, for a viewer who may close it. The
+/// count only warns: with orders, without any, or not read, the same form closes the account.
+#[tokio::test]
+async fn closing_an_account_says_what_it_still_has_to_ship() {
+    const COUNT: &str = "/api/marketplace/operations/accounts/";
+    let has_orders = "This account still has orders to ship:";
+    let unknown = "count the orders this account still has to ship.";
+    let none = "We found no orders waiting to ship.";
+    let pilot = Pilot::new().await;
+    let close_dialog = |html: &str| {
+        let dialog = &html[html.find(r#"id="account-hub-close-"#).expect("the close dialog")..];
+        dialog[..dialog.find("</dialog>").expect("the dialog's end")].to_owned()
+    };
+    for (account, session, says) in
+        [("acc_1", "access-admin", has_orders), ("acc_big", "access-admin", none), ("acc_1", "lagging-admin", unknown)]
+    {
+        let (status, _, html) = pilot.send(get(&format!("/access/accounts/{account}"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let dialog = close_dialog(&html);
+        for words in [has_orders, none, unknown] {
+            assert_eq!(dialog.contains(words), words == says, "{account} {session} {words}: {dialog}");
+        }
+        assert!(dialog.contains(r#"value="close""#) && dialog.contains("Confirm closure"), "it can still be closed: {dialog}");
+        assert_eq!(html.matches(says).count(), 1, "only the close dialog says it: {html}");
+        if says == has_orders {
+            for words in ["eBay: 1 order<", "TCGplayer: 12 orders<", "Chase Sets: 2 shipments<", "are no longer available here"] {
+                assert!(dialog.contains(words), "{words}: {dialog}");
+            }
+        }
+    }
+    let (status, _, _) = pilot.send(post_as("lagging-admin", "/access/accounts/acc_1", "intent=close", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "an account whose orders cannot be counted still closes");
+    let writes: Vec<String> =
+        pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method == Method::POST).map(|c| c.path).collect();
+    assert_eq!(writes, ["/api/identity/accounts/acc_1/close"]);
+
+    let counted = pilot.calls_to(COUNT).len();
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("accounts-only"))).await;
+    assert!(!html.contains(has_orders) && !html.contains(unknown), "{html}");
+    assert_eq!(pilot.calls_to(COUNT).len(), counted, "a viewer who cannot close the account reads no count");
+}
+
 /// An address that names a user or a membership (as an access record's page and the access lists
 /// link it) opens the team tab, read for that record so it is drawn with its forms wherever it
 /// falls in the account's lists.
@@ -9765,6 +9828,28 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
     };
     let observation = link("obs", "Observation obs_1", "/catalog/source-observations/obs_1", "audit-event");
     let provider = link("provider", "Provider tcgplayer", "/catalog/providers/tcgplayer", "proof");
+    // Without the overview there are no controls to read, which is not the same as none in force.
+    let open = json!({ "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
+        "providerKeys": [], "unitKeys": [], "nextAction": "None." });
+    let controls = if down || location.contains("providerKey=scoped") {
+        json!([])
+    } else if location.contains("providerKey=clear") {
+        json!([open])
+    } else {
+        json!([
+                    { "controlId": "import-kill-switch", "status": "blocked", "severity": "error", "metricKey": "catalog_import_kill_switch",
+                        "message": "Imports are stopped.", "providerKeys": ["tcgplayer"], "unitKeys": [], "nextAction": "Clear the stop." },
+                    { "controlId": "one-piece-production-signoff-required", "status": "blocked", "severity": "error",
+                        "metricKey": "catalog.integration.rollout.one_piece_production_signoff_required",
+                        "message": "One Piece needs signoff.", "providerKeys": [], "unitKeys": [], "nextAction": "Record the signoff." },
+                    { "controlId": "worker-lane-limited", "status": "degraded", "severity": "warning",
+                        "metricKey": "catalog.integration.rollout.worker_lane_limited", "message": "Workers are lane-limited.",
+                        "providerKeys": [], "unitKeys": [], "nextAction": "Check the lanes." },
+                    { "controlId": "a-later-control", "status": "a-later-status", "severity": "warning", "metricKey": "later",
+                        "message": "A control this page does not know.", "providerKeys": [], "unitKeys": [], "nextAction": "Look into it." },
+                    open])
+    };
+    let stops = controls.as_array().unwrap().iter().filter(|control| control["status"] == "blocked").count();
     Json(json!({
         "readModelFailures": if down { json!(["control-plane-overview"]) } else { json!([]) },
         "catalogSyncScope": null,
@@ -9778,7 +9863,7 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
                 "freshness": "fresh", "generatedAt": "2026-11-04T12:00:00.000Z",
                 "returnToPrimaryHref": "/catalog/integrations?providerKey=tcgplayer",
                 "summary": { "readyUnits": 1, "totalUnits": 2, "blockedUnits": 1, "degradedProviders": 1, "activeJobs": 2,
-                    "rolloutStops": 1, "auditEntries": 1 },
+                    "rolloutStops": stops, "auditEntries": 1 },
                 "readModels": [{ "queryKey": "provider-health", "freshness": "stale", "generatedAt": "2026-11-04T11:00:00.000Z",
                     "statusMessage": "Provider adapter transport readiness is derived separately.", "ownerMetricKey": "catalog_provider_health" }],
                 "units": [{ "unitKey": "tcgplayer:pokemon:card", "providerKey": "tcgplayer", "displayName": "Pokemon singles",
@@ -9800,19 +9885,7 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
                         "debitedAt": "2026-11-04T10:00:00.000Z", "observedAt": "2026-11-04T10:05:00.000Z", "expiresAt": null }],
                     "diagnosticCodes": [], "latestDiagnosticText": null, "ownerMetricKey": "catalog_provider_option_queries",
                     "nextAction": "Refresh provider option queries." }],
-                "rolloutControls": [
-                    { "controlId": "import-kill-switch", "status": "blocked", "severity": "error", "metricKey": "catalog_import_kill_switch",
-                        "message": "Imports are stopped.", "providerKeys": ["tcgplayer"], "unitKeys": [], "nextAction": "Clear the stop." },
-                    { "controlId": "one-piece-production-signoff-required", "status": "blocked", "severity": "error",
-                        "metricKey": "catalog.integration.rollout.one_piece_production_signoff_required",
-                        "message": "One Piece needs signoff.", "providerKeys": [], "unitKeys": [], "nextAction": "Record the signoff." },
-                    { "controlId": "worker-lane-limited", "status": "degraded", "severity": "warning",
-                        "metricKey": "catalog.integration.rollout.worker_lane_limited", "message": "Workers are lane-limited.",
-                        "providerKeys": [], "unitKeys": [], "nextAction": "Check the lanes." },
-                    { "controlId": "a-later-control", "status": "a-later-status", "severity": "warning", "metricKey": "later",
-                        "message": "A control this page does not know.", "providerKeys": [], "unitKeys": [], "nextAction": "Look into it." },
-                    { "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
-                        "providerKeys": [], "unitKeys": [], "nextAction": "None." }],
+                "rolloutControls": controls,
                 "recentJobs": [{ "jobId": "job_9", "providerKey": "tcgplayer", "unitKey": null, "operatorStatus": "Failed",
                     "phase": "failed", "progressLabel": "3/10 work units", "summary": "Pull stopped at page 3.",
                     "ownerMetricKey": "catalog_import_jobs", "nextAction": "Open the durable job evidence." }],
@@ -11326,6 +11399,17 @@ async fn an_unreadable_projection_says_so_in_its_panel_and_a_failed_read_is_the_
     let (status, _, html) = pilot.send(get("/catalog/integrations/health?providerKey=down", Some("catalog-reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Health read model is unavailable") && html.contains("Audit projection is unavailable"), "{html}");
+    assert!(!html.contains("Rollout controls are open"), "controls nobody could read are not called open: {html}");
+    // One scope's facts come without the controls, and that is not the same as every control being open.
+    for (provider, open) in [("scoped", false), ("clear", true)] {
+        let path = format!("/catalog/integrations/health?providerKey={provider}");
+        let (status, _, html) = pilot.send(get(&path, Some("catalog-reader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_eq!(html.contains("Rollout controls are open"), open, "{provider}: {html}");
+        // Nor is there a count to give: a 0 would say that none is in force.
+        let stops = html.split("Rollout stops</dt>").nth(1).and_then(|rest| rest.split_once('>')).unwrap().1;
+        assert!(stops.starts_with(if open { "0<" } else { "Unavailable<" }), "{provider}: {html}");
+    }
     let (status, _, _) = pilot.send(get("/catalog/integrations/health?providerKey=broken", Some("catalog-reader"))).await;
     assert_ne!(status, StatusCode::OK);
     let (status, _, _) = pilot.send(get("/catalog/integrations/health", Some("reader"))).await;
