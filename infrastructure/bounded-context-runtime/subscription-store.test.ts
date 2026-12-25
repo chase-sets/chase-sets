@@ -50,14 +50,14 @@ describe("createCheckpointKey", () => {
 
 describe("loadSubscriptionCheckpointRecoveryState", () => {
   it.each([
-    { rows: [], expected: { checkpoint: null, recoveryRequired: false } },
+    { rows: [], expected: { checkpoint: null, recoveryRequired: false, missingZeroMarker: false } },
     {
       rows: [{ last_global_position: "0", recovery_global_position: "0" }],
-      expected: { checkpoint: "0", recoveryRequired: false },
+      expected: { checkpoint: "0", recoveryRequired: false, missingZeroMarker: false },
     },
     {
       rows: [{ last_global_position: "0", recovery_global_position: null }],
-      expected: { checkpoint: "0", recoveryRequired: false },
+      expected: { checkpoint: "0", recoveryRequired: false, missingZeroMarker: true },
     },
   ])("accepts an absent or zero checkpoint even when there is no recovery marker", async ({ rows, expected }) => {
     const db = { query: async () => ({ rows }) };
@@ -81,6 +81,7 @@ describe("loadSubscriptionCheckpointRecoveryState", () => {
     await expect(loadSubscriptionCheckpointRecoveryState(db as never, "catalog.items:catalog:v1")).resolves.toEqual({
       checkpoint: "10",
       recoveryRequired,
+      missingZeroMarker: false,
     });
   });
 });
