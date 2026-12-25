@@ -87,6 +87,8 @@ export function listTrackedProductionSources(): Map<string, string> {
   const tracked = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], {
     cwd: repoRoot,
     encoding: "utf8",
+    // The repository listing is already at Node's 1 MiB default.
+    maxBuffer: 8 * 1024 * 1024,
   })
     .split(/\r?\n/)
     .filter(Boolean)

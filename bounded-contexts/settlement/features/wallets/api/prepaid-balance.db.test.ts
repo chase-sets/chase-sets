@@ -807,6 +807,146 @@ describeDb("Prepaid Balance on real Postgres", () => {
     expect(after.prepaidDisputes).toEqual([]);
   });
 
+  /** The real wallets, except that crediting a funding of an account in `stuck` fails. */
+  const walletsFailingFor = (stuck: { accounts: ReadonlySet<string> }) => {
+    const real = wallets();
+    return {
+      prepaidBalanceEnabled: () => real.prepaidBalanceEnabled(),
+      creditPrepaidFunding: (async (params, eventContext) => {
+        if (stuck.accounts.has(params.accountId)) throw new Error("This funding cannot be credited yet.");
+        return real.creditPrepaidFunding(params, eventContext);
+      }) as typeof real.creditPrepaidFunding,
+      commitPrepaidRefund: real.commitPrepaidRefund,
+      recordPrepaidDisputeLost: real.recordPrepaidDisputeLost,
+      loadWalletState: real.loadWalletState,
+    };
+  };
+  const failingRows = async () =>
+    (
+      await pool.query<{ account_id: string; attempt_count: number; next_attempt_at: Date | null }>(
+        `SELECT account_id, attempt_count, next_attempt_at FROM settlement_wallet_funding_kept_facts
+         WHERE held_reason IS NULL ORDER BY kept_sequence ASC`,
+      )
+    ).rows;
+
+  it("applies account 101 while 100 older accounts keep failing, and goes on trying those", async () => {
+    const kept = createKeptWalletFundingFactStore(pool);
+    const stuckAccounts = Array.from({ length: 100 }, (_, index) => `acc_stuck_${String(index).padStart(3, "0")}`);
+    const stuck = { accounts: new Set<string>(stuckAccounts) };
+    const port = walletsFailingFor(stuck);
+    const start = Date.parse("2026-12-10T00:00:00.000Z");
+    const pass = (minutes: number) =>
+      applyKeptWalletFundingFacts(port, kept, { limit: 100, now: () => new Date(start + minutes * 60_000) });
+    const fact = (accountId: string, fundingId: string) => {
+      const event = fundingFact("payments.wallet-funding-captured", fundingId, "25.00", { accountId });
+      return {
+        eventId: event.id,
+        eventType: "payments.wallet-funding-captured" as const,
+        accountId,
+        fundingId,
+        data: event.data as never,
+        context,
+      };
+    };
+    for (const accountId of stuckAccounts) await kept.keep(fact(accountId, `wfp_${accountId}`));
+    await kept.keep(fact(SELLER, "wfp_account_101"));
+
+    // The first pass is filled by the 100 older accounts, and every one fails.
+    expect(await pass(0)).toEqual({ applied: 0, held: 0, failed: 100 });
+    // They now wait, so the next pass reaches the account behind them.
+    expect(await pass(0)).toEqual({ applied: 1, held: 0, failed: 0 });
+    expect((await wallets().loadWalletState(SELLER)).prepaidBalanceAmount).toBe("25.00");
+    expect(await kept.count()).toBe(100);
+
+    // An operator sees how many are failing, how often, and when they are tried again.
+    const open = await listOpenPrepaidItems(pool);
+    expect([open.kept_funding_fact_count, open.held_funding_fact_count, open.failing_funding_fact_count]).toEqual([
+      100, 0, 100,
+    ]);
+    expect(open.failing_funding_facts).toHaveLength(50);
+    expect(open.failing_funding_facts[0]).toMatchObject({
+      event_type: "payments.wallet-funding-captured",
+      account_id: "acc_stuck_000",
+      funding_id: "wfp_acc_stuck_000",
+      attempt_count: 1,
+    });
+    expect(new Date(open.failing_funding_facts[0]!.next_attempt_at).toISOString()).toBe("2026-12-10T00:01:00.000Z");
+    expect(await kept.waitsAfterFailure("acc_stuck_000", new Date(start + 30_000).toISOString())).toBe(true);
+    expect(await kept.waitsAfterFailure("acc_stuck_000", new Date(start + 60_000).toISOString())).toBe(false);
+    expect(await kept.waitsAfterFailure(SELLER, new Date(start).toISOString())).toBe(false);
+
+    // Inside the wait nothing is tried. After it, all are tried again and wait twice as long.
+    expect(await pass(0.5)).toEqual({ applied: 0, held: 0, failed: 0 });
+    expect(await pass(1)).toEqual({ applied: 0, held: 0, failed: 100 });
+    expect(await pass(2.9)).toEqual({ applied: 0, held: 0, failed: 0 });
+    expect(await pass(3)).toEqual({ applied: 0, held: 0, failed: 100 });
+    const rows = await failingRows();
+    expect(new Set(rows.map((row) => row.attempt_count))).toEqual(new Set([3]));
+    expect(new Set(rows.map((row) => row.next_attempt_at?.toISOString()))).toEqual(
+      new Set(["2026-12-10T00:07:00.000Z"]),
+    );
+
+    // The wait never grows past an hour.
+    const at = new Date(start + 600 * 60_000).toISOString();
+    for (let failure = 0; failure < 6; failure += 1) await kept.recordFailure("acc_stuck_000", at);
+    const capped = (await failingRows()).find((row) => row.account_id === "acc_stuck_000")!;
+    expect([capped.attempt_count, capped.next_attempt_at?.toISOString()]).toEqual([9, "2026-12-10T11:00:00.000Z"]);
+
+    // Once whatever stopped them is gone, they are applied, however often they failed.
+    stuck.accounts = new Set();
+    expect(await pass(660)).toEqual({ applied: 100, held: 0, failed: 0 });
+    expect(await kept.count()).toBe(0);
+    expect((await wallets().loadWalletState("acc_stuck_000" as AccountId)).prepaidBalanceAmount).toBe("25.00");
+    expect((await listOpenPrepaidItems(pool)).failing_funding_fact_count).toBe(0);
+  });
+
+  it("keeps a fact that arrives for an account whose kept fact fails behind it, and does not fail the arrival", async () => {
+    const kept = createKeptWalletFundingFactStore(pool);
+    const stuck = { accounts: new Set<string>([SELLER]) };
+    const clock = { at: Date.parse("2026-12-10T00:00:00.000Z") };
+    const now = () => new Date(clock.at);
+    const handlers = buildSettlementWalletFundingSourceHandlers(walletsFailingFor(stuck), kept, { now });
+    const deliver = (event: ReturnType<typeof fundingFact>) => handlers[event.type]!(event);
+    const keptOrder = async () =>
+      (
+        await pool.query<{ funding_id: string; attempt_count: number }>(
+          `SELECT funding_id, attempt_count FROM settlement_wallet_funding_kept_facts ORDER BY kept_sequence ASC`,
+        )
+      ).rows.map((row) => [row.funding_id, row.attempt_count]);
+
+    await turnedOff(async () => {
+      await deliver(capturedFact("wfp_first", "25.00"));
+    });
+    // Turned on, a second funding of the same account arrives while the first cannot be credited.
+    await expect(deliver(capturedFact("wfp_second", "40.00"))).resolves.toBeUndefined();
+    expect(await keptOrder()).toEqual([
+      ["wfp_first", 1],
+      ["wfp_second", 0],
+    ]);
+    // While the account waits, a third is kept behind without another attempt.
+    await deliver(capturedFact("wfp_third", "5.00"));
+    expect(await keptOrder()).toEqual([
+      ["wfp_first", 1],
+      ["wfp_second", 0],
+      ["wfp_third", 0],
+    ]);
+    expect((await wallets().loadWalletState(SELLER)).prepaidLots).toEqual([]);
+
+    // After the wait the next arrival applies all of them, oldest first, then itself.
+    stuck.accounts = new Set();
+    clock.at += 60_000;
+    await deliver(capturedFact("wfp_fourth", "1.00"));
+    expect(await kept.count()).toBe(0);
+    const state = await wallets().loadWalletState(SELLER);
+    expect(state.prepaidLots.map((lot) => lot.fundingId)).toEqual([
+      "wfp_first",
+      "wfp_second",
+      "wfp_third",
+      "wfp_fourth",
+    ]);
+    expect(state.prepaidBalanceAmount).toBe("71.00");
+  });
+
   it("keeps showing and spending the money a seller holds when it is turned off again", async () => {
     const { kept, deliver } = reaction();
     await deliver(capturedFact("wfp_1", "10.00"));

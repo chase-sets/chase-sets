@@ -108,6 +108,8 @@ CREATE TABLE IF NOT EXISTS settlement_wallet_funding_kept_facts (
   event_data jsonb NOT NULL,
   event_context jsonb NOT NULL,
   held_reason text NULL,
+  attempt_count integer NOT NULL DEFAULT 0,
+  next_attempt_at timestamptz NULL,
   kept_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -219,7 +221,8 @@ const settlementWalletPrepaidItemsOpenIndexSql = `CREATE INDEX CONCURRENTLY IF N
 // Wallet Funding facts from Payments that arrived while Prepaid Balance was turned off, in arrival
 // order. Normally empty: a row is deleted once its fact has been applied to the wallet. A row with a
 // held_reason is never applied automatically: it is set aside for an operator (see the wallet
-// funding source reaction). It is an ordinary logged table and no projection group owns it, so
+// funding source reaction). attempt_count and next_attempt_at are set on an account's oldest
+// waiting row each time it could not be applied, and say when that account is tried again. It is an ordinary logged table and no projection group owns it, so
 // neither a crash nor a rebuild empties it.
 const settlementWalletFundingKeptFactsTableSql = `CREATE TABLE IF NOT EXISTS settlement_wallet_funding_kept_facts (
   event_id text PRIMARY KEY,
@@ -230,6 +233,8 @@ const settlementWalletFundingKeptFactsTableSql = `CREATE TABLE IF NOT EXISTS set
   event_data jsonb NOT NULL,
   event_context jsonb NOT NULL,
   held_reason text NULL,
+  attempt_count integer NOT NULL DEFAULT 0,
+  next_attempt_at timestamptz NULL,
   kept_at timestamptz NOT NULL DEFAULT now()
 );`;
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AggregateRepository } from "@chase-sets/event-core/aggregate-repository";
 import type { DomainEventCodec } from "@chase-sets/event-core/codec";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
@@ -15,7 +16,8 @@ import {
   normalizeMoneyAmount,
   SettlementDomainError,
 } from "../../../support/runtime-support/common";
-import { classifySettlementProviderError, type SettlementOperationsRecorder } from "./operations";
+import { isDefiniteProviderRefusal } from "@chase-sets/http/provider-errors";
+import type { SettlementOperationsRecorder } from "./operations";
 import {
   getPayout,
   listActivePayoutIdsInUtcMonth,
@@ -29,10 +31,13 @@ import {
 import {
   decidePayout,
   evolvePayout,
+  PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT,
+  PAYOUT_REFUSAL_CONTRADICTS_WHAT_WAS_SENT,
   payoutMonthStreamId,
   planPayoutMonthFailure,
   type PayoutCommand,
   type PayoutEvent,
+  type PayoutFailureCause,
   type PayoutMonthEvent,
   type PayoutMonthState,
   type PayoutState,
@@ -58,11 +63,10 @@ export type PayoutAggregates = Readonly<{
 
 export type PayoutPrimitives = ReturnType<typeof createPayoutPrimitives>;
 
-/**
- * What the provider said when that is why the payout failed: it refused the transfer, so no money left, or it
- * reported the connected account's payout failed, so the money is back in that account.
- */
-export type PayoutFailureCause = "transfer-refused" | "payout-failed";
+export type { PayoutFailureCause };
+
+/** The operation kind of a payout sent to review, both when it is reported and where its reason is kept. */
+const PAYOUT_REVIEW_OPERATION_KIND = "payout-review-required";
 
 export function payoutDebitLedgerEntryId(payoutId: string): LedgerEntryId {
   return `led_payout_${payoutId}` as LedgerEntryId;
@@ -111,8 +115,9 @@ export function providerErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
 }
 
+/** The provider answered that it will not make this transfer or payout, so nothing was created by the attempt. */
 export function isTerminalProviderFailure(error: unknown) {
-  return ["missing_provider_account", "provider_validation"].includes(classifySettlementProviderError(error));
+  return isDefiniteProviderRefusal(error);
 }
 
 export function requirePayoutSnapshot(state: PayoutState, version: number): PayoutCommandSnapshot {
@@ -196,15 +201,45 @@ export function createPayoutPrimitives(
 ) {
   const { commandHandler, repository, payoutMonthRepository, payoutCodec, payoutMonthCodec } = aggregates;
 
+  /**
+   * Reports an operation. A payout is sent to review once for each distinct reason: the reason is kept with the
+   * payout's provider operations, so a later pass, another process or a restart does not report it again.
+   */
   async function recordOperation(
     event: Omit<Parameters<SettlementOperationsRecorder["record"]>[0], "occurredAt"> &
       Partial<Pick<Parameters<SettlementOperationsRecorder["record"]>[0], "occurredAt">>,
   ) {
+    const providerName = event.providerName ?? deps.moneyMovementGateway.providerName;
+    const review =
+      event.kind === PAYOUT_REVIEW_OPERATION_KIND && event.payoutId && event.reason
+        ? {
+            payoutId: String(event.payoutId),
+            reason: event.reason,
+            operationKey: `payout:${event.payoutId}:review:${createHash("sha256").update(event.reason, "utf8").digest("hex").slice(0, 16)}`,
+          }
+        : null;
+    if (review) {
+      const operations = await listSettlementProviderOperationsForPayout(deps.db, review.payoutId);
+      if (operations.some((operation) => operation.operation_key === review.operationKey)) {
+        return;
+      }
+    }
     await operationsRecorder.record({
       ...event,
-      providerName: event.providerName ?? deps.moneyMovementGateway.providerName,
+      providerName,
       occurredAt: event.occurredAt ?? new Date().toISOString(),
     });
+    if (review) {
+      await recordSettlementProviderOperationPending(deps.db, {
+        operationKey: review.operationKey,
+        providerName,
+        operationKind: PAYOUT_REVIEW_OPERATION_KIND,
+        accountId: event.accountId ? String(event.accountId) : null,
+        payoutId: review.payoutId,
+        idempotencyKey: review.operationKey,
+        request: { reason: review.reason },
+      });
+    }
   }
 
   async function recordPayoutProviderReferences(
@@ -234,6 +269,61 @@ export function createPayoutPrimitives(
       version: result.version,
       payout: requirePayoutSnapshot(result.state, result.version),
     };
+  }
+
+  /**
+   * Completes a payout the provider reports paid, keeping the provider payout it was paid with. A report that names
+   * another provider payout than the one on record changes nothing and goes to review.
+   */
+  async function completePayoutFromProvider(
+    params: Readonly<{
+      payoutId: string;
+      accountId: string;
+      providerPayoutReference: string;
+      providerStatus?: string | null;
+      completedAt: string;
+      providerEventId?: string;
+      occurredAt?: string;
+    }>,
+    context: EventStoreContext,
+  ): Promise<{ changed: boolean; needsReview: boolean }> {
+    const operation = {
+      accountId: params.accountId,
+      payoutId: params.payoutId,
+      providerPayoutReference: params.providerPayoutReference,
+      ...(params.providerEventId ? { providerEventId: params.providerEventId } : {}),
+      ...(params.occurredAt ? { occurredAt: params.occurredAt } : {}),
+    };
+    let result;
+    try {
+      result = await commandHandler({
+        streamId: `settlement.payout-${params.payoutId}`,
+        command: {
+          type: "CompletePayout",
+          providerPayoutReference: params.providerPayoutReference,
+          providerStatus: params.providerStatus ?? null,
+          completedAt: params.completedAt,
+        },
+        context,
+      });
+    } catch (error) {
+      if (
+        !(error instanceof SettlementDomainError) ||
+        error.message !== PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT
+      ) {
+        throw error;
+      }
+      await recordOperation({
+        ...operation,
+        kind: "payout-review-required",
+        reason: "Provider reports another payout paid for this payout; operator review is required.",
+      });
+      return { changed: false, needsReview: true };
+    }
+    if (result.newEvents.some((event) => event.type === "settlement.payout.completed")) {
+      await recordOperation({ ...operation, kind: "payout-completed" });
+    }
+    return { changed: result.newEvents.length > 0, needsReview: false };
   }
 
   async function getCommittedPayoutLedgerEntry(accountId: string, ledgerEntryId: LedgerEntryId) {
@@ -269,6 +359,8 @@ export function createPayoutPrimitives(
     return {
       status: payout.state.status,
       heldByWallet: compareMoneyAmounts(amounts("debit"), amounts("credit")) > 0,
+      providerTransferReference: payout.state.providerTransferReference,
+      providerPayoutReference: payout.state.providerPayoutReference,
     };
   }
 
@@ -293,6 +385,7 @@ export function createPayoutPrimitives(
       providerStatus?: string | null;
       providerFailureCode?: string | null;
       providerFailureMessage?: string | null;
+      cause?: PayoutFailureCause;
       failedAt: string;
     }>,
     context: EventStoreContext,
@@ -316,6 +409,7 @@ export function createPayoutPrimitives(
         providerStatus: params.providerStatus ?? null,
         providerFailureCode: params.providerFailureCode ?? null,
         providerFailureMessage: params.providerFailureMessage ?? null,
+        cause: params.cause ?? null,
         failedAt: params.failedAt,
       });
       const baselineActivePayoutIds = month.state.initialized
@@ -332,6 +426,7 @@ export function createPayoutPrimitives(
           changed: false,
           version: payout.version,
           payout: requirePayoutSnapshot(payout.state, payout.version),
+          cause: payout.state.failureCause,
         };
       }
       try {
@@ -358,6 +453,7 @@ export function createPayoutPrimitives(
           changed: payoutEvents.length > 0,
           version: payout.version + payoutEvents.length,
           payout: requirePayoutSnapshot(nextState, payout.version + payoutEvents.length),
+          cause: nextState.failureCause,
         };
       } catch (error) {
         if (!isConcurrencyConflict(error) || attempt === 4) {
@@ -372,13 +468,13 @@ export function createPayoutPrimitives(
   async function loadPayoutTransfer(payout: PayoutCommandSnapshot) {
     const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
     const transfer = providerOperationByKind(operations, "platform-transfer-create");
+    const providerPayout = providerOperationByKind(operations, "connected-account-payout-create");
     return {
       attempted: transfer !== null,
       reference: payout.provider_transfer_reference ?? transfer?.provider_object_reference ?? null,
       returned: providerOperationByKind(operations, "platform-transfer-reversal")?.status === "succeeded",
-      payoutAttempted:
-        payout.provider_payout_reference !== null ||
-        providerOperationByKind(operations, "connected-account-payout-create") !== null,
+      payoutAttempted: payout.provider_payout_reference !== null || providerPayout !== null,
+      payoutReference: payout.provider_payout_reference ?? providerPayout?.provider_object_reference ?? null,
     };
   }
 
@@ -398,7 +494,9 @@ export function createPayoutPrimitives(
       const nothingSent = cause === "transfer-refused" || (!transfer.attempted && cause === undefined);
       return nothingSent ? null : "A payout that must not be sent has a transfer on record.";
     }
-    if (transfer.payoutAttempted && cause !== "payout-failed") {
+    // A refused payout left its transfer in the connected account; any provider payout on record contradicts that.
+    const payoutNeverCreated = cause === "payout-refused" && transfer.payoutReference === null;
+    if (transfer.payoutAttempted && cause !== "payout-failed" && !payoutNeverCreated) {
       return "A payout that must not be sent has a transfer on record.";
     }
 
@@ -480,7 +578,26 @@ export function createPayoutPrimitives(
     }
     const amounts = payoutAmounts(payout);
     const failedAt = params.failedAt ?? new Date().toISOString();
-    const result = await commitPayoutFailure({ ...params, failedAt }, context);
+    let result: Awaited<ReturnType<typeof commitPayoutFailure>>;
+    try {
+      result = await commitPayoutFailure({ ...params, failedAt }, context);
+    } catch (error) {
+      if (!(error instanceof SettlementDomainError) || error.message !== PAYOUT_REFUSAL_CONTRADICTS_WHAT_WAS_SENT) {
+        throw error;
+      }
+      // The payout stays as it is. What the provider reports for the payout it has on record settles it.
+      const current = await repository.load(`settlement.payout-${params.payoutId}`);
+      const kept = requirePayoutSnapshot(current.state, current.version);
+      await recordOperation({
+        kind: "payout-review-required",
+        accountId: payout.account_id,
+        payoutId: payout.payout_id,
+        providerTransferReference: kept.provider_transfer_reference,
+        providerPayoutReference: kept.provider_payout_reference,
+        reason: "The provider refused a payout that was already sent or has a provider payout on record.",
+      });
+      return { payoutId: params.payoutId, version: current.version, payout: kept, changed: false, needsReview: true };
+    }
     let changed = result.changed;
     const outcome = (needsReview: boolean) => ({
       payoutId: params.payoutId,
@@ -490,12 +607,16 @@ export function createPayoutPrimitives(
       needsReview,
     });
 
+    // A refusal is kept with the failure, so a later pass can finish returning the money without being told why.
+    const keptRefusal =
+      result.cause === "transfer-refused" || result.cause === "payout-refused" ? result.cause : undefined;
+    const cause = params.cause ?? keptRefusal;
     const transfer = await loadPayoutTransfer(result.payout);
     const awaitsCredit =
       (await getCommittedPayoutLedgerEntry(payout.account_id, payoutDebitLedgerEntryId(payout.payout_id))) !== null &&
       (await getCommittedPayoutLedgerEntry(payout.account_id, payoutReversalLedgerEntryId(payout.payout_id))) === null;
     const reviewReason = awaitsCredit
-      ? await returnPayoutTransfer(result.payout, transfer, params.cause)
+      ? await returnPayoutTransfer(result.payout, transfer, cause)
       : transfer.reference && !transfer.returned
         ? "A closed payout still has a transfer that was not returned."
         : null;
@@ -581,6 +702,7 @@ export function createPayoutPrimitives(
     ...aggregates,
     recordOperation,
     recordPayoutProviderReferences,
+    completePayoutFromProvider,
     loadCommittedPayoutFunds,
     requireAtomicPayoutAppend,
     activePayoutBaselineIds,
