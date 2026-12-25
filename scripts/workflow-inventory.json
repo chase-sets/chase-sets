@@ -6666,7 +6666,6 @@
       "name": "Seed Platform E2E Chromium Cache",
       "triggers": ["push"],
       "permissions": {
-        "actions": "read",
         "contents": "read"
       },
       "concurrency": {
@@ -10848,7 +10847,6 @@
           "timeoutMinutes": 25,
           "environment": null,
           "permissions": {
-            "actions": "read",
             "contents": "read",
             "pull-requests": "read"
           },
@@ -14740,7 +14738,7 @@
         {
           "id": "build-corten-pilot-images",
           "name": "Build Corten pilot image (${{ matrix.pilot }})",
-          "needs": ["deployment-contract-preflight", "resolve-release"],
+          "needs": ["resolve-release"],
           "if": "needs.resolve-release.outputs.deployment_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -14838,7 +14836,7 @@
         {
           "id": "build-image",
           "name": "Build Release Image",
-          "needs": ["deployment-contract-preflight", "resolve-release"],
+          "needs": ["resolve-release"],
           "if": "needs.resolve-release.outputs.deployment_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -15952,8 +15950,8 @@
         {
           "id": "deploy-staging",
           "name": "Deploy Staging",
-          "needs": ["build-corten-pilot-images", "build-image", "resolve-release"],
-          "if": "!cancelled() && needs.resolve-release.result == 'success' && needs.build-image.result == 'success' && needs.build-corten-pilot-images.result == 'success' && needs.resolve-release.outputs.deployment_required == 'true' && needs.build-corten-pilot-images.outputs.corten_admin_image != '' && needs.build-corten-pilot-images.outputs.corten_marketplace_image != '' && needs.build-corten-pilot-images.outputs.corten_public_image != ''",
+          "needs": ["build-corten-pilot-images", "build-image", "deployment-contract-preflight", "resolve-release"],
+          "if": "!cancelled() && needs.resolve-release.result == 'success' && needs.deployment-contract-preflight.result == 'success' && needs.build-image.result == 'success' && needs.build-corten-pilot-images.result == 'success' && needs.resolve-release.outputs.deployment_required == 'true' && needs.build-corten-pilot-images.outputs.corten_admin_image != '' && needs.build-corten-pilot-images.outputs.corten_marketplace_image != '' && needs.build-corten-pilot-images.outputs.corten_public_image != ''",
           "uses": null,
           "runsOn": "ubuntu-24.04",
           "timeoutMinutes": 180,

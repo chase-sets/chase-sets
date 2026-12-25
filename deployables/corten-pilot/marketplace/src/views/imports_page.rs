@@ -19,7 +19,12 @@ use corten::{
     prelude::*,
 };
 
-use super::{EmptyState, inventory_page::Picker, listing_new_page::handlers as picker};
+use super::{
+    EmptyState,
+    inventory_page::{Picker, language},
+    listing_new_page::handlers as picker,
+    product_options::options_text,
+};
 use crate::{
     api::{ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, segment},
     app::url,
@@ -285,14 +290,14 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
             }
             match (detail, shadow) {
                 (Some(detail), Some(shadow)) => {
-                    <LiveCheck t={t} p={p} screen={screen} detail={detail} shadow={shadow} />
+                    <LiveCheck t={t} p={p} m={m} screen={screen} detail={detail} shadow={shadow} />
                 }
                 (Some(detail), None) => {
                     if let Some(fixing) = &screen.fixing {
                         <FixDialog t={t} p={p} m={m} screen={screen} batch={&detail.batch.batch_id} fixing={fixing} />
                     }
                     <Summary t={t} p={p} screen={screen} batch={&detail.batch} can_import={commit_ready(detail).is_some()} />
-                    <Review t={t} p={p} screen={screen} detail={detail} />
+                    <Review t={t} p={p} m={m} screen={screen} detail={detail} />
                     if expired || screen.upload.error.is_some() || screen.location_writes_wait() {
                         <UploadForm t={t} p={p} screen={screen} />
                     } else {
@@ -489,7 +494,13 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
 
 /// A batch's review: the rows that need the seller, Commit, the rows and their pages.
 #[component(css = ImportsPage)]
-fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a crate::api::ImportBatchDetail) -> impl Render {
+fn Review<'a>(
+    t: ImportsMsg,
+    p: Pilot,
+    m: InventoryMsg,
+    screen: &'a ImportsScreen,
+    detail: &'a crate::api::ImportBatchDetail,
+) -> impl Render {
     let batch = &detail.batch;
     let open = unresolved(detail);
     let ready = commit_ready(detail);
@@ -580,7 +591,7 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
                     </thead>
                     <tbody>
                         for row in &detail.rows {
-                            <Row t={t} p={p} row={row} batch={batch} offset={screen.offset} />
+                            <Row t={t} p={p} m={m} row={row} batch={batch} offset={screen.offset} />
                         }
                     </tbody>
                 </table>
@@ -603,48 +614,86 @@ fn Review<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen, detail: &'a cr
     }
 }
 
-/// Keep the exact source identity and quantity with the row while the seller chooses a match.
-/// A row of the seller's own file has no name, so it shows the catalog id they wrote and their note.
-fn source_row(t: ImportsMsg, row: &ImportRow) -> (&str, Option<String>, String) {
-    let reference = row.external_reference.as_ref();
-    let name = reference
-        .map(|r| r.display_name.as_deref().unwrap_or(r.external_key.as_str()))
-        .or(row.catalog_item_id.as_deref())
-        .unwrap_or(t.page_native_row());
-    let detail = match reference {
-        Some(r) => Some(
-            t.page_external_reference(crate::text::imports_msg::PageExternalReference {
-                provider: provider(t, &r.provider_key),
-                key: &r.external_key,
-            })
-            .to_string(),
-        ),
-        None => row.row_note.clone().filter(|note| !note.trim().is_empty()),
-    };
-    let quantity = row
-        .set_quantity
-        .or(row.quantity_delta)
-        .or(row.total_quantity)
-        .map_or_else(|| t.page_not_set().to_owned(), |q| q.to_string());
-    (name, detail, quantity)
+/// The quantity the seller's row gives.
+fn source_quantity(t: ImportsMsg, row: &ImportRow) -> String {
+    row.set_quantity.or(row.quantity_delta).or(row.total_quantity).map_or_else(|| t.page_not_set().to_owned(), |q| q.to_string())
+}
+
+/// Those that say something, in one line.
+fn line(parts: &[Option<&str>]) -> Option<String> {
+    let said: Vec<_> = parts.iter().flatten().map(|part| part.trim()).filter(|part| !part.is_empty()).collect();
+    (!said.is_empty()).then(|| said.join(" \u{b7} "))
+}
+
+/// The matched item's name, once Inventory has it.
+fn item_name(row: &ImportRow) -> Option<&str> {
+    row.item_title.as_deref().filter(|title| !title.trim().is_empty())
+}
+
+/// What a row is. The matched item's name leads, with its language and what tells it from the card's
+/// other printings and conditions, and the seller's own text follows, so a wrong match shows. Without
+/// a name the seller's text stands alone. A catalog id is never shown. `check`: a connector's check,
+/// whose text is the seller's TCGplayer listing.
+#[component(css = ImportsPage)]
+fn RowItem<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, check: bool) -> impl Render {
+    let subtitle = row.item_subtitle.as_deref();
+    // Some subtitles already say the printing.
+    let said = subtitle.unwrap_or_default().to_lowercase();
+    let printing = row.card_variant.as_deref().filter(|printing| !said.contains(&printing.trim().to_lowercase()));
+    let options = options_text(row.product_summary.as_deref());
+    let which = line(&[subtitle, printing, options.as_deref()]);
+    let source = row.external_reference.as_ref();
+    let words = line(&[source.and_then(|r| r.display_name.as_deref())])
+        .or_else(|| line(&[row.seller_sku.as_deref(), row.row_note.as_deref()]));
+    // An `account` reference is how Inventory remembers the seller's own SKU, not a marketplace listing.
+    let reference = source.filter(|r| r.provider_key != "account");
+    let key = reference.map(|r| r.external_key.as_str());
+    html! {
+        if let Some(title) = item_name(row) {
+            <span class={Strong}>
+                {title}
+                if let Some(code) = &row.item_language_code {
+                    {" "}
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(m, code)}</span>
+                }
+            </span>
+            if let Some(which) = &which {
+                <span class={Small}>{which}</span>
+            }
+            if let Some(words) = &words {
+                <span class={Small}>
+                    if check { {p.imports_shadow_own_words(words)} } else { {p.imports_own_words(words)} }
+                </span>
+            }
+        } else {
+            <span class={Strong}>{words.as_deref().or(key).unwrap_or(t.page_native_row())}</span>
+        }
+        if let Some(r) = reference {
+            <span class={Small}>
+                {t.page_external_reference(crate::text::imports_msg::PageExternalReference {
+                    provider: provider(t, &r.provider_key),
+                    key: &r.external_key,
+                })}
+            </span>
+        }
+    }
 }
 
 #[component(css = ImportsPage)]
-fn Row<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, batch: &'a ImportBatch, offset: u64) -> impl Render {
-    let (name, detail, quantity) = source_row(t, row);
+fn Row<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, batch: &'a ImportBatch, offset: u64) -> impl Render {
+    let quantity = source_quantity(t, row);
     let (tone, state) = row_state(p, row);
     let resolve = row.needs_seller;
     let priced = row.listing_price_amount.as_deref().is_some_and(|amount| !amount.is_empty());
     let listing = row.committed_inventory_item_id.as_deref().filter(|_| row.committed_listing_id.is_none());
+    let fix = t.page_resolve_import_row(row.row_number).to_string();
+    let fix = item_name(row).map_or_else(|| fix.clone(), |name| format!("{fix}, {name}"));
     html! {
         <tr class={Line} data-review={resolve.then_some("")}>
             <td data-label={t.page_row()}>{row.row_number}</td>
             <td data-label={p.imports_item()}>
-                <span class={Strong}>{name}</span>
-                if let Some(detail) = detail {
-                    <span class={Small}>{detail}</span>
-                }
-                if row.product_id.is_none() {
+                <RowItem t={t} p={p} m={m} row={row} check={false} />
+                if row.product_id.is_none() && row.item_title.is_none() {
                     <span class={Small}>{t.page_product_unresolved()}</span>
                 }
             </td>
@@ -702,6 +751,7 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, batch: &'a ImportBatch, 
                     <a
                         class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
                         href={resolve_href(&batch.batch_id, offset, Some(&row.row_id))}
+                        aria-label={fix}
                     >
                         {t.page_resolve_row()}
                     </a>
@@ -722,6 +772,7 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, batch: &'a ImportBatch, 
 fn LiveCheck<'a>(
     t: ImportsMsg,
     p: Pilot,
+    m: InventoryMsg,
     screen: &'a ImportsScreen,
     detail: &'a ImportBatchDetail,
     shadow: &'a ConnectorShadow,
@@ -828,7 +879,7 @@ fn LiveCheck<'a>(
                     </thead>
                     <tbody>
                         for row in &detail.rows {
-                            <CheckRow t={t} p={p} row={row} live={live} />
+                            <CheckRow t={t} p={p} m={m} row={row} live={live} />
                         }
                     </tbody>
                 </table>
@@ -854,8 +905,8 @@ fn LiveCheck<'a>(
 /// A listing in a connector's check, read-only: what it is and what would happen, with Inventory's reasons kept in view. A held listing in the latest check links
 /// to the TCGplayer listings review; one in a replaced check does not.
 #[component(css = ImportsPage)]
-fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, live: bool) -> impl Render {
-    let (name, detail, quantity) = source_row(t, row);
+fn CheckRow<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, live: bool) -> impl Render {
+    let quantity = source_quantity(t, row);
     let held = row.held_for_review();
     let (tone, outcome) = match row.status.as_str() {
         "accepted" | "committed" => (BadgeTone::Success, p.imports_shadow_row_matched()),
@@ -866,10 +917,7 @@ fn CheckRow<'a>(t: ImportsMsg, p: Pilot, row: &'a ImportRow, live: bool) -> impl
         <tr class={Line} data-review={(held && live).then_some("")}>
             <td data-label={t.page_row()}>{row.row_number}</td>
             <td data-label={p.imports_shadow_listing()}>
-                <span class={Strong}>{name}</span>
-                if let Some(detail) = detail {
-                    <span class={Small}>{detail}</span>
-                }
+                <RowItem t={t} p={p} m={m} row={row} check={true} />
             </td>
             <td data-label={t.page_quantity()} class={End}>{quantity}</td>
             <td data-label={p.imports_shadow_outcome()}>
@@ -1006,7 +1054,7 @@ fn FixDialog<'a>(
 ) -> impl Render {
     let f = FixFields::FIELDS;
     let row = &fixing.row;
-    let (name, reference, quantity) = source_row(t, row);
+    let quantity = source_quantity(t, row);
     let close = resolve_href(batch, screen.offset, None);
     let here = resolve_href(batch, screen.offset, Some(&row.row_id));
     let (back, said) = refs();
@@ -1047,10 +1095,7 @@ fn FixDialog<'a>(
                 <div>
                     <dt>{p.imports_item()}</dt>
                     <dd>
-                        {name}
-                        if let Some(reference) = &reference {
-                            <span class={Small}>{reference}</span>
-                        }
+                        <RowItem t={t} p={p} m={m} row={row} check={false} />
                     </dd>
                 </div>
                 <div>

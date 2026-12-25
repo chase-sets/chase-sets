@@ -129,6 +129,7 @@ describe.skipIf(binary === undefined)("native leased subscription checkpoint aga
           expect(await loadSubscriptionCheckpointRecoveryState(client, key)).toEqual({
             checkpoint: position,
             recoveryRequired: recovery,
+            missingZeroMarker: false,
           });
           const { rows } = await client.query(
             `SELECT checkpoint.lease_owner_id AS owner, checkpoint.lease_fencing_token::text AS token,

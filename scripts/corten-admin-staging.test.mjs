@@ -425,7 +425,12 @@ describe("Corten admin staging deployment", () => {
     expect(pilot["timeout-minutes"]).toBeGreaterThan(stepMinutes);
     expect(pilot.steps.find(({ id }) => id === "corten_pilot_push")["timeout-minutes"]).toBe(15);
 
-    expect(jobs["deploy-staging"].needs).toEqual(["resolve-release", "build-image", "build-corten-pilot-images"]);
+    expect(jobs["deploy-staging"].needs).toEqual([
+      "resolve-release",
+      "deployment-contract-preflight",
+      "build-image",
+      "build-corten-pilot-images",
+    ]);
     expect(jobs["deploy-staging"].if).not.toContain("always()");
 
     // Production consumes staged references, not the build outputs.

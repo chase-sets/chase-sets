@@ -6,6 +6,7 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isProviderRefusal } from "@chase-sets/http/provider-errors";
 import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { OrderId, PaymentId } from "@chase-sets/primitives/typed-ids";
@@ -62,8 +63,9 @@ function arraysEqual(left: readonly string[], right: readonly string[]) {
 /**
  * Distinguishes the three refund submission outcomes so a caller (e.g. a refund
  * effect projection) can react precisely: a `requested` refund reached the
- * processor and must be marked in-flight; a `gateway-failed` refund was recorded
- * as failed at the processor and must be retried (never marked succeeded); a
+ * processor and must be marked in-flight; a `gateway-failed` refund was refused by
+ * the processor (recorded as failed) or got no usable answer (still requested, it may
+ * have gone through) and must be retried under the same id, never marked succeeded; a
  * `not-refundable` refund had no remaining refundable balance on the order and
  * must be skipped rather than issued. The `amount` is the amount actually
  * requested at the processor (possibly clamped below the requested amount to the
@@ -288,24 +290,26 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
         });
       } catch (error) {
         const failureMessage = error instanceof Error ? error.message : "Refund failed.";
-        const failed = await refundCommandHandler({
-          streamId: refundStreamId,
-          command: {
-            type: "RecordRefundFailure",
-            processorStatus: "failed",
-            failureCode: null,
-            failureMessage,
-            failedAt: new Date().toISOString(),
-          },
-          context,
-        });
+        const failed = isProviderRefusal(error)
+          ? await refundCommandHandler({
+              streamId: refundStreamId,
+              command: {
+                type: "RecordRefundFailure",
+                processorStatus: "failed",
+                failureCode: null,
+                failureMessage,
+                failedAt: new Date().toISOString(),
+              },
+              context,
+            })
+          : null;
 
-        // Do NOT return success-shaped: the gateway rejected the refund. The
-        // caller must keep the effect retryable instead of marking it issued.
+        // Do NOT return success-shaped: no refund is confirmed. The caller
+        // must keep the effect retryable instead of marking it issued.
         return {
           outcome: "gateway-failed",
           refundId,
-          version: failed.version || version,
+          version: failed?.version || version,
           amount,
           failureMessage,
         };
