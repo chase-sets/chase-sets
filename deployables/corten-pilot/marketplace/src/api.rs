@@ -7980,11 +7980,32 @@ pub struct GoalAdoption {
     pub selectable: bool,
 }
 
+/// A category a policy can use.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepricingCategory {
     pub id: String,
     pub name: String,
+    /// Its name told apart from the rest of the list; `None` from a Pricing that does not say it.
+    pub label: Option<String>,
+    /// The names above it, its game first; `None` when Pricing could not read them.
+    pub path: Option<Vec<String>>,
+}
+
+impl RepricingCategory {
+    /// What a seller reads.
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
+
+    /// Whether some of these read the same because Pricing could not read where they are.
+    pub fn indistinct(categories: &[Self]) -> bool {
+        let mut labels = std::collections::HashSet::new();
+        categories
+            .iter()
+            .filter(|category| category.path.is_none())
+            .any(|category| !labels.insert(category.label().to_lowercase()))
+    }
 }
 
 /// A repricing policy as Pricing folds it (`RepricingPolicyState`): what its page shows.
