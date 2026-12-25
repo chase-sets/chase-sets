@@ -526,7 +526,7 @@ describe("preview-pool-census workflow and runbook", () => {
     expect(workflow.on.workflow_dispatch.inputs.mode.options).toEqual(["snapshot", "sample"]);
     expect(workflow.on.workflow_dispatch.inputs.duration_minutes.default).toBe(45);
     expect(workflow.on.workflow_dispatch.inputs.interval_seconds.default).toBe(10);
-    expect(workflowText).toContain("kubectl get");
+    expect(workflowText).toContain("run: ./scripts/use-staging-cluster.sh");
     expect(workflowText).toContain("--values infrastructure/helm/platform/values.preview.yaml");
     expect(workflowText).toContain("actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10");
     expect(workflowText).toContain("actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a");

@@ -155,18 +155,22 @@ impl Destination {
         }
         Some(Self::New {
             list,
-            command: identifier(value.get("createCommandId")?)?,
+            command: id(value, "slc", "createCommandId")?,
             title: text(value, "title")?,
         })
     }
 
-    /// `requestedDestination` of the recovery operations: exact, and with a whole list id.
+    /// `requestedDestination` of the recovery operations: exact, and with whole ids.
     pub fn requested(value: &Value) -> Option<Self> {
-        Self::exact(value).filter(|destination| is_id("svl", destination.list()))
+        Self::exact(value).filter(|destination| {
+            let creation = destination.creation();
+            is_id("svl", destination.list())
+                && creation.is_none_or(|creation| is_id("slc", creation.command))
+        })
     }
 
     /// `canonicalDestination`, as an operation keeps it: nothing is coerced, and only a title may have
-    /// spaces around it.
+    /// spaces around it. An operation kept before command ids had to be whole is read too.
     pub fn exact(value: &Value) -> Option<Self> {
         let id = |key: &str| identifier(value.get(key)?);
         let list = id("listId")?;
@@ -265,7 +269,7 @@ impl Wanted {
     pub fn given(body: &Value) -> Option<Self> {
         Some(Self {
             destination: Destination::given(body.get("destination"))?,
-            command: identifier(body.get("addCommandId")?)?,
+            command: id(body, "slc", "addCommandId")?,
             line: id(body, "sll", "lineId")?,
             product: Product::given(body.get("product")?)?,
             quantity: number(body, "trackedQuantity")?,
@@ -590,6 +594,7 @@ mod tests {
 
     const LIST: &str = "svl_01H00000000000000000000001";
     const LINE: &str = "sll_01H00000000000000000000001";
+    const COMMAND: &str = "slc_01H00000000000000000000001";
 
     fn product() -> Value {
         json!({ "catalogItemId": "itm_1", "productId": "itm_1::", "selectedOptions": [] })
@@ -600,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn a_destination_names_a_whole_list_id_and_a_plain_command() {
+    fn a_destination_names_a_whole_list_id_and_a_whole_command_id() {
         let read = |value: Value| Destination::given(Some(&value)).map(|read| read.json());
         let existing = json!({ "kind": "existing", "listId": LIST });
         for value in [
@@ -610,10 +615,10 @@ mod tests {
         ] {
             assert_eq!(read(value), Some(existing.clone()));
         }
-        let made = new(LIST, "slc_1", " T ");
+        let made = new(LIST, COMMAND, " T ");
         assert_eq!(read(made.clone()), Some(made));
-        let untitled = json!({ "kind": "new", "listId": LIST, "createCommandId": "slc_1" });
-        assert_eq!(read(untitled), Some(new(LIST, "slc_1", "")));
+        let untitled = json!({ "kind": "new", "listId": LIST, "createCommandId": COMMAND });
+        assert_eq!(read(untitled), Some(new(LIST, COMMAND, "")));
         assert_eq!(Destination::given(None), None);
         for refused in [
             json!(null),
@@ -627,11 +632,13 @@ mod tests {
             json!({ "listId": { "toString": 1 } }),
             json!({ "kind": "new", "listId": LIST, "title": "T" }),
             json!({ "kind": "new", "listId": LIST, "createCommandId": 7, "title": "T" }),
-            new("svl_1", "slc_1", "T"),
+            new("svl_1", COMMAND, "T"),
             new(LIST, "", "T"),
-            new(LIST, " slc_1", "T"),
+            new(LIST, "slc_1", "T"),
+            new(LIST, LINE, "T"),
+            new(LIST, &format!(" {COMMAND}"), "T"),
             new(LIST, "slc_\u{0}", "T"),
-            new(LIST, "slc_1", "\u{0}"),
+            new(LIST, COMMAND, "\u{0}"),
         ] {
             assert_eq!(read(refused.clone()), None, "{refused}");
         }
@@ -646,14 +653,16 @@ mod tests {
         );
         let existing = json!({ "kind": "existing", "listId": "svl_1" });
         assert_eq!(read(existing.clone()), Some(existing.clone()));
-        // Only one a caller names has to have a whole list id.
+        // Only one a caller names has to have whole ids.
         let requested = |value: Value| Destination::requested(&value).map(|read| read.json());
         assert_eq!(requested(existing), None);
         assert_eq!(
-            requested(new(LIST, "slc_1", " T ")),
-            Some(new(LIST, "slc_1", "T"))
+            requested(new(LIST, COMMAND, " T ")),
+            Some(new(LIST, COMMAND, "T"))
         );
-        assert_eq!(requested(new(LIST, "slc_1", " ")), None);
+        assert_eq!(requested(new(LIST, COMMAND, " ")), None);
+        assert_eq!(requested(new(LIST, "slc_1", "T")), None);
+        assert_eq!(requested(new("svl_1", COMMAND, "T")), None);
         for refused in [
             json!(null),
             json!([]),
@@ -674,10 +683,10 @@ mod tests {
     #[test]
     fn a_new_list_has_the_title_it_will_keep() {
         let titled = |title: &str| {
-            let read = Destination::given(Some(&new(LIST, "slc_1", title))).unwrap();
+            let read = Destination::given(Some(&new(LIST, COMMAND, title))).unwrap();
             read.titled().map(|read| read.json())
         };
-        assert_eq!(titled(" T "), Some(new(LIST, "slc_1", "T")));
+        assert_eq!(titled(" T "), Some(new(LIST, COMMAND, "T")));
         for refused in ["", " ", &"x".repeat(121)] {
             assert_eq!(titled(refused), None);
         }
@@ -751,7 +760,7 @@ mod tests {
     fn an_addition_names_everything_it_is_about() {
         let whole = json!({
             "destination": { "listId": LIST },
-            "addCommandId": "slc_1",
+            "addCommandId": COMMAND,
             "lineId": LINE,
             "product": product(),
             "trackedQuantity": 1,
@@ -775,7 +784,9 @@ mod tests {
         // Not a quantity either, which is said after the Catalog has been asked.
         assert!(without("trackedQuantity").is_some());
         for (key, value) in [
-            ("addCommandId", json!(" slc_1")),
+            ("addCommandId", json!("slc_1")),
+            ("addCommandId", json!(LINE)),
+            ("addCommandId", json!(format!(" {COMMAND}"))),
             ("addCommandId", json!(7)),
             ("lineId", json!("sll_1")),
             ("lineId", json!(LIST)),

@@ -246,8 +246,8 @@ function parseDestination(value: unknown): SavedListDestination {
   return { kind: "existing", listId };
 }
 
-function parseCommandId(value: unknown) {
-  return savedListCanonicalIdentifier(value) as AddProductToSavedListRequest["addCommandId"];
+function parseCommandId(value: unknown): AddProductToSavedListRequest["addCommandId"] {
+  return parseStrictTypedUlid(parseText(value), "slc");
 }
 
 function parseText(value: unknown): string {
