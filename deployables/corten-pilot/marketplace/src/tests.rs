@@ -13244,6 +13244,14 @@ async fn the_list_shows_each_grant_and_how_to_connect_an_assistant() {
     );
     assert!(shown.contains("https://old.example Revoked Permissions 3 Spend Can&#39;t pay for anything"), "{shown}");
     assert!(html.contains(r#"href="/account/agents/lpa_one""#) && html.contains(r#"href="/account/agents/lpa_old""#), "{html}");
+    assert_eq!(
+        html.matches(r#"<details class="fold__fold">"#).count(),
+        1,
+        "with an assistant connected, how to connect one is folded, so the ones connected come first: {html}"
+    );
+    let steps = html.find("Paste the connector URL").expect("the steps");
+    let first = html.find(r#"href="/account/agents/lpa_one""#).expect("a grant");
+    assert!(steps < first, "the steps say a new one shows up below: {html}");
 }
 
 #[tokio::test]

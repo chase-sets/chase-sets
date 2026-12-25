@@ -2047,6 +2047,17 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
     ["account-agents", "/account/agents", "Connected agents"],
     ["account-agent", "/account/agents/lpa_one", "Synthetic Assistant"],
   ]);
+  // With an assistant connected, how to connect one is folded: the connected one is on a phone's
+  // first screen, and the steps open where they were.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit(page, "/account/agents");
+  const howTo = main.locator("details").filter({ hasText: "Connect an AI assistant" });
+  assert(!(await howTo.evaluate((el) => el.open)), "how to connect is folded once one is connected");
+  const connected = await main.getByRole("link", { name: /Synthetic Assistant/ }).boundingBox();
+  assert(connected && connected.y + connected.height <= 844, "a connected assistant is on the first screen");
+  await howTo.locator("summary").tap();
+  await expect(howTo.getByText("Connector URL", { exact: true })).toBeVisible();
+  await capture(page, "account-agents-how", theme, js);
   await as("payer");
   await look([["payment-methods", "/account/payment-methods", "Payment methods"]]);
   await as("card_none");

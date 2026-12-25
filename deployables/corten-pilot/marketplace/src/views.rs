@@ -392,9 +392,9 @@ pub const REVIEWS: &[Component] = &[
 ];
 
 /// The account's connected agents (`/account/agents` and a grant's page) and an agent's consent:
-/// their stylesheet and corten-ui's Copy for the connector URL and a new signing secret. Revoke
+/// their stylesheet, the fold over how to connect one, and corten-ui's Copy for the connector URL and a new signing secret. Revoke
 /// access's dialog opens with `command="show-modal"`, which needs no script.
-pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
+pub const AGENTS: &[Component] = &[AgentsPage, Fold, corten_ui::CopyButton];
 /// The user's sessions (`/account/sessions`): the list, a card each, and a session's page. Sign out's
 /// dialog opens with `command="show-modal"`, which needs no script.
 pub const SESSIONS: &[Component] =

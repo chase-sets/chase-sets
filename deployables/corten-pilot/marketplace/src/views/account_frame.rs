@@ -123,8 +123,8 @@ pub fn Fact<'a>(name: &'a str, value: &'a str) -> impl Render {
     }
 }
 
-/// A fact whose value is long (an email address): it takes the list's whole row, so it is not broken
-/// in the middle to fit a column.
+/// A fact whose value is long (an email address, a list of names): it takes the list's whole row, so it
+/// is not broken in the middle to fit a column.
 #[component(css = AccountHeader)]
 pub fn WideFact<'a>(name: &'a str, value: &'a str) -> impl Render {
     html! {

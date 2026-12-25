@@ -15,8 +15,7 @@ use platform::{
 
 use super::{
     account_frame::{
-        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, WideFact, outcome, sign_in_method,
-        to_account,
+        AccountHeader, AskFirst, ConfirmDialog, FactList, LastWrite, RecordActions, WideFact, outcome, sign_in_method, to_account,
     },
     account_home_page::humanized,
     form_fields::{FormBody, FormField, FormFields, FormRefusal, Kind},
@@ -82,7 +81,7 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'
                     if let Some(email) = &user.primary_email {
                         <WideFact name={p.account_pages_security_email()} value={email} />
                     }
-                    <Fact name={p.account_pages_security_methods()} value={&methods} />
+                    <WideFact name={p.account_pages_security_methods()} value={&methods} />
                 </FactList>
                 <RecordActions>
                     <a class={outline()} href={url::Sessions::default()}>{p.account_pages_security_sessions()}</a>

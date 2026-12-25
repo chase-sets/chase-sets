@@ -7,6 +7,22 @@
   align-items: center;
   margin-block-end: var(--space-4);
 }
+/* The way back to the account, at the row's end where the title leaves room. */
+.header > a {
+  margin-inline-start: auto;
+}
+/* How to connect an assistant, inside its fold; the connected ones follow it. */
+.connect {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.connect p {
+  margin: 0;
+}
+.header + details {
+  margin-block-end: var(--space-5);
+}
 .title {
   margin: 0;
   font: 600 1.875rem/1.2 var(--font-display);
@@ -194,6 +210,16 @@
   display: grid;
   gap: var(--space-3);
   margin-block-end: var(--space-5);
+}
+/* Revoke access takes the agent's access away: the kit's outline, its words in the danger color,
+   as the account pages draw what removes something. */
+.actions > button {
+  color: var(--color-danger);
+}
+@media (hover: hover) {
+  .actions > button:hover {
+    color: var(--color-danger);
+  }
 }
 .form,
 .fields,
