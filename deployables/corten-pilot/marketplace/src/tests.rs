@@ -4277,12 +4277,17 @@ fn unlisted_stock_api(session: &str, method: &Method, uri: &Uri, body: &str) -> 
                 item("inv_298".into(), "Promo Pikachu", None, Some("no-market-price"), None),
                 item("inv_299".into(), "Odd Token", None, Some("a-reason-from-later"), None),
             ],
-            "not-listed" => vec![
-                item("inv_7".into(), "Card 7", Some("950.00"), Some("photos-required"), Some("lst_draft")),
-                item("inv_8".into(), "Card 8", Some("4.50"), Some("out-of-stock"), None),
-                item("inv_9".into(), "Card 9", Some("4.50"), Some("inventory-item-not-found"), None),
-                item("inv_10".into(), "Card 10", Some("4.50"), Some("unexpected-error"), Some("lst_draft_too")),
-            ],
+            "not-listed" => {
+                // The dear card's price is one the seller typed; the others came from their rules.
+                let mut typed = item("inv_7".into(), "Card 7", Some("950.00"), Some("photos-required"), Some("lst_draft"));
+                typed["priceBasis"] = json!("seller");
+                vec![
+                    typed,
+                    item("inv_8".into(), "Card 8", Some("4.50"), Some("out-of-stock"), None),
+                    item("inv_9".into(), "Card 9", Some("4.50"), Some("inventory-item-not-found"), None),
+                    item("inv_10".into(), "Card 10", Some("4.50"), Some("unexpected-error"), Some("lst_draft_too")),
+                ]
+            }
             _ => vec![],
         };
         return Some(Json(json!({"items": items, "total": 298, "limit": limit, "offset": offset})).into_response());
@@ -10938,8 +10943,10 @@ async fn a_buyers_shipment_says_where_it_is_and_only_what_helps_them_receive_it(
     assert!(shown.contains("Back to shipments Shipment shp_done Order ORD-D116ACF7 from Chase Sets"), "{shown}");
     assert!(shown.contains("Delivered It arrived Mar 22, 2026, 12:00 PM UTC."), "{shown}");
     assert!(shown.contains("Tracking number 1ZDONE Carrier UPS Shipping speed Standard Packages 1"), "{shown}");
-    assert!(shown.contains("Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box Quantity: 1"), "{shown}");
-    assert!(shown.contains("Charizard Raw Near Mint Quantity: 1"), "{shown}");
+    // Each line leads with how many.
+    assert!(shown.contains("1 × Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box"), "{shown}");
+    assert!(shown.contains("1 × Charizard Raw Near Mint"), "{shown}");
+    assert!(!html.contains("data-many"), "one of each is not marked: {html}");
     assert!(html.contains(r#"href="/account/shipments">Back to shipments</a>"#), "{html}");
     // The label and what the seller paid for it are the seller's.
     for seller_only in ["Print packing slip", "Label", "Postage", "$5.99", "lbl_1", "Other actions", "Problems", "Ship to"] {
@@ -10967,6 +10974,10 @@ async fn a_sale_shipment_folds_its_label_history_and_a_delivered_one_offers_no_a
     assert!(shown.contains("This order needs A package, not a letter"), "{shown}");
     assert!(shown.contains("Label Not bought Postage $5.99 Packages 1"), "{shown}");
     assert!(shown.contains("Problems Carrier delay Missed scan. Reported Mar 21, 2026, 9:00 AM UTC"), "{shown}");
+    // What went wrong is above what the package holds, and each line there leads with how many.
+    let at = |words: &str| shown.find(words).unwrap_or_else(|| panic!("{words}: {shown}"));
+    assert!(at("Problems Carrier delay") < at("1 × Twilight Masquerade Elite Trainer Box"), "{shown}");
+    assert!(!shown.contains("Quantity: "), "{shown}");
     // The codes support asks for are kept, folded.
     let history = shown.split_once("Label history").expect("the label history").1;
     for kept in [
@@ -11564,6 +11575,9 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     assert!(html.contains(ATTEMPT_INPUT), "every form carries an attempt: {html}");
     // The rest under More actions; one the pilot does not know is not drawn.
     assert!(html.contains("<details"), "{html}");
+    // Its button has an arrow, which the buttons that act or leave the page do not.
+    let more = &html[html.find("More actions").unwrap()..];
+    assert!(more[..more.find("</summary>").unwrap()].contains("<svg"), "{html}");
     // Each form's hidden note (the browser cannot keep the attempt) is in the text; not shown.
     let visible =
         shown.replace("Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser. ", "");
@@ -11580,7 +11594,7 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
 }
 
 #[tokio::test]
-async fn the_shipping_home_says_what_the_sales_channel_orders_need_first() {
+async fn the_shipping_home_says_what_the_sales_channel_orders_need_after_any_problem() {
     let pilot = Pilot::new().await;
     let home = async |session: &str| {
         let (status, _, html) = pilot.send(get("/account/sales/shipments", Some(session))).await;
@@ -11591,10 +11605,12 @@ async fn the_shipping_home_says_what_the_sales_channel_orders_need_first() {
     let link = |html: &str, href: &str, words: &str| html.contains(&format!(r#"href="{href}">{words}</a>"#));
     let (list, labels) = ("/account/sales/shipments/pick-list", "/account/sales/shipments/postage");
 
-    // Ready orders and a batch to finish come before the marketplace's own shipments.
+    // The most urgent come first, as the page says: a shipment with a problem, then ready orders and a
+    // batch to finish, then the marketplace's other shipments.
     let (html, shown) = home("shipper").await;
     let work = shown.find("TCGplayer and eBay orders").expect("the channel orders");
-    assert!(work < shown.find("Problems (1)").unwrap(), "{shown}");
+    assert!(shown.find("Problems (1)").unwrap() < work && work < shown.find("Ready to send (1)").unwrap(), "{shown}");
+    assert_eq!(shown.matches("Problems (1)").count(), 1, "{shown}");
     assert!(shown.contains("Orders SHOP-41, SHOP-42 and 3 more 3 of 5 labels bought 1 label being checked"), "{shown}");
     assert!(shown.contains("3 orders ready to ship 3 items to pick Pick orders Buy labels"), "{shown}");
     let batch = "123e4567-e89b-42d3-a456-426614174000";
@@ -11939,6 +11955,9 @@ async fn an_awaiting_shipment_starts_packing_and_the_packing_page_reads_after_th
     assert!(html.contains(r#"action="/account/sales/shipments/shp_wait/packing/start""#), "{html}");
     assert!(html.contains(ATTEMPT_INPUT), "the form carries an attempt: {html}");
     assert!(text(&html).contains("Start packing"), "{}", text(&html));
+    // More than one of a card is the count that gets missed: it leads its line, and is marked.
+    assert!(text(&html).contains("2 × Charizard"), "{}", text(&html));
+    assert_eq!(html.matches("data-many").count(), 1, "{html}");
     let (status, _, html) = pilot.send(get("/account/sales/shipments/shp_pack", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"href="/account/sales/shipments/shp_pack/packing">Resume packing</a>"#), "{html}");
@@ -14357,6 +14376,9 @@ async fn the_fee_preview_draws_the_terms_or_the_apis_refusal() {
         "{page}"
     );
     assert!(page.contains("If you create the listing now, it keeps this sales fee."), "{page}");
+    // What the price pays is read before the buttons that create the listing.
+    let (pays, create) = (page.find("At $45.00 you get").unwrap(), page.rfind("Create and publish").unwrap());
+    assert!(pays < create, "{page}");
     let (_, _, html) =
         pilot.send(get(&format!("{LISTING_NEW}?inventoryItemId=inv_etb&priceAmount=1.00&preview=1"), Some("lister"))).await;
     assert!(text(&html).contains("Listing price is below the marketplace minimum."), "{html}");
@@ -15727,14 +15749,14 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
         "Before you turn off listings 2 active listings will be hidden from buyers",
         "Schedule away window",
         "Current cap: 5 open orders Open orders right now: 3 of 5 Counted live from your orders.",
-        "Active listings 2 Visible to buyers Draft listings 1 Not visible yet Paused listings 1 Hidden from buyers until resumed Withdrawn listings 0 No longer for sale",
+        "Active 2 Visible to buyers Draft 1 Not visible yet Paused 1 Hidden from buyers until resumed Withdrawn 0 No longer for sale",
         "Seller reliability The last 90 days. Only you can see this.",
         "On-time shipment rate 94.7% Shipments sent: 38 Cancellation rate 2.5% Only cancellations you caused. Orders: 40",
         "Charizard Active English",
         "Charizard Draft English Shipping size missing",
         "Raw Near Mint",
         "1 photo",
-        "$399.99 You get $359.99 each after a $40.00 sales fee, before shipping You put up to 2.5% of the price toward shipping and order protection",
+        "$399.99 You get $359.99 each For sale",
         "Location Main shelf",
         "Page 1 of 3",
         "Locked sales fees 1 listing",
@@ -15742,6 +15764,15 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     ] {
         assert!(page.contains(words), "{words}: {page}");
     }
+    // A row says what a sale pays in a few words. What that figure leaves out is said once, above
+    // the rows, and the fee and the seller's share of shipping are on the listing's own page.
+    assert_eq!(page.matches("What you get is after the sales fee, before shipping and order protection.").count(), 1, "{page}");
+    assert!(!page.contains("toward shipping and order protection"), "{page}");
+    // What the boxes are for is said with or without a script. Select all is the script's: it has no
+    // name, so it is never sent, and the stylesheet draws it only once the script has counted.
+    assert!(page.contains("Check listings to pause or withdraw them together."), "{page}");
+    assert_eq!(html.matches(r#"<input data-ref="all" type="checkbox">"#).count(), 1, "{html}");
+    assert!(page.contains("Select all on this page"), "{page}");
     // A rate with nothing behind it says only that.
     let disputes = page.split_once("Dispute rate ").expect("the dispute rate").1;
     assert!(disputes.starts_with("Not enough orders yet") && !page.contains("decided against you"), "{page}");
@@ -15806,6 +15837,15 @@ async fn the_filters_and_pages_are_links_that_keep_each_other() {
     assert_eq!(hrefs(&html, "Status: Paused"), ["/account/listings?search=Base%20Set"]);
     assert_eq!(hrefs(&html, "Previous page"), ["/account/listings?status=paused&amp;search=Base%20Set"]);
     assert_eq!(hrefs(&html, "Next page"), ["/account/listings?status=paused&amp;search=Base%20Set&amp;offset=200"]);
+    // The tiles choose the status and keep the search. The search has no second status control: it
+    // sends the tile's choice with the words, and nothing when every status is shown.
+    assert!(html.contains(r#"href="/account/listings?status=draft&amp;search=Base%20Set""#), "{html}");
+    assert!(
+        html.contains(r#"<input type="hidden" name="status" value="paused">"#) && !html.contains("<select name=\"status\""),
+        "{html}"
+    );
+    let (_, _, all) = pilot.send(get("/account/listings?search=Base%20Set", Some("lister"))).await;
+    assert!(!all.contains(r#"name="status""#), "{all}");
     // An unknown status is all of them, and too large a page the largest.
     let (_, _, _) = pilot.send(get("/account/listings?status=sold&limit=900", Some("lister"))).await;
     assert!(list_calls(&pilot, "/api/marketplace/account/listings?").iter().any(|r| r.contains("?limit=250&offset=0 ")));
@@ -17420,7 +17460,13 @@ async fn the_inventory_list_shows_each_item_and_data_clients_get_the_screen() {
         assert!(page.contains(shown), "{shown}: {page}");
     }
     assert!(html.contains(r#"href="/account/inventory/locations""#), "Manage locations is the pilot's: {html}");
-    assert!(html.contains(r#"href="/account/inventory/items/inv_1""#), "Open is the pilot's item page");
+    // An item's name opens its page, so the row has no Open beside its two actions, which look alike.
+    assert_eq!(hrefs(&html, "Charizard").first().copied(), Some("/account/inventory/items/inv_1"), "{html}");
+    assert_eq!(html.matches(r#"href="/account/inventory/items/inv_1""#).count(), 1, "{html}");
+    assert!(!main_content_of(&html).contains(">Open</a>"), "{html}");
+    // The cost is in US dollars, the one currency there is, so the form does not ask which.
+    assert!(html.contains(r#"name="acquisitionCostAmount""#) && !html.contains("acquisitionCostCurrencyCode"), "{html}");
+    assert!(!page.contains("Cost currency"), "{page}");
     assert!(html.contains(r#"href="/account/listings/new?inventoryItemId=inv_1""#), "Create listing for an available item");
     assert!(!html.contains("inventoryItemId=inv_2"), "none for an item with nothing available");
     assert!(html.contains(r#"href="/account/inventory?sale=inv_1""#), "Record sale opens its dialog: {html}");
@@ -17544,7 +17590,7 @@ async fn create_inventory_item_finds_chooses_and_sends_the_options() {
     let attempt = item_attempt(&html);
     let body = format!(
         "inventoryMutationAttemptId={attempt}&catalogItemId=cat_card&option.dim_form=chc_raw&option.dim_condition=chc_lp\
-         &storageLocationId=loc_main&totalQuantity=2&acquisitionCostAmount=4.25&acquisitionCostCurrencyCode=USD\
+         &storageLocationId=loc_main&totalQuantity=2&acquisitionCostAmount=4.25\
          &returnTo=%2Faccount%2Flistings%2Fnew"
     );
     let (status, headers, _) = pilot.send(post(INVENTORY_SCREEN, "seller", &body, false)).await;
@@ -17563,6 +17609,7 @@ async fn create_inventory_item_finds_chooses_and_sends_the_options() {
             "storageLocationId": "loc_main", "totalQuantity": 2, "acquisitionCostAmount": "4.25", "acquisitionCostCurrencyCode": "USD",
         })
     );
+    // A cost is sent in US dollars without the form asking; no cost sends no currency (below).
     // Without a returnTo, the new item's page, which confirms the attempt.
     let attempt = new_attempt();
     let body = format!("inventoryMutationAttemptId={attempt}&catalogItemId=cat_etb&storageLocationId=loc_main&totalQuantity=1");
@@ -17747,7 +17794,9 @@ async fn the_item_page_shows_its_holds_and_ledger_and_data_clients_get_the_scree
         assert!(!page.contains(raw), "no code or fixed API text: {raw}: {page}");
     }
     assert!(html.contains(r#"surface__elevated" data-elevation-role="entity">"#), "{html}");
-    assert_eq!(html.matches(r#"surface__tinted" data-elevation-role="furniture">"#).count(), 6, "three forms and three holds");
+    assert_eq!(html.matches(r#"surface__tinted" data-elevation-role="furniture">"#).count(), 3, "the three holds");
+    // The three forms are behind the shared fold, as every other form on the stock pages is.
+    assert_eq!(html.matches(r#"<details class="fold__fold">"#).count(), 3, "{html}");
     assert!(html.contains(r#"action="/account/inventory/items/inv_1/holds/hld_manual/release""#), "{html}");
     assert!(!html.contains("hld_order/release") && !html.contains("hld_old/release"), "only an active manual hold is released");
     // Adjust Quantity posts to the page itself.
@@ -26339,7 +26388,7 @@ async fn the_imports_page_lists_batches_and_offers_the_upload_form() {
         assert!(!shown.contains(code), "{code}: {shown}");
     }
     assert!(shown.contains("Adds each row&#39;s quantity to what you have."), "each choice says what it does: {shown}");
-    assert!(!html.contains(r#"class="imports-page__paste" open"#), "pasting stays folded until it is wanted: {html}");
+    assert_eq!(fold_open(&html, "Paste rows instead"), Some(false), "pasting stays folded until it is wanted: {html}");
     assert!(html.contains(r#"action="/account/inventory/imports" enctype="multipart/form-data""#), "{html}");
     assert!(html.contains(r#"<option value="loc_main">Main shelf</option>"#), "{html}");
     assert!(html.contains(r#"href="/account/inventory/imports/template.csv" download"#), "{html}");
@@ -26417,6 +26466,12 @@ async fn a_batch_shows_its_rows_the_rows_that_need_the_seller_and_commit() {
     for word in ["Chase Sets CSV", "Main shelf", "Reference imb_1", "Passed", "Needs you", "Problem", "No match yet"] {
         assert!(shown.contains(word), "{word}: {shown}");
     }
+    // A row with nothing to fix on this page says where to fix it; the one with Fix does not.
+    let in_file = "This can’t be fixed here. Correct the row in your file and import it again.";
+    assert_eq!(shown.matches(in_file).count(), 1, "{shown}");
+    // While a row still needs the seller, importing the rest is not the page's main button.
+    let commit = html[..html.find(">Import ready rows<").expect("the commit button")].rsplit('<').next().unwrap();
+    assert!(commit.contains("button__outline") && !commit.contains("button__primary"), "{commit}");
     for code in ["accepted", "rejected", "unresolved", "loc_main", "fp_row", "prd_1", "Adapter v"] {
         assert!(!shown.contains(code), "{code}: {shown}");
     }
@@ -26554,7 +26609,7 @@ async fn an_ebay_import_conflict_points_to_the_rows_or_the_file_without_starting
     assert!(text(&html).contains("Check your eBay rows before adding stock Rows 2 and 3 have the same grader"));
     assert!(html.contains("<li>Rows 4 and 5 share an eBay listing."));
     assert!(html.contains(r##"href="#import-rows""##) && html.contains(csv));
-    assert!(html.contains(r#"class="imports-page__paste" open"#), "the rows to fix are in view: {html}");
+    assert_eq!(fold_open(&html, "Paste rows instead"), Some(true), "the rows to fix are in view: {html}");
     assert!(!html.contains("Resume an import"));
     let fields = [("attempt", attempt.as_str()), ("sourceKey", "ebay-csv"), ("csvText", "not the chosen source")];
     let (status, _, html) =
@@ -28257,7 +28312,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     );
     assert!(!html.contains("category-unmapped") && !html.contains("a-later-reason") && !words.contains("lst_9"), "{html}");
     assert!(html.contains(r#"href="/account/listings/lst_9""#), "a held back listing opens: {html}");
-    assert!(html.contains("<summary>More options</summary>") && !words.contains("Start syncing"), "{html}");
+    assert!(fold_open(&html, "More options") == Some(false) && !words.contains("Start syncing"), "{html}");
     assert!(words.contains("This list may be incomplete More candidates than one page."), "{words}");
     assert!(words.contains("Holo Rare Category · needs a match") && words.contains("Promo Category · match removed"), "{words}");
     assert_eq!(html.matches(r#"value="revoke""#).count(), 1, "a revoked mapping has no Revoke: {html}");
@@ -28323,7 +28378,7 @@ async fn a_publication_write_waits_for_its_version_and_says_what_was_refused() {
     let (status, _, html) = pilot.send(post(PUBLICATION, "channeler", &form, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(text(&html).contains("Settings changed Reload the latest settings"), "{html}");
-    assert!(html.contains("open><summary>More options"), "what was typed is in sight: {html}");
+    assert_eq!(fold_open(&html, "More options"), Some(true), "what was typed is in sight: {html}");
     assert!(html.contains(r#"name="titlePrefix" value="[New] ""#), "{html}");
 
     // A cap that is not a whole number is not sent.
@@ -28445,7 +28500,7 @@ async fn a_syncing_channel_shows_only_the_settings_that_apply_and_keeps_the_rest
     let (_, _, html) = pilot.send(get(&at("conn_every"), Some("channeler"))).await;
     let words = text(&html);
     assert!(words.contains("Sync settings Most copies to show per listing"), "{words}");
-    assert!(html.contains("<summary>More options</summary>") && !html.contains("open><summary>More options"), "{html}");
+    assert_eq!(fold_open(&html, "More options"), Some(false), "{html}");
     assert!(words.contains("Leave this empty to sync every category."), "{words}");
     // This channel shows no text of the listing's: nothing to fill in, and what is stored goes back.
     assert!(!words.contains("Title prefix") && !words.contains("Description footer"), "{words}");
@@ -28495,7 +28550,7 @@ async fn shipped_message_settings_have_defaults_and_support_disable_edit_and_res
     let (status, _, html) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &invalid, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("invalid_input"), "{html}");
-    assert!(html.contains(r#"<details open><summary>Edit message"#), "the refused form stays open: {html}");
+    assert_eq!(fold_open(&html, "Edit message"), Some(true), "the refused form stays open: {html}");
 
     let reset = shipped_message_form(&[("reset", "default"), ("shippedMessageTemplate", "bad")]);
     let (status, _, _) = pilot.send(post(SHIPPED_MESSAGE, "channeler", &reset, false)).await;
@@ -28684,7 +28739,7 @@ async fn automatic_sales_shows_one_switch_with_what_it_does_and_its_order_reads_
     assert!(html.contains(r#"action="/account/channels/conn_active/automatic-sales" data-patch"#), "{html}");
     assert!(html.contains(r#"name="enabled" value="true""#) && html.contains(r#"aria-checked="false""#), "{html}");
     assert_eq!(html.matches(r#"role="switch""#).count(), 1, "{html}");
-    assert!(html.contains("<details>") && html.contains("<summary>How automatic sales work</summary>"), "{html}");
+    assert_eq!(fold_open(&html, "How automatic sales work"), Some(false), "{html}");
     assert!(!words.contains("Last read of your TCGplayer orders"), "no reads while off: {words}");
     assert!(!words.to_lowercase().contains("caught up"), "{words}");
 
@@ -29031,7 +29086,7 @@ async fn extension_pairing_offers_one_action_on_an_active_unpaired_connection_an
     assert!(html.contains(PAIR_LABEL), "the one action: {html}");
     assert!(html.contains(r#"id="extension-pairing""#), "{html}");
     assert!(html.contains(r#"action="/account/channels/conn_active/extension-pairing" data-patch"#), "{html}");
-    assert!(html.contains("<summary>How pairing works</summary>"), "{html}");
+    assert_eq!(fold_open(&html, "How pairing works"), Some(false), "{html}");
     assert!(!words.contains("on marketplace for now") && !words.contains("Open on marketplace"), "{words}");
     assert!(pairing_requests(&pilot).is_empty(), "drawing the page asks nothing");
 
@@ -29321,7 +29376,7 @@ async fn extension_pairing_by_someone_who_left_the_account_says_sync_stopped_and
     assert!(!words.contains("Your extension is paired.") && !words.contains("Last checked in"), "{words}");
     assert!(html.contains(&form("conn_ext_orphaned")) && html.contains(PAIR_LABEL), "the one action: {html}");
     assert!(!words.contains("Start pairing again"), "{words}");
-    assert!(html.contains("<summary>How pairing works</summary>"), "{html}");
+    assert_eq!(fold_open(&html, "How pairing works"), Some(false), "{html}");
     assert!(pairing_requests(&pilot).is_empty(), "drawing the page asks nothing");
 
     // Without a script: Channels is asked, keeping only a working pairing, and the page returns to the panel.
@@ -29416,7 +29471,8 @@ async fn ebay_consent_says_what_it_allows_and_a_connection_its_state_for_who_may
         assert!(words.contains(expected), "{expected}: {words}");
     }
     // Every permission has words, so the exact ones stay folded; reading inventory is part of updating it.
-    assert!(html.contains(r#"<details class="channels-page__fold">"#) && !words.contains("Read your eBay inventory"), "{html}");
+    assert_eq!(fold_open(&html, "Exact eBay permissions"), Some(false), "{html}");
+    assert!(!words.contains("Read your eBay inventory"), "{words}");
     assert!(!html.contains(r#"value="disconnect""#), "{html}");
     // The consent is tinted furniture, as marketplace's Card elevation="tinted" (#11388).
     assert!(html.contains(r#"<div class="channels-page__card channels-page__tinted">"#), "{html}");
@@ -29999,7 +30055,7 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
     let words = text(&html);
     assert!(words.contains("eBay is connected") && words.contains("Fulfillment policy: Ground shipping"), "{words}");
     assert!(words.contains("Main shelf: Dallas warehouse") && words.contains("Replace selection"), "{words}");
-    assert!(html.contains(r#"<details class="channels-page__fold"><summary>Change policies and locations</summary>"#), "{html}");
+    assert_eq!(fold_open(&html, "Change policies and locations"), Some(false), "{html}");
     assert!(html.contains(r#"<option value="fp_1" selected>"#) && html.contains(r#"name="setupGeneration" value="3""#), "{html}");
     assert!(html.contains(r#"<option value="loc_main" selected>"#) && html.contains(r#"<option value="wh_1" selected>"#));
 
@@ -30065,10 +30121,7 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Seller setup could not be saved or loaded"), "{html}");
     assert!(html.contains(r#"<option value="fp_2" selected>"#) && html.contains(r#"<option value="loc_old" selected>"#));
-    assert!(
-        html.contains(r#"<details class="channels-page__fold" open><summary>Change policies and locations</summary>"#),
-        "a refused change stays open: {html}"
-    );
+    assert_eq!(fold_open(&html, "Change policies and locations"), Some(true), "a refused change stays open: {html}");
     assert!(html.contains(r#"name="setupGeneration" value="3""#), "{html}");
     // A generation that is not a number is not sent.
     let before = pilot.stand.calls.lock().unwrap().len();
@@ -30198,6 +30251,13 @@ async fn channels_connects_pauses_activates_and_says_what_was_refused() {
 
 const CONNECTION: &str = "/account/channels/conn_active";
 
+/// Whether the shared fold titled `title` is open, or `None` when the page has no such fold.
+fn fold_open(html: &str, title: &str) -> Option<bool> {
+    let name = html.find(&format!(r#"<span class="fold__name">{title}</span>"#))?;
+    let tag = &html[html[..name].rfind("<details").expect("the fold's tag")..name];
+    Some(tag.starts_with(r#"<details class="fold__fold" open>"#))
+}
+
 /// The manual sync panel's parts: what stays in view (its title and the state's badge), whether its
 /// disclosure is open, what the disclosure folds (its summary first), and what follows it in the panel.
 fn manual_fold(html: &str) -> (&str, bool, &str, &str) {
@@ -30243,10 +30303,22 @@ async fn a_connections_manual_sync_shows_channels_panel_and_its_writes() {
     let (head, unfolded, folded, tail) = manual_fold(&html);
     assert!(unfolded, "a run in progress opens the disclosure: {html}");
     assert_eq!(text(head), "Manual TCGplayer sync Ready to download", "{head}");
+    // It starts with the sync's steps in order: the file is prepared, and downloading it is the one to do.
     assert!(
-        text(folded).replace("&#39;", "'").starts_with(&format!("{MANUAL_FALLBACK} Download a file of your changes")),
+        text(folded).replace("&#39;", "'").starts_with(&format!(
+            "{MANUAL_FALLBACK} Prepare the file (done) Download it Upload it to TCGplayer (not started) Confirm the upload (not started)"
+        )),
         "{folded}"
     );
+    assert_eq!(folded.matches(r#"aria-current="step""#).count(), 1, "{folded}");
+    assert!(folded.contains(r#"<span aria-current="step">Download it</span>"#), "{folded}");
+    // That step's button is the panel's main one; sending an export is not, until the upload is recorded.
+    let button = |label: &str| {
+        let before = &folded[..folded.find(&format!(">{label}</button>")).unwrap_or_else(|| panic!("{label}: {folded}"))];
+        before.rsplit('<').next().unwrap().to_owned()
+    };
+    assert!(button("Pause listings and download the file").contains("button__primary"), "{folded}");
+    assert!(button("Send Staged export").contains("button__outline"), "{folded}");
     assert!(
         folded.contains(r#"action="/account/channels/conn_active/manual-sync/download""#)
             && folded.contains(r#"action="/account/channels/conn_active?do=ingest" enctype="multipart/form-data""#)
@@ -30350,7 +30422,13 @@ async fn a_connections_manual_sync_is_folded_away_unless_the_seller_needs_it() {
     assert!(!head.contains("<form") && !head.contains("<details"), "{head}");
     assert_eq!(text(tail), "", "nothing of the panel follows its disclosure: {tail}");
     let words = text(folded).replace("&#39;", "'");
-    assert!(words.starts_with(&format!("{MANUAL_FALLBACK} Download a file of your changes")), "{words}");
+    assert!(
+        words.starts_with(&format!(
+            "{MANUAL_FALLBACK} Prepare the file Download it (not started) Upload it to TCGplayer (not started) Confirm the upload (not started)"
+        )),
+        "{words}"
+    );
+    assert!(folded.contains(r#"<span aria-current="step">Prepare the file</span>"#), "{folded}");
     assert!(words.contains("The Chase Sets extension is connected") && words.contains("Listings with changes 0"), "{words}");
     // Its forms are in the page all the same, so opening it and posting one needs no script.
     assert!(folded.contains("<form") && folded.contains(r#"action="/account/channels/conn_idle/manual-sync""#), "{folded}");
@@ -30459,6 +30537,9 @@ async fn listings_a_manual_sync_left_paused_go_back_on_sale_from_the_connection(
     assert!(words.contains("We couldn't pause every listing in this file Finish pausing them"), "{words}");
     assert!(folded.contains(r#"value="retry-clamp""#) && !folded.contains(r#"value="download""#), "{folded}");
     assert!(!words.contains("clamp"), "{words}");
+    // The steps say the download is held, and no step is marked as the one to do.
+    assert!(words.contains("Prepare the file (done) Download it (blocked)"), "{words}");
+    assert!(!folded.contains(r#"aria-current="step""#), "{folded}");
 }
 
 #[tokio::test]
@@ -30483,6 +30564,7 @@ async fn a_manual_sync_says_what_to_do_at_each_step_and_why_a_file_was_refused()
     ] {
         assert!(words.contains(said), "{said}: {words}");
     }
+    assert!(folded.contains(r#"<span aria-current="step">Upload it to TCGplayer</span>"#), "{folded}");
     // Uploaded: the check has the same time limit, and is made against the export received.
     let (_, _, html) = pilot.send(get("/account/channels/conn_confirming", Some("channeler"))).await;
     let (head, _, folded, _) = manual_fold(&html);
@@ -30491,6 +30573,8 @@ async fn a_manual_sync_says_what_to_do_at_each_step_and_why_a_file_was_refused()
     assert!(words.contains("Uploaded Oct 30, 2026") && words.contains("Finish by Oct 30, 2026"), "{words}");
     assert!(words.contains("Rows 4,210") && words.contains("Check the update"), "{words}");
     assert!(folded.contains(r#"name="verificationSnapshotId" value="cis_7""#) && !words.contains("cis_7"), "{folded}");
+    assert!(folded.contains(r#"<span aria-current="step">Confirm the upload</span>"#), "{folded}");
+    assert!(words.contains("Upload it to TCGplayer (done) Confirm the upload"), "{words}");
 
     // A refused file is said in words, not in Channels' reason.
     let ingest = post_multipart(
@@ -32833,13 +32917,14 @@ async fn buying_labels_weighs_each_package_and_keeps_its_contents_weight_when_le
     let (a, b) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "b".repeat(64)));
     let (_, _, review) = pilot.send(post(uri, "shipper", &format!("step=review&order={a}&order={b}"), false)).await;
     let shown = text(&review);
-    assert!(shown.contains("Package weights: from what each package holds"), "{shown}");
+    assert!(shown.contains("Package weights from what each package holds"), "{shown}");
     assert!(shown.contains("Blank uses 0.5 oz, what its contents weigh.") && shown.contains("Blank uses 4.2 oz"), "{shown}");
     assert!(review.contains(r#"placeholder="4.2""#) && review.contains(r#"inputmode="decimal""#), "{review}");
     assert!(review.contains("Read from USB scale") && review.contains("Update total"), "{review}");
     assert_eq!(review.matches(r#"name="weighed""#).count(), 2, "one weight per package: {review}");
     // The weights are tuning, folded under their summary until the seller has weighed one.
-    assert!(!review.contains("<details open"), "{review}");
+    assert!(review.contains(r#"<details class="fold__fold">"#), "{review}");
+    assert!(!review.contains(r#"<details class="fold__fold" open>"#), "{review}");
 
     // A weight entered goes with the review; a blank one keeps what the contents weigh.
     let weighed = format!("step=review&order={a}&order={b}&weighed={a}&weight=&weighed={b}&weight=12.5");
@@ -32982,7 +33067,9 @@ async fn a_whole_batch_is_marked_shipped_at_once_and_names_what_it_could_not() {
     assert_eq!(form.matches(r#"type="checkbox""#).count(), 7, "{form}");
     assert_eq!(form.matches(" checked").count(), 7, "{form}");
     assert!(
-        !form.contains("<details open") && !form.contains(r#"value="pkg_1""#) && !form.contains(r#"value="pkg_2""#),
+        fold_open(&form, "Choose packages") == Some(false)
+            && !form.contains(r#"value="pkg_1""#)
+            && !form.contains(r#"value="pkg_2""#),
         "{form}"
     );
     // One package can go on its own, from its place in the list of labels.
@@ -33092,7 +33179,7 @@ async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_lis
     let action = |number: u64| format!(r#"action="/account/sales/shipments/postage/documents/package/pkg_{number}/void""#);
     // The choice is folded, and says what giving the label back means before it is made.
     let live = row(1);
-    assert!(live.contains(&action(1)) && live.contains("<details") && !live.contains("<details open"), "{live}");
+    assert!(live.contains(&action(1)) && fold_open(&live, "Void label") == Some(false), "{live}");
     assert_eq!(hidden(&live, "batch"), batch);
     assert!(text(&live).contains("Its postage goes back to your wallet once USPS approves the refund"), "{live}");
     let test = row(2);
@@ -33447,6 +33534,10 @@ async fn a_connector_check_shows_what_it_would_change_and_offers_nothing_to_appl
     // The one next step: the TCGplayer listings review, from the summary and from the held listing.
     assert_eq!(html.matches(r#"href="/account/inventory/tcgplayer-listings""#).count(), 2, "{html}");
     assert!(!listings_fold(&html).contains(" open"), "the listings start folded: {html}");
+    // An error is not left as a red number: a notice says how many and leads to the listings, which
+    // say why for each.
+    assert!(shown.contains("1 listing can’t be linked The list of listings says why for each one. Show the listings"), "{shown}");
+    assert_eq!(hrefs(&html, "Show the listings"), ["/account/inventory/imports/imb_check?listings=open"], "{html}");
     for absent in ["/commit", "/resolve", "resolveRowId", "Fix rows", "Import ready rows", "Upload CSV", "Resume an import"] {
         assert!(!html.contains(absent), "{absent}: {html}");
     }
@@ -33462,6 +33553,7 @@ async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_o
     let shown = text(&html);
     assert!(shown.contains("A newer Live check replaced this one.") && shown.contains("See recent imports"), "{shown}");
     assert!(!shown.contains("1 listing is held for review"), "a replaced check asks nothing: {shown}");
+    assert!(!shown.contains("can’t be linked The list"), "nor says what to look at: {shown}");
     assert!(!html.contains("/account/inventory/tcgplayer-listings"), "nor do its listings: {html}");
     assert!(!html.contains("data-review"), "{html}");
     assert!(html.contains(r#"href="/account/inventory/imports""#), "{html}");
@@ -33485,6 +33577,8 @@ async fn a_replaced_connector_check_points_to_the_recent_imports_and_a_running_o
     let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_check?listings=open"), Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(listings_fold(&html).contains(" open"), "the first page, paged back to, keeps them open: {html}");
+    // With the listings open the notice has nowhere further to lead.
+    assert!(text(&html).contains("1 listing can’t be linked") && hrefs(&html, "Show the listings").is_empty(), "{html}");
 }
 
 #[tokio::test]
@@ -33585,6 +33679,9 @@ async fn counts_typed_outlive_another_search_or_page() {
         assert!(words.contains("51 to 100 of 120") && words.contains("2 more cards counted, not on this page"), "{words}");
         assert!(html.contains(r#"name="card" value="cat_1""#) && html.contains(r#"value="x""#), "{html}");
         assert_eq!(html.matches(r#"aria-invalid="true""#).count(), 1, "{html}");
+        // A count that is not a number opens the fold it is in; what the cards cost stays folded.
+        assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "{html}");
+        assert_eq!(html.matches(r#"<details class="fold__fold">"#).count(), 1, "{html}");
         let form = intake_form(50, &[("51", ""), ("1", "4")], "go=0");
         let (_, _, html) = pilot.send(post(ADD, "intake_all", &form, script)).await;
         assert!(!text(&html).contains("not on this page"), "{}", text(&html));
@@ -33767,6 +33864,9 @@ async fn three_hundred_unlisted_items_go_on_sale_from_one_button() {
         assert!(words.contains(expected), "{expected}: {words}");
     }
     assert_eq!(html.matches(r#"name="price""#).count(), 50, "a page of prices to change: {html}");
+    // Every price on the page came from the seller's rules, which is said once above them.
+    assert_eq!(words.matches("These prices are from your pricing rules.").count(), 1, "{words}");
+    assert!(!words.contains("From your pricing rules"), "not under each price as well: {words}");
     assert!(!html.contains(r#"type="checkbox""#), "nothing to select: {html}");
     assert!(!html.contains("data-corten-read-again"), "{html}");
     // Enter in a price presses the form's first button, which must not list anything.
@@ -33867,6 +33967,7 @@ async fn unlisted_lists_and_pages_keep_the_prices_typed_and_skip_no_item() {
         "{words}"
     );
     assert_eq!(html.matches(r#"name="price""#).count(), 2, "{html}");
+    assert!(!html.contains("data-price-basis"), "nothing has a price to say where it came from: {html}");
     // An address past the end, or that names no list, still shows items.
     for (place, first) in [("view=ready&offset=9000", "Card 250"), ("view=nonsense&offset=-4", "Card 0")] {
         let (status, _, html) = pilot.send(get(&format!("{UNLISTED}?{place}"), Some("unlisted_ready"))).await;
@@ -34034,6 +34135,9 @@ async fn unlisted_stock_too_old_done_or_only_to_look_at() {
     let words = text(&html);
     assert!(words.contains("298 items went on sale") && words.contains("Not put on sale (2)"), "{words}");
     assert!(words.contains("It needs photos before it can go on sale") && words.contains("$950.00"), "{words}");
+    // Prices that came different ways each say how; one line above them would not be true of all.
+    assert!(words.contains("$950.00 Your price") && words.contains("$4.50 From your pricing rules"), "{words}");
+    assert!(!html.contains("data-price-basis"), "{html}");
     assert!(words.contains("It’s no longer in your inventory."), "{words}");
     assert!(words.contains("Its listing is saved as a draft") && !words.contains("to retry"), "{words}");
     assert!(

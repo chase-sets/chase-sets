@@ -11,7 +11,7 @@ use platform::{
     },
 };
 
-use super::item_detail::similar_image;
+use super::{Fold, item_detail::similar_image};
 use crate::{
     api::segment,
     app::url,
@@ -21,6 +21,11 @@ use crate::{
 
 #[derive(Id)]
 pub struct StockIntakeId;
+/// The folds a redraw of the form finds again: what the cards cost, and the counts kept from other pages.
+#[derive(Id)]
+struct IntakeCostId;
+#[derive(Id)]
+struct IntakeKeptId;
 
 /// The words under a count that is not one.
 const WRONG: &str = "count-wrong";
@@ -92,6 +97,7 @@ fn Intake<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Render {
     let f = IntakeForm::FIELDS;
     let elsewhere = screen.elsewhere();
     let place = &screen.place;
+    let kept = p.stock_intake_kept(elsewhere.len() as u64).to_string();
     html! {
         <form class={Form} method="post" action={url::AddStock::default()} data-patch>
             {SubmitKey::field(f.key)}
@@ -156,39 +162,41 @@ fn Intake<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Render {
                         }
                     }
                 </div>
-                <details class={Cost} open={!screen.cost.is_empty()}>
-                    <summary>{p.stock_intake_cost()}</summary>
-                    <label class={Field}>
-                        {p.stock_intake_cost_each()}
-                        <input
-                            type="text"
-                            name={f.cost}
-                            value={&screen.cost}
-                            inputmode="decimal"
-                            autocomplete="off"
-                            aria-invalid={(screen.notice == Some(Notice::Cost)).then_some("true")}
-                        >
-                    </label>
-                </details>
+                <div id={IntakeCostId}>
+                    <Fold title={p.stock_intake_cost()} note={None} open={!screen.cost.is_empty()}>
+                        <label class={(Field, Paid)}>
+                            {p.stock_intake_cost_each()}
+                            <input
+                                type="text"
+                                name={f.cost}
+                                value={&screen.cost}
+                                inputmode="decimal"
+                                autocomplete="off"
+                                aria-invalid={(screen.notice == Some(Notice::Cost)).then_some("true")}
+                            >
+                        </label>
+                    </Fold>
+                </div>
             }
             if !elsewhere.is_empty() {
-                <details class={Kept} open={elsewhere.iter().any(|counted| counted.copies.is_none())}>
-                    <summary>{p.stock_intake_kept(elsewhere.len() as u64)}</summary>
-                    <ul class={List}>
-                        for (at, counted) in elsewhere.into_iter().enumerate() {
-                            <li class={Row}>
-                                <p class={Name}>{&counted.name}</p>
-                                <Count
-                                    p={p}
-                                    card={&counted.card}
-                                    name={&counted.name}
-                                    typed={Some(counted)}
-                                    at={&format!("kept-{at}")}
-                                />
-                            </li>
-                        }
-                    </ul>
-                </details>
+                <div id={IntakeKeptId}>
+                    <Fold title={&kept} note={None} open={elsewhere.iter().any(|counted| counted.copies.is_none())}>
+                        <ul class={(List, Kept)}>
+                            for (at, counted) in elsewhere.into_iter().enumerate() {
+                                <li class={Row}>
+                                    <p class={Name}>{&counted.name}</p>
+                                    <Count
+                                        p={p}
+                                        card={&counted.card}
+                                        name={&counted.name}
+                                        typed={Some(counted)}
+                                        at={&format!("kept-{at}")}
+                                    />
+                                </li>
+                            }
+                        </ul>
+                    </Fold>
+                </div>
             }
             if !screen.cards.is_empty() {
                 <ul class={List}>

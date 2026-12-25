@@ -169,10 +169,6 @@
   flex-basis: auto;
   margin-inline-start: auto;
 }
-.answered summary {
-  cursor: pointer;
-  color: var(--color-text-secondary);
-}
 @media (width >= 48rem) {
   .heading {
     grid-template-columns: minmax(0, 1fr) minmax(17rem, 40%);

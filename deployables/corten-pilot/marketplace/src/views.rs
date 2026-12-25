@@ -500,7 +500,9 @@ pub const PRICING_HEALTH: &[Component] = &[
     platform::ui::stats::Stats,
     platform::ui::table::Table,
 ];
-pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState];
+/// The channel screens (`/account/channels`), with the folds their forms and explanations are in and
+/// the kit's Steps for a manual sync's.
+pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState, Fold, platform::ui::steps::Steps];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
@@ -553,6 +555,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     PickPage,
     PostagePage,
     BatchDocumentsPage,
+    Fold,
     platform::ui::table::Table,
     ShipmentPage,
     platform::ui::accordion::Accordion,

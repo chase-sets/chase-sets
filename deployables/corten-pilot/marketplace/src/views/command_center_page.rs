@@ -1,6 +1,7 @@
 //! The seller's command center, after Fulfillment's `fulfillment-command-center-page.tsx`: the
-//! heading, what the last action did, what the sales-channel orders need, then each bucket with
-//! shipments in it, in the API's order, or that nothing needs the seller. Each shipment is a card with its title, status, summary and
+//! heading, what the last action did, the shipments with a problem, what the sales-channel orders
+//! need, then each other bucket with shipments in it, in the API's order, or that nothing needs the
+//! seller. Each shipment is a card with its title, status, summary and
 //! any exception, its one next action, the others under More actions, and Open shipment.
 //!
 //! Every action is a form, so the page works without a script; the script remembers each form's
@@ -10,9 +11,11 @@
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
+    glyphs,
     theme::gap_1,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        icon::Icon,
         stack::{Gap, StackStart},
     },
 };
@@ -23,7 +26,7 @@ use super::{
     postage_page::orders,
 };
 use crate::{
-    api::{CommandCenterBucket, CommandCenterItem, ShipmentAction},
+    api::{CommandCenter, CommandCenterBucket, CommandCenterItem, ShipmentAction},
     app::{FULFILLMENT_MANAGE, url},
     auth::Viewer,
     command_center::{ActionInput, CenterScreen, Place},
@@ -64,10 +67,18 @@ pub(super) fn action_label(t: ShipmentsMsg, action: ShipmentAction) -> Option<&'
     })
 }
 
+/// The bucket of shipments with a problem.
+const PROBLEMS: &str = "exceptions";
+
+/// The buckets with shipments in them: the one with problems (`urgent`), or the rest.
+fn waiting(center: &CommandCenter, urgent: bool) -> impl Iterator<Item = &CommandCenterBucket> {
+    center.buckets.iter().filter(move |bucket| bucket.count > 0 && (bucket.id == PROBLEMS) == urgent)
+}
+
 /// A bucket's words (`bucketTitle`); one the pilot does not know is named as the API names it.
 fn bucket_title(t: ShipmentsMsg, id: &str) -> &str {
     match id {
-        "exceptions" => t.center_bucket_exceptions(),
+        PROBLEMS => t.center_bucket_exceptions(),
         "ready-to-dispatch" => t.center_bucket_ready_to_dispatch(),
         "needs-label" => t.center_bucket_needs_label(),
         "needs-packing" => t.center_bucket_needs_packing(),
@@ -137,6 +148,12 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
                     <p class={Muted}>{p.channel_work_unknown_next()}</p>
                 </div>
             }
+            // The page says the most urgent come first, so a shipment with a problem is above the channel orders.
+            if let Some(center) = &screen.center {
+                for bucket in waiting(center, true) {
+                    <Bucket t={t} p={p} viewer={viewer} bucket={bucket} writes={writes} />
+                }
+            }
             if let Some(work) = work {
                 <ChannelWork p={p} work={work} manages={viewer.actor.can(FULFILLMENT_MANAGE)} />
             }
@@ -157,7 +174,7 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
                     }
                 }
                 Some(center) => {
-                    for bucket in center.buckets.iter().filter(|b| b.count > 0) {
+                    for bucket in waiting(center, false) {
                         <Bucket t={t} p={p} viewer={viewer} bucket={bucket} writes={writes} />
                     }
                 }
@@ -284,7 +301,10 @@ fn ItemCard<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a Command
             <Primary t={t} p={p} viewer={viewer} item={item} writes={writes} />
             if !disclosed.is_empty() {
                 <details class={More}>
-                    <summary class={outline()}>{t.center_more_actions()}</summary>
+                    <summary class={outline()}>
+                        {t.center_more_actions()}
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
+                    </summary>
                     <div class={MoreActions}>
                         for (action, label) in disclosed {
                             <Disclosed t={t} p={p} viewer={viewer} id={id} action={action} label={label} writes={writes} />
