@@ -41,7 +41,7 @@ import {
 import { packageSources } from "../api/package-rules";
 import { createChannelPostageRoutes } from "../api/postage-route";
 import { labelSheet } from "../api/label-sheets";
-import { channelLabelPlan, combineKey, postageBatchId } from "../domain/postage";
+import { channelLabelPlan, combineKey, holdsLabelTarget, packageKeyDigest, postageBatchId } from "../domain/postage";
 import { identicalShipTo, shipToBasis } from "../domain/ship-to";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { PackageShippingError } from "../domain/package-shipping";
@@ -316,7 +316,10 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
     operations,
     rows,
     at: (subjectId: string) => [...rows.values()].filter((row) => row.subject_id === subjectId),
-    /** Whether a package's label may ship: bought, and not voided or being voided. */
+    /**
+     * Whether a package's label may ship: bought, not voided or being voided, and not named by a
+     * purchase that replaces it, bought or not yet settled.
+     */
     shippable({ tenantId, sellerAccountId, keyDigest }: ShippedLabel) {
       const find = (digest: string) =>
         [...rows.values()].find(
@@ -325,7 +328,14 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
       const purchase = find(keyDigest);
       if (purchase?.status !== "effect-applied") return false;
       const voided = find(channelLabelVoidDigest(purchase.operation_id));
-      return !voided || voided.status === "failed-safe";
+      if (voided && voided.status !== "failed-safe") return false;
+      return ![...rows.values()].some(
+        (row) =>
+          row.operation_kind === "purchase-usps-label" &&
+          row.subject_id === purchase.subject_id &&
+          active.has(row.status) &&
+          (row.request_json as { replaces?: string } | null)?.replaces === purchase.operation_id,
+      );
     },
   };
 }
@@ -359,7 +369,15 @@ function memoryCorrections(
       if (existing?.attempt === input.attempt)
         return { outcome: identicalShipTo(existing.shipTo, input.shipTo) ? "saved" : "stale", correction: existing };
       if ((existing?.revision ?? 0) !== input.expectedRevision) return { outcome: "stale", correction: existing };
-      if (ledger.at(input.recordId).some((row) => row.target_key === input.targetKey && active.has(row.status)))
+      if (
+        ledger
+          .at(input.recordId)
+          .some(
+            (row) =>
+              (row.target_key === input.targetKey || row.target_key.startsWith(`${input.targetKey}:another:`)) &&
+              active.has(row.status),
+          )
+      )
         return { outcome: "busy", correction: existing };
       const revision = input.expectedRevision + 1;
       const saved = {
@@ -4871,5 +4889,227 @@ describe("a seller's own shipping preferences and services", () => {
     const { attempt, digest } = preview;
     const bought = await post("/buy", { recordIds: [id], attempt, digest, services });
     expect(await bought.json()).toMatchObject({ boughtCount: 1, paidCents: 499 });
+  });
+});
+
+/**
+ * A later release lets a seller buy one more label for an order that has one. Nothing here makes
+ * such a label. These tests record one as that release does, and check that this release reads it:
+ * an order with any label that stands gets no first label, and a label that a purchase replaces
+ * does not ship.
+ */
+describe("labels bought beside an order's first label", () => {
+  type Test = ReturnType<typeof setup>;
+  const purchases = (test: Test, id: string) =>
+    test.ledger.at(id).filter((row) => row.operation_kind === "purchase-usps-label");
+  const standing = (test: Test, id: string) => purchases(test, id).filter((row) => row.status === "effect-applied");
+  /**
+   * Records one more label for the order: a purchase of the same order that holds a target of its
+   * own, ships as a package of its own and, when it is a replacement, names the label it replaces.
+   */
+  const beside = (test: Test, id: string, status: PostageOperationAuthority["status"], replaces?: string) => {
+    const first = purchases(test, id)[0]!;
+    const row: PostageOperationAuthority = {
+      ...first,
+      operation_id: `${first.operation_id}-another`,
+      key_digest: `${first.key_digest}-another`,
+      target_key: `${first.target_key}:another:labels-1`,
+      status,
+      closed_reason: null,
+      request_json: {
+        batch: "cpb_later",
+        packageId: "cfp_later",
+        another: replaces ? "replacement" : "second-box",
+        ...(replaces ? { replaces } : {}),
+      },
+    };
+    test.ledger.rows.set(row.operation_id, row);
+    return row;
+  };
+  const settle = (test: Test, row: PostageOperationAuthority, status: PostageOperationAuthority["status"]) =>
+    test.ledger.rows.set(row.operation_id, { ...row, status });
+  const slip = async (test: Test, attempt: string) =>
+    ((await test.postage.documents(actor, context, attempt)) as PostageDocuments).packages[0]!;
+  const digest = (attempt: string, id: string) => ({
+    tenantId: tenant,
+    sellerAccountId: seller,
+    keyDigest: packageKeyDigest(postageBatchId(seller, attempt), id),
+  });
+
+  it("names another label's target as one of its order's label targets, and no other order's", () => {
+    const first = "purchase:cfr_1:test";
+    expect(holdsLabelTarget(first, "cfr_1", "test")).toBe(true);
+    expect(holdsLabelTarget(`${first}:another:labels-1`, "cfr_1", "test")).toBe(true);
+    expect(holdsLabelTarget(`${first}:another:labels-1`, "cfr_1", "production")).toBe(false);
+    expect(holdsLabelTarget(`${first}:another:labels-1`, "cfr_10", "test")).toBe(false);
+    expect(holdsLabelTarget("void:op_1", "cfr_1", "test")).toBe(false);
+  });
+
+  it("offers no first label, and no address change, for an order whose other label stands", async () => {
+    const test = setup({ corrections: true });
+    const id = await test.accept("parcel");
+    const first = await test.buyAll([id]);
+    const other = beside(test, id, "effect-applied");
+    // The first label is given up. The other one still stands.
+    await test.postage.void(actor, context, first.preview.attempt, id);
+    expect(standing(test, id).map((row) => row.operation_id)).toEqual([other.operation_id]);
+    expect(((await test.postage.preview(actor, context, [id])) as PostagePreview).excluded).toMatchObject([
+      { code: "labeled" },
+    ]);
+    expect(await test.postage.shipTo(actor, id)).toMatchObject({ canCorrect: false, blocked: { code: "labeled" } });
+    // While nobody knows whether it was bought, the order is busy, not ready.
+    settle(test, other, "ambiguous");
+    expect(((await test.postage.preview(actor, context, [id])) as PostagePreview).excluded).toMatchObject([
+      { code: "busy" },
+    ]);
+    expect(await test.postage.shipTo(actor, id)).toMatchObject({ canCorrect: false, blocked: { code: "busy" } });
+    // Once it closed without buying, the order is ready for a first label again.
+    settle(test, other, "failed-safe");
+    expect((await test.buyAll([id])).batch).toMatchObject({ boughtCount: 1 });
+    expect(test.provider.charges).toEqual([id, id]);
+  });
+
+  it("never lets an older first-label batch buy beside another label that still stands", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const older = await test.confirm([id]);
+    const newer = await test.confirm([id]);
+    // The older batch is confirmed, but its request ends before anything is bought.
+    const read = test.records.getMockImplementation()!;
+    test.records.mockImplementationOnce(read).mockImplementationOnce(async () => null);
+    expect(await test.postage.buy(actor, context, older.input)).toMatchObject({ boughtCount: 0, waitingCount: 1 });
+    expect(await test.postage.buy(actor, context, newer.input)).toMatchObject({ boughtCount: 1 });
+    beside(test, id, "effect-applied");
+    // The first label is given up, which frees its target. The other label still stands.
+    await test.postage.void(actor, context, newer.preview.attempt, id);
+    expect(standing(test, id)).toHaveLength(1);
+    // The older batch continues, as its open page does by itself.
+    expect(await test.postage.buy(actor, context, older.input)).toMatchObject({
+      boughtCount: 0,
+      packages: [{ state: "not-bought", reason: "elsewhere" }],
+    });
+    expect(test.provider.charges).toEqual([id]);
+    expect(standing(test, id)).toHaveLength(1);
+  });
+
+  it("never lets an older combined batch buy a label for an order whose other label still stands", async () => {
+    const test = setup({ combine: true });
+    const a = await test.accept();
+    const b = await test.accept();
+    const both = await test.confirm([a, b]);
+    expect(both.preview.packages).toMatchObject([{ recordId: a, combined: true }]);
+    const single = await test.confirm([b]);
+    const read = test.records.getMockImplementation()!;
+    test.records.mockImplementationOnce(read).mockImplementationOnce(async () => null);
+    expect(await test.postage.buy(actor, context, both.input)).toMatchObject({ boughtCount: 0, waitingCount: 1 });
+    expect(await test.postage.buy(actor, context, single.input)).toMatchObject({ boughtCount: 1 });
+    beside(test, b, "effect-applied");
+    await test.postage.void(actor, context, single.preview.attempt, b);
+    expect(standing(test, b)).toHaveLength(1);
+    // The combined batch continues: one of its orders has a label it never showed the seller.
+    expect(await test.postage.buy(actor, context, both.input)).toMatchObject({
+      boughtCount: 0,
+      packages: [{ state: "not-bought", reason: "elsewhere" }],
+    });
+    expect(test.provider.charges).toEqual([b]);
+    expect(standing(test, a)).toHaveLength(0);
+    // Neither order is left held by the batch that bought nothing.
+    expect(test.ledger.at(a).filter((row) => row.status !== "failed-safe")).toEqual([]);
+  });
+
+  it("still buys a first label, alone or combined, when nothing else holds its orders", async () => {
+    const test = setup({ combine: true });
+    const a = await test.accept();
+    const b = await test.accept();
+    expect((await test.buyAll([a, b])).batch).toMatchObject({ boughtCount: 1, done: true });
+    const c = await test.accept("parcel", { shipTo: { ...fixture.shipTo, line1: "9 Main St" } });
+    expect((await test.buyAll([c])).batch).toMatchObject({ boughtCount: 1, done: true });
+  });
+
+  it("never ships a label that a recorded purchase replaces, bought or not yet known", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const first = await test.buyLive([id]);
+    const label = standing(test, id)[0]!;
+    const ship = { attempt: first.preview.attempt, packageIds: [id] };
+    expect(await slip(test, first.preview.attempt)).toMatchObject({ canShip: true });
+
+    // Recorded and not settled: nobody knows whether there is a second label.
+    const other = beside(test, id, "ambiguous", label.operation_id);
+    const waiting = await slip(test, first.preview.attempt);
+    expect(waiting).toMatchObject({ state: "bought", replacing: true });
+    expect(waiting).not.toHaveProperty("canShip");
+    expect(waiting).not.toHaveProperty("replaced");
+    expect(await test.packages.ship(actor, context, ship)).toEqual({
+      shipped: 0,
+      left: [{ packageId: id, reason: "changed" }],
+    });
+    // The ledger itself refuses it, whatever a page read a moment ago.
+    expect(test.ledger.shippable(digest(first.preview.attempt, id))).toBe(false);
+
+    // Bought: the first label is replaced for as long as the newer one stands.
+    settle(test, other, "effect-applied");
+    const replaced = await slip(test, first.preview.attempt);
+    expect(replaced).toMatchObject({ state: "bought", replaced: true, canVoid: true });
+    expect(replaced).not.toHaveProperty("canShip");
+    expect(replaced).not.toHaveProperty("replacing");
+    expect(await test.packages.ship(actor, context, ship)).toMatchObject({ shipped: 0 });
+    // It is left out of the count and the sheet, so printing again never puts it on a box.
+    const documents = (await test.postage.documents(actor, context, first.preview.attempt)) as PostageDocuments;
+    expect(documents).toMatchObject({ labelCount: 0, labelsReady: false, sheets: [] });
+    expect(await test.postage.labels(actor, context, first.preview.attempt, "4x6", "production")).toEqual({
+      error: "no_labels",
+    });
+    expect((await test.store.readAll()).some((event) => event.eventType.endsWith(".dispatched"))).toBe(false);
+
+    // The newer label is given up or was never bought: the first one is the order's label again.
+    settle(test, other, "failed-safe");
+    const again = await slip(test, first.preview.attempt);
+    expect(again).toMatchObject({ canShip: true });
+    expect(again).not.toHaveProperty("replaced");
+    expect(await test.packages.ship(actor, context, ship)).toEqual({ shipped: 1, left: [] });
+  });
+
+  it("does not take a second box for a replacement: the first label still ships beside it", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const first = await test.buyReal([id]);
+    beside(test, id, "effect-applied");
+    const one = await slip(test, first.preview.attempt);
+    expect(one).toMatchObject({ canShip: true });
+    expect(one).not.toHaveProperty("replaced");
+    expect(await test.packages.ship(actor, context, { attempt: first.preview.attempt, packageIds: [id] })).toEqual({
+      shipped: 1,
+      left: [],
+    });
+  });
+
+  it("does not read, continue or confirm again a batch of another label that a later release confirmed", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    await test.buyAll([id]);
+    const other = beside(test, id, "ambiguous");
+    // The later release confirmed it under an event this release does not read.
+    const attempt = "123e4567-e89b-42d3-a456-426614174121";
+    await test.store.appendToStream({
+      streamId: `fulfillment.channel-postage-batch-${postageBatchId(seller, attempt)}`,
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "fulfillment.channel-postage-batch.confirmed-another",
+          payload: { batch: postageBatchId(seller, attempt), attempt, recordIds: [id] },
+        } as never,
+      ],
+    });
+    expect(await test.postage.batch(actor, context, attempt)).toBeNull();
+    expect(await test.postage.check(actor, context, attempt, id)).toBeNull();
+    expect(await test.postage.documents(actor, context, attempt)).toBeNull();
+    // Sent again with its confirmation, it is not confirmed as a first label and nothing is bought.
+    const again = await test.postage.buy(actor, context, { recordIds: [id], attempt, digest: "a".repeat(64) });
+    expect(again).toHaveProperty("error");
+    expect(test.provider.charges).toEqual([id]);
+    expect(test.ledger.rows.get(other.operation_id)).toMatchObject({ status: "ambiguous" });
+    expect((await test.store.readAll()).filter((event) => event.eventType === confirmedType)).toHaveLength(1);
   });
 });

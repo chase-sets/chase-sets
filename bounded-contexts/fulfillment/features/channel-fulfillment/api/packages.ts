@@ -38,6 +38,8 @@ type Loaded = Readonly<{
   version: number;
   batchId: string;
   entries: readonly ChannelRecordEntry[];
+  /** A later purchase replaces its label: one that stands, or one nobody knows the outcome of yet. */
+  replaced: boolean;
 }>;
 
 const packagesAtOnce = 4;
@@ -200,22 +202,25 @@ function shippedStreams(loaded: Loaded, context: EventStoreContext, at: string, 
       context,
       events: [...events, event],
     },
-    ...entries.map(({ record, tenantId, version: recordVersion }) => ({
-      streamId: `fulfillment.channel-fulfillment-record-${record.channelFulfillmentRecordId}`,
-      expectedVersion: recordVersion,
-      wakeSourceContextName: "fulfillment" as const,
-      context: { ...context, tenantId: tenantId as EventStoreContext["tenantId"] },
-      events: [
-        recordDispatchedEvent({
-          recordId: record.channelFulfillmentRecordId,
-          sellerAccountId: pkg.sellerAccountId,
-          packageId: pkg.packageId,
-          labelReference,
-          trackingIdentifier,
-          dispatchedAt: at,
-        }),
-      ],
-    })),
+    // An order is marked shipped once, by its first package to leave.
+    ...entries
+      .filter((entry) => !entry.dispatched)
+      .map(({ record, tenantId, version: recordVersion }) => ({
+        streamId: `fulfillment.channel-fulfillment-record-${record.channelFulfillmentRecordId}`,
+        expectedVersion: recordVersion,
+        wakeSourceContextName: "fulfillment" as const,
+        context: { ...context, tenantId: tenantId as EventStoreContext["tenantId"] },
+        events: [
+          recordDispatchedEvent({
+            recordId: record.channelFulfillmentRecordId,
+            sellerAccountId: pkg.sellerAccountId,
+            packageId: pkg.packageId,
+            labelReference,
+            trackingIdentifier,
+            dispatchedAt: at,
+          }),
+        ],
+      })),
   ];
 }
 
@@ -289,6 +294,7 @@ export function createChannelPackages({
         version: history.at(-1)?.streamVersion ?? 0,
         batchId: batch.batch,
         entries,
+        replaced: view.replaced === true || view.replacing === true,
       };
     });
     return new Map(loaded.flatMap((entry) => (entry ? [[entry.package.packageId, entry] as const] : [])));
@@ -348,6 +354,9 @@ export function createChannelPackages({
       await mapLimit(packageIds, packagesAtOnce, async (packageId) => {
         const loaded = packages.get(packageId);
         if (loaded?.package.dispatchedAt) return;
+        // A label a later purchase replaces is not the one the order ships with: not while its
+        // replacement stands, and not while nobody knows whether the replacement was bought.
+        if (loaded?.replaced) return void left.push({ packageId, reason: "changed" });
         try {
           if (!loaded) return void left.push({ packageId, reason: "changed" });
           const label = {

@@ -112,7 +112,7 @@ export function createChannelFulfillmentRuntime(
     appendShipped: (label, inputs) =>
       withPgTransaction(pool, async (db) => {
         if (!(await lockShippableChannelLabel(db, label)))
-          throw new PackageShippingError("label-required", "The package's label was voided.");
+          throw new PackageShippingError("label-required", "The package's label was voided or is being replaced.");
         return store.appendToStreamsInTransaction(db, inputs);
       }),
   });

@@ -216,6 +216,13 @@ export type PostageBatchPackage = PostagePackageView &
     reason?: NotBoughtReason;
     /** Only once the seller asked for its label to be voided. */
     void?: LabelVoid;
+    /** A later label was bought in its place and still stands: this one does not ship. */
+    replaced?: true;
+    /**
+     * A purchase that replaces this label is not settled: nobody knows yet whether it bought. This
+     * one does not ship until it is.
+     */
+    replacing?: true;
     message?: string;
     nextAction?: string;
     trackingIdentifier?: string;
@@ -373,6 +380,10 @@ export type PackageSlip = Readonly<{
   shipped?: boolean;
   /** It has a real label and is not marked shipped yet. */
   canShip?: true;
+  /** A later label was bought in its place and still stands, so this one cannot be marked shipped. */
+  replaced?: true;
+  /** A purchase that replaces this label is not settled, so this one cannot be marked shipped yet. */
+  replacing?: true;
   /** Its label can be given up: it is not marked shipped, and no void of it is under way. */
   canVoid?: true;
   /** Giving it up does not return its postage, so the void has to say `withoutRefund`. */
