@@ -12,6 +12,7 @@ import {
   drawnStates,
   readRouteContract,
   requiredCaptures,
+  within,
 } from "../deployables/corten-pilot/scripts/route-evidence.mjs";
 
 const run = promisify(execFile);
@@ -49,6 +50,14 @@ function complete() {
 }
 
 describe("route evidence", () => {
+  it("names a page that stops answering instead of waiting for it", async () => {
+    await expect(within(20, new Promise(() => {}), "the page stopped answering")).rejects.toThrow(
+      "the page stopped answering",
+    );
+    await expect(within(1000, Promise.resolve("drawn"), "late")).resolves.toBe("drawn");
+    await expect(within(1000, Promise.reject(new Error("no heading")), "late")).rejects.toThrow("no heading");
+  });
+
   it("accepts a capture of every route, state and cell, from one run or several", () => {
     const whole = complete();
     const count = requiredCaptures(contract).length;
