@@ -2,6 +2,10 @@
 
 This glossary defines the canonical terminology for the Payments bounded context.
 
+## Guest Payment Claimability
+
+A guest checkout's Payment can be saved to an account once it is **captured**. The guest claim page reads the Payment after the guest's latest write and offers the claim only then.
+
 ## Payment
 
 A **Payment** is the external charge workflow associated with one or more orders.
