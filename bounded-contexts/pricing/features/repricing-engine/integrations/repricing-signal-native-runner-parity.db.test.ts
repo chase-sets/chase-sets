@@ -687,7 +687,7 @@ it.skipIf(!config)(
         await listed("A", "A1", "A2");
         await listed("B", "B1");
         await listed("C", "C1");
-        for (const label of ["D", "E", "F", "G"]) await listed(label, label);
+        for (const label of ["D", "E", "F", "G", "U", "V"]) await listed(label, label);
         const first = await asked("A1", "created", { listingId: "lst_A1" });
         await asked("A2", "price-updated", { priceAmount: "9.00" });
         await asked("B2", "created", { listingId: "lst_B1" });
@@ -697,6 +697,8 @@ it.skipIf(!config)(
         await asked("D", "quantity-cap-updated", { quantityCap: 2 });
         await asked("E", "published");
         await asked("F", "paused");
+        await asked("U", "auto-unlisted");
+        await asked("V", "operator-unlisted", { reason: "counterfeit" });
         await asked("G", "withdrawn");
         await asked("G", "photos-added", { evidence: [] });
         const moved = await estimated("A");
@@ -704,7 +706,7 @@ it.skipIf(!config)(
         await estimated("H", { previousAmount: 4, amount: 5, estimateVersion: null });
         await estimated("H", { previousAmount: "5.00" });
         const heard = await both("a");
-        expect(heard).toHaveLength(10);
+        expect(heard).toHaveLength(12);
         expect(heard[0]).toEqual({
           schemaVersion: 1,
           payloadVersion: 1,
@@ -714,7 +716,7 @@ it.skipIf(!config)(
           payload: { jobId: "repricing-evaluation:" + first.id, sequence: 1 },
         });
         expect((await queuedFor("A")).sort()).toEqual([first.id, moved.id].sort());
-        expect((await jobs(native)).jobs).toHaveLength(10);
+        expect((await jobs(native)).jobs).toHaveLength(12);
         note("a-rounds", JSON.stringify((await rounds(native)).map((r) => [String(r.item).slice(4), r.minutes])));
         note(
           "a-outputs",
@@ -1116,35 +1118,35 @@ it.skipIf(!config)(
 // Each member's receipt is checkpoint:processed:blocked, Marketplace then Pricing, whose positions start at 1001.
 const RECEIPTS = [
   "empty=applied 0:0:0 0:0:0",
-  "a=applied 11:10:0 1004:4:0",
-  'a-rounds=[["A",30],["B",30],["C",30],["D",30],["E",30],["F",30],["G",30]]',
+  "a=applied 13:12:0 1004:4:0",
+  'a-rounds=[["A",30],["B",30],["C",30],["D",30],["E",30],["F",30],["G",30],["U",30],["V",30]]',
   'a-outputs=["[]"]',
   "b-incumbent=2",
-  "b-native=applied 13:1:0 1006:1:0",
-  "k=applied 17:4:0 1009:3:0",
-  "j=applied 18:1:0 1010:1:0",
-  "p-launch=applied 19:1:0 1010:0:0",
-  "p-now=applied 20:1:0 1010:0:0",
-  "p-refused=applied 21:1:1",
+  "b-native=applied 15:1:0 1006:1:0",
+  "k=applied 19:4:0 1009:3:0",
+  "j=applied 20:1:0 1010:1:0",
+  "p-launch=applied 21:1:0 1010:0:0",
+  "p-now=applied 22:1:0 1010:0:0",
+  "p-refused=applied 23:1:1",
   "p-retry=still blocked",
   "p-retry-incumbent=still-blocked",
   "p-corrected=resolved",
   "p-corrected-incumbent=resolved",
-  "p-after=applied 21:0:0 1011:1:0",
+  "p-after=applied 23:0:0 1011:1:0",
   "p-text=page refused",
-  "p-number=applied 22:1:0 1011:0:0",
-  "r=applied 26:4:0 1011:0:0",
+  "p-number=applied 24:1:0 1011:0:0",
+  "r=applied 28:4:0 1011:0:0",
   "r-pending=page refused",
-  "r-settled=applied 27:1:0 1011:0:0",
+  "r-settled=applied 29:1:0 1011:0:0",
   "s-stall=page refused",
   "s-incumbent=1",
-  "f-steps=reset,completed 27:26:0 1012:12:0",
+  "f-steps=reset,completed 29:28:0 1012:12:0",
   "f-incumbent=completed",
   "f-queued=12",
   "f-current=current",
-  "g-steps=reset,completed 27:26:0 1012:12:0",
-  "g-after=applied 27:0:0 1012:0:0",
-  "d=applied 30:3:1",
+  "g-steps=reset,completed 29:28:0 1012:12:0",
+  "g-after=applied 29:0:0 1012:0:0",
+  "d=applied 32:3:1",
   'd-blocked=[["marketplace.listing-lst_P3","resolved",0],["marketplace.listings-lst_T1","blocked",1]]',
   "d-retry=still blocked",
   "d-retry-incumbent=still-blocked",

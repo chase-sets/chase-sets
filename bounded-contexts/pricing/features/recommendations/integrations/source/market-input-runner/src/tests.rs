@@ -185,9 +185,16 @@ fn the_statements_are_the_incumbent_text() {
             2,
         ),
         (
-            format!("        [\n          {listing},\n          event.timing.recordedAt,\n          event.streamVersion,\n          data.reason ?? \"seller\",\n        ],"),
+            format!("      [\n        {listing},\n        event.timing.recordedAt,\n        event.streamVersion,\n        reason,\n      ],"),
             1,
         ),
+        (
+            "    const reason =\n      event.type === \"marketplace.listing.paused\" ? ((event.data as { reason?: string }).reason ?? \"seller\") : null;\n".to_owned(),
+            1,
+        ),
+        ("    \"marketplace.listing.paused\": projectListingOffSale,".to_owned(), 1),
+        ("    \"marketplace.listing.auto-unlisted\": projectListingOffSale,".to_owned(), 1),
+        ("    \"marketplace.listing.operator-unlisted\": projectListingOffSale,".to_owned(), 1),
         (
             "        [\n          data.offerId,\n          data.buyerAccountId,\n          data.catalogItemId,\n          data.productId,\n          data.priceAmount,\n          data.priceCurrencyCode ?? null,\n          data.quantityRequested,\n          event.timing.recordedAt,\n          event.streamVersion,\n        ],".to_owned(),
             1,
@@ -336,6 +343,26 @@ fn a_pause_defaults_its_reason_only_when_nullish() {
 }
 
 #[test]
+fn a_removed_listing_is_off_sale_without_a_pause_reason() {
+    for kind in [LISTING_AUTO_UNLISTED, LISTING_OPERATOR_UNLISTED] {
+        for data in [
+            json!({}),
+            json!({ "reason": "policy" }),
+            json!({ "reason": {} }),
+        ] {
+            assert_eq!(
+                planned(kind, LISTING, data),
+                Statement {
+                    sql: LISTING_PAUSED_SQL,
+                    values: vec![s("lst_1"), s(AT), s("3"), None],
+                },
+                "{kind}"
+            );
+        }
+    }
+}
+
+#[test]
 fn offers_bind_in_the_incumbent_order() {
     let offer = json!({
         "offerId": "off_9",
@@ -410,6 +437,8 @@ fn a_foreign_stream_throws_where_the_incumbent_reads_it() {
         (LISTING_CAP_UPDATED, "marketplace.listings-x"),
         (LISTING_PUBLISHED, ""),
         (LISTING_PAUSED, OFFER),
+        (LISTING_AUTO_UNLISTED, OFFER),
+        (LISTING_OPERATOR_UNLISTED, "other.listing-x"),
         (LISTING_WITHDRAWN, "other.listing-x"),
         (OFFER_PRICE_UPDATED, LISTING),
     ] {

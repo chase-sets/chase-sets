@@ -2196,7 +2196,8 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
          lease=projection-group:pricing.pricing-repricing-evaluation-reaction \
          source=marketplace subscription=pricing.repricing-evaluation-reaction@1 \
          checkpoint=pricing-repricing-evaluation-reaction:marketplace:v1 order=31 \
-         events=marketplace.listing.created,marketplace.listing.paused,\
+         events=marketplace.listing.auto-unlisted,marketplace.listing.created,\
+         marketplace.listing.operator-unlisted,marketplace.listing.paused,\
          marketplace.listing.price-updated,marketplace.listing.published,\
          marketplace.listing.quantity-cap-updated,marketplace.listing.withdrawn \
          source=pricing subscription=pricing.repricing-evaluation-reaction@1 \
