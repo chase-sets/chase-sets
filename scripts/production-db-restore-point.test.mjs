@@ -352,7 +352,9 @@ describe("production database restore point", () => {
     });
 
     expect(result.passesRestorePointGate).toBe(false);
-    expect(result.record.errors).toContain("PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is required.");
+    expect(result.record.errors).toContain(
+      "The production marker did not resolve and PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is not set.",
+    );
   });
 
   it("records doctl fork failure diagnostics while keeping the gate closed", async () => {

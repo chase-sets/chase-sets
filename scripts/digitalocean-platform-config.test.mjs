@@ -4103,27 +4103,6 @@ describe("DigitalOcean platform configuration", () => {
     expect(uploadStep).toContain("if-no-files-found: error");
   });
 
-  it("parses the production Postgres cluster id from indented Terraform state fallback output", () => {
-    const restorePointStep = workflowStep(platformProductionWorkflow, "Create production database restore point");
-
-    expect(restorePointStep).toContain("terraform output -raw postgres_cluster_id");
-    expect(restorePointStep).toContain("terraform state list");
-    expect(restorePointStep).toContain(`awk '/(^|\\.)digitalocean_database_cluster\\./ { print; exit }'`);
-    expect(restorePointStep).toContain("Using production database cluster Terraform state address");
-    expect(restorePointStep).toContain(`terraform state show -no-color "$database_cluster_address"`);
-    expect(restorePointStep).toContain(`awk -F '='`);
-    expect(restorePointStep).toContain(`gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)`);
-    expect(restorePointStep).toContain(`key == "id"`);
-    expect(restorePointStep).toContain(`gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)`);
-    expect(restorePointStep).toContain("[ -f tfplan ]");
-    expect(restorePointStep).toContain(
-      "node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan",
-    );
-    expect(restorePointStep).toContain("Using production database cluster id from Terraform plan.");
-    expect(restorePointStep).toContain("git fetch origin production");
-    expect(restorePointStep).toContain('--pre-migrate-state-key "$pre_migrate_state_key"');
-  });
-
   it("keys the restore point to the live Helm revision, not the production marker alone", () => {
     const steps = parse(platformProductionWorkflow).jobs["deploy-production"].steps;
     const position = (name) => {
@@ -4147,7 +4126,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(run).not.toContain('"production-marker:');
   });
 
-  it("takes the restore point with the workflow commit's script, so an older release can still be deployed", () => {
+  function runRestorePointStep(planInspection, env) {
     const { run } = parse(platformProductionWorkflow).jobs["deploy-production"].steps.find(
       (step) => step.name === "Create production database restore point",
     );
@@ -4156,13 +4135,15 @@ describe("DigitalOcean platform configuration", () => {
       // The release checkout holds an older script that must not run.
       mkdirSync(join(root, "scripts"));
       writeFileSync(join(root, "scripts/production-db-restore-point.mjs"), "process.exit(96);\n");
+      writeFileSync(join(root, "scripts/terraform-plan-inspection.mjs"), planInspection);
       const stepDirectory = join(root, "infrastructure/digitalocean/platform");
       mkdirSync(stepDirectory, { recursive: true });
       mkdirSync(join(root, "runner-temp"));
       const result = spawnSync(operatorBash, ["-s"], {
-        // The git stand-in serves the working tree's files, and only for the workflow commit the step must name.
+        // The git stand-in serves the working tree's files, and only for the workflow commit the step must name. Any
+        // other call fails, so no marker resolves and the real script stays away from Helm and DigitalOcean.
         input: [
-          "terraform() { printf 'db-prod-1'; }",
+          "terraform() { return 98; }",
           "git() {",
           '  [ "$1" = archive ] && [ "$2" = "$GITHUB_SHA" ] || return 97',
           "  shift 2",
@@ -4184,27 +4165,67 @@ describe("DigitalOcean platform configuration", () => {
           RELEASE_MODE: "normal",
           CHASE_SETS_HELM_RELEASE: "chase-sets-platform",
           CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform",
-          // Without a key or a marker, a PITR release keeps the real script away from Helm and DigitalOcean.
           PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: "",
           PRODUCTION_DB_RESTORE_POINT_BYPASS: "false",
-          PRODUCTION_DB_RESTORE_POINT_SKIP: "true",
-          PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "synthetic",
+          PRODUCTION_DB_RESTORE_POINT_SKIP: "false",
+          PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "",
+          ...env,
         },
         encoding: "utf8",
       });
-      expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
-      const record = JSON.parse(
-        readFileSync(join(root, "artifacts/release-health/production-db-restore-point.json"), "utf8"),
-      );
-      expect(record).toMatchObject({
-        result: "skipped",
-        releaseCommit: "a".repeat(40),
-        preMigrateState: { key: null },
-      });
-      expect(readFileSync(join(root, "github-output"), "utf8")).toContain("restore_point_result=skipped\n");
+      const recordPath = join(root, "artifacts/release-health/production-db-restore-point.json");
+      return {
+        status: result.status,
+        log: `${result.stdout}${result.stderr}`,
+        record: existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : null,
+        output: readFileSync(join(root, "github-output"), "utf8"),
+      };
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  }
+  const planWithCluster = `if (process.argv.slice(2).join(" ") !== "postgres-cluster-id tfplan") process.exit(95);
+console.log("db-prod-1");
+`;
+  const planWithoutCluster = 'console.error("synthetic: no cluster in the plan"); process.exit(1);\n';
+
+  it("takes the restore point with the workflow commit's script, so an older release can still be deployed", () => {
+    const { status, log, record, output } = runRestorePointStep(planWithCluster, {
+      PRODUCTION_DB_RESTORE_POINT_SKIP: "true",
+      PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "synthetic",
+    });
+    expect(status, log).toBe(0);
+    expect(record).toMatchObject({
+      result: "skipped",
+      releaseCommit: "a".repeat(40),
+      sourceClusterId: "db-prod-1",
+      preMigrateState: { key: null },
+    });
+    expect(output).toContain("restore_point_result=skipped\n");
+  });
+
+  it("refuses a release whose production cluster or pre-migrate state is unknown, and records why", () => {
+    const { status, log, record, output } = runRestorePointStep(planWithoutCluster, {});
+    expect(status, log).toBe(1);
+    expect(log).toContain("synthetic: no cluster in the plan");
+    expect(record).toMatchObject({
+      result: "failure",
+      errors: [
+        "PRODUCTION_DATABASE_CLUSTER_ID is required.",
+        "The production marker did not resolve and PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is not set.",
+      ],
+    });
+    expect(output).toContain("restore_point_result=failure\n");
+  });
+
+  it("lets an audited emergency bypass continue without a known cluster or state", () => {
+    const { status, log, record } = runRestorePointStep(planWithoutCluster, {
+      PRODUCTION_DB_RESTORE_POINT_BYPASS: "true",
+      RELEASE_MODE: "emergency",
+      EMERGENCY_RELEASE_REFERENCE: "synthetic",
+    });
+    expect(status, log).toBe(0);
+    expect(record).toMatchObject({ result: "bypassed", sourceClusterId: "" });
   });
 
   it("renews the registry login between a long restore-point wait and a retry's marker reconcile", () => {
