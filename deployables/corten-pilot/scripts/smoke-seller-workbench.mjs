@@ -628,6 +628,11 @@ async function seller(width, theme, js, forcedColors = "none") {
   }
   if (js) await capture(page, "time-away", theme);
   if (js && (width === 390 || width === 1280)) await audit(page, away, theme);
+  const [reason, day] = await Promise.all(
+    ["select", "input[type=date]"].map((control) => start.locator(control).boundingBox()),
+  );
+  assert.ok(Math.abs(reason.height - day.height) <= 1, `a date is drawn like the select beside it at ${width}`);
+  if (width === 1280) assert.ok(Math.abs(reason.y - day.y) <= 1, "the reason and the day share a line");
   await start.getByRole("button", { name: "Start time away" }).click();
   await expect(page).toHaveURL(/availabilityAction=disabled.*&awayScope=offers/);
   for (const [session, note, words] of [

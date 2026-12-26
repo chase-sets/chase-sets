@@ -17136,6 +17136,11 @@ async fn a_setting_that_applies_goes_back_to_the_list_saying_what_it_set() {
         assert!(text(&html).contains("Your change is saved.") && !html.contains("Make another change"), "{body}: {html}");
         assert!(html.contains(r#"value="set-order-capacity""#) && !html.contains(" disabled>"), "{body}: {html}");
         assert!(!html.contains("listingRecovery="), "{body}: {html}");
+        // One posted to the address that still names it is not sent, and the page says so.
+        let next = format!("intent=set-order-capacity&maxOpenOrders=7&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(to, "lister", &next, false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(text(&html).contains("Your latest change wasn&#39;t made"), "{body}: {html}");
     }
     let writes: Vec<String> =
         list_calls(&pilot, "/api/marketplace/account/").into_iter().filter(|c| !c.starts_with("GET")).collect();
@@ -17191,6 +17196,7 @@ async fn a_setting_refused_is_the_list_again_with_the_words_by_its_field() {
     let page = text(&html);
     assert!(page.contains("Choose a reason for your time away."), "{page}");
     assert!(page.contains("Choose what your time away covers.") && html.contains("scope-error"), "never assumed: {page}");
+    assert_eq!(page.matches("Choose what your time away covers.").count(), 1, "by the form that was sent alone: {page}");
     assert!(page.contains("Enter a date as YYYY-MM-DD."), "the end that is not a day: {page}");
     assert!(html.contains(r#"name="awayWindowStartsOn" value="2026-12-01""#), "the form as sent: {html}");
     assert!(html.contains(r#"name="zone" value="Asia/Tokyo""#), "drawn again in the zone it was drawn in: {html}");
@@ -17296,6 +17302,20 @@ async fn while_a_setting_catches_up_the_list_shows_what_was_set() {
     let (_, _, html) = pilot.send(get(&away("disabled&awayScope=listings"), Some("away_both"))).await;
     let page = text(&html);
     assert!(page.contains("You planned to be back on Nov 12, 2026.") && page.contains("Offers visible"), "{page}");
+    // A new date replaces the one it had.
+    let (_, _, html) = pilot
+        .send(get(
+            &away("disabled&awayScope=listings&availableAgainAt=2026-12-20T05:00:00.000Z"),
+            Some("away_both"),
+        ))
+        .await;
+    let page = text(&html);
+    assert!(page.contains("They come back on Dec 20, 2026, 5:00 AM UTC") && !page.contains("Nov 12, 2026"), "{page}");
+    // Going away now cancels the time away that was scheduled.
+    let (_, _, html) = pilot.send(get(&away("disabled&awayScope=listings"), Some("away_planned"))).await;
+    let page = text(&html);
+    assert!(page.contains("Your listings are hidden"), "{page}");
+    assert!(!page.contains("Dec 1, 2026") && !page.contains("Cancel scheduled time away"), "{page}");
     let (_, _, html) = pilot.send(get(&away("enabled"), Some("away_both"))).await;
     let page = text(&html);
     assert!(page.contains("You&#39;re not away") && !page.contains("End time away"), "{page}");
@@ -17352,6 +17372,8 @@ async fn time_away_says_which_side_is_hidden_until_when_and_ends_from_either() {
     assert!(!page.contains("notify you") && !page.contains("Remove cap"), "{page}");
     assert_eq!(chosen_scopes(&html), ["offers"], "no second form while away: {html}");
     assert!(html.contains(r#"name="availableAgainOn" value="2026-11-09""#), "{html}");
+    let day = html.split(r#"name="availableAgainOn""#).nth(1).unwrap().split_once('>').unwrap().0;
+    assert!(day.contains(r#"aria-describedby="away-keep-date""#) && html.contains(r#"id="away-keep-date""#), "{html}");
     // Listings alone, for a seller whose day starts on the day before in UTC: the form keeps their day.
     let (_, _, html) = pilot.send(get(LISTINGS, Some("away_listings; corten-zone=Asia/Tokyo"))).await;
     let page = text(&html);

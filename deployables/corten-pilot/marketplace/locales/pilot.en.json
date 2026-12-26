@@ -1188,7 +1188,7 @@
     "away_start": "Start time away",
     "away_save": "Save changes",
     "away_schedule_title": "Schedule time away",
-    "away_schedule_about": "What you choose is hidden from the start day until the day you're back.",
+    "away_schedule_about": "What you choose is hidden from the start day until the day you're back. Without that day, it stays hidden until you end your time away.",
     "away_schedule": "Schedule time away",
     "away_from_until": "Hidden from {start} until {end}.",
     "away_from": "Hidden from {start} until you end your time away.",

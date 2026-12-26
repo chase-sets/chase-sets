@@ -13,6 +13,7 @@
 //! listing's facts beside it from 64rem.
 use corten::{
     SubmitKey,
+    form::Within,
     i18n::{Currency, Day, Decimal},
     prelude::*,
 };
@@ -51,6 +52,9 @@ pub struct DisableFormId;
 /// Schedule time away.
 #[derive(Id, Clone, Copy)]
 pub struct AwayFormId;
+/// What a blank return day does while the form's own side has one.
+#[derive(Id, Clone, Copy)]
+struct AwayKeepDateId;
 /// The order capacity.
 #[derive(Id, Clone, Copy)]
 pub struct CapacityFormId;
@@ -321,6 +325,12 @@ fn covers(screen: &ListingsScreen, intent: &str, otherwise: AwayScope) -> Option
     if screen.sent.intent == intent { AwayScope::named(screen.sent.scope.trim()) } else { Some(otherwise) }
 }
 
+/// The messages of the form that sends `intent`. Both time away forms have a `scope`, so one refused
+/// for it says nothing by the other's.
+fn refused<'a, I: Id>(screen: &'a ListingsScreen, intent: &str, form: I) -> Within<'a, I> {
+    if screen.sent.intent == intent { screen.errors.within(form) } else { Within::none(form) }
+}
+
 /// One side of time away: whether it is visible or hidden, what that means, why, and until when.
 #[component(css = SellerListingsPage)]
 fn AwaySide<'a>(away: bool, state: &'a str, about: &'a str, reason: Option<&'a str>, until: Option<&'a str>) -> impl Render {
@@ -352,8 +362,8 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'
     let away = a.away();
     let (listings_away, offers_away) = (away.is_some_and(AwayScope::listings), away.is_some_and(AwayScope::offers));
     let f = ListingsForm::FIELDS;
-    let e = screen.errors.within(DisableFormId);
     let intent = "disable-listing-availability";
+    let e = refused(screen, intent, DisableFormId);
     // The form starts as things are: what is away now, its reason and its return.
     let covers = covers(screen, intent, away.unwrap_or(AwayScope::Both));
     let offers_only = away == Some(AwayScope::Offers);
@@ -368,6 +378,9 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'
         back(&a.available_again_at).or_else(|| a.available_again_on.clone())
     };
     let on = sent_day(screen, intent, |s| &s.available_again_on, &on.unwrap_or_default());
+    let keeps_day = offers_away && !on.is_empty();
+    let day = e.aria(f.available_again_on);
+    let day = if keeps_day { day.hint(&AwayKeepDateId) } else { day };
     let why = |reason: &Option<String>| {
         reason.as_deref().map(|reason| p.seller_listings_away_reason(reason_label(t, Some(reason))).to_string())
     };
@@ -470,15 +483,15 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'
                                 type="date"
                                 name={f.available_again_on}
                                 value={&on}
-                                {..e.aria(f.available_again_on)}
+                                {..day}
                             >
                             <small class={Muted}>{screen.zone.name()}</small>
                             {e.message(f.available_again_on)}
                         </div>
                     </div>
                     {e.message(f.reason_category)}
-                    if offers_away && !on.is_empty() {
-                        <p class={Hint}>{p.seller_listings_away_keep_date()}</p>
+                    if keeps_day {
+                        <p id={AwayKeepDateId} class={Hint}>{p.seller_listings_away_keep_date()}</p>
                     }
                     <p class={Row}>
                         <button
@@ -529,8 +542,8 @@ fn ReasonSelect<'a>(t: SellerListingsMsg, name: FieldName<String>, chosen: &'a s
 fn AwayWindowPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
     let a = &screen.availability;
     let f = ListingsForm::FIELDS;
-    let e = screen.errors.within(AwayFormId);
     let intent = "schedule-away-window";
+    let e = refused(screen, intent, AwayFormId);
     let covers = covers(screen, intent, AwayScope::Both);
     let reason = sent(screen, intent, |s| &s.away_window_reason_category, "");
     let starts = sent_day(screen, intent, |s| &s.away_window_starts_on, "");

@@ -147,6 +147,7 @@
 .tight {
   display: grid;
   gap: var(--space-1);
+  align-content: start;
   min-width: 0;
 }
 .tight > p {
@@ -163,6 +164,7 @@
 }
 .effects {
   align-content: start;
+  align-self: start;
 }
 .effects ul {
   display: grid;
@@ -229,6 +231,8 @@
   margin: 0;
 }
 .form {
+  /* A choice's row is already as tall as a finger needs. */
+  --choice-list-gap: 0;
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -243,6 +247,7 @@
 .field {
   display: grid;
   gap: var(--space-1);
+  align-content: start;
   min-width: 0;
 }
 .label {
