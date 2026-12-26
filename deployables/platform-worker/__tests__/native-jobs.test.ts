@@ -969,7 +969,7 @@ describe("native scheduled jobs", () => {
     const kinds = (list: RegExp) =>
       [...list.exec(lane)![1]!.matchAll(/"(catalog\.authoring\.[a-z.-]+)"/gu)].map((match) => match[1]!);
     const whole = kinds(/const CATALOG_AUTHORING_PARENT_CLAIM_KINDS[^=]*= \[([^\]]*)\]/u);
-    const inUnits = kinds(/\bjobKinds: \[([^\]]*)\]/u);
+    const inUnits = kinds(/const CATALOG_AUTHORING_WORK_UNIT_KINDS[^=]*= \[([^\]]*)\]/u);
     expect([...whole, ...inUnits].sort()).toEqual(kinds(/type CatalogAuthoringBulkJobKind =([^;]*);/u).sort());
     const { pendingSql } = NATIVE_JOBS[AUTHORING];
     const listed = (names: readonly string[]) => names.map((name) => `'${name}'`).join(", ");
