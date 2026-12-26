@@ -326,10 +326,8 @@ describe("resolve release commit", () => {
   });
 
   // staging-release-attempt.test.mjs covers how the release record names a superseded candidate.
-  it("tells the incident about a superseded candidate and promotes only a complete staging release", () => {
+  it("promotes only a complete staging release", () => {
     const workflow = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
-    const incident = workflowStep(workflow, "Classify deploy outcome");
-    expect(incident).toContain("STAGING_SUPERSEDED: ${{ needs.deploy-staging.outputs.superseded || 'false' }}");
     expect(parse(workflow).jobs["deploy-production"].if.split(" && ")).toEqual([
       "needs.deploy-staging.outputs.deployed == 'true'",
       "needs.deploy-staging.outputs.corten_admin_image != ''",
