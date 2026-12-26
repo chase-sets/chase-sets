@@ -221,6 +221,10 @@ const layoutAt = (page) =>
     }
     return { overflow: document.documentElement.scrollWidth - window.innerWidth, small };
   });
+const oneRow = (page) =>
+  page
+    .locator('[aria-labelledby="home-arrivals-heading"] li')
+    .evaluateAll((all) => new Set(all.map((tile) => Math.round(tile.getBoundingClientRect().top))).size === 1);
 {
   const categories = await (await fetch(`${api}/api/marketplace/categories`)).json().catch(() => null);
   const expected = Math.min(4, categories?.items?.length ?? 0);
@@ -235,7 +239,7 @@ const layoutAt = (page) =>
     (await columns(page, '[aria-labelledby="home-featured-heading"] ul')) === 4,
     "four featured columns at 1280 px",
   );
-  check((await columns(page, '[aria-labelledby="home-arrivals-heading"] ol')) === 2, "two arrival columns at 1280 px");
+  check(await oneRow(page), "the newest items share one row at 1280 px");
   const newest = await page.getByRole("link", { name: "Browse all new arrivals" }).getAttribute("href");
   check(newest === "/search?sort=newest", `Browse all new arrivals: ${newest}`);
   await page.locator('input[name="q"]').first().fill("charizard");
@@ -257,7 +261,7 @@ const layoutAt = (page) =>
   await page.goto(`${base}/`);
   await page.waitForFunction(() => window.__hydratedAt);
   check((await columns(page, '[aria-labelledby="home-featured-heading"] ul')) === 1, "one featured column at 390 px");
-  check((await columns(page, '[aria-labelledby="home-arrivals-heading"] ol')) === 1, "one arrival column at 390 px");
+  check(await oneRow(page), "the newest items share one row at 390 px");
   const layout = await layoutAt(page);
   check(layout.overflow <= 0, `the home page does not scroll sideways (${layout.overflow})`);
   check(
