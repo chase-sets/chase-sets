@@ -693,7 +693,7 @@
         ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "The encrypted browser descriptor performs one header-keyed recovery GET after response loss; absence remains confirming and focus, reconnect, navigation, and refresh never replay a write."
+          "behavior": "After a response is lost, the browser asks the page about the attempt it kept, and the page answers from one header-keyed recovery GET. An attempt with no record stays unconfirmed, and focus, reconnect, navigation, and refresh never replay a write."
         }
       }
     }

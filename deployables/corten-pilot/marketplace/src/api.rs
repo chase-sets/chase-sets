@@ -4936,7 +4936,7 @@ impl ShipmentCommands for Caller<'_> {
         use serde_json::json;
         let text = |value: &str| if value.trim().is_empty() { serde_json::Value::Null } else { json!(value.trim()) };
         let (path, body) = match action {
-            // The label marketplace's command center buys (`runShipmentCommandCenterAction`).
+            // The queue's Buy label sends no choices, so it buys USPS Ground Advantage.
             ShipmentAction::BuyLabel => match &fields.label {
                 Some(label) => ("label/purchase", label.body()),
                 None => ("label/purchase", json!({ "serviceLevel": "USPS_GROUND_ADVANTAGE" })),
