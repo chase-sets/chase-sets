@@ -8,8 +8,8 @@ import { activateStagingRelease } from "./activate-staging-release.mjs";
 
 const script = "scripts/activate-staging-release.mjs";
 const stepName = "Activate immutable release before staging mutation";
-const steps = parse(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs["deploy-staging"].steps;
-const step = steps.find(({ name }) => name === stepName);
+const job = parse(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs["deploy-staging"];
+const step = job.steps.find(({ name }) => name === stepName);
 const digest = (digit) => `sha256:${digit.repeat(64)}`;
 const prefix = "registry.digitalocean.com/chase-sets/chase-sets-corten";
 
@@ -227,8 +227,24 @@ describe("the Deploy Staging step", () => {
     expect(result.output + result.env).toBe("");
   });
 
+  it("passes a requested activation and recovery mode on to the script", () => {
+    for (const [overrides, refusal] of [
+      [
+        { RELEASE_COMMIT: commits.removed, AGENT_GRANT_REVOCATION_ACTIVATION: "staging" },
+        "revocation_activation_not_deployed",
+      ],
+      [{ STAGING_RECOVERY_ONLY: "true", AUTOMATIC_RELEASE: "false" }, "all four prior immutable image identities"],
+    ]) {
+      const result = runStep(overrides);
+      expect(result.status, refusal).not.toBe(0);
+      expect(result.stderr).toContain(refusal);
+      expect(result.output + result.env).toBe("");
+    }
+  });
+
   it("gives the script every value it decides on", () => {
     expect(step).toMatchObject({ id: "activate_release", if: "env.SHOULD_DEPLOY != 'false'" });
+    expect(job.env.STAGING_RECOVERY_ONLY).toBe("${{ inputs.staging_recovery_only == true && 'true' || 'false' }}");
     expect(step.env).toMatchObject({
       RELEASE_COMMIT: "${{ needs.resolve-release.outputs.release_commit }}",
       RELEASE_IMAGE_DIGEST: "${{ needs.build-image.outputs.platform_image_digest }}",
