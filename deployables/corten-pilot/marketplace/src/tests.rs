@@ -25756,7 +25756,7 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     assert!(html.contains(r#"href="/account/sales/ord_sold""#), "{html}");
     assert!(!shown.contains("Estimated by") && !shown.contains("Next payout") && !html.contains("data-blocked-payout"), "{html}");
     // Money this account added by card is its own figure beside the available balance, with its activity.
-    assert!(shown.contains("Available balance $26.83"), "added money is not part of what can be paid out: {shown}");
+    assert!(shown.contains(" Balance $26.83 "), "added money is not part of what can be paid out: {shown}");
     assert!(
         shown.contains("Prepaid balance $40.00 Money you added by card. It pays for purchases and shipping labels first. It isn’t paid out to your bank."),
         "{shown}"
