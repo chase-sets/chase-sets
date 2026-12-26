@@ -342,30 +342,75 @@ pub(crate) fn settled(page: &[Place]) -> Vec<Place> {
         .collect()
 }
 
+/// The active documents of the four policies a curve is built by.
+struct Documents {
+    curve: Option<Document>,
+    estimate: Option<Document>,
+    hygiene: Option<Document>,
+    observation: Option<Document>,
+}
+
+impl Documents {
+    async fn read(handler: &Handler<'_>, at: &str) -> Result<Self, Error> {
+        Ok(Self {
+            curve: handler.active_document(CURVE_POLICY, at).await?,
+            estimate: handler
+                .active_document(super::estimates_closer::POLICY_KEY, at)
+                .await?,
+            hygiene: handler.active_document(HYGIENE_POLICY, at).await?,
+            observation: handler.active_document(OBSERVATION_POLICY, at).await?,
+        })
+    }
+
+    /// Their values, or the launch value of a policy without one.
+    fn dials(&self) -> Result<Dials, Error> {
+        let curve = match &self.curve {
+            Some(document) => Policy::decode(&document.value).ok_or(Error::Handler)?,
+            None => Policy::launch(),
+        };
+        let estimate = match &self.estimate {
+            Some(document) => estimate::Policy::decode(&document.value).ok_or(Error::Handler)?,
+            None => estimate::Policy::LAUNCH,
+        };
+        let (minimum_sample, trim_percentile) = match &self.hygiene {
+            Some(document) => hygiene_dials(&document.value).ok_or(Error::Handler)?,
+            None => (3, 5.0),
+        };
+        let free_shipping = match &self.observation {
+            Some(document) => free_shipping(&document.value).ok_or(Error::Handler)?,
+            None => 5.0,
+        };
+        Ok(Dials {
+            curve,
+            estimate,
+            minimum_sample,
+            trim_percentile,
+            free_shipping,
+        })
+    }
+}
+
+/// What the policies in effect at a time say of how a curve is built, for a caller
+/// that builds one itself.
+pub async fn market_dials(handler: &Handler<'_>, at: &str) -> Result<Dials, Error> {
+    Documents::read(handler, at).await?.dials()
+}
+
 async fn pass(handler: &Handler<'_>) -> Result<Pass, Error> {
     let now = now()?;
     let Parsed::Ms(at) = parse(&now) else {
         return Err(Error::State);
     };
-    let curve = handler.active_document(CURVE_POLICY, &now).await?;
-    let estimate = handler
-        .active_document(super::estimates_closer::POLICY_KEY, &now)
-        .await?;
-    let hygiene = handler.active_document(HYGIENE_POLICY, &now).await?;
-    let observation = handler.active_document(OBSERVATION_POLICY, &now).await?;
-    let policy = match &curve {
-        Some(document) => Policy::decode(&document.value).ok_or(Error::Handler)?,
-        None => Policy::launch(),
-    };
-    let (minimum_sample, trim_percentile) = match &hygiene {
-        Some(document) => hygiene_dials(&document.value).ok_or(Error::Handler)?,
-        None => (3, 5.0),
-    };
-    let free_shipping = match &observation {
-        Some(document) => free_shipping(&document.value).ok_or(Error::Handler)?,
-        None => 5.0,
-    };
-    let revisions = [&curve, &estimate, &hygiene, &observation].map(|document| {
+    let documents = Documents::read(handler, &now).await?;
+    let dials = documents.dials()?;
+    let Documents {
+        curve,
+        estimate,
+        hygiene,
+        observation,
+    } = &documents;
+    let policy = &dials.curve;
+    let revisions = [curve, estimate, hygiene, observation].map(|document| {
         let of = |member: fn(&Document) -> &str| nullable(document.as_ref().map(member));
         list([of(|d| &d.id), of(|d| &d.effective_from)])
     });
@@ -385,23 +430,12 @@ async fn pass(handler: &Handler<'_>) -> Result<Pass, Error> {
         until: time(at + 1)?,
         fresh_until: time(at + policy.fresh_for_hours * HOUR_MS)?,
         now,
-        revision: match &curve {
+        revision: match curve {
             Some(document) => format!("{}:{}", document.id, document.effective_from),
             None => "fallback".into(),
         },
-        fingerprint: shared_members(&policy, &revisions),
-        dials: Dials {
-            curve: policy,
-            estimate: match &estimate {
-                Some(document) => {
-                    estimate::Policy::decode(&document.value).ok_or(Error::Handler)?
-                }
-                None => estimate::Policy::LAUNCH,
-            },
-            minimum_sample,
-            trim_percentile,
-            free_shipping,
-        },
+        fingerprint: shared_members(policy, &revisions),
+        dials,
         cursor: cursor.transpose()?,
     })
 }

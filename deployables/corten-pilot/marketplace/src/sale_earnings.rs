@@ -1,4 +1,4 @@
-//! What the seller's TCGplayer and eBay sales earned. The Channels API adds everything up; a part it
+//! What the seller's TCGplayer, eBay and Chase Sets sales earned. The Channels API adds everything up; a part it
 //! does not know is named here and never shown as zero.
 use crate::{
     api::{self, ApiError, Method},
@@ -114,12 +114,13 @@ struct Missing {
 }
 
 #[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 enum Channel {
     /// An API from before eBay sales names no channel.
     #[default]
     Tcgplayer,
     Ebay,
+    ChaseSets,
     #[serde(other)]
     Other,
 }
@@ -280,6 +281,7 @@ fn sold(clock: Clock, t: Pilot, sale: &Sale) -> String {
     let channel = match sale.channel {
         Channel::Tcgplayer => t.earnings_tcgplayer(),
         Channel::Ebay => t.earnings_ebay(),
+        Channel::ChaseSets => t.earnings_chase_sets(),
         Channel::Other => t.earnings_other_channel(),
     };
     t.earnings_sold(pilot::EarningsSold { channel, date: &clock.day(&sale.sold_at), quantity: sale.quantity }).to_string()

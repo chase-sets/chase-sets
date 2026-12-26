@@ -2,8 +2,9 @@
 
 `plan_round` is `planRepricingRound` of `domain/round.ts` in Rust: the next price
 of every assigned listing of one product, from the inputs its round captured. It
-reads no database, clock or network, and it writes nothing. No host calls it yet,
-so the TypeScript worker still plans every round.
+reads no database, clock or network, and it writes nothing. `api/evaluation-jobs-runner`
+calls it, in a lane that no environment lists yet, so the TypeScript worker still plans
+every round.
 
 It covers what a round's price depends on:
 
@@ -17,7 +18,9 @@ It covers what a round's price depends on:
   `shipping-threshold-snap`)
 
 `reads_demand_curve` and `requires_goal_economics` say what a round has to read
-before it is planned.
+before it is planned. `forecasts` is `withForecasts` of the Forecast Ledger: the sell
+times (`curve`, `buyer-choice` and `condition-rate`) that a round records beside a
+price a goal chose.
 
 ## Exactness
 
@@ -51,9 +54,9 @@ as a PostgreSQL client.
 - A round's plans are part of the answer. `planRepricingRound` keeps only their
   effect.
 
-These stay in TypeScript: shadow goals, of which none is registered, the trace a
-round appends to its policy's stream (`traceFromEvaluation`), and the check of
-exact evidence in `domain/evaluation-evidence.ts`.
+These stay in TypeScript: shadow goals, of which none is registered, and the check of
+exact evidence in `domain/evaluation-evidence.ts`. The trace a round appends to its
+policy's stream (`traceFromEvaluation`) is written by the job that applies the plan.
 
 ## Evidence
 
@@ -64,7 +67,8 @@ rounds are generated rounds cut down to what each outcome takes. The Vitest file
 TypeScript and that together they reach every outcome it lists. After an intended
 change, run it with `-u` and read the difference before the pins move.
 
-The same file compares both planners over as many generated rounds as asked for:
+The same file compares both planners, and both forecasts, over as many generated
+rounds as asked for:
 
 ```sh
 cargo build --release --locked --example pricing_repricing_round_parity

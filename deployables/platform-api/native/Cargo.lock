@@ -182,6 +182,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "tracing",
 ]
 
 [[package]]
@@ -193,6 +194,16 @@ dependencies = [
  "tokio-postgres",
  "tokio-postgres-rustls",
  "url",
+]
+
+[[package]]
+name = "chase-sets-notifications-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "http",
+ "serde_json",
 ]
 
 [[package]]
@@ -220,6 +231,7 @@ dependencies = [
  "chase-sets-auth-request-actor",
  "chase-sets-collections-api",
  "chase-sets-event-store",
+ "chase-sets-notifications-api",
  "chase-sets-observability",
  "chase-sets-projection-runner",
  "corten-run",

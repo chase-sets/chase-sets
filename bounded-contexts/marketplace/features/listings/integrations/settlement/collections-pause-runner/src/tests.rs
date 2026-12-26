@@ -140,8 +140,8 @@ fn the_rules_are_the_incumbent_text() {
         (
             include_str!("../../../../../../support/request-support/listing-attempt.ts"),
             "export function listingCommandInput<",
-            "export function listingFormAttempt(",
-            0xf8b8_54ce_9cf6_5804,
+            "",
+            0xa355_64e0_1b6e_9de6,
         ),
         (
             attempt,

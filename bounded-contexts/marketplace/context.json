@@ -1609,14 +1609,13 @@
       "risk": "critical",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-route:bounded-contexts/marketplace/features/offer-payment-authorization/api/route.ts:POST /commands",
-        "api-client:bounded-contexts/marketplace/client.ts:POST Hfa64bb525130#1"
+        "api-route:bounded-contexts/marketplace/features/offer-payment-authorization/api/route.ts:POST /commands"
       ],
       "visibleDestination": {
         "description": "The buyer receives the committed command result, including the exact Preview or authorization and its version. The self read shows projected standing separately."
       },
       "proof": {
-        "authoritativeResponse": "The buyer facts and attempt receipt commit atomically. A committed recovery lookup triggers an exact retry that returns the original result, never a latest-state read.",
+        "authoritativeResponse": "The buyer facts and attempt receipt commit atomically. After a committed recovery lookup, an exact retry returns the original result, never a latest-state read.",
         "tests": ["bounded-contexts/marketplace/features/offer-payment-authorization/api/route.test.ts"]
       }
     },
@@ -1642,7 +1641,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/marketplace/client.ts:POST H967996563c95#1",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/batch/prepare"
       ],
       "visibleDestination": {
@@ -1663,7 +1661,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/marketplace/client.ts:POST H8b8ec8f405d2#1",
         "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/batch/retry"
       ],
       "visibleDestination": {
@@ -1682,8 +1679,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-route:bounded-contexts/marketplace/features/offer-policy/api/route.ts:POST /:id/commands",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H2cf4506767d6#1"
+        "api-route:bounded-contexts/marketplace/features/offer-policy/api/route.ts:POST /:id/commands"
       ],
       "visibleDestination": {
         "description": "The buyer's Offers page renders the authoritative command or detail snapshot, stream version and exact preview. A later read refreshes Offer summaries but never replaces the reviewed policy snapshot with a projected list row."
@@ -1702,28 +1698,15 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/marketplace/client.ts:POST H04af719a48e5#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H5299f933f64b#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST Hc5a69ee641c4#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H59449737c72f#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H16769e552476#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H4a1145fd8cfd#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H001da4a79811#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H7597c41e7906#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST Hba9838a1cf4b#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H98464d79b40c#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H9b81d7eb5cbd#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H55d128bee0de#1",
-        "api-client:bounded-contexts/marketplace/client.ts:DELETE H68fbd35c1d9b#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST He218f5201552#1",
-        "api-client:bounded-contexts/marketplace/client.ts:POST Hf5244a62bb72#1"
+        "api-client:bounded-contexts/marketplace/client.ts:POST H2b2f82eb1832#1"
       ],
       "visibleDestination": {
-        "description": "Marketplace configured-fetch clients return command-owned listing and terms snapshots and attach response consistency metadata for route actions that redirect to fresh detail or list reads."
+        "description": "Checkout reads the created listing's id and fee quote from the command's own answer, and publishes that listing next."
       },
       "proof": {
-        "authoritativeResponse": "The client returns the API response body with non-enumerable command receipt metadata from attachResponseMetadata; listing drafts, listing commands, photo uploads, and fee previews are scoped to the command response and do not claim downstream projection freshness.",
+        "authoritativeResponse": "The client returns the API response body with non-enumerable command receipt metadata from attachResponseMetadata; the created listing is scoped to the command response and does not claim downstream projection freshness.",
         "tests": [
+          "bounded-contexts/marketplace/support/request-support/api-client.test.ts",
           "bounded-contexts/marketplace/features/listings/api/route.test.ts"
         ]
       }
@@ -2482,7 +2465,7 @@
     },
     "offers": {
       "classification": "slice",
-      "purpose": "Own offers feature behavior, read models, and UI contracts for the marketplace context.",
+      "purpose": "Own offers feature behavior and read models for the marketplace context.",
       "expectedConsumers": ["Internal marketplace module composition"]
     },
     "reports": {

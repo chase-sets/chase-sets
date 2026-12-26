@@ -4,6 +4,7 @@
 use crate::{
     ownership::{Ownership, OwnershipRefused},
     relay::{Upstream, UpstreamRefused},
+    wakes::Wakes,
 };
 use chase_sets_api_mounts::{Context, Patience};
 use chase_sets_event_store::Limits;
@@ -47,6 +48,7 @@ pub struct Config {
     /// Empty when no context is enabled.
     pub databases: Databases,
     pub patience: Patience,
+    pub wakes: Wakes,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -153,6 +155,7 @@ impl Config {
             ownership,
             databases: Databases { urls, limits },
             patience,
+            wakes: Wakes::from(var),
         })
     }
 }

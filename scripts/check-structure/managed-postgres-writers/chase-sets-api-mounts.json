@@ -4,11 +4,11 @@
   "manifest": "ab708a38a2d0823d625b2972400cdede8ca831456002d408c2879e2306685f64",
   "through": ["chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
-    "src/coerce.rs": "f556cdff3913099b1fa1d2dff942054f96731a036340d463718bda3d9478f750",
-    "src/commits.rs": "26580ced26213666ef89bdd1fc6f65a1e953b25bfc4210753240e7c32326c70e",
-    "src/freshness.rs": "e8e2390386659bc93a2ab41fcc62311f7908ae41e2ec1cf225f508841e8e2678",
+    "src/coerce.rs": "4675e0491694d985911f1873ae09c18f78b16e048202fc362eadb771b0f26241",
+    "src/commits.rs": "cac8f89d6719491593727034ebe38f37d9efbc03a71576361c4457f4f9f198a2",
+    "src/freshness.rs": "d08dc362ef545cd20d22f00366f9a5b23fa28130a684462965f63804f9660188",
     "src/incumbent_tests.rs": "4770203bab555d68537c15a4e37b5bac000f6d7706532a5c23355bb577d01bd2",
-    "src/lib.rs": "5eb17c0986314fec648c0c14128cb1c492468110a41825e5a7fa6b7de96d603b",
+    "src/lib.rs": "04ea4151899d7d005dcdbc6d86ad79f53669407c9df8ae7a3acbe5306fa2ba2d",
     "src/limits.rs": "654724aab9d6b5bc8a878c626581aa6ba52f2bd37fe86f9808ea7b8da29d4ba3",
     "src/query.rs": "e84cf9c7017b260dd839cb674066fc3cd87bff41801f12fc52288d2483777c4b"
   }
