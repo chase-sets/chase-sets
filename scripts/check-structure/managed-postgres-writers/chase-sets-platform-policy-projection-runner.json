@@ -3,7 +3,6 @@
   "holds": "One shared handler set, registered as the same group by each adopting context.",
   "manifest": "e1781f9f359d9c06eb355d8e841d308dc8ca6abb28cc06b06edc14b757108be4",
   "consumers": {
-    "examples/policy_decode_census.rs": "a90c7dbf56a96eabde610e568deea63a6d188664b981cca39b37aae7bf7062f2",
     "examples/policy_projection_runner_parity.rs": "3ef999e76b01b99c534997a8d2be6efcb65249ea091fdc915ab08bef7daf136e",
     "src/lib.rs": "1d5b620e4fac16f61f2a113b98b710c36f88e8b7936900db80de04e369567f41",
     "src/plan.rs": "c9275eb0f9b0b52151db302b6d346f1e2c90724c6a941b98b5b08ae1c4b692f2",
