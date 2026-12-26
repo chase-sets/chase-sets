@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import ts from "@chase-sets/typescript-compiler-api";
-import { DEFAULT_SIGN_IN_METHODS, type SignInMethod } from "../support/route-support/auth-host";
+import { marketplaceAuthHostConfig, type SignInMethod } from "../support/route-support/host-config";
 
 const authRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -222,7 +222,7 @@ describe("Auth marketplace route contributions", () => {
       ),
     );
 
-    for (const method of DEFAULT_SIGN_IN_METHODS) {
+    for (const method of marketplaceAuthHostConfig.signInMethods) {
       for (const routePath of REQUIRED_ANONYMOUS_SIGN_IN_ROUTES[method]) {
         expect(anonymousPostRoutes, `${method} requires anonymous POST ${routePath}`).toContain(routePath);
       }

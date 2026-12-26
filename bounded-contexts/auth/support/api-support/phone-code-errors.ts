@@ -1,7 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { validationFailedResponse, type ApiErrorDetail } from "@chase-sets/http/responses";
 
-export function missingPhoneDetail(): ApiErrorDetail {
+function missingPhoneDetail(): ApiErrorDetail {
   return {
     field: "phone",
     code: "phone_required",

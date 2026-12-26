@@ -51,27 +51,21 @@ vi.mock("@chase-sets/payments/server", async () => {
   };
 });
 
-const {
-  mockBindGuestCheckoutContact,
-  mockCreateAuthRequestApiClient,
-  mockCreateInternalAuthRequestApiClient,
-  mockGetGuestCheckoutContact,
-} = vi.hoisted(() => {
-  const mockBindGuestCheckoutContact = vi.fn();
-  const mockGetGuestCheckoutContact = vi.fn();
-  return {
-    mockBindGuestCheckoutContact,
-    mockGetGuestCheckoutContact,
-    mockCreateAuthRequestApiClient: vi.fn(),
-    mockCreateInternalAuthRequestApiClient: vi.fn((_request: Request) => ({
-      bindGuestCheckoutContact: mockBindGuestCheckoutContact,
-      getGuestCheckoutContact: mockGetGuestCheckoutContact,
-    })),
-  };
-});
+const { mockBindGuestCheckoutContact, mockCreateInternalAuthRequestApiClient, mockGetGuestCheckoutContact } =
+  vi.hoisted(() => {
+    const mockBindGuestCheckoutContact = vi.fn();
+    const mockGetGuestCheckoutContact = vi.fn();
+    return {
+      mockBindGuestCheckoutContact,
+      mockGetGuestCheckoutContact,
+      mockCreateInternalAuthRequestApiClient: vi.fn((_request: Request) => ({
+        bindGuestCheckoutContact: mockBindGuestCheckoutContact,
+        getGuestCheckoutContact: mockGetGuestCheckoutContact,
+      })),
+    };
+  });
 
 vi.mock("@chase-sets/auth/server", () => ({
-  createAuthRequestApiClient: mockCreateAuthRequestApiClient,
   createInternalAuthRequestApiClient: mockCreateInternalAuthRequestApiClient,
 }));
 
@@ -898,7 +892,7 @@ describe("guest contact authority through Auth", () => {
     expect(requiresBoundGuestContact(null)).toBe(false);
   });
 
-  it("reads a bound contact through the internal Auth client and never the generic one", async () => {
+  it("reads a bound contact through the internal Auth client", async () => {
     mockGetGuestCheckoutContact.mockResolvedValue({ contactEmail: "guest@example.com", contactName: "Guest Buyer" });
     const request = new Request("https://checkout.test");
 
@@ -908,7 +902,6 @@ describe("guest contact authority through Auth", () => {
       contactName: "Guest Buyer",
     });
     expect(mockCreateInternalAuthRequestApiClient).toHaveBeenCalledWith(request);
-    expect(mockCreateAuthRequestApiClient).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -976,7 +969,6 @@ describe("guest contact authority through Auth", () => {
       email: "guest@example.com",
       displayName: "Guest Buyer",
     });
-    expect(mockCreateAuthRequestApiClient).not.toHaveBeenCalled();
   });
 
   it("refuses an empty name or email without spending Auth's contact limiter", async () => {

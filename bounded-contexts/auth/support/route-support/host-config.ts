@@ -1,16 +1,22 @@
-import type { AuthHostConfig } from "./auth-host";
+export type SignInMethod = "password" | "phone-code" | "magic-link" | "passkey";
 
-export type AuthHostDefinition = AuthHostConfig &
-  Readonly<{
-    hostLabel: string;
-    titles: Readonly<{
-      signIn: string;
-      accountSelection: string;
-      register?: string;
-      sessions?: string;
-      sessionDetail?: string;
-    }>;
+type AuthHostDefinition = Readonly<{
+  hostLabel: string;
+  signInPath: string;
+  fallbackPath: string;
+  defaultSuccessPath: string;
+  accountSelectionPath: string;
+  signedOutReturnTo: string;
+  signInMethods: readonly SignInMethod[];
+  allowManualMagicLinkTokenEntry: boolean;
+  titles: Readonly<{
+    signIn: string;
+    accountSelection: string;
+    register?: string;
+    sessions?: string;
+    sessionDetail?: string;
   }>;
+}>;
 
 export const marketplaceAuthHostConfig = {
   hostLabel: "Marketplace",

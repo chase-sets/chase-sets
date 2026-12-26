@@ -1,6 +1,5 @@
 import { AUTH_GUEST_CHECKOUT_COOKIE_NAME, parseCookieHeader } from "@chase-sets/auth-context";
 import { serializeCookie } from "@chase-sets/http/cookies";
-import { getSafeSameSitePath } from "./same-site-path";
 import { AUTH_ACCOUNT_SELECTION_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME } from "../request-support/cookies";
 
 const DOCUMENT_REDIRECT_HEADER = "X-Remix-Reload-Document";
@@ -45,6 +44,7 @@ export function appendSessionCookie(headers: Headers, sessionToken: string, expi
   });
 }
 
+/** The Corten apps clear this cookie on sign-out; the privacy policy's evidence cites this one. */
 export function clearSessionCookie(headers: Headers, request?: Request) {
   appendCookie(headers, AUTH_SESSION_COOKIE_NAME, "", {
     request,
@@ -71,32 +71,12 @@ export function clearAccountSelectionCookie(headers: Headers, request?: Request)
   });
 }
 
+/** The Corten marketplace clears this cookie on a claim or sign-out; the privacy policy's evidence cites this one. */
 export function clearGuestCheckoutCookie(headers: Headers, request?: Request) {
   appendCookie(headers, AUTH_GUEST_CHECKOUT_COOKIE_NAME, "", {
     request,
     maxAgeSeconds: 0,
   });
-}
-
-export function getSafeReturnTo(request: Request, fallback: string) {
-  const url = new URL(request.url);
-  const returnTo = url.searchParams.get("returnTo");
-  if (returnTo === null) return fallback;
-  if (getSafeSameSitePath(returnTo) === returnTo) return returnTo;
-
-  // An OAuth issuer on another host sends users here with an absolute continuation.
-  const authorizeUrl = URL.parse(returnTo);
-  if (
-    !authorizeUrl ||
-    authorizeUrl.origin !== url.origin ||
-    authorizeUrl.pathname !== "/ucp/oauth/authorize" ||
-    authorizeUrl.username ||
-    authorizeUrl.password ||
-    authorizeUrl.hash
-  ) {
-    return fallback;
-  }
-  return getSafeSameSitePath(`${authorizeUrl.pathname}${authorizeUrl.search}`) ?? fallback;
 }
 
 export function readAuthSessionToken(request: Request) {

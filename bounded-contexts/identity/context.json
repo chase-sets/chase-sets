@@ -635,7 +635,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/auth/support/route-support/auth-host.test.ts",
+          "deployables/corten-pilot/marketplace/src/tests.rs a_password_registration_resolves_consent_first_and_lands_on_the_account_read_after_the_write",
           "deployables/platform-api/__tests__/read-after-write-live-waits.test.ts"
         ]
       }
