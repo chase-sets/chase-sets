@@ -5076,6 +5076,12 @@ describe("DigitalOcean platform configuration", () => {
     });
   });
 
+  it("downloads the history without old file contents in Change Scope", () => {
+    const scope = parse(platformPrWorkflow).jobs["change-scope"];
+    const checkouts = scope.steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
+    expect(checkouts.map((step) => step.with)).toEqual([{ "fetch-depth": 0, filter: "blob:none" }]);
+  });
+
   it("keeps PR fast-lane checks separate from merge-group full battery", () => {
     const gatePlanStep = workflowStep(platformPrWorkflow, "Resolve shared gate plan");
     const dbProfileJob = workflowJob(platformPrWorkflow, "db-tests");
