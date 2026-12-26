@@ -82,7 +82,10 @@ function stepRunBlock(stepSource, indent = 6) {
   const inlineRun = lines[runIndex].replace(new RegExp(`^(?: {${indent}}- run:| {${indent + 2}}run:)\\s*`), "");
   if (inlineRun !== "|" && inlineRun !== ">" && inlineRun !== "") return inlineRun;
 
-  return lines.slice(runIndex + 1).join("\n");
+  // The block ends at the step's next key, or at the next job when this is the last step.
+  const block = lines.slice(runIndex + 1);
+  const end = block.findIndex((line) => line.trim() !== "" && line.search(/\S/) <= indent + 2);
+  return block.slice(0, end < 0 ? block.length : end).join("\n");
 }
 
 function stepEnvKeys(stepSource, indent = 6) {

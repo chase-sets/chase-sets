@@ -103,6 +103,23 @@ ${lines}
     expect(checkWorkflowIdleTerraformCredentials(envFirst).violations).toHaveLength(1);
   });
 
+  it("reads only the step's own commands, not its later keys or the next job", () => {
+    const workflow = `jobs:
+  test:
+    steps:
+      - name: Example
+        run: |
+          terraform init
+        env:
+          TF_VAR_digitalocean_token: test-token
+  # The next job runs terraform apply.
+  next:
+`;
+    expect(checkWorkflowIdleTerraformCredentials(workflow).violations).toEqual([
+      expect.stringContaining("step 'Example' never uses step env: TF_VAR_digitalocean_token"),
+    ]);
+  });
+
   it("allows them where Terraform plans, applies or imports, directly or inside a script", () => {
     for (const command of ["plan", "apply -auto-approve", "import a.b id", "destroy", "refresh"]) {
       expect(idle(`        run: terraform -chdir=infrastructure ${command}`), command).toEqual([]);
