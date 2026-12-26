@@ -3182,8 +3182,11 @@ async fn a_rows_action_is_the_small_button_and_a_44px_touch_target() {
     for path in ["/catalog/scopes", "/catalog/dimensions", "/catalog/catalog-items", "/commerce/postage-policies"] {
         let (status, _, html) = pilot.send(get(path, Some("staff"))).await;
         assert_eq!(status, StatusCode::OK, "{path}: {html}");
-        let rows = html.split("<tbody").nth(1).and_then(|rest| rest.split("</tbody>").next()).expect("the list's rows");
-        assert!(rows.contains(r#"<a class="button__button button__outline button__sm" href="#), "{path}: {rows}");
+        let mut rows = html.split("<tbody").skip(1).filter_map(|rest| rest.split("</tbody>").next());
+        assert!(
+            rows.any(|rows| rows.contains(r#"<a class="button__button button__outline button__sm" href="#)),
+            "{path}: {html}"
+        );
         let mut css = String::new();
         for (at, _) in html.match_indices(".css\"") {
             let start = html[..at].rfind("href=\"").unwrap() + 6;
@@ -11517,7 +11520,7 @@ async fn integration_health_draws_the_apis_composed_surface_for_its_address() {
         "the page's own address is the surface's location, as the API reads it"
     );
     assert!(html.contains("<title>Integration Health | Catalog Integrations"), "{html}");
-    assert!(html.contains("Pull provider data, review Source Observations, promote Catalog facts"), "the shell: {html}");
+    assert!(html.contains("Provider imports"), "the shell: {html}");
     assert!(
         html.contains(">12<") && html.contains("3 changed") && html.contains("Draft Catalog Item updates"),
         "its metrics: {html}"

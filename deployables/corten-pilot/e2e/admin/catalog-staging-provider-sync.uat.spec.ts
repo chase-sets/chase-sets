@@ -6024,7 +6024,7 @@ function emptyToNull(value: string): string | null {
 
 function importerHeading(page: Page): Locator {
   return page.getByRole("heading", {
-    name: "Pull provider data, review Source Observations, promote Catalog facts",
+    name: "Provider imports",
   });
 }
 
@@ -6945,7 +6945,7 @@ async function installSyntheticPreviewProbeAdmin(page: Page, admin: SyntheticPre
     if (signedIn || url.pathname === "/catalog/integrations") {
       return html(
         syntheticPreviewProbeDocument(
-          `<h1>Pull provider data, review Source Observations, promote Catalog facts</h1>`,
+          `<h1>Provider imports</h1>`,
           {
             loaderData: {
               "catalog/catalog/integrations": admin.profiles
@@ -8802,7 +8802,7 @@ credentialProbeTest.describe("catalog whole-game credential transport", () => {
         <div id="password-step" hidden><label>Password<input name="password" type="password"></label>
           <button type="submit">Sign in</button></div></form></body></html>`,
       importer: `<!doctype html><html data-admin-web-hydrated="true"><body>
-        <h1>Pull provider data, review Source Observations, promote Catalog facts</h1></body></html>`,
+        <h1>Provider imports</h1></body></html>`,
     });
     try {
       const fixture = { origin: probe.origin, credentials: wholeGameProbeCredentials };
@@ -8916,7 +8916,7 @@ const signInSettlementDriftOrigin = "https://synthetic-drift.invalid";
 // that does not settle navigates while the cookie-bearing response is held.
 const signInSettlementCookieDelayMs = 4_000;
 const signInSettlementImporter = `<!doctype html><html data-admin-web-hydrated="true"><body>
-  <h1>Pull provider data, review Source Observations, promote Catalog facts</h1></body></html>`;
+  <h1>Provider imports</h1></body></html>`;
 
 type SignInSettlementAction =
   | "client-redirect"
@@ -9106,7 +9106,7 @@ credentialProbeTest.describe("catalog staging sign-in settlement", () => {
 
   const delayedImporter = (delayMs: number) =>
     `<!doctype html><html><body><script>setTimeout(() => document.body.insertAdjacentHTML("beforeend",
-      "<h1>Pull provider data, review Source Observations, promote Catalog facts</h1>"), ${delayMs});</script></body></html>`;
+      "<h1>Provider imports</h1>"), ${delayMs});</script></body></html>`;
 
   credentialProbeTest("importer-visibility-waits", async ({ page }) => {
     await page.setContent(delayedImporter(1_000));

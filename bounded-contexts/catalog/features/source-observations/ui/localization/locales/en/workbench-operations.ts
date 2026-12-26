@@ -329,7 +329,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.evidence.sheet.description":
     "Redacted context, blockers, and command evidence stay attached to the primary workflow.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.evidence.sheet.title": "{label} evidence",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.eyebrow": "Catalog control plane",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.eyebrow": "Catalog",
   "catalog.features.sourceObservations.ui.primaryWorkbench.fail.closed": "Fail closed",
   "catalog.features.sourceObservations.ui.primaryWorkbench.failure.mode": "Failure mode",
   "catalog.features.sourceObservations.ui.primaryWorkbench.failure.mode.value":
@@ -793,8 +793,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.table.blockers": "Blockers",
   "catalog.features.sourceObservations.ui.primaryWorkbench.table.primary.step": "Primary step",
   "catalog.features.sourceObservations.ui.primaryWorkbench.table.state": "State",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.title":
-    "Pull provider data, review Source Observations, promote Catalog facts",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.title": "Provider imports",
   "catalog.features.sourceObservations.ui.primaryWorkbench.use.evidence": "Use evidence",
   "catalog.features.sourceObservations.ui.primaryWorkbench.view.supporting.evidence": "View supporting evidence",
 } as const;
