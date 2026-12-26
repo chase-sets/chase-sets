@@ -310,7 +310,9 @@ fn recovery_only(req: &Req, viewer: &Viewer, id: &str, naming: Option<&str>, rec
     let t: SellerListingMsg = req.t();
     let here = url::SellerListing { id, place: Place { listing_recovery: naming.map(str::to_owned), ..Place::default() } };
     let (here, clear) = (here.href(), url::SellerListing { id, place: Place::default() }.href());
-    let view = html! { <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={&clear} /> };
+    let view = html! {
+        <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={Some(clear.as_str())} />
+    };
     req.page(html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_listing_marketplace()} head={()}>{view}</Layout>
     })
