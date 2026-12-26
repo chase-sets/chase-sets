@@ -44,19 +44,7 @@ pub struct Native(Arc<Shared>);
 
 impl Native {
     pub fn new(config: &Config) -> Self {
-        let databases = &config.databases;
-        // Contexts that share a database share its connections.
-        let mut by_url: HashMap<&str, Pool> = HashMap::new();
-        let pools: HashMap<&'static str, Pool> = databases
-            .urls
-            .iter()
-            .map(|(context, url)| {
-                let pool = by_url
-                    .entry(url)
-                    .or_insert_with(|| Pool::new(url.clone(), databases.limits));
-                (*context, pool.clone())
-            })
-            .collect();
+        let pools = pools(config);
         let pool = |context: &str| pools.get(context).cloned();
         let actors = pool(AUTH)
             .zip(pool(IDENTITY))
@@ -165,6 +153,30 @@ impl Native {
     }
 }
 
+/// Each context's database, by the context's name. Those that share a database share its
+/// connections, and each announces its own commits.
+fn pools(config: &Config) -> HashMap<&'static str, Pool> {
+    let databases = &config.databases;
+    let mut by_url: HashMap<&str, Pool> = HashMap::new();
+    databases
+        .urls
+        .iter()
+        .map(|(context, url)| {
+            let pool = by_url
+                .entry(url)
+                .or_insert_with(|| Pool::new(url.clone(), databases.limits))
+                .clone();
+            let is_announced = config.wakes.on(context);
+            let pool = if is_announced {
+                pool.waking(context)
+            } else {
+                pool
+            };
+            (*context, pool)
+        })
+        .collect()
+}
+
 async fn read(body: Body) -> Result<Bytes, Unread> {
     match bytes_up_to(body, LARGEST_BODY).await {
         Ok(Some(bytes)) => Ok(bytes),
@@ -259,6 +271,35 @@ pub mod routes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{CONTEXTS, UPSTREAM};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn a_context_announces_its_own_commits_whoever_shares_its_database() {
+        let var = |name: &str| {
+            let value = match name {
+                UPSTREAM => "http://platform-api:8080",
+                CONTEXTS => "collections",
+                "HOSTS" => "chasesets.test",
+                "DATABASE_URL" => "postgresql://api@shared:5432/all",
+                _ => return None,
+            };
+            Some(value.to_owned())
+        };
+        let config = Config::from(var, crate::CONTEXTS).unwrap();
+        let announced: BTreeMap<_, _> = pools(&config)
+            .iter()
+            .map(|(context, pool)| (*context, pool.wakes()))
+            .collect();
+        let expected = [
+            ("auth", None),
+            ("catalog", Some("catalog")),
+            ("collections", None),
+            ("identity", Some("identity")),
+            ("platform-operations", Some("platform-operations")),
+        ];
+        assert_eq!(announced, BTreeMap::from(expected));
+    }
 
     #[test]
     fn repeated_credentials_are_one_text_as_in_node() {

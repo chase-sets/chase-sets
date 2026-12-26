@@ -17,33 +17,26 @@ use super::{
     handler::{STREAM_PAGE, next_version},
     source::{Audit, STREAM, fact},
 };
-use crate::{Fact, Stamped, js, time};
-use serde_json::{Value, json};
+use crate::{
+    Fact, Stamped,
+    event_store::{
+        self, APPEND_LOCK, ENSURE_HEAD, LOCK_HEAD, MOVE_HEAD, NOTIFY, PAYLOAD_LIMIT, SHARE_APPEND,
+        category, context_name,
+    },
+    js, time,
+};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio_postgres::types::ToSql;
 
-/// `EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY`. Appenders share it; a
-/// catch-up read takes it exclusively before it captures the horizon.
-const APPEND_LOCK: i64 = -8_041_932_795_057_830_931;
-/// `EVENT_STORE_MAX_PAYLOAD_BYTES`.
-const PAYLOAD_LIMIT: usize = 64 * 1024;
-/// `EVENT_STORE_WAKE_NOTIFICATION_MAX_PAYLOAD_BYTES`.
-const WAKE_LIMIT: usize = 4 * 1024;
-
-const ENSURE_HEAD: &str = "INSERT INTO event_store_streams (stream_id, current_version, updated_at) VALUES ($1, 0, $2::text::timestamptz) ON CONFLICT (stream_id) DO NOTHING";
-const LOCK_HEAD: &str =
-    "SELECT current_version FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
-const SHARE_APPEND: &str = "SELECT pg_advisory_xact_lock_shared($1::bigint)";
 /// 122 random bits per id from the server's strong source; an id uses 80.
 const RANDOM: &str = "SELECT gen_random_uuid()::text FROM generate_series(1, $1::int4)";
 const INSERT: &str = "INSERT INTO event_store_events (event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category, event_type, payload, metadata, occurred_at, recorded_at, performed_by_user_id, for_account_id, trace_id, span_id, parent_span_id, trace_state) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::jsonb, $17::text::jsonb, COALESCE($16::text, $9::text)::timestamptz, $9::text::timestamptz, $10, $11, $12, $13, $14, $15) RETURNING global_position";
-const MOVE_HEAD: &str = "UPDATE event_store_streams SET current_version = $2, updated_at = $3::text::timestamptz WHERE stream_id = $1";
 const STAMPED: &str = "SELECT event_type, for_account_id, metadata FROM event_store_events WHERE stream_id = $1 AND starts_with(event_id, $2) ORDER BY stream_version";
 /// Whether the event store's own read of a stream would fail.
 const UNREADABLE: &str = "SELECT EXISTS (SELECT FROM event_store_events WHERE stream_id = $1 AND (jsonb_typeof(payload) <> 'object' OR jsonb_typeof(metadata) NOT IN ('object', 'null')))";
-const NOTIFY: &str = "SELECT pg_notify('platform_event_store_commits', $1)";
 
 static COMMIT_WAKES: OnceLock<Vec<String>> = OnceLock::new();
 
@@ -543,22 +536,6 @@ fn clock() -> Result<i64, Error> {
         .ok_or(Error::State)
 }
 
-/// `streamContextName`: the text before the first dot, unless that is empty.
-fn context_name(stream: &str) -> &str {
-    match stream.split_once('.') {
-        Some((name, _)) if !name.is_empty() => name,
-        _ => stream,
-    }
-}
-
-/// `streamCategory`: the text before the last dash, unless that is empty.
-fn category(stream: &str) -> &str {
-    match stream.rsplit_once('-') {
-        Some((name, _)) if !name.is_empty() => name,
-        _ => stream,
-    }
-}
-
 /// `createId(prefix)`: a ULID of the millisecond and 80 random bits. Those are a version 4 UUID's first 48 and last 32, all of them random.
 fn id(prefix: &str, ms: i64, uuid: &str) -> Option<String> {
     const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -576,11 +553,8 @@ fn id(prefix: &str, ms: i64, uuid: &str) -> Option<String> {
     Some(format!("{prefix}_{text}"))
 }
 
-/// The commit notification the relay reads, or None where the incumbent drops
-/// one that is too long. It carries positions and types, never a payload.
-/// `source` is the context that owns the stream. Its name need not start the
-/// stream's: Platform Operations owns the `support.` streams, and its commands
-/// name it to the incumbent's store for the same reason.
+/// The commit notification of the events a command decided (see
+/// `event_store::wake`).
 fn wake(
     source: &str,
     stream: &str,
@@ -589,48 +563,15 @@ fn wake(
     events: &[Decided],
     positions: &[i64],
 ) -> Option<String> {
-    let mut kinds: Vec<&str> = Vec::new();
-    for event in events {
-        if !kinds.contains(&event.kind) {
-            kinds.push(event.kind);
-        }
-    }
-    let text = js::stringify(&json!({
-        "schemaVersion": 1,
-        "payloadVersion": 1,
-        "kind": "event-store.commit",
-        "source": "event-core-postgres",
-        "emittedAt": now,
-        "correlationId": correlation,
-        "payload": {
-            "sourceContextName": source,
-            "streamCategory": category(stream),
-            "firstGlobalPosition": positions.first()?.to_string(),
-            "lastGlobalPosition": positions.last()?.to_string(),
-            "eventCount": events.len(),
-            "eventTypes": kinds,
-        },
-    }));
-    (text.len() <= WAKE_LIMIT).then_some(text)
+    let kinds = events.iter().map(|event| event.kind);
+    let stored: Vec<_> = kinds.zip(positions.iter().copied()).collect();
+    event_store::wake(source, stream, correlation, now, &stored)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn names_a_stream_as_the_event_store_does() {
-        for (stream, context, group) in [
-            ("ordering.order-ord_1", "ordering", "ordering.order"),
-            ("ordering.order-ord-1", "ordering", "ordering.order-ord"),
-            ("a.b.c", "a", "a.b.c"),
-            (".order", ".order", ".order"),
-            ("-1", "-1", "-1"),
-            ("plain", "plain", "plain"),
-        ] {
-            assert_eq!((context_name(stream), category(stream)), (context, group));
-        }
-    }
+    use serde_json::json;
 
     /// The first ten characters are `ulid`'s own encoding of the time.
     #[test]
@@ -735,7 +676,7 @@ mod tests {
                 },
             })
         );
-        let long = "t".repeat(WAKE_LIMIT);
+        let long = "t".repeat(4 * 1024);
         assert_eq!(
             wake("a", "a.thing-1", &long, "now", &events, &[7, 8, 9]),
             None

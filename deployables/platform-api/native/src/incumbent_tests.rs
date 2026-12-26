@@ -1,8 +1,26 @@
 //! The TypeScript this host follows. When one of these parts changes, carry the change over, or see that nothing
 //! here depends on it, and then take the hash the failure names.
 
+use crate::wakes::ACTIVE;
+
 const APP: &str = include_str!("../../src/app.ts");
 const AUTH_CONTEXT: &str = include_str!("../../src/middleware/auth-context.ts");
+const WAKES: &str =
+    include_str!("../../../../infrastructure/platform-runtime/source-context-wake-registry.ts");
+
+/// Each context with its entry in the wake registry.
+macro_rules! entries {
+    ($($context:literal)*) => {
+        [$((
+            $context,
+            include_str!(concat!(
+                "../../../../infrastructure/platform-runtime/source-context-wake-registry/",
+                $context,
+                ".ts"
+            )),
+        )),*]
+    };
+}
 
 /// From the one place where a source says `from` to where it next says `to`.
 fn part(source: &str, from: &str, to: &str) -> String {
@@ -51,6 +69,38 @@ fn the_typescript_is_the_one_this_follows() {
             ),
             0xc0cf_53e3_1c04_7c9b,
         ),
+        (
+            part(
+                WAKES,
+                "export const PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED_ENV",
+                "\n\n",
+            ),
+            0x29f8_72f5_4a30_758b,
+        ),
+        (
+            part(
+                WAKES,
+                "export function isEventStoreWakeNotificationEmissionEnabled(",
+                "\n}\n",
+            ),
+            0xe8be_e216_2107_f10a,
+        ),
+        (
+            part(
+                WAKES,
+                "export function isProjectionWakeSourceContextEnabled(",
+                "\n}\n",
+            ),
+            0x87e0_e82b_3994_3952,
+        ),
+        (
+            part(
+                WAKES,
+                "export function createEventStoreWakeNotificationConfigForSourceContext(",
+                "\n}\n",
+            ),
+            0x1b1c_8a43_71b3_34af,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -58,4 +108,27 @@ fn the_typescript_is_the_one_this_follows() {
         .map(|(text, _)| format!("{:#018x} {}", hash(text), text.lines().next().unwrap()))
         .collect();
     assert!(changed.is_empty(), "{changed:#?}");
+}
+
+#[test]
+fn the_contexts_the_registry_turns_on_are_the_ones_announced() {
+    let entries = entries!(
+        "auth" "authenticity" "catalog" "channels" "checkout" "collections" "commercial-terms"
+        "customer-feedback" "discovery" "fulfillment" "identity" "inventory" "marketplace"
+        "notifications" "ordering" "payments" "platform-operations" "pricing" "public-presence"
+        "settlement"
+    );
+    let listed = WAKES
+        .matches("from \"./source-context-wake-registry/")
+        .count();
+    assert_eq!(entries.len(), listed, "a context came or went");
+    let on: Vec<&str> = entries
+        .iter()
+        .filter(|(context, entry)| {
+            assert!(entry.contains(&format!("sourceContextName: \"{context}\"")));
+            entry.contains("eventStoreWakeNotifications: true")
+        })
+        .map(|(context, _)| *context)
+        .collect();
+    assert_eq!(on, ACTIVE);
 }

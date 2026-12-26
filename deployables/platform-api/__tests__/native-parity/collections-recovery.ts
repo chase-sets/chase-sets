@@ -1,6 +1,7 @@
+import type { Bench } from "./bench";
+import { id, type CallerName } from "./callers";
 import { newList } from "./collections-additions";
-import type { Bench } from "./collections-bench";
-import { configured, guests, id, items, lists, options, plain, type CallerName } from "./collections-fixtures";
+import { configured, guests, items, lists, options, plain } from "./collections-fixtures";
 import { guestHeader, intentOf, keep } from "./collections-guests";
 import type { Answers, Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";

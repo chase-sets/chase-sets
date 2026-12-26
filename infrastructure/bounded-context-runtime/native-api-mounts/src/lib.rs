@@ -108,14 +108,16 @@ impl Params {
 }
 
 impl Rule {
+    /// The host lets no escape through that stands for no text.
     pub fn params(&self, path: &str) -> Params {
+        let text = |given: &str| coerce::decode_uri_component(given).unwrap_or(given.to_owned());
         let named = self
             .path
             .split('/')
             .zip(path.split('/'))
             .filter_map(|(wanted, given)| {
                 let name = wanted.strip_prefix('{')?.strip_suffix('}')?;
-                Some((name, given.to_owned()))
+                Some((name, text(given)))
             });
         Params(named.collect())
     }
@@ -339,8 +341,11 @@ mod tests {
 
     #[test]
     fn a_path_s_values_are_read_by_name() {
-        let params = RULE.params("/api/lists/svl_1/lines/7");
-        assert_eq!((params.get("listId"), params.get("lineId")), ("svl_1", "7"));
+        let params = RULE.params("/api/lists/svl_1/lines/a%3Ab%252F");
+        assert_eq!(
+            (params.get("listId"), params.get("lineId")),
+            ("svl_1", "a:b%2F")
+        );
         assert_eq!(params.get("other"), "");
     }
 

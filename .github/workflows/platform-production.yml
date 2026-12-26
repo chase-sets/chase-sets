@@ -3331,49 +3331,12 @@ jobs:
           PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: ${{ vars.PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY || '' }}
         run: |
           set -euo pipefail
-          pre_migrate_state_key="${PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY:-}"
-          production_marker_commit=""
-          if [ -z "$pre_migrate_state_key" ]; then
-            git fetch origin production || true
-            production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
-            if [ -n "$production_marker_commit" ]; then
-              echo "Using production marker commit and Helm revision as restore-point pre-migrate state key."
-            fi
-          fi
-          if [ -z "$pre_migrate_state_key" ] && [ -z "$production_marker_commit" ] && [ "$PRODUCTION_DB_RESTORE_POINT_BYPASS" != "true" ] && [ "$PRODUCTION_DB_RESTORE_POINT_SKIP" != "true" ]; then
-            echo "Production marker did not resolve; refusing to continue without a pre-migrate restore-point state key." >&2
-            exit 1
-          fi
-
-          source_cluster_id="$(terraform output -raw postgres_cluster_id 2>/dev/null || true)"
-          if [ -z "$source_cluster_id" ]; then
-            database_cluster_address="$(
-              terraform state list 2>/dev/null \
-                | awk '/(^|\.)digitalocean_database_cluster\./ { print; exit }' \
-                || true
-            )"
-            if [ -n "$database_cluster_address" ]; then
-              echo "Using production database cluster Terraform state address ${database_cluster_address}."
-              source_cluster_id="$(
-                terraform state show -no-color "$database_cluster_address" 2>/dev/null \
-                  | awk -F '=' '{ key = $1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", key); if (key == "id") { value = $2; gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value); print value; exit } }' \
-                  || true
-              )"
-            fi
-          fi
-          if [ -z "$source_cluster_id" ] && [ -f tfplan ]; then
-            source_cluster_id="$(
-              node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan 2>/dev/null \
-                || true
-            )"
-            if [ -n "$source_cluster_id" ]; then
-              echo "Using production database cluster id from Terraform plan."
-            fi
-          fi
-          if [ -z "$source_cluster_id" ] && [ "$PRODUCTION_DB_RESTORE_POINT_BYPASS" != "true" ] && [ "$PRODUCTION_DB_RESTORE_POINT_SKIP" != "true" ]; then
-            echo "Production Terraform state did not expose postgres_cluster_id; refusing to continue without a pre-migrate restore point." >&2
-            exit 1
-          fi
+          # The script refuses the release when the cluster is unknown, or when there is neither a marker nor a fixed key.
+          git fetch origin production || true
+          production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
+          # This step gets no Terraform state credentials. The saved plan names the cluster without them.
+          source_cluster_id="$(node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan 2>/dev/null || true)"
+          [ -n "$source_cluster_id" ] || echo "::warning::The saved plan did not name the production database cluster."
 
           cd ../../..
           # The release can be older than the options below, so the script comes from the workflow's commit.
@@ -3388,7 +3351,6 @@ jobs:
           cd "$restore_point_tool"
           node ./scripts/production-db-restore-point.mjs \
             --source-cluster-id "$source_cluster_id" \
-            --pre-migrate-state-key "$pre_migrate_state_key" \
             --production-marker-commit "$production_marker_commit" \
             --helm-release "$CHASE_SETS_HELM_RELEASE" \
             --helm-namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \

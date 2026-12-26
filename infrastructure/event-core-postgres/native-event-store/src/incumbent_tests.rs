@@ -56,6 +56,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x39fc_cca4_f5d7_c8eb,
         ),
         (
+            part(EVENT_STORE, "function appendEventsToStreams(", "\n}\n"),
+            0x1997_dc8f_8818_1c94,
+        ),
+        (
+            part(
+                EVENT_STORE,
+                "async function assertStreamExpectedVersionInTransaction(",
+                "\n}\n",
+            ),
+            0xf410_4d24_7e4c_e71b,
+        ),
+        (
             part(EVENT_STORE, "function buildInsertEventsSql(", "\n}\n"),
             0xcced_e1c0_8258_803d,
         ),
@@ -78,6 +90,31 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(EVENT_STORE, "function createDefaultEventId(", "\n}\n"),
             0x4332_bdd4_b1c7_c7da,
+        ),
+        // `appendToStreamInTransaction` to the end of `appendToStreams`: what is sent, and when.
+        (
+            part(
+                EVENT_STORE,
+                "    appendToStreamInTransaction: async (",
+                "\n    appendToStreamsIndependently:",
+            ),
+            0x3b9f_18c9_cf2a_f5d0,
+        ),
+        (
+            part(
+                EVENT_STORE,
+                "export const EVENT_STORE_WAKE_NOTIFICATION_KIND",
+                "\n// Keep event reads",
+            ),
+            0x8e06_b74d_5a66_aec3,
+        ),
+        (
+            part(
+                EVENT_STORE,
+                "async function enqueueEventStoreWakeNotificationInTransaction(",
+                "\nexport function parseEventStoreWakeNotificationEnvelope(",
+            ),
+            0x7684_42ca_0a28_2a56,
         ),
         (
             part(

@@ -22,6 +22,8 @@ An append in a transaction that its caller owns sends the notification inside th
 
 Every implemented bounded context's runtime service factory passes a registry-derived `wakeNotifications` config to its Postgres event store, so write-side emission is wired everywhere and controlled by the [source-context wake registry](./source-context-wake-registry.md) plus the environment-level `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` switch (staging on; production and previews off until the production proof gates pass).
 
+The native writers send the same envelope on the same channel. They share one implementation of it, `infrastructure/bounded-context-runtime/native-projection-runner/src/event_store.rs`.
+
 ## Channel
 
 Default channel:
