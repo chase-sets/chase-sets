@@ -60,6 +60,10 @@ describe.skipIf(process.platform === "win32")("use-staging-cluster.sh", () => {
 const reachesCluster =
   /\bkubectl\b|\bhelm (?:status|history|get)\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate|staging-bootstrap-hook-drill)\.mjs|staging-evidence-window\.mjs (?!inputs)/;
 
+// A job already on another release takes the script from the commit its workflow runs at.
+const extractsWorkflowScript = `git archive "$GITHUB_SHA" scripts/use-staging-cluster.sh | tar -x -C "$lookup"
+"$lookup/scripts/use-staging-cluster.sh"`;
+
 describe("staging cluster lookup in workflows", () => {
   it("uses the cluster name that the reviewed Terraform plan must keep", () => {
     const name = /kubeconfig show (\S+)/.exec(readFileSync(script, "utf8"))[1];
@@ -70,12 +74,12 @@ describe("staging cluster lookup in workflows", () => {
     );
   });
 
-  it("installs doctl before each lookup, reaches the cluster after it and uses this commit's script", () => {
+  it("installs doctl before each lookup, reaches the cluster after it and runs a script the checkout has", () => {
     const configured = [];
     for (const file of readdirSync(workflows).filter((name) => name.endsWith(".yml"))) {
       for (const [id, job] of Object.entries(parse(readFileSync(join(workflows, file), "utf8")).jobs)) {
         const steps = job.steps ?? [];
-        const lookup = steps.findIndex((step) => step.run === "./scripts/use-staging-cluster.sh");
+        const lookup = steps.findIndex((step) => /\/scripts\/use-staging-cluster\.sh"?$/.test(step.run?.trim()));
         const use = steps.findIndex((step) => reachesCluster.test(step.run));
         if (lookup === -1 && (use === -1 || file !== basename(cleanupFile))) continue;
         const name = `${basename(file, ".yml")}#${id}`;
@@ -84,17 +88,20 @@ describe("staging cluster lookup in workflows", () => {
         expect(lookup, name).toBeGreaterThan(doctl);
         expect(use, name).toBeGreaterThan(lookup);
         const otherRelease = steps.findIndex((step) =>
-          /resolve-release-commit\.mjs[^;]*--checkout true|git checkout --detach "\$RELEASE_COMMIT"/.test(step.run),
+          /resolve-release-commit\.mjs[^;]*--checkout true|git checkout --detach "\$release_commit"/i.test(step.run),
         );
-        if (otherRelease !== -1) expect(otherRelease, name).toBeGreaterThan(lookup);
+        const fromWorkflowCommit = steps[lookup].run !== "./scripts/use-staging-cluster.sh";
+        if (fromWorkflowCommit) expect(steps[lookup].run, name).toContain(extractsWorkflowScript);
+        else if (otherRelease !== -1) expect(otherRelease, name).toBeGreaterThan(lookup);
         const notes = [
           steps.some((step) => step.uses?.startsWith("hashicorp/setup-terraform@")) && "keeps Terraform",
-          otherRelease !== -1 && "then checks out a release",
+          otherRelease !== -1 && (fromWorkflowCommit ? "after checking out a release" : "then checks out a release"),
         ].filter(Boolean);
         configured.push(notes.length ? `${name} (${notes.join(", ")})` : name);
       }
     }
     expect(configured).toEqual([
+      "platform-ephemeral-verification#verify-release (after checking out a release)",
       "platform-pr#preview-deploy-smoke",
       "platform-preview-cleanup-worker#destroy-preview (keeps Terraform)",
       "platform-preview-cleanup#discover-preview-cleanup",
@@ -105,6 +112,8 @@ describe("staging cluster lookup in workflows", () => {
       "platform-preview-cleanup#retire-idle-draft-previews",
       "platform-preview-pool-census#census",
       "platform-preview-wildcard-tls#restore-preview-wildcard-tls",
+      "platform-production#reconcile-managed-postgres-ca-staging (keeps Terraform)",
+      "platform-production#deploy-staging (keeps Terraform, after checking out a release)",
       "platform-staging-advisory-evidence#staging-advisory-evidence (keeps Terraform, then checks out a release)",
       "platform-staging-bootstrap-hook-drill#staging-bootstrap-hook-drill (keeps Terraform, then checks out a release)",
       "platform-staging-evidence-window-cleanup#evidence-window-cleanup (keeps Terraform)",

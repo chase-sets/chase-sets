@@ -92,7 +92,6 @@ const EPHEMERAL_FAILURE_PHASES = new Set([
   "trusted-default-branch-checkout",
   "release-commit-checkout",
   "release-workspace-install",
-  "terraform-setup",
   "doctl-setup",
   "promoted-release-image-resolution",
   "kubernetes-context",
