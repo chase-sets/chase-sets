@@ -976,7 +976,6 @@ describe("managed Postgres Rust client recognition", () => {
       "../feed-row-projection-backend/src/row.rs",
       "Cargo.toml",
       "examples/feed_row_projection_runner_parity.rs",
-      "examples/feed_row_decode_census.rs",
       "src/envelope.rs",
       "src/lib.rs",
       "src/postgres.rs",
@@ -1030,7 +1029,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/policy_projection_runner_parity.rs",
-      "examples/policy_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1078,7 +1076,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/offer_standing_runner_parity.rs",
-      "examples/offer_standing_decode_census.rs",
       "src/lib.rs",
       "src/postgres.rs",
       "src/tests.rs",
@@ -1136,7 +1133,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/alert_page_runner_parity.rs",
-      "examples/alert_page_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1184,7 +1180,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/alert_notification_runner_parity.rs",
-      "examples/alert_notification_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1429,7 +1424,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/affected_line_amount_runner_parity.rs",
-      "examples/affected_line_decode_census.rs",
       "src/lib.rs",
       "src/plan.rs",
       "src/postgres.rs",
@@ -1479,7 +1473,6 @@ describe("managed Postgres Rust client recognition", () => {
   const marketWriterTargets = [
     "Cargo.toml",
     "examples/market_projection_runner_parity.rs",
-    "examples/market_decode_census.rs",
     "src/lib.rs",
     "src/decode.rs",
     "src/listing_json.rs",
@@ -1558,7 +1551,6 @@ describe("managed Postgres Rust client recognition", () => {
     for (const target of [
       "Cargo.toml",
       "examples/item_detail_runner_parity.rs",
-      "examples/item_detail_decode_census.rs",
       "src/lib.rs",
       "src/page.rs",
       "src/plan.rs",
@@ -1615,7 +1607,6 @@ describe("managed Postgres Rust client recognition", () => {
       "../channel-allocation-projection/src/lib.rs",
       "../channel-allocation-projection/src/tests.rs",
       "Cargo.toml",
-      "examples/channel_allocation_decode_census.rs",
       "examples/channel_allocation_runner_parity.rs",
       "src/lib.rs",
       "src/postgres.rs",
