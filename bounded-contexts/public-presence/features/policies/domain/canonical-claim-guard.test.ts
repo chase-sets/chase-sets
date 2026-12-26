@@ -1179,7 +1179,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for the Corten semantic CSS guard's verify:static surface entry. C1-C7 normalization is unchanged.
   // Repinned when the Corten paint drift guard's surface entry gained React's and the language document's surface
   // roles, with its evidence range. No other entry changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "38f02cc4832d5b76866f3fea0abd58dc3fb5a8b77d9635a360a72ca53d8142c1",
+  // Repinned when the unused design-system exports were deleted: the component index and export coverage entries'
+  // evidence ranges follow the shorter files. No rule or path changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "652262086357520dfae7613621505a9b4a2d49a5246b3d707a5b705fda56b5d9",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
