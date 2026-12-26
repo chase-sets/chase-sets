@@ -22077,10 +22077,16 @@ async fn a_payment_stripe_has_not_made_or_refused_to_make_still_has_its_page() {
     let (_, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payment_staff"))).await;
     assert!(text(&html).contains("Processor reference pi_1"), "{html}");
 
-    let (status, _, html) = pilot.send(get("/account/payments/pay_creating", Some("payer"))).await;
-    assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Payment in progress"), "{html}");
-    assert!(!html.contains("data-payment-confirm") && !html.contains("retry-payment"), "{html}");
+    // Still being made: nothing to pay or retry yet, and the page looks again by itself.
+    let mine = pilot.send(get("/account/payments/pay_creating", Some("payer"))).await;
+    let guests = pilot.send(as_guest(Method::GET, "/checkout/payments/pay_creating", "")).await;
+    for (status, _, html) in [mine, guests] {
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains("Payment in progress"), "{html}");
+        assert!(!html.contains("data-payment-confirm"), "{html}");
+        assert!(!html.contains("/account/payments/new") && !html.contains("retry-payment"), "{html}");
+        assert!(html.contains("pay_creating/status?since=provider-pending"), "{html}");
+    }
     // A guest's page reads the same payment.
     let (status, _, html) = pilot.send(as_guest(Method::GET, "/checkout/payments/pay_rejected", "")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
