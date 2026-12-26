@@ -229,12 +229,3 @@ fn a_read_waits_for_the_tables_the_context_names() {
         .collect();
     assert_eq!(waits, named);
 }
-
-/// The event store here sends no wake, so this context's appends must not be expected to.
-#[test]
-fn nobody_is_woken_by_an_append() {
-    let entry = include_str!(
-        "../../../../../../../infrastructure/platform-runtime/source-context-wake-registry/collections.ts"
-    );
-    assert!(entry.contains("rolloutState: \"not-eligible\""));
-}

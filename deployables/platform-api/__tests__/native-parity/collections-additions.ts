@@ -1,5 +1,6 @@
-import type { Bench } from "./collections-bench";
-import { configured, id, items, lists, options, plain } from "./collections-fixtures";
+import type { Bench } from "./bench";
+import { id } from "./callers";
+import { configured, items, lists, options, plain } from "./collections-fixtures";
 import type { Ask } from "./compare";
 
 const path = "/account/list-additions";

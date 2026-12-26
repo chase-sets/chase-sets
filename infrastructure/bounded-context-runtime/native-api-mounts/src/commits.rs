@@ -1,12 +1,12 @@
 //! What a write tells its caller about the events it stored, so that a later read can wait for
 //! them. `writeConsistencyHeaders` in api-mounts.ts, and the encodings of contracts/http.
 
+use crate::coerce;
 use chase_sets_event_store::Stored;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    fmt::Write as _,
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -84,7 +84,7 @@ fn receipt(mut sources: BTreeMap<&str, (i64, Vec<&str>)>) -> String {
                 })
             })
             .collect();
-        let encoded = encode(&js::stringify(&Value::Array(listed)));
+        let encoded = coerce::encode_uri_component(&js::stringify(&Value::Array(listed)));
         let most = sources
             .values()
             .map(|(_, events)| events.len())
@@ -99,19 +99,6 @@ fn receipt(mut sources: BTreeMap<&str, (i64, Vec<&str>)>) -> String {
             }
         }
     }
-}
-
-/// `encodeURIComponent`.
-fn encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() * 2);
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            let _ = write!(out, "%{byte:02X}");
-        }
-    }
-    out
 }
 
 #[cfg(test)]

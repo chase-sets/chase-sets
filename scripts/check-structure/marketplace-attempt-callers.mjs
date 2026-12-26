@@ -405,6 +405,7 @@ export const marketplaceListingCallerPartition = new Map([
   ["bounded-contexts/marketplace/features/listings/tests/sold-out-import.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/unlisted-stock/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/marketplace/features/unlisted-stock/tests/unlisted-stock.db.test.ts", "typed-owner-fixture"],
+  ["bounded-contexts/marketplace/support/request-support/api-client.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/support/runtime-support/seed.ts", "authoritative-stream"],
   ["bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/pricing/features/bulk-reprice-ingestion/api/wave-outcomes.ts", "caller-identity"],
@@ -413,6 +414,10 @@ export const marketplaceListingCallerPartition = new Map([
   ["bounded-contexts/pricing/support/runtime-support/worker-jobs.ts", "imported-service-forwarder"],
   ["contracts/catalog-seed/representative-commerce-state.ts", "authoritative-stream"],
   ["deployables/marketplace-seed-testing/tests/representative-commerce-state.test.ts", "typed-owner-fixture"],
+  [
+    "deployables/platform-worker/__tests__/pricing-repricing-evaluation-native-runner-parity.db.test.ts",
+    "typed-owner-fixture",
+  ],
   ["deployables/marketplace-seed-testing/tests/marketplace-seed.test.ts", "typed-owner-fixture"],
   ["infrastructure/platform-runtime/mcp.test.ts", "mcp-transport-fixture"],
 ]);

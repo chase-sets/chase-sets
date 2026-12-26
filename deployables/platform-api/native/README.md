@@ -30,8 +30,9 @@ In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 
 Here, for a route this host owns (`src/native.rs`):
 
-1. The relay layer matches method and path. A path written with an escape, a backslash, a dot
-   segment, an empty segment or a trailing slash is never native.
+1. The relay layer matches method and path. A path with a dot segment, an empty segment, a trailing
+   slash or a backslash is never native. An escape is native in a parameter only, and only as
+   `encodeURIComponent` writes it.
 2. Logging, metrics and the trace context.
 3. Corten: a host name that is not in `HOSTS`, `localhost` or an IP address is refused (421), so is
    a write from another site (403), and an answer takes at most 30 seconds.
@@ -40,7 +41,8 @@ Here, for a route this host owns (`src/native.rs`):
 5. The wait for the projections a read names, for `HEAD` as for `GET`.
 6. The handler: its own limits, then the body, up to 1 MiB (413 beyond that), then the command. Each
    context recognizes a repeated command itself. A write runs to its end when its caller leaves.
-7. The commit headers, on an error too if something was committed before it.
+7. The commit headers, on an error too if something was committed before it. The wake relay has
+   already been told of the commit, by the append itself.
 
 ## How a route moves
 
@@ -83,7 +85,11 @@ misspelled hand-back cannot pass for one.
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits).
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start.
-6. `PORT`: 6182 by default.
+6. `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` and `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS`:
+   the TypeScript API's settings of the same names. They turn commit wakes off, or leave them on for
+   the named contexts. A context has them if its entry in the wake registry says so
+   (`infrastructure/platform-runtime/source-context-wake-registry/`).
+7. `PORT`: 6182 by default.
 
 `/health/live` and `/health/ready` are about this process only. `/api/health` is the TypeScript
 API's and is relayed.

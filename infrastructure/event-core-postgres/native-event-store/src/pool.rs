@@ -81,22 +81,44 @@ struct Shared {
 
 /// Connections are made when first needed, so a pool can exist before its database answers.
 #[derive(Clone)]
-pub struct Pool(Arc<Shared>);
+pub struct Pool {
+    shared: Arc<Shared>,
+    wakes: Option<&'static str>,
+}
 
 impl Pool {
     pub fn new(target: impl Into<String>, limits: Limits) -> Self {
         let slots = Arc::new(Semaphore::new(limits.connections.max(1)));
-        Self(Arc::new(Shared {
+        let shared = Shared {
             target: target.into(),
             limits,
             slots,
             spare: Mutex::default(),
-        }))
+        };
+        Self {
+            shared: Arc::new(shared),
+            wakes: None,
+        }
+    }
+
+    /// The same connections for the context that owns the database, whose appends then wake what
+    /// follows them. Without a context an append wakes nothing.
+    #[must_use]
+    pub fn waking(self, context: &'static str) -> Self {
+        Self {
+            wakes: Some(context),
+            ..self
+        }
+    }
+
+    /// The context the appends made here are announced for.
+    pub fn wakes(&self) -> Option<&'static str> {
+        self.wakes
     }
 
     /// A connection for one use, kept until it is dropped.
     pub async fn session(&self) -> Result<Session, DbError> {
-        let shared = &self.0;
+        let shared = &self.shared;
         let open = async {
             let slot = shared
                 .slots
@@ -118,6 +140,7 @@ impl Pool {
             Ok(Session {
                 client: Some(client),
                 shared: shared.clone(),
+                wakes: self.wakes,
                 state: State::Clear,
                 _slot: slot,
             })
@@ -169,6 +192,7 @@ pub fn column<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, DbError>
 pub struct Session {
     client: Option<ManagedClient>,
     shared: Arc<Shared>,
+    pub(crate) wakes: Option<&'static str>,
     state: State,
     _slot: OwnedSemaphorePermit,
 }
@@ -302,5 +326,19 @@ mod tests {
         for code in ["23505", "40001", "57014"] {
             assert_eq!(failure(Some(code)), DbError::Refused(code.into()));
         }
+    }
+
+    #[test]
+    fn a_context_s_name_is_put_on_the_connections_it_shares() {
+        let limits = Limits {
+            connections: 1,
+            idle: Duration::from_secs(1),
+            wait: Duration::from_secs(1),
+            idle_transaction: None,
+        };
+        let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        let waking = pool.clone().waking("catalog");
+        assert_eq!((pool.wakes(), waking.wakes()), (None, Some("catalog")));
+        assert!(Arc::ptr_eq(&pool.shared, &waking.shared));
     }
 }

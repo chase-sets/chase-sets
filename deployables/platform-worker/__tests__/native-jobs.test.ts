@@ -86,6 +86,7 @@ const DISPATCHER = "settlement.notification-dispatcher";
 const REMATCH = "inventory.channel-sku-rematch";
 const IMPORTS = "job:inventory.import-batch-jobs.lane-1";
 const RECOMMENDATIONS = "job:pricing.recommendation-jobs.lane-1";
+const ROUNDS = "job:pricing.repricing-evaluation-jobs.lane-1";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
 const SUPPORT = "fulfillment.support-return-labels";
@@ -1089,6 +1090,8 @@ describe("native scheduled jobs", () => {
       "pricing.demand-curve-closer",
       // As many of a seller's listings as fit in its seconds.
       RECOMMENDATIONS,
+      // Every seller's listings of one product.
+      ROUNDS,
       CLEANUP,
       SWEEP,
       PURCHASES,
@@ -1356,6 +1359,20 @@ describe("native scheduled jobs", () => {
         kinds: claimed,
         units: { table: "pricing_recommendation_work_units", kinds: [kinds.dismiss!] },
       }),
+    );
+  });
+
+  it("asks for repricing rounds as the TypeScript lane claims them", () => {
+    const own = readFileSync(
+      new URL("../../../bounded-contexts/pricing/features/repricing-engine/api/runtime.ts", import.meta.url),
+      "utf8",
+    );
+    const [, kind] = /const REPRICING_EVALUATION_JOB_KIND = "([^"]+)"/u.exec(own)!;
+    expect([...own.matchAll(/jobKinds: \[([^\]]*)\]/gu)].map((match) => match[1])).toEqual([
+      "REPRICING_EVALUATION_JOB_KIND",
+    ]);
+    expect(NATIVE_JOBS[ROUNDS].pendingSql).toBe(
+      durableLaneWork(ROUNDS, { jobs: "pricing_repricing_evaluation_jobs", kinds: [kind!] }),
     );
   });
 

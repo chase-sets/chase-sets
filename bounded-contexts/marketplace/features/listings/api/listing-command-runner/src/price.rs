@@ -24,10 +24,10 @@ pub(crate) const TERMS: &str = "We couldn't work out the sales fee for this pric
                                 changed. Check the price or contact support.";
 
 /// What a listing says of its price.
-struct Priced<'a> {
+pub(crate) struct Priced<'a> {
     item: &'a Value,
-    amount: &'a Value,
-    currency: &'a Value,
+    pub amount: &'a Value,
+    pub currency: &'a Value,
     locks: &'a Value,
 }
 
@@ -65,7 +65,7 @@ impl<'a> Priced<'a> {
 
 /// `loadOwnedListing`: `None` for a listing that was never created or that is not
 /// the seller `account`'s, `Unknown` for one that cannot be read.
-fn owned<'a>(
+pub(crate) fn owned<'a>(
     history: &'a [Fact],
     id: &str,
     account: &str,
@@ -182,7 +182,7 @@ fn unchanged(locks: &[Value], next: &[Value]) -> Result<bool, Decision> {
     Ok(true)
 }
 
-fn cents(amount: &Value) -> Result<Cents, Decision> {
+pub(crate) fn cents(amount: &Value) -> Result<Cents, Decision> {
     let cents = amount.as_str().map(Cents::parse);
     cents.and_then(Result::ok).ok_or(Decision::Unknown)
 }

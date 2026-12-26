@@ -12514,6 +12514,7 @@ fn sale_earnings_api(session: &str, query: &str) -> Response {
         "items":[
             sale(Some("tcgplayer"), "SHOP-1", json!("6.69"), json!([]), false),
             sale(Some("ebay"), "11-22222-33333", json!("-14.81"), json!([]), true),
+            sale(Some("chase-sets"), "CS-1001", json!("13.69"), json!(["cost"]), false),
             // An API from before eBay sales names no channel, and a later one may name another.
             sale(None, "SHOP-3", json!("18.70"), json!(["postage","cost"]), false),
             sale(Some("later"), "NEW-4", json!(null), json!(["total","refund","postage"]), false),
@@ -12554,6 +12555,7 @@ async fn what_sales_earned_leads_with_the_total_and_names_every_missing_part() {
         "1 has a card whose cost isn&#39;t known here",
         "Order SHOP-1 TCGplayer, Dec 12, 2026, items: 2 Earned $6.69",
         "Order 11-22222-33333 eBay, Dec 12, 2026, items: 2 Lost $14.81 Estimate",
+        "Order CS-1001 Chase Sets, Dec 12, 2026, items: 2 $13.69 so far Not included yet: card cost",
         "Order SHOP-3 TCGplayer, Dec 12, 2026, items: 2 $18.70 so far Not included yet: postage, card cost",
         "Order NEW-4 Other sales channel, Dec 12, 2026, items: 2 Not known yet Not included yet: order total, refunds, postage",
     ] {
@@ -12566,10 +12568,7 @@ async fn what_sales_earned_leads_with_the_total_and_names_every_missing_part() {
     assert!(page.contains(r#"aria-current="page">Last 90 days</a>"#), "{page}");
 
     let (_, _, empty) = pilot.send(get("/account/sales/earnings?days=7", Some("earner"))).await;
-    assert!(
-        text(&empty).contains("No TCGplayer or eBay sales in the last 7 days.") && !text(&empty).contains("Earned $"),
-        "{empty}"
-    );
+    assert!(text(&empty).contains("No sales in the last 7 days.") && !text(&empty).contains("Earned $"), "{empty}");
     // A period the page does not offer is the usual one, not an error.
     let (status, _, _) = pilot.send(get("/account/sales/earnings?days=31", Some("earner"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -20241,7 +20240,7 @@ async fn the_desk_says_what_the_last_30_days_earned_to_someone_who_may_see_it() 
     let pilot = Pilot::new().await;
     let read = "/api/channels/sale-earnings?days=30&offset=0";
     let asked = |pilot: &Pilot| pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path == read).count();
-    let label = "TCGplayer and eBay, last 30 days";
+    let label = "Your sales, last 30 days";
     let figure = |html: &str| desk_figures(html).into_iter().find(|(name, _)| name == label).map(|(_, value)| value);
     let link = r#"href="/account/sales/earnings""#;
 

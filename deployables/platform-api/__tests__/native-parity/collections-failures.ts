@@ -1,8 +1,9 @@
 import { request as httpRequest } from "node:http";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { atOnce, type Bench } from "./bench";
+import { accounts } from "./callers";
 import { addition, callersTrace, newList } from "./collections-additions";
-import type { Bench } from "./collections-bench";
-import { accounts, lists, plain } from "./collections-fixtures";
+import { lists, plain } from "./collections-fixtures";
 import { guestHeader, intentOf, keep } from "./collections-guests";
 import { send, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
@@ -263,16 +264,12 @@ export async function stored({ compare, databases, fixture, hosts, sync }: Bench
 
 const crowded = 12;
 
-/** Many at once, half at either host of the native side. Only what must hold afterwards is compared. */
+/** Many at once. Only what must hold afterwards is compared. */
 export async function races(bench: Bench) {
   const { compare, at, databases } = bench;
   const native = databases.on("native", "collections");
   const crowd = async (name: string, allowed: readonly number[], asks: readonly Ask[]) => {
-    const answers = await Promise.all(
-      asks.map((ask, n) => compare.alone(name, "native", ask, n % 2 ? "back" : "front")),
-    );
-    const other = answers.filter(({ status }) => !allowed.includes(status));
-    compare.note(name, other.length === 0 ? null : other.map(({ status, text }) => `${status} ${text}`).join(" | "));
+    const answers = await atOnce(bench, name, allowed, asks);
     return (status: number) => answers.filter((answer) => answer.status === status).length;
   };
   const same = (ask: Ask) => Array.from({ length: crowded }, () => ask);

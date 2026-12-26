@@ -8,8 +8,8 @@ use std::{
 };
 
 use chase_sets_pricing_repricing_round_planner::{
-    Policy, Refusal, Round, goals, guardrails, js, plan_round, reads_demand_curve,
-    requires_goal_economics,
+    ConditionSales, CurvePoint, ForecastCurve, ForecastStatus, GoalTrace, Policy, Refusal, Round,
+    forecasts, goals, guardrails, js, plan_round, reads_demand_curve, requires_goal_economics,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -24,6 +24,22 @@ enum Request {
         captured_at: String,
         policy: Policy,
     },
+    /// What `withForecasts` records beside a goal's price.
+    Forecast {
+        price: String,
+        priced_at: i64,
+        median_sell_days: Option<f64>,
+        status: ForecastStatus,
+        curve: Option<Curve>,
+    },
+}
+
+#[derive(Deserialize)]
+struct Curve {
+    model: String,
+    points: Vec<CurvePoint>,
+    /// When each week began and how many sales it had.
+    sales: Vec<(i64, i64)>,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -47,6 +63,40 @@ fn answer(request: Request) -> serde_json::Result<Value> {
             Err(Refusal::Thrown(message)) => json!({ "thrown": message }),
             Err(unread) => json!({ "unread": unread.to_string() }),
         },
+        Request::Forecast {
+            price,
+            priced_at,
+            median_sell_days,
+            status,
+            curve,
+        } => {
+            let goal = GoalTrace {
+                goal_id: "fixed-percentile",
+                goal_version: 1,
+                curve_version: 1,
+                equivalent_percentile: 50.0,
+                forecast_median_sell_days: median_sell_days,
+                forecast_status: status,
+                unprofitable: false,
+            };
+            let sales: Vec<_> = curve
+                .iter()
+                .flat_map(|curve| &curve.sales)
+                .map(|&(week_start, transactions)| ConditionSales {
+                    week_start,
+                    transactions,
+                })
+                .collect();
+            let curve = curve.as_ref().map(|curve| ForecastCurve {
+                model: &curve.model,
+                points: &curve.points,
+                sales: &sales,
+            });
+            match forecasts(&goal, &price, priced_at, curve.as_ref()) {
+                Ok(forecasts) => serde_json::to_value(forecasts)?,
+                Err(refusal) => json!({ "refused": refusal.to_string() }),
+            }
+        }
     })
 }
 

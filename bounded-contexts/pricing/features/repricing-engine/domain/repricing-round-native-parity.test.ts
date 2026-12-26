@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { askNative, compareDrawn, every } from "../../../tests/native-parity";
+import { drawFrom } from "../../../tests/seeded-draw";
+import type { ConditionSaleBucket } from "../../forecast-ledger/domain/condition-rate";
+import {
+  forecastKindDefinitions,
+  withForecasts,
+  type ForecastCurve,
+} from "../../forecast-ledger/domain/forecast-kinds";
 import {
   pricingGoalDefinitions,
   resolveRepricingGuardrail,
@@ -220,6 +227,30 @@ describe("the recorded repricing rounds", () => {
   });
 });
 
+/** A goal's price and what its forecasts read, from a generated round's curve. */
+function drawPrice(seed: number) {
+  const { round, capturedAt } = generateRound(seed);
+  const { chance, int, pick, spread } = drawFrom(seed);
+  const pricedAt = Date.parse(capturedAt);
+  const day = 86_400_000;
+  const sales: ConditionSaleBucket[] = Array.from({ length: chance(0.15) ? 0 : int(1, 60) }, () => ({
+    // Whole days, as the read has them, from before the year to after the price.
+    weekStart: new Date(Math.floor(pricedAt / day - int(-3, 380)) * day).toISOString().slice(0, 10),
+    transactionCount: chance(0.1) ? 0 : int(1, 40),
+  }));
+  const points = round.demandCurve?.points ?? [];
+  const price = chance(0.5) && points.length > 0 ? pick(points).priceAmount : spread(0.01, 3_000).toFixed(2);
+  const status: GoalForecast["status"] = pick(["interpolated", "lower-bound", "upper-bound", "unavailable"]);
+  return {
+    price,
+    pricedAt,
+    goal: { medianSellDays: pick([null, 0, spread(0.01, 900)]), status },
+    curve: round.demandCurve
+      ? ({ modelVersion: "demand-curve-v3", points, conditionSales: sales } satisfies ForecastCurve)
+      : null,
+  };
+}
+
 describe.skipIf(!binary)("the native repricing round planner", () => {
   it("knows every goal and guardrail Pricing registers", () => {
     const kinds = Object.keys({
@@ -309,6 +340,55 @@ describe.skipIf(!binary)("the native repricing round planner", () => {
       floors.map(([, floor]) => floor),
     );
     expect(askNative(binary, [{ plan }])).toEqual([JSON.parse(JSON.stringify(expected))]);
+  });
+
+  it("forecasts the sell time of a goal's price as the TypeScript does", { timeout: 3_600_000 }, async () => {
+    const seen = await compareDrawn({
+      binary,
+      firstSeed,
+      count: rounds,
+      draw: drawPrice,
+      request: ({ price, pricedAt, goal, curve }) => ({
+        forecast: {
+          price,
+          pricedAt,
+          ...goal,
+          curve: curve && {
+            model: curve.modelVersion,
+            points: curve.points,
+            sales: curve.conditionSales.map(({ weekStart, transactionCount }) => [
+              Date.parse(weekStart),
+              transactionCount,
+            ]),
+          },
+        },
+      }),
+      answer: ({ price, pricedAt, goal, curve }) =>
+        withForecasts(
+          forecastKindDefinitions(),
+          {
+            targetPriceAmount: price,
+            anchor: {
+              goal: {
+                goalId: "fixed-percentile",
+                goalVersion: 1,
+                curveVersion: 1,
+                equivalentPercentile: 50,
+                forecastMedianSellDays: goal.medianSellDays,
+                forecastStatus: goal.status,
+                unprofitable: false,
+              },
+            },
+          },
+          { pricedAt: new Date(pricedAt).toISOString(), curve },
+        ).forecasts,
+      reached: (forecasts) => {
+        const kinds = Object.keys(forecasts ?? {});
+        return kinds.length > 0 ? kinds : ["none"];
+      },
+    });
+    if (rounds >= ENOUGH_ROUNDS)
+      expect([...seen].sort()).toEqual(["none", ...forecastKindDefinitions().map(({ name }) => name)].sort());
   });
 
   it(`plans ${rounds} generated rounds as the TypeScript does`, { timeout: 3_600_000 }, async () => {

@@ -1698,7 +1698,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/marketplace/client.ts:POST H0e05d2c4f83e#1"
+        "api-client:bounded-contexts/marketplace/client.ts:POST H2b2f82eb1832#1"
       ],
       "visibleDestination": {
         "description": "Checkout reads the created listing's id and fee quote from the command's own answer, and publishes that listing next."

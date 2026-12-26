@@ -11,6 +11,7 @@ mod native;
 mod observe;
 pub mod ownership;
 pub mod relay;
+pub mod wakes;
 
 use chase_sets_api_mounts::Context;
 use corten::{App, Routes};
@@ -19,7 +20,10 @@ use observe::Observed;
 use relay::Relay;
 
 /// Every context this build can answer. Which of them it does answer is configuration.
-pub static CONTEXTS: &[&Context] = &[&chase_sets_collections_api::CONTEXT];
+pub static CONTEXTS: &[&Context] = &[
+    &chase_sets_collections_api::CONTEXT,
+    &chase_sets_notifications_api::CONTEXT,
+];
 
 /// The app with the relay outside everything else it does.
 pub fn app(config: config::Config) -> App {

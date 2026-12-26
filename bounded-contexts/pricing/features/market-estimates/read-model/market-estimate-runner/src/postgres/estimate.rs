@@ -15,7 +15,7 @@ pub(crate) const HOUR_MS: i64 = 60 * 60 * 1000;
 
 /// `MarketEstimatePolicyValue`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Policy {
+pub struct Policy {
     pub half_life_days: f64,
     pub lookback_days: i64,
     pub percentile: f64,

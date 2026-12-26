@@ -64,12 +64,11 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
  */
 export function createMarketplaceApiClient({ baseUrl, fetch }: MarketplaceApiClientOptions) {
   const client = honoClientResource(hc<MarketplaceApiApp>(baseUrl, { fetch }));
-  const apiUrl = baseUrl.replace(/\/+$/, "");
   const recoveredAcceptances = new Map<string, MarketplaceMutationRecoveryResult>();
   const lookupAttempt = async (attemptId: string, kind: RecoverableOfferCommand, target: string, requestHash: string) =>
     parseJsonResponse(
       await fetch(
-        `${apiUrl}/mutation-attempts/${encodeURIComponent(attemptId)}?${new URLSearchParams({ kind, target, requestHash })}`,
+        `${baseUrl}/mutation-attempts/${encodeURIComponent(attemptId)}?${new URLSearchParams({ kind, target, requestHash })}`,
       ),
     );
 
@@ -78,7 +77,7 @@ export function createMarketplaceApiClient({ baseUrl, fetch }: MarketplaceApiCli
     async createListing(body: MarketplaceCreateListingInput) {
       marketplaceAttemptIdSchema.parse(body.idempotencyKey);
       return parseJsonResponse(
-        await fetch(`${apiUrl}/account/listings`, {
+        await fetch(`${baseUrl}/account/listings`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(listingCommandInput("listing.create", { ...body })),

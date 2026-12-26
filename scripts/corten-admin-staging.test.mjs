@@ -60,7 +60,8 @@ describe("Corten admin staging deployment", () => {
       // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
       // Then for keeping Terraform recovery state in private storage.
       // Then for dropping the account-cart canary results from its release record (env only).
-      "deploy-production": "c3a816e2c885d60d3da60fbcf0c0c8146e1866d7fcbbadcb03195f92b2131cd4",
+      // Then for reading the restore point's cluster from the saved plan only.
+      "deploy-production": "0aef265894760f62c300e8638eae616e2f40467e6079c45918d0f5b30b1451f6",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",

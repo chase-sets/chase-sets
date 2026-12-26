@@ -38,8 +38,8 @@ pub struct Subscription {
     pub checkpoint: &'static str,
 }
 
-/// A projection that writes tables only. A reaction, which appends events of its own, needs more
-/// than its checkpoint to be waited for and has no place here.
+/// A projection, or a reaction as far as its own checkpoint. Waits::On must not name a reaction:
+/// TypeScript then also waits for what other projections make of the events it appended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Projection {
     /// `targetContextName`

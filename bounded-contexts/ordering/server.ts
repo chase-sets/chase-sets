@@ -5,6 +5,8 @@ export { createMountedOrderingApiBindings } from "./support/runtime-support/moun
 export { resolveOrderRecipient, resolveShipmentOrderId } from "./features/orders/read-model/queries";
 /** Orders kept past their payment deadline, for Platform Operations' `listOrdersPastPaymentDeadline` host port. */
 export { listOrdersPastPaymentDeadline } from "./features/orders/read-model/queries";
+/** A seller's paid orders, for the sale earnings `platform-api` assembles for Channels. */
+export { readPaidSales, type PaidSale } from "./features/orders/read-model/paid-sales";
 /**
  * Support-safe order-by-reference lookups for the unified support-reference
  * router, assembled in the `platform-api` composition root behind
