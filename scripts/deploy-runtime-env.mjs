@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Prints the --runtime-env options of a staging or production deploy that come from Terraform, the cluster or
-// repository variables, each ended by a NUL so that Bash can read them back unchanged. It imports only Node built-ins because Platform
-// Deploy extracts this one file from the workflow's commit; the Terraform root it reads is the deployed release's.
+// repository variables, each ended by a NUL so that Bash can read them back unchanged. It imports only Node built-ins
+// because Platform Deploy extracts this one file from the workflow's commit; the Terraform root it reads is the
+// deployed release's.
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
