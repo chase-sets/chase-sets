@@ -789,9 +789,9 @@ describe("shared CI gate plan", () => {
     // Three synthetic families named marketplace-web route paths and left with it; 28 more named the
     // bounded-context marketplace route modules deleted with marketplace-web, four the route modules deleted
     // with public-web, and two the feature UI only public-web rendered. Another 38 named the bounded-context
-    // admin route modules and admin-only feature UI deleted with admin-web. The last named Discovery's request
-    // client test, deleted with that client. They keep their ownership patterns.
-    expect(selectionFixture.families.filter(({ synthetic }) => synthetic)).toHaveLength(76);
+    // admin route modules and admin-only feature UI deleted with admin-web. The last three named contract files
+    // deleted with the request clients of Discovery and Identity. They keep their ownership patterns.
+    expect(selectionFixture.families.filter(({ synthetic }) => synthetic)).toHaveLength(78);
   });
 
   it("selects identical executable E2E sets across modes, provenance and labels", () => {

@@ -699,16 +699,16 @@
       "pattern": "/^bounded-contexts\\/identity\\/features\\/invitations\\/(?:api|ui)\\//",
       "suites": ["corten-admin-browser"],
       "path": "bounded-contexts/identity/features/invitations/api/contracts.ts",
-      "trackedCandidates": 6,
-      "synthetic": false
+      "trackedCandidates": 11,
+      "synthetic": true
     },
     {
       "family": "boundedContextRouteSuiteOwnership:9",
       "pattern": "/^bounded-contexts\\/identity\\/features\\/api-keys\\/(?:api|ui)\\//",
       "suites": ["corten-admin-browser"],
       "path": "bounded-contexts/identity/features/api-keys/api/contracts.ts",
-      "trackedCandidates": 11,
-      "synthetic": false
+      "trackedCandidates": 10,
+      "synthetic": true
     },
     {
       "family": "boundedContextRouteSuiteOwnership:10",
