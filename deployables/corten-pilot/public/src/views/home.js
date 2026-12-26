@@ -58,7 +58,7 @@ function bounded(value, most, shape) {
   return text.length > 0 && text.length <= most && shape.test(text) ? text : null;
 }
 
-/** public-web's analytics bridge (root.tsx): the allowlisted fields of each event, to the API. */
+/** The analytics bridge: the allowlisted fields of each event, to the API. */
 function bridge() {
   const w = /** @type {any} */ (window);
   if (w.__chaseSetsWaitlistBridge) return;

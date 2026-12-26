@@ -42,8 +42,10 @@ describe("Corten admin staging deployment", () => {
     const expected = {
       // These production branches exclude staging-only recovery without changing Deploy Production.
       // The marker and deploy notifier also reject recovery digests outside staging-only mode.
-      "reconcile-production-marker": "7de5bb7ca1c6180b3d3731f68d95adae2a215a03592a899668a0ed24400f9d87",
-      "reconcile-managed-postgres-ca-production": "328b885a727a8346c1d3d50e8f96e70d62a823efb5dc438ee365405e6f1057e2",
+      // Then for retiring the decommission plan input.
+      "reconcile-production-marker": "76cb3b8cd5a67c5fcc80de397ffa24018ae20b9f4c987bdddc8ce9569655eb7b",
+      // Moved for giving Terraform's provider credentials only to steps that plan or apply.
+      "reconcile-managed-postgres-ca-production": "2a6e054d9e30cf1f2986c7bac9dc56ec7de1034d2c9caa6b70b52b65d4696990",
       // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
       // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
       // marketplace signed-in smoke runs whenever production serves a marketplace.
@@ -60,10 +62,14 @@ describe("Corten admin staging deployment", () => {
       // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
       // Then for keeping Terraform recovery state in private storage.
       // Then for dropping the account-cart canary results from its release record (env only).
-      "deploy-production": "c3a816e2c885d60d3da60fbcf0c0c8146e1866d7fcbbadcb03195f92b2131cd4",
+      // Then for reading the restore point's cluster from the saved plan only.
+      // Then for giving Terraform's provider credentials only to steps that plan or apply.
+      // Then for naming how the release ended through one tested script.
+      "deploy-production": "d73d8777cd90bad111efed37138036d3b023d0402a11aa8fd7a7bffe4bcced5e",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
-      "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",
+      // Then for skipping superseded releases instead of closing incidents nothing opens.
+      "notify-production-deploy-incident": "bdc8a8449d1ef807fd9b05bafc78bbaee70a8cfabff646c8289829dc23ba0310",
       // Moved for filing through one tested script, which needs the repository checked out.
       "notify-production-rollback-incident": "4759e60fa9e67fbf075b3f2549f8776bfcb45163aec23ede9030be8ea6de4850",
     };
@@ -91,7 +97,7 @@ describe("Corten admin staging deployment", () => {
       // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
-      // Then for EasyPost's versioned API address (#13668), which production overrides for now.
+      // Then for EasyPost's versioned API address (#13668).
       "values.yaml": "e7598de8055a89eecb55b46f0b3c32cccd21a00f2f0731f0a00a0dab3d576d1e",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
@@ -106,7 +112,8 @@ describe("Corten admin staging deployment", () => {
       // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
       // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
       // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
-      "values.production.yaml": "5a82604f7cc813a1f93565968ad130eeff67bdd5ef076f94596f830cc0e40d53",
+      // Then for live postage: production uses the shared EasyPost address like every other environment (#13668).
+      "values.production.yaml": "2d8af2d7db84ed07e21161f2db8883dc43f984e1fe8d6334c1fe5071eaed42fa",
     })) {
       expect(
         createHash("sha256")

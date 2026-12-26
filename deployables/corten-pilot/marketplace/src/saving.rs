@@ -1,7 +1,5 @@
-//! The item page's Add to List (marketplace's `AddToSavedListControl`, its item action's
-//! `prepare-saved-list` and `commit-saved-list` in
-//! bounded-contexts/discovery/support/request-support/saved-list-addition.ts): the product chosen,
-//! added to one of the account's recent Saved Lists or to a new one, with a tracked quantity.
+//! The item page's Add to List: the product chosen, added to one of the account's recent Saved
+//! Lists or to a new one, with a tracked quantity.
 //!
 //! | Who | Add to List | Then |
 //! |---|---|---|

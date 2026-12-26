@@ -735,7 +735,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
-            "payer" | "terms_accepted" | "terms_late" | "terms_inactive" | "terms_unconfirmed" | "terms_elsewhere"
+            "payer" | "card_keeper" | "terms_accepted" | "terms_late" | "terms_inactive" | "terms_unconfirmed" | "terms_elsewhere"
             | "terms_broken" | "terms_stuck" | "withheld_small" | "withheld_ten" | "withheld_rich" | "eligible_rich" | "held_rich" | "wallet_empty"
             | "wallet_unread" | "wallet_garbled" | "wallet_frozen" => actor(&["accounts.view", "payouts.view", "orders.view", "orders.manage"]),
             // Saved payment methods: `card_reader` may only see them, `card_none` has none.
@@ -1479,6 +1479,12 @@ fn checkout_session(id: &str) -> Value {
             session["last_recorded_quote"] = session["fulfillment_preview_snapshot"].clone();
             session["fulfillment_preview_snapshot"] = Value::Null;
             session["order_acknowledged_material_changes"] = json!(true);
+            session["shipping_option"] = json!("expedited");
+            // The saved address it was picked from reads differently by now.
+            session["shipping_address"] = json!({
+                "shippingAddressId": "adr_home", "name": "Demo Collector", "line1": "7 Kept Street", "city": "Evanston",
+                "state": "IL", "postalCode": "60201", "country": "US", "email": "collector@chasesets.test",
+            });
         }
         // Orders wait for payment and Payments recorded one (`chk_ordered_paid`) or cannot tell.
         "chk_ordered_paid" | "chk_ordered_unsure" => session["order_ids"] = json!(["ord_1"]),
@@ -1581,7 +1587,20 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
         });
     }
     if path == "/api/marketplace/account/checkout-payment-affordances" {
-        return Some(Json(json!({ "items": [] })).into_response());
+        // `card_keeper` saved two cards, and no bank account.
+        let saved = |id: &str, label: &str, default: bool| {
+            json!({
+                "instrument_id": id, "payment_method_category": "card", "display_label": label, "readiness": "ready",
+                "confirmation_experience": "off-session-token", "is_default": default,
+            })
+        };
+        let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        let items = if cookie.contains("chase_sets_session=card_keeper") {
+            vec![saved("ins_visa", "Visa ending in 4242", true), saved("ins_amex", "Amex ending in 0005", false)]
+        } else {
+            Vec::new()
+        };
+        return Some(Json(json!({ "items": items })).into_response());
     }
     if let Some(id) = path.strip_prefix("/api/marketplace/account/checkout/payment-start/") {
         let lost = stand.kept.lock().unwrap().contains_key(&format!("confirm:{id}"));
@@ -1665,6 +1684,12 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
         return None;
     }
     Some(match write {
+        // As Checkout refuses every review write once the orders exist.
+        "shipping-option" | "shipping-address" | "authenticity-check-opt-in" | "fulfillment-preview"
+            if id.starts_with("chk_ordered") =>
+        {
+            refusal(StatusCode::UNPROCESSABLE_ENTITY, "validation_failed", "Shipping cannot change after orders are created.")
+        }
         "shipping-address" if body.contains(r#""postalCode":"00000""#) => {
             refusal(StatusCode::UNPROCESSABLE_ENTITY, "shipping_address_unsupported", "We cannot deliver to this address.")
         }
@@ -8260,6 +8285,7 @@ async fn add_product_adds_to_a_new_or_a_recent_list_and_the_page_says_where_it_w
     let last = &reads[reads.len() - 2..];
     assert_eq!(waits_for(&last[0].headers), None, "first without the receipt: {reads:?}");
     assert_eq!(waits_for(&last[1].headers).as_deref(), Some("31"), "then, the new list not there, with it: {reads:?}");
+    assert!(text(&html).contains("Chase cards 1 line · 1 tracked"), "{html}");
 
     // A recent list: the product was on it, so its quantity grew.
     let body = save_body(&pilot, "watcher", "svl_binder", "", "3").await;
@@ -10707,7 +10733,7 @@ async fn mark_read_draws_the_feed_the_api_answered_with_and_without_a_script_red
 #[tokio::test]
 async fn a_link_to_the_retired_notification_sheet_goes_to_the_notification_center() {
     let pilot = Pilot::new().await;
-    // marketplace's account-notifications.test.tsx cases: any page, any other parameter dropped.
+    // Any page, any other parameter dropped.
     for (from, to) in [
         ("/search?notifications=feed", "/account/notifications"),
         ("/?notifications=feed", "/account/notifications"),
@@ -19322,6 +19348,9 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
                     "Offline sales require a positive whole-number quantity.",
                 ));
             }
+            if sent["note"] == "Unconfirmed" {
+                return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "offline_sale_unconfirmed", SALE_UNCONFIRMED));
+            }
             let id = path.trim_start_matches('/').trim_end_matches("/offline-sales");
             let requested = sent["quantity"].as_u64().unwrap_or_default();
             let (applied, collision) = if requested == 5 {
@@ -19798,6 +19827,34 @@ async fn a_refused_sale_is_its_dialog_again() {
     let (status, _, html) = pilot.send(post(url, "seller", &body, true)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Offline sales require a positive whole-number quantity."), "{html}");
+}
+
+/// The API's words for a sale that may already be recorded.
+const SALE_UNCONFIRMED: &str = "Press Record sale again without changing anything.";
+
+/// The browser gives a form a new key after any answer below 500, and a second key is a second sale.
+#[tokio::test]
+async fn a_sale_that_may_be_recorded_keeps_its_key_and_says_so() {
+    let pilot = Pilot::new().await;
+    for url in ["/account/inventory/items/inv_1/offline-sales?sale=inv_1", "/account/inventory/items/inv_1/sale"] {
+        let key = new_attempt();
+        let kept = format!(r#"name="idempotencyKey" data-submit value="{key}""#);
+        let body = format!(
+            "idempotencyKey={key}&quantity=2&salePriceAmount=3.5&channel=in-store&note=Unconfirmed&collisionMode=protect-orders"
+        );
+        for script in [true, false] {
+            let (status, _, html) = pilot.send(post(url, "seller", &body, script)).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{url} {script}: {html}");
+            assert!(text(&html).contains(SALE_UNCONFIRMED), "{url} {script}: {html}");
+            assert!(html.contains(&kept), "{url} {script}: {html}");
+            assert!(html.contains(r#"value="3.5""#), "as typed: {html}");
+            assert_eq!(html.contains("<html"), !script, "{url} {script}");
+        }
+        let refused = body.replace("Unconfirmed", "Refused");
+        let (status, _, html) = pilot.send(post(url, "seller", &refused, true)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!html.contains(&kept), "a refused sale was not recorded, so its form is a new one: {html}");
+    }
 }
 
 const STOCK_ITEM: &str = "/account/inventory/items/inv_1";
@@ -22712,6 +22769,87 @@ async fn a_repeat_pay_now_on_orders_waiting_for_payment_is_quoted_from_the_kept_
     let (status, _, html) = pilot.send(get("/checkout/buy/session/chk_ordered_other", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains(r#"value="fq_card""#), "no quote: {html}");
+    let page = text(&html);
+    assert!(page.contains("We can’t show your total right now"), "{page}");
+    assert!(page.contains("Check the total again, or pay from your purchases."), "{page}");
+    assert!(!page.contains("Update totals") && !html.contains(r#"data-commit="pay""#), "nothing it cannot do: {page}");
+    assert!(html.contains(r#"data-commit="refresh""#), "the way to ask again: {html}");
+    // A guest has no purchases to pay from.
+    let other = "/checkout/buy/session/chk_ordered_other";
+    let (_, _, html) = pilot.send(as_guest_with("gst_bound", Method::GET, other, "")).await;
+    let page = text(&html);
+    assert!(page.contains("If it still doesn’t show, contact support.") && !page.contains("your purchases"), "{page}");
+}
+
+/// Checkout refuses every shipping, address and preview change once the orders exist
+/// (chase-sets/chase-sets#11998): the page shows what they were made with as rows, leads with Pay
+/// now and offers no edit that would be refused. Only how to pay can still change.
+#[tokio::test]
+async fn orders_waiting_for_payment_show_their_address_and_shipping_and_offer_no_change_to_them() {
+    let at = "/checkout/buy/session/chk_ordered";
+    for guest in [false, true] {
+        let pilot = Pilot::new().await;
+        let load = |uri: &str| if guest { as_guest_with("gst_bound", Method::GET, uri, "") } else { get(uri, Some("payer")) };
+        let send = |body: &str| {
+            if guest { as_guest_with("gst_bound", Method::POST, at, body) } else { post(at, "payer", body, false) }
+        };
+        // An address that asks for a step to open gets the same page.
+        for uri in [at.to_owned(), format!("{at}?edit=delivery"), format!("{at}?edit=shipping&review=updated")] {
+            let (status, _, html) = pilot.send(load(&uri)).await;
+            assert_eq!(status, StatusCode::OK, "{html}");
+            let page = text(&html);
+            assert!(page.contains("Your order is waiting for payment"), "{guest} {page}");
+            assert!(page.contains("Ship to Demo Collector 7 Kept Street, Evanston, IL 60201, US Ready"), "{guest} {page}");
+            assert!(page.contains("Shipping Expedited Expected November 4 to November 9"), "{guest} {page}");
+            assert!(page.contains("Subtotal $620.00 Shipping $0.00 Estimated tax $0.00"), "the kept quote: {guest} {page}");
+            assert!(page.contains("Payable total $638.83"), "{guest} {page}");
+            assert!(!html.contains(r#"data-step="delivery""#) && !html.contains(r#"data-step="shipping""#), "{guest} {html}");
+            assert!(!page.contains("Edit "), "nothing to open: {guest} {page}");
+            assert!(!page.contains("change anything you need") && !page.contains("Fill in your details"), "{guest} {page}");
+            assert!(!page.contains("Update totals") && !page.contains("Totals need refresh"), "{guest} {page}");
+            assert!(!page.contains("Back to buy cart"), "the cart no longer holds it: {guest} {page}");
+            assert!(html.contains(r#"data-commit="pay""#), "{guest} {html}");
+        }
+
+        // Asking for the total again writes nothing and prices the method on screen.
+        let (_, _, html) = pilot.send(load(at)).await;
+        let field = |name: &str| format!("{name}={}", hidden(&html, name));
+        let form = |more: &str| {
+            let kept = [
+                "shippingEmail",
+                "shippingAddressId",
+                "shippingName",
+                "shippingLine1",
+                "shippingCity",
+                "shippingState",
+                "shippingPostalCode",
+                "fulfillmentPreviewRevision",
+                "acknowledgedMaterialChanges",
+            ]
+            .map(field)
+            .join("&");
+            checkout_body(&format!("{kept}&shippingOption=expedited&{more}"))
+        };
+        for intent in ["refresh-checkout-preview", "confirm-checkout"] {
+            let body = form(&format!("intent={intent}&previewPaymentMethodCategory=bank-account&{CARD_TOKEN}"));
+            let (status, headers, html) = pilot.send(send(&body)).await;
+            assert_eq!(status, StatusCode::SEE_OTHER, "{guest} {intent}: {html}");
+            assert_eq!(headers[header::LOCATION], format!("{at}?paymentMethodCategory=bank-account"), "{guest} {intent}");
+        }
+        assert!(checkout_writes(&pilot).is_empty(), "{guest} {:?}", checkout_writes(&pilot));
+        let (_, _, priced) = pilot.send(load(&format!("{at}?paymentMethodCategory=bank-account"))).await;
+        assert!(priced.contains(r#"value="fq_bank-account""#), "{guest} {priced}");
+
+        // Pay now sends the revision, acknowledgement and address the orders were made with.
+        let (status, _, answer) = pilot.send(send(&form(&format!("intent=confirm-checkout&{CARD_TOKEN}")))).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{guest} {answer}");
+        let writes = checkout_writes(&pilot);
+        assert_eq!(writes.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["confirm"], "{guest}");
+        let sent = &writes[0].1;
+        assert_eq!(sent["fulfillmentPreviewRevision"], "lowest-total#lst_seed_lugia#620.00", "{guest} {sent}");
+        assert_eq!(sent["acknowledgedMaterialChanges"], true, "{guest} {sent}");
+        assert_eq!(sent["shippingAddress"]["line1"], "7 Kept Street", "{guest} {sent}");
+    }
 }
 
 #[tokio::test]
@@ -23070,6 +23208,79 @@ async fn pay_now_with_a_saved_card_that_needs_no_secure_step_lands_on_checkout_r
     assert_eq!(checkout_writes(&pilot).last().map(|(p, _)| p.as_str()), Some("confirm"));
 }
 
+/// A buyer with saved cards pays with the one it picks, a new one or a bank account
+/// (chase-sets/chase-sets#14083): Update totals and Pay now both keep the choice.
+#[tokio::test]
+async fn a_buyer_with_saved_cards_pays_with_the_one_it_picks_a_new_one_or_a_bank_account() {
+    let pilot = Pilot::new().await;
+    let open = |query: &str| get(&format!("{CHECKOUT_SCREEN}?edit=payment{query}"), Some("card_keeper"));
+    let picked = |html: &str, value: &str| html.contains(&format!(r#"<option value="{value}" selected>"#));
+    let (status, _, html) = pilot.send(open("")).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(picked(&html, "ins_visa") && !picked(&html, "ins_amex") && !picked(&html, "__new"), "the default: {html}");
+    assert!(text(&html).contains("Use a new card"), "{html}");
+    assert!(!html.contains("card-entry-part"), "a saved card needs no card entry: {html}");
+
+    // Update totals comes back with the choice the form sent.
+    for (method, instrument, address) in [
+        ("card", "ins_amex", "paymentMethodCategory=card&savedCheckoutInstrumentId=ins_amex"),
+        ("card", "__new", "paymentMethodCategory=card&savedCheckoutInstrumentId=__new"),
+        // The saved card the form still named when the buyer picked another method.
+        ("bank-account", "ins_visa", "paymentMethodCategory=bank-account&savedCheckoutInstrumentId=ins_visa"),
+    ] {
+        let sent = format!(
+            "intent=refresh-checkout-preview&previewPaymentMethodCategory={method}&savedCheckoutInstrumentId={instrument}"
+        );
+        let (status, headers, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &checkout_body(&sent), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.contains(address), "{to}");
+    }
+
+    // So does Pay now when it writes the review again first, and a refused one drawn again.
+    let changed = "intent=confirm-checkout&savedCheckoutInstrumentId=ins_amex&shippingOption=expedited";
+    let (status, headers, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &checkout_body(changed), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.contains("review=updated") && to.contains("savedCheckoutInstrumentId=ins_amex"), "{to}");
+    let refused = checkout_body("intent=confirm-checkout&savedCheckoutInstrumentId=__new");
+    let (status, _, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &refused, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no card was entered: {html}");
+    assert!(picked(&html, "__new"), "{html}");
+
+    // A new method still has its details to enter, though the page drew an off-session one.
+    let bank = "intent=confirm-checkout&acceleratedSavedPayment=true&savedCheckoutInstrumentId=__new\
+                &previewPaymentMethodCategory=bank-account&paymentMethodCategory=bank-account\
+                &marketplaceCheckoutFeeQuoteFingerprint=fq_bank-account";
+    let (status, headers, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &checkout_body(bank), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(!to.contains("/confirmation"), "{to}");
+
+    // The other saved card: its row, and the form sends it.
+    let chosen = "paymentMethodCategory=card&savedCheckoutInstrumentId=ins_amex";
+    let (_, _, html) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?{chosen}"), Some("card_keeper"))).await;
+    assert_eq!(hidden(&html, "savedCheckoutInstrumentId"), "ins_amex", "{html}");
+    assert!(text(&html).contains("Payment Amex ending in 0005"), "{html}");
+    assert!(html.contains(&format!("{}&amp;edit=payment", chosen.replace('&', "&amp;"))), "Edit keeps it: {html}");
+
+    // A new card: the card entry, and the choice to save it.
+    let (_, _, html) = pilot.send(open("&paymentMethodCategory=card&savedCheckoutInstrumentId=__new")).await;
+    assert!(picked(&html, "__new") && !picked(&html, "ins_visa"), "{html}");
+    assert!(html.contains("card-entry-part") && html.contains(r#"name="savePaymentMethodForFuture""#), "{html}");
+    let body = checkout_body(&format!("intent=confirm-checkout&savedCheckoutInstrumentId=__new&{CARD_TOKEN}"));
+    let (status, _, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let writes = checkout_writes(&pilot);
+    let (_, sent) = writes.iter().rfind(|(p, _)| p == "confirm").unwrap();
+    assert!(sent["savedCheckoutInstrumentId"].is_null() && sent["confirmationTokenId"].is_string(), "{sent}");
+
+    // A bank account, with none saved: it is not swapped for the saved card.
+    let (_, _, html) = pilot.send(open("&paymentMethodCategory=bank-account&savedCheckoutInstrumentId=ins_visa")).await;
+    assert!(picked(&html, "bank-account"), "{html}");
+    assert!(html.contains(r#"value="fq_bank-account""#) && !html.contains("Visa ending in 4242"), "{html}");
+}
+
 #[tokio::test]
 async fn a_new_card_is_entered_in_the_payment_step_and_pay_now_waits_for_it() {
     let pilot = Pilot::new().await;
@@ -23084,6 +23295,7 @@ async fn a_new_card_is_entered_in_the_payment_step_and_pay_now_waits_for_it() {
     // Pay now is off until the fields are ready, in the form and in the bar.
     assert_eq!(html.matches(r#"data-commit="pay" disabled"#).count(), 2, "{html}");
     assert!(text(&html).contains("Entering payment details needs JavaScript."), "the noscript note: {html}");
+    assert!(html.contains("The payment form did not load."), "what the script says when Stripe does not load: {html}");
 
     // Another method, or no Stripe key: no card entry, and Pay now is on.
     let (_, _, html) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?paymentMethodCategory=bank-account"), Some("payer"))).await;
@@ -23176,6 +23388,8 @@ async fn orders_waiting_for_payment_go_to_the_payment_payments_recorded_or_hold_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("We could not confirm whether your order went through."), "{html}");
     assert!(!html.contains("card-entry-part") && !html.contains(r#"data-commit="pay">"#), "{html}");
+    let page = text(&html);
+    assert!(!page.contains("waiting for payment") && !page.contains("nothing was charged"), "it cannot tell: {page}");
 
     // No orders yet: Payments is not asked.
     let (_, _, _) = pilot.send(get(CHECKOUT_SCREEN, Some("payer"))).await;
@@ -28013,7 +28227,9 @@ async fn a_guest_sees_their_sell_list_with_the_standard_terms_and_continues_to_r
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Your Sell List is empty"), "{html}");
+    let page = text(&html);
+    assert!(page.contains("Your Sell List is empty"), "{html}");
+    assert!(!page.contains("Create an account to sell these"), "nothing is listed to sell: {page}");
     assert!(sell_list_calls(&pilot).is_empty(), "no guest list, no read");
 
     let (status, _, html) = pilot.send(with_guest(get(SELL_LIST_PAGE, None), None, "anon_one")).await;

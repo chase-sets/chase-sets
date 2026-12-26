@@ -171,6 +171,17 @@ fn optional(value: &Value) -> Result<Option<&str>, Stop> {
     }
 }
 
+/// What the checkout hold a request names is to its order.
+#[derive(Debug, PartialEq)]
+pub enum Convert {
+    /// The order's own already.
+    Converted,
+    Append(Decision),
+    /// Never placed, ended, another order's or for other stock: the request
+    /// takes free stock like one that names no hold.
+    Unavailable,
+}
+
 /// What a request's hold and item allow.
 #[derive(Debug, PartialEq)]
 pub enum Place {
@@ -242,14 +253,16 @@ impl Request<'_> {
             && stock::whole(hold.quantity) == Some(self.quantity)
     }
 
-    /// `planConvertCheckoutHold`. `None` when the hold is already the order's.
-    pub fn convert(&self, history: &[Fact], now: &str) -> Result<Option<Decision>, Stop> {
-        let hold = hold(history)?.ok_or(Stop::Poison)?;
+    /// `planConvertCheckoutHold`.
+    pub fn convert(&self, history: &[Fact], now: &str) -> Result<Convert, Stop> {
+        let Some(hold) = hold(history)? else {
+            return Ok(Convert::Unavailable);
+        };
         if self.reserved_by(&hold) {
-            return Ok(None);
+            return Ok(Convert::Converted);
         }
         if !self.same_stock(&hold) || hold.purpose != "checkout" {
-            return Err(Stop::Poison);
+            return Ok(Convert::Unavailable);
         }
         let payload = json!({
             "holdId": text(hold.id)?,
@@ -259,7 +272,7 @@ impl Request<'_> {
             "expiresAt": null,
         });
         let kind = CONVERTED;
-        Ok(Some(Decision { kind, payload }))
+        Ok(Convert::Append(Decision { kind, payload }))
     }
 
     /// Whether `planCreateHold` finds the hold placed already. Another one of

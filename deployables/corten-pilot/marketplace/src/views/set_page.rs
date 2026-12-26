@@ -1,7 +1,6 @@
-//! A set's page, after discovery's `routes/set.tsx`: the game, the set's name and what is known
-//! of it (its card count, cataloged items, code and release date), and its cataloged items as
-//! cards, with a link to all of them in search when the API sent only the first; or, with none
-//! yet, an empty state that offers the marketplace.
+//! A set's page: the game, the set's name and what is known of it (its card count, cataloged items,
+//! code and release date), and its cataloged items as cards, with a link to all of them in search
+//! when the API sent only the first; or, with none yet, an empty state that offers the marketplace.
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},

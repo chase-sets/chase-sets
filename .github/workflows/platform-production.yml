@@ -93,11 +93,6 @@ on:
         required: false
         default: ""
         type: string
-      decommission_plan_only:
-        description: Run exact live read-only staging and production App Platform decommission plans. Never applies.
-        required: false
-        default: false
-        type: boolean
       reconcile_marker_only:
         description: Repair only the retained production marker from exact source authority. Never deploys.
         required: false
@@ -120,194 +115,15 @@ permissions:
   checks: read
   pull-requests: read
 
+# Every dispatched release and recovery shares the registry-mutation lane: GitHub keeps
+# one running and one latest pending member, and never cancels the immutable active
+# release. Keep the group a plain constant. "Mark production release" accepts a waiting
+# run only when its definition names this group literally.
 concurrency:
-  # Dispatched automatic, manual, recovery, and emergency releases share the
-  # registry-mutation lane: GitHub keeps one running and one
-  # latest pending member, and never cancels the immutable active release. The
-  # read-only decommission plan has its own ref-scoped lane and cannot delay or join
-  # a registry/deployment mutation.
-  group: ${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}
+  group: platform-registry-mutation
   cancel-in-progress: false
 
 jobs:
-  decommission-live-plan:
-    name: App Platform Decommission Live Plans
-    if: github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
-    permissions:
-      contents: read
-    env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        with:
-          ref: ${{ inputs.release_ref || github.sha }}
-
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        with:
-          terraform_wrapper: false
-
-      - name: Prepare Terraform provider cache
-        run: |
-          mkdir -p "$RUNNER_TEMP/terraform-providers"
-          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
-
-      - name: Restore locked Terraform providers
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/terraform-providers
-          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('infrastructure/digitalocean/*/.terraform.lock.hcl') }}
-          restore-keys: |
-            terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-
-      - name: Plan retained diagnostic DNS state
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        run: |
-          set -euo pipefail
-          artifact_root="${GITHUB_WORKSPACE}/artifacts/decommission-live-plans"
-          mkdir -p "$artifact_root"
-
-          for environment in staging production; do
-            root="infrastructure/digitalocean/environment-dns"
-            state_key="environment-dns/${environment}.tfstate"
-            (
-              cd "$root"
-              ../../../scripts/terraform-init-with-retry.sh                 -reconfigure                 -backend-config=bucket=chase-sets-terraform-state                 -backend-config=key="$state_key"                 -backend-config=region=us-east-1                 -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}'                 -backend-config=skip_credentials_validation=true                 -backend-config=skip_metadata_api_check=true                 -backend-config=skip_region_validation=true                 -backend-config=skip_requesting_account_id=true                 -backend-config=use_path_style=true                 -backend-config=use_lockfile=true
-            )
-
-            state_file="${RUNNER_TEMP}/environment-dns-${environment}.tfstate"
-            plan_json="${RUNNER_TEMP}/${environment}-environment-dns-plan.json"
-            terraform -chdir="$root" state pull > "$state_file"
-            target="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and .name == "doks_ingress_shadow") | .instances[]?.attributes.value) // empty' "$state_file")"
-            project_id="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_project_resources") | .instances[]?.attributes.project) // empty' "$state_file")"
-            google_dkim="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and .name == "google_workspace_dkim") | .instances[]?.attributes.value) // empty' "$state_file")"
-            marketplace_enabled=false
-            if [ "$environment" = production ]; then
-              marketplace_enabled="$(jq -r 'any(.resources[]? | select(.type == "digitalocean_record" and .name == "doks_ingress_shadow") | .instances[]?; .index_key == "marketplace")' "$state_file")"
-            fi
-
-            TF_VAR_environment="$environment"             TF_VAR_environment_project_id="$project_id"             TF_VAR_doks_ingress_target="$target"             TF_VAR_google_workspace_dkim_txt_value="$google_dkim"             TF_VAR_production_marketplace_public_enabled="$marketplace_enabled"               terraform -chdir="$root" plan -lock=false -out="${environment}-environment-dns.tfplan"
-            terraform -chdir="$root" show -no-color "${environment}-environment-dns.tfplan"               > "$artifact_root/${environment}-environment-dns-plan.txt"
-            terraform -chdir="$root" show -json "${environment}-environment-dns.tfplan"               > "$plan_json"
-            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-environment-dns-delete-set.txt"
-            test ! -s "$artifact_root/${environment}-environment-dns-delete-set.txt"
-            rm -f "$state_file" "$plan_json" "$root/${environment}-environment-dns.tfplan"
-          done
-
-      - name: Plan retired staging and production applications
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          PRODUCTION_MARKETPLACE_PUBLIC_ENABLED: ${{ vars.PRODUCTION_MARKETPLACE_PUBLIC_ENABLED || 'false' }}
-        run: |
-          set -euo pipefail
-          artifact_root="${GITHUB_WORKSPACE}/artifacts/decommission-live-plans"
-          expected_delete='digitalocean_app.platform'
-          expected_fingerprint='sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29'
-
-          for environment in staging production; do
-            root="infrastructure/digitalocean/platform"
-            state_key="landing/${environment}.tfstate"
-            (
-              cd "$root"
-              ../../../scripts/terraform-init-with-retry.sh                 -reconfigure                 -backend-config=bucket=chase-sets-terraform-state                 -backend-config=key="$state_key"                 -backend-config=region=us-east-1                 -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}'                 -backend-config=skip_credentials_validation=true                 -backend-config=skip_metadata_api_check=true                 -backend-config=skip_region_validation=true                 -backend-config=skip_requesting_account_id=true                 -backend-config=use_path_style=true                 -backend-config=use_lockfile=true
-            )
-
-            state_file="${RUNNER_TEMP}/platform-${environment}.tfstate"
-            plan_json="${RUNNER_TEMP}/${environment}-platform-plan.json"
-            terraform -chdir="$root" state pull > "$state_file"
-            target="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and (.name == "app_serving" or .name == "doks_apex")) | .instances[]?.attributes.value) // empty' "$state_file")"
-            project_id="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_project_resources") | .instances[]?.attributes.project) // empty' "$state_file")"
-            alert_emails="$(jq -c '[.resources[]?.instances[]?.attributes | ((.alerts? // []) + (.notifications? // []))[]?.email[]?] | unique' "$state_file")"
-            marketplace_record_present=false
-            marketplace_served=false
-            marketplace_public=false
-            has_checkout_pool=false
-            runtime_profile=landing
-            if [ "$environment" = "production" ]; then
-              marketplace_record_present="$(jq -r 'any(.resources[]? | select(.type == "digitalocean_record" and .name == "app_serving") | .instances[]?; .index_key == "marketplace")' "$state_file")"
-              marketplace_public="${PRODUCTION_MARKETPLACE_PUBLIC_ENABLED:-false}"
-              has_checkout_pool="$(jq -r 'any(.resources[]? | select(.type == "digitalocean_database_connection_pool" and .name == "contexts") | .instances[]?; .index_key == "checkout")' "$state_file")"
-              if [ "$marketplace_public" = "true" ]; then
-                runtime_profile=public
-              elif [ "$has_checkout_pool" = "true" ]; then
-                runtime_profile=proof
-              fi
-              if [ "$marketplace_record_present" = "true" ] && [ "$marketplace_public" = "false" ]; then
-                marketplace_served=true
-              fi
-            fi
-            if [ -z "$target" ]; then
-              echo "${environment} platform state did not expose its live DOKS target." >&2
-              exit 1
-            fi
-
-            TF_VAR_environment="$environment"             TF_VAR_environment_project_id="$project_id"             TF_VAR_doks_ingress_target="$target"             TF_VAR_alert_emails="$alert_emails"             TF_VAR_production_runtime_profile="$runtime_profile"             TF_VAR_production_marketplace_served="$marketplace_served"             TF_VAR_production_marketplace_public_enabled="$marketplace_public"             TF_VAR_observability_otlp_headers=plan-only-placeholder               terraform -chdir="$root" plan -lock=false -out="${environment}-platform.tfplan"
-            terraform -chdir="$root" show -no-color "${environment}-platform.tfplan"               > "$artifact_root/${environment}-platform-plan.txt"
-            terraform -chdir="$root" show -json "${environment}-platform.tfplan"               > "$plan_json"
-            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-platform-delete-set.txt"
-            test "$(cat "$artifact_root/${environment}-platform-delete-set.txt")" = "$expected_delete"
-            node scripts/terraform-plan-inspection.mjs fingerprint-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-platform-fingerprint.txt"
-            test "$(cat "$artifact_root/${environment}-platform-fingerprint.txt")" = "$expected_fingerprint"
-            rm -f "$state_file" "$plan_json" "$root/${environment}-platform.tfplan"
-          done
-
-      - name: Summarize and upload decommission plans
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        run: |
-          {
-            echo '## App Platform decommission live plans'
-            echo
-            echo "- Production approval delete-set: \`digitalocean_app.platform\` (\`landing/production.tfstate\`)"
-            echo "- Production fingerprint: \`sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29\`"
-            echo "- Production plan also removes two inert \`terraform_data\` cutover markers, which the approval contract intentionally excludes:"
-            echo "  - \`terraform_data.production_app_platform_parking_preparation[0]\`"
-            echo "  - \`terraform_data.production_serving_dns_ttl_preparation[0]\`"
-            echo "- Staging delete-set: \`digitalocean_app.platform\` (\`landing/staging.tfstate\`)"
-            echo '- Retained diagnostic DNS delete-set: empty'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        with:
-          name: app-platform-decommission-live-plans
-          path: artifacts/decommission-live-plans/*.txt
-          if-no-files-found: error
-          retention-days: 30
-
   resolve-release:
     name: Resolve Release
     runs-on: ubuntu-latest
@@ -316,7 +132,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (inputs.staging_recovery_only == true ||
        inputs.staging_recovery_image_digests != '' ||
-       (inputs.decommission_plan_only != true && inputs.reconcile_marker_only != true))
+       inputs.reconcile_marker_only != true)
     permissions:
       actions: read
       checks: read
@@ -346,7 +162,7 @@ jobs:
           DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
           RELEASE_REF: ${{ inputs.release_ref }}
           FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
-          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.decommission_plan_only == true || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
+          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
         run: |
           set -euo pipefail
           if [[ "$STAGING_RECOVERY_ONLY" != true ||
@@ -499,7 +315,7 @@ jobs:
     name: Reconcile Production Marker Only
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.decommission_plan_only != true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
     environment: production
     concurrency:
       group: platform-deploy-production
@@ -540,7 +356,6 @@ jobs:
           RECOVERY_REASON: ${{ inputs.recovery_reason }}
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
           EMERGENCY_REFERENCE: ${{ inputs.emergency_reference }}
-          DECOMMISSION_PLAN_ONLY: ${{ inputs.decommission_plan_only == true && 'true' || 'false' }}
           MARKER_RECOVERY_REASON: ${{ inputs.reason }}
           CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
           CIRCUIT_REASON: ${{ inputs.circuit_reason }}
@@ -551,7 +366,7 @@ jobs:
           [ "$RELEASE_REF" = main ] || { echo "marker-only recovery requires release_ref=main" >&2; exit 1; }
           [ -z "$DISPATCH_RUN_ID" ] && [ -z "$DISPATCH_ATTEMPT" ] || { echo "marker-only recovery rejects ordinary dispatch provenance" >&2; exit 1; }
           [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] && [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = false ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
-          [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] && [ "$DECOMMISSION_PLAN_ONLY" = false ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
+          [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
           [ -z "$CIRCUIT_ISSUE_NUMBER" ] && [ -z "$CIRCUIT_REASON" ] || { echo "marker-only recovery rejects circuit inputs" >&2; exit 1; }
           [ -n "$MARKER_RECOVERY_REASON" ] || { echo "marker-only recovery requires an audited reason" >&2; exit 1; }
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -759,72 +574,19 @@ jobs:
         id: release_image
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/release-health
-          release_commit="${{ needs.resolve-release.outputs.release_commit }}"
-          registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]' || true)"
-          if [[ "$STAGING_RECOVERY_ONLY" = true && "$registry_name" != "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" ]]; then
-            echo "Staging-only recovery requires the existing release registry." >&2
-            exit 1
-          fi
-          if [ -z "$registry_name" ]; then
-            echo "DigitalOcean registry is absent; create-only fallback is not a registry image write and remains covered by the writer census."
-            doctl registry create "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" --region nyc3
-            registry_name="$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK"
-          fi
-
-          doctl registry login --expiry-seconds 3600 --read-only="$STAGING_RECOVERY_ONLY"
-          image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${release_commit}"
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
-            echo "Release image ${image} already exists; skipping rebuild."
-            echo "built=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
-            echo "Staging-only recovery cannot rebuild or promote a missing release image." >&2
-            exit 1
-          fi
-
-          release_tree="$(git rev-parse 'HEAD^{tree}')"
-          tree_image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:tree-${release_tree}"
-          if docker buildx imagetools inspect "$tree_image" >/dev/null 2>&1; then
-            tree_digest="$(docker buildx imagetools inspect "$tree_image" --format '{{.Manifest.Digest}}')"
-            node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
-              --registry="$registry_name" \
-              --out=artifacts/release-health/registry-gc-gate.json
-            docker buildx imagetools create --tag "$image" "$tree_image"
-            release_digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
-            if [ "$release_digest" != "$tree_digest" ]; then
-              echo "Promoted release image digest ${release_digest} did not match merge-queue tree image digest ${tree_digest}." >&2
-              exit 1
-            fi
-            echo "Promoted merge-queue validated image ${tree_image}@${tree_digest} to ${image}@${release_digest}; skipping rebuild and boot smoke."
-            echo "built=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Reuse the native host from the nearest earlier release: its image carries inline cache
-          # metadata, so this needs no cache storage. Without one, everything builds from cold.
-          cache_from=()
-          for commit in $(git rev-list --first-parent --skip=1 --max-count=12 HEAD); do
-            previous_image="${image%:*}:${commit}"
-            if docker buildx imagetools inspect "$previous_image" >/dev/null 2>&1; then
-              cache_from=(--cache-from "type=registry,ref=${previous_image}")
-              break
-            fi
-          done
-          echo "Build cache source: ${cache_from[*]:-none}"
-          docker buildx build \
-            --pull \
-            "${cache_from[@]}" \
-            --cache-to type=inline \
-            --load \
-            --tag "$image" \
-            .
-          echo "built=true" >> "$GITHUB_OUTPUT"
+          # A recovery can build a release older than this script, so it comes from the workflow's commit. The shallow
+          # checkout may lack that commit. When it has it, fetching again would cut the history the cache lookup needs.
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
+            || git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          builder="$RUNNER_TEMP/release-image"
+          mkdir -p "$builder"
+          git archive "$GITHUB_SHA" scripts/build-release-image.mjs | tar -x -C "$builder"
+          cd "$builder"
+          node scripts/build-release-image.mjs "$GITHUB_WORKSPACE"
 
       - name: Boot smoke release image
         if: steps.release_image.outputs.built == 'true'
@@ -1189,9 +951,6 @@ jobs:
         id: managed_postgres_ca
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1358,9 +1117,6 @@ jobs:
       - name: Configure managed Postgres CA reconciliation Kubernetes context
         working-directory: infrastructure/digitalocean/doks
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1392,9 +1148,6 @@ jobs:
         id: managed_postgres_ca
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1549,41 +1302,24 @@ jobs:
       ARGO_ROLLOUTS_ENABLED: ${{ vars.STAGING_ARGO_ROLLOUTS_ENABLED == 'true' && 'true' || 'false' }}
       BETA_WAVE_SIZE: ${{ vars.BETA_WAVE_SIZE || '100' }}
       BETA_WAVE_ROLLOUT_EXPOSURE_PERCENT: ${{ vars.BETA_WAVE_ROLLOUT_EXPOSURE_PERCENT || '10' }}
-      # The same checked-in approval gates an identical retired App Platform
-      # delete address and fingerprint in both long-lived environment states.
+      # The same checked-in approval gates destructive changes in both long-lived environment states.
       DESTRUCTIVE_CHANGE_ALLOW_FILE: .github/deployment/production-destructive-change-approved.md
       # DOKS ingress load balancer IPv4 for live serving and retained diagnostics.
       DOKS_INGRESS_TARGET: ${{ vars.DOKS_INGRESS_TARGET || '' }}
       TF_VAR_doks_ingress_target: ${{ vars.DOKS_INGRESS_TARGET || '' }}
     steps:
       - name: Record staging start
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging_started
         run: echo "started_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
 
       - name: Configure Git defaults
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: git config --global init.defaultBranch main
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         with:
           fetch-depth: 0
 
       - name: Check out release commit
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
           release_commit="${{ needs.resolve-release.outputs.release_commit }}"
@@ -1597,9 +1333,6 @@ jobs:
       - name: Validate staging configuration
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1613,17 +1346,9 @@ jobs:
           node scripts/deployment-configuration.mjs --environment staging
 
       - uses: ./.github/actions/setup-pnpm-workspace
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
 
       - name: Install dependencies
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: pnpm install --frozen-lockfile
 
@@ -1632,9 +1357,6 @@ jobs:
         with:
           terraform_wrapper: false
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           NODE_OPTIONS: --no-deprecation
 
       - name: Prepare Terraform provider cache
@@ -1655,19 +1377,12 @@ jobs:
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           NODE_OPTIONS: --no-deprecation
         with:
           version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Package staged doctl binary
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
@@ -1678,10 +1393,6 @@ jobs:
           ./artifacts/deploy-tools/doctl/doctl version
 
       - name: Upload staged doctl binary
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -1694,9 +1405,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -1713,19 +1421,11 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Terraform format staging environment DNS
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         run: terraform fmt -check -recursive
 
       - name: Terraform validate staging environment DNS
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         run: terraform validate
@@ -1737,9 +1437,6 @@ jobs:
         id: activate_release
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ needs.build-image.outputs.platform_image_digest }}
           RECOVERY_PLATFORM_DIGEST: ${{ needs.resolve-release.outputs.recovery_platform_digest }}
@@ -1789,9 +1486,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         id: image
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           ACTIVE_RELEASE_IMAGE: ${{ needs.build-image.outputs.platform_image }}
           ACTIVE_RELEASE_IMAGE_DIGEST: ${{ steps.activate_release.outputs.active_image_digest }}
         run: |
@@ -1816,9 +1510,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -1835,10 +1526,6 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Terraform format
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
@@ -1884,10 +1571,6 @@ jobs:
             "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform/artifacts/terraform-plans/staging-tfplan.json"
 
       - name: Upload staging Terraform plan
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false' && steps.terraform_plan.outputs.plan_written == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -1965,10 +1648,6 @@ jobs:
         run: node ./scripts/preview-wildcard-certificate.mjs converge
 
       - name: Install Argo Rollouts kubectl plugin for staging
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -1982,10 +1661,6 @@ jobs:
           "$binary" version >/dev/null 2>&1 || "$binary" --help >/dev/null
 
       - name: Install Argo Rollouts controller and CRDs for staging
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -2013,9 +1688,6 @@ jobs:
       - name: Export staging Kubernetes database URLs
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DEPLOYMENT_ENVIRONMENT: staging
@@ -2040,7 +1712,6 @@ jobs:
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
@@ -2084,9 +1755,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2139,9 +1807,6 @@ jobs:
         id: staging_kubernetes_deploy
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           PLATFORM_IMAGE_REF: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
@@ -2190,10 +1855,6 @@ jobs:
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
       - name: Capture staging Kubernetes deploy diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
@@ -2204,10 +1865,6 @@ jobs:
             --out artifacts/release-health/staging-kubernetes-deploy-diagnostics.json || true
 
       - name: Upload staging Kubernetes deploy diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -2219,9 +1876,6 @@ jobs:
       - name: Wait for staging ingress URLs
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -2238,9 +1892,6 @@ jobs:
         if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
         continue-on-error: true
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           PLATFORM_IMAGE: ${{ steps.image.outputs.image }}
@@ -2259,9 +1910,6 @@ jobs:
         timeout-minutes: 12
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           TF_VAR_google_social_login_client_id: ${{ secrets.GOOGLE_SOCIAL_LOGIN_CLIENT_ID || '' }}
@@ -2289,10 +1937,6 @@ jobs:
           node scripts/staging-live-hosts.mjs smoke "$GITHUB_WORKSPACE"
 
       - name: Resolve Playwright Chromium version
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging-playwright-chromium
         if: env.SHOULD_DEPLOY != 'false'
         run: |
@@ -2305,10 +1949,6 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright Chromium for staging critical flows
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging-playwright-chromium-cache
         if: env.SHOULD_DEPLOY != 'false'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -2355,9 +1995,6 @@ jobs:
           KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig
           EXPECTED_RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           EXPECTED_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2410,9 +2047,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           GUEST_BUY_NOW_PROBE_ITEM_PATH: ${{ vars.STAGING_GUEST_BUY_NOW_CANARY_ITEM_PATH || '' }}
@@ -2441,10 +2075,6 @@ jobs:
           node scripts/staging-buy-now-probes.mjs "$GITHUB_WORKSPACE"
 
       - name: Upload staging blocking probe release-health evidence
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -2454,10 +2084,6 @@ jobs:
             artifacts/release-health/account-buy-now-freshness-probe.json
 
       - name: Upload staging Buy Now probe evidence
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false' && (steps.projection_convergence_gate.conclusion != 'skipped' || steps.buy_now_probes.conclusion != 'skipped')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -2474,9 +2100,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           SMOKE_REGISTER_SELLER: "true"
@@ -2512,10 +2135,6 @@ jobs:
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
       - name: Promote staging Argo Rollouts
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -2526,10 +2145,6 @@ jobs:
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
       - name: Abort staging Argo Rollouts
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           pnpm run platform:kubernetes-deployment -- abort \
@@ -2587,9 +2202,6 @@ jobs:
 
       - name: Classify staging deployment failure
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DEPLOY_ROOT_CAUSE_PHASE: ${{ steps.agent_grant_revocation_activation.outcome == 'failure' && 'agent-grant-revocation-activation' || steps.staging_postgres_writability.outcome == 'failure' && 'staging-database-writability' || 'staging-deploy' }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         id: staging_failure_classification
@@ -2612,10 +2224,6 @@ jobs:
             --format github-output >> "$GITHUB_OUTPUT"
 
       - name: Upload staging deployment root cause
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -2625,10 +2233,6 @@ jobs:
           retention-days: 30
 
       - name: Mark staging applied
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging_applied
         if: env.SHOULD_DEPLOY != 'false'
         run: |
@@ -2636,10 +2240,6 @@ jobs:
           echo "applied=true" >> "$GITHUB_OUTPUT"
 
       - name: Record staging completion
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging_completed
         if: env.SHOULD_DEPLOY != 'false'
         run: echo "completed_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
@@ -2968,25 +2568,13 @@ jobs:
       PRODUCTION_MARKER_RETRY_ATTEMPT: ${{ github.run_attempt != '1' && 'true' || 'false' }}
     steps:
       - name: Configure Git defaults
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: git config --global init.defaultBranch main
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         with:
           fetch-depth: 0
 
       - name: Check out release commit
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
           release_commit="${{ needs.resolve-release.outputs.release_commit }}"
@@ -2998,10 +2586,6 @@ jobs:
           fi
 
       - name: Record production start
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: production_started
         if: env.SHOULD_DEPLOY != 'false'
         run: echo "started_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
@@ -3010,9 +2594,6 @@ jobs:
         id: release_lock
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_ENVIRONMENT: production
@@ -3030,9 +2611,6 @@ jobs:
           CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE":') }}
           CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE":') }}
           CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE":') }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -3047,17 +2625,9 @@ jobs:
           node scripts/deployment-configuration.mjs --environment production --release "$GITHUB_WORKSPACE"
 
       - uses: ./.github/actions/setup-pnpm-workspace
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
 
       - name: Install dependencies
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: pnpm install --frozen-lockfile
 
@@ -3066,9 +2636,6 @@ jobs:
         with:
           terraform_wrapper: false
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           NODE_OPTIONS: --no-deprecation
 
       - name: Prepare Terraform provider cache
@@ -3087,10 +2654,6 @@ jobs:
             terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - name: Download staged doctl binary
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -3100,9 +2663,6 @@ jobs:
       - name: Install staged doctl binary
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
@@ -3112,10 +2672,6 @@ jobs:
           "$RUNNER_TEMP/doctl" auth init --access-token "$DIGITALOCEAN_ACCESS_TOKEN"
 
       - name: Verify promoted platform runtime image
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         id: image
         run: |
@@ -3152,9 +2708,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -3171,10 +2724,6 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Validate production environment DNS
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         run: |
@@ -3221,9 +2770,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -3240,10 +2786,6 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Terraform format
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
@@ -3273,10 +2815,6 @@ jobs:
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload production Terraform plan
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false' && steps.terraform_plan.outputs.plan_written == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -3291,9 +2829,6 @@ jobs:
         # deploys sweep their own expired forks before creating a new one.
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES: ${{ vars.PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES || '' }}
         run: |
@@ -3318,9 +2853,6 @@ jobs:
         id: production_restore_point
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_MODE: ${{ steps.release_lock.outputs.release_mode || 'normal' }}
           EMERGENCY_RELEASE_REFERENCE: ${{ steps.release_lock.outputs.emergency_reference || '' }}
@@ -3331,49 +2863,12 @@ jobs:
           PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: ${{ vars.PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY || '' }}
         run: |
           set -euo pipefail
-          pre_migrate_state_key="${PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY:-}"
-          production_marker_commit=""
-          if [ -z "$pre_migrate_state_key" ]; then
-            git fetch origin production || true
-            production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
-            if [ -n "$production_marker_commit" ]; then
-              echo "Using production marker commit and Helm revision as restore-point pre-migrate state key."
-            fi
-          fi
-          if [ -z "$pre_migrate_state_key" ] && [ -z "$production_marker_commit" ] && [ "$PRODUCTION_DB_RESTORE_POINT_BYPASS" != "true" ] && [ "$PRODUCTION_DB_RESTORE_POINT_SKIP" != "true" ]; then
-            echo "Production marker did not resolve; refusing to continue without a pre-migrate restore-point state key." >&2
-            exit 1
-          fi
-
-          source_cluster_id="$(terraform output -raw postgres_cluster_id 2>/dev/null || true)"
-          if [ -z "$source_cluster_id" ]; then
-            database_cluster_address="$(
-              terraform state list 2>/dev/null \
-                | awk '/(^|\.)digitalocean_database_cluster\./ { print; exit }' \
-                || true
-            )"
-            if [ -n "$database_cluster_address" ]; then
-              echo "Using production database cluster Terraform state address ${database_cluster_address}."
-              source_cluster_id="$(
-                terraform state show -no-color "$database_cluster_address" 2>/dev/null \
-                  | awk -F '=' '{ key = $1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", key); if (key == "id") { value = $2; gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value); print value; exit } }' \
-                  || true
-              )"
-            fi
-          fi
-          if [ -z "$source_cluster_id" ] && [ -f tfplan ]; then
-            source_cluster_id="$(
-              node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan 2>/dev/null \
-                || true
-            )"
-            if [ -n "$source_cluster_id" ]; then
-              echo "Using production database cluster id from Terraform plan."
-            fi
-          fi
-          if [ -z "$source_cluster_id" ] && [ "$PRODUCTION_DB_RESTORE_POINT_BYPASS" != "true" ] && [ "$PRODUCTION_DB_RESTORE_POINT_SKIP" != "true" ]; then
-            echo "Production Terraform state did not expose postgres_cluster_id; refusing to continue without a pre-migrate restore point." >&2
-            exit 1
-          fi
+          # The script refuses the release when the cluster is unknown, or when there is neither a marker nor a fixed key.
+          git fetch origin production || true
+          production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
+          # This step gets no Terraform state credentials. The saved plan names the cluster without them.
+          source_cluster_id="$(node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan 2>/dev/null || true)"
+          [ -n "$source_cluster_id" ] || echo "::warning::The saved plan did not name the production database cluster."
 
           cd ../../..
           # The release can be older than the options below, so the script comes from the workflow's commit.
@@ -3388,7 +2883,6 @@ jobs:
           cd "$restore_point_tool"
           node ./scripts/production-db-restore-point.mjs \
             --source-cluster-id "$source_cluster_id" \
-            --pre-migrate-state-key "$pre_migrate_state_key" \
             --production-marker-commit "$production_marker_commit" \
             --helm-release "$CHASE_SETS_HELM_RELEASE" \
             --helm-namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
@@ -3396,10 +2890,6 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Install Argo Rollouts kubectl plugin for production
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -3415,9 +2905,6 @@ jobs:
       - name: Install production DOKS ingress and certificate add-ons
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
@@ -3470,9 +2957,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         id: rollback_target
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           REGISTRY_GC_GATE_OUT: artifacts/release-health/registry-gc-gate.json
           GITHUB_TOKEN: ${{ github.token }}
@@ -3602,9 +3086,6 @@ jobs:
       - name: Export production Kubernetes database URLs
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DEPLOYMENT_ENVIRONMENT: production
@@ -3636,7 +3117,6 @@ jobs:
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
@@ -3680,9 +3160,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -3695,9 +3172,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         id: rollback_readiness
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           ROLLBACK_READINESS_OUT: artifacts/release-health/production-rollback-readiness.json
           RECOVERY_MODE: rollback
           ROLLBACK_TARGET_COMMIT: ${{ steps.rollback_target.outputs.last_known_good_commit }}
@@ -3719,9 +3193,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         env:
           PRODUCTION_RUNTIME_SECRET_REVISION: ${{ github.run_id }}-${{ github.run_attempt }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           PLATFORM_IMAGE_REF: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
@@ -3875,10 +3346,6 @@ jobs:
             "${admission_retry_args[@]}"
 
       - name: Capture production Kubernetes deploy diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
@@ -3889,10 +3356,6 @@ jobs:
             --out artifacts/release-health/production-kubernetes-deploy-diagnostics.json || true
 
       - name: Upload production Kubernetes deploy diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -3903,9 +3366,6 @@ jobs:
 
       - name: Verify production DOKS live hosts and certificate
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_DOKS_INGRESS_TARGET != ''
@@ -3944,9 +3404,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -4033,9 +3490,6 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -4054,9 +3508,6 @@ jobs:
         id: readiness_gate
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           READINESS_GATE_SOURCE_CONTEXTS: ${{ vars.PRODUCTION_READINESS_GATE_SOURCE_CONTEXTS || 'checkout,public-presence' }}
           READINESS_GATE_BUDGET_MS: ${{ vars.PRODUCTION_READINESS_GATE_BUDGET_MS || '300000' }}
         run: |
@@ -4080,9 +3531,6 @@ jobs:
       - name: Remove managed Postgres CA
         if: always() && env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           MANAGED_POSTGRES_CA_PATH: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
         run: rm -f -- "$MANAGED_POSTGRES_CA_PATH"
 
@@ -4091,9 +3539,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
@@ -4153,9 +3598,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -4180,10 +3622,6 @@ jobs:
           echo "Stage 1 production canary verified ${#canary_urls[@]} synthetic/operator-safe endpoints."
 
       - name: Promote production Argo Rollouts
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -4220,10 +3658,6 @@ jobs:
           retention-days: 30
 
       - name: Abort production Argo Rollouts
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           node ./scripts/agent-grant-revocation-release.mjs check-rollback \
@@ -4235,10 +3669,6 @@ jobs:
             --rollouts-enabled true || true
 
       - name: Capture post-cutover production Kubernetes diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
@@ -4249,10 +3679,6 @@ jobs:
             --out artifacts/release-health/production-kubernetes-deploy-diagnostics.json || true
 
       - name: Roll back production Kubernetes release
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: production_rollback
         if: failure() && env.SHOULD_DEPLOY != 'false' && steps.rollback_readiness.outputs.result == 'success'
         run: |
@@ -4352,11 +3778,8 @@ jobs:
 
       - name: Mark production release
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           REGISTRY_GC_GATE_OUT: artifacts/release-health/registry-gc-gate.json
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           PRODUCTION_MARKER_PUSH_TOKEN: ${{ steps.production_marker_push_token.outputs.token }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
@@ -4372,9 +3795,6 @@ jobs:
       - name: Write promoted release handoff
         if: steps.production_marker.outputs.marker_updated == 'true'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE: ${{ steps.image.outputs.image }}
           RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
@@ -4394,10 +3814,6 @@ jobs:
             --promoted-at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
       - name: Upload promoted release handoff
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: steps.production_marker.outputs.marker_updated == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -4449,9 +3865,6 @@ jobs:
         id: release_state
         if: always()
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_COMMIT: ${{ needs.deploy-staging.outputs.active_release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ needs.deploy-staging.outputs.active_image_digest }}
           RELEASE_STATE_MODE: ${{ inputs.dispatch_source }}
@@ -4462,56 +3875,17 @@ jobs:
           ROLLBACK_OBSERVED_DIGEST: ${{ steps.production_rollback.outputs.rollback_observed_digest || '' }}
         run: |
           set -euo pipefail
-          if [ "$PRODUCTION_ROLLBACK_RESULT" = "success" ]; then
-            terminal="rolled-back"
-            terminal_commit="$ROLLBACK_TARGET_COMMIT"
-            terminal_digest="$ROLLBACK_OBSERVED_DIGEST"
-          elif [ "$PRODUCTION_MARKER_UPDATED" = "true" ]; then
-            terminal="promoted"
-            terminal_commit="$RELEASE_COMMIT"
-            terminal_digest="$RELEASE_IMAGE_DIGEST"
-          else
-            terminal="failed"
-            terminal_commit="$RELEASE_COMMIT"
-            terminal_digest="$RELEASE_IMAGE_DIGEST"
-          fi
-
-          pending_commit=""
-          coalesced_count=0
-          if [ "$AUTOMATIC_RELEASE" = "true" ]; then
-            git fetch origin main
-            latest_main="$(git rev-parse origin/main)"
-            if [ "$latest_main" != "$RELEASE_COMMIT" ]; then
-              pending_commit="$latest_main"
-              coalesced_count="$(git rev-list --count "${RELEASE_COMMIT}..${latest_main}")"
-            fi
-          fi
-
-          transitions="$(jq -cn \
-            --arg commit "$RELEASE_COMMIT" \
-            --arg digest "$RELEASE_IMAGE_DIGEST" \
-            --arg mode "$RELEASE_STATE_MODE" \
-            --arg terminal "$terminal" \
-            --arg terminalCommit "$terminal_commit" \
-            --arg terminalDigest "$terminal_digest" \
-            --arg pending "$pending_commit" \
-            --argjson count "$coalesced_count" \
-            '[{type:"active", commit:$commit, imageDigest:$digest, mode:$mode}]
-              + (if $pending == "" then [] else [
-                  {type:"pending", commit:$pending, mode:"automatic"},
-                  {type:"coalesced", commit:$pending, count:$count}
-                ] end)
-              + [{type:$terminal, commit:$terminalCommit, imageDigest:$terminalDigest, mode:$mode}]')"
-          echo "transitions=${transitions}" >> "$GITHUB_OUTPUT"
-          echo "Terminal release outcome: ${terminal}; pending latest: ${pending_commit:-none}; coalesced commits: ${coalesced_count}."
+          # The release can be older than this script, so it comes from the workflow's commit.
+          outcome="$RUNNER_TEMP/production-release-outcome"
+          mkdir -p "$outcome"
+          git archive "$GITHUB_SHA" scripts/production-release-outcome.mjs | tar -x -C "$outcome"
+          cd "$outcome"
+          node scripts/production-release-outcome.mjs "$GITHUB_WORKSPACE"
 
       - name: Resolve release health metadata
         id: release_health_metadata
         if: always()
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           SOURCE_WORKFLOW_CREATED_AT: ${{ needs.resolve-release.outputs.dispatch_created_at }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -4526,9 +3900,6 @@ jobs:
         id: ci_metadata
         if: always()
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ ! -f ./scripts/release-health-metadata.mjs ]; then
@@ -4540,9 +3911,6 @@ jobs:
 
       - name: Classify production deployment failure
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DEPLOY_ROOT_CAUSE_PHASE: ${{ steps.agent_grant_revocation_activation.outcome == 'failure' && 'agent-grant-revocation-activation' || 'production-deploy' }}
           RELEASE_IMAGE: ${{ steps.image.outputs.image }}
         if: failure()
@@ -4574,9 +3942,6 @@ jobs:
       - name: Write release health summary
         if: always()
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_HEALTH_OUT: artifacts/release-health/production-release.json
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
@@ -4654,10 +4019,6 @@ jobs:
         run: node ./scripts/release-health.mjs
 
       - name: Upload release health summary
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -4743,7 +4104,8 @@ jobs:
           needs.build-image.result == 'success' &&
           needs.deploy-staging.result == 'success' &&
           needs.deploy-production.result == 'skipped' &&
-          needs.deploy-staging.outputs.applied != 'true'
+          needs.deploy-staging.outputs.applied != 'true' &&
+          needs.deploy-staging.outputs.superseded != 'true'
         )
       )
     permissions:
@@ -4766,8 +4128,6 @@ jobs:
           CORTEN_GC_REFUSAL: ${{ needs.build-corten-pilot-images.outputs.corten_admin_gc_refusal || needs.build-corten-pilot-images.outputs.corten_marketplace_gc_refusal || needs.build-corten-pilot-images.outputs.corten_public_gc_refusal }}
           DEPLOY_STAGING_RESULT: ${{ needs.deploy-staging.result }}
           DEPLOY_PRODUCTION_RESULT: ${{ needs.deploy-production.result }}
-          RECORD_STAGING_HEALTH_RESULT: ${{ needs.record-staging-release-health.result }}
-          RESOLVE_RELEASE_RESULT: ${{ needs.resolve-release.result }}
           STAGING_ROOT_CAUSE_CODE: ${{ needs.deploy-staging.outputs.root_cause_code || 'unknown' }}
           PRODUCTION_ROOT_CAUSE_CODE: ${{ needs.deploy-production.outputs.root_cause_code || 'unknown' }}
           ROOT_CAUSE_SUMMARY: ${{ needs.build-image.result == 'failure' && needs.build-image.outputs.root_cause_summary || needs.deploy-staging.result == 'failure' && needs.deploy-staging.outputs.root_cause_summary || needs.deploy-production.outputs.root_cause_summary }}
@@ -4775,11 +4135,6 @@ jobs:
           ROOT_CAUSE_PHASE: ${{ needs.build-image.result == 'failure' && needs.build-image.outputs.root_cause_phase || needs.deploy-staging.result == 'failure' && needs.deploy-staging.outputs.root_cause_phase || needs.deploy-production.outputs.root_cause_phase }}
           ROOT_CAUSE_REMEDIATION: ${{ needs.build-image.result == 'failure' && needs.build-image.outputs.root_cause_remediation || needs.deploy-staging.result == 'failure' && needs.deploy-staging.outputs.root_cause_remediation || needs.deploy-production.outputs.root_cause_remediation }}
           ROOT_CAUSE_PROVIDER_REASON: ${{ needs.build-image.result == 'failure' && needs.build-image.outputs.root_cause_provider_reason || needs.deploy-staging.result == 'failure' && needs.deploy-staging.outputs.root_cause_provider_reason || needs.deploy-production.outputs.root_cause_provider_reason }}
-          STAGING_APPLIED: ${{ needs.deploy-staging.outputs.applied || '' }}
-          STAGING_DEPLOYED: ${{ needs.deploy-staging.outputs.deployed || '' }}
-          STAGING_SUPERSEDED: ${{ needs.deploy-staging.outputs.superseded || 'false' }}
-          PRODUCTION_SUPERSEDED: "false"
-          SUPERSEDED_BY_COMMIT: ${{ needs.deploy-staging.outputs.superseded_by_commit || '' }}
         run: |
           set -euo pipefail
           jobs_path="${RUNNER_TEMP}/deploy-jobs.jsonl"
@@ -4794,12 +4149,11 @@ jobs:
             --jobs "$jobs_path" \
             --format github-output >> "$GITHUB_OUTPUT"
 
-      - name: Create, update, or resolve incident issue
+      - name: Create or update incident issue
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit || inputs.release_ref || 'unresolved' }}
-          DEPLOY_INCIDENT_ACTION: ${{ steps.classify_deploy_outcome.outputs.action }}
           PLATFORM_DEPLOY_INCIDENT_REASON: ${{ steps.classify_deploy_outcome.outputs.root_cause_code }}
           ROOT_CAUSE_SUMMARY: ${{ steps.classify_deploy_outcome.outputs.root_cause_summary }}
           AFFECTED_COMPONENT: ${{ steps.classify_deploy_outcome.outputs.affected_component }}
@@ -4807,59 +4161,9 @@ jobs:
           ROOT_CAUSE_REMEDIATION: ${{ steps.classify_deploy_outcome.outputs.remediation }}
           ROOT_CAUSE_PROVIDER_REASON: ${{ steps.classify_deploy_outcome.outputs.provider_reason }}
           ROOT_CAUSE_SIGNATURE: ${{ steps.classify_deploy_outcome.outputs.root_cause_signature }}
-          DEPLOYMENT_CONTRACT_PREFLIGHT_RESULT: ${{ needs.deployment-contract-preflight.result }}
-          SUPERSEDED_BY_COMMIT: ${{ needs.deploy-staging.outputs.superseded_by_commit || '' }}
-          RESOLVE_RELEASE_RESULT: ${{ needs.resolve-release.result }}
-          BUILD_IMAGE_RESULT: ${{ needs.build-image.result }}
-          DEPLOY_STAGING_RESULT: ${{ needs.deploy-staging.result }}
-          DEPLOY_PRODUCTION_RESULT: ${{ needs.deploy-production.result }}
-          ROLLBACK_RESULT: ${{ needs.deploy-production.outputs.rollback_result || 'not-attempted' }}
-          RECORD_STAGING_HEALTH_RESULT: ${{ needs.record-staging-release-health.result }}
           ARTIFACTS_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts?attempt=${{ github.run_attempt }}
         run: |
           set -euo pipefail
-
-          if [ "${DEPLOY_INCIDENT_ACTION}" = "close" ]; then
-            close_comment="$(node ./scripts/platform-deploy-incident.mjs --command build-comment)"
-            open_incidents="$(
-              gh issue list \
-                --repo "${GITHUB_REPOSITORY}" \
-                --state open \
-                --search "\"Incident: Platform Deploy\" in:title" \
-                --limit 200 \
-                --json number,title,body \
-                --jq '.[] | @base64'
-            )"
-
-            if [ -z "${open_incidents}" ]; then
-              echo "No open superseded deploy incidents to close."
-              exit 0
-            fi
-
-            while IFS= read -r encoded_issue; do
-              if [ -z "${encoded_issue}" ]; then
-                continue
-              fi
-              issue_json="$(printf '%s' "${encoded_issue}" | base64 --decode)"
-              issue_number="$(jq -r '.number' <<< "${issue_json}")"
-              issue_title="$(jq -r '.title' <<< "${issue_json}")"
-              issue_body="$(jq -r '.body // ""' <<< "${issue_json}")"
-              issue_action="$(node ./scripts/platform-deploy-incident.mjs \
-                --command classify-issue \
-                --format plain \
-                --title "${issue_title}" \
-                --body "${issue_body}")"
-              if [ "${issue_action}" != "close" ]; then
-                continue
-              fi
-
-              gh issue close "${issue_number}" \
-                --repo "${GITHUB_REPOSITORY}" \
-                --comment "${close_comment}"
-              echo "Closed superseded no-op deploy incident #${issue_number}: ${issue_title}"
-            done <<< "${open_incidents}"
-            exit 0
-          fi
 
           title="Incident: Platform Deploy ${PLATFORM_DEPLOY_INCIDENT_REASON} [${ROOT_CAUSE_SIGNATURE}]"
           body="$(node ./scripts/platform-deploy-incident.mjs --command build-incident-body)"

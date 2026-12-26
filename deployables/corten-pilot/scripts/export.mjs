@@ -677,7 +677,7 @@ function tokens() {
     "card-heading-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-base")) },
     // The toaster's gap from the bottom, the kit's 1rem; marketplace lifts it above its phone bar on <body>.
     "toasts-inset-bottom": { $type: "dimension", $value: dtcgDimension("1rem") },
-    // The design system's Stat (stat.tsx): the label text-xs, semibold and tracking-wide, the value
+    // The design system's Stat: the label text-xs, semibold and tracking-wide, the value
     // font-heading text-3xl semibold with no tracking (text-2xl on a phone, where two sit in a row).
     "stat-label-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-xs")) },
     "stat-label-font-weight": { $type: "fontWeight", $value: 600 },
@@ -1462,7 +1462,7 @@ const outputs = [
         ["discovery.routes.search.", "route"],
         // The home page's featured categories and new arrivals (`HomeMerchandising`).
         ["discovery.features.home.ui.homeMerchandising.", "home"],
-        // A set's page (`routes/set.tsx`), whose cards are search's.
+        // A set's page, whose cards are search's.
         ["discovery.routes.set.", "set"],
         // The shell's header search (`HeaderSearch`), on every page with the shell.
         ["discovery.features.search.ui.headerSearch.", "header"],

@@ -109,7 +109,7 @@ pub fn SaveDialog<'a>(
                                             <span>
                                                 <span class={Strong}>{&list.title}</span>
                                                 <span class={Muted}>
-                                                    {t.saved_list_summary(SavedListSummary { lines: list.line_count, quantity: list.tracked_unit_count })}
+                                                    {t.saved_list_summary(SavedListSummary { count: list.line_count, quantity: list.tracked_unit_count })}
                                                 </span>
                                             </span>
                                         </label>

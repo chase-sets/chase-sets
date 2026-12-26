@@ -926,6 +926,32 @@ function applyErroredStateStorage(grants) {
   return current;
 }
 
+// The retired App Platform was destroyed under #4055, so its plan-only job leaves with all of its grants. Each step
+// carried the Spaces credentials twice, once for Terraform variables and once for the state backend.
+function removeRetiredAppPlatformPlan(grants) {
+  const retired = (record) => record.file === workflowPath && record.jobId === "decommission-live-plan";
+  const removals = [
+    "name:Plan retained diagnostic DNS state#5",
+    "name:Plan retired staging and production applications#6",
+    "name:Summarize and upload decommission plans#7",
+    "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+    `uses:${uploadArtifact}`,
+    "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+  ].flatMap((stepAnchor) =>
+    ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY", "SPACES_SECRET_KEY"].map(
+      (secretName) => ({
+        file: workflowPath,
+        jobId: "decommission-live-plan",
+        stepAnchor,
+        secretName,
+        purpose: "terraform-infra",
+      }),
+    ),
+  );
+  expect(multiset(grants.filter(retired))).toEqual(multiset(removals));
+  return grants.filter((record) => !retired(record));
+}
+
 // The restore point's key includes the live Helm revision, so the Kubernetes context step moves from position 25 to just
 // before the restore point at 24. The registry login renewal, a step without secrets, is inserted at 28.
 function applyRestorePointKeyStepMoves(record) {
@@ -971,6 +997,317 @@ function removeAccountCartCanary(grants) {
         : 0;
       return occurrence > 6 ? { ...record, stepAnchor: `${upload}#${occurrence - 1}` } : record;
     });
+}
+
+// Terraform reads its provider variables only to plan or apply, so every other release step drops the three grants
+// behind them. Steps that also hold the AWS_* or DIGITALOCEAN_ACCESS_TOKEN bindings keep those grants.
+const idleTerraformCredentialSteps = [
+  [
+    "deploy-production",
+    "terraform-infra",
+    [
+      "uses:./.github/actions/setup-pnpm-workspace",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#2",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#4",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#6",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+      "name:Configure Git defaults#1",
+      "name:Check out release commit#3",
+      "name:Record production start#4",
+      "name:Evaluate production release lock#5",
+      "name:Validate production configuration#6",
+      "name:Install dependencies#8",
+      "name:Install staged doctl binary#13",
+      "name:Verify promoted platform runtime image#14",
+      "name:Initialize production environment DNS#15",
+      "name:Validate production environment DNS#16",
+      "name:Terraform init#19",
+      "name:Terraform format#20",
+      "name:Clean up expired restore-point forks#23",
+      "name:Create production database restore point#25",
+      "name:Install Argo Rollouts kubectl plugin for production#26",
+      "name:Install production DOKS ingress and certificate add-ons#27",
+      "name:Capture production rollback target#30",
+      "name:Export production Kubernetes database URLs#34",
+      "name:Evaluate production rollback readiness#37",
+      "name:Deploy production Kubernetes release#38",
+      "name:Capture production Kubernetes deploy diagnostics#39",
+      "name:Verify production DOKS live hosts and certificate#41",
+      "name:Wait for production domains#42",
+      "name:Production post-deploy readiness gate#45",
+      "name:Remove managed Postgres CA#46",
+      "name:Smoke check#47",
+      "name:Stage 1 production canary#48",
+      "name:Promote production Argo Rollouts#49",
+      "name:Abort production Argo Rollouts#52",
+      "name:Capture post-cutover production Kubernetes diagnostics#53",
+      "name:Roll back production Kubernetes release#54",
+      "name:Mark production release#56",
+      "name:Write promoted release handoff#57",
+      "name:Resolve terminal release state#61",
+      "name:Resolve release health metadata#62",
+      "name:Resolve CI retry metadata#63",
+      "name:Classify production deployment failure#64",
+      "name:Write release health summary#65",
+    ],
+  ],
+  [
+    "deploy-production",
+    "managed-postgres-boundary",
+    [
+      "uses:./.github/actions/export-managed-postgres-authority",
+      "uses:./.github/actions/export-managed-postgres-authority#2",
+    ],
+  ],
+  [
+    "deploy-staging",
+    "terraform-infra",
+    [
+      "uses:./.github/actions/setup-pnpm-workspace",
+      "uses:actions/cache@caa296126883cff596d87d8935842f9db880ef25#2",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#2",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#3",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#4",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#5",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#7",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+      "name:Record staging start#1",
+      "name:Configure Git defaults#2",
+      "name:Check out release commit#4",
+      "name:Validate staging configuration#5",
+      "name:Install dependencies#7",
+      "name:Package staged doctl binary#12",
+      "name:Terraform init staging environment DNS#14",
+      "name:Terraform format staging environment DNS#15",
+      "name:Terraform validate staging environment DNS#16",
+      "name:Activate immutable release before staging mutation#17",
+      "name:Verify immutable active release image#19",
+      "name:Terraform init#20",
+      "name:Terraform format#21",
+      "name:Install Argo Rollouts kubectl plugin for staging#30",
+      "name:Install Argo Rollouts controller and CRDs for staging#31",
+      "name:Export staging Kubernetes database URLs#32",
+      "name:Deploy staging Kubernetes release#36",
+      "name:Capture staging Kubernetes deploy diagnostics#37",
+      "name:Wait for staging ingress URLs#39",
+      "name:Dispatch advisory staging evidence#40",
+      "name:Smoke check#41",
+      "name:Resolve Playwright Chromium version#42",
+      "name:Await staging projection convergence#45",
+      "name:Staging Buy Now freshness probes#46",
+      "name:Staging Stripe money smoke#49",
+      "name:Promote staging Argo Rollouts#50",
+      "name:Abort staging Argo Rollouts#51",
+      "name:Classify staging deployment failure#55",
+      "name:Mark staging applied#57",
+      "name:Record staging completion#58",
+    ],
+  ],
+  ["deploy-staging", "managed-postgres-boundary", ["uses:./.github/actions/export-managed-postgres-authority"]],
+  [
+    "reconcile-managed-postgres-ca-production",
+    "terraform-infra",
+    ["name:Configure managed Postgres CA reconciliation Kubernetes context#8"],
+  ],
+  [
+    "reconcile-managed-postgres-ca-production",
+    "managed-postgres-boundary",
+    ["uses:./.github/actions/export-managed-postgres-authority"],
+  ],
+  [
+    "reconcile-managed-postgres-ca-staging",
+    "managed-postgres-boundary",
+    ["uses:./.github/actions/export-managed-postgres-authority"],
+  ],
+];
+// The runtime secret steps pass the Spaces pair on by name and never the token.
+const idleTerraformTokenSteps = [
+  ["deploy-staging", "name:Apply staging Kubernetes runtime secrets#33"],
+  ["deploy-production", "name:Apply production Kubernetes runtime secrets#35"],
+];
+// The same rule for the operator workflows. Their steps file the token and the Spaces pair under different purposes.
+const terraformProviderSecrets = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"];
+const idleOperatorCredentialSteps = [
+  [
+    "platform-staging-reset",
+    "reset-staging",
+    "digitalocean-ops",
+    terraformProviderSecrets.slice(0, 1),
+    [
+      "name:Check out release commit#6",
+      "name:Configure Git defaults#2",
+      "name:Confirm destructive reset#1",
+      "name:Gate staging refresh provider and set-matrix preflight#8",
+      "name:Install dependencies#11",
+      "name:Re-check staging refresh overlap before destroy#21",
+      "name:Resolve release commit#4",
+      "name:Validate release checks#5",
+      "name:Validate staging configuration#7",
+      "name:Verify staging catalog asset CDN#29",
+      "uses:./.github/actions/setup-pnpm-workspace",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+    ],
+  ],
+  [
+    "platform-staging-reset",
+    "reset-staging",
+    "spaces-evidence",
+    terraformProviderSecrets.slice(1),
+    [
+      "name:Check out release commit#6",
+      "name:Configure Git defaults#2",
+      "name:Confirm destructive reset#1",
+      "name:Gate staging refresh provider and set-matrix preflight#8",
+      "name:Install dependencies#11",
+      "name:Re-check staging refresh overlap before destroy#21",
+      "name:Resolve release commit#4",
+      "name:Validate release checks#5",
+      "name:Validate staging configuration#7",
+      "name:Verify staging catalog asset CDN#29",
+      "uses:./.github/actions/setup-pnpm-workspace",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+    ],
+  ],
+  [
+    "platform-staging-reset",
+    "reset-staging",
+    "spaces-evidence",
+    terraformProviderSecrets,
+    ["uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"],
+  ],
+  [
+    "platform-staging-reset",
+    "reset-staging",
+    "terraform-infra",
+    terraformProviderSecrets,
+    [
+      "name:Terraform format catalog assets#24",
+      "name:Terraform format staging environment DNS#15",
+      "name:Terraform format#18",
+      "name:Terraform init catalog assets#23",
+      "name:Terraform init staging environment DNS#14",
+      "name:Terraform init#17",
+      "name:Terraform validate staging environment DNS#16",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+    ],
+  ],
+  [
+    "platform-doks-foundation",
+    "apply",
+    "terraform-infra",
+    terraformProviderSecrets.slice(0, 1),
+    [
+      "name:Preflight DOKS version change#8",
+      "name:Summarize DOKS foundation#14",
+      "name:Terraform format DOKS#7",
+      "name:Terraform init DOKS state#6",
+      "name:Terraform validate DOKS#9",
+      "name:Validate DOKS apply configuration#5",
+      "name:Verify DOKS cluster and nodes#13",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+    ],
+  ],
+  [
+    "platform-catalog-assets-apply",
+    "catalog-assets",
+    "terraform-infra",
+    terraformProviderSecrets,
+    [
+      "name:Confirm catalog-assets operation#1",
+      "name:Summarize catalog-assets operation#12",
+      "name:Terraform format catalog assets#5",
+      "name:Terraform init catalog assets#4",
+      "name:Terraform validate catalog assets#6",
+      "name:Verify bucket root privacy#10",
+      "name:Verify CDN object delivery#11",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+    ],
+  ],
+  [
+    "platform-catalog-assets-state-repair",
+    "repair-cdn-state",
+    "terraform-infra",
+    terraformProviderSecrets,
+    [
+      "name:Confirm catalog-assets CDN state repair#1",
+      "name:Summarize catalog-assets CDN state repair#10",
+      "name:Terraform format catalog assets#6",
+      "name:Terraform init catalog assets#5",
+      "name:Terraform validate catalog assets#7",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+    ],
+  ],
+  [
+    "platform-preview-cleanup-worker",
+    "destroy-preview",
+    "terraform-infra",
+    terraformProviderSecrets,
+    ["name:Retire empty preview Terraform state#14"],
+  ],
+  [
+    "platform-preview-cleanup-worker",
+    "destroy-preview",
+    "digitalocean-ops",
+    terraformProviderSecrets.slice(0, 1),
+    ["name:Delete preview DNS records#9"],
+  ],
+  [
+    "platform-preview-cleanup-worker",
+    "destroy-preview",
+    "spaces-evidence",
+    terraformProviderSecrets.slice(1),
+    ["name:Delete preview DNS records#9"],
+  ],
+];
+function removeIdleTerraformCredentials(grants) {
+  const removals = [
+    ...idleTerraformCredentialSteps.flatMap(([jobId, purpose, stepAnchors]) =>
+      stepAnchors.flatMap((stepAnchor) =>
+        terraformProviderSecrets.map((secretName) => ({ jobId, stepAnchor, secretName, purpose })),
+      ),
+    ),
+    ...idleTerraformTokenSteps.map(([jobId, stepAnchor]) => ({
+      jobId,
+      stepAnchor,
+      secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+      purpose: "terraform-infra",
+    })),
+    ...idleOperatorCredentialSteps.flatMap(([workflow, jobId, purpose, secretNames, stepAnchors]) =>
+      stepAnchors.flatMap((stepAnchor) =>
+        secretNames.map((secretName) => ({
+          file: `.github/workflows/${workflow}.yml`,
+          jobId,
+          stepAnchor,
+          secretName,
+          purpose,
+        })),
+      ),
+    ),
+  ];
+  const current = [...grants];
+  for (const record of removals) {
+    const removal = multiset([{ file: workflowPath, ...record }])[0];
+    const index = current.findIndex((candidate) => multiset([candidate])[0] === removal);
+    expect(index, removal).toBeGreaterThanOrEqual(0);
+    current.splice(index, 1);
+  }
+  return current;
 }
 
 // These jobs ask DigitalOcean for the staging cluster instead of reading Terraform state, so only the lookup and the
@@ -1666,12 +2003,16 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = applyStagingClusterLookups(
-      removeAccountCartCanary(applyErroredStateStorage(removeDeploymentBuilders(expected.grants))),
-    )
-      .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
-      .map(moveReviewedPreviewCleanupAnchors)
-      .map(applyRestorePointKeyStepMoves);
+    expected.grants = removeIdleTerraformCredentials(
+      applyStagingClusterLookups(
+        removeRetiredAppPlatformPlan(
+          removeAccountCartCanary(applyErroredStateStorage(removeDeploymentBuilders(expected.grants))),
+        ),
+      )
+        .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
+        .map(moveReviewedPreviewCleanupAnchors)
+        .map(applyRestorePointKeyStepMoves),
+    );
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
     expect(generated.grants.filter(isCatalogKeyring)).toEqual([]);

@@ -1,4 +1,4 @@
-/* A set's page (discovery's routes/set.tsx): the header, then its cards (search's ItemCards) or
+/* A set's page: the header, then its cards (search's ItemCards) or
    an empty state. */
 .page {
   display: grid;

@@ -563,6 +563,8 @@ async fn each_currency_has_its_chart_and_stats_and_a_single_day_is_not_a_trend()
         "46% sell-through (30 days)",
         "10% sell-through (30 days)",
         "Price unavailable",
+        "3 trades",
+        "1 trade<",
     ] {
         assert!(page.contains(text), "{text} in {page}");
     }
@@ -1569,8 +1571,8 @@ async fn the_developer_manifest_is_compressed_with_its_robots_header() {
     assert!(sent < 40_000, "{sent} bytes");
 }
 
-/// public-web's own files (`app/routes.ts`): the manifest, the favicon at both addresses and
-/// Chrome's probe, each with public-web's caching, and every page links the first two.
+/// The site's own files: the manifest, the favicon at both addresses and Chrome's probe, each with
+/// its caching, and every page links the first two.
 #[tokio::test]
 async fn the_site_files_are_public_webs_manifest_favicon_and_devtools_probe() {
     let site = Site::new(true, "https://chasesets.com").await;

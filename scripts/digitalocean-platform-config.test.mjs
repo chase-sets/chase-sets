@@ -1,8 +1,17 @@
 import { createServer } from "node:http";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { standbyContexts } from "./postgres-convergence-preflight.mjs";
 import { describe, expect, it } from "vitest";
@@ -1893,7 +1902,6 @@ describe("Platform Deploy staging recovery", () => {
       reconcile_marker_only: true,
       marker_source_run_id: "123",
       marker_source_attempt: "1",
-      decommission_plan_only: true,
       catalog_provider_send_window_enabled: true,
       agent_grant_revocation_activation: "staging",
     }).map(([name, value]) => ({ label: name, override: { [name]: value } })),
@@ -1916,7 +1924,6 @@ describe("Platform Deploy staging recovery", () => {
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(pass ? 0 : 1);
     expect(admitted("reconcile-production-marker", selected)).toBe(false);
-    expect(admitted("decommission-live-plan", selected)).toBe(false);
     if (!pass) {
       const failed = { ...needs, "resolve-release": jobResult("failure"), "build-image": jobResult("skipped") };
       for (const job of [
@@ -1951,19 +1958,20 @@ describe("Platform Deploy staging recovery", () => {
       ACTUAL_DIGEST: digests[0],
       EXPECTED_RECOVERY_DIGEST: digests[0],
     };
-    for (const [job, name, output] of [
-      ["build-image", "Build release image", "built=false"],
-      ["build-corten-pilot-images", "Admit the Corten pilot image write", "exists=true"],
-    ]) {
-      const matched = runRecoveryStep(job, name, stubs, env);
-      expect(matched.status).toBe(0);
-      expect(matched.output).toContain(output);
-      expect(matched.calls).toContain("--read-only=true");
-      for (const override of [{ REGISTRY: "" }, { REGISTRY: "other" }, { PRESENT: "no" }]) {
-        const refused = runRecoveryStep(job, name, stubs, { ...env, ...override });
-        expect(refused.status).toBe(1);
-        expect(refused.calls).not.toMatch(/create|buildx build|docker push|writer gate/);
-      }
+    // build-release-image.test.mjs covers the same for the platform image.
+    const admit = (override) =>
+      runRecoveryStep("build-corten-pilot-images", "Admit the Corten pilot image write", stubs, {
+        ...env,
+        ...override,
+      });
+    const matched = admit();
+    expect(matched.status).toBe(0);
+    expect(matched.output).toContain("exists=true");
+    expect(matched.calls).toContain("--read-only=true");
+    for (const override of [{ REGISTRY: "" }, { REGISTRY: "other" }, { PRESENT: "no" }]) {
+      const refused = admit(override);
+      expect(refused.status).toBe(1);
+      expect(refused.calls).not.toMatch(/create|buildx build|docker push|writer gate/);
     }
     for (const [job, name] of [
       ["build-image", "Pin release image identity"],
@@ -1981,33 +1989,6 @@ describe("Platform Deploy staging recovery", () => {
     });
     expect(push.status).toBe(1);
     expect(push.calls).toBe("");
-  });
-
-  it.each([
-    { label: "the nearest earlier release's image", present: "c" },
-    { label: "nothing when no earlier image exists", present: "" },
-  ])("builds the release image from $label as cache", ({ present }) => {
-    const repository = "registry.digitalocean.com/chase-sets/chase-sets-platform";
-    const [first, second, third] = ["b", "c", "d"].map((digit) => `${repository}:${digit.repeat(40)}`);
-    const stubs = [
-      'doctl() { [ "$1 $2" = "registry get" ] && printf "chase-sets"; return 0; }',
-      'git() { case "$1" in rev-parse) echo tree;; rev-list) printf "git %s\\n" "$*" >> calls; printf "%s\\n" $EARLIER_COMMITS;; esac; }',
-      'docker() { printf "docker %s\\n" "$*" >> calls; [ "$2" = build ] || { [ -n "$EARLIER_IMAGE" ] && [ "$4" = "$EARLIER_IMAGE" ]; }; }',
-    ].join("\n");
-    const { status, stderr, output, calls } = runRecoveryStep("build-image", "Build release image", stubs, {
-      DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: "chase-sets",
-      PLATFORM_IMAGE_REPOSITORY: "chase-sets-platform",
-      STAGING_RECOVERY_ONLY: "false",
-      EARLIER_COMMITS: ["b", "c", "d"].map((digit) => digit.repeat(40)).join(" "),
-      EARLIER_IMAGE: present ? second : "",
-    });
-    expect(status, stderr).toBe(0);
-    expect(output).toContain("built=true");
-    expect(calls).toContain("git rev-list --first-parent --skip=1 --max-count=12 HEAD");
-    expect(calls).toContain(`inspect ${first}`);
-    const cache = present ? `--cache-from type=registry,ref=${second} ` : "";
-    expect(calls).toContain(`docker buildx build --pull ${cache}--cache-to type=inline --load `);
-    expect(calls.includes(`inspect ${third}`)).toBe(!present);
   });
 
   it.each([
@@ -2129,11 +2110,6 @@ describe("Platform Deploy staging recovery", () => {
       "DEPLOY_STAGING_RESULT",
       "DEPLOY_PRODUCTION_RESULT",
       "BUILD_IMAGE_RESULT",
-      "RESOLVE_RELEASE_RESULT",
-      "RECORD_STAGING_HEALTH_RESULT",
-      "STAGING_APPLIED",
-      "STAGING_DEPLOYED",
-      "STAGING_SUPERSEDED",
     ];
     const env = Object.fromEntries(names.map((name) => [name, evalExpression(classify.env[name], inputs, results)]));
     return classifyPlatformDeployRun(parsePlatformDeployIncidentOptions([], env));
@@ -2176,8 +2152,6 @@ describe("Platform Deploy staging recovery", () => {
       expect(admitted("notify-production-deploy-incident", inputs, reported)).toBe(true);
       expect(admitted("notify-production-deploy-incident", recovery, reported)).toBe(false);
       expect(classifyDeploy(reported)).toMatchObject({
-        action: "create-or-update",
-        noOp: false,
         rootCauseCode: "unknown",
         affectedComponent: "corten-images",
         phase: "corten-image-receipts",
@@ -2219,12 +2193,26 @@ describe("Platform Deploy staging recovery", () => {
     }
     expect(admitted(guard, recovery, recovered)).toBe(false);
     expect(admitted(guard, inputs, deferred)).toBe(false);
-    expect(admitted("notify-production-deploy-incident", inputs, deferred)).toBe(true);
-    expect(classifyDeploy(deferred)).toMatchObject({
-      action: "close",
-      noOp: true,
-      rootCauseCode: "superseded-pre-mutation",
+    expect(admitted("notify-production-deploy-incident", inputs, deferred)).toBe(false);
+  });
+
+  it("reports a staging release that ended unapplied without being superseded, or with a failed job", () => {
+    const unapplied = (superseded, record = "success", staging = "success") => ({
+      ...needs,
+      "deploy-staging": jobResult(staging, { deployed: "false", applied: "false", superseded }),
+      "deploy-production": jobResult("skipped"),
+      "record-staging-release-health": jobResult(record),
     });
+    for (const [results, reported] of [
+      [unapplied("true"), false],
+      [unapplied("false"), true],
+      [unapplied("true", "failure"), true],
+      [unapplied("true", "cancelled"), true],
+      [unapplied("true", "success", "failure"), true],
+    ]) {
+      expect(admitted("notify-production-deploy-incident", inputs, results)).toBe(reported);
+    }
+    expect(classifyDeploy(unapplied("false"))).toMatchObject({ rootCauseCode: "unknown" });
   });
 
   it("passes admission evidence from any failed Corten leg to the incident classifier", () => {
@@ -2278,15 +2266,12 @@ describe("Platform Deploy staging recovery", () => {
       "resolve-release": jobResult("failure"),
     };
     expect(admitted("notify-production-deploy-incident", inputs, failedResolve)).toBe(true);
-    for (const [input, job] of [
-      ["reconcile_marker_only", "reconcile-production-marker"],
-      ["decommission_plan_only", "decommission-live-plan"],
-    ]) {
-      const mistaken = { ...inputs, [input]: true, staging_recovery_image_digests: digests.join(",") };
+    {
+      const mistaken = { ...inputs, reconcile_marker_only: true, staging_recovery_image_digests: digests.join(",") };
       expect(admitted("resolve-release", mistaken)).toBe(true);
       expect(evalExpression(validation.if, mistaken)).toBe(true);
-      expect(admitted(job, mistaken)).toBe(false);
-      expect(admitted("notify-production-deploy-incident", mistaken, failedResolve), input).toBe(false);
+      expect(admitted("reconcile-production-marker", mistaken)).toBe(false);
+      expect(admitted("notify-production-deploy-incident", mistaken, failedResolve)).toBe(false);
     }
   });
 
@@ -2411,7 +2396,7 @@ describe("Platform Deploy staging recovery", () => {
     }
   });
 
-  it("preserves the default-off deploy, emergency, marker, decommission and CA branches", () => {
+  it("preserves the default-off deploy, emergency, marker and CA branches", () => {
     expect(matrixEnvironments(inputs)).toEqual(["staging", "production"]);
     const omitted = { ...inputs, staging_recovery_only: undefined };
     expect(matrixEnvironments(omitted)).toEqual(["staging", "production"]);
@@ -2428,14 +2413,9 @@ describe("Platform Deploy staging recovery", () => {
       expect(admitted("deploy-production", selected)).toBe(true);
       expect(evalExpression(resolve.steps.find((step) => step.id === "recovery_mode").if, selected)).toBe(true);
     }
-    for (const [input, job] of [
-      ["reconcile_marker_only", "reconcile-production-marker"],
-      ["decommission_plan_only", "decommission-live-plan"],
-    ]) {
-      const selected = { ...inputs, [input]: true };
-      expect(admitted(job, selected)).toBe(true);
-      expect(admitted("resolve-release", selected)).toBe(false);
-    }
+    const markerOnly = { ...inputs, reconcile_marker_only: true };
+    expect(admitted("reconcile-production-marker", markerOnly)).toBe(true);
+    expect(admitted("resolve-release", markerOnly)).toBe(false);
     const noDeploy = { ...needs, "resolve-release": jobResult("success", { deployment_required: "false" }) };
     expect(admitted("reconcile-managed-postgres-ca-staging", inputs, noDeploy)).toBe(true);
     expect(admitted("reconcile-managed-postgres-ca-production", inputs, noDeploy)).toBe(true);
@@ -2940,24 +2920,6 @@ function productionMarketplacePlanFixture({ runtimeProfile, served, publicEnable
     valid,
     changedResources: marketplaceServed ? ['digitalocean_record.app_serving["marketplace"]'] : [],
     launchApprovalChecksRead: publicEnabled,
-  };
-}
-
-function classifyProductionDecommissionState(state, publicEnabled) {
-  const instances = (type, name) =>
-    state.resources
-      .filter((resource) => resource.type === type && resource.name === name)
-      .flatMap((resource) => resource.instances ?? []);
-  const marketplaceRecordPresent = instances("digitalocean_record", "app_serving").some(
-    (instance) => instance.index_key === "marketplace",
-  );
-  const hasCheckoutPool = instances("digitalocean_database_connection_pool", "contexts").some(
-    (instance) => instance.index_key === "checkout",
-  );
-  return {
-    marketplaceServed: marketplaceRecordPresent && !publicEnabled,
-    marketplacePublic: publicEnabled,
-    runtimeProfile: publicEnabled ? "public" : hasCheckoutPool ? "proof" : "landing",
   };
 }
 
@@ -3839,11 +3801,6 @@ describe("DigitalOcean platform configuration", () => {
   it("threads served-marketplace configuration and provider credentials through plan and apply", () => {
     const stagingJob = workflowJob(platformProductionWorkflow, "deploy-staging");
     const productionJob = workflowJob(platformProductionWorkflow, "deploy-production");
-    const decommissionPlan = workflowStep(
-      platformProductionWorkflow,
-      "Plan retired staging and production applications",
-    );
-    const productionHelmDeploy = workflowStep(platformProductionWorkflow, "Deploy production Kubernetes release");
 
     const platformPlanApplySteps = [
       workflowStep(stagingJob, "Terraform plan"),
@@ -3856,7 +3813,7 @@ describe("DigitalOcean platform configuration", () => {
       expect(step).toContain("TF_VAR_production_marketplace_served:");
     }
 
-    for (const step of [...platformPlanApplySteps, decommissionPlan, productionHelmDeploy]) {
+    for (const step of platformPlanApplySteps) {
       expect(carriesExactProviderCredentials(step)).toBe(true);
       for (const binding of [
         "TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}",
@@ -3867,7 +3824,6 @@ describe("DigitalOcean platform configuration", () => {
       }
     }
 
-    expect(decommissionPlan).toContain('TF_VAR_production_marketplace_served="$marketplace_served"');
     expect(productionJob).toContain(
       "PRODUCTION_MARKETPLACE_SERVED: ${{ vars.PRODUCTION_MARKETPLACE_SERVED || 'false' }}",
     );
@@ -3924,45 +3880,6 @@ describe("DigitalOcean platform configuration", () => {
     for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
   });
 
-  it("classifies invited marketplace state independently from public launch", () => {
-    const invitedState = {
-      resources: [
-        { type: "digitalocean_record", name: "app_serving", instances: [{ index_key: "marketplace" }] },
-        {
-          type: "digitalocean_database_connection_pool",
-          name: "contexts",
-          instances: [{ index_key: "checkout" }],
-        },
-      ],
-    };
-    expect(classifyProductionDecommissionState(invitedState, false)).toEqual({
-      marketplaceServed: true,
-      marketplacePublic: false,
-      runtimeProfile: "proof",
-    });
-    expect(classifyProductionDecommissionState(invitedState, true)).toEqual({
-      marketplaceServed: false,
-      marketplacePublic: true,
-      runtimeProfile: "public",
-    });
-
-    const decommissionPlan = workflowStep(
-      platformProductionWorkflow,
-      "Plan retired staging and production applications",
-    );
-    expect(decommissionPlan).toContain('marketplace_record_present="$(jq -r');
-    expect(decommissionPlan).toContain('marketplace_public="${PRODUCTION_MARKETPLACE_PUBLIC_ENABLED:-false}"');
-    expect(decommissionPlan).toContain('if [ "$marketplace_public" = "true" ]; then');
-    expect(decommissionPlan).toContain('elif [ "$has_checkout_pool" = "true" ]; then');
-    expect(decommissionPlan).toContain(
-      'if [ "$marketplace_record_present" = "true" ] && [ "$marketplace_public" = "false" ]; then',
-    );
-    expect(decommissionPlan).not.toContain('marketplace_public="$(jq -r');
-    expect(decommissionPlan).not.toMatch(
-      /PRODUCTION_MARKETPLACE_(?:PROMOTION|CHECKOUT|LAUNCH|SUPPORT|FULFILLMENT|TRANSACTIONAL|TAX)/,
-    );
-  });
-
   it("captures served-not-public route and invitation-gate smoke evidence", () => {
     const evidenceInit = workflowStep(
       platformProductionWorkflow,
@@ -4013,21 +3930,6 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformMain).toContain("threshold  = 1");
     expect(environmentDnsVariables).not.toMatch(/app_serving/);
     expect(environmentDnsMain).not.toMatch(/staging_app_alias/);
-  });
-
-  it("keeps decommission planning read-only with the exact owner approval", () => {
-    const decommissionJob = workflowJob(platformProductionWorkflow, "decommission-live-plan");
-    expect(decommissionJob).toContain("landing/staging.tfstate");
-    expect(decommissionJob).toContain("landing/production.tfstate");
-    expect(decommissionJob).toContain("digitalocean_app.platform");
-    expect(decommissionJob).toContain("terraform_data.production_app_platform_parking_preparation[0]");
-    expect(decommissionJob).toContain("terraform_data.production_serving_dns_ttl_preparation[0]");
-    expect(decommissionJob).toContain("sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29");
-    expect(decommissionJob).not.toMatch(/terraform\s+apply/);
-    expect(decommissionJob.match(/show -json .*> "\$plan_json"/g)).toHaveLength(2);
-    expect(decommissionJob.match(/plan_json="\$\{RUNNER_TEMP\}\//g)).toHaveLength(2);
-    expect(decommissionJob).toContain("path: artifacts/decommission-live-plans/*.txt");
-    expect(existsSync(resolve(".github/deployment/production-destructive-change-approved.md"))).toBe(true);
   });
 
   it("requires the active matching approval for the staging delete gate", () => {
@@ -4103,27 +4005,6 @@ describe("DigitalOcean platform configuration", () => {
     expect(uploadStep).toContain("if-no-files-found: error");
   });
 
-  it("parses the production Postgres cluster id from indented Terraform state fallback output", () => {
-    const restorePointStep = workflowStep(platformProductionWorkflow, "Create production database restore point");
-
-    expect(restorePointStep).toContain("terraform output -raw postgres_cluster_id");
-    expect(restorePointStep).toContain("terraform state list");
-    expect(restorePointStep).toContain(`awk '/(^|\\.)digitalocean_database_cluster\\./ { print; exit }'`);
-    expect(restorePointStep).toContain("Using production database cluster Terraform state address");
-    expect(restorePointStep).toContain(`terraform state show -no-color "$database_cluster_address"`);
-    expect(restorePointStep).toContain(`awk -F '='`);
-    expect(restorePointStep).toContain(`gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)`);
-    expect(restorePointStep).toContain(`key == "id"`);
-    expect(restorePointStep).toContain(`gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)`);
-    expect(restorePointStep).toContain("[ -f tfplan ]");
-    expect(restorePointStep).toContain(
-      "node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan",
-    );
-    expect(restorePointStep).toContain("Using production database cluster id from Terraform plan.");
-    expect(restorePointStep).toContain("git fetch origin production");
-    expect(restorePointStep).toContain('--pre-migrate-state-key "$pre_migrate_state_key"');
-  });
-
   it("keys the restore point to the live Helm revision, not the production marker alone", () => {
     const steps = parse(platformProductionWorkflow).jobs["deploy-production"].steps;
     const position = (name) => {
@@ -4147,7 +4028,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(run).not.toContain('"production-marker:');
   });
 
-  it("takes the restore point with the workflow commit's script, so an older release can still be deployed", () => {
+  function runRestorePointStep(planInspection, env, { productionMarker = "" } = {}) {
     const { run } = parse(platformProductionWorkflow).jobs["deploy-production"].steps.find(
       (step) => step.name === "Create production database restore point",
     );
@@ -4156,14 +4037,28 @@ describe("DigitalOcean platform configuration", () => {
       // The release checkout holds an older script that must not run.
       mkdirSync(join(root, "scripts"));
       writeFileSync(join(root, "scripts/production-db-restore-point.mjs"), "process.exit(96);\n");
+      writeFileSync(join(root, "scripts/terraform-plan-inspection.mjs"), planInspection);
       const stepDirectory = join(root, "infrastructure/digitalocean/platform");
       mkdirSync(stepDirectory, { recursive: true });
-      mkdirSync(join(root, "runner-temp"));
+      const toolDirectory = join(root, "runner-temp/production-db-restore-point");
+      mkdirSync(toolDirectory, { recursive: true });
+      if (productionMarker) {
+        // Node under Helm's name: `helm history ...` then runs the `history` script where the step calls it.
+        copyFileSync(process.execPath, join(root, process.platform === "win32" ? "helm.exe" : "helm"));
+        writeFileSync(join(toolDirectory, "history"), 'console.log(\'[{"revision":6},{"revision":7}]\');\n');
+      }
+      const pathName = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH");
       const result = spawnSync(operatorBash, ["-s"], {
-        // The git stand-in serves the working tree's files, and only for the workflow commit the step must name.
+        // The git stand-in serves the working tree's files, and only for the workflow commit the step must name. A
+        // marker resolves only from the production branch and only when a test sets one. Without one the real script
+        // stays away from Helm and DigitalOcean.
         input: [
-          "terraform() { printf 'db-prod-1'; }",
+          "terraform() { return 98; }",
           "git() {",
+          '  if [ "$*" = "rev-parse --verify origin/production" ] && [ -n "$PRODUCTION_MARKER" ]; then',
+          '    echo "$PRODUCTION_MARKER"',
+          "    return",
+          "  fi",
           '  [ "$1" = archive ] && [ "$2" = "$GITHUB_SHA" ] || return 97',
           "  shift 2",
           '  (cd "$TOOL_SOURCE" && tar -cf - "$@")',
@@ -4184,27 +4079,88 @@ describe("DigitalOcean platform configuration", () => {
           RELEASE_MODE: "normal",
           CHASE_SETS_HELM_RELEASE: "chase-sets-platform",
           CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform",
-          // Without a key or a marker, a PITR release keeps the real script away from Helm and DigitalOcean.
           PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: "",
           PRODUCTION_DB_RESTORE_POINT_BYPASS: "false",
-          PRODUCTION_DB_RESTORE_POINT_SKIP: "true",
-          PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "synthetic",
+          PRODUCTION_DB_RESTORE_POINT_SKIP: "false",
+          PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "",
+          PRODUCTION_MARKER: productionMarker,
+          [pathName]: `${root}${delimiter}${process.env[pathName]}`,
+          ...env,
         },
         encoding: "utf8",
       });
-      expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
-      const record = JSON.parse(
-        readFileSync(join(root, "artifacts/release-health/production-db-restore-point.json"), "utf8"),
-      );
-      expect(record).toMatchObject({
-        result: "skipped",
-        releaseCommit: "a".repeat(40),
-        preMigrateState: { key: null },
-      });
-      expect(readFileSync(join(root, "github-output"), "utf8")).toContain("restore_point_result=skipped\n");
+      const recordPath = join(root, "artifacts/release-health/production-db-restore-point.json");
+      return {
+        status: result.status,
+        log: `${result.stdout}${result.stderr}`,
+        record: existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, "utf8")) : null,
+        output: readFileSync(join(root, "github-output"), "utf8"),
+      };
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  }
+  const planWithCluster = `if (process.argv.slice(2).join(" ") !== "postgres-cluster-id tfplan") process.exit(95);
+console.log("db-prod-1");
+`;
+  const planWithoutCluster = 'console.error("synthetic: no cluster in the plan"); process.exit(1);\n';
+
+  it("takes the restore point with the workflow commit's script, so an older release can still be deployed", () => {
+    const { status, log, record, output } = runRestorePointStep(planWithCluster, {
+      PRODUCTION_DB_RESTORE_POINT_SKIP: "true",
+      PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "synthetic",
+    });
+    expect(status, log).toBe(0);
+    expect(record).toMatchObject({
+      result: "skipped",
+      releaseCommit: "a".repeat(40),
+      sourceClusterId: "db-prod-1",
+      preMigrateState: { key: null },
+    });
+    expect(output).toContain("restore_point_result=skipped\n");
+  });
+
+  it("refuses a release whose production cluster or pre-migrate state is unknown, and records why", () => {
+    const { status, log, record, output } = runRestorePointStep(planWithoutCluster, {});
+    expect(status, log).toBe(1);
+    expect(log).toContain("::warning::The saved plan did not name the production database cluster.");
+    expect(log).not.toContain("synthetic");
+    expect(record).toMatchObject({
+      result: "failure",
+      errors: [
+        "PRODUCTION_DATABASE_CLUSTER_ID is required.",
+        "The production marker did not resolve and PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is not set.",
+      ],
+    });
+    expect(output).toContain("restore_point_result=failure\n");
+  });
+
+  it("keys the restore point to the commit the production branch names", () => {
+    const productionMarker = "d".repeat(40);
+    const { status, log, record } = runRestorePointStep(
+      planWithCluster,
+      {
+        PRODUCTION_DB_RESTORE_POINT_BYPASS: "true",
+        RELEASE_MODE: "emergency",
+        EMERGENCY_RELEASE_REFERENCE: "synthetic",
+      },
+      { productionMarker },
+    );
+    expect(status, log).toBe(0);
+    expect(record).toMatchObject({
+      result: "bypassed",
+      preMigrateState: { key: `production-marker:${productionMarker}/helm-revision:7` },
+    });
+  });
+
+  it("lets an audited emergency bypass continue without a known cluster or state", () => {
+    const { status, log, record } = runRestorePointStep(planWithoutCluster, {
+      PRODUCTION_DB_RESTORE_POINT_BYPASS: "true",
+      RELEASE_MODE: "emergency",
+      EMERGENCY_RELEASE_REFERENCE: "synthetic",
+    });
+    expect(status, log).toBe(0);
+    expect(record).toMatchObject({ result: "bypassed", sourceClusterId: "" });
   });
 
   it("renews the registry login between a long restore-point wait and a retry's marker reconcile", () => {
@@ -4566,14 +4522,7 @@ describe("DigitalOcean platform configuration", () => {
   });
 
   it("reconciles managed Postgres CA trust exactly once per staging and production deploy before Helm selection", () => {
-    const credentialNames = [
-      "TF_VAR_digitalocean_token",
-      "TF_VAR_spaces_access_id",
-      "TF_VAR_spaces_secret_key",
-      "AWS_ACCESS_KEY_ID",
-      "AWS_SECRET_ACCESS_KEY",
-      "DIGITALOCEAN_ACCESS_TOKEN",
-    ];
+    const credentialNames = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "DIGITALOCEAN_ACCESS_TOKEN"];
     const stagingTrust = workflowStep(platformProductionWorkflow, "Reconcile staging managed Postgres CA trust");
     const productionTrust = workflowStep(platformProductionWorkflow, "Reconcile production managed Postgres CA trust");
     const stagingUrlExport = workflowStep(platformProductionWorkflow, "Export staging Kubernetes database URLs");
@@ -4837,7 +4786,7 @@ describe("DigitalOcean platform configuration", () => {
 
     expect(platformRegistryCleanupWorkflow).toContain("actions: read");
     expect(platformRegistryCleanupWorkflow).toContain("group: platform-registry-mutation");
-    expect(platformProductionWorkflow).toContain("|| 'platform-registry-mutation' }}");
+    expect(platformProductionWorkflow).toContain("group: platform-registry-mutation");
     expect(platformStagingResetWorkflow).toContain("group: platform-registry-mutation");
     expect(platformStagingResetWorkflow).toContain("group: platform-deploy-staging");
     expect(platformRegistryCleanupWorkflow).toContain("DOCR garbage collection makes the registry read-only");
@@ -4887,7 +4836,6 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformRegistryCleanupWorkflow).toContain("timeout-minutes: 135");
     expect(platformRegistryCleanupWorkflow).toContain("node ./scripts/digitalocean-registry-cleanup.mjs cleanup");
     expect(platformProductionWorkflow).toContain("digitalocean-registry-gc-gate.mjs assert-writable");
-    expect(platformProductionWorkflow).toContain('docker buildx imagetools create --tag "$image" "$tree_image"');
     expect(platformProductionWorkflow).toContain('docker push "$RELEASE_IMAGE"');
     expect(platformProductionWorkflow).toContain("REGISTRY_GC_GATE_OUT");
     expect(platformProductionWorkflow).toContain(
@@ -5756,20 +5704,7 @@ cat "$GITHUB_OUTPUT"`,
   });
 
   it("gates the release image push behind a runtime boot smoke", () => {
-    const buildStep = workflowStep(platformProductionWorkflow, "Build release image");
-    expect(buildStep).toContain('release_commit="${{ needs.resolve-release.outputs.release_commit }}"');
-    expect(buildStep).toContain("release_tree=\"$(git rev-parse 'HEAD^{tree}')\"");
-    expect(buildStep).toContain(
-      'tree_image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:tree-${release_tree}"',
-    );
-    expect(buildStep).toContain('docker buildx imagetools create --tag "$image" "$tree_image"');
-    expect(buildStep).toContain('if [ "$release_digest" != "$tree_digest" ]; then');
-    expect(buildStep).toContain("Promoted merge-queue validated image");
-    expect(buildStep).toContain("skipping rebuild and boot smoke");
-    expect(buildStep).toContain("--load \\");
-    expect(buildStep).not.toContain("--push");
-    expect(buildStep).toContain('echo "built=true" >> "$GITHUB_OUTPUT"');
-
+    // build-release-image.test.mjs covers which image the build step chooses, and that a new one is only loaded.
     // The smoke starts the image's services with their deployed commands so an
     // image that builds but will not load fails the parallel build job instead
     // of crashing the deploy lane (issue #1417). The image builds no web app, and
@@ -6834,8 +6769,13 @@ cat "$GITHUB_OUTPUT"`,
     expect(rollbackStep).toContain('--rollback-target "artifacts/release-health/production-rollback-target.json"');
     expect(rollbackStep).toContain("--runtime-env DEPLOYMENT_ENVIRONMENT=production");
     expect(rollbackStep).not.toContain("Helm rolled the production Kubernetes release back to the previous revision");
-    expect(releaseStateStep).toContain('terminal_commit="$ROLLBACK_TARGET_COMMIT"');
-    expect(releaseStateStep).toContain('terminal_digest="$ROLLBACK_OBSERVED_DIGEST"');
+    // production-release-outcome.test.mjs covers how a completed rollback names the release now serving.
+    for (const [name, output] of [
+      ["ROLLBACK_TARGET_COMMIT", "rollback_target_commit"],
+      ["ROLLBACK_OBSERVED_DIGEST", "rollback_observed_digest"],
+    ]) {
+      expect(releaseStateStep).toContain(`${name}: \${{ steps.production_rollback.outputs.${output} || '' }}`);
+    }
     expect(releaseHealthStep).toContain(
       "ROLLBACK_SOURCE_REVISION: ${{ steps.production_rollback.outputs.rollback_source_revision || '' }}",
     );
