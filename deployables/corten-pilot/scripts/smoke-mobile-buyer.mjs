@@ -1697,6 +1697,45 @@ async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
 }
 
 /**
+ * Orders that wait for payment: the page shows the address and shipping they were made with and
+ * offers no change Checkout would refuse. How to pay can still change, and its total is asked for
+ * before Pay now is back.
+ */
+async function checkoutAwaitingPayment(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
+  await visit(page, "/checkout/buy/session/chk_ordered");
+  await assertCheckoutRouteFrame(page, "Pay now");
+  await assertCheckoutRouteWidths(page);
+  if (forcedColors === "active") await assertCheckoutForcedColors(page, "Pay now");
+  await expect(page.getByRole("heading", { name: "Checkout details" })).toBeVisible();
+  await expect(page.getByText("7 Kept Street", { exact: false })).toBeVisible();
+  await expect(page.locator('[data-step="delivery"], [data-step="shipping"]')).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Edit/ })).toHaveCount(0);
+  const bar = page.locator(".checkout-page__bar");
+  const [pay, check] = ["pay", "refresh"].map((kind) => bar.locator(`[data-commit="${kind}"]`));
+  await expect(pay).toBeVisible();
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("$638.83");
+  await capture(page, "checkout-awaiting-payment", theme, js);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator("aside dl.foil-panel__amounts")).toContainText("$620.00");
+  await capture(page, "checkout-awaiting-payment-1280", theme, js);
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (js) await expect(check).toBeHidden();
+  await page.getByLabel("Payment method", { exact: true }).selectOption("bank-account");
+  if (js) {
+    await expect(pay).toBeHidden();
+    await expect(page.locator("[data-checkout-stale]")).toContainText("You changed how you\u2019ll pay");
+  }
+  await expect(check).toHaveText("Check the total");
+  await check.click();
+  await page.waitForURL(/paymentMethodCategory=bank-account/);
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("$623.12");
+  await expect(pay).toBeVisible();
+  await page.context().close();
+}
+
+/**
  * Pay now when a seller no longer has enough stock: the answer says what ran short and is in view at
  * once, and the way to fix it stands where Pay now was.
  */
@@ -2546,6 +2585,9 @@ try {
   await checkoutAwaitingQuote(true, "dark");
   await checkoutAwaitingQuote(false, "light");
   await checkoutAwaitingQuote(true, "dark", "active");
+  await checkoutAwaitingPayment(true, "light");
+  await checkoutAwaitingPayment(false, "dark");
+  await checkoutAwaitingPayment(true, "dark", "active");
   await checkoutShortOfStock(true, "light");
   await checkoutShortOfStock(false, "dark");
   await checkoutShortOfStock(true, "dark", "active");
