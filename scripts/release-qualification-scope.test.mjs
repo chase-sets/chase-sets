@@ -1058,8 +1058,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // runners six each. The script that seeds staging commerce after a deploy is persistent too. The
       // native runner that compares sellers' TCGplayer listings added fourteen, all persistent.
       // The restock recovery browser seed left with the React page it was for.
-      discovered: 195,
-      persistentCount: 191,
+      // So did the React panel that listed a channel's differences, under features/reconciliation/.
+      discovered: 194,
+      persistentCount: 190,
       ruledCount: 4,
     });
   });

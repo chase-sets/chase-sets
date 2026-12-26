@@ -23,7 +23,7 @@ promiseTable:
     tests: ["bounded-contexts/fulfillment/features/shipments/api/runtime.test.ts", "bounded-contexts/settlement/features/payouts/api/runtime.test.ts"]
   - claim: Platform-covered resolution copy shows the approved remedy and allocation without implying seller fault or exposing internal funding details.
     issues: ["#5222"]
-    tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"]
+    tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"]
   - claim: Delivered-order problem intake is open for 30 days, authenticity concerns remain open, and each flow publishes its enforced seller-silence outcome.
     issues: ["#3732"]
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/platform-operations/features/support-requests/api/runtime.test.ts"]

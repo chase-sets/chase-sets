@@ -24,7 +24,7 @@ use super::{EmptyState, Fold};
 use crate::{
     api::{
         AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
-        ManualSyncPanel, MappingCandidate, OrderToCheck, PublicationSettings, SetupLocation, SyncRun,
+        ManualSyncPanel, MappingCandidate, OrderToCheck, PairingState, PublicationSettings, SetupLocation, SyncRun,
     },
     app::url,
     channels::{
@@ -397,8 +397,7 @@ pub struct ExtensionPairingId;
 #[component(css = ChannelsPage)]
 pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel) -> impl Patch {
     let action = url::ChannelExtensionPairing { id: &panel.id }.href();
-    let state = panel.pairing.as_ref().map(|pairing| pairing.state.as_str());
-    let waiting = state == Some("code");
+    let waiting = panel.pairing.as_ref().is_some_and(|pairing| pairing.state == PairingState::Code);
     let resume = panel.paused && panel.pairing.as_ref().is_some_and(|pairing| !pairing.holds());
     html! {
         <section id={ExtensionPairingId} class={Section} aria-labelledby="extension-pairing-title">
@@ -417,7 +416,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel
                             }
                         </div>
                     }
-                    Some(pairing) if pairing.state == "paired" => {
+                    Some(pairing) if pairing.state == PairingState::Paired => {
                         <p class={Strong}>{p.extension_pairing_paired()}</p>
                         <p class={Muted}>
                             match &pairing.last_seen_at {
@@ -426,7 +425,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel
                             }
                         </p>
                     }
-                    Some(pairing) if pairing.state == "code" => {
+                    Some(pairing) if pairing.state == PairingState::Code => {
                         <div class={Callout::INFO} role="status">
                             <p class={Strong}>{p.extension_pairing_waiting()}</p>
                             <p>
@@ -439,7 +438,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel
                     }
                     Some(pairing) => {
                         <p>{p.extension_pairing_explain()}</p>
-                        if pairing.state == "expired" {
+                        if pairing.state == PairingState::Expired {
                             <p class={Muted}>{p.extension_pairing_expired()}</p>
                         }
                     }
