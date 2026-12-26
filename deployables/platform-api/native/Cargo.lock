@@ -268,9 +268,19 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-settlement-payout-policy-windows",
  "http",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-settlement-fulfillment-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

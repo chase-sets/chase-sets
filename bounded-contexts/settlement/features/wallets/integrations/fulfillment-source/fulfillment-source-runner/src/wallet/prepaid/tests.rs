@@ -523,7 +523,10 @@ fn a_purchase_can_take_what_nothing_set_aside() {
         (vec![], "80.00"),
         (vec![placed("hold_1", "35.00", &both)], "45.00"),
         (
-            vec![placed("hold_1", "35.00", &both), released("hold_1", "35.00")],
+            vec![
+                placed("hold_1", "35.00", &both),
+                released("hold_1", "35.00"),
+            ],
             "80.00",
         ),
         (vec![refund(REFUND_RESERVED, "wfp_1", "6.00")], "74.00"),
