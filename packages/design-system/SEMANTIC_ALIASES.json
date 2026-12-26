@@ -61,7 +61,6 @@
     "bounded-contexts/discovery/support/market-support/projection.ts": 22,
     "bounded-contexts/discovery/support/market-support/queries.ts": 2,
     "bounded-contexts/discovery/support/market-support/schema.ts": 1,
-    "bounded-contexts/identity/features/accounts/ui/account-profile-page.tsx": 2,
     "bounded-contexts/inventory/context.source.mjs": 1,
     "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.ts": 1,
     "bounded-contexts/marketplace/features/listings/api/runtime.ts": 1,
