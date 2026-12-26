@@ -77,6 +77,7 @@ describe("the platform API's native host in its pod", () => {
     expect(native.command).toEqual(["/usr/local/bin/chase-sets-platform-api"]);
     // It names no context and no database, so it only relays.
     expect(native.env).toEqual([
+      { name: "HOST", value: "0.0.0.0" },
       { name: "PORT", value: "8080" },
       { name: "PLATFORM_API_UPSTREAM", value: "http://127.0.0.1:8081" },
     ]);

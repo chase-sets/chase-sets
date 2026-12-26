@@ -417,6 +417,9 @@ containers:
         containerPort: {{ $component.port }}
         protocol: TCP
     env:
+      {{- /* Without it Corten listens on loopback only. */}}
+      - name: "HOST"
+        value: "0.0.0.0"
       - name: "PORT"
         value: {{ int $component.port | quote }}
       - name: "PLATFORM_API_UPSTREAM"

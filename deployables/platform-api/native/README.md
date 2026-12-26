@@ -84,7 +84,8 @@ misspelled hand-back cannot pass for one.
    and always Auth, Identity and Platform Operations (sessions, permissions, rate limits).
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start.
-6. `PORT`: 6182 by default.
+6. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+   listens on loopback only.
 
 `/health/live` and `/health/ready` are about this process only. `/api/health` is the TypeScript
 API's and is relayed.

@@ -7942,7 +7942,18 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
       for (const pod of pods) {
         const component = pod.metadata.labels["app.kubernetes.io/component"];
         const { spec, metadata } = pod.spec.template;
-        expect(spec.containers).toHaveLength(1);
+        const [, ...beside] = spec.containers;
+        expect(beside.map(({ name, resources }) => ({ name, ...resources }))).toEqual(
+          component === "platform-api"
+            ? [
+                {
+                  name: "platform-api-native",
+                  requests: { cpu: "25m", memory: "32Mi" },
+                  limits: { cpu: "1", memory: "128Mi" },
+                },
+              ]
+            : [],
+        );
         expect(spec.containers[0].resources).toEqual({
           requests: { cpu: component === "platform-bootstrap" ? "250m" : "100m", memory: memoryByComponent[component] },
           limits: { memory: memoryByComponent[component] },
