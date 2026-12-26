@@ -283,7 +283,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
     let total = estimated(t, screen.payout_cents());
     let blocked = screen.recovery.is_some() || screen.attempt.is_some();
     // While something else has to happen first, that step leads and this button is not filled.
-    let confirm = || if blocked { outline() } else { primary() };
+    let confirm = move || if blocked { outline() } else { primary() };
     let quantity: u64 = screen.lines.iter().map(|l| l.quantity).sum();
     let count = t.signed_summary_count(quantity).to_string();
     let back = url::SellList::PATH;
