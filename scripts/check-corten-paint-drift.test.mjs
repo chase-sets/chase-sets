@@ -388,7 +388,8 @@ describe("Corten paint drift guard", () => {
     const counts = collectLocalWashCounts({
       [page]:
         "/* linear-gradient(red) */\n.a { background: linear-gradient(120deg, var(--a), var(--b)); }\n@media (--md) {\n  .b { background-image: repeating-radial-gradient(circle, var(--a), var(--b)), linear-gradient(var(--a), var(--b)); }\n}\n.gradient { color: var(--a); }",
-      "deployables/corten-pilot/platform/src/surface.css": ".editorial { background: linear-gradient(var(--a), var(--b)); }",
+      "deployables/corten-pilot/platform/src/surface.css":
+        ".editorial { background: linear-gradient(var(--a), var(--b)); }",
     });
     expect(counts).toEqual({ [page]: 2 });
     expect(compareLocalWashCounts(counts, { [page]: 2 })).toEqual([]);
