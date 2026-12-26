@@ -41,4 +41,4 @@ Use `Platform Catalog Assets State Repair` only after comparing the DigitalOcean
 - `import-live` imports an API-confirmed CDN for the environment custom domain when state is empty or stale.
 - `recreate-missing` is the inverse repair: it requires no live CDN for the custom domain and a state-tracked CDN that the API confirms is missing. The workflow backs up state, removes only `digitalocean_cdn.catalog_assets`, rejects any plan beyond one CDN create, applies that plan, and waits up to 45 minutes for the endpoint to remain API-visible and serve the protected root as HTTPS 403.
 
-Both actions are confirmation-gated and take the same exact `release_ref` from `main` as the apply workflow. Do not use `recreate-missing` for certificate provisioning lag or when any live CDN already owns the custom domain.
+Both actions are confirmation-gated and take the same exact `release_ref` from `main` as the apply workflow, and also refuse to be re-run. Do not use `recreate-missing` for certificate provisioning lag or when any live CDN already owns the custom domain.
