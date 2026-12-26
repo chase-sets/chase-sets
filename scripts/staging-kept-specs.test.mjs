@@ -313,6 +313,12 @@ describe("staging kept specs", () => {
     }
   }, 90_000);
 
+  // Actionlint runs ShellCheck on inline workflow steps only, so this script runs it here. Hosted runners have it.
+  it.skipIf(!process.env.CI && spawnSync("shellcheck", ["--version"]).status !== 0)("passes ShellCheck", () => {
+    const result = spawnSync("shellcheck", ["--shell=bash", "scripts/staging-kept-specs.sh"], { encoding: "utf8" });
+    expect(result.status, result.stdout).toBe(0);
+  });
+
   it.each(["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"])("runs no list without %s", (name) => {
     const result = runStep({ env: { [name]: "" } });
     expect(result.status).toBe(1);
