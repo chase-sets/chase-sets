@@ -25,7 +25,7 @@ pub(crate) const NO_PAGE: &str = "The limit and the offset must be numbers.";
 pub(crate) const NO_SETTING: &str = "Notification preference is not supported.";
 pub(crate) const UNSAID: &str = "The request body does not say whether the preference is on.";
 
-const fn signed_in(method: Method, path: &'static str, waits: Waits) -> Rule {
+const fn own(method: Method, path: &'static str, waits: Waits) -> Rule {
     Rule {
         method,
         path,
@@ -46,12 +46,12 @@ pub static CONTEXT: Context = Context {
     mount: &Mount {
         name: NAME,
         rules: &[
-            signed_in(Method::GET, CENTER, Waits::All),
-            signed_in(Method::GET, UNREAD, Waits::All),
-            signed_in(Method::POST, READ, Waits::None),
-            signed_in(Method::POST, READ_ALL, Waits::None),
-            signed_in(Method::GET, PREFERENCES, Waits::All),
-            signed_in(Method::POST, PREFERENCE, Waits::None),
+            own(Method::GET, CENTER, Waits::All),
+            own(Method::GET, UNREAD, Waits::All),
+            own(Method::POST, READ, Waits::None),
+            own(Method::POST, READ_ALL, Waits::None),
+            own(Method::GET, PREFERENCES, Waits::All),
+            own(Method::POST, PREFERENCE, Waits::None),
         ],
         projections: &[Projection {
             context: NAME,
