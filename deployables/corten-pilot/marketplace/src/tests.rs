@@ -22028,7 +22028,7 @@ async fn a_checkout_that_cannot_be_confirmed_draws_review_as_blocked() {
     assert!(!html.contains("data-checkout-stale"), "totals nobody can refresh are not called stale: {html}");
     // A cart's line is fixed in the cart, which this session holds nothing back from.
     let (_, _, html) = pilot.send(get("/checkout/buy/session/chk_blocked_cart", Some("payer"))).await;
-    assert!(text(&html).contains("Checkout needs cart review"), "{html}");
+    assert!(text(&html).contains("Review your buy cart first"), "{html}");
     assert_eq!(hrefs(&html, "Review buy cart"), ["/account/cart"; 3], "{html}");
     assert!(!html.contains(r#"value="review-cart""#), "{html}");
 }
