@@ -113,9 +113,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:DELETE /containers/:id",
-        "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:PUT /containers/:id",
-        "api-client:bounded-contexts/catalog/features/product-contents/ui/client.ts:DELETE He2d347a8a2ea#1",
-        "api-client:bounded-contexts/catalog/features/product-contents/ui/client.ts:PUT H9456904a8afa#1"
+        "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:PUT /containers/:id"
       ],
       "visibleDestination": {
         "routeId": "catalog-items-detail",

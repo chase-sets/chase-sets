@@ -1,6 +1,6 @@
 import { createInternalId } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   emitDurableJobWorkSignal,
   toDurableJobPublicSnapshot,
@@ -870,7 +870,7 @@ async function runDurableWorkUnitWrite<T>(db: PgQueryable, work: (queryable: PgQ
   try {
     await client.query("BEGIN");
     const result = await work(client);
-    await client.query("COMMIT");
+    assertPgCommitted(await client.query("COMMIT"));
     return result;
   } catch (error) {
     await client.query("ROLLBACK");

@@ -58,6 +58,14 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.address":
     "We couldn't get the address for order {order} from {channel}.",
   "fulfillment.features.channelFulfillment.postage.addressAction": "Review again in a moment.",
+  "fulfillment.features.channelFulfillment.postage.addressChanged":
+    "The address for order {order} changed on {channel} after it was corrected here.",
+  "fulfillment.features.channelFulfillment.postage.addressChangedAction":
+    "Open the order's address and choose which one to ship to.",
+  "fulfillment.features.channelFulfillment.postage.addressExpired":
+    "The corrected address for order {order} has been deleted. We keep a buyer's address for 90 days.",
+  "fulfillment.features.channelFulfillment.postage.addressExpiredAction":
+    "Open the order's address and enter it again, or ship to the address from {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHold": "Order {order} is no longer ready to ship on {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHoldAction": "Check the order on {channel}.",
   "fulfillment.features.channelFulfillment.postage.channelLabel": "Order {order} needs a label from {channel}.",

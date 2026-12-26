@@ -25,6 +25,7 @@ use crate::{
     api::{ApiError, ApplyGoal, GoalAnswer, PricingHealth, PricingHealthCalls as _},
     app::{Shared, read_failed, sign_in, url},
     auth::{PricingManager, Viewer},
+    clock::Clock,
     text::RepricingMsg,
     views::{self, Layout},
 };
@@ -128,6 +129,7 @@ async fn render(
     applied: Option<GoalAnswer>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: RepricingMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, None);
     let (data, status) = match caller.pricing_health(place.policy()).await {
@@ -151,7 +153,7 @@ async fn render(
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.pricing_health()} head={head}>
-            <views::PricingHealthPage t={t} p={req.t()} screen={&screen} />
+            <views::PricingHealthPage t={t} p={req.t()} clock={clock} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }

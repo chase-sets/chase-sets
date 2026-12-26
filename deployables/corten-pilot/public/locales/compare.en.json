@@ -1,6 +1,6 @@
 {
-  "chase_sets.availability": "Prelaunch. Access is by invitation, and you can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
-  "chase_sets.coverage": "Five games at launch: Magic: The Gathering, Pokemon (English and Japanese), Yu-Gi-Oh!, Disney Lorcana, and One Piece. Curated catalogs cover raw and graded cards.",
+  "chase_sets.availability": "Trading isn’t open yet. When it opens, it starts by invitation, and you can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
+  "chase_sets.coverage": "Five games at launch: Magic: The Gathering, Pokémon (English and Japanese), Yu-Gi-Oh!, Disney Lorcana, and One Piece. Curated catalogs cover raw and graded cards.",
   "chase_sets.fee_lock": "Every listing locks its fee the moment you create it. Later schedule changes never raise the fee on an existing listing.",
   "chase_sets.payouts": "Sale proceeds stay pending until delivery, risk, support, and aging rules clear, then become Chase Sets balance you can spend on cards or pay out.",
   "chase_sets.processing": "No separate seller payment-processing fee. Card processing is buyer-side at checkout and $0 when buyers pay with Chase Sets balance.",
@@ -23,7 +23,7 @@
   "eyebrow": "Honest comparison",
   "faq.chase_sets_fees.answer": "Chase Sets publishes one standard seller fee schedule: a percentage of the item price with a per-item cap, and no separate seller payment-processing fee. Every listing locks its fee the moment it is created. The calculator on this page loads the current numbers live from the published schedule.",
   "faq.chase_sets_fees.question": "What does Chase Sets charge sellers?",
-  "faq.keep_more.answer": "It depends on the sale price and order size, so run your own numbers. The calculator on this page applies each marketplace's published schedule to the same order, rounding competitor fees down in the competitor's favor. For Chase Sets it uses the standard schedule. The Founders offer, a proposed 0% sales fee on listings created in a 60-day window, is a draft under review and is not included.",
+  "faq.keep_more.answer": "It depends on the sale price and order size, so run your own numbers. The calculator on this page applies each marketplace's published schedule to the same order, rounding competitor fees down in the competitor's favor. For Chase Sets it uses the standard schedule and takes off Order Protection. The Founders offer, a proposed 0% sales fee on listings created in a 60-day window, is a draft under review and is not included.",
   "faq.keep_more.question": "Will I keep more of the sale on Chase Sets than on {competitor}?",
   "faq.title": "Questions sellers ask",
   "honesty.title": "Where {competitor} is ahead today",

@@ -97,8 +97,8 @@
     {
       "version": 1,
       "ownerContext": "marketplace",
-      "proofSetId": "marketplace.offer-match-seller-control-fresh-read-forms",
-      "reason": "Settlement checkout risk changes must retain Marketplace seller-control fresh-read proof."
+      "proofSetId": "marketplace.offer-api-command-snapshots",
+      "reason": "Settlement checkout risk changes must retain Marketplace's proof of accepting and declining an Offer."
     }
   ],
   "localeCatalogs": ["contracts/localization/locales/en/settlement.ts"],
@@ -110,12 +110,11 @@
     "seller-checkout-risk",
     "payout-readiness",
     "payouts",
-    "money-dashboard",
     "protection-coverage",
     "liability-allocation",
     "liability-reconciliation"
   ],
-  "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
+  "allowedSupportDirectories": ["runtime-support", "seed-support"],
   "publicExports": [".", "./context", "./seed-support/*", "./server", "./integration/link-intents"],
   "allowedContextDependencies": ["@chase-sets/identity"],
   "seedRequirements": ["identity", "payments"],
@@ -858,7 +857,7 @@
       "slot": "top-nav",
       "placements": ["top-nav", "bottom-nav"],
       "key": "money",
-      "label": "Seller money",
+      "label": "Money",
       "labelKey": "settlement.shell.money.label",
       "icon": "wallet",
       "href": "/account/desk/money",
@@ -890,11 +889,6 @@
       "purpose": "Own payout readiness behavior, provider requirement state, read models, and UI contracts for the settlement context.",
       "expectedConsumers": ["Internal settlement module composition"]
     },
-    "money-dashboard": {
-      "classification": "slice",
-      "purpose": "Compose Settlement wallet, payout, readiness, attention, and account-facing money workflows into the Seller Desk Money surface.",
-      "expectedConsumers": ["Internal settlement module composition"]
-    },
     "protection-coverage": {
       "classification": "slice",
       "purpose": "Own the ProtectionCoverage reservation aggregate, protection-reserve accounting, read models, and reconciliation for the settlement context.",
@@ -909,12 +903,6 @@
       "classification": "slice",
       "purpose": "Reconcile the ledger's liability total (wallet balances plus in-flight payout demand) against the provider platform balance on a schedule, recording runs and flagging solvency shortfalls for operator investigation.",
       "expectedConsumers": ["Internal settlement module composition"]
-    },
-    "request-support": {
-      "classification": "support",
-      "purpose": "Provide reusable request-support assets shared by settlement-owned features and composition seams.",
-      "expectedConsumers": ["wallets"],
-      "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {
       "classification": "support",
@@ -1096,8 +1084,7 @@
       "surfaces": [
         "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/settlement/features/money-dashboard/ui/money-dashboard-page.tsx:H2df726441e2a#1"
+        "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#3"
       ],
       "visibleDestination": {
         "routeId": "account-desk-money",
@@ -1106,9 +1093,7 @@
       "proof": {
         "authoritativeResponse": "preview-payout returns the computed preview snapshot, edit-payout returns the submitted draft snapshot, retry and run-reconciliation return reconciliation progress, and confirm-payout preserves the createPayout commit receipt via navigateAfterWrite.",
         "tests": [
-          "bounded-contexts/settlement/features/payouts/api/route.test.ts",
-          "bounded-contexts/settlement/features/payouts/ui/payout-detail-page.test.tsx",
-          "bounded-contexts/settlement/features/money-dashboard/ui/money-dashboard-page.test.tsx"
+          "bounded-contexts/settlement/features/payouts/api/route.test.ts"
         ]
       }
     },

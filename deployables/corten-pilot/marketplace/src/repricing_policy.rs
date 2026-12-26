@@ -48,6 +48,7 @@ use crate::{
     },
     app::{PRICING_MANAGE, Shared, read_failed, sign_in, url},
     auth::{PricingManager, Viewer},
+    clock::Clock,
     repricing::{self, DryRunView, Editor, EditorInput, RunEditor, Unsettled, ended, messages},
     repricing_body::{self, Op, Posted, RuleFields, Source, Tier},
     text::RepricingMsg,
@@ -484,6 +485,7 @@ async fn render(
     revise: Option<Revise>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: RepricingMsg = req.t();
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let read = config.platform.caller(headers, config.proto, receipt.as_ref()).repricing_policy(id).await;
@@ -597,7 +599,7 @@ async fn render(
     };
     let content = html! {
         <div id={PolicyContentId}>
-            <views::RepricingPolicyPage t={t} p={req.t()} screen={&screen} />
+            <views::RepricingPolicyPage t={t} p={req.t()} clock={clock} screen={&screen} />
         </div>
     };
     if let Some(script) = req.action() {
@@ -850,6 +852,7 @@ async fn answer(
     revise: Revise,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let Some(script) = req.action() else {
         return render(req, viewer, config, headers, id, &Place::edit(), None, None, Some(revise), status).await;
     };
@@ -858,7 +861,7 @@ async fn answer(
         Err(_) => return sign_in(req),
     };
     let (t, p): (RepricingMsg, crate::text::Pilot) = (req.t(), req.t());
-    script.patch_with_status(status, html! { <views::ReviseSection t={t} p={p} id={id} editor={&part} /> })
+    script.patch_with_status(status, html! { <views::ReviseSection t={t} p={p} clock={clock} id={id} editor={&part} /> })
 }
 
 #[cfg(test)]

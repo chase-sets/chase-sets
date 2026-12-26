@@ -171,6 +171,45 @@ describe("settlement payout MCP handlers", () => {
     );
   });
 
+  it("gives an agent the seller's reason for a failure, not the provider's code or words", async () => {
+    const failed = payoutRow({
+      status: "failed",
+      provider_failure_code: "account_closed",
+      provider_failure_message: "Provider words for acct_123.",
+      failure_reason: "Provider words for acct_123.",
+    });
+    const handlers = createSettlementPayoutMcpHandlers({
+      ...services(),
+      listPayouts: vi.fn(async () => ({ items: [failed], total: 1 })),
+      getPayout: vi.fn(async () => failed),
+      requestPayout: vi.fn(async () => ({ payoutId: "pyo_1", version: 3, payout: failed })),
+    } as unknown as PayoutServices);
+    const shown = {
+      provider_failure_code: null,
+      provider_failure_message: null,
+      failure_reason: "The bank account is closed.",
+    };
+
+    await expect(
+      handlers.toolHandlers["settlement.list-payouts"]?.(mcpRequest({ accountId: "acc_1" })),
+    ).resolves.toMatchObject({ items: [shown] });
+    await expect(
+      handlers.toolHandlers["settlement.get-payout"]?.(mcpRequest({ accountId: "acc_1", payoutId: "pyo_1" })),
+    ).resolves.toMatchObject({ payout: shown });
+    await expect(
+      handlers.toolHandlers["settlement.request-payout"]?.(mcpRequest({ accountId: "acc_1", amount: "25.00" })),
+    ).resolves.toMatchObject({ payout: shown });
+    await expect(
+      handlers.resourceHandlers["chase-sets://settlement/{accountId}/payouts/{payoutId}"]?.({
+        actor,
+        resource: null as never,
+        uri: "chase-sets://settlement/acc_1/payouts/pyo_1",
+        request: new Request("https://api.test/mcp"),
+        protocol,
+      }),
+    ).resolves.toMatchObject(shown);
+  });
+
   it("rejects account mismatches before requesting payouts", async () => {
     const fakeServices = services();
     const handlers = createSettlementPayoutMcpHandlers(fakeServices);

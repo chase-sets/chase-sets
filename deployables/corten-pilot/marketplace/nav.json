@@ -283,7 +283,7 @@
   },
   {
     "key": "money",
-    "label": "Seller money",
+    "label": "Money",
     "href": "/account/desk/money",
     "order": 180,
     "visibility": "signed-in",

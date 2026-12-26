@@ -53,13 +53,11 @@ const routeMoves = readdirSync(routeMovesDir, { withFileTypes: true })
 const settlementProofPaths = [
   "bounded-contexts/marketplace/features/offers/api/route.test.ts",
   "bounded-contexts/marketplace/features/offers/api/runtime.test.ts",
-  "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx",
-  // The two marketplace-web route tests in this set were deleted with their routes; the Corten marketplace's
-  // pilot tests prove the served Offer Match forms.
+  // The Corten marketplace's pilot tests prove the served Offer Match forms.
 ].map((testPath) => ({
   version: 1,
   ownerContext: "marketplace",
-  proofSetId: "marketplace.offer-match-seller-control-fresh-read-forms",
+  proofSetId: "marketplace.offer-api-command-snapshots",
   path: testPath,
 }));
 
@@ -239,6 +237,7 @@ const cortenPilotCheckPaths = [
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/(?:src\/.*\.rs|Cargo\.toml)$/,
   /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
   /^infrastructure\/event-core-postgres\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
+  /^infrastructure\/observability\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,
@@ -320,7 +319,6 @@ describe("canonical proof sets:", () => {
         "./tests/vitest.config.mjs",
         "features/offers/api/route.test.ts",
         "features/offers/api/runtime.test.ts",
-        "features/offers/ui/offer-match-list-page.test.tsx",
       ],
     ]);
     const metadata = JSON.parse(readFileSync(path.join(repoRoot, "bounded-contexts/settlement/context.json"), "utf8"));
@@ -328,7 +326,7 @@ describe("canonical proof sets:", () => {
       {
         version: 1,
         ownerContext: "marketplace",
-        proofSetId: "marketplace.offer-match-seller-control-fresh-read-forms",
+        proofSetId: "marketplace.offer-api-command-snapshots",
         reason: expect.stringMatching(/\S/),
       },
     ]);
@@ -1527,8 +1525,15 @@ describe("shared E2E setup selection", () => {
       // above keep none.
       ["contextSuiteOwnership:public-presence", 34],
       ["boundedContextRouteSuiteOwnership:50", 0],
+      // Deleting Discovery's request client takes the browse contracts only it read, the example path of the
+      // feature ownership family, which keeps its remaining api and ui files.
+      ["contextSuiteOwnership:discovery", 95],
+      // Deleting Identity's request client takes the invitation and API key contracts only it read, the example
+      // paths of these two feature families, which keep their remaining api and ui files.
+      ["boundedContextRouteSuiteOwnership:8", 11],
+      ["boundedContextRouteSuiteOwnership:9", 10],
     ]);
-    expect(deletedRouteModuleFamilies.size).toBe(34);
+    expect(deletedRouteModuleFamilies.size).toBe(37);
     const expectedFamiliesAfterRouteDeletion = expectedRetiredFamilies
       .map((family) => {
         if (!deletedRouteModuleFamilies.has(family.family)) return family;
@@ -4525,7 +4530,7 @@ describe("change-scope", () => {
         "bounded-contexts/checkout/features/cart/api/cart-routes.ts",
         "bounded-contexts/inventory/features/inventory/ui/account-inventory.tsx",
         "bounded-contexts/ordering/features/postage-policies/ui/postage-policy-detail-drawer.tsx",
-        "bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx",
+        "bounded-contexts/identity/features/invitations/ui/contracts.ts",
       ],
       workspaces: [
         workspace(baseDir, "bounded-contexts", "discovery", "@test/discovery"),
@@ -5061,6 +5066,8 @@ describe("change-scope", () => {
     "bounded-contexts/catalog/native/Cargo.toml",
     "infrastructure/event-core/native/Cargo.lock",
     "infrastructure/platform-runtime/native/target/debug/build/output.json",
+    "deployables/platform-api/native/src/relay.rs",
+    "deployables/platform-api/native/Cargo.lock",
   ])("keeps unwired Rust inputs out of incumbent runtime scope: %s", (file) => {
     expect(classifyChanges({ changedFiles: [file] })).toMatchObject({
       directlyRuntimeAffectedWorkspaces: [],
@@ -5156,6 +5163,8 @@ describe("change-scope", () => {
     ["infrastructure/event-core-postgres/native/src/lib.rs", true, true],
     ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true, false],
     ["infrastructure/event-core-postgres/native/Cargo.toml", true, true],
+    ["infrastructure/observability/native/src/lib.rs", true, false],
+    ["infrastructure/observability/native/Cargo.toml", true, false],
   ])("preserves Corten consumers independently of incumbent image scope: %s", (file, deployRequired, platformImage) => {
     const changedFiles = [file];
     expect(classifyChanges({ changedFiles })).toMatchObject({

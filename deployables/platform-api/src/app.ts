@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { createChaseSetsSalesReader } from "./chase-sets-sales";
 import { createPlatformListingTargetAuthority } from "./listing-target-authority";
 import {
   createUcpOAuthMetadataRoutes,
@@ -20,6 +21,7 @@ import {
   applyCheckoutClosedMcpPolicy,
   createCheckoutClosedMiddleware,
   createCheckoutUcpOrderFactsReader,
+  createCheckoutHoldReader,
   createCheckoutInventoryReservationAuthority,
   createMountedCheckoutUcpHandlers,
   createSellerCheckoutOwners,
@@ -63,6 +65,7 @@ import {
   connectorAuditMiddleware,
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
+  listUnshippedChannelOrders,
   readReadyChannelPickSales,
   acceptedChannelSkus,
 } from "@chase-sets/channels/server";
@@ -103,6 +106,7 @@ import {
   lookupOrderBySupportId,
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
+  listOrdersPastPaymentDeadline,
 } from "@chase-sets/ordering/server";
 import {
   createChannelOrderAttentionSource,
@@ -514,10 +518,16 @@ export function createPlatformApiHost(
             },
             channelItemSetResolver: (catalogItemIds) => readChannelItemSets(catalogPool, catalogItemIds),
             channelPickHeldResolver: (seller) => listHeldChannelPickOrders(channelsPool, seller),
+            channelUnshippedOrderResolver: (seller) => listUnshippedChannelOrders(channelsPool, seller),
             channelShipToResolver: async (seller, orders) => {
               const services = runtime?.services.channels;
               if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");
               return services.fulfillmentObservations.shippingAddresses(seller, orders);
+            },
+            channelKeptShipToResolver: async (seller, order) => {
+              const services = runtime?.services.channels;
+              if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");
+              return services.fulfillmentObservations.keptShippingAddress(seller, order);
             },
           } satisfies ChannelPickPorts & ChannelAddressPort)
         : {}),
@@ -568,6 +578,12 @@ export function createPlatformApiHost(
           return loadWakeStatus(options.workSignalStore);
         },
       }),
+      ...(orderingPool
+        ? {
+            listOrdersPastPaymentDeadline: (params: Parameters<typeof listOrdersPastPaymentDeadline>[1]) =>
+              listOrdersPastPaymentDeadline(orderingPool, params),
+          }
+        : {}),
       ...(pricingPool ? { managedOfferPricing: createBuyerOfferPricing(pricingPool) } : {}),
       ...(pricingPool
         ? {
@@ -631,7 +647,10 @@ export function createPlatformApiHost(
       sellerAttentionSources,
       publicPolicySources,
       ...(checkoutPool
-        ? { checkoutReservationAuthority: createCheckoutInventoryReservationAuthority(checkoutPool) }
+        ? {
+            checkoutReservationAuthority: createCheckoutInventoryReservationAuthority(checkoutPool),
+            checkoutHoldReader: createCheckoutHoldReader(checkoutPool),
+          }
         : {}),
       inventoryCleanupAuthority,
       shipmentGroupAdmissionAuthority,
@@ -647,6 +666,15 @@ export function createPlatformApiHost(
         ? {
             readOrderPostage: (input: Parameters<typeof readOrderPostage>[1]) =>
               readOrderPostage(fulfillmentPool, input),
+          }
+        : {}),
+      ...(orderingPool && settlementPool && inventoryPool
+        ? {
+            readChaseSetsSales: createChaseSetsSalesReader({
+              ordering: orderingPool,
+              settlement: settlementPool,
+              inventory: inventoryPool,
+            }),
           }
         : {}),
       ...(marketplacePool

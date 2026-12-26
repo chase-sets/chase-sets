@@ -12,7 +12,6 @@ use platform::{
     ui::{
         accordion::Accordion,
         alert::{Alert, AlertEmphasis, AlertVariant},
-        badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         card::{Card, CardContent, CardHeader, CardSize, CardSurface},
         stack::{Gap, Stack as KitStack},
@@ -26,10 +25,10 @@ use crate::{
         UsageBudget,
     },
     text::{Cat, Pilot},
-    views::link_to,
+    views::{link_to, toned_by_name},
 };
 
-pub(super) fn when(t: Cat, at: &str) -> String {
+pub(in crate::catalog) fn when(t: Cat, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |w| t.date_time(w, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
@@ -53,18 +52,11 @@ fn words(value: &str) -> String {
     value.replace('-', " ")
 }
 
-/// A badge in one of the design system's tones: the kit's soft badge (admin-web's accent is the
-/// info tone), or an outlined one for neutral.
+/// A badge in one of the design system's tones (admin-web's accent is the info tone).
 #[component]
 pub(super) fn Pill<'a>(text: &'a str, tone: &'static str) -> impl Render {
-    let (tone, emphasis) = match tone {
-        "success" => (BadgeTone::Success, BadgeEmphasis::Soft),
-        "warning" => (BadgeTone::Warning, BadgeEmphasis::Soft),
-        "danger" => (BadgeTone::Destructive, BadgeEmphasis::Soft),
-        "info" | "accent" => (BadgeTone::Info, BadgeEmphasis::Soft),
-        _ => (BadgeTone::Neutral, BadgeEmphasis::Outline),
-    };
-    html! { <span class={Badge { tone, emphasis }}>{text}</span> }
+    let tone = if tone == "accent" { "info" } else { tone };
+    html! { <span class={toned_by_name(tone)}>{text}</span> }
 }
 
 /// A banner in a tone (`OperationalStatusBanner`).
@@ -77,7 +69,7 @@ pub(super) fn Banner<'a>(tone: &'static str, title: &'a str, description: &'a st
         _ => AlertVariant::Info,
     };
     html! {
-        <Alert variant={variant} emphasis={AlertEmphasis::Outline}>
+        <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
             <strong>{title}</strong>
             if !description.is_empty() {
                 <p>{description}</p>
@@ -219,8 +211,8 @@ pub(super) fn usage_budget(t: Cat, row: &HealthProvider) -> Vec<(&'static str, S
         Some(spends) if !spends.is_empty() => spends
             .iter()
             .map(|s| {
-                let observed = s.observed_at.as_deref().unwrap_or(unreported);
-                let expires = s.expires_at.as_deref().unwrap_or(unreported);
+                let observed = s.observed_at.as_deref().map_or_else(|| unreported.to_owned(), |at| when(t, at));
+                let expires = s.expires_at.as_deref().map_or_else(|| unreported.to_owned(), |at| when(t, at));
                 format!("{}: {} / {} / {observed} / {expires}", s.kind, s.credits, s.outcome)
             })
             .collect::<Vec<_>>()
@@ -439,8 +431,8 @@ fn capabilities(t: Cat, row: &HealthProvider) -> Vec<(&'static str, String)> {
         Some(spends) if !spends.is_empty() => spends
             .iter()
             .map(|s| {
-                let observed = s.observed_at.as_deref().unwrap_or(unobserved);
-                let expires = s.expires_at.as_deref().unwrap_or("-");
+                let observed = s.observed_at.as_deref().map_or_else(|| unobserved.to_owned(), |at| when(t, at));
+                let expires = s.expires_at.as_deref().map_or_else(|| "-".to_owned(), |at| when(t, at));
                 format!("{}: {} / {} / {observed} / {expires}", s.kind, s.credits, s.outcome)
             })
             .collect::<Vec<_>>()
@@ -460,6 +452,12 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
     let audit_tone = if health.audit_preview.projection_status == "partial" { "warning" } else { "danger" };
     let audit_status = t.wb_health_audit_status(&health.audit_preview.projection_status).to_string();
     let status = health_label(t, &health.status);
+    // Without the controls there is no count, and a 0 would say that none is in force.
+    let stops = if health.rollout_controls.is_empty() {
+        t.wb_health_status_unavailable().to_owned()
+    } else {
+        s.rollout_stops.to_string()
+    };
     html! {
         <Module
             id="wb-health"
@@ -491,7 +489,7 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                 />
                 <Metric
                     label={t.wb_health_metric_rollout_stops()}
-                    value={s.rollout_stops.to_string()}
+                    value={stops}
                     trend={t.wb_health_metric_rollout_stops_trend().to_owned()}
                 />
                 <Metric
@@ -687,21 +685,33 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                     </table>
                 </Table>
             }
+            // No controls at all means they were not read (or not for one scope): nothing to call open.
             if active.is_empty() {
-                <Banner
-                    tone="success"
-                    title={t.wb_health_rollout_clear_title()}
-                    description={t.wb_health_rollout_clear_description()}
-                />
-            } else {
-                for control in &active {
-                    let owner = t.wb_health_rollout_owner_metric(&control.metric_key).to_string();
-                    let description = t.wb_health_rollout_description(crate::text::cat::WbHealthRolloutDescription { message: &control.message, owner_metric: &owner, next_action: &control.next_action }).to_string();
+                if !health.rollout_controls.is_empty() {
                     <Banner
-                        tone={if control.status == "blocked" { "danger" } else { "warning" }}
-                        title={&control.control_id}
-                        description={&description}
+                        tone="success"
+                        title={t.wb_health_rollout_clear_title()}
+                        description={t.wb_health_rollout_clear_description()}
                     />
+                }
+            } else {
+                // What the control says, what that means and what to do, then its id, small: someone
+                // may need it to find the control. Only a blocked one stops work.
+                for control in &active {
+                    let blocked = control.status == "blocked";
+                    let meaning = if blocked {
+                        t.wb_health_rollout_owner_metric(&control.metric_key).to_string()
+                    } else {
+                        t.wb_health_rollout_limited_metric(&control.metric_key).to_string()
+                    };
+                    <Alert
+                        variant={if blocked { AlertVariant::Destructive } else { AlertVariant::Warning }}
+                        emphasis={AlertEmphasis::Soft}
+                    >
+                        <strong>{&control.message}</strong>
+                        <p class={Words}>{&meaning}" "{&control.next_action}</p>
+                        <small class={(ControlId, Words)}>{&control.control_id}</small>
+                    </Alert>
                 }
             }
             if health.recent_jobs.is_empty() {
@@ -877,7 +887,10 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
     let policy = &audit.redaction_policy;
     let facts = [
         (t.wb_audit_key_projection(), audit.projection_state.status_message.clone()),
-        (t.wb_audit_key_generated_at(), audit.projection_state.generated_at.clone().unwrap_or_else(|| none.to_owned())),
+        (
+            t.wb_audit_key_generated_at(),
+            audit.projection_state.generated_at.as_deref().map_or_else(|| none.to_owned(), |at| when(t, at)),
+        ),
         (t.wb_audit_key_source_payload(), policy.source_payload_access.clone()),
         (t.wb_audit_key_profile_snapshot(), policy.profile_snapshot_access.clone()),
         (t.wb_audit_key_forbidden_requests(), policy.forbidden_evidence_requests.join(", ")),
@@ -1000,13 +1013,14 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
                                 let target = state_label(&target);
                                 let codes = if row.diagnostic_codes.is_empty() { none.to_owned() } else { row.diagnostic_codes.iter().take(3).cloned().collect::<Vec<_>>().join(", ") };
                                 let category = state_label(&row.category);
+                                let occurred = when(t, &row.occurred_at);
                                 <tr>
                                     <td>
                                         <CellLabel>{t.wb_audit_table_event()}</CellLabel>
                                         <Cell
                                             title={&row.event_name}
                                             description={Some(row.event_id.as_str())}
-                                            detail={Some(row.occurred_at.as_str())}
+                                            detail={Some(occurred.as_str())}
                                         />
                                     </td>
                                     <td>
@@ -1627,7 +1641,7 @@ pub(super) fn Shell<'a, C: Render>(t: Cat, back: Option<String>, counts: Counts<
                 <Metric
                     label={t.wb_item_updates()}
                     value={counts.destructive.to_string()}
-                    trend={t.wb_metric_fail_closed().to_owned()}
+                    trend={t.wb_metric_promotion_preview().to_owned()}
                 />
             </dl>
             {children}

@@ -74,8 +74,10 @@ export function normalizeLocalizedTextMap(
   }
 }
 
+/** Names the variant only: an operator can read this message, and the value holds a record's data. */
 export function assertNever(value: never): never {
-  throw new CatalogDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  const { type } = (value ?? {}) as { type?: unknown };
+  throw new CatalogDomainError(`Unhandled variant: ${typeof type === "string" ? type : "unknown"}`);
 }
 
 export function normalizeLocalizedText(labels: readonly LocalizedText[]): LocalizedText[] {

@@ -15,6 +15,7 @@ import {
   checkoutSessionSourceCreatesOrders,
   toOrderingSourceForCheckoutOrderCreation,
 } from "@chase-sets/checkout-order-source";
+import { checkoutHoldLines } from "../../features/sessions/domain/fulfillment-preview";
 import type { CheckoutSessionRow } from "../../features/sessions/read-model/queries";
 import { CheckoutDomainError } from "../runtime-support/common";
 import type { GuestContactAuthority } from "./guest-contact-authority";
@@ -187,6 +188,12 @@ const defaultPaymentStartReadinessRetry = {
   delayMs: 500,
 } as const;
 
+/**
+ * Payments holds a read for up to 2.5 seconds before it answers that its copy of the order is behind, so 24 of those
+ * would keep a buyer waiting for over a minute. After this long, one more held read ends the wait.
+ */
+const heldReadLimitMs = 15_000;
+
 const paymentOrderReadinessPendingCodes = new Set(["order_input_not_ready", "order_not_payment_ready"]);
 
 type PaymentStartReadinessRetryOptions = Readonly<{
@@ -204,15 +211,22 @@ function responseLikeErrorBody(error: unknown) {
   return typeof error === "object" && error !== null && "body" in error ? (error as { body?: unknown }).body : null;
 }
 
-function paymentOrderReadinessIsPending(error: unknown) {
-  const status = responseLikeErrorStatus(error);
-  const code = readApiErrorCode(responseLikeErrorBody(error));
+function paymentReadWasHeld(error: unknown) {
+  return (
+    responseLikeErrorStatus(error) === 503 &&
+    readApiErrorCode(responseLikeErrorBody(error)) === "projection_freshness_timeout"
+  );
+}
 
-  if (status === 503 && code === "projection_freshness_timeout") {
-    return true;
+function paymentOrderReadinessIsPending(error: unknown, elapsedMs: number) {
+  if (paymentReadWasHeld(error)) {
+    return elapsedMs < heldReadLimitMs;
   }
 
-  return status === 400 && paymentOrderReadinessPendingCodes.has(code ?? "");
+  return (
+    responseLikeErrorStatus(error) === 400 &&
+    paymentOrderReadinessPendingCodes.has(readApiErrorCode(responseLikeErrorBody(error)) ?? "")
+  );
 }
 
 function checkoutReservationIsUnavailable(error: unknown) {
@@ -345,7 +359,7 @@ export async function createCheckoutInventoryReservations(
   const reservations: CheckoutInventoryReservation[] = [];
   const unavailableLines: CheckoutInventoryReservationUnavailableLine[] = [];
 
-  for (const line of preview.sellerGroups.flatMap((group) => group.lines)) {
+  for (const line of checkoutHoldLines(preview)) {
     const key = `${line.lineKey}|${line.sellerAccountId}|${line.inventoryItemId}`;
     const existingReservations = existingByLine.get(key) ?? [];
     const existingReservation = existingReservations.find((reservation) => reservationIsUsable(reservation, nowMs));
@@ -530,6 +544,7 @@ export async function createCheckoutPaymentThroughPayments(
 
   const maxAttempts = shouldRetryPendingOrderReadiness ? normalizeRetryAttemptCount(options?.maxAttempts) : 1;
   const delayMs = normalizeRetryDelayMs(options?.delayMs);
+  const startedAt = Date.now();
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     let sentCreate = false;
     try {
@@ -562,7 +577,7 @@ export async function createCheckoutPaymentThroughPayments(
           throw new CheckoutDomainError("Payment status is not yet known.", "payment_start_ambiguous");
         }
       }
-      if (attempt >= maxAttempts || !paymentOrderReadinessIsPending(error)) {
+      if (attempt >= maxAttempts || !paymentOrderReadinessIsPending(error, Date.now() - startedAt)) {
         throw error;
       }
 
@@ -571,44 +586,6 @@ export async function createCheckoutPaymentThroughPayments(
   }
 
   throw new Error("Payment start retry loop exited without creating payment.");
-}
-
-export async function getCheckoutPaymentStatusThroughPayments(
-  request: Request,
-  orderIds: readonly string[],
-  requestedBalanceCreditAmount?: string | null,
-  paymentMethodCategory: string = "card",
-  orderCreationWriteResult?: unknown,
-  readinessRetry?: PaymentStartReadinessRetryOptions,
-) {
-  const forwardedFreshReadHeaders = paymentsFreshReadHeadersFromForwardedRequest(request);
-  const hasSameRequestOrderWrite = hasPaymentsFreshReadAfterWriteSource(orderCreationWriteResult);
-  const shouldRetryPendingOrderReadiness = orderIds.length > 0;
-  const paymentsApi = createPaymentsApiForCheckoutOrderRead(request, {
-    orderCreationWriteResult,
-    forwardedFreshReadHeaders,
-    hasSameRequestOrderWrite,
-  });
-
-  const maxAttempts = shouldRetryPendingOrderReadiness ? normalizeRetryAttemptCount(readinessRetry?.maxAttempts) : 1;
-  const delayMs = normalizeRetryDelayMs(readinessRetry?.delayMs);
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    try {
-      return await paymentsApi.getCheckoutStatus({
-        orderIds,
-        requestedBalanceCreditAmount,
-        paymentMethodCategory,
-      });
-    } catch (error) {
-      if (attempt >= maxAttempts || !paymentOrderReadinessIsPending(error)) {
-        throw error;
-      }
-
-      await waitForPaymentStartRetry(delayMs);
-    }
-  }
-
-  throw new Error("Payment checkout status retry loop exited without reading server totals.");
 }
 
 function createPaymentsApiForCheckoutOrderRead(

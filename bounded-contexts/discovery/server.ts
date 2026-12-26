@@ -1,12 +1,4 @@
-export { createDiscoveryRequestApiClient } from "./support/request-support/api-client";
 export { createDiscoverySuggestionReader } from "./features/search/api/suggestion-reader-client";
-export { DISCOVERY_SITEMAP_ENTITY_KINDS, DISCOVERY_SITEMAP_PAGE_SIZE } from "./support/market-support/queries";
-export type { DiscoverySitemapEntityKind, DiscoverySitemapEntityCounts } from "./support/client-support/contracts";
-export {
-  appendAnonymousProductAlertCookie,
-  ensureAnonymousProductAlertOwnerId,
-  readAnonymousProductAlertOwnerId,
-} from "./support/request-support/anonymous-product-alert";
 export type { GoogleShoppingPayloadInput } from "@chase-sets/google-shopping-export";
 export type {
   GoogleShoppingSyncMerchantClient,
@@ -31,6 +23,10 @@ export { queryVocabularyPolicy } from "./features/search/domain/query-vocabulary
 export { createDiscoverySearchEmbeddingEnrichmentRunners } from "./support/runtime-support/worker-jobs";
 export { createDiscoverySearchHostPorts } from "./support/runtime-support/search-host-ports";
 export { aliasSearchContributionEnabled } from "./features/search/domain/alias-rollout";
+export {
+  DISCOVERY_SEARCH_EMBEDDINGS_ENV_VAR,
+  discoverySearchEmbeddingEnrichmentEnabled,
+} from "./features/search/domain/embedding-rollout";
 export { isGoogleShoppingMarketplaceIndexingEnabled } from "./features/google-shopping-operations/api/feed-row-projection";
 export {
   createGoogleShoppingJobRunners,

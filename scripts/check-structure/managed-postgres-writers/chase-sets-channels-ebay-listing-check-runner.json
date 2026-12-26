@@ -1,0 +1,31 @@
+{
+  "dir": "bounded-contexts/channels/features/ebay-connection/api/listing-check-runner",
+  "holds": "Binds the job behind a seller's eBay setup to the shared runner. It compares what a seller has on eBay with their stock here, links and moves the listings they confirmed, and lists on eBay what they asked for, in Channels' own tables and events, and reads Inventory for the hold of a seller who is switching over.",
+  "manifest": "af0b132448c0e1927687f422f817fceb9fe80425753068a687b88e731cc3f971",
+  "consumers": {
+    "examples/channels_ebay_checks_parity.rs": "3a817018b0bd6b62552b4cced917baef176cb5e77916f23def4d9b54a068aaed",
+    "src/census.rs": "d7c69ab615a9f4dee3b80984a3b4a04cd5461e49d743601866ae1c62f0054b8e",
+    "src/condition.rs": "431a462c02b6cced5a75931891b7cba54b446a84d7a72b367e1462577c35758b",
+    "src/draft.rs": "090c08e6e7dd6d6574573a861b24ae4e264c15f3ddfec3801e8e62441b567a5a",
+    "src/judge.rs": "11e77af1de35255536aabd9e7ffda01bc632fda61443bfb8255b5d738a718561",
+    "src/lib.rs": "a40081088b13b42e6c4bda1224a7258d63225d3f6ffbec67bdd4424a2e50ca38",
+    "src/matching.rs": "2ce08cac584660f2756ba06fd838baeed7a8599b9a51c884a6bb93be21999417",
+    "src/moves.rs": "ecf74c5d73f15fb66aa21a2f20d85f4e495f283d472822df3eb3329ab2b5da1f",
+    "src/offers.rs": "bb703127745766e66213d1cb9f27186cd3fc4232a8350cd0b6d6734e79b041cb",
+    "src/postgres.rs": "c72efb60888b1362453a7c451418aa62808cadb9d684497a8c9485ba53547cc4",
+    "src/postgres/check.rs": "ea72bd9e268d94d97b66e28b5bf4b7258579e5731fcec8aecfef3ca129fa6c83",
+    "src/postgres/listings.rs": "d0b45a205de5503c2bfff4517decd80a63d08a4e474a47f7112c0cf3f102e823",
+    "src/postgres/sales.rs": "1d0f72552f6c93b8fee3ed462309ec29a76385cec640d91545cef25f813d69de",
+    "src/postgres/state.rs": "c6ab257f0b9b11c9787447dadd196bc63cd04a668db795c31338fc4004cea9e0",
+    "src/postgres/stock.rs": "969e00ab870776f4053178b73791df38d375e72f6c1892562a172a1cbb941ac3",
+    "src/tests.rs": "2b75b6b789f82fe6c86d73dcc9c6204bbd4e726e2c31b39158ece0cccedaa8e4",
+    "src/tests/conditions.rs": "67c44673392a3741f3de5d2e4f151646c2926a0b0eb5b03069e21aaa5a9b0284",
+    "src/tests/inventory.rs": "e28efb1cd2a2dc524a0f32ee6c2e4d75824730e83665549fae418bc2dd5d3379",
+    "src/tests/job.rs": "e0032050aacd91d3903638a7097ac33ff25476514048fb2cb0cce6636972cdbb",
+    "src/tests/judging.rs": "8345a13810cd41f8392f57cbcd4b547c598b0547425a421a6668f0bda5705cef",
+    "src/tests/links.rs": "54bb68e0c396af587141556c1281837f467c6dbb9a166ee6a3779753ccd3a769",
+    "src/tests/moving.rs": "2e3c50a0f5ae42dfd683d43f003ec0f13fdda919f88ac9f9ae2737610671aad4",
+    "src/tests/outside.rs": "87d9bfd29baeaafda12ac9d12f1e8035fdbe00e6e74b976a6b0a74db1a7498dd",
+    "src/tests/pages.rs": "de1a085b38b81943bfd6b5c5f65a973e33cd1dda360b31a998051aaad050a3a9"
+  }
+}

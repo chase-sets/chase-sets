@@ -19,6 +19,18 @@ offer in dollars then becomes the orders the incumbent's
   arrives until the order pages show it, so an offer that arrives after that is
   never ordered, as with the incumbent. An offer or batch the order pages
   already show is not ordered again.
+- When Checkout ends a Sell List sale with part of a batch accepted, Ordering's
+  TypeScript reaction `ordering-unfinished-offer-batch` records in
+  `ordering_ended_offer_batches` how many offers the sale accepted, and orders
+  the batch if that many are here. It has no native runner and keeps running
+  beside this one. Both take the batch's transaction lock
+  (`lockAcceptedOfferBatch`) before they read its rows, and the target
+  transaction runs under READ COMMITTED, so a fact that waited for the lock
+  reads what the other committed. A batch fact reads that count
+  (`findEndedOfferBatchSize`) after the rows: with more rows than the count
+  the offer is ordered alone, as an offer outside a batch is, with its offer id
+  as the orders' source. Otherwise the count is the batch's size, so whichever
+  of the end and the last acceptance comes last orders the batch.
 - The listing, its item at the version the seller accepted against and that
   item's holds have to be here first. While they are not, a fact less than
   fifteen minutes old holds the whole group, as it does the incumbent's, and an
@@ -84,6 +96,12 @@ clock for the word now. It covers:
 - single offers with a trace, in another currency, with every optional member
   left out, by parcel under a capped fee, already ordered, and accepted twice
 - batches over buyers, addresses, sellers and origins, and without a size
+- batches whose sale ended, beside the incumbent's reaction to the end: the
+  part accepted and an offer that arrives later, an end before any offer of
+  its batch, an end that counts no offer, the acceptance that completes an
+  ended batch and is retried after a failure, a batch whole before its end, an
+  offer the end did not name arriving first, the same facts again, and the end
+  and the last acceptance waiting on each other in both orders
 - handback in both directions, commit notifications, and a lost recovery marker
   and an operator's rebuild, which order nothing again
 - each input a fact waits for, and the overdue ones, alone and in a batch
@@ -111,5 +129,5 @@ Beside the grants every group needs, the target role needs:
 - SELECT on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,
   `ordering_inventory_hold_inputs`, `ordering_inventory_pending_hold_claims`,
   `ordering_order_pages`, `ordering_order_line_pages`,
-  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages` and
-  `platform_policy_documents`
+  `ordering_listing_purchase_limit_claims`, `ordering_postage_policy_pages`,
+  `ordering_ended_offer_batches` and `platform_policy_documents`

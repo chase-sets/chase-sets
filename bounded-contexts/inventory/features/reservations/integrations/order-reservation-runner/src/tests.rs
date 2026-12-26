@@ -105,7 +105,10 @@ fn stored(stream: &str, events: &[(&str, Value)]) -> Vec<Stored> {
             head,
             kind: (*kind).into(),
             payload: payload.clone(),
+            recorded: version * 10,
             ours: true,
+            tenant: "tnt_1".into(),
+            account: "acc_1".into(),
         });
     stored.collect()
 }
@@ -191,7 +194,7 @@ fn the_rules_are_the_incumbent_text() {
             "\"fulfillment.inventory-fulfillment-restock-workflow\"",
             0xbb32_5f6e_3d9e_6327,
         ),
-        (workflow, "", "", 0x6a53_24c4_9aab_c0ad),
+        (workflow, "", "", 0x3e60_8e00_4beb_c0d1),
         (
             include_str!("../../../domain/domain.ts"),
             "",
@@ -202,7 +205,7 @@ fn the_rules_are_the_incumbent_text() {
             holding,
             "  const planCreateHold = async",
             "    createHold: async",
-            0xa903_e55b_7dfd_453e,
+            0x4041_47dc_2753_49e8,
         ),
         (
             holding,
@@ -234,12 +237,12 @@ fn the_rules_are_the_incumbent_text() {
             "function requireCreatedInventoryItem(",
             0xa81a_394f_eb4d_e990,
         ),
-        (history, "", "", 0x7c61_c38b_7ea1_969a),
+        (history, "", "", 0xa053_e30c_c38e_3507),
         (
             snapshot,
             "export async function loadAuthoritativeInventoryStockSnapshot(",
             "export async function loadInventoryStockSnapshot(",
-            0x9294_c99b_2ffd_9988,
+            0x866d_be46_34ff_ad28,
         ),
         (
             attempts,
@@ -351,7 +354,22 @@ fn a_receipt_is_named_and_fingerprinted_as_the_incumbent_does() {
         );
         assert_eq!(
             (child.family, child.target, child.intent),
-            (attempt.family, attempt.target, attempt.intent)
+            (
+                attempt.family,
+                attempt.target.clone(),
+                attempt.intent.clone()
+            )
+        );
+        // A step of another family is a child with its own target and intent.
+        let other = json!({ "accountId": "acc_1" });
+        let step = attempt.step("item", "item-adjust", "inv_1", &other);
+        assert_eq!(
+            step.key,
+            "dd434072671755ae7a08cd363bd42705ed4063a159b5cf71f41f288682a1f22e"
+        );
+        assert_eq!(
+            (step.family, step.target.as_str(), step.intent),
+            ("item-adjust", "inv_1", fingerprint(&other))
         );
     });
     with_cancelled(json!({}), |request| {
@@ -511,7 +529,9 @@ fn a_checkout_hold_converts_once_and_only_for_the_same_stock() {
         })
     };
     let checkout = || fact(PLACED, placed(json!({})));
-    let decided = convert(&[checkout()]).unwrap().unwrap();
+    let Ok(Convert::Append(decided)) = convert(&[checkout()]) else {
+        panic!("the checkout's hold converts");
+    };
     assert_eq!(decided.kind, CONVERTED);
     assert_eq!(
         decided.payload,
@@ -527,23 +547,23 @@ fn a_checkout_hold_converts_once_and_only_for_the_same_stock() {
         let payload = json!({ "holdId": "hld_1", "purpose": "order", "sourceRef": source, "expiresAt": null });
         [checkout(), fact(CONVERTED, payload)]
     };
-    assert_eq!(convert(&converted(&source)), Ok(None));
+    assert_eq!(convert(&converted(&source)), Ok(Convert::Converted));
     assert_eq!(
         convert(&converted(&decided.payload["sourceRef"])),
-        Err(Stop::Poison)
+        Ok(Convert::Unavailable)
     );
     let extended = [
         checkout(),
         fact("inventory.hold.extended", json!({ "expiresAt": "later" })),
     ];
-    assert!(matches!(convert(&extended), Ok(Some(_))));
+    assert!(matches!(convert(&extended), Ok(Convert::Append(_))));
     for ended in [
         HOLD_RELEASED,
         "inventory.hold.expired",
         "inventory.hold.consumed",
     ] {
         let history = [checkout(), fact(ended, json!({}))];
-        assert_eq!(convert(&history), Err(Stop::Poison), "{ended}");
+        assert_eq!(convert(&history), Ok(Convert::Unavailable), "{ended}");
     }
     for other in [
         json!({ "accountId": "acc_2" }),
@@ -552,9 +572,13 @@ fn a_checkout_hold_converts_once_and_only_for_the_same_stock() {
         json!({ "holdId": null }),
     ] {
         let history = [fact(PLACED, placed(other))];
-        assert_eq!(convert(&history), Err(Stop::Poison));
+        assert_eq!(convert(&history), Ok(Convert::Unavailable));
     }
-    assert_eq!(convert(&[]), Err(Stop::Poison));
+    assert_eq!(convert(&[]), Ok(Convert::Unavailable));
+    assert_eq!(
+        convert(&[fact("inventory.hold.unknown", json!({}))]),
+        Err(Stop::Poison)
+    );
 }
 
 #[test]
@@ -711,7 +735,7 @@ fn stock_that_already_left_opens_one_restock_decision() {
 
 #[test]
 fn an_item_is_the_sellers_and_its_history_adds_up() {
-    let created = json!({ "itemId": "itm_1", "accountId": "acc_1", "totalQuantity": 5 });
+    let created = json!({ "itemId": "itm_1", "accountId": "acc_1", "totalQuantity": 5, "storageLocationId": "loc_1" });
     let read = |events: &[(&str, Value)]| {
         stock::item(&stored("inventory.item-itm_1", events), "itm_1", "acc_1")
     };
@@ -733,6 +757,7 @@ fn an_item_is_the_sellers_and_its_history_adds_up() {
     let item = Item {
         version: 4,
         total: 3,
+        location: Some("loc_1".into()),
     };
     assert_eq!(
         read(&[opened.clone(), adjust(-2), claimed(json!({})), sold]),
@@ -760,6 +785,72 @@ fn an_item_is_the_sellers_and_its_history_adds_up() {
     let mut events = stored("inventory.item-itm_1", &[opened]);
     events[0].ours = false;
     assert_eq!(stock::item(&events, "itm_1", "acc_1"), Err(Stop::Poison));
+}
+
+/// Only a change of an item's stock may, for the item's own account.
+#[test]
+fn an_items_history_may_carry_a_channels_label_and_a_holds_may_not() {
+    let labelled = |events: &[Stored], at: usize, tenant: &str, account: &str| {
+        let mut events = events.to_vec();
+        events[at].ours = false;
+        events[at].tenant = tenant.into();
+        events[at].account = account.into();
+        events
+    };
+    let item = stored(
+        "inventory.item-itm_1",
+        &[
+            (
+                "inventory.item.created",
+                json!({ "itemId": "itm_1", "accountId": "acc_1", "totalQuantity": 5 }),
+            ),
+            (
+                "inventory.item.adjusted",
+                json!({ "itemId": "itm_1", "quantityDelta": -2, "reason": "count" }),
+            ),
+            (
+                CLAIMED,
+                json!({ "itemId": "itm_1", "authorityRef": "ref_1", "operation": "stock-reduction", "quantity": 2 }),
+            ),
+            (
+                "inventory.item.offline-sale-recorded",
+                json!({ "itemId": "itm_1", "quantity": 1 }),
+            ),
+        ],
+    );
+    let ended = json!({ "holdId": "hld_1", "releasedAt": AT, "releaseReason": "manual" });
+    let hold = stored(
+        "inventory.hold-hld_1",
+        &[(PLACED, placed(json!({}))), (HOLD_RELEASED, ended)],
+    );
+    let read = |events: &[Stored]| stock::item(events, "itm_1", "acc_1");
+    let total = Item {
+        version: 4,
+        total: 3,
+        location: None,
+    };
+    let total = Ok(Some(total));
+    assert_eq!(read(&item), total);
+    for tenant in ["tnt_channels_worker", "tnt_channels_api"] {
+        for change in [1, 2] {
+            assert_eq!(read(&labelled(&item, change, tenant, "acc_1")), total);
+            let theirs = labelled(&item, change, tenant, "acc_2");
+            assert_eq!(read(&theirs), Err(Stop::Poison));
+        }
+        for other in [0, 3] {
+            let refused = labelled(&item, other, tenant, "acc_1");
+            assert_eq!(read(&refused), Err(Stop::Poison));
+        }
+        for at in [0, 1] {
+            let hold = labelled(&hold, at, tenant, "acc_1");
+            assert_eq!(stock::hold(&hold, "itm_1", "acc_1"), Err(Stop::Poison));
+            assert_eq!(stock::active(&hold, "itm_1", "acc_1"), Err(Stop::Poison));
+        }
+    }
+    for tenant in ["tnt_2", "tnt_channels", ""] {
+        let refused = labelled(&item, 1, tenant, "acc_1");
+        assert_eq!(read(&refused), Err(Stop::Poison), "{tenant:?}");
+    }
 }
 
 #[test]
@@ -803,18 +894,31 @@ fn a_hold_counts_until_it_ends_and_an_unaccountable_one_is_refused() {
         )
     };
     let later = "2026-12-01T01:00:00+00:30";
-    for (events, active) in [
-        (vec![checkout()], true),
-        (vec![ordered()], true),
-        (vec![(PLACED, placed(manual.clone()))], true),
-        (vec![checkout(), extended(1, later), converted()], true),
-        (vec![checkout(), converted(), consumed()], false),
-        (vec![checkout(), expired(AT)], false),
-        (vec![ordered(), released("superseded")], false),
+    let order = Some(["ord_1".to_owned(), "rsv_1".to_owned()]);
+    // The id as it is stored.
+    let spaced = Some([" ord_1 ".to_owned(), "rsv_1".to_owned()]);
+    // Active, for the order, and committed when stored as the first, second or
+    // third event.
+    for (events, active, order, since) in [
+        (vec![checkout()], true, None, 10),
+        (vec![ordered()], true, spaced.clone(), 10),
+        (vec![(PLACED, placed(manual.clone()))], true, None, 10),
+        (
+            vec![checkout(), extended(1, later), converted()],
+            true,
+            order.clone(),
+            30,
+        ),
+        (vec![checkout(), converted(), consumed()], false, order, 20),
+        (vec![checkout(), expired(AT)], false, None, 10),
+        (vec![ordered(), released("superseded")], false, spaced, 10),
     ] {
         let held = Held {
+            id: "hld_1".into(),
             quantity: 2,
             active,
+            order,
+            since,
         };
         assert_eq!(fold(&events), Ok(held), "{events:?}");
     }
@@ -857,7 +961,9 @@ fn only_active_holds_with_whole_histories_are_counted() {
         let events = if ended { &events[..] } else { &events[..1] };
         stored(&format!("inventory.hold-{id}"), events)
     };
-    let count = |events: &[Stored]| stock::held(events, "itm_1", "acc_1");
+    let count = |events: &[Stored]| {
+        stock::active(events, "itm_1", "acc_1").and_then(|holds| stock::held(&holds))
+    };
     assert_eq!(count(&[]), Ok(0));
     let events = [hold("a", false), hold("b", true), hold("c", false)].concat();
     assert_eq!(count(&events), Ok(4));

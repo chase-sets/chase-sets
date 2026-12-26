@@ -61,6 +61,7 @@ The [Saved List Analytics privacy contract](./docs/saved-list-analytics.md) defi
 ## Read Models
 
 - `collections_saved_list_summaries` and `collections_saved_list_lines` replay Saved List events into owner-scoped summaries and deterministic line order.
+- A row in `collections_saved_list_lines` is identified by its List and line. The primary key is still `line_id` alone until a later migration, so for now a line id can be in one List only, and a List that repeats another List's line id is blocked in the projection.
 - `collections_catalog_*` mirrors display identity and Product-option labels from Catalog events. Collections queries join only these consumer-owned tables; they never read Catalog tables on the request path.
 - Account list queries use an immutable creation keyset and a captured creation-position fence. The cursor carries the original total and filter fingerprint so a page sequence stays stable while new Lists are created.
 - Missing, retired, and temporarily unavailable Products remain distinct display states. Catalog changes update the consumer mirror and never rewrite Saved List events.

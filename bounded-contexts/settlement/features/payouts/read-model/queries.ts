@@ -259,15 +259,8 @@ export async function getPayoutByProviderOperationReference(
   return result.rows[0] ?? null;
 }
 
-/**
- * A failed payout still needs work while the wallet holds its money, or while a transfer it has on record was not
- * returned to the platform.
- */
-const unsettledFailedPayout = `(
-  status = 'failed'
-  AND (
-    0 < ${payoutWalletHolding}
-    OR (
+/** A transfer the payout has on record was not returned to the platform. */
+const payoutTransferNotReturned = `(
       (
         provider_transfer_reference IS NOT NULL
         OR EXISTS (
@@ -285,15 +278,87 @@ const unsettledFailedPayout = `(
           AND reversal.operation_kind = 'platform-transfer-reversal'
           AND reversal.status = 'succeeded'
       )
+    )`;
+
+/**
+ * A failed payout still needs work while the wallet holds its money, or while a transfer it has on record was not
+ * returned to the platform.
+ */
+const unsettledFailedPayout = `(
+  status = 'failed'
+  AND (
+    0 < ${payoutWalletHolding}
+    OR ${payoutTransferNotReturned}
+  )
+)`;
+
+/**
+ * Why a failed payout is reviewed when the wallet holds money for it that none of its own debits accounts for. A pass
+ * can return nothing more for such a payout, so only a person can settle it.
+ */
+export const FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY =
+  "A failed payout still holds wallet money that could not be matched to its debit.";
+
+/**
+ * Why a payout that a pass has no credit left to post for is reviewed while a transfer for it was not returned. The
+ * seller may have the money twice, so a pass returns nothing by itself and only a person can settle it.
+ */
+export const CLOSED_PAYOUT_TRANSFER_NOT_RETURNED = "A closed payout still has a transfer that was not returned.";
+
+/** Whether a payout was sent to review for `reason`, one of the fixed texts above. */
+const payoutReviewedFor = (reason: string) => `EXISTS (
+        SELECT 1
+        FROM settlement_provider_operations review
+        WHERE review.payout_id = settlement_payout_pages.payout_id
+          AND review.operation_kind = 'payout-review-required'
+          AND review.request_json->>'reason' = '${reason}'
+      )`;
+
+/**
+ * The failed payouts a pass still has something to do for. Money already under review for a reason only a person can
+ * settle is not one of them: taking the payout again would ask the provider and read the wallet on every pass for
+ * nothing.
+ */
+const failedPayoutAPassCanSettle = `(
+  status = 'failed'
+  AND (
+    (
+      0 < ${payoutWalletHolding}
+      AND NOT ${payoutReviewedFor(FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY)}
+    )
+    OR (
+      ${payoutTransferNotReturned}
+      AND NOT ${payoutReviewedFor(CLOSED_PAYOUT_TRANSFER_NOT_RETURNED)}
     )
   )
 )`;
 
-/** Payouts that can still move come first, so failed ones waiting for review never keep them from being checked. */
+/** Payouts that can still move come first in a list. A pass takes its payouts by turn, see below. */
 const reconciliationOrder = `ORDER BY
   (settlement_payout_pages.status = 'failed') ASC,
   settlement_payout_pages.updated_at ASC,
   payout_id ASC`;
+
+/**
+ * When a reconciliation pass last got to the payout. Null for a payout no pass has got to: a claim with no attempts
+ * was taken by a pass that ended, or ran out of time, before this payout.
+ */
+const lastReachedByAPass = `(
+  SELECT taken.updated_at
+  FROM settlement_work_claims taken
+  WHERE taken.work_kind = 'payout-reconciliation'
+    AND taken.entity_id = settlement_payout_pages.payout_id
+    AND taken.attempts > 0
+)`;
+
+/** How long a pass holds the payouts it takes when its caller does not say. */
+export const PAYOUT_RECONCILIATION_CLAIM_TTL_MS = 120_000;
+
+/** How long after the provider reported a payout paid a pass still asks about it, because a bank can return it. */
+const PAID_PAYOUT_RECHECK_FOR_MS = 10 * 24 * 60 * 60 * 1000;
+
+/** How often a pass asks about a paid payout during that time. */
+const PAID_PAYOUT_RECHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 
 export async function listPayoutsNeedingReconciliation(
   db: PgQueryable,
@@ -322,21 +387,68 @@ export async function listPayoutsNeedingReconciliation(
   })();
   if (params.claimOwnerId) {
     const result = await db.query<SettlementPayoutRow>(
+      // A pass takes the payouts no pass has got to for longest, so each one has its turn however many are due. Half
+      // of a pass is kept for payouts whose money is neither with the seller nor on its way. The rows alternate
+      // between those and the others, longest waiting first, so a pass that runs out of time has served both. A
+      // payout keeps its place until a pass gets to it, which renewing its claim records. Payouts another pass holds
+      // are left to it. A paid payout is asked about again once a day for a while.
       `WITH candidates AS (
-         SELECT payout_id
-         FROM settlement_payout_pages
-         WHERE (
-           status = 'in-transit'
-           OR ${unsettledFailedPayout}
-           OR (
-             status = 'requested'
-             AND updated_at < NOW() - INTERVAL '15 minutes'
-           )
-         )
-         AND ($4::text IS NULL OR account_id = $4)
-         ${filterSql}
-         ${reconciliationOrder}
-         LIMIT $1
+         SELECT
+           payout_id,
+           row_number() OVER (ORDER BY place ASC, reserved DESC) AS position
+         FROM (
+           SELECT
+             payout_id,
+             reserved,
+             row_number() OVER (
+               PARTITION BY reserved
+               ORDER BY reached_at ASC NULLS FIRST, updated_at ASC, payout_id ASC
+             ) AS place
+           FROM (
+             SELECT
+               payout_id,
+               updated_at,
+               reached_at,
+               unaccounted AND row_number() OVER (
+                 PARTITION BY unaccounted
+                 ORDER BY reached_at ASC NULLS FIRST, updated_at ASC, payout_id ASC
+               ) <= $5 AS reserved
+             FROM (
+               SELECT
+                 payout_id,
+                 updated_at,
+                 ${lastReachedByAPass} AS reached_at,
+                 status IN ('failed', 'requested') AS unaccounted
+               FROM settlement_payout_pages
+               WHERE (
+                 status = 'in-transit'
+                 OR ${failedPayoutAPassCanSettle}
+                 OR (
+                   status = 'requested'
+                   AND updated_at < NOW() - INTERVAL '15 minutes'
+                 )
+                 OR (
+                   status = 'completed'
+                   AND provider_payout_reference IS NOT NULL
+                   AND completed_at > now() - ($6::text || ' milliseconds')::interval
+                   AND COALESCE(${lastReachedByAPass} < now() - ($7::text || ' milliseconds')::interval, true)
+                 )
+               )
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM settlement_work_claims held
+                 WHERE held.work_kind = 'payout-reconciliation'
+                   AND held.entity_id = settlement_payout_pages.payout_id
+                   AND held.owner_id <> $2
+                   AND held.claim_expires_at > now()
+               )
+               AND ($4::text IS NULL OR account_id = $4)
+               ${filterSql}
+             ) due
+           ) ranked
+           ORDER BY reserved DESC, place ASC
+           LIMIT $1
+         ) taken
        ),
        claimed AS (
          INSERT INTO settlement_work_claims (
@@ -352,23 +464,33 @@ export async function listPayoutsNeedingReconciliation(
            payout_id,
            $2,
            now() + ($3::text || ' milliseconds')::interval,
-           1,
+           0,
            now()
          FROM candidates
          ON CONFLICT (work_kind, entity_id)
          DO UPDATE SET
            owner_id = EXCLUDED.owner_id,
-           claim_expires_at = EXCLUDED.claim_expires_at,
-           attempts = settlement_work_claims.attempts + 1,
-           updated_at = EXCLUDED.updated_at
+           claim_expires_at = EXCLUDED.claim_expires_at
          WHERE settlement_work_claims.claim_expires_at <= now()
             OR settlement_work_claims.owner_id = EXCLUDED.owner_id
          RETURNING entity_id
        )
        ${payoutSelect}
        WHERE payout_id IN (SELECT entity_id FROM claimed)
-       ${reconciliationOrder}`,
-      [limit, params.claimOwnerId, params.claimTtlMs ?? 120_000, params.accountId ?? null],
+       ORDER BY (
+         SELECT candidates.position
+         FROM candidates
+         WHERE candidates.payout_id = settlement_payout_pages.payout_id
+       ) ASC`,
+      [
+        limit,
+        params.claimOwnerId,
+        params.claimTtlMs ?? PAYOUT_RECONCILIATION_CLAIM_TTL_MS,
+        params.accountId ?? null,
+        Math.ceil(limit / 2),
+        PAID_PAYOUT_RECHECK_FOR_MS,
+        PAID_PAYOUT_RECHECK_EVERY_MS,
+      ],
     );
 
     return result.rows;
@@ -394,6 +516,10 @@ export async function listPayoutsNeedingReconciliation(
   return result.rows;
 }
 
+/**
+ * Extends a pass's claim on a payout it has got to, which gives the payout its turn. Answers false when the claim ran
+ * out or was taken: the pass then leaves the payout, and the payout keeps its place.
+ */
 export async function renewPayoutReconciliationWorkClaim(
   db: PgQueryable,
   params: Readonly<{ payoutId: string; claimOwnerId: string; claimTtlMs: number }>,
@@ -401,6 +527,7 @@ export async function renewPayoutReconciliationWorkClaim(
   const result = await db.query(
     `UPDATE settlement_work_claims
      SET claim_expires_at = now() + ($3::text || ' milliseconds')::interval,
+         attempts = attempts + 1,
          updated_at = now()
      WHERE work_kind = 'payout-reconciliation'
        AND entity_id = $1
@@ -410,6 +537,96 @@ export async function renewPayoutReconciliationWorkClaim(
   );
 
   return Number(result.rowCount ?? 0) > 0;
+}
+
+/**
+ * Takes a payout's provider attempt for one caller. While it is held, no other caller sends that payout's transfer
+ * or provider payout, and a failure recorded for the payout returns no money. Answers whether the caller holds it.
+ */
+export async function claimPayoutProviderAttempt(
+  db: PgQueryable,
+  params: Readonly<{ payoutId: string; attemptId: string; ttlMs: number }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `INSERT INTO settlement_work_claims (
+       work_kind,
+       entity_id,
+       owner_id,
+       claim_expires_at,
+       attempts,
+       updated_at
+     ) VALUES (
+       'payout-provider-attempt',
+       $1,
+       $2,
+       now() + ($3::text || ' milliseconds')::interval,
+       1,
+       now()
+     )
+     ON CONFLICT (work_kind, entity_id)
+     DO UPDATE SET
+       owner_id = EXCLUDED.owner_id,
+       claim_expires_at = EXCLUDED.claim_expires_at,
+       attempts = settlement_work_claims.attempts + 1,
+       updated_at = EXCLUDED.updated_at
+     WHERE settlement_work_claims.claim_expires_at <= now()`,
+    [params.payoutId, params.attemptId, params.ttlMs],
+  );
+
+  return Number(result.rowCount ?? 0) > 0;
+}
+
+/** Extends a provider attempt its caller has held without a gap. Answers false once it ran out or was taken. */
+export async function renewPayoutProviderAttempt(
+  db: PgQueryable,
+  params: Readonly<{ payoutId: string; attemptId: string; ttlMs: number }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE settlement_work_claims
+     SET claim_expires_at = now() + ($3::text || ' milliseconds')::interval,
+         updated_at = now()
+     WHERE work_kind = 'payout-provider-attempt'
+       AND entity_id = $1
+       AND owner_id = $2
+       AND claim_expires_at > now()`,
+    [params.payoutId, params.attemptId, params.ttlMs],
+  );
+
+  return Number(result.rowCount ?? 0) > 0;
+}
+
+export async function releasePayoutProviderAttempt(
+  db: PgQueryable,
+  params: Readonly<{ payoutId: string; attemptId: string }>,
+): Promise<void> {
+  await db.query(
+    `UPDATE settlement_work_claims
+     SET claim_expires_at = now(),
+         updated_at = now()
+     WHERE work_kind = 'payout-provider-attempt'
+       AND entity_id = $1
+       AND owner_id = $2
+       AND claim_expires_at > now()`,
+    [params.payoutId, params.attemptId],
+  );
+}
+
+/** Whether a caller other than `attemptId` may be sending something to the provider for the payout right now. */
+export async function isPayoutProviderAttemptHeldByAnother(
+  db: PgQueryable,
+  params: Readonly<{ payoutId: string; attemptId?: string | null }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1
+     FROM settlement_work_claims
+     WHERE work_kind = 'payout-provider-attempt'
+       AND entity_id = $1
+       AND claim_expires_at > now()
+       AND ($2::text IS NULL OR owner_id <> $2)`,
+    [params.payoutId, params.attemptId ?? null],
+  );
+
+  return result.rows.length > 0;
 }
 
 export async function getPayout(
@@ -659,7 +876,11 @@ export async function recordSettlementProviderOperationPending(
          account_id = EXCLUDED.account_id,
          payout_id = EXCLUDED.payout_id,
          idempotency_key = EXCLUDED.idempotency_key,
-         request_json = EXCLUDED.request_json,
+         request_json = CASE
+           WHEN COALESCE(settlement_provider_operations.request_json->>'providerReference', '') <> ''
+             THEN settlement_provider_operations.request_json
+           ELSE EXCLUDED.request_json
+         END,
          updated_at = EXCLUDED.updated_at`,
     [
       operation.operationKey,
@@ -678,7 +899,7 @@ export async function recordSettlementProviderOperationSucceeded(
   db: PgQueryable,
   operation: Readonly<{
     operationKey: string;
-    providerObjectReference: string;
+    providerObjectReference: string | null;
     completedAt?: string;
   }>,
 ) {
@@ -692,6 +913,23 @@ export async function recordSettlementProviderOperationSucceeded(
          updated_at = $3
      WHERE operation_key = $1`,
     [operation.operationKey, operation.providerObjectReference, timestamp],
+  );
+}
+
+/** Opens a finished operation again, so it is listed as open work once more. */
+export async function reopenSettlementProviderOperation(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; reopenedAt?: string }>,
+) {
+  await db.query(
+    `UPDATE settlement_provider_operations
+     SET status = 'pending',
+         provider_object_reference = NULL,
+         completed_at = NULL,
+         updated_at = $2
+     WHERE operation_key = $1
+       AND status = 'succeeded'`,
+    [operation.operationKey, operation.reopenedAt ?? new Date().toISOString()],
   );
 }
 

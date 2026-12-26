@@ -196,7 +196,7 @@ fn from<'a>(source: &'a str, start: &str) -> &'a str {
 #[test]
 fn the_incumbent_sources_are_the_ones_ported() {
     for (name, text, length, hash) in [
-        ("handlers", REACTIONS, 3059, 0x609b_e9c2_82e4_ca68),
+        ("handlers", REACTIONS, 3141, 0xae83_c295_2486_b855),
         (
             "rounds",
             between(
@@ -218,14 +218,24 @@ fn the_incumbent_sources_are_the_ones_ported() {
             0xaa6f_33d1_bca3_83e6,
         ),
         (
+            "job store",
+            between(
+                RUNTIME,
+                "function evaluationJobStore(",
+                "export function createRepricingEngineRuntime(",
+            ),
+            541,
+            0x68f2_4973_40e5_e345,
+        ),
+        (
             "engine stores",
             between(
                 RUNTIME,
-                "  const jobStore = createPostgresDurableJobStore<",
+                "  const jobStore = evaluationJobStore(deps.db);",
                 "  const resolveSellerMarketPolicies",
             ),
-            583,
-            0x0966_13ab_c4fc_cc5b,
+            344,
+            0xd6b5_f401_07df_b5ab,
         ),
         (
             "signals",

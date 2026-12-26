@@ -77,9 +77,9 @@ async function settled(page, url) {
     !query(page).has("inStock") && query(page).get("q") === "charizard",
     "a chip is the address without its filter",
   );
-  const category = await page.request.get(`${base}/search?category=Singles`, { maxRedirects: 0 });
+  const category = await page.request.get(`${base}/search?category=pokemon-tcg`, { maxRedirects: 0 });
   check(
-    category.status() === 301 && /^\/categories\/singles-/.test(category.headers().location ?? ""),
+    category.status() === 301 && /^\/categories\/pokemon-tcg-/.test(category.headers().location ?? ""),
     `category= moves to its path: ${category.headers().location}`,
   );
   await ctx.close();
@@ -131,7 +131,11 @@ async function settled(page, url) {
     query(page).get("sort") === "price_asc" && query(page).has("dimension.dim_seed_grade"),
     "the sort applies on change, with the filters",
   );
-  await page.getByRole("link", { name: /^Singles \(/ }).click();
+  // Every game has Singles, each link saying which.
+  await page
+    .getByRole("link", { name: /(^| )Singles \(/ })
+    .first()
+    .click();
   await settled(page, /\/categories\/singles-/);
   check(
     (await page.getByRole("heading", { name: "Search results for charizard" }).count()) === 1 &&

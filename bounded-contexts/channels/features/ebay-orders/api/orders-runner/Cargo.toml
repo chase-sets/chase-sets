@@ -1,0 +1,44 @@
+[package]
+name = "chase-sets-channels-ebay-orders-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "dep:chase-sets-channels-desired-state-runner",
+  "dep:chase-sets-channels-observation-retry-runner",
+  "chase-sets-channels-ebay/native-postgres",
+  "dep:chase-sets-inventory-channel-sale-recorder",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chrono",
+  "dep:tokio",
+  "dep:tokio-postgres",
+  "dep:zeroize",
+]
+
+[dependencies]
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client" }
+# What a listing's wanted state asks of eBay.
+chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner", optional = true }
+# How a seller is asked about an order, and how Fulfillment is told of one.
+chase-sets-channels-observation-retry-runner = { path = "../../../order-fulfillment-observations/integrations/observation-retry-runner", features = ["native-postgres"], optional = true }
+# How a sale made elsewhere is taken out of stock.
+chase-sets-inventory-channel-sale-recorder = { path = "../../../../../inventory/features/channel-sales/api/channel-sale-recorder", features = ["native-postgres"], optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chrono = { version = "0.4", default-features = false, features = ["now", "std"], optional = true }
+form_urlencoded = "1"
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "sync", "time"], optional = true }
+tokio-postgres = { version = "0.7", features = ["with-chrono-0_4", "with-serde_json-1"], optional = true }
+zeroize = { version = "1", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+url = "2"
+
+[[example]]
+name = "channels_ebay_orders_parity"
+required-features = ["native-postgres"]

@@ -176,6 +176,21 @@ describe("eBay inventory import preflight", () => {
     expect(snapshot.rows).toHaveLength(7);
     expect(JSON.stringify(snapshot)).not.toContain("00123456");
     expect(JSON.stringify(snapshot)).not.toContain("PSA");
+    expect(snapshot.rows.map((row) => row.values.namesOneCard)).toEqual([
+      "true",
+      "true",
+      "true",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it("doesn't let a file say that its rows name one card", () => {
+    const csvText = "catalogItemId,totalQuantity,namesOneCard\ncat_1,1,true";
+    const [row] = prepareInventoryImportSnapshot({ ...input, sourceKey: "native-csv", csvText }).rows;
+    expect(row!.values).not.toHaveProperty("namesOneCard");
   });
 
   it("does not reinterpret an accepted legacy job or apply eBay rules to other sources", () => {

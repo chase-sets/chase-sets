@@ -81,30 +81,6 @@
   font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  overflow-wrap: anywhere;
-}
-.banner p {
-  margin: 0;
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.banner[data-tone="warning"] {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.banner[data-tone="success"] {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
 .lines {
   display: grid;
   gap: var(--space-1);
@@ -148,7 +124,7 @@
   overflow-wrap: anywhere;
 }
 .decisions {
-  background: var(--color-warning-soft);
+  background: var(--color-surface-2);
   padding: var(--space-3);
   border-radius: var(--radius-lg);
 }
@@ -243,40 +219,10 @@
   .dialog > .actions {
     grid-template-columns: auto minmax(0, 1fr);
   }
-  .dialog > .actions .button {
-    font-size: 0.875rem;
+  .dialog > .actions :is(a, button) {
     padding-inline: var(--space-2);
   }
 }
 .add {
   display: contents;
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-.button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover:not(:disabled) {
-    background: var(--color-primary-hover);
-  }
 }

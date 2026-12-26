@@ -16,7 +16,7 @@ const CONTEXT: SellerAttentionContext = { accountId: "acct-1", now: "2026-07-14T
 
 it("exports the eight shared Channel attention reasons", () => {
   expect(sellerAttentionQueueEnglishTranslations).toEqual({
-    "channels.attention.reason.credential": "Credentials",
+    "channels.attention.reason.credential": "eBay access",
     "channels.attention.reason.seller-setup": "Connection setup",
     "channels.attention.reason.subscription": "Subscription",
     "channels.attention.reason.polling": "Channel polling",

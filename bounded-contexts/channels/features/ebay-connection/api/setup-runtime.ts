@@ -37,6 +37,9 @@ import type { EbayConnectionServices } from "./runtime";
 import { createEbayListingMatches } from "./listing-matches";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
 
+/** Saving holds a transaction open during this read, and the database ends one that is idle for 15 seconds. */
+const listsWithinTransactionMs = 12_000;
+
 export function createEbaySellerSetupRuntime(deps: {
   db: PgTransactionalPool;
   eventStore: PostgresEventStore;
@@ -66,8 +69,8 @@ export function createEbaySellerSetupRuntime(deps: {
     const previous = await readSetupSelection(db, target.accountId, target.connectionId);
     if ((previous?.setupGeneration ?? 0) !== expected) throw new EbaySetupError("generation-conflict");
   }
-  async function readChosen(grant: EbayGrant, command: SelectEbaySellerSetup) {
-    const lists = await readSetupLists(grant, deps.read);
+  async function readChosen(grant: EbayGrant, command: SelectEbaySellerSetup, signal?: AbortSignal) {
+    const lists = await readSetupLists(grant, deps.read, signal);
     if (Object.values(lists).some((list) => list.status !== "complete")) throw new EbaySetupError("incomplete");
     const policies = command.policies.map((choice) => {
       const item = lists[choice.policyType].items.find(
@@ -162,6 +165,7 @@ export function createEbaySellerSetupRuntime(deps: {
             const { policies, location } = await readChosen(
               { environment: envelope.environment, accessToken: material.accessToken },
               command,
+              AbortSignal.timeout(listsWithinTransactionMs),
             );
             const bindings: ChannelConnectionBinding[] = [];
             const locationPairs = [];

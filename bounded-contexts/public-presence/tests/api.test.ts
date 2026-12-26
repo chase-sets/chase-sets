@@ -573,6 +573,15 @@ describe("public presence API", () => {
     expect(getWaitlistReferralSummary).toHaveBeenCalledTimes(1);
   });
 
+  it("answers 404 for a signup id that was never recorded", async () => {
+    const app = publicAppFor(createServices({ getWaitlistReferralSummary: vi.fn(async () => null) }));
+
+    const response = await app.request("/waitlist/wls_unknown/referral-summary");
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "not_found" } });
+  });
+
   it("exposes the rounded, threshold-gated waitlist counter publicly", async () => {
     const getWaitlistCounter = vi.fn(async () => ({ displayCount: 125 }));
     const app = publicAppFor(createServices({ getWaitlistCounter }));

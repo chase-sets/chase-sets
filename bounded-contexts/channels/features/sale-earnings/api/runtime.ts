@@ -1,6 +1,16 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { saleCost, saleEarnings, summarizeEarnings, type EarningsPart, type SaleEarnings } from "../domain/earnings";
-import { readSaleConnections, readSoldOrders } from "../read-model/sales";
+import {
+  fitsStampedLetter,
+  saleCost,
+  saleEarnings,
+  summarizeEarnings,
+  type ChannelSale,
+  type EarningsPart,
+  type SaleEarnings,
+  type SoldLine,
+} from "../domain/earnings";
+import { readSaleConnections, readSoldOrders, type SoldOrder } from "../read-model/sales";
+import type { createStampCost } from "./stamp-cost";
 
 export const earningsPeriods = [7, 30, 90] as const;
 export type EarningsPeriod = (typeof earningsPeriods)[number];
@@ -20,21 +30,37 @@ export function earningsPage(asked: number, offset: number) {
     : { days, offset };
 }
 
-/** What Inventory and Fulfillment know about a sale. Without a host that has them, those parts are unknown. */
+/** One paid Chase Sets order. Money is in US cents. */
+export type ChaseSetsSale = Omit<ChannelSale, "channel"> &
+  Readonly<{
+    /** What its labels cost, or null while that is not settled. */
+    postage: number | null;
+    /** The stock it took, with a null while that does not cover every unit it sold. */
+    lines: readonly (SoldLine | null)[];
+  }>;
+
+/** What the rest of Chase Sets knows about sales. Without a host that has it, that part is left out or unknown. */
 export type SaleEarningsPorts = Readonly<{
   /** What the units of a stock reduction cost, by the reduction's event id. */
   readSoldStockCosts?: (
     accountId: string,
     sales: readonly Readonly<{ itemId: string; eventId: string }>[],
   ) => Promise<ReadonlyMap<string, Readonly<{ cents: string | null; estimated: boolean }>>>;
-  /** What each order paid for postage, in US cents and in the order asked. */
+  /**
+   * What each order paid for postage, in US cents and in the order asked: "none" when no label from
+   * here stands for it, and null while that is not settled.
+   */
   readOrderPostage?: (
     input: Readonly<{
       tenantId: string;
       accountId: string;
       orders: readonly Readonly<{ connectionId: string; providerKey: string; externalOrderReference: string }>[];
     }>,
-  ) => Promise<readonly (number | null)[]>;
+  ) => Promise<readonly (number | "none" | null)[]>;
+  /** The newest orders a seller was paid for on Chase Sets itself in the last `days` days, at most `limit`. */
+  readChaseSetsSales?: (
+    input: Readonly<{ accountId: string; days: number; limit: number }>,
+  ) => Promise<readonly ChaseSetsSale[]>;
 }>;
 
 export type SaleEarningsView = Readonly<{
@@ -51,6 +77,10 @@ export type SaleEarningsView = Readonly<{
   cost: string;
   earned: string;
   estimated: boolean;
+  /** What the seller says one stamped letter costs, or null when they have not said. */
+  stampCost: string | null;
+  /** Shipped orders with no label from here that fit in one letter. They count at that cost once it is set. */
+  stampCount: number;
   items: readonly SaleEarningsItem[];
   next: number | null;
   previous: number | null;
@@ -68,6 +98,8 @@ export type SaleEarningsServices = Readonly<{
   read: (
     input: Readonly<{ tenantId: string; accountId: string; days: EarningsPeriod; offset: number }>,
   ) => Promise<SaleEarningsView>;
+  /** Used for every sale it fits, past ones too. Null stops counting them. */
+  saveStampCost: ReturnType<typeof createStampCost>["save"];
 }>;
 
 function dollars(cents: number): string;
@@ -88,13 +120,31 @@ function item(sale: SaleEarnings): SaleEarningsItem {
   };
 }
 
-export function createSaleEarnings(db: PgQueryable, ports: SaleEarningsPorts): SaleEarningsServices {
+function chaseSetsOrder({ lines, postage, ...sale }: ChaseSetsSale): SoldOrder {
+  return { sale: { channel: "chase-sets", ...sale }, lines, postage, shipped: false };
+}
+
+export function createSaleEarnings(
+  db: PgQueryable,
+  ports: SaleEarningsPorts,
+  stampCosts: Pick<ReturnType<typeof createStampCost>, "read">,
+): Pick<SaleEarningsServices, "read"> {
   return {
     async read({ tenantId, accountId, days, offset }) {
-      const connections = await readSaleConnections(db, accountId);
-      const found = await readSoldOrders(db, accountId, connections, days, maxEarningsOrders + 1);
+      const [connections, stampCost] = await Promise.all([
+        readSaleConnections(db, accountId),
+        stampCosts.read(accountId),
+      ]);
+      const limit = maxEarningsOrders + 1;
+      const [channelOrders, chaseSetsSales] = await Promise.all([
+        readSoldOrders(db, accountId, connections, days, limit),
+        ports.readChaseSetsSales?.({ accountId, days, limit }),
+      ]);
+      const found = [...channelOrders, ...(chaseSetsSales ?? []).map(chaseSetsOrder)].sort(
+        (left, right) => Date.parse(right.sale.soldAt) - Date.parse(left.sale.soldAt),
+      );
       const orders = found.slice(0, maxEarningsOrders);
-      const [costs, postage] = await Promise.all([
+      const [costs, channelPostage] = await Promise.all([
         ports.readSoldStockCosts?.(
           accountId,
           orders.flatMap(({ lines }) => lines.filter((line) => line !== null)),
@@ -113,14 +163,22 @@ export function createSaleEarnings(db: PgQueryable, ports: SaleEarningsPorts): S
         }),
       ]);
       let asked = 0;
-      const sales = orders.map(({ sale, lines }) => {
-        const labels = postage?.slice(asked, (asked += connections[sale.channel].length)) ?? [];
-        const paid = labels.filter((cents) => cents !== null);
-        return saleEarnings(
-          sale,
-          paid.length ? paid.reduce((total, cents) => total + cents, 0) : null,
-          saleCost(lines, costs ?? new Map()),
-        );
+      let stampCount = 0;
+      const sales = orders.map(({ sale, lines, shipped, postage }) => {
+        const labels = channelPostage?.slice(asked, (asked += connections[sale.channel].length)) ?? [];
+        const paid = labels.filter((cents) => typeof cents === "number");
+        const cost = saleCost(lines, costs ?? new Map());
+        if (postage !== undefined) return saleEarnings(sale, postage, cost);
+        if (paid.length)
+          return saleEarnings(
+            sale,
+            paid.reduce((total, cents) => total + cents, 0),
+            cost,
+          );
+        const unlabeled = labels.length > 0 && labels.every((label) => label === "none");
+        if (!shipped || !unlabeled || !fitsStampedLetter(sale)) return saleEarnings(sale, null, cost);
+        stampCount += 1;
+        return saleEarnings(sale, stampCost, cost, stampCost !== null);
       });
       const total = summarizeEarnings(sales);
       return {
@@ -133,6 +191,8 @@ export function createSaleEarnings(db: PgQueryable, ports: SaleEarningsPorts): S
         postage: dollars(total.postage),
         cost: dollars(total.cost),
         earned: dollars(total.earned),
+        stampCost: dollars(stampCost),
+        stampCount,
         items: sales.slice(offset, offset + pageSize).map(item),
         next: offset + pageSize < sales.length ? offset + pageSize : null,
         previous: offset > 0 ? Math.max(0, offset - pageSize) : null,

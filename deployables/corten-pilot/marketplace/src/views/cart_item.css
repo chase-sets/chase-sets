@@ -142,9 +142,6 @@
 .summary:has(.quote) {
   position: static;
 }
-.switch .button {
-  width: 100%;
-}
 .list {
   display: grid;
   gap: var(--space-3);
@@ -181,10 +178,7 @@
   gap: var(--space-1);
   min-width: 0;
 }
-.media .button {
-  background: transparent;
-  border-color: transparent;
-  font-size: 0.875rem;
+.media button {
   padding-inline: 0;
   color: var(--color-text-secondary);
 }
@@ -317,14 +311,19 @@
   padding: 0;
   border: 0;
 }
-.controls > .button {
+.controls > button {
   flex: 1 1 auto;
+  min-width: 0;
 }
-/* Keep the plain submit usable even when the browser supports scripting but the module fails. */
+/* Keep the plain submit usable even when the browser supports scripting but the module fails:
+   it goes only once the script has marked the form as sending itself, and comes back when the
+   script takes the mark off after a write that got no answer. */
 .controls .update {
   flex: 1 1 7.25rem;
-  font-size: 0.875rem;
   padding-inline: var(--space-2);
+}
+.quantity[data-sends-itself] .update {
+  display: none;
 }
 /* Where the controls have a narrow column of their own, the stepper fills it like the button below. */
 @media (48rem <= width < 64rem), (width >= 70rem) {
@@ -336,11 +335,6 @@
     flex: 1;
     min-width: 0;
   }
-}
-.button:disabled,
-.controls:disabled .button {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 .actions {
   display: grid;
@@ -356,74 +350,13 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-weight: 600;
-  text-align: center;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-  min-width: 0;
-  min-height: max(var(--control-height), 2.75rem);
-}
-button.button {
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-@media (hover: hover) {
-  .button:not(.primary):hover:not(:disabled) {
-    background: var(--color-primary-soft);
-    border-color: var(--color-primary);
-    color: var(--color-text);
-  }
-}
 .post {
   display: grid;
   margin: 0;
 }
-.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-.notice {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-  color: var(--color-info);
-}
-.notice p {
-  margin: 0;
-}
-.notice .name {
-  color: var(--color-text);
-}
-.attention {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
 .notice-title {
   margin: 0;
   font-weight: 600;
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-text);
-}
-.danger .notice-title {
-  color: var(--color-danger);
 }
 .totals {
   font-size: 0.875rem;
@@ -464,9 +397,8 @@ button.button {
     font-size: 0.75rem;
     line-height: 1.25;
   }
-  .bar-actions .button {
+  .bar-actions :is(a, button) {
     padding-inline: var(--space-2);
-    overflow-wrap: anywhere;
   }
   .bar-amount {
     text-align: start;
@@ -527,10 +459,8 @@ button.button {
   display: grid;
   min-width: 0;
 }
-.bar-actions .button {
+.bar-actions :is(a, button) {
   min-width: min(100%, 8rem);
-  min-height: 3rem;
-  border-radius: var(--radius-lg);
 }
 .savings {
   display: grid;
@@ -576,13 +506,9 @@ summary.savings-title {
   font-size: 0.8125rem;
   line-height: 1.3;
 }
-.savings .button {
+.savings button {
   max-width: 8rem;
   padding-inline: var(--space-2);
-  font-size: 0.875rem;
-  border-radius: var(--radius-full);
-  border-color: var(--color-primary);
-  color: var(--color-primary);
 }
 .cart-empty {
   max-width: 58rem;

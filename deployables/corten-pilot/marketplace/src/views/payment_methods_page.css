@@ -6,6 +6,11 @@
   margin-block-start: var(--space-2);
 }
 
+/* Why a method can't be used: the card's own gap is its space. */
+.unusable {
+  margin: 0;
+}
+
 /* Asking the provider again: the last thing on the page. */
 .recheck {
   display: flex;

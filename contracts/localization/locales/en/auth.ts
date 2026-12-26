@@ -406,7 +406,7 @@ export const authEnglishTranslations = {
   "auth.routes.marketplace.guestPaymentClaim.back.to.purchases": "Back to purchases",
   "auth.routes.marketplace.guestPaymentClaim.payment.marketplace": "Payment | Marketplace",
   "auth.routes.marketplace.guestPaymentClaim.payment.has.not.started": "Your payment has not started.",
-  "auth.routes.marketplace.guestPaymentClaim.payment.not.found": "Payment not found.",
+  "auth.routes.marketplace.guestPaymentClaim.payment.not.found": "Payment not found",
   "auth.routes.marketplace.guestPaymentClaim.payment.not.found.description":
     "We could not find this payment. It may have expired, moved to another account, or already been replaced.",
   "auth.routes.marketplace.guestPaymentClaim.payment.preparing": "Preparing payment",

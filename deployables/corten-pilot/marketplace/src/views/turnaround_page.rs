@@ -1,8 +1,9 @@
 //! Seller Desk proceeds turnaround: one plain headline, the money in each state per currency, and
 //! the measurement behind a fold. A hop reads Unknown only when no attributed cents cover it.
 use corten::{i18n::Decimal, prelude::*, style::Class};
+use platform::callout::Callout;
 
-use super::fold::Fold;
+use super::Fold;
 use crate::{
     api::{PricingHealth, TurnaroundCurrency, TurnaroundHop},
     app::url,
@@ -247,7 +248,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                 } else if screen.report_hidden {
                     <p class={Muted}>{t.report_hidden()}</p>
                 } else {
-                    <div class={Banner} data-tone="warning">
+                    <div class={Callout::WARNING}>
                         <p>{t.report_unavailable()}</p>
                     </div>
                 }

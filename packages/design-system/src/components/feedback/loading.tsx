@@ -1,13 +1,12 @@
 import type { HTMLAttributes } from "react";
-import { ProgressTrack } from "../../primitives/layout";
 import { cx } from "../../utils/cx";
-import { type Tone, toneToSemantic } from "./shared";
 
 export interface LoadingSpinnerProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
   label?: string;
   size?: "sm" | "md" | "lg";
 }
 
+/** Spinner with a visible label, announced politely. */
 export function LoadingSpinner({ label = "Loading", size = "md", ...rest }: LoadingSpinnerProps) {
   const sizeClass = size === "sm" ? "h-4 w-4" : size === "lg" ? "h-8 w-8" : "h-6 w-6";
 
@@ -22,48 +21,11 @@ export function LoadingSpinner({ label = "Loading", size = "md", ...rest }: Load
   );
 }
 
-export type ProgressBarTone = Tone;
-
-export interface ProgressBarProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
-  value: number;
-  max?: number;
-  tone?: ProgressBarTone;
-  formatLabel?: (percentage: number) => string;
-}
-
-export function ProgressBar({
-  value,
-  max = 100,
-  tone = "accent",
-  formatLabel = (p) => `${Math.round(p)}%`,
-  ...rest
-}: ProgressBarProps) {
-  const percentage = Math.max(0, Math.min(100, (value / max) * 100));
-
-  return (
-    <div {...rest} className="space-y-2">
-      <ProgressTrack value={percentage} tone={toneToSemantic(tone)} />
-      <div className="text-xs text-secondary">{formatLabel(percentage)}</div>
-    </div>
-  );
-}
-
-export type ProgressTone = Tone;
-
-export interface ProgressProps {
-  value: number;
-  tone?: ProgressTone;
-  label?: string;
-}
-
-export function Progress({ value, tone = "accent", label }: ProgressProps) {
-  return <ProgressTrack value={value} tone={toneToSemantic(tone)} label={label} />;
-}
-
 export interface SkeletonProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
   height?: "sm" | "md" | "lg";
 }
 
+/** Pulsing placeholder for content that is loading; assistive technology skips it, so announce the wait separately. */
 export function Skeleton({ height = "md", ...rest }: SkeletonProps) {
   const heightClass = height === "sm" ? "h-4" : height === "lg" ? "h-24" : "h-12";
 

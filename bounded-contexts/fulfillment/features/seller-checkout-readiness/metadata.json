@@ -14,24 +14,6 @@
   ],
   "mutationConsistencyInventory": [
     {
-      "id": "fulfillment.seller-shipping-setup-form-snapshot",
-      "owner": "fulfillment",
-      "risk": "important",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "api-client:bounded-contexts/fulfillment/features/seller-checkout-readiness/api/client.ts:PUT Hc62954b23f06#1",
-        "post-form:bounded-contexts/fulfillment/features/seller-checkout-readiness/ui/shipping-setup-page.tsx:H1abed2c1c746#1"
-      ],
-      "visibleDestination": {
-        "routeId": "seller-shipping-setup",
-        "description": "The setup action returns the committed owner snapshot; router revalidation reloads current setup and support from the canonical owner source, not an asynchronous projection."
-      },
-      "proof": {
-        "authoritativeResponse": "The request client returns the setup API command result unchanged. The action returns that snapshot, while the loader reads the current committed source so later support revocation remains visible.",
-        "tests": ["bounded-contexts/fulfillment/features/seller-checkout-readiness/ui/shipping-setup-page.test.tsx"]
-      }
-    },
-    {
       "id": "fulfillment.seller-shipping-command-snapshots",
       "owner": "fulfillment",
       "risk": "critical",

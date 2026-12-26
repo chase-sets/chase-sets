@@ -39,7 +39,7 @@ use super::{
         ReferenceInput, VersionInput, contents_version, line_input, parts,
     },
     not_offered, receipt,
-    views::{self, ContentChoices, Draft, FieldChoices, Fold, ItemBack, ItemScreen, Labels, choice_label, ids::item as ids},
+    views::{self, ContentChoices, Draft, FieldChoices, ItemBack, ItemFold, ItemScreen, Labels, choice_label, ids::item as ids},
 };
 use crate::{
     api::{ApiError, Caller, Method},
@@ -243,14 +243,12 @@ impl Change {
     }
 
     /// The folded part the change was made in, which the page draws open.
-    pub fn fold(self) -> Option<Fold> {
+    pub fn fold(self) -> Option<ItemFold> {
         match self {
-            Change::ContentsUpdated => Some(Fold::Contents),
-            Change::TagsUpdated => Some(Fold::Tags),
-            Change::ImageUrlsUpdated => Some(Fold::Urls),
-            Change::FallbackUpdated | Change::FallbackCleared => Some(Fold::Fallback),
-            Change::CatalogRefLinked | Change::CatalogRefUnlinked => Some(Fold::CatalogRefs),
-            Change::ProductRefLinked | Change::ProductRefUnlinked => Some(Fold::ProductRefs),
+            Change::ContentsUpdated => Some(ItemFold::Contents),
+            Change::ImageUrlsUpdated => Some(ItemFold::Urls),
+            Change::CatalogRefLinked | Change::CatalogRefUnlinked => Some(ItemFold::CatalogRefs),
+            Change::ProductRefLinked | Change::ProductRefUnlinked => Some(ItemFold::ProductRefs),
             _ => None,
         }
     }

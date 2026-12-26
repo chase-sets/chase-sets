@@ -19,6 +19,7 @@ import {
 } from "./platform-kubernetes-deployment.mjs";
 import { classifyChanges } from "./change-scope.mjs";
 import { assertRegistryWritable } from "./digitalocean-registry-gc-gate.mjs";
+import { CORTEN_HEALTH_URLS } from "./staging-live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -41,8 +42,10 @@ describe("Corten admin staging deployment", () => {
     const expected = {
       // These production branches exclude staging-only recovery without changing Deploy Production.
       // The marker and deploy notifier also reject recovery digests outside staging-only mode.
-      "reconcile-production-marker": "7de5bb7ca1c6180b3d3731f68d95adae2a215a03592a899668a0ed24400f9d87",
-      "reconcile-managed-postgres-ca-production": "328b885a727a8346c1d3d50e8f96e70d62a823efb5dc438ee365405e6f1057e2",
+      // Then for retiring the decommission plan input.
+      "reconcile-production-marker": "76cb3b8cd5a67c5fcc80de397ffa24018ae20b9f4c987bdddc8ce9569655eb7b",
+      // Moved for giving Terraform's provider credentials only to steps that plan or apply.
+      "reconcile-managed-postgres-ca-production": "2a6e054d9e30cf1f2986c7bac9dc56ec7de1034d2c9caa6b70b52b65d4696990",
       // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
       // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
       // marketplace signed-in smoke runs whenever production serves a marketplace.
@@ -58,10 +61,15 @@ describe("Corten admin staging deployment", () => {
       // script from the workflow's commit and renewing the registry login on retries.
       // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
       // Then for keeping Terraform recovery state in private storage.
-      "deploy-production": "f8db9840916a3d06d948200d550c7a42dac2069f0f5120902441722dd790e4e5",
+      // Then for dropping the account-cart canary results from its release record (env only).
+      // Then for reading the restore point's cluster from the saved plan only.
+      // Then for giving Terraform's provider credentials only to steps that plan or apply.
+      // Then for naming how the release ended through one tested script.
+      "deploy-production": "d73d8777cd90bad111efed37138036d3b023d0402a11aa8fd7a7bffe4bcced5e",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
-      "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",
+      // Then for skipping superseded releases instead of closing incidents nothing opens.
+      "notify-production-deploy-incident": "bdc8a8449d1ef807fd9b05bafc78bbaee70a8cfabff646c8289829dc23ba0310",
       // Moved for filing through one tested script, which needs the repository checked out.
       "notify-production-rollback-incident": "4759e60fa9e67fbf075b3f2549f8776bfcb45163aec23ede9030be8ea6de4850",
     };
@@ -357,19 +365,16 @@ describe("Corten admin staging deployment", () => {
     const wait = steps.find(({ name }) => name === "Wait for staging ingress URLs");
     const smoke = steps.find(({ name }) => name === "Smoke check");
     // admin-corten serves admin.staging on every deploy, so neither check is gated.
-    expect(wait.run).toContain(`  "${url}"\n`);
-    expect(wait.run.split(url)).toHaveLength(2);
-    expect(smoke.run).toContain(
-      `node ./scripts/platform-ingress-wait.mjs \\\n  --attempts 1 \\\n  --expect-status 200 \\\n  --url "${url}"\n`,
-    );
-    expect(smoke.run.split(url)).toHaveLength(2);
+    // staging-live-hosts.test.mjs covers what the script does with this address in each step.
+    expect(CORTEN_HEALTH_URLS).toContain(url);
+    expect(wait.run).toContain('node scripts/staging-live-hosts.mjs wait "$GITHUB_WORKSPACE"');
+    expect(smoke.run).toContain('node scripts/staging-live-hosts.mjs smoke "$GITHUB_WORKSPACE"');
     for (const step of [wait, smoke]) {
       expect(step.env).not.toHaveProperty("ADMIN_APP");
       expect(step.run).not.toMatch(/ADMIN_APP/);
     }
     // The enforcing smoke runs the authenticated admin smoke against admin.staging.
     expect(smoke.env.SMOKE_REQUIRE_ADMIN).toBe("true");
-    expect(smoke.run).toContain('"https://${admin_domain}"');
     // The advisory step only reported which app served admin.staging, so it is gone with the switch.
     expect(steps.map(({ name }) => name)).not.toContain("Advisory Corten admin smoke");
   });
@@ -402,13 +407,8 @@ describe("Corten admin staging deployment", () => {
     expect(build.steps.filter(({ run }) => run?.includes("corten_${PILOT}_image="))).toEqual([publish]);
     const deploy = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
     expect(deploy.env.CORTEN_ADMIN_IMAGE).toBe("${{ needs.build-corten-pilot-images.outputs.corten_admin_image }}");
-    expect(deploy.run).toContain(
-      'if [ -n "$CORTEN_ADMIN_IMAGE" ]; then\n  corten_image_args+=(--corten-admin-image "$CORTEN_ADMIN_IMAGE")',
-    );
-    expect(deploy.run).toContain('"${corten_image_args[@]}" \\\n');
-    expect(deploy.run).toContain("PROXIES=${ingress_pod_cidrs}");
-    expect(deploy.run).toContain('metadata.annotations["network.cilium.io/ipv4-pod-cidr"]');
-    expect(deploy.run).toContain("ADMIN_WEB_ORIGIN=https://${admin_domain}");
+    // staging-runtime-env.test.mjs runs this step: the script it calls sets ADMIN_WEB_ORIGIN and PROXIES.
+    expect(deploy.run).toContain('  --corten-admin-image "$CORTEN_ADMIN_IMAGE" \\\n');
   });
 
   it("builds the required images in parallel and blocks staging on any failed pilot leg", () => {
@@ -727,65 +727,6 @@ describe("Corten admin staging deployment", () => {
         published,
       }).toEqual({ conclusion: "failure", failedSteps: [firstFailure], published: {} });
       expect(refusal).toBeUndefined();
-    });
-  });
-
-  describe("ingress pod CIDR discovery", () => {
-    const deploy = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
-    const filter = deploy.run.match(/ingress_pod_cidrs=[\s\S]*?'([^']+)'/)[1];
-    const annotation = (cidr) => ({ "network.cilium.io/ipv4-pod-cidr": cidr });
-    const node = (name, spec = {}, annotations = {}) => ({ metadata: { name, annotations }, spec });
-    const discover = (items, nodes = ["synthetic-ingress-node"]) =>
-      spawnSync("jq", ["-er", "--argjson", "nodes", JSON.stringify(nodes), filter], {
-        input: JSON.stringify({ items }),
-        encoding: "utf8",
-      });
-
-    it.each([{}, { podCIDRs: null }, { podCIDRs: [] }, { podCIDR: "", podCIDRs: [] }])(
-      "reads Cilium annotations when spec has no pod CIDRs: %j",
-      (spec) => {
-        const result = discover([node("synthetic-ingress-node", spec, annotation("192.0.2.0/25"))]);
-        expect(result.error).toBeUndefined();
-        expect(result.status, result.stderr).toBe(0);
-        expect(result.stdout.trim()).toBe("192.0.2.0/25");
-      },
-    );
-
-    it("prefers spec CIDRs, deduplicates and sorts only ingress nodes for PROXIES", () => {
-      const result = discover(
-        [
-          node(
-            "synthetic-ingress-node",
-            { podCIDRs: ["2001:db8::/64", "192.0.2.0/25"] },
-            annotation("198.51.100.0/24"),
-          ),
-          node("synthetic-ingress-node-2", {}, annotation("192.0.2.0/25")),
-          node("synthetic-other-node"),
-        ],
-        ["synthetic-ingress-node", "synthetic-ingress-node-2"],
-      );
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout.trim()).toBe("192.0.2.0/25,2001:db8::/64");
-    });
-
-    it.each([undefined, ""])("fails closed if any ingress node has no CIDR (annotation %j)", (cidr) => {
-      const result = discover(
-        [
-          node("synthetic-ingress-node", {}, annotation("192.0.2.0/25")),
-          node("synthetic-ingress-node-2", { podCIDRs: [] }, annotation(cidr)),
-        ],
-        ["synthetic-ingress-node", "synthetic-ingress-node-2"],
-      );
-      expect(result.error).toBeUndefined();
-      expect(result.status).not.toBe(0);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("Missing pod CIDR for ingress node: synthetic-ingress-node-2");
-    });
-
-    it("fails closed if an ingress node is absent from the node list", () => {
-      const result = discover([]);
-      expect(result.status).not.toBe(0);
-      expect(result.stderr).toContain("Missing pod CIDR for ingress node: synthetic-ingress-node");
     });
   });
 });

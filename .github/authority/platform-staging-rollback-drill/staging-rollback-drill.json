@@ -17,23 +17,9 @@
     {
       "file": ".github/workflows/platform-staging-rollback-drill.yml",
       "jobId": "staging-rollback-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#6",
+      "stepAnchor": "name:Configure staging Kubernetes context#5",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-staging-rollback-drill.yml",
-      "jobId": "staging-rollback-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#6",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-rollback-drill.yml",
-      "jobId": "staging-rollback-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#6",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-rollback-drill.yml",

@@ -1,4 +1,8 @@
 use corten::{prelude::*, view::AttrValue};
+use platform::{
+    buttons::{outline, primary},
+    callout::{Callout, CalloutApart},
+};
 
 use crate::{
     auth::Viewer,
@@ -45,16 +49,16 @@ pub fn Recovery<'a>(
     html! {
         <div
             id={RecoveryId}
-            class={Recovery}
+            class={(Recovery, status.unsettled().is_some().then_some(Callout::WARNING))}
             on:connect={handlers::restore(check, account, status.settles().unwrap_or(""), status.unsettled().unwrap_or(""))}
         >
             <p class={Status} role="status" aria-live="polite" tabindex="-1" autofocus={status.announces()}>{text}</p>
             if status.unsettled().is_some() {
                 <div class={Uncertain}>
-                    <a class={Check} href={again}>{t.recovery_check()}</a>
+                    <a class={primary()} href={again}>{t.recovery_check()}</a>
                     <button
                         type="button"
-                        class={Discard}
+                        class={outline()}
                         hidden
                         on:connect={handlers::reveal(target)}
                         on:click={handlers::discard(
@@ -117,5 +121,5 @@ pub fn WriteForm<'a, I: Id + AttrValue, A: AttrValue, C: Render>(
 /// A message about the list (marketplace's tinted card).
 #[component(css = Recovery)]
 pub fn Notice<'a>(text: &'a str) -> impl Render {
-    html! { <p class={Notice}>{text}</p> }
+    html! { <p class={(Callout::INFO, CalloutApart {})}>{text}</p> }
 }

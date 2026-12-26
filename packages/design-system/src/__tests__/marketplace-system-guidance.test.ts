@@ -30,7 +30,7 @@ describe("marketplace system guidance", () => {
   });
 
   it("documents object-first item-detail rail actions", () => {
-    expect(marketplaceSystemGuidance).toContain("Item detail should use an action accordion rail");
+    expect(marketplaceSystemGuidance).toContain("Item detail should use one action rail");
     expect(marketplaceSystemGuidance).toContain("Buy this listing");
     expect(marketplaceSystemGuidance).toContain("Add listing to Buy Cart");
     expect(marketplaceSystemGuidance).toContain("Add product to Buy Cart");
@@ -40,12 +40,9 @@ describe("marketplace system guidance", () => {
     expect(marketplaceSystemGuidance).toContain("Item-detail rail labels are object-first.");
   });
 
-  it("standardizes Reference Info for rail fine print", () => {
-    expect(marketplaceSystemGuidance).toContain("Use `ReferenceInfoTrigger` with `ReferenceInfoDialog`");
-    expect(marketplaceSystemGuidance).toContain("standard popup pattern");
-    expect(marketplaceSystemGuidance).toContain("do not create competing tooltip, popover, or ad hoc disclosure");
-    expect(marketplaceSystemGuidance).toContain("Fine print goes in Reference Info.");
-    expect(marketplaceSystemGuidance).toContain("Use at most one visible Reference Info trigger per workflow");
-    expect(marketplaceSystemGuidance).toContain("Tooltip-only disclosure is not enough");
+  it("keeps decision facts out of the fine print", () => {
+    expect(marketplaceSystemGuidance).toContain("## Fine Print");
+    expect(marketplaceSystemGuidance).toContain("Required decision facts stay visible.");
+    expect(marketplaceSystemGuidance).toContain("Never use a tooltip alone");
   });
 });

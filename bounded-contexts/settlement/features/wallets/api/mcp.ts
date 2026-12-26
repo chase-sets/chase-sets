@@ -5,6 +5,7 @@ import {
   type McpResourceHandler,
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
+import { accountLedgerEntry } from "../read-model/queries";
 import { readPrepaidAttention } from "./prepaid-attention";
 import type { WalletServices } from "./runtime";
 
@@ -109,7 +110,7 @@ export function createSettlementWalletMcpHandlers(services: WalletServices): Set
 
     return {
       accountId: scopedActor.accountId,
-      items: result.items,
+      items: result.items.map(accountLedgerEntry),
       total: result.total,
       count: result.items.length,
     };

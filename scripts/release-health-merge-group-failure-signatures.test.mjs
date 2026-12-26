@@ -506,7 +506,10 @@ describe("delivery circuit state", () => {
       occurrence({ runId: 1, candidateSha: "1".repeat(40), observedAt: "2026-07-17T12:00:00.000Z" }),
       occurrence({ runId: 2, candidateSha: "2".repeat(40), observedAt: "2026-07-17T12:20:00.000Z" }),
     ];
-    expect(thresholdForObservations(entries, "2026-07-17T12:20:00.000Z")).toMatchObject({ crossed: true });
+    expect(thresholdForObservations(entries, "2026-07-17T12:25:00.000Z")).toMatchObject({
+      crossed: true,
+      observedAt: "2026-07-17T12:20:00.000Z",
+    });
     expect(mergeCircuitRecord(null, signature(), entries, "2026-07-17T12:20:00.000Z")).toMatchObject({
       state: "holding",
       occurrenceCount: 2,
@@ -521,7 +524,51 @@ describe("delivery circuit state", () => {
     expect(thresholdForObservations(entries, "2026-07-17T12:00:00.000Z")).toMatchObject({
       crossed: true,
       reason: expect.stringContaining("3 times"),
+      observedAt: "2026-07-17T12:00:00.000Z",
     });
+  });
+
+  it("records when a repeated failure was first noticed, once per window", () => {
+    const at = (minutes) => `2026-07-17T12:${String(minutes).padStart(2, "0")}:00.000Z`;
+    const failure = (runId, minutes) =>
+      occurrence({ runId, candidateSha: String(runId).repeat(40), observedAt: at(minutes) });
+    const first = mergeCircuitRecord(null, signature(), [failure(1, 0)], at(1));
+    expect(first.thresholdCrossing).toBeNull();
+
+    const crossed = mergeCircuitRecord(first, signature(), [failure(2, 10)], at(17));
+    expect(crossed.thresholdCrossing).toEqual({ observedAt: at(10), detectedAt: at(17) });
+    const again = mergeCircuitRecord(crossed, signature(), [failure(3, 20)], at(21));
+    expect(again.thresholdCrossing).toEqual(crossed.thresholdCrossing);
+
+    // A marker written before the field existed crossed at an unknown time.
+    const { thresholdCrossing: _unknown, ...older } = crossed;
+    expect(mergeCircuitRecord(older, signature(), [failure(3, 20)], at(21)).thresholdCrossing).toBeNull();
+
+    // One failure after a recovery is not a repeat yet, so the earlier measurement still stands.
+    const recovered = { ...again, state: "recovered", recoveredAt: at(25) };
+    const returned = mergeCircuitRecord(recovered, signature(), [failure(4, 30)], at(31));
+    expect(returned.thresholdCrossing).toEqual(crossed.thresholdCrossing);
+    expect(mergeCircuitRecord(returned, signature(), [failure(5, 40)], at(42)).thresholdCrossing).toEqual({
+      observedAt: at(40),
+      detectedAt: at(42),
+    });
+  });
+
+  it("counts a repeat from its real start when an earlier failure is recorded late", () => {
+    const at = (minutes) => `2026-07-17T12:${String(minutes).padStart(2, "0")}:00.000Z`;
+    const failure = (runId, minutes) =>
+      occurrence({ runId, candidateSha: String(runId).repeat(40), observedAt: at(minutes) });
+    const crossed = mergeCircuitRecord(null, signature(), [failure(1, 0), failure(3, 20)], at(21));
+    expect(crossed.thresholdCrossing).toEqual({ observedAt: at(20), detectedAt: at(21) });
+
+    const late = mergeCircuitRecord(crossed, signature(), [failure(2, 10)], at(26));
+    expect(late.thresholdCrossing).toEqual({ observedAt: at(10), detectedAt: at(21) });
+
+    // Only the last 100 failures are kept, so losing the oldest ones must not move the start forward.
+    const trimmed = { ...late, observations: [failure(3, 20)] };
+    expect(mergeCircuitRecord(trimmed, signature(), [failure(4, 30)], at(31)).thresholdCrossing).toEqual(
+      late.thresholdCrossing,
+    );
   });
 
   it("does not double count event delivery during reconciliation", () => {
@@ -536,13 +583,13 @@ describe("delivery circuit state", () => {
     for (const entry of fixture.observations) {
       eventRecord = mergeCircuitRecord(eventRecord, fixture.signature, [entry], entry.observedAt);
     }
-    const reconciled = mergeCircuitRecord(
-      null,
-      fixture.signature,
-      fixture.observations,
-      fixture.observations.at(-1).observedAt,
-    );
-    expect(eventRecord).toEqual(reconciled);
+    const checkedAt = fixture.observations.at(-1).observedAt;
+    const reconciled = mergeCircuitRecord(null, fixture.signature, fixture.observations, checkedAt);
+    // Both find the same repeat. Only the daily pass is late to it.
+    const { observedAt } = fixture.observations[1];
+    expect(eventRecord.thresholdCrossing).toEqual({ observedAt, detectedAt: observedAt });
+    expect(reconciled.thresholdCrossing).toEqual({ observedAt, detectedAt: checkedAt });
+    expect({ ...eventRecord, thresholdCrossing: null }).toEqual({ ...reconciled, thresholdCrossing: null });
   });
 
   it("round-trips nested machine state through the hidden marker", () => {
@@ -1863,7 +1910,7 @@ describe("automatic deploys without a workflow_run event", () => {
       }
       throw new Error(`Unexpected request: ${request.method} ${url}`);
     };
-    const pass = async (at) => {
+    const pass = async (at, options = {}) => {
       state.now = at;
       state.writes = [];
       const { record } = await collectMergeGroupFailureSignatures({
@@ -1874,6 +1921,7 @@ describe("automatic deploys without a workflow_run event", () => {
         mutate: true,
         fetchImpl,
         apiBaseUrl: "https://api.github.test",
+        ...options,
       });
       return record;
     };
@@ -1892,6 +1940,57 @@ describe("automatic deploys without a workflow_run event", () => {
     });
     await github.pass(10);
     expect(github.state.writes).toEqual([]);
+  });
+
+  it("holds on a repeat that ends while the pass is running", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [deploy(101, 25, "failure"), deploy(100, 0, "failure")],
+    });
+    await github.pass(24, { now: () => minute(26) });
+    expect(github.marker(50)).toMatchObject({
+      state: "holding",
+      thresholdCrossing: { observedAt: minute(25), detectedAt: minute(26) },
+    });
+  });
+
+  it("counts a noticed repeat once when its circuit moves to a new incident", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [deploy(101, 25, "failure"), deploy(100, 0, "failure")],
+    });
+    await github.pass(26);
+    const crossing = { observedAt: minute(25), detectedAt: minute(26) };
+    expect(github.marker(50).thresholdCrossing).toEqual(crossing);
+    Object.assign(github.issue(50), { state: "closed", closed_at: minute(27) });
+    github.state.issues.unshift(incident(51, 102));
+    github.state.deploys.unshift(deploy(102, 30, "failure"));
+    await github.pass(31);
+    expect(github.marker(51).thresholdCrossing).toEqual(crossing);
+    expect(github.marker(50)).toMatchObject({ state: "recovered", thresholdCrossing: null });
+  });
+
+  it("leaves a recovered repeat's measurement on its own incident when the failure returns in a new one", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [deploy(101, 25, "failure"), deploy(100, 0, "failure")],
+    });
+    await github.pass(26);
+    const crossing = { observedAt: minute(25), detectedAt: minute(26) };
+    github.state.deploys.unshift(...[104, 103, 102].map((id) => deploy(id, 30 + (id - 102) * 5, "success")));
+    await github.pass(45);
+    expect(github.marker(50)).toMatchObject({ state: "recovered", thresholdCrossing: crossing });
+
+    github.state.issues.unshift(incident(51, 105));
+    github.state.deploys.unshift(deploy(105, 200, "failure"));
+    await github.pass(201);
+    expect(github.marker(51)).toMatchObject({ state: "observed", thresholdCrossing: null });
+    expect(github.marker(50)).toMatchObject({ state: "recovered", thresholdCrossing: crossing });
+
+    github.state.deploys.unshift(deploy(106, 210, "failure"));
+    await github.pass(212);
+    expect(github.marker(51).thresholdCrossing).toEqual({ observedAt: minute(210), detectedAt: minute(212) });
+    expect(github.marker(50).thresholdCrossing).toEqual(crossing);
   });
 
   it("moves the circuit to the new incident when the same failure returns", async () => {

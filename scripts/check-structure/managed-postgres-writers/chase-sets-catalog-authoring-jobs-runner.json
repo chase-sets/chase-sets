@@ -1,0 +1,19 @@
+{
+  "dir": "bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner",
+  "holds": "The Catalog authoring jobs runner holds the reads of the records an operator chose or filtered, the parts it keeps of a whole job among the lane's work units and the refresh of a published item's display identity, appends what each record's change says, and binds the durable job lane to the shared runner.",
+  "manifest": "24c3ca4836b9708187541d1eb9f3ac9ddc8cc605f8528c6fce653ec0032986df",
+  "consumers": {
+    "examples/catalog_authoring_jobs_runner_parity.rs": "16d71a387be230c8e0c75a03484043b99a49c3a9a8d1a9d05c76094e231bb8d5",
+    "src/edit.rs": "e74ad1d6c8901154b1779bb01df62e3beb7029836d6ac5d0cf9ae9ebc36050f0",
+    "src/item.rs": "d1f51345429098ee2e8b32489db67f06042036b0615317fcd6f0f2850a56dc0c",
+    "src/lib.rs": "01794c33b6595a87bc58781be9899899f562cd8f4586d54e952ef73c30ca47a3",
+    "src/lifecycle.rs": "1a7bc19d4571afa11c1d7f7e415b5044d5663f60100739e5144103b1ca285baa",
+    "src/postgres.rs": "3ef96cb788233ee0252b9192568cd713166266c8c9f18bdbcafbbe5250b63f55",
+    "src/postgres/publish.rs": "411bb554b08a206f1d29fd60097df058e6fae9e20de7f20d9de5453cc1fa0a41",
+    "src/postgres/whole.rs": "eacc9bdf007a19211fe58a6863bca878d79b25c205f5e5d71fef00e47caa59d1",
+    "src/publication.rs": "15d91fdebaaedf1dcc808f52b1855a2d5b3bb076b4014e1fdf642d783e3b596a",
+    "src/selection.rs": "f2c981fd6b8478c4334af273e9d313f84809ce8b3cb447cd63deac0d181c578f",
+    "src/tests.rs": "1b1ada50a02d8d8193350f71d7f575accff8f3d7b11f90f58565bb845dcf1e2a",
+    "src/tests/publishing.rs": "faaddd02c8f24f381917d39858567cc6507b8c01fd3106a7bb2bb61b75e3fc20"
+  }
+}

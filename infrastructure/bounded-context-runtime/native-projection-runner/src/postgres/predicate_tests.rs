@@ -40,45 +40,74 @@ fn closes_a_listing_for_the_events_marketplace_enrols() {
     let photos = "marketplace.listing.photos-added";
     for kind in LISTING_EVENTS {
         assert_eq!(
-            key("marketplace.listing-lst_\"1", &decided(&[photos, kind])),
-            Ok(Some(
+            keys("marketplace.listing-lst_\"1", &decided(&[photos, kind])),
+            Ok(vec![
                 r#"predicate:["repricing-listing","lst_\"1"]"#.to_owned()
-            ))
+            ])
         );
-        assert_eq!(key("marketplace.review-rev_1", &decided(&[kind])), Ok(None));
+        assert_eq!(
+            keys("marketplace.review-rev_1", &decided(&[kind])),
+            Ok(vec![])
+        );
     }
     assert_eq!(
-        key("marketplace.listing-lst_1", &decided(&[photos])),
-        Ok(None)
+        keys("marketplace.listing-lst_1", &decided(&[photos])),
+        Ok(vec![])
     );
-    assert_eq!(key("marketplace.listing-lst_1", &[]), Ok(None));
+    assert_eq!(keys("marketplace.listing-lst_1", &[]), Ok(vec![]));
 }
 
 #[test]
-fn refuses_the_predicates_it_does_not_port() {
+fn closes_each_category_an_item_joins_or_leaves() {
     for kind in ITEM_EVENTS {
         assert!(CATALOG.contains(&format!("event.eventType !== \"{kind}\"")));
-        assert_eq!(
-            key("catalog.item-item_1", &decided(&[kind])),
-            Err(Error::State)
-        );
     }
+    for text in [
+        "!streamId.startsWith(\"catalog.item-\") ||",
+        "if (typeof event.payload.categoryId !== \"string\")\n              throw new Error(",
+        "\"repricing-catalog-category\",\n                streamId.slice(\"catalog.item-\".length),\n                event.payload.categoryId,\n",
+    ] {
+        assert!(CATALOG.contains(text), "{text}");
+    }
+    let [assigned, removed] = ITEM_EVENTS.map(|kind| {
+        move |category: Value| Decided {
+            kind,
+            payload: json!({ "categoryId": category }),
+        }
+    });
+    let tags = decided(&["catalog.catalog-item.tags-set"]).remove(0);
+    let moved = [removed(json!("cat_1")), tags, assigned(json!("cat_2"))];
+    let named = |category: &str| {
+        format!(r#"predicate:["repricing-catalog-category","item_1","{category}"]"#)
+    };
+    assert_eq!(
+        keys("catalog.item-item_1", &moved),
+        Ok(vec![named("cat_1"), named("cat_2")])
+    );
+    assert_eq!(keys("catalog.item-item_1", &moved[1..2]), Ok(vec![]));
+    assert_eq!(keys("catalog.category-cat_1", &moved), Ok(vec![]));
+    for broken in [json!(null), json!(1)] {
+        let broken = [assigned(json!("cat_1")), removed(broken)];
+        assert_eq!(keys("catalog.item-item_1", &broken), Err(Error::Handler));
+    }
+}
+
+#[test]
+fn refuses_the_predicate_it_does_not_port() {
     assert!(PRICING.contains("event.payload.policyKey === repricingEnginePolicy.policyKey,"));
     assert!(REPRICING_ENGINE.contains(&format!("\n  policyKey: \"{ENROLLED_POLICY}\",\n")));
     for kind in POLICY_EVENTS {
         assert!(PRICING.contains(&format!("event.eventType === \"{kind}\"")));
         let policy = |policy: Value| {
             let payload = json!({ "policyKey": policy });
-            key("platform-policy.document-1", &[Decided { kind, payload }])
+            keys("platform-policy.document-1", &[Decided { kind, payload }])
         };
         assert_eq!(policy(json!(ENROLLED_POLICY)), Err(Error::State));
         // Another policy's document closes nothing.
         for other in [json!("commercial-terms.agreement.acc-1"), json!(null)] {
-            assert_eq!(policy(other), Ok(None));
+            assert_eq!(policy(other), Ok(vec![]));
         }
     }
-    let revised = decided(&["catalog.catalog-item.metadata-revised"]);
-    assert_eq!(key("catalog.item-item_1", &revised), Ok(None));
 }
 
 #[test]

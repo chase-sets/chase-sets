@@ -170,27 +170,6 @@
   display: none;
 }
 
-.notice {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-left-width: 4px;
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-.notice[data-tone="info"] {
-  border-left-color: var(--color-primary);
-}
-.notice[data-tone="warning"] {
-  border-left-color: var(--color-warning);
-}
-.notice[data-tone="danger"] {
-  border-left-color: var(--color-danger);
-}
-.notice p {
-  margin: 0;
-}
 .conflicts {
   padding-inline-start: var(--space-4);
 }
@@ -215,29 +194,6 @@
   background: var(--color-surface);
   min-width: 0;
 }
-.attention {
-  background: color-mix(in srgb, var(--color-warning-soft) 55%, var(--color-surface));
-}
-.fold {
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--color-border);
-  padding-inline: var(--space-4);
-  background: var(--color-surface);
-  min-width: 0;
-}
-.fold > summary {
-  padding-block: var(--space-3);
-  color: var(--color-text);
-  font-weight: 600;
-  cursor: pointer;
-  min-height: 2.75rem;
-}
-.fold > summary::marker {
-  color: var(--color-primary);
-}
-.fold[open] {
-  padding-bottom: var(--space-4);
-}
 /* What a press does, then the press: beside each other when there is room. */
 .commit {
   display: flex;
@@ -256,21 +212,6 @@
 }
 .commit > .actions {
   margin: 0;
-}
-.paste {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.paste > summary {
-  display: flex;
-  align-items: center;
-  width: fit-content;
-  min-height: 2.75rem;
-  color: var(--color-primary);
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
 }
 .pair {
   display: grid;
@@ -463,7 +404,7 @@
 .history .line {
   gap: var(--space-1);
 }
-@media (width < 64rem) {
+@media (width < 48rem) {
   .line {
     content-visibility: auto;
     contain-intrinsic-size: auto 24rem;
@@ -517,12 +458,16 @@
   }
   .attention p:last-child {
     grid-area: 1 / 2;
+    margin-block-start: 0;
   }
   .attention .muted {
     grid-column: 1 / -1;
   }
   .attention.stacked p {
     grid-area: auto / 1 / auto / -1;
+  }
+  .attention.stacked p:last-child {
+    margin-block-start: var(--space-2);
   }
 }
 @media (min-width: 34rem) {
@@ -535,6 +480,7 @@
   }
   .attention p:last-child {
     grid-area: 1 / 2 / 3;
+    margin-block-start: 0;
   }
 }
 @media (min-width: 40rem) {
@@ -547,6 +493,10 @@
   .intake:has(.history) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr);
   }
+}
+/* A table from 48rem, where its columns fit: a row is one line to read across and compare, not a
+   card of labels. */
+@media (--md) {
   .table:not(.history) {
     table-layout: fixed;
   }

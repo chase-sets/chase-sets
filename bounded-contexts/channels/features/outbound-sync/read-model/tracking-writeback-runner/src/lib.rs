@@ -301,7 +301,7 @@ fn write_back(
 }
 
 /// `publicTrackingUrl`: an https page on EasyPost's own host.
-fn public_page(value: &str) -> bool {
+pub fn public_page(value: &str) -> bool {
     (1..=2048).contains(&js::length(value))
         && Url::parse(value).is_ok_and(|url| {
             url.scheme() == "https"
