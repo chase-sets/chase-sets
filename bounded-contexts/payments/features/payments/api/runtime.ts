@@ -1265,6 +1265,45 @@ async function persistProcessorSavedPaymentMethod(
   return { instrument, operationKey: null };
 }
 
+const sellerPaymentFields = [
+  "marketplace_sales_fee_amount",
+  "seller_net_amount",
+  "seller_payout_amount",
+  "seller_payouts",
+] as const satisfies readonly (keyof PaymentDetailRow)[];
+
+const riskPaymentFields = [
+  "three_d_secure_request",
+  "three_d_secure_reason_codes",
+  "liability_shift_status",
+  "liability_shift_authentication_result",
+  "liability_shift_radar_risk_level",
+  "liability_shift_recorded_at",
+] as const satisfies readonly (keyof PaymentDetailRow)[];
+
+type PaymentAnswerFields = Readonly<{
+  processor_publishable_key: string | null;
+  provider_events: readonly PaymentProviderEventRow[];
+}>;
+
+export type StartedPaymentRow = Omit<PaymentDetailRow, (typeof riskPaymentFields)[number]> & PaymentAnswerFields;
+
+export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]>;
+
+function withoutFields(payment: object, fields: readonly string[]) {
+  return Object.fromEntries(Object.entries(payment).filter(([field]) => !fields.includes(field)));
+}
+
+/** A payment as its buyer reads it, without the seller's money and our own risk checks. */
+export function buyerPayment(payment: BuyerPaymentRow) {
+  return withoutFields(payment, [...sellerPaymentFields, ...riskPaymentFields]) as BuyerPaymentRow;
+}
+
+/** A payment as its start answers it. An earlier release of Checkout still requires the seller's money here. */
+export function startedPayment(payment: StartedPaymentRow) {
+  return withoutFields(payment, riskPaymentFields) as StartedPaymentRow;
+}
+
 export type PaymentServices = Readonly<{
   commandHandler: CommandHandler<PaymentCommand, PaymentState, PaymentEvent>;
   createAccountPayment: (
@@ -1384,14 +1423,7 @@ export type PaymentServices = Readonly<{
     paymentId: string,
     accountId: string,
     readProcessorStatus?: boolean,
-  ) => Promise<
-    | (PaymentDetailRow &
-        Readonly<{
-          processor_publishable_key: string | null;
-          provider_events: readonly PaymentProviderEventRow[];
-        }>)
-    | null
-  >;
+  ) => Promise<BuyerPaymentRow | null>;
   reconcileOrderPaymentBeforeDeadline: ReconcileOrderPaymentBeforeDeadline;
   getCheckoutPaymentStart: (
     sessionId: string,
@@ -3052,6 +3084,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         providerObjectReference: payment.processor_payment_reference,
         internalPaymentId: payment.payment_id,
       });
+      let shown = payment;
       if (readProcessorStatus && payment.processor_payment_reference && isDeferredCheckoutPayment(payment)) {
         const current = await deps.processorGateway
           .retrievePaymentResult(payment.processor_payment_reference)
@@ -3061,17 +3094,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         const matched =
           current?.internalPaymentId === payment.payment_id &&
           current.processorPaymentReference === payment.processor_payment_reference;
-        return exposePayment(
-          {
-            ...payment,
-            processor_status: matched ? current.processorStatus : payment.processor_status,
-            processor_redirect_url:
-              matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
-          },
-          providerEvents,
-        );
+        shown = {
+          ...payment,
+          processor_status: matched ? current.processorStatus : payment.processor_status,
+          processor_redirect_url:
+            matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
+        };
       }
-      return exposePayment(payment, providerEvents);
+      return buyerPayment(exposePayment(shown, providerEvents));
     },
     async getPaymentMoneyTimeline(params) {
       const payment = await getAccountPayment(deps.db, params.paymentId, params.accountId);

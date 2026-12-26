@@ -1,9 +1,10 @@
 import { createUcpEnvelope, type UcpEnvelope } from "@chase-sets/platform-runtime/ucp";
 import type { UcpOperationHandlerInput } from "@chase-sets/platform-runtime/ucp";
 import type { OrderingOrderServices } from "../../features/orders/api/runtime";
-import type { OrderingOrderDetailRow, OrderingOrderListRow } from "../../features/orders/read-model/queries";
+import type { OrderingOrderDetailRow, OrderingPurchaseDetailRow } from "../../features/orders/read-model/queries";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 
+type UcpOrderRow = OrderingOrderDetailRow | OrderingPurchaseDetailRow;
 type UcpHandler = (input: UcpOperationHandlerInput) => Promise<UcpEnvelope>;
 
 export type OrderingUcpHandlers = Readonly<{
@@ -84,7 +85,7 @@ function requireOrderReadAccess(input: UcpOperationHandlerInput) {
   return { actor: input.actor };
 }
 
-function orderToUcpOrder(row: OrderingOrderDetailRow, perspective: "purchase" | "sale") {
+function orderToUcpOrder(row: UcpOrderRow, perspective: "purchase" | "sale") {
   return {
     id: row.order_id,
     label: `${perspective === "purchase" ? "Purchase" : "Sale"} ${row.display_reference}`,
@@ -158,7 +159,7 @@ function orderToUcpOrder(row: OrderingOrderDetailRow, perspective: "purchase" | 
 }
 
 /** Build the UCP 2026-08-25 Order resource without changing the legacy handler payload. */
-export function orderUcpResource(row: OrderingOrderDetailRow, perspective: "purchase" | "sale", request: Request) {
+export function orderUcpResource(row: UcpOrderRow, perspective: "purchase" | "sale", request: Request) {
   const resource = orderToUcpOrder(row, perspective);
   return {
     ...resource,
@@ -172,21 +173,23 @@ export function orderUcpResource(row: OrderingOrderDetailRow, perspective: "purc
   };
 }
 
-function listOrderExtension(row: OrderingOrderListRow, perspective: "purchase" | "sale") {
+function listOrderExtension(row: UcpOrderRow, perspective: "purchase" | "sale") {
   return {
     perspective,
     source_type: row.source_type,
     source_reference_id: row.source_reference_id,
     buyer_account_id: row.buyer_account_id,
     seller_account_id: row.seller_account_id,
-    seller_net_amount: row.seller_net_amount,
-    marketplace_sales_fee_amount: row.marketplace_sales_fee_amount,
+    // What the sale earns is the seller's to read.
+    ...(perspective === "sale" && "seller_net_amount" in row
+      ? { seller_net_amount: row.seller_net_amount, marketplace_sales_fee_amount: row.marketplace_sales_fee_amount }
+      : {}),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
 }
 
-function fulfillmentEvents(row: OrderingOrderDetailRow) {
+function fulfillmentEvents(row: UcpOrderRow) {
   if (!row.ready_for_fulfillment_at) {
     return [];
   }
@@ -204,7 +207,7 @@ function fulfillmentEvents(row: OrderingOrderDetailRow) {
   ];
 }
 
-function addressToUcp(address: OrderingOrderDetailRow["shipping_destination_snapshot"]) {
+function addressToUcp(address: UcpOrderRow["shipping_destination_snapshot"]) {
   return {
     name: address.name,
     street_address: [address.line1, address.line2].filter(Boolean).join("\n"),
