@@ -1696,7 +1696,11 @@ pub(crate) async fn write(
                                 None => to_payment(&req, viewer.guest(), &payment, latest(receipts).as_ref().map(Receipt::param)),
                             }
                         }
-                        (None, Some(_)) if form.accelerated_saved_payment == "true" => {
+                        // The page drew this for the saved method it showed; without a script the
+                        // form can send a new one instead, which still has its details to enter.
+                        (None, Some(_))
+                            if form.accelerated_saved_payment == "true" && body.saved_checkout_instrument_id.is_some() =>
+                        {
                             let place = ConfirmationPlace { after_write: latest(receipts).as_ref().map(Receipt::param) };
                             req.redirect(&url::BuyConfirmation { id: &id, place })
                         }

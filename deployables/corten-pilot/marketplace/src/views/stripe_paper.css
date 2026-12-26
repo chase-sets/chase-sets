@@ -12,9 +12,10 @@
 .paper:not([aria-busy]):not(:has(> * > *)) {
   display: none;
 }
-/* Stripe's fields never come without a script, and the note under the panel says so. */
+/* Stripe's fields never come without a script, and the note under the panel says so. Twice the
+   class, so a page's own layout for the panel does not show it again. */
 @media (scripting: none) {
-  .paper {
+  .paper.paper {
     display: none;
   }
 }

@@ -23206,6 +23206,26 @@ async fn a_buyer_with_saved_cards_pays_with_the_one_it_picks_a_new_one_or_a_bank
         assert!(to.contains(address), "{to}");
     }
 
+    // So does Pay now when it writes the review again first, and a refused one drawn again.
+    let changed = "intent=confirm-checkout&savedCheckoutInstrumentId=ins_amex&shippingOption=expedited";
+    let (status, headers, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &checkout_body(changed), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.contains("review=updated") && to.contains("savedCheckoutInstrumentId=ins_amex"), "{to}");
+    let refused = checkout_body("intent=confirm-checkout&savedCheckoutInstrumentId=__new");
+    let (status, _, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &refused, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "no card was entered: {html}");
+    assert!(picked(&html, "__new"), "{html}");
+
+    // A new method still has its details to enter, though the page drew an off-session one.
+    let bank = "intent=confirm-checkout&acceleratedSavedPayment=true&savedCheckoutInstrumentId=__new\
+                &previewPaymentMethodCategory=bank-account&paymentMethodCategory=bank-account\
+                &marketplaceCheckoutFeeQuoteFingerprint=fq_bank-account";
+    let (status, headers, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &checkout_body(bank), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(!to.contains("/confirmation"), "{to}");
+
     // The other saved card: its row, and the form sends it.
     let chosen = "paymentMethodCategory=card&savedCheckoutInstrumentId=ins_amex";
     let (_, _, html) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?{chosen}"), Some("card_keeper"))).await;
