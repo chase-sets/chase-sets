@@ -457,13 +457,13 @@ fn Disclosed<'a>(
         <ActionForm p={p} viewer={viewer} id={id} writes={writes}>
             if action == ShipmentAction::RaiseException {
                 <label class={Label} for={&kind}>{t.center_exception_type()}</label>
-                <select class={Input} id={&kind} name={f.exception_type}>
+                <select id={&kind} name={f.exception_type}>
                     for (value, words) in exception_types(t) {
                         <option value={value} selected={value == "carrier-delay"}>{words}</option>
                     }
                 </select>
                 <label class={Label} for={&notes}>{t.center_exception_notes()}</label>
-                <textarea class={Input} id={&notes} name={f.notes} rows="2"></textarea>
+                <textarea id={&notes} name={f.notes} rows="2"></textarea>
             }
             <button type="submit" class={outline()} name={f.intent} value={action_value(action)}>{label}</button>
         </ActionForm>

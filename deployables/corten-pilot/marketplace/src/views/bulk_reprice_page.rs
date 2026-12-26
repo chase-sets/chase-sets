@@ -87,7 +87,7 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
                     <p class={Muted}>{t.bulk_upload_description()}</p>
                     <label class={Field}>
                         <span class={Label}>{t.bulk_csv_file()}</span>
-                        <input class={Input} type="file" name={f.file} accept=".csv,text/csv" required disabled={active}>
+                        <input type="file" name={f.file} accept=".csv,text/csv" required disabled={active}>
                     </label>
                     <p class={Row}>
                         <button type="submit" class={primary()} disabled={active}>{t.bulk_upload()}</button>

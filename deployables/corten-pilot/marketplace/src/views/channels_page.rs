@@ -120,7 +120,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                     <form class={Form} method="post" action={url::Channels::default()}>
                         <label class={Field}>
                             <span class={Strong}>{t.connections_provider()}</span>
-                            <select class={Control} name={f.provider_key} required>
+                            <select name={f.provider_key} required>
                                 for provider in &screen.providers {
                                     <option value={provider}>{provider_word(t, provider)}</option>
                                 }
@@ -950,7 +950,6 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                     <label class={Field}>
                         <span class={Strong}>{policy_word(t, kind)}</span>
                         <select
-                            class={Control}
                             name={[f.fulfillment_policy_id, f.payment_policy_id, f.return_policy_id][index]}
                             required
                         >
@@ -980,7 +979,7 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                             <li class={Pair}>
                                 <label class={Field}>
                                     <span class={Strong}>{t.connections_locations()}</span>
-                                    <select class={Control} name={f.storage_location_id}>
+                                    <select name={f.storage_location_id}>
                                         <option value="">{t.ebay_setup_unpaired()}</option>
                                         for location in locations {
                                             <option
@@ -995,7 +994,7 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                                 if !(creates && on_ebay.is_empty()) {
                                     <label class={Field}>
                                         <span class={Strong}>{t.ebay_setup_location()}</span>
-                                        <select class={Control} name={f.merchant_location_key}>
+                                        <select name={f.merchant_location_key}>
                                             <option value="">
                                                 {if creates { t.ebay_setup_create_location() } else { t.ebay_setup_unpaired() }}
                                             </option>
@@ -1481,7 +1480,7 @@ pub fn EbayMatchesPage<'a>(
                             <label class={Card}>
                                 <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                 <OfferFacts t={t} row={row} />
-                                <select class={Control} name={f.choices}>
+                                <select name={f.choices}>
                                     <option value="">{t.ebay_matches_later()}</option>
                                     <option value={row.leave_key.as_deref().unwrap_or_default()}>{t.ebay_matches_skip()}</option>
                                     for choice in &row.choices {
@@ -2192,7 +2191,7 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
                         open={screen.shipped_sent.is_some()}
                     >
                         <div class={FoldBody}>
-                            <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="400">
+                            <textarea class={Area} name={f.shipped_message_template} rows="3" maxlength="400">
                                 {&shown.template}
                             </textarea>
                             <p class={Muted}>{t.publication_settings_shipped_message_preview("{trackingLink}")}</p>
@@ -2270,7 +2269,6 @@ fn PublicationSettingsForm<'a>(
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_publish_quantity_cap()}</span>
                         <input
-                            class={Control}
                             type="number"
                             name={f.publish_quantity_cap}
                             value={&shown.publish_quantity_cap}
@@ -2284,7 +2282,6 @@ fn PublicationSettingsForm<'a>(
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_low_stock_withhold()}</span>
                         <input
-                            class={Control}
                             type="number"
                             name={f.low_stock_withhold_units}
                             value={&shown.low_stock_withhold_units}
@@ -2298,7 +2295,6 @@ fn PublicationSettingsForm<'a>(
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_price_increase()}</span>
                         <input
-                            class={Control}
                             type="number"
                             name={f.price_increase_percent}
                             value={&shown.price_increase_percent}
@@ -2316,7 +2312,7 @@ fn PublicationSettingsForm<'a>(
                             <label class={Field}>
                                 <span class={Strong}>{t.publication_settings_category_allowlist()}</span>
                                 <textarea
-                                    class={(Control, Area)}
+                                    class={Area}
                                     name={f.category_allowlist}
                                     rows="4"
                                     aria-describedby="publication-categories-hint"
@@ -2329,7 +2325,7 @@ fn PublicationSettingsForm<'a>(
                             </p>
                             <label class={Field}>
                                 <span class={Strong}>{t.publication_settings_excluded_listings()}</span>
-                                <textarea class={(Control, Area)} name={f.excluded_listing_ids} rows="4">
+                                <textarea class={Area} name={f.excluded_listing_ids} rows="4">
                                     {&shown.excluded_listing_ids}
                                 </textarea>
                             </label>
@@ -2337,7 +2333,6 @@ fn PublicationSettingsForm<'a>(
                                 <label class={Field}>
                                     <span class={Strong}>{t.publication_settings_title_prefix()}</span>
                                     <input
-                                        class={Control}
                                         type="text"
                                         name={f.title_prefix}
                                         value={&shown.title_prefix}
@@ -2347,7 +2342,6 @@ fn PublicationSettingsForm<'a>(
                                 <label class={Field}>
                                     <span class={Strong}>{t.publication_settings_title_suffix()}</span>
                                     <input
-                                        class={Control}
                                         type="text"
                                         name={f.title_suffix}
                                         value={&shown.title_suffix}
@@ -2356,7 +2350,7 @@ fn PublicationSettingsForm<'a>(
                                 </label>
                                 <label class={Field}>
                                     <span class={Strong}>{t.publication_settings_description_footer()}</span>
-                                    <textarea class={(Control, Area)} name={f.description_footer} rows="3" maxlength="5000">
+                                    <textarea class={Area} name={f.description_footer} rows="3" maxlength="5000">
                                         {&shown.description_footer}
                                     </textarea>
                                 </label>
@@ -2530,7 +2524,6 @@ fn Mapping<'a>(
                     <label class={Field}>
                         <span class={Strong}>{t.publication_mapping_target()}</span>
                         <input
-                            class={Control}
                             type="text"
                             name={f.target_key}
                             value={item.target_key.as_deref().unwrap_or_default()}
@@ -2849,7 +2842,7 @@ fn ManualSync<'a>(
                                 <input type="hidden" name={f.expected_revision} value={run.revision}>
                                 <label class={Field}>
                                     <span class={Strong}>{t.manual_sync_file_uploaded_label()}</span>
-                                    <input class={Control} name={f.file_name} required>
+                                    <input name={f.file_name} required>
                                 </label>
                                 <p class={Row}>
                                     <button type="submit" class={primary()}>{t.manual_sync_action_upload_attempt()}</button>
@@ -2883,7 +2876,7 @@ fn ManualSync<'a>(
                                     <label class={Field}>
                                         <span class={Strong}>{label}</span>
                                         <span class={Muted}>{hint}</span>
-                                        <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
+                                        <input type="file" name={g.export} accept=".csv,text/csv" required>
                                     </label>
                                     <p class={Row}>
                                         <button
@@ -2916,15 +2909,15 @@ fn ManualSync<'a>(
                                         </dl>
                                         <label class={Field}>
                                             <span class={Strong}>{t.manual_sync_verify_file_name()}</span>
-                                            <input class={Control} name={f.file_name} required>
+                                            <input name={f.file_name} required>
                                         </label>
                                         <label class={Field}>
                                             <span class={Strong}>{t.manual_sync_verify_date_imported()}</span>
-                                            <input class={Control} name={f.date_imported_text} required>
+                                            <input name={f.date_imported_text} required>
                                         </label>
                                         <label class={Field}>
                                             <span class={Strong}>{t.manual_sync_verify_number_of_products()}</span>
-                                            <input class={Control} name={f.number_of_products} inputmode="numeric" required>
+                                            <input name={f.number_of_products} inputmode="numeric" required>
                                         </label>
                                         <p class={Row}>
                                             <button type="submit" class={primary()}>{t.manual_sync_action_verify()}</button>

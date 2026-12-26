@@ -415,6 +415,55 @@ export function checkFilterSubmits(sources) {
   return violations;
 }
 
+const fieldTag = new RegExp(String.raw`<(?:input|select|textarea)\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
+const fieldPaint = /(?:^|[;\s])(?:border(?:-(?:color|radius|style|width))?|background(?:-color)?|box-shadow)\s*:/;
+const ownFields = new Set([
+  // Where a file is dropped, not a line to type in.
+  'deployables/corten-pilot/marketplace/src/views/imports_page.css .field input[type="file"]',
+  // The landing page's closing form lies on its dark scene.
+  'deployables/corten-pilot/public/src/views/home_page.css .section[data-section="final_cta"] .input',
+]);
+
+/**
+ * What someone types in or picks from has one box in every app, drawn by page_canvas.css. A page gives a
+ * field its place, its width and, with --control-height and --control-font-size, its size.
+ */
+export function checkLocalFields(styles, views) {
+  const violations = [];
+  for (const [file, source] of Object.entries(styles)) {
+    if (!badgeApps.some((app) => file.startsWith(app))) continue;
+    const named = new Set();
+    for (const [tag] of (views[file.replace(/css$/, "rs")] ?? "").matchAll(fieldTag)) {
+      for (const [, value] of tag.matchAll(/\bclass=\{([^}]*)\}/g)) {
+        for (const [name] of value.matchAll(/\b[A-Z]\w*/g)) {
+          named.add(name.replace(/(?!^)([A-Z])/g, "-$1").toLowerCase());
+        }
+      }
+    }
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      const [, prelude, declarations] = rule;
+      if (!fieldPaint.test(declarations)) continue;
+      const drawn = selectorsOf(prelude).some((selector) => {
+        if (ownFields.has(`${file} ${selector}`) || /::[\w-]+$/.test(selector)) return false;
+        const subject = selector
+          .replace(/:(?:has|not)\([^)]*\)/g, "")
+          .split(/[\s>+~]+(?![^([]*[)\]])/)
+          .at(-1);
+        if (/\[type=["']?(?:checkbox|radio|range)/.test(subject)) return false;
+        return (
+          /(?:^|[(,]\s*)(?:input|select|textarea)(?![\w-])/.test(subject) ||
+          [...subject.matchAll(/\.([\w-]+)/g)].some(([, name]) => named.has(name))
+        );
+      });
+      if (!drawn) continue;
+      const line = rules.slice(0, rule.index + prelude.search(/\S/)).split("\n").length;
+      violations.push(`${file}:${line}: leave a field's border and fill to platform's page_canvas.css.`);
+    }
+  }
+  return violations;
+}
+
 /** "3 result(s)" asks the reader to finish the grammar. Put the count after a plural, or give the text both forms. */
 export function checkPluralMarks(catalogs) {
   return Object.entries(catalogs).flatMap(([file, source]) =>
@@ -585,6 +634,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkLocalChips(styles),
     ...checkLocalEyebrows(styles),
     ...checkWayBack(styles, views),
+    ...checkLocalFields(styles, views),
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalPhoneSummaries(styles),

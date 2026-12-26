@@ -17,6 +17,7 @@ import {
   checkSurfaceRoles,
   checkTouchHover,
   checkWayBack,
+  checkLocalFields,
   collectLocalButtonCounts,
   collectLocalHeadingCounts,
   collectLocalNoticeCounts,
@@ -209,6 +210,34 @@ describe("Corten paint drift guard", () => {
     expect(checkWayBack({ [`${views}order_page.css`]: "\n.back {\n  color: blue;\n}" }, { [`${views}money_page.rs`]: head(button) })).toEqual([
       `${views}order_page.css:2: draw the way back with platform::heading::BackLink instead of a page's own rule.`,
       `${views}money_page.rs:2: put the way back first in the head with platform::heading::BackLink.`,
+    ]);
+  });
+
+  it("leaves a field's border and fill to the platform", () => {
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    expect(
+      checkLocalFields(
+        {
+          [`${views}imports_page.css`]: '.field input[type="file"] {\n  border: 1px dashed;\n}\n.field textarea {\n  min-height: 10rem;\n}',
+          [`${views}save_dialog.css`]:
+            '.choice:has(input:checked) {\n  border-color: blue;\n}\n.pick input[type="checkbox"] {\n  border-radius: 0;\n}',
+          [`${views}cart_page.css`]: ".amount {\n  --control-height: 3rem;\n  width: 6rem;\n}\n.row {\n  border: 0;\n}",
+          "deployables/corten-pilot/platform/src/unit_box.css": ".unit > input {\n  background: transparent;\n}",
+        },
+        { [`${views}cart_page.rs`]: '<div class={Row}><input class={Amount} name="amount" value={a > b}></div>' },
+      ),
+    ).toEqual([]);
+    expect(
+      checkLocalFields(
+        {
+          [`${views}desk_page.css`]: "\n.field > :is(input, select) {\n  border: 1px solid;\n}",
+          [`${views}cart_page.css`]: ".quantity-box {\n  background: white;\n}",
+        },
+        { [`${views}cart_page.rs`]: "<select class={(QuantityBox, Wide)} name={f.quantity}>" },
+      ),
+    ).toEqual([
+      `${views}desk_page.css:2: leave a field's border and fill to platform's page_canvas.css.`,
+      `${views}cart_page.css:1: leave a field's border and fill to platform's page_canvas.css.`,
     ]);
   });
 

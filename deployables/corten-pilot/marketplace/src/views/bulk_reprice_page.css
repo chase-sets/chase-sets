@@ -66,12 +66,6 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.input {
-  min-width: 0;
-  max-width: 100%;
-  min-height: var(--control-height);
-  font: inherit;
-}
 .job-row {
   display: flex;
   flex-wrap: wrap;

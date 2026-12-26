@@ -88,22 +88,8 @@
   gap: var(--space-2);
   min-width: 0;
 }
-.link-row .input {
+.link-row input {
   flex: 1 1 14rem;
-}
-.input {
-  min-width: 0;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-input);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-}
-.input:focus-visible {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 1px;
 }
 .progress {
   display: grid;

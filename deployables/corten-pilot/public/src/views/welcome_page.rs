@@ -100,7 +100,6 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                         <label class={Label} for={WelcomeReferralLinkId}>{t.welcome_referral_link_label()}</label>
                         <div class={LinkRow} on:Copied={handlers::counted(event)}>
                             <input
-                                class={Input}
                                 id={WelcomeReferralLinkId}
                                 type="url"
                                 readonly
@@ -207,7 +206,7 @@ fn WaveForm<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<Saved>) 
                 <div class={Fields}>
                     <label class={Field}>
                         <span class={Label}>{t.waitlist_inventory_size_label()}</span>
-                        <select class={Input} name="inventory_size">
+                        <select name="inventory_size">
                             <option value="">{t.waitlist_inventory_size_placeholder()}</option>
                             for size in SIZES {
                                 <option value={size}>{size_label(t, size)}</option>
@@ -217,7 +216,7 @@ fn WaveForm<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<Saved>) 
                     <label class={Field}>
                         <span class={Label}>{t.welcome_wave_placement_store_link_label()}</span>
                         <span class={Note}>{t.welcome_wave_placement_store_link_why()}</span>
-                        <input class={Input} type="url" name="store_url" placeholder={t.waitlist_store_url_placeholder()}>
+                        <input type="url" name="store_url" placeholder={t.waitlist_store_url_placeholder()}>
                     </label>
                 </div>
                 <div class={Actions}>

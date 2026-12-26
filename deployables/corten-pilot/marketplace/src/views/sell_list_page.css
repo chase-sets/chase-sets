@@ -256,17 +256,6 @@
   gap: var(--space-1);
   min-width: 0;
 }
-.field select,
-.field input:not([type="file"]) {
-  width: 100%;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-}
 .field input[type="file"] {
   min-height: var(--control-height);
 }

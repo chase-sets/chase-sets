@@ -1071,7 +1071,7 @@ async fn the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wav
         "{page}"
     );
     // Copy is corten-ui's CopyButton on the link's field, counted when it reports a copy.
-    assert!(page.contains(r#"<input class="#) && page.contains(r#"id="welcome-referral-link" type="url" readonly"#), "{page}");
+    assert!(page.contains(r#"<input id="welcome-referral-link" type="url" readonly"#), "{page}");
     assert!(
         page.contains(r#"data-scope="ui-copy-button" type="button" class="button__button button__outline button__md" hidden"#),
         "{page}"

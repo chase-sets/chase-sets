@@ -215,15 +215,6 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.field input,
-.field select {
-  min-width: 0;
-  width: 100%;
-  min-height: var(--control-height);
-}
-.field [aria-invalid="true"] {
-  border-color: var(--color-danger);
-}
 .grid,
 .grid3 {
   display: grid;

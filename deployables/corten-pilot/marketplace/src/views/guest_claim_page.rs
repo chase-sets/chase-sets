@@ -108,7 +108,6 @@ fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a st
                         <span class={Label}>{t.contact_name()}</span>
                         <input
                             ref={name}
-                            class={Input}
                             type="text"
                             name={f.display_name}
                             autocomplete="name"
@@ -142,7 +141,7 @@ fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a st
                         <input type="hidden" name={f.display_name} value={&claim.display_name}>
                         <label class={Field}>
                             <span class={Label}>{t.claim_token()}</span>
-                            <input class={Input} type="text" name={f.token} autocomplete="off" required value={token}>
+                            <input type="text" name={f.token} autocomplete="off" required value={token}>
                         </label>
                         <button class={primary()} type="submit">{t.verify_email_and_save_order()}</button>
                     </form>

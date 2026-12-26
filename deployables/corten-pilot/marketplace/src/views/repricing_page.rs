@@ -808,7 +808,6 @@ pub fn PresetFields<'a>(
             <label class={Field}>
                 <span class={Label}>{t.editor_name()}</span>
                 <input
-                    class={Input}
                     type="text"
                     name={names.name}
                     value={&e.name}
@@ -818,7 +817,7 @@ pub fn PresetFields<'a>(
             </label>
             <label class={Field}>
                 <span class={Label}>{t.editor_strategy()}</span>
-                <select class={Input} name={names.preset}>
+                <select name={names.preset}>
                     for preset in Preset::offered(facts) {
                         <option value={preset.key()} selected={preset == e.preset}>{preset.title(t)}</option>
                     }
@@ -828,7 +827,6 @@ pub fn PresetFields<'a>(
             <label class={Field}>
                 <span class={Label}>{knob_label}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="numeric"
                     name={names.knob}
@@ -842,7 +840,6 @@ pub fn PresetFields<'a>(
                 <label class={Field}>
                     <span class={Label}>{t.editor_age()}</span>
                     <input
-                        class={Input}
                         type="number"
                         inputmode="numeric"
                         name={names.age}
@@ -857,7 +854,6 @@ pub fn PresetFields<'a>(
                 <label class={Field}>
                     <span class={Label}>{t.editor_currency()}</span>
                     <input
-                        class={Input}
                         type="text"
                         name={names.currency}
                         value={&e.currency}
@@ -870,7 +866,7 @@ pub fn PresetFields<'a>(
             } else {
                 <label class={Field}>
                     <span class={Label}>{t.editor_currency()}</span>
-                    <select class={Input} name={names.currency}>
+                    <select name={names.currency}>
                         <option value="" selected={e.currency.is_empty()}>{t.editor_choose()}</option>
                         // A currency no listing prices in stays chosen, so the next post keeps it.
                         if !e.currency.is_empty() && !codes.contains(&e.currency) {
@@ -884,7 +880,7 @@ pub fn PresetFields<'a>(
             }
             <label class={Field}>
                 <span class={Label}>{t.editor_floor()}</span>
-                <select class={Input} name={names.floor}>
+                <select name={names.floor}>
                     <option value="absolute" selected={!cost}>{t.editor_floor_absolute()}</option>
                     <option value="cost-basis-plus-margin" selected={cost}>{t.editor_floor_cost()}</option>
                 </select>
@@ -892,12 +888,11 @@ pub fn PresetFields<'a>(
             if cost {
                 <label class={Field}>
                     <span class={Label}>{t.editor_floor_margin()}</span>
-                    <input class={Input} type="number" inputmode="decimal" name={names.margin} value={&margin} step="any">
+                    <input type="number" inputmode="decimal" name={names.margin} value={&margin} step="any">
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.editor_floor_fallback()}</span>
                     <input
-                        class={Input}
                         type="text"
                         inputmode="decimal"
                         name={names.fallback}
@@ -910,7 +905,6 @@ pub fn PresetFields<'a>(
                 <label class={Field}>
                     <span class={Label}>{t.editor_floor_amount()}</span>
                     <input
-                        class={Input}
                         type="text"
                         inputmode="decimal"
                         name={names.amount}
@@ -921,7 +915,7 @@ pub fn PresetFields<'a>(
             }
             <label class={Field}>
                 <span class={Label}>{t.editor_scope()}</span>
-                <select class={Input} name={names.scope}>
+                <select name={names.scope}>
                     <option value="all-listings" selected={scope_kind == "all-listings"}>{t.editor_scope_all()}</option>
                     <option value="catalog-filter" selected={scope_kind == "catalog-filter"}>
                         {t.editor_scope_categories()}
@@ -959,7 +953,7 @@ pub fn PresetFields<'a>(
             if scope_kind == "listing-set" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_scope_listing_ids()}</span>
-                    <input class={Input} type="text" name={names.listings} value={&listings} autocomplete="off">
+                    <input type="text" name={names.listings} value={&listings} autocomplete="off">
                 </label>
             }
         </fieldset>
@@ -1677,7 +1671,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                                                 <label class={Field}>
                                                     <span>{t.detail_shipping_threshold(&terms.currency_code)}</span>
                                                     <input
-                                                        class={Input}
                                                         name={f.threshold}
                                                         type="number"
                                                         min="0.02"
@@ -1690,7 +1683,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                                                 <label class={Field}>
                                                     <span>{t.detail_shipping_below()}</span>
                                                     <input
-                                                        class={Input}
                                                         name={f.cost_below}
                                                         type="number"
                                                         step="0.01"
@@ -1702,7 +1694,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                                                 <label class={Field}>
                                                     <span>{t.detail_shipping_above()}</span>
                                                     <input
-                                                        class={Input}
                                                         name={f.cost_above}
                                                         type="number"
                                                         step="0.01"

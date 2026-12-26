@@ -225,10 +225,6 @@
   .gallery .thumb:has(:checked) {
     box-shadow: 0 0 0 1px var(--color-primary);
   }
-  .market-col input,
-  .market-col select {
-    font-size: 1rem;
-  }
 }
 /* Smaller than a real picture on a phone, so an item without one still opens on what to do. */
 .no-image {
@@ -642,15 +638,7 @@
 .quantity-field input,
 .offer-fields input,
 .text-field input {
-  width: 100%;
   max-width: 8rem;
-  min-height: var(--control-height, 2.75rem);
-  padding: var(--control-py, var(--space-2)) var(--control-px, var(--space-3));
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
   font-variant-numeric: tabular-nums;
 }
 .buy-actions {

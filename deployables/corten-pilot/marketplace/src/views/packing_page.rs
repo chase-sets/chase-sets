@@ -443,7 +443,6 @@ fn Scan<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: 
                     <span class={(SearchBox {}, ScanBox)}>
                         <SearchGlyph />
                         <input
-                            class={Input}
                             id="packing-scan-code"
                             name={f.code}
                             type="search"
@@ -631,7 +630,7 @@ fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a
                     <label class={Field}>
                         <span class={Label}>{t.packing_package_count()}</span>
                         <input
-                            class={(Input, Number)}
+                            class={Number}
                             type="number"
                             name={f.package_count}
                             required

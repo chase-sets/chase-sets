@@ -33680,7 +33680,7 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
 async fn ebay_seller_setup_creates_the_ebay_location_a_seller_does_not_have() {
     let pilot = Pilot::new().await;
     let at = |id: &str| format!("{EBAY_SCREEN}?connectionId={id}");
-    let storage_select = r#"<select class="channels-page__control" name="storageLocationId">"#;
+    let storage_select = r#"<select name="storageLocationId">"#;
 
     // One storage location and nothing on eBay: nothing to choose, and what will be made is said first.
     let (status, _, html) = pilot.send(get(&at("ebay_create"), Some("channel_solo"))).await;
@@ -33689,10 +33689,7 @@ async fn ebay_seller_setup_creates_the_ebay_location_a_seller_does_not_have() {
     assert!(words.contains("Chase Sets will create your eBay location from: Main shelf (78701, US)"), "{words}");
     assert!(words.contains("does not send eBay the street address"), "{words}");
     assert!(html.contains(r#"<input type="hidden" name="storageLocationId" value="loc_main">"#), "{html}");
-    assert!(
-        !html.contains("<select class=\"channels-page__control\" name=\"storageLocationId\"")
-            && !html.contains(r#"value="add-pair""#)
-    );
+    assert!(!html.contains("<select name=\"storageLocationId\"") && !html.contains(r#"value="add-pair""#));
     assert!(!html.contains(r#"name="merchantLocationKey""#), "{html}");
 
     // Saving that form asks Channels for the location.

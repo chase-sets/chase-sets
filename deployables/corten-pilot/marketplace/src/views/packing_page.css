@@ -105,22 +105,8 @@
 .scan-box {
   flex: 1 1 12rem;
 }
-/* Inside the group, the box is the group's height; the input fills it. */
-.scan-box .input {
-  min-height: 0;
-}
-.input {
-  min-width: 0;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 400 1rem/1.4 var(--font-body);
-}
-/* Outweighs the shared style, which gives every number field its row's whole width. */
-.input.number {
+/* The shared style gives a field its row's whole width. */
+.number {
   width: 5.5rem;
 }
 .feedback {

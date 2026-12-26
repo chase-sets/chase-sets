@@ -113,6 +113,11 @@ a card, which is the box already. Its rows stack under their own headings on a p
   it ("Back to listings"), in the eyebrow's place. It is never one of the page's action buttons, and it
   is not repeated at the end of the page. A step inside a flow keeps its own Back button beside the
   button that goes on.
+- What someone types in or picks from is one field in every app: one box, one focus ring, one error
+  border, and one thin arrow on a select. In Corten `page_canvas.css` draws it for every bare
+  `input`, `select` and `textarea`; a unit or a glyph inside the box is a `UnitBox` or a `SearchBox`.
+  A page gives a field its place and width, and its size only through `--control-height` and
+  `--control-font-size`. `check:corten-paint-drift` refuses a page that draws its own.
 - Keep catalog identity exact: game, set, printed number, condition, and grading data stay
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the

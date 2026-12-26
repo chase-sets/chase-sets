@@ -21,6 +21,132 @@
 .canvas details:not([open]) {
   row-gap: 0;
 }
+/* Every field in the apps: what is typed or picked has one box, one focus ring and one error border.
+   A page places a field and may give it a width; it draws none of its own, and sizes one with
+   `--control-height` and `--control-font-size`. The rules outweigh the kit's Input, Select and Textarea,
+   so a field with the kit's class and one without look alike. A part that draws the box around its field
+   (`UnitBox`, `SearchBox`, the kit's stepper and combobox) takes it off the field itself. */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+:is(
+  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]),
+  select:not([multiple]),
+  textarea
+) {
+  height: auto;
+  min-height: var(--control-height);
+  padding: var(--control-py) var(--control-px);
+  border: 1px solid var(--color-input);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: none;
+  color: var(--color-text);
+  font: 400 var(--control-font-size) / 1.25rem var(--font-body);
+}
+/* A phone or tablet zooms the page in on a field with smaller words than these. */
+@media (hover: none), (width < 48rem) {
+  :where(input, select, textarea) {
+    --control-font-size: 1rem;
+  }
+}
+:is(input, textarea)::placeholder {
+  color: var(--color-text-secondary);
+  opacity: 1;
+}
+:is(
+  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]),
+  select:not([multiple]),
+  textarea
+):focus-visible {
+  outline: 2px solid transparent;
+  border-color: var(--color-ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-ring) 35%, transparent);
+}
+:is(
+  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"]),
+  select:not([multiple]),
+  textarea
+):is(:user-invalid, [aria-invalid="true"]) {
+  border-color: var(--color-danger);
+}
+:is(input, select, textarea):disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+input:is([type="checkbox"], [type="radio"]) {
+  accent-color: var(--color-primary);
+}
+input[type="checkbox"] {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+/* The page draws a select where the browser lets it, as the kit's Select does, so its arrow keeps the
+   field's inset and a long choice wraps instead of being cut off. Elsewhere the browser draws it. */
+@supports (appearance: base-select) {
+  select:not([multiple]),
+  select::picker(select) {
+    appearance: base-select;
+  }
+  select:not([multiple]) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    text-align: start;
+  }
+  select::picker(select) {
+    margin-block: var(--space-1);
+    padding: var(--space-1);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--popover);
+    box-shadow: var(--shadow-md);
+    color: var(--popover-foreground);
+  }
+  select option {
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+  }
+  select option:focus-visible {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+  @media (hover: hover) {
+    select option:hover {
+      background: var(--accent);
+      color: var(--accent-foreground);
+    }
+  }
+  select option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+  }
+  /* A thin arrow; its border keeps it in forced colors. */
+  select::picker-icon {
+    flex: none;
+    width: 0.4375rem;
+    height: 0.4375rem;
+    margin-inline: auto 0.125rem;
+    border: solid currentcolor;
+    border-width: 0 1.5px 1.5px 0;
+    translate: 0 -0.125rem;
+    rotate: 45deg;
+    content: "";
+  }
+}
+/* The browser draws a file input's button itself, in its own grey; this makes it an outline button. */
+input::file-selector-button {
+  min-height: var(--control-height);
+  margin-inline-end: var(--space-3);
+  padding: var(--control-py) var(--control-px);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 600 0.875rem/1 var(--font-body);
+  cursor: pointer;
+}
 /* The saved Reduce setting also applies on a device that allows motion. */
 .canvas[data-reduced-motion="true"],
 .canvas[data-reduced-motion="true"] *,

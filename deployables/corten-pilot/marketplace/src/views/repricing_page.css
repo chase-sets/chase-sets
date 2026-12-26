@@ -259,16 +259,6 @@
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
-.input {
-  width: 100%;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-}
 .checks {
   display: grid;
   gap: var(--space-1);

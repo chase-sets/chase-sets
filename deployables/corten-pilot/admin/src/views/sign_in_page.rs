@@ -93,7 +93,7 @@ fn Start<'a>(t: SignInMsg, ask: &'a Ask, workspace: &'a WorkspaceStart) -> impl 
                 <input type="hidden" name={f.sign_in_method} value={Method::Password.key()}>
                 <label class={Field}>
                     <span class={Label}>{t.page_email_or_phone()}</span>
-                    <input class={Input} type="text" name={f.sign_in_identifier} autocomplete="username" required>
+                    <input type="text" name={f.sign_in_identifier} autocomplete="username" required>
                 </label>
                 <button type="submit" class={primary()}>{t.page_continue()}</button>
             </form>
@@ -142,7 +142,7 @@ fn Challenge<'a>(
                     <input type="hidden" name={f.email} value={identifier}>
                     <label class={Field}>
                         <span class={Label}>{t.page_password_2()}</span>
-                        <input class={Input} type="password" name={f.password} autocomplete="current-password" required>
+                        <input type="password" name={f.password} autocomplete="current-password" required>
                     </label>
                     <button type="submit" class={primary()}>{t.page_sign_in_2()}</button>
                 </form>
@@ -170,7 +170,6 @@ fn Challenge<'a>(
                         <label class={Field}>
                             <span class={Label}>{t.page_phone_code_2()}</span>
                             <input
-                                class={Input}
                                 type="text"
                                 name={f.code}
                                 autocomplete="one-time-code"
