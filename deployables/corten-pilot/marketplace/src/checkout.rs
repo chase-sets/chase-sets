@@ -525,6 +525,8 @@ pub struct Screen {
     pub confirm_acknowledged: bool,
     pub notice: Option<Notice>,
     pub expired: bool,
+    /// The buyer cancelled it: the page says so and has nothing left to send.
+    pub cancelled: bool,
     pub error: Option<String>,
     /// Pay now may have reached Checkout, but one read of the session showed neither a payment
     /// nor an offer: Pay now is off until the buyer refreshes (`confirmationAmbiguous`).
@@ -577,6 +579,7 @@ fn deferred_card(screen: &Screen, key: &str) -> Option<DeferredCard> {
         && screen.can_confirm
         && screen.session.payment_id.is_none()
         && !screen.expired
+        && !screen.cancelled
         && !screen.ambiguous
         && screen.verify_email.is_none()
         && !currency.is_empty();
@@ -710,10 +713,12 @@ impl Screen {
             expired,
         } = reads;
         let offer = session.source_type == "offer-intent";
+        let cancelled = session.cancelled_at.is_some();
         let guest_contact = guest_contact.filter(|_| guest && !offer);
         let creates_orders = !offer;
         let preview = if expired || !creates_orders { None } else { session.fulfillment_preview_snapshot.clone() };
-        let preview_missing = !expired && creates_orders && preview.is_none() && committed_quote(&session).is_none();
+        let preview_missing =
+            !expired && !cancelled && creates_orders && preview.is_none() && committed_quote(&session).is_none();
         let (addresses, instruments) = if offer { (Vec::new(), Vec::new()) } else { (addresses, instruments) };
         let wallet_unavailable = matches!(wallet, WalletRead::Unavailable);
         let wallet = match wallet {
@@ -815,7 +820,7 @@ impl Screen {
             && instrument.as_ref().is_some_and(|i| i.confirmation_experience == "off-session-token");
         let label = saved.map(|a| a.label.clone()).unwrap_or_default();
         let method_label = instrument.as_ref().map_or_else(|| method.replace('-', " "), |i| i.display_label.clone());
-        let notice = if offer {
+        let notice = if offer || cancelled {
             None
         } else if unavailable > 0 {
             Some(Notice::CartReview(unavailable))
@@ -867,6 +872,7 @@ impl Screen {
             confirm_acknowledged,
             notice,
             expired,
+            cancelled,
             error,
             ambiguous: false,
             verify_email: None,
@@ -912,6 +918,18 @@ impl Screen {
     pub fn buy_now(&self) -> Option<&str> {
         let line = self.session.lines.first().filter(|_| self.session.source_type == "buy-now")?;
         Some(line.item_title.trim()).filter(|title| !title.is_empty())
+    }
+
+    /// Pay now holds stock for this session and ordered nothing, so cancelling it lets the stock go.
+    pub fn holds_stock(&self) -> bool {
+        !self.cancelled && !committed(&self.session) && self.session.checkout_reservations.iter().any(|held| held.status == "active")
+    }
+
+    /// Going to the cart to fix a line must let go of what this session holds: until then its own
+    /// stock would look sold out to the buyer's next checkout. A refusal for one line may have held
+    /// the others, which the session read here may not show yet.
+    pub fn releases_for_cart(&self) -> bool {
+        !self.expired && self.buy_now().is_none() && (self.holds_stock() || matches!(self.notice, Some(Notice::Short(_))))
     }
 
     /// The email the contact step shows: Auth's, else what the guest last entered, else the
@@ -1407,6 +1425,19 @@ pub(crate) async fn write(
     if form.intent == "retry-wallet-balance" {
         return back(Place::after(None, &visible));
     }
+    // The cart is where the buyer goes on, whatever came of letting the stock go: a hold that was
+    // not released ends by itself.
+    if form.intent == "review-cart" {
+        return match caller.cancel_checkout(&id).await {
+            Err(error) if ended(&error) => sign_in(&req),
+            answer => {
+                if let Err(error) = answer {
+                    tracing::warn!("the checkout's held stock was not released: {error}");
+                }
+                req.redirect(&url::Cart::default())
+            }
+        };
+    }
     let saved = if viewer.actor.can(ACCOUNTS_VIEW) && text(&form.shipping_address_id).is_some_and(|id| id != MANUAL) {
         caller.checkout_addresses().await.unwrap_or_default()
     } else {
@@ -1433,6 +1464,10 @@ pub(crate) async fn write(
     // The page the form was posted from, without its receipt and with the method it showed.
     let here = Place { after_write: None, payment_method_category: Some(visible.clone()), ..route.place.clone() };
     match form.intent.as_str() {
+        "cancel-checkout" => match caller.cancel_checkout(&id).await {
+            Ok(receipt) => back(Place::after(receipt.as_ref(), &visible)),
+            Err(error) => refused(error, here).await,
+        },
         "refresh-checkout-preview" => {
             // A guest's contact is saved to Auth before Update totals or Pay now writes anything.
             if viewer.guest()

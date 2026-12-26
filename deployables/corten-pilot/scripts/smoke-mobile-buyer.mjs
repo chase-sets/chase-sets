@@ -1656,7 +1656,8 @@ async function checkoutShortOfStock(js, theme, forcedColors = "none") {
         const input = form.querySelector(`input[name="${field}"]`) ?? form.appendChild(document.createElement("input"));
         Object.assign(input, { type: "hidden", name: field, value });
       }
-      HTMLFormElement.prototype.submit.call(form);
+      form.noValidate = true;
+      form.requestSubmit();
     });
     assert.equal((await answered).status(), 409, name);
     const notice = page.locator("[data-checkout-notice]");
@@ -1666,7 +1667,9 @@ async function checkoutShortOfStock(js, theme, forcedColors = "none") {
     await expect(notice.getByRole("listitem").first()).toHaveText("Lugia \u00b7 Neo Genesis 9/111 Holo Rare");
     await expect(page.locator("[data-commit]")).toHaveCount(0);
     const bar = page.locator(".checkout-page__bar");
-    await expect(bar.getByRole("link", { name: wayOn })).toHaveAttribute("href", address);
+    const onward = bar.getByText(wayOn, { exact: true });
+    if (name === "short") await expect(onward).toHaveAttribute("href", address);
+    else await expect(onward).toHaveAttribute("value", "review-cart");
     const [says, below] = [await notice.boundingBox(), await bar.boundingBox()];
     assert(says.y + says.height <= below.y, "the bar does not cover why Pay now was refused");
     await assertCheckoutRouteFrame(page, wayOn);
@@ -1676,6 +1679,16 @@ async function checkoutShortOfStock(js, theme, forcedColors = "none") {
     await page.setViewportSize({ width: 1280, height: 900 });
     await capture(page, "checkout-" + name.replace("_", "-") + "-1280", theme, js);
     await page.setViewportSize({ width: 390, height: 844 });
+    if (name === "short_cart") {
+      // What Pay now held for the other lines is let go on the way to the cart.
+      await onward.click();
+      await page.waitForURL(origin + address);
+      await visit(page, "/checkout/buy/session/chk_" + name);
+      await expect(page.getByRole("heading", { name: "Checkout cancelled" })).toBeVisible();
+      await expect(page.locator('main [name="intent"]')).toHaveCount(0);
+      await assertCheckoutRouteWidths(page);
+      await capture(page, "checkout-cancelled", theme, js);
+    }
   }
   await page.context().close();
 }

@@ -1479,11 +1479,19 @@ fn checkout_session(id: &str) -> Value {
             session["source_type"] = json!("cart");
             session["lines"][0]["cartLineId"] = json!("cln_lugia");
         }
+        // An earlier Pay now held its stock and ordered nothing.
+        "chk_held" => {
+            session["source_type"] = json!("cart");
+            session["checkout_reservations"] = json!([{ "holdId": "hld_1", "status": "active" }]);
+        }
         // Its one line can no longer be bought, so it cannot be confirmed.
-        "chk_blocked" => {
+        "chk_blocked" | "chk_blocked_cart" => {
             let line = json!(["lst_seed_lugia_neo_genesis_bgs_95"]);
             session["fulfillment_preview_snapshot"]["readyLineKeys"] = json!([]);
             session["fulfillment_preview_snapshot"]["unavailableLineKeys"] = line;
+            if id == "chk_blocked_cart" {
+                session["source_type"] = json!("cart");
+            }
         }
         _ => {}
     }
@@ -1622,6 +1630,9 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
                 if stand.kept.lock().unwrap().contains_key(&format!("confirm:{id}")) {
                     session["payment_id"] = json!("pay_1");
                 }
+                if stand.kept.lock().unwrap().contains_key(&format!("cancel:{id}")) {
+                    session["cancelled_at"] = json!("2026-10-28T00:00:00.000Z");
+                }
                 Json(session).into_response()
             }
         });
@@ -1643,10 +1654,20 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
         ),
         "authenticity-check-opt-in" => committed(StatusCode::OK, "checkout", "13", json!({})),
         "fulfillment-preview" => committed(StatusCode::OK, "checkout", "14", json!({})),
+        "cancel" if id == "chk_short_stuck" => StatusCode::BAD_GATEWAY.into_response(),
+        "cancel" if id == "chk_ordered" => refusal(
+            StatusCode::CONFLICT,
+            "checkout_session_not_cancellable",
+            "This checkout already created orders or started payment, so cancel it from your purchases instead.",
+        ),
+        "cancel" => {
+            stand.kept.lock().unwrap().insert(format!("cancel:{id}"), json!({}));
+            committed(StatusCode::OK, "checkout", "18", json!({ "session_id": id, "status": "cancelled" }))
+        }
         "confirm" if id == "chk_stale" => refusal(StatusCode::CONFLICT, "fee_quote_stale", "The checkout fee changed."),
         // As Checkout refuses Pay now when a seller no longer has enough stock to hold for it. The
         // cart's names a second line the session's own lines do not describe.
-        "confirm" if id == "chk_short" || id == "chk_short_cart" => {
+        "confirm" if id.starts_with("chk_short") => {
             let line = |key: &str, title: &str| {
                 json!({
                     "lineKey": key, "sellerAccountId": "acc_seller", "inventoryItemId": "inv_1", "catalogItemId": "cat_1",
@@ -1656,6 +1677,8 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
             };
             let lines = if id == "chk_short" {
                 vec![line("lst_seed_lugia_neo_genesis_bgs_95", "Lugia")]
+            } else if id == "chk_short_unnamed" {
+                vec![]
             } else {
                 vec![line("cln_lugia", "Lugia"), line("cln_other", "Blastoise"), line("cln_again", "Blastoise")]
             };
@@ -22003,6 +22026,11 @@ async fn a_checkout_that_cannot_be_confirmed_draws_review_as_blocked() {
     assert!(page.contains("This listing can’t be bought right now"), "{page}");
     assert_eq!(hrefs(&html, "Find another listing"), ["/search?q=Lugia"; 3], "{html}");
     assert!(!html.contains("data-checkout-stale"), "totals nobody can refresh are not called stale: {html}");
+    // A cart's line is fixed in the cart, which this session holds nothing back from.
+    let (_, _, html) = pilot.send(get("/checkout/buy/session/chk_blocked_cart", Some("payer"))).await;
+    assert!(text(&html).contains("Checkout needs cart review"), "{html}");
+    assert_eq!(hrefs(&html, "Review buy cart"), ["/account/cart"; 3], "{html}");
+    assert!(!html.contains(r#"value="review-cart""#), "{html}");
 }
 
 #[tokio::test]
@@ -22230,8 +22258,11 @@ async fn pay_now_on_stock_that_ran_out_names_the_items_and_the_way_on() {
     assert!(page.contains("Review (blocked)"), "{page}");
     assert!(!html.contains(r#"value="confirm-checkout""#), "no Pay now: {html}");
     assert!(!html.contains("publishableKey"), "no card is asked for: {html}");
-    // The notice, the form and the phone's bar.
-    assert_eq!(hrefs(&html, "Review buy cart"), ["/account/cart"; 3], "{html}");
+    // The page's head, the notice, the form and the phone's bar: each lets go of what Pay now held
+    // for the other lines on the way to the cart, so none of them is a plain link there.
+    assert_eq!(html.matches(r#"value="review-cart" formnovalidate"#).count(), 4, "{html}");
+    let main = &html[html.find("<main").unwrap()..html.find("</main>").unwrap()];
+    assert!(!main.contains(r#"href="/account/cart""#), "{main}");
     // The next visit may try again: stock can come back.
     let (_, _, html) = pilot.send(get("/checkout/buy/session/chk_short_cart", Some("payer"))).await;
     assert!(html.contains(r#"value="confirm-checkout""#) && html.contains("publishableKey"), "{html}");
@@ -22240,7 +22271,55 @@ async fn pay_now_on_stock_that_ran_out_names_the_items_and_the_way_on() {
     let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_short", "payer", &body, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert_eq!(hrefs(&html, "Find another listing"), ["/search?q=Lugia"; 3], "{html}");
-    assert!(hrefs(&html, "Review buy cart").is_empty(), "{html}");
+    assert!(!text(&html).contains("Review buy cart") && !html.contains(r#"value="review-cart""#), "{html}");
+    let said = "Not enough left in stock Lugia · Neo Genesis 9/111 Holo Rare You haven’t been charged and nothing was ordered. \
+                Another listing may still have it.";
+    assert!(text(&html).contains(said), "{html}");
+    // An answer that names no item still says what happened, without an empty list.
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_short_unnamed", "payer", &body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert!(text(&html).contains("Not enough left in stock You haven’t been charged"), "{html}");
+}
+
+/// A checkout that held stock and ordered nothing lets it go when the buyer leaves it: otherwise
+/// their next checkout would find their own items sold out until the hold ends.
+#[tokio::test]
+async fn a_checkout_that_ordered_nothing_can_be_cancelled_and_lets_its_stock_go() {
+    let pilot = Pilot::new().await;
+    let cancels = |pilot: &Pilot| checkout_writes(pilot).iter().filter(|(p, _)| p == "cancel").count();
+    let send = |id: &str, intent: &str| {
+        post(&format!("/checkout/buy/session/{id}"), "payer", &checkout_body(&format!("intent={intent}")), false)
+    };
+    // On the way to the cart, whether or not the hold could be released.
+    for id in ["chk_short_cart", "chk_short_stuck"] {
+        let (status, headers, html) = pilot.send(send(id, "review-cart")).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{id}: {html}");
+        assert_eq!(headers[header::LOCATION], "/account/cart", "{id}");
+    }
+    assert_eq!(cancels(&pilot), 2);
+
+    // Nothing held, nothing to cancel.
+    let (_, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some("payer"))).await;
+    assert!(!html.contains(r#"value="cancel-checkout""#), "{html}");
+    let (_, _, html) = pilot.send(get("/checkout/buy/session/chk_held", Some("payer"))).await;
+    assert!(text(&html).contains("Not buying now? Cancel this checkout to release the items held for you"), "{html}");
+    let first = html.split(r#"type="submit""#).nth(1).unwrap();
+    assert!(!html.contains(r#"value="review-cart""#) && !first.contains("cancel-checkout"), "Enter never cancels: {html}");
+    let (status, headers, html) = pilot.send(send("chk_held", "cancel-checkout")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    assert_eq!(cancels(&pilot), 3);
+    let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(to.starts_with("/checkout/buy/session/chk_held?afterWrite="), "{to}");
+    let (status, _, html) = pilot.send(get(&to, Some("payer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Checkout cancelled Nothing was ordered or charged."), "{page}");
+    assert!(!html.contains(r#"name="intent""#) && !page.contains("Pay now"), "nothing left to send: {html}");
+
+    // One whose orders exist is cancelled from the purchases, as Checkout answers.
+    let (status, _, html) = pilot.send(send("chk_ordered", "cancel-checkout")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("cancel it from your purchases instead"), "{html}");
 }
 
 #[tokio::test]

@@ -213,7 +213,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                 <div class={HeaderText}>
                     <p class={Eyebrow}>{t.page_secure_checkout()}</p>
                     <h1 class={Title}>{t.page_checkout()}</h1>
-                    if screen.session.payment_id.is_none() {
+                    if screen.session.payment_id.is_none() && !screen.cancelled {
                         <p class={Muted}>
                             {if screen.offer {
                                 t.page_confirm_shipping_place_purchase_intent()
@@ -226,7 +226,20 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     }
                 </div>
                 // Once a payment has started, the way back is to the account's purchases, not the cart.
-                if screen.session.payment_id.is_none() {
+                // It lets held stock go only when Pay now is withheld: a form's first submit is what
+                // Enter in a field presses, which must not cancel a checkout that can still be paid.
+                if !screen.can_confirm && screen.releases_for_cart() {
+                    <button
+                        type="submit"
+                        class={outline()}
+                        form={CheckoutFormId}
+                        name={CheckoutForm::FIELDS.intent}
+                        value="review-cart"
+                        formnovalidate
+                    >
+                        {t.page_back_to_cart()}
+                    </button>
+                } else if screen.session.payment_id.is_none() {
                     <a class={outline()} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
                 } else if !screen.guest {
                     <a class={outline()} href={url::Purchases::default()}>{p.recorded_payment_purchases()}</a>
@@ -244,7 +257,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                 </PhoneSummary>
                 <div class={Flow}>
                     <section class={(Main, Surface { elevation: Elevation::Flush })} data-surface-role="checkout-workflow">
-                        if screen.session.payment_id.is_none() {
+                        if screen.session.payment_id.is_none() && !screen.cancelled {
                             <Stepper t={t} p={p} screen={screen} />
                         }
                         if let Some(error) = &screen.error {
@@ -252,7 +265,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                                 <p class={Strong}>{t.page_checkout_issue()}</p>
                                 <p>{error}</p>
                             </div>
-                        } else if screen.expired {
+                        } else if screen.expired && !screen.cancelled {
                             <div class={Callout::DANGER} role="alert" data-checkout-error>
                                 <p class={Strong}>{t.recovery_checkout_handoff_expired()}</p>
                                 <p>{t.recovery_checkout_handoff_expired_description()}</p>
@@ -278,7 +291,13 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                             </section>
                         }
                         <PageNotice t={t} p={p} screen={screen} />
-                        if !screen.expired {
+                        if screen.cancelled {
+                            <section class={Callout::SUCCESS} aria-labelledby="checkout-cancelled">
+                                <h2 class={Strong} id="checkout-cancelled">{t.page_checkout_cancelled()}</h2>
+                                <p role="status">{p.checkout_cancelled_text()}</p>
+                                <p><a class={outline()} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
+                            </section>
+                        } else if !screen.expired {
                             if let Some(payment) = &screen.session.payment_id {
                                 <Confirmation t={t} screen={screen} payment={payment} copy={copy} />
                             } else {
@@ -294,7 +313,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         <Summary t={t} screen={screen} in_disclosure={false} />
                     </aside>
                 </div>
-                if !screen.expired && screen.session.payment_id.is_none() {
+                if !screen.expired && !screen.cancelled && screen.session.payment_id.is_none() {
                     <StickyBar t={t} p={p} screen={screen} />
                 }
             }
@@ -365,14 +384,31 @@ fn step_state(p: Pilot, status: &str) -> StepState<'static> {
 }
 
 /// The way to fix a line that cannot be bought: the buy cart, or for Buy now, whose item was never
-/// in the cart, other listings of it.
-fn way_on(t: CheckoutMsg, p: Pilot, screen: &Screen) -> (String, &'static str) {
-    match screen.buy_now() {
-        Some(item) => {
-            let terms = Terms { q: item.to_owned(), ..Terms::default() };
-            (url::Search { terms }.href(), p.checkout_find_another())
+/// in the cart, other listings of it. The cart is a submit while this session may hold stock, so
+/// what it holds is let go on the way there. `lead` is the page's one commit control.
+#[component(css = CheckoutPage)]
+fn WayOn<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, lead: bool) -> impl Render {
+    let class = if lead { primary() } else { outline() };
+    let wide = lead.then_some(Wide);
+    html! {
+        if let Some(item) = screen.buy_now() {
+            <a class={(class, wide)} href={url::Search { terms: Terms { q: item.to_owned(), ..Terms::default() } }}>
+                {p.checkout_find_another()}
+            </a>
+        } else if screen.releases_for_cart() {
+            <button
+                type="submit"
+                class={(class, wide)}
+                form={CheckoutFormId}
+                name={CheckoutForm::FIELDS.intent}
+                value="review-cart"
+                formnovalidate
+            >
+                {t.page_review_buy_cart()}
+            </button>
+        } else {
+            <a class={(class, wide)} href={url::Cart::default()}>{t.page_review_buy_cart()}</a>
         }
-        None => (url::Cart::default().href(), t.page_review_buy_cart()),
     }
 }
 
@@ -430,7 +466,6 @@ fn PageNotice<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
     html! {
         if let (Some((title, description, tone)), true) = (&notice, blocked) {
             let short: &[String] = if let Some(Notice::Short(items)) = &screen.notice { items } else { &[] };
-            let (href, label) = way_on(t, p, screen);
             // Pay now's answer takes focus: the page is new and nothing else on it says why.
             let answered = matches!(screen.notice, Some(Notice::Short(_)));
             <div
@@ -449,7 +484,7 @@ fn PageNotice<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
                     </ul>
                 }
                 <p>{description}</p>
-                <p><a class={outline()} href={href}>{label}</a></p>
+                <p><WayOn t={t} p={p} screen={screen} lead={false} /></p>
             </div>
         } else if let Some((title, description, tone)) = notice {
             <div class={(tone, Drawn)} role="status" data-checkout-notice>
@@ -457,7 +492,7 @@ fn PageNotice<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
                 <p>{description}</p>
             </div>
         }
-        if !screen.offer && !blocked {
+        if !screen.offer && !blocked && !screen.cancelled {
             <div class={(Callout::WARNING, StaleOnly)} role="status" data-checkout-stale>
                 <p class={Strong}>{t.page_totals_need_refresh()}</p>
                 <p>{t.page_totals_need_refresh_description()}</p>
@@ -689,9 +724,23 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             }
             <PaymentPart t={t} pm={pm} screen={screen} />
             <div class={CommitRow}>
-                <a class={outline()} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
+                // When a cart's line cannot be bought, the way on beside this is the cart itself.
+                if screen.can_confirm || screen.buy_now().is_some() {
+                    <a class={outline()} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
+                }
                 <Commit t={t} p={p} screen={screen} in_form />
             </div>
+            if screen.holds_stock() && screen.can_confirm {
+                <section class={Policies} aria-labelledby="checkout-cancel">
+                    <h2 class={Strong} id="checkout-cancel">{t.page_cancel_checkout_title()}</h2>
+                    <p class={Muted}>{t.page_cancel_checkout_description()}</p>
+                    <p>
+                        <button type="submit" class={outline()} name={f.intent} value="cancel-checkout" formnovalidate>
+                            {t.page_cancel_checkout()}
+                        </button>
+                    </p>
+                </section>
+            }
             <section class={Policies} aria-label={t.policy_label()}>
                 <p class={Row}>
                     <a href={on_marketplace("/terms")}>{t.policy_terms()}</a>
@@ -931,7 +980,7 @@ fn SavedRow<'a>(
 }
 
 /// The one commit control (`checkoutCommitButton`): the way to fix a line that cannot be bought
-/// (`way_on`), Verify your email to pay while Auth withholds payment pending it, Update totals while
+/// (`WayOn`), Verify your email to pay while Auth withholds payment pending it, Update totals while
 /// there is no quote, else Pay now, which the page's script swaps for Update totals once a field
 /// changes. With a new card's fields on the page, Pay now starts off and the script turns it on
 /// once they are ready (`paymentEntryPending`).
@@ -964,8 +1013,7 @@ fn Commit<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_form: bool) -> im
                 {t.page_pay_now()}
             </button>
         } else if !screen.can_confirm {
-            let (href, label) = way_on(t, p, screen);
-            <a class={(primary(), Wide)} href={href}>{label}</a>
+            <WayOn t={t} p={p} screen={screen} lead />
         } else if let Some(verify) = &screen.verify_email {
             <a class={(primary(), Wide)} href={verify.as_str()}>{t.page_verify_email_to_pay()}</a>
         } else if screen.needs_quote {
