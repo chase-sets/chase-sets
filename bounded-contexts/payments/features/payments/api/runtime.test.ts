@@ -14,6 +14,7 @@ import {
   PaymentDeclineLimitUnavailableError,
   PaymentsRateLimitExceededError,
   createPaymentRuntime as createRuntime,
+  type BuyerPaymentRow,
 } from "./runtime";
 import { createPaymentTransactionRunner, createPaymentWebhookRunner } from "./webhook-transaction";
 import { PaymentWebhookInvariant } from "./webhook-errors";
@@ -310,6 +311,45 @@ function createCheckpointStore(): ProjectionCheckpointStore {
     saveCheckpoint: vi.fn(async (_projectionName: string, _checkpoint: GlobalPosition) => {}),
   };
 }
+
+/** Every payment field a buyer reads. A new column fails the typecheck here until someone decides whose it is. */
+const buyerPaymentFields = {
+  payment_id: true,
+  buyer_account_id: true,
+  order_ids: true,
+  order_refund_caps: true,
+  amount: true,
+  balance_credit_amount: true,
+  processor_amount: true,
+  marketplace_checkout_fee_amount: true,
+  marketplace_checkout_fee_policy_version: true,
+  marketplace_checkout_fee_quote_fingerprint: true,
+  payment_method_category: true,
+  saved_checkout_instrument_id: true,
+  currency_code: true,
+  processor_name: true,
+  processor_payment_kind: true,
+  processor_payment_reference: true,
+  processor_client_secret: true,
+  processor_redirect_url: true,
+  processor_status: true,
+  source_context: true,
+  source_reference_id: true,
+  status: true,
+  failure_code: true,
+  failure_message: true,
+  created_at: true,
+  updated_at: true,
+  captured_at: true,
+  failed_at: true,
+  cancelled_at: true,
+  refunded_at: true,
+  refunded_amount: true,
+  order_refunded_amounts: true,
+  disputed_at: true,
+  processor_publishable_key: true,
+  provider_events: true,
+} satisfies Record<keyof BuyerPaymentRow, true>;
 
 function existingPaymentRow() {
   return {
@@ -2298,6 +2338,29 @@ describe("payment runtime", () => {
     });
     expect(retrievePaymentResult).toHaveBeenCalledExactlyOnceWith("pi_existing");
     expect(processorGateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("gives a buyer only the buyer's side of a Payment (status read: %s)", async (readStatus) => {
+    const recorded = {
+      ...existingPaymentRow(),
+      processor_client_secret: null,
+      processor_status: "requires_action",
+      three_d_secure_request: "any",
+      three_d_secure_reason_codes: ["manual-payout-review"],
+    };
+    const services = createPaymentRuntime({
+      eventStore: createUnusedEventStore(),
+      checkpointStore: createCheckpointStore(),
+      db: {
+        query: vi.fn(async (sql: string) => ({ rows: sql.includes("payments_payment_pages") ? [recorded] : [] })),
+      } as never,
+      processorGateway: { ...createProcessorGateway(), retrievePaymentResult: vi.fn(async () => null) } as never,
+    });
+
+    const payment = await services.getAccountPayment("pay_existing", "acc_buyer", readStatus);
+
+    expect(payment).toMatchObject({ amount: "24.99", marketplace_checkout_fee_amount: "0.50" });
+    expect(Object.keys(payment ?? {}).filter((key) => !Object.hasOwn(buyerPaymentFields, key))).toEqual([]);
   });
 
   const checkoutSource = { sourceContext: "checkout", sourceReferenceId: "chk_1" };
