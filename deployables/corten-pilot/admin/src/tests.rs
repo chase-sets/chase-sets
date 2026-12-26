@@ -1574,7 +1574,8 @@ async fn a_signed_out_visitor_signs_in_through_the_pilot() {
     assert!(pilot.policy_calls().is_empty(), "nothing is read for a visitor who is not signed in");
 }
 
-/// A form a browser posts without a session, with `cookie` when it has one.
+/// A form a browser posts without a session, with `cookie` when it has one and its address, as a
+/// connection gives one.
 fn visitor_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
     let mut req = Request::post(uri)
         .header(header::HOST, "localhost:7790")
@@ -1583,7 +1584,10 @@ fn visitor_post(uri: &str, cookie: Option<&str>, body: &str) -> Request<Body> {
     if let Some(cookie) = cookie {
         req = req.header(header::COOKIE, cookie);
     }
-    req.body(Body::from(body.to_owned())).unwrap()
+    let mut req = req.body(Body::from(body.to_owned())).unwrap();
+    let peer: std::net::SocketAddr = "203.0.113.7:50000".parse().unwrap();
+    req.extensions_mut().insert(corten::PeerAddr(peer));
+    req
 }
 
 /// The cookies an answer sets.
@@ -1648,8 +1652,15 @@ async fn a_password_starts_the_session_and_goes_back_to_the_page() {
     let at = "/access/sign-in?returnTo=%2F%2Fevil.example";
     let (_, headers, _) = pilot.send(visitor_post(at, None, "intent=password&email=staff%40example.test&password=right")).await;
     assert!(!headers[header::LOCATION].to_str().unwrap().contains("evil"), "{headers:?}");
-    let sent = pilot.calls.lock().unwrap().iter().filter(|c| c.path == "/api/auth/password-sign-in").count();
-    assert_eq!(sent, 3);
+    let addresses: Vec<String> = pilot
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|c| c.path == "/api/auth/password-sign-in")
+        .map(|c| c.headers["x-forwarded-for"].to_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(addresses, ["203.0.113.7"; 3], "the browser's address, for the API's limit");
 
     let (status, headers, html) =
         pilot.send(visitor_post(at, None, "intent=password&email=staff%40example.test&password=wrong")).await;

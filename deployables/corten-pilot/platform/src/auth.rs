@@ -361,7 +361,7 @@ pub async fn passkey(
     call(caller, client, "/api/auth/passkeys/sign-in", Value::Object(credential.json())).await
 }
 
-/// What a refusal means for the page (`authApiActionError`), which each app says in its words.
+/// What a refusal means for the page, which each app says in its words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// No answer from the API: sign-in is unavailable for now (503).

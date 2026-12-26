@@ -239,8 +239,8 @@ fn render(req: &Req, status: StatusCode, screen: &RegisterScreen) -> HtmlResult 
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
 }
 
-/// Where a new account goes (`completeBrowserAuthentication`): `returnTo`, and the account's
-/// page read after the write when that is where it goes.
+/// Where a new account goes: `returnTo`, and the account's page read after the write when that is
+/// where it goes.
 pub fn landing(return_to: &str, receipt: Option<&Receipt>) -> String {
     match (Local::parse(return_to), receipt) {
         (Some(local), Some(receipt)) if local.path() == DEFAULT_SUCCESS => {
@@ -256,12 +256,12 @@ pub(crate) async fn page(req: Req, Params(route): Params<url::Register>) -> Html
     render(&req, StatusCode::OK, &screen)
 }
 
-/// Marketplace's classification of a refused form (`authApiActionError`), the reason its
-/// analytics give: `FIELD` for a phone the API refused, `FORM` for a refusal the page names, and
-/// `INDETERMINATE` for anything else. The pilot's client keeps no rejection details, so every
-/// `validation_failed` of a phone code's form counts as the missing phone marketplace checks for.
+/// How a refused form is classified, the reason the page's analytics give: `FIELD` for a phone the
+/// API refused, `FORM` for a refusal the page names, and `INDETERMINATE` for anything else. The
+/// API client here keeps no rejection details, so every `validation_failed` of a phone code's form
+/// counts as a missing phone.
 fn classification(intent: &str, error: &ApiError) -> &'static str {
-    // No answer: marketplace says sign-in is unavailable, a form failure.
+    // No answer: the page says sign-in is unavailable, a form failure.
     let Some(status) = error.status() else { return "FORM" };
     let code = error.code();
     let consent = matches!(

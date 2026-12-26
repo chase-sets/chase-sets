@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CHASE_SETS_INTERNAL_API_ORIGIN_ENV, PLATFORM_INTERNAL_AUTH_HEADER } from "@chase-sets/platform-runtime/http";
+import {
+  CHASE_SETS_INTERNAL_API_ORIGIN_ENV,
+  CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV,
+  PLATFORM_INTERNAL_AUTH_HEADER,
+} from "@chase-sets/platform-runtime/http";
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import { createInternalAuthRequestApiClient } from "./api-client";
 
@@ -14,13 +18,14 @@ function answering(response: () => Response) {
 
 function guestRequest() {
   return new Request("https://app.test/checkout/payments/pay_1", {
-    headers: { cookie: "chase_sets_guest_checkout=gst_1" },
+    headers: { cookie: "chase_sets_guest_checkout=gst_1", "x-forwarded-for": "203.0.113.7" },
   });
 }
 
 beforeEach(() => {
   vi.stubEnv("PLATFORM_INTERNAL_AUTH_SECRET", "server-secret");
   vi.stubEnv(CHASE_SETS_INTERNAL_API_ORIGIN_ENV, "https://api.internal.test");
+  vi.stubEnv(CHASE_SETS_TRUST_FORWARDED_HEADERS_ENV, "true");
 });
 
 afterEach(() => {
@@ -33,7 +38,7 @@ describe("the internal guest contact client", () => {
     ["reads", "GET", null],
     ["saves", "POST", contact],
   ] as const)(
-    "%s the guest's contact with the internal capability and the guest's cookie",
+    "%s the guest's contact with the internal capability and the guest's cookie, address and site",
     async (_name, method, body) => {
       const answer = { contactEmail: contact.email, contactName: contact.displayName };
       const fetch = answering(() => Response.json(answer));
@@ -50,6 +55,9 @@ describe("the internal guest contact client", () => {
       expect(init?.body ? JSON.parse(String(init.body)) : null).toEqual(body);
       expect(headers.get(PLATFORM_INTERNAL_AUTH_HEADER)).toBe("server-secret");
       expect(headers.get("cookie")).toBe("chase_sets_guest_checkout=gst_1");
+      expect(headers.get("x-forwarded-for")).toBe("203.0.113.7");
+      expect(headers.get("x-forwarded-host")).toBe("app.test");
+      expect(headers.get("x-forwarded-proto")).toBe("https");
       expect(headers.get(CHASE_SETS_READ_TARGET_CONTEXT_HEADER)).toBe("auth");
     },
   );
