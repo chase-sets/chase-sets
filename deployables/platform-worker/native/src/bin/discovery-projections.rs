@@ -1202,6 +1202,7 @@ async fn host() -> Result<(), ()> {
     let voyage = config.voyage.take();
     let google_shopping = config.google_shopping.take();
     let merchant = config.merchant.take();
+    let ebay = config.ebay.take();
     let catalog_providers = config.catalog_providers.take();
     let ses = config.ses.take();
     let evidence = config.evidence.take();
@@ -1350,6 +1351,9 @@ async fn host() -> Result<(), ()> {
         return Err(());
     }
     if merchant.is_some_and(|merchant| !chase_sets_google_merchant::keep(merchant)) {
+        return Err(());
+    }
+    if ebay.is_some_and(|custody| !chase_sets_channels_ebay::keep(custody)) {
         return Err(());
     }
     if catalog_providers.is_some_and(|settings| {

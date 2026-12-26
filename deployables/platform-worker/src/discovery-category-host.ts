@@ -10,6 +10,7 @@ import {
   isNativeJobName,
   isNativeJobReason,
   NATIVE_JOBS,
+  nativeEbayEnvironment,
   nativeEmailEnvironment,
   nativeGoogleMerchantEnvironment,
   nativeEvidenceEnvironment,
@@ -24,10 +25,12 @@ import {
   nativeJobFurtherContexts,
   nativeJobQueuesForGoogle,
   nativeJobSends,
+  nativeJobUsesEbay,
   nativeJobVariable,
   nativeJobRunsApart,
   nativeVoyageEnvironment,
   validNativeEasyPostAccount,
+  validNativeEbay,
   validNativeEmail,
   validNativeGoogleMerchant,
   validNativeEvidence,
@@ -37,6 +40,7 @@ import {
   validNativeStripeAccount,
   validNativeVoyageAccount,
   type NativeEasyPostAccount,
+  type NativeEbay,
   type NativeEmail,
   type NativeEvidence,
   type NativeGoogleMerchant,
@@ -547,7 +551,8 @@ export type CommitWakes = (contextName: string) => boolean;
  * work for Google queues, the merchant account of one that asks Google and how far it may
  * go, how one that sends notifications sends email, what the operator set about asking
  * Catalog's providers for the job that does, what allows one to delete evidence files and
- * the bucket they are in, its bindings and the CA selectors, nothing else.
+ * the bucket they are in, the application at eBay and the keyring of one that works with
+ * sellers' eBay accounts, its bindings and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -567,6 +572,7 @@ export function categoryHostEnvironment(
   googleShopping?: NativeGoogleShopping,
   googleMerchant?: NativeGoogleMerchant,
   evidence?: NativeEvidence,
+  ebay?: NativeEbay,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -639,6 +645,12 @@ export function categoryHostEnvironment(
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name))) {
     if (!evidence || !validNativeEvidence(evidence)) refused();
     Object.assign(env, nativeEvidenceEnvironment(evidence));
+  }
+  // The application at eBay and the keyring this worker has, or that it has none, with a job
+  // that works with sellers' eBay accounts.
+  if (jobs.some(({ name }) => nativeJobUsesEbay(name))) {
+    if (!ebay || !validNativeEbay(ebay)) refused();
+    Object.assign(env, nativeEbayEnvironment(ebay));
   }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
@@ -724,6 +736,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   email?: NativeEmail;
   /** What allows the worker to delete evidence files, and their bucket; required when a selected job deletes them. */
   evidence?: NativeEvidence;
+  /** The worker's application at eBay and its keyring, as far as it has them; required when a selected job uses them. */
+  ebay?: NativeEbay;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -804,7 +818,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
-  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence } = options;
+  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay } = options;
   if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
   if (jobs.some(({ name }) => nativeJobAsksEasyPost(name)) && !(easyPost && validNativeEasyPostAccount(easyPost)))
     refused();
@@ -822,6 +836,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   if (jobs.some(({ name }) => nativeJobSends(name)) && !(email && validNativeEmail(email))) refused();
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
     refused();
+  if (jobs.some(({ name }) => nativeJobUsesEbay(name)) && !(ebay && validNativeEbay(ebay))) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -855,6 +870,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       googleShopping,
       googleMerchant,
       evidence,
+      ebay,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -2031,6 +2047,8 @@ export async function startDiscoveryCategoryNative(
     email?: NativeEmail;
     /** What allows this worker to delete evidence files, and their bucket, for the host of the job that does; absent when nothing does or the host cannot. */
     evidence?: NativeEvidence;
+    /** This worker's application at eBay and its keyring, as far as it has them, for the host of a job that uses them. */
+    ebay?: NativeEbay;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
     zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
@@ -2141,6 +2159,11 @@ export async function startDiscoveryCategoryNative(
       refuseJob(name, "host", "evidence");
     jobs = jobs.filter((job) => !nativeJobDeletesEvidence(job.name));
   }
+  // One that works with sellers' eBay accounts, only beside an application and a keyring the host takes.
+  if (!input.ebay || !validNativeEbay(input.ebay)) {
+    for (const { name } of jobs.filter((job) => nativeJobUsesEbay(job.name))) refuseJob(name, "host", "ebay");
+    jobs = jobs.filter((job) => !nativeJobUsesEbay(job.name));
+  }
   if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
     const accepted = (
       withPicker: boolean,
@@ -2201,6 +2224,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}),
       ...(input.email ? { email: input.email } : {}),
       ...(input.evidence ? { evidence: input.evidence } : {}),
+      ...(input.ebay ? { ebay: input.ebay } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({

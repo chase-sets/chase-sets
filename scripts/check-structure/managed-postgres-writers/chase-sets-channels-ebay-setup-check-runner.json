@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/channels/features/ebay-connection/api/setup-check-runner",
+  "holds": "Binds the job that checks how sellers have set up eBay to the shared runner. It claims each due check, records what eBay answered and tells the seller of a change.",
+  "manifest": "c66086353ce94bbddeba3549720356a3a48a893c1b62544fc81832832aad94ef",
+  "consumers": {
+    "examples/channels_ebay_setup_check_runner_parity.rs": "baa0b669e262e53202e0cf88dd0b6aa6783dc6933ab600cabd04ec7ebfa2a771",
+    "src/check.rs": "e1de5d2291c432d442f886b952f3aaff2f2819d943de01e5d27083d77812cd0f",
+    "src/lib.rs": "633b0369e85d610e807b36f0b6c88f08a4cbd7d61379633c2d1cbfe654aa8912",
+    "src/material.rs": "7174b3ea61a0098debd144b9d92c92a563d609f393069cb6623e6a52e81b8639",
+    "src/postgres.rs": "02d6da40c9e679a89ecf8f306172327b354e4ef0c762f0a16826d2cc617b7f8a",
+    "src/tests.rs": "1d8bcf1f362507722c540041214dd76aefb62e5c9511b4e53e1dd6da07889186"
+  }
+}

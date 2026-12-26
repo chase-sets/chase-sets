@@ -1,0 +1,16 @@
+{
+  "dir": "bounded-contexts/channels/features/ebay-connection/api/ebay-client",
+  "holds": "Holds what the jobs that work with sellers' eBay accounts share: the application at eBay, the sealed credentials, and the statements that lock a seller's Connection, read its credential and close it.",
+  "manifest": "229d6e84d50f2591327d7ac2ea07aaeba93809decd0b1ab4ac1a403d29d5d450",
+  "consumers": {
+    "src/closure.rs": "7e9ff72f8eb1e1e75cd1ef38cbd8b630323c52388a9843a2057751b41e5724f0",
+    "src/connection.rs": "bcbbffadcbdca3bf29def7ee8ff186c9be4c5f0ef092e28ec911fdbe01df7817",
+    "src/credential.rs": "562f15442362511c4af0ee4d173328c079f9ee002928686a6575531bcad24438",
+    "src/keyring.rs": "7eb9a925afe4f5f9aaca06d988942548b078c845d605a8eafcf4a5a9a981b074",
+    "src/lib.rs": "582944800c42f317f1860fe0bfaec6fabbe3bc81c85d7477b4e593db351e302b",
+    "src/postgres.rs": "c98c895092742b99ce7c44cbde7bcedc40876d7401886322ad914d4b6aa7d7da",
+    "src/provider.rs": "6e3035ca24ec97ba014e4b6a617ab2f5268a6b1d4f698de8ec6ff2d21bf1e2f9",
+    "src/tests.rs": "74a1ec54e6b0e224c232631dcd51095dd5b66f1b59b69a1243cb674fd0450f0a",
+    "src/tests/sending.rs": "25b38aa8736e7f2b43314da3e6ff31c58f1954453b69cc039af1d20f58de3aa2"
+  }
+}
