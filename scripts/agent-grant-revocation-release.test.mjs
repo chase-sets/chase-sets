@@ -1696,14 +1696,7 @@ function executeStep(step, env = {}) {
     trace() { printf '%s\\n' "$*" >> "$TRACE"; }
     node() { trace node "$@"; [[ -z "\${FAIL_ON:-}" || "$*" != *"$FAIL_ON"* ]] || { echo revocation_membership_changed >&2; return 1; }; }
     pnpm() { trace pnpm "$@"; }
-    git() {
-      trace git "$@"
-      case "$1" in
-        fetch) return "\${FETCH_STATUS:-0}" ;;
-        rev-parse) printf '%s\\n' "$LATEST_MAIN" ;;
-        merge-base) return "\${ANCESTRY_STATUS:-0}" ;;
-      esac
-    }
+    git() { trace git "$@"; }
     tar() { cat >/dev/null; }
     terraform() { printf 'synthetic\\n'; }
     kubectl() {
@@ -1776,21 +1769,15 @@ function eligibilityViolations(document) {
       if ((result.status !== 0) !== refuse || (refuse && result.stderr.trim() !== "revocation_activation_not_deployed"))
         violations.push(`resolve-release ${selection}/${deploy}: exit ${result.status}`);
     }
-    const coalesced = executeStep(coalesce, {
-      AGENT_GRANT_REVOCATION_ACTIVATION: selection,
-      AUTOMATIC_RELEASE: "true",
-      LATEST_MAIN: "c".repeat(40),
-      ANCESTRY_STATUS: "1",
-    });
-    const skipped = coalesced.env.includes("SHOULD_DEPLOY=false");
-    if (selection === "none" ? !skipped || coalesced.status !== 0 : skipped || coalesced.status === 0)
-      violations.push(`coalesced ${selection}: exit ${coalesced.status}, SHOULD_DEPLOY=false ${skipped}`);
   }
-  const writers = Object.values(document.jobs).flatMap((job) =>
-    (job.steps ?? []).filter((step) => (step.run ?? "").includes("SHOULD_DEPLOY=false")),
-  );
+  // Its script fails instead of skipping when it is told about a requested activation; that is tested beside it.
+  const activation = "scripts/activate-staging-release.mjs";
+  if (coalesce.env.AGENT_GRANT_REVOCATION_ACTIVATION !== "${{ inputs.agent_grant_revocation_activation }}")
+    violations.push("the staging coalesce step does not know the requested activation");
+  const steps = Object.values(document.jobs).flatMap((job) => job.steps ?? []);
+  const writers = steps.filter(({ run = "" }) => /SHOULD_DEPLOY=/.test(run) || run.includes(`node ${activation}`));
   if (writers.length !== 1 || writers[0] !== coalesce)
-    violations.push("an unguarded SHOULD_DEPLOY=false writer can skip a requested activation");
+    violations.push("an unguarded SHOULD_DEPLOY writer can skip a requested activation");
   for (const name of [staging, production]) {
     const jobId = name === staging ? "deploy-staging" : "deploy-production";
     const step = stepNamed(document, jobId, name);
@@ -1801,71 +1788,6 @@ function eligibilityViolations(document) {
 }
 
 describe("revocation-caller-partition workflow caller", () => {
-  it.each(selections)("activates an automatic ancestor even while main keeps advancing (%s)", (selection) => {
-    const step = stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation");
-    for (const latest of ["a", "c", "d", "e"]) {
-      const result = executeStep(step, {
-        AUTOMATIC_RELEASE: "true",
-        AGENT_GRANT_REVOCATION_ACTIVATION: selection,
-        LATEST_MAIN: latest.repeat(40),
-      });
-      expect(result.status).toBe(0);
-      expect(result.env).not.toContain("SHOULD_DEPLOY=false");
-      expect(result.outputs).toContain("superseded=false");
-      expect(result.outputs).toContain(`active_release_commit=${"a".repeat(40)}`);
-      expect(result.outputs).toContain(`active_image_digest=sha256:${"b".repeat(64)}`);
-      if (latest !== "a")
-        expect(result.trace).toContain(`git merge-base --is-ancestor ${"a".repeat(40)} ${latest.repeat(40)}`);
-    }
-  });
-
-  it("records a removed-lineage automatic candidate as superseded without activating it", () => {
-    const result = executeStep(
-      stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation"),
-      {
-        AUTOMATIC_RELEASE: "true",
-        AGENT_GRANT_REVOCATION_ACTIVATION: "none",
-        LATEST_MAIN: "c".repeat(40),
-        ANCESTRY_STATUS: "1",
-      },
-    );
-    expect(result.status).toBe(0);
-    expect(result.env).toContain("SHOULD_DEPLOY=false");
-    expect(result.outputs).toContain("superseded=true");
-    expect(result.outputs).toContain(`latest_main=${"c".repeat(40)}`);
-    expect(result.outputs).not.toContain("active_release_commit=");
-  });
-
-  it("keeps manual activation independent of main freshness", () => {
-    const result = executeStep(
-      stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation"),
-      { AUTOMATIC_RELEASE: "false", AGENT_GRANT_REVOCATION_ACTIVATION: "staging" },
-    );
-    expect(result.status).toBe(0);
-    expect(result.trace.some((line) => line.startsWith("git "))).toBe(false);
-    expect(result.outputs).toContain(`active_release_commit=${"a".repeat(40)}`);
-  });
-
-  it("refuses activation on invalid digest or unavailable ancestry instead of reporting a no-op", () => {
-    const step = stepNamed(productionWorkflow, "deploy-staging", "Activate immutable release before staging mutation");
-    for (const overrides of [
-      { RELEASE_IMAGE_DIGEST: "mutable-tag" },
-      { FETCH_STATUS: "128" },
-      { ANCESTRY_STATUS: "128" },
-    ]) {
-      const result = executeStep(step, {
-        AUTOMATIC_RELEASE: "true",
-        AGENT_GRANT_REVOCATION_ACTIVATION: "none",
-        LATEST_MAIN: "c".repeat(40),
-        ...overrides,
-      });
-      expect(result.status).not.toBe(0);
-      expect(result.env).not.toContain("SHOULD_DEPLOY=false");
-      expect(result.outputs).not.toContain("active_release_commit=");
-      expect(result.outputs).not.toContain("superseded=true");
-    }
-  });
-
   it("proves the jq seam drains piped Terraform output under pipefail", () => {
     expect(runPipeSafetyControl(nonConsumingJqStub).status).toBe(141);
     expect(runPipeSafetyControl(drainingJqStub).status).toBe(0);
@@ -1922,13 +1844,15 @@ describe("revocation-caller-partition workflow caller", () => {
     expect(eligibilityViolations(productionWorkflow)).toEqual([]);
     const mutant = clone(productionWorkflow);
     const coalesce = stepNamed(mutant, "deploy-staging", "Activate immutable release before staging mutation");
-    coalesce.run = coalesce.run.replace(
-      'if [ "$AGENT_GRANT_REVOCATION_ACTIVATION" != "none" ]; then',
-      "if false; then",
-    );
-    expect(eligibilityViolations(mutant), "skip-silently").toContain(
-      "coalesced staging: exit 0, SHOULD_DEPLOY=false true",
-    );
+    coalesce.env.AGENT_GRANT_REVOCATION_ACTIVATION = "none";
+    expect(eligibilityViolations(mutant), "skip-silently").toEqual([
+      "the staging coalesce step does not know the requested activation",
+    ]);
+    const second = clone(productionWorkflow);
+    second.jobs["deploy-staging"].steps.push({ run: 'echo "SHOULD_DEPLOY=false" >> "$GITHUB_ENV"' });
+    expect(eligibilityViolations(second), "second-writer").toEqual([
+      "an unguarded SHOULD_DEPLOY writer can skip a requested activation",
+    ]);
   });
 
   it("runs activate and its inert replay at one commit and digest, and stops at the first refusal", () => {
