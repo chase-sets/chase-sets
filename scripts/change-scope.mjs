@@ -1134,20 +1134,15 @@ function readChangeSet(base, head, options) {
 }
 
 /**
- * Reads both versions of the workflow, or returns undefined when it was not simply modified. Hosted
- * checkouts download old file contents on demand, so a failed read must widen the scope: a workflow
- * change that is merely not narrowed still leaves out unit tests.
+ * Reads both versions of the workflow, or returns undefined when it was not simply modified. The hosted
+ * checkout downloads old file contents on demand. A failed download throws, so that Change Scope fails:
+ * carrying on would leave out unit tests, and the full scope has no changed-file list for the guards.
  */
 function readPlatformPrChange(comparisonBase, head, options, changedFiles) {
   if (!changedFiles.includes(platformPrWorkflow)) return undefined;
   const exec = options.execFileSync ?? execFileSync;
-  const git = (...args) => {
-    try {
-      return exec("git", args, { cwd: options.cwd ?? repoRoot, encoding: "utf8", maxBuffer: 1024 * 1024 });
-    } catch {
-      throw new ScopeDerivationError("workflow-read-failed");
-    }
-  };
+  const git = (...args) =>
+    exec("git", args, { cwd: options.cwd ?? repoRoot, encoding: "utf8", maxBuffer: 1024 * 1024 });
   const diffRef = `${comparisonBase}...${head}`;
   // Refuse a narrower selection if Git quoted or split any path.
   const names = git("diff", "--no-renames", "--name-only", "-z", diffRef);
@@ -1157,8 +1152,10 @@ function readPlatformPrChange(comparisonBase, head, options, changedFiles) {
   return {
     before: git("show", `${comparisonBase}:${platformPrWorkflow}`),
     after: git("show", `${head}:${platformPrWorkflow}`),
-    readSetupAction: () =>
-      changedFiles.includes(setupPnpmAction) ? undefined : git("show", `${head}:${setupPnpmAction}`),
+    readSetupAction: () => {
+      const before = git("show", `${comparisonBase}:${setupPnpmAction}`);
+      return before === git("show", `${head}:${setupPnpmAction}`) ? before : undefined;
+    },
   };
 }
 
@@ -1233,14 +1230,12 @@ export function resolveChangeScope(base, head, options = {}) {
     });
   const baseDir = options.baseDir ?? rootDir;
   let changedFiles;
-  let platformPrChange;
+  let comparisonBase;
   try {
-    let comparisonBase;
     ({ changedFiles, comparisonBase } = readChangeSet(base, head, options));
     if (changedFiles.length === 0) {
       throw new ScopeDerivationError("diff-empty");
     }
-    platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
   } catch (error) {
     const reason = error instanceof ScopeDerivationError ? error.reason : "scope-derivation-failed";
     return {
@@ -1248,6 +1243,7 @@ export function resolveChangeScope(base, head, options = {}) {
       fallbackReason: reason,
     };
   }
+  const platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
   // Selected browser steps run in their own jobs. Let the remaining paths

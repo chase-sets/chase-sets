@@ -380,7 +380,7 @@ describe("DB selection across workflow changes", () => {
     }
   });
 
-  it("widens to the full scope when the old workflow of a filtered clone cannot be downloaded", () => {
+  it("fails when the old workflow of a filtered clone cannot be downloaded", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "change-scope-filtered-"));
     const origin = path.join(dir, "origin");
     const clone = path.join(dir, "clone");
@@ -417,15 +417,16 @@ describe("DB selection across workflow changes", () => {
         });
 
       git(clone, "remote", "set-url", "origin", pathToFileURL(path.join(dir, "missing")).href);
-      const unavailable = resolveInClone();
-      expect(unavailable.fallbackReason).toBe("workflow-read-failed");
-      expect(unavailable.scope).toMatchObject({ unitTestsRequired: true, dbTestsRequired: true });
-      expect(unavailable.scope.affectedWorkspaces).toContain("@chase-sets/public-presence");
+      expect(resolveInClone).toThrow(`git show ${base}:${platformPrWorkflow}`);
 
       git(clone, "remote", "set-url", "origin", pathToFileURL(origin).href);
-      const available = resolveInClone();
-      expect(available.fallbackReason).toBe(null);
-      expect(available.scope).toMatchObject({ unitTestsRequired: true, dbTestsRequired: false });
+      const { scope, fallbackReason } = resolveInClone();
+      expect(fallbackReason).toBe(null);
+      expect(scope).toMatchObject({
+        changedFiles: [platformPrWorkflow],
+        unitTestsRequired: true,
+        dbTestsRequired: false,
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
