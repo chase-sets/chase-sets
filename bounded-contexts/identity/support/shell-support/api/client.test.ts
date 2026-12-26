@@ -41,7 +41,6 @@ describe("Identity API account enforcement client", () => {
       "bounded-contexts/identity/features/preferences/api/runtime.ts:SetUserPreferences",
       "bounded-contexts/identity/features/preferences/api/runtime.ts:SetUserPreferences",
       "bounded-contexts/identity/support/shell-support/api/client.ts:Hono PUT",
-      "bounded-contexts/identity/support/shell-support/ui/user-preferences-account-menu.ts:updateUserPreferences",
       // The marketplace-web and admin-web shell callers left with those deployables; the Corten marketplace only
       // reads Identity preferences, so it adds no writer.
     ].sort();

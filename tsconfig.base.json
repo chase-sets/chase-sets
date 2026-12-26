@@ -525,9 +525,6 @@
       "@chase-sets/identity/test-support": [
         "./bounded-contexts/identity/features/accounts/tests/listing-activation-test-support.ts"
       ],
-      "@chase-sets/identity/web": [
-        "./bounded-contexts/identity/web.ts"
-      ],
       "@chase-sets/inventory": [
         "./bounded-contexts/inventory/index.ts"
       ],

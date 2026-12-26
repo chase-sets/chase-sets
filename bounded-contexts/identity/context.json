@@ -42,10 +42,9 @@
     "runtime-support",
     "seed-support",
     "shell-support",
-    "ucp-support",
-    "ui-support"
+    "ucp-support"
   ],
-  "publicExports": [".", "./context", "./seed-support/*", "./server", "./web", "./test-support"],
+  "publicExports": [".", "./context", "./seed-support/*", "./server", "./test-support"],
   "allowedContextDependencies": [],
   "seedRequirements": [],
   "eventReactions": [
@@ -593,8 +592,7 @@
         "routeId": "account",
         "actions": ["Update account profile"],
         "command": "UpdateAccountProfile",
-        "helperUses": ["navigateAfterWrite"],
-        "files": ["bounded-contexts/identity/features/accounts/ui/portable-route.ts"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account",
@@ -1025,7 +1023,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/identity/features/consents/ui/consent-history-page.test.tsx"
+          "bounded-contexts/identity/features/consents/api/route.test.ts"
         ]
       }
     }
@@ -1082,276 +1080,6 @@
       "proof": {
         "authoritativeResponse": "consentActivationRoutes returns the validated Consent Activation Authority snapshot after the guarded activation append or deactivation command.",
         "tests": ["bounded-contexts/identity/features/consents/api/consent-activation-route.db.test.ts"]
-      }
-    },
-    {
-      "id": "identity.account-browser-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx:H2df726441e2a#4",
-        "post-form:bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx:H2df726441e2a#5",
-        "post-form:bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx:Hb573b8e06471#1",
-        "post-form:bounded-contexts/identity/features/accounts/ui/account-profile-page.tsx:H2df726441e2a#1"
-      ],
-      "portableSurfaces": [
-        "bounded-contexts/identity/features/accounts/ui/portable-route.ts#mutatePortableAccountRoute"
-      ],
-      "visibleDestination": {
-        "routeId": "accounts-detail",
-        "apiContextName": "identity",
-        "apiRoutePath": "/accounts/:id",
-        "readModelTables": ["identity_accounts"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Account profile, lifecycle, and context-anchored invitation forms redirect with Identity command receipts and reload account or invitation pages through Identity projection freshness routes."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/identity/features/accounts/tests/portable-route.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "identity.user-browser-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/api-keys/ui/account-security-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#4",
-        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#5",
-        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#6",
-        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#7",
-        "post-form:bounded-contexts/identity/features/users/ui/user-detail-page.tsx:H2df726441e2a#8"
-      ],
-      "visibleDestination": {
-        "routeId": "users-detail",
-        "apiContextName": "identity",
-        "apiRoutePath": "/users/:id",
-        "readModelTables": ["identity_users"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "User profile, contact-method, auth-method, lifecycle, and context-anchored API-key forms redirect with Identity command receipts and reload user, security, or API-key pages through Identity projection freshness routes."
-        }
-      }
-    },
-    {
-      "id": "identity.api-key-detail-rotate-secret-snapshot",
-      "owner": "identity",
-      "risk": "critical",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/api-keys/ui/api-key-detail-page.tsx:H2df726441e2a#1"
-      ],
-      "visibleDestination": {
-        "routeId": "api-keys-detail",
-        "description": "The admin API-key detail rotate action returns the replacement plaintext secret as same-page action data exactly once, with API-key id and prefix, instead of redirecting or re-fetching the secret."
-      },
-      "proof": {
-        "authoritativeResponse": "bounded-contexts/identity/features/api-keys/api/route.ts rotates and hashes the secret in one request, stores only the hash, and returns the plaintext only in the rotate response; the Corten admin's rotate-api-key intent (deployables/corten-pilot/admin/src/access/account.rs) renders that response once on the account page (deployables/corten-pilot/admin/src/access/views/account_page.rs) without storing it.",
-        "tests": [
-          "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts",
-          "deployables/corten-pilot/admin/src/tests.rs"
-        ]
-      }
-    },
-    {
-      "id": "identity.api-key-detail-revoke-browser-fresh-read",
-      "owner": "identity",
-      "risk": "critical",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/api-keys/ui/api-key-detail-page.tsx:H2df726441e2a#2"
-      ],
-      "visibleDestination": {
-        "routeId": "api-keys-detail",
-        "apiContextName": "identity",
-        "apiRoutePath": "/api-keys/:id",
-        "readModelTables": ["identity_api_keys"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "API-key revoke forms redirect with Identity command receipts and reload detail pages through the API-key projection freshness route."
-        }
-      }
-    },
-    {
-      "id": "identity.account-security-api-key-secret-snapshot",
-      "owner": "identity",
-      "risk": "critical",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/api-keys/ui/account-security-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/api-keys/ui/account-security-page.tsx:H2df726441e2a#3"
-      ],
-      "visibleDestination": {
-        "routeId": "account-security",
-        "description": "Marketplace account security create and rotate return plaintext only in the enhanced first mutation response and controller memory until acknowledgement or unmount, never router action data or lookup."
-      },
-      "proof": {
-        "authoritativeResponse": "The keyed Identity owner atom stores private verifier, business events and receipt together; the existing marketplace .data action transports the first secret to controller memory. Replay and read-only lookup return committed-secret-unrecoverable.",
-        "tests": [
-          "bounded-contexts/identity/tests/api-mutation-snapshots.test.ts",
-          "bounded-contexts/identity/tests/account-security-page.test.tsx",
-          "bounded-contexts/identity/features/account-management/api/account-management.db.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "identity.account-security-api-key-revoke-browser-fresh-read",
-      "owner": "identity",
-      "risk": "critical",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/api-keys/ui/account-security-page.tsx:H2df726441e2a#4"
-      ],
-      "visibleDestination": {
-        "routeId": "account-security",
-        "apiContextName": "identity",
-        "apiRoutePath": "/api-keys",
-        "readModelTables": ["identity_api_keys"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Account security API-key revoke forms return the Identity command receipt destination for one controller GET through the unchanged API-key projection freshness route."
-        }
-      }
-    },
-    {
-      "id": "identity.invitation-detail-browser-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx:H2df726441e2a#3"
-      ],
-      "visibleDestination": {
-        "routeId": "invitations-detail",
-        "apiContextName": "identity",
-        "apiRoutePath": "/invitations/:id",
-        "readModelTables": ["identity_invitations"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Invitation resend, cancel, and decline forms redirect with Identity command receipts and reload detail pages through the invitation projection freshness route."
-        }
-      }
-    },
-    {
-      "id": "identity.account-team-invitation-browser-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#5",
-        "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#6"
-      ],
-      "visibleDestination": {
-        "routeId": "account-team",
-        "apiContextName": "identity",
-        "apiRoutePath": "/invitations",
-        "readModelTables": ["identity_invitations"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Account team invitation forms (invite, resend, cancel) redirect with Identity command receipts and reload team invitations through the invitation projection freshness route."
-        }
-      }
-    },
-    {
-      "id": "identity.membership-detail-browser-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/memberships/ui/membership-detail-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/identity/features/memberships/ui/membership-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/memberships/ui/membership-detail-page.tsx:H2df726441e2a#3"
-      ],
-      "visibleDestination": {
-        "routeId": "memberships-detail",
-        "apiContextName": "identity",
-        "apiRoutePath": "/memberships/:id",
-        "readModelTables": ["identity_memberships"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Membership role and lifecycle forms redirect with Identity command receipts and reload detail pages through the membership projection freshness route."
-        }
-      }
-    },
-    {
-      "id": "identity.account-team-membership-browser-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/identity/features/memberships/ui/account-team-page.tsx:H2df726441e2a#4"
-      ],
-      "visibleDestination": {
-        "routeId": "account-team",
-        "apiContextName": "identity",
-        "apiRoutePath": "/memberships",
-        "readModelTables": ["identity_memberships"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Account team membership forms return Identity receipt destinations for one controller GET through the unchanged membership projection freshness route."
-        }
-      }
-    },
-    {
-      "id": "identity.shipping-address-browser-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/shipping-addresses/ui/shipping-address-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/identity/features/shipping-addresses/ui/shipping-address-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/identity/features/shipping-addresses/ui/shipping-address-page.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/identity/features/shipping-addresses/ui/shipping-address-page.tsx:H2df726441e2a#4"
-      ],
-      "visibleDestination": {
-        "routeId": "account-shipping-addresses",
-        "apiContextName": "identity",
-        "apiRoutePath": "/accounts/:accountId/shipping-addresses",
-        "readModelTables": ["identity_shipping_addresses"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Shipping address forms redirect with Identity command receipts and reload address-book pages through the shipping-address projection freshness route."
-        }
-      }
-    },
-    {
-      "id": "identity.consent-withdrawal-browser-fresh-read",
-      "owner": "identity",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/identity/features/consents/ui/consent-history-page.tsx:H2df726441e2a#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-consents",
-        "apiContextName": "identity",
-        "apiRoutePath": "/consents",
-        "readModelTables": ["identity_consents", "identity_consent_current_states"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Consent withdrawal returns to the consent history with a commit receipt and waits for the history and current-state projections before rendering the updated status."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/identity/features/consents/ui/consent-history-page.test.tsx"
-        ]
       }
     },
     {
@@ -2107,11 +1835,6 @@
       "classification": "support",
       "purpose": "Provide Identity-owned durable Linked Platform Authorization storage while Auth owns the UCP OAuth journey.",
       "expectedConsumers": ["accounts"]
-    },
-    "ui-support": {
-      "classification": "support",
-      "purpose": "Provide reusable ui-support assets shared by identity-owned features and composition seams.",
-      "expectedConsumers": ["accounts", "api-keys", "consents", "invitations", "memberships", "users"]
     },
     "routes": {
       "classification": "routes",
