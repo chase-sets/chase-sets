@@ -118,7 +118,7 @@ fn InventoryHold<'a>(hold: &'a InventorySyncHold) -> impl Render {
     }
 }
 
-/// The list (`OrderingOrderListPage`).
+/// The list.
 #[component(css = OrderPage)]
 pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a ListScreen) -> impl Render {
     let side = screen.side;

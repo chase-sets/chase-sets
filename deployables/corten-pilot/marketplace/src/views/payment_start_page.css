@@ -3,6 +3,7 @@
    the screen. From 48rem the bar goes, the quotes sit two across and a purchase's facts beside
    its link; from 64rem the summary is beside the page. */
 .page {
+  --page-bar-height: 7rem;
   display: grid;
   gap: var(--space-4);
   min-width: 0;
@@ -229,9 +230,15 @@
 .bar-total > :last-child {
   white-space: nowrap;
 }
-
+/* Where the bar is drawn, its button is the only one, so the page has a single button for it. */
+@media not (--md) {
+  .in-card {
+    display: none;
+  }
+}
 @media (--md) {
   .page {
+    --page-bar-height: 0px;
     padding-block-end: 0;
   }
   .bar {

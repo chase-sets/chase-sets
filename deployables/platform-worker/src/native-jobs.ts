@@ -2,6 +2,8 @@ import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module
 import { normalizePrivateKey, readServiceAccountCredentials } from "@chase-sets/google-merchant/auth";
 import { loadGoogleMerchantConfig } from "@chase-sets/google-merchant/config";
 import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets/notifications/server";
+import type { SupportEvidenceCleanupCapability } from "@chase-sets/platform-operations/server";
+import type { PlatformCatalogAssetStorageConfig } from "@chase-sets/platform-runtime/config-schema";
 import { createPrivateKey } from "node:crypto";
 
 /**
@@ -18,19 +20,22 @@ import { createPrivateKey } from "node:crypto";
  * the worker would queue, one that asks Google only beside the merchant account the
  * worker syncs with, and one that sends notifications only once the host knows how the
  * worker sends email. The one that asks Catalog's providers comes with every stop an
- * operator can set on asking them. One that looks for something wrong acts only when it
- * finds it, so its pass is then a warning. A long one works through many products or cards
- * one at a time, for seconds where the others take milliseconds. A lane of durable work has
- * its TypeScript runner's name, `job:<workflow>.lane-<n>`, is long and due every second, and
- * asks `durableLaneWork`; one that says `lane` instead has a name of its own and stands in
- * for its workflow's only lane.
+ * operator can set on asking them. One that deletes evidence files is served only beside
+ * what allows the worker to delete them and the bucket they are in. Any other that waits
+ * on a server outside our databases says that it asks outside. One that looks for
+ * something wrong acts only when it finds it, so its pass is then a warning. A long one
+ * works through many products or cards one at a time, for seconds where the others take
+ * milliseconds. One that keeps its contexts open holds a session on each until its pass
+ * ends, where the others that share the projections' admission open one further context
+ * at a time. A lane of durable work has its TypeScript runner's name,
+ * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`; one
+ * that says `lane` instead has a name of its own and stands in for its workflow's only lane.
  *
- * Both runtimes take the same lease and claim the same schedule row, so while a
- * job moves between them only one runs it for each interval. A lane's TypeScript
- * runner claims no schedule row, but it takes the same lease, so only one of them
- * works at a time. A notification dispatcher is the exception: its TypeScript runner
- * takes neither, and each delivery is claimed in the outbox instead. So is a job that
- * says `lane`: the lease is another, and each row is claimed on its own.
+ * Both runtimes take the lease `job:<name>`, so while a job moves between them only one
+ * of them works at a time. A scheduled one also claims the same schedule row, so only one
+ * runs it for each interval; the TypeScript runner of a lane, of a dispatcher or of the
+ * revocation recovery claims none. A job that says `lane` is the exception: its lease is
+ * another than its TypeScript runner's, and each row is claimed on its own.
  */
 /** One context's `<context>.notification-dispatcher`: sends what its outbox holds. */
 function notificationDispatcher<
@@ -242,6 +247,13 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "platform-operations",
     intervalMs: 60_000,
   }),
+  // Platform Operations: deletes the evidence files that no support case names.
+  "support-evidence-operation-cleanup": Object.freeze({
+    targetContextName: "platform-operations",
+    intervalKey: "supportEvidenceCleanupIntervalMs",
+    asksOutside: true,
+    deletesEvidence: true,
+  }),
   // Fulfillment: expires returns nobody shipped in time, once EasyPost took back the label.
   "fulfillment.return-shipment-deadline-sweep": Object.freeze({
     targetContextName: "fulfillment",
@@ -426,6 +438,30 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "catalog",
     intervalKey: "workSignalCleanupIntervalMs",
   }),
+  // Identity: finishes the revocation of an agent's grant in Auth, Marketplace and Payments. Nothing is
+  // asked for before the record that turns the recovery on.
+  "auth.agent-grant-revocation-recovery": Object.freeze({
+    targetContextName: "identity",
+    furtherContextNames: Object.freeze(["auth", "marketplace", "payments"] as const),
+    intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM identity_agent_grant_revocation_work WHERE completed = false AND next_attempt_at <= now()" +
+      " AND EXISTS (SELECT 1 FROM event_store_events" +
+      " WHERE stream_id = 'identity.agent-grant-revocation-release-v1') LIMIT 1",
+    keepsContextsOpen: true,
+  }),
+  // Auth: sends agents the order updates that wait for them, each while Identity has its grant active.
+  "auth.agent-webhook-dispatcher": Object.freeze({
+    targetContextName: "auth",
+    furtherContextNames: Object.freeze(["identity"] as const),
+    intervalMs: 1_000,
+    // Also one whose last attempt was cut short, which a pass ends.
+    pendingSql:
+      "SELECT 1 FROM identity_agent_webhook_deliveries WHERE (status = 'pending' AND next_attempt_at <= now()" +
+      " AND attempt_count < max_attempts)" +
+      " OR (status = 'sending' AND claimed_until <= now()) LIMIT 1",
+    asksOutside: true,
+  }),
   // Every context with a notification outbox: sends what it holds by email and to the feed.
   "auth.notification-dispatcher": notificationDispatcher("auth"),
   "discovery.notification-dispatcher": notificationDispatcher("discovery"),
@@ -514,6 +550,22 @@ export type NativeEmail =
       sourceArn: string;
     }>;
 
+/**
+ * What allows the job that deletes evidence files to do so, as the worker's cleanup has it, and
+ * the bucket the files are in.
+ */
+export type NativeEvidence = Readonly<{
+  binding: Extract<SupportEvidenceCleanupCapability, { kind: "available" }>["binding"];
+  bucket: string;
+  region: string;
+  /** For another address than the region's own at AWS. */
+  endpoint?: string | undefined;
+  accessKeyId: string;
+  secretAccessKey: string;
+  /** Names the bucket in the path rather than in the host. */
+  pathStyle: boolean;
+}>;
+
 // The schedule row's interval is a Postgres integer.
 const MAX_INTERVAL_MS = 2_147_483_647;
 
@@ -560,15 +612,32 @@ export function nativeJobSends(name: NativeJobName) {
   return "sends" in NATIVE_JOBS[name];
 }
 
+export function nativeJobAsksOutside(name: NativeJobName) {
+  return "asksOutside" in NATIVE_JOBS[name];
+}
+
+export function nativeJobDeletesEvidence(name: NativeJobName) {
+  return "deletesEvidence" in NATIVE_JOBS[name];
+}
+
+/** Whether a pass of this job holds a session on every context it works on until it ends. */
+export function nativeJobKeepsContextsOpen(name: NativeJobName) {
+  return "keepsContextsOpen" in NATIVE_JOBS[name];
+}
+
 /**
  * Whether a pass of this job can take from seconds to a minute, because it is long or
- * waits on another company's service. It then runs beside the host's other passes,
+ * waits on a server outside our databases. It then runs beside the host's other passes,
  * under an admission it shares only with the others that do, so it holds back no
  * projection.
  */
 export function nativeJobRunsApart(name: NativeJobName) {
   return (
-    "long" in NATIVE_JOBS[name] || nativeJobSends(name) || nativeJobAsksEasyPost(name) || nativeJobAsksVoyage(name)
+    "long" in NATIVE_JOBS[name] ||
+    nativeJobSends(name) ||
+    nativeJobAsksEasyPost(name) ||
+    nativeJobAsksVoyage(name) ||
+    nativeJobAsksOutside(name)
   );
 }
 
@@ -604,23 +673,27 @@ export function composedNativeJobs<Job extends Named>(jobs: readonly Job[], comp
 
 /**
  * Gives each job the host took over the place of its TypeScript runner, whichever group that
- * was composed in. A notification dispatcher runs where its incumbent did: a pass can wait a
- * minute on the mail provider, which must not hold back the other native jobs. Any other
- * leaves its group for `native`, as it can wait more than a minute for the host's admission,
- * which must not hold back the TypeScript jobs. A job without an incumbent is not run.
+ * was composed in. A dispatcher that runs apart stays where its incumbent did: a pass can wait
+ * a minute on the mail provider or on an agent, which must not hold back the other native jobs.
+ * Any other leaves its group for `native`, as it can wait more than a minute for the host's
+ * admission, which must not hold back the TypeScript jobs. A job without an incumbent is not run.
  */
 export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner>, hosted: readonly Runner[]) {
   const native = ({ name }: Runner) => hosted.find((runner) => nativeJobIncumbent(runner.name) === name);
   const remaining = (runners: readonly Runner[]) => runners.filter((runner) => !native(runner));
-  const { dispatch, ...left } = composed;
+  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobRunsApart(name);
+  const dispatch = composed.dispatch.flatMap((incumbent) => {
+    const runner = native(incumbent) ?? incumbent;
+    return runner === incumbent || stays(runner) ? [runner] : [];
+  });
   return {
     groups: {
-      jobs: remaining(left.jobs),
-      "inventory-jobs": remaining(left["inventory-jobs"]),
-      scheduled: remaining(left.scheduled),
-      dispatch: dispatch.map((runner) => native(runner) ?? runner),
+      jobs: remaining(composed.jobs),
+      "inventory-jobs": remaining(composed["inventory-jobs"]),
+      scheduled: remaining(composed.scheduled),
+      dispatch,
     } satisfies JobGroups<Runner>,
-    native: hosted.filter(({ name }) => takesAPlace(name, Object.values(left))),
+    native: hosted.filter((runner) => takesAPlace(runner.name, Object.values(composed)) && !dispatch.includes(runner)),
   };
 }
 
@@ -635,11 +708,7 @@ export function nativeJobAlarms(name: NativeJobName) {
  * for a stand-in. It refuses its whole configuration over any other.
  */
 export function validNativeStripeAccount({ secretKey, apiBaseUrl }: NativeStripeAccount) {
-  if (!/^[!-9;-~]+$/u.test(secretKey)) return false;
-  if (apiBaseUrl === undefined) return true;
-  const url = URL.parse(apiBaseUrl);
-  if (!url || url.href !== `${url.origin}/`) return false;
-  return url.protocol === "https:" || (url.protocol === "http:" && onThisMachine(url));
+  return /^[!-9;-~]+$/u.test(secretKey) && (apiBaseUrl === undefined || isServerOrigin(apiBaseUrl));
 }
 
 /**
@@ -656,6 +725,13 @@ export function validNativeEasyPostAccount({ apiKey, apiBaseUrl }: NativeEasyPos
 function plainAddress(address: string) {
   const url = URL.parse(address);
   if (!url || url.username || url.password || /[?#]/u.test(url.href)) return false;
+  return url.protocol === "https:" || (url.protocol === "http:" && onThisMachine(url));
+}
+
+/** An HTTPS origin and nothing after it, or an HTTP one on this machine for a stand-in. */
+function isServerOrigin(text: string) {
+  const url = URL.parse(text);
+  if (!url || url.href !== `${url.origin}/`) return false;
   return url.protocol === "https:" || (url.protocol === "http:" && onThisMachine(url));
 }
 
@@ -817,6 +893,62 @@ export function nativeEmailEnvironment(email: NativeEmail): Readonly<Record<stri
     NATIVE_SES_FROM_EMAIL: email.fromEmail,
     NATIVE_SES_CONFIGURATION_SET: email.configurationSetName,
     NATIVE_SES_SOURCE_ARN: email.sourceArn,
+  };
+}
+
+/**
+ * Whether the host takes this bucket (chase_sets_object_storage's `Bucket::new`): a bucket and a
+ * region that can be part of a host name, credentials a header can carry, and an HTTPS origin, or
+ * an HTTP one on this machine for a stand-in. It refuses its whole configuration over any other.
+ * It takes every binding that allows this worker's own cleanup.
+ */
+export function validNativeEvidence({ bucket, region, endpoint, accessKeyId, secretAccessKey }: NativeEvidence) {
+  return (
+    bucket.length >= 3 &&
+    bucket.length <= 63 &&
+    [bucket, region].every((name) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(name)) &&
+    [accessKeyId, secretAccessKey].every((text) => /^[!-~]+$/u.test(text)) &&
+    (endpoint === undefined || isServerOrigin(endpoint))
+  );
+}
+
+/**
+ * How the host is to delete evidence files in this worker's place, or undefined when it could not
+ * do the same: nothing allows this worker's own cleanup, or the files are not in a bucket whose
+ * credentials the worker was given.
+ */
+export function nativeEvidence(
+  cleanup: SupportEvidenceCleanupCapability,
+  storage: PlatformCatalogAssetStorageConfig,
+): NativeEvidence | undefined {
+  if (cleanup.kind !== "available" || storage.kind !== "s3") return undefined;
+  const { bucket, region, endpoint, accessKeyId, secretAccessKey, forcePathStyle: pathStyle = false } = storage;
+  if (!accessKeyId || !secretAccessKey) return undefined;
+  return { binding: cleanup.binding, bucket, region, endpoint, accessKeyId, secretAccessKey, pathStyle };
+}
+
+/** The host's settings for what allows it to delete evidence files and for the bucket they are in. */
+export function nativeEvidenceEnvironment(evidence: NativeEvidence): Readonly<Record<string, string>> {
+  const { version, environment, deploymentInstance, bindingId, revision, active, implementationSha } = evidence.binding;
+  return {
+    // As an operator declares it. The host reads it for the deployment beside it, as the worker did.
+    NATIVE_EVIDENCE_BINDING_JSON: JSON.stringify({
+      version,
+      environment,
+      deploymentInstance,
+      bindingId,
+      revision,
+      active,
+    }),
+    NATIVE_EVIDENCE_ENVIRONMENT: environment,
+    NATIVE_EVIDENCE_INSTANCE: deploymentInstance,
+    NATIVE_EVIDENCE_IMPLEMENTATION: implementationSha,
+    NATIVE_EVIDENCE_BUCKET: evidence.bucket,
+    NATIVE_EVIDENCE_REGION: evidence.region,
+    NATIVE_EVIDENCE_ACCESS_KEY_ID: evidence.accessKeyId,
+    NATIVE_EVIDENCE_SECRET_ACCESS_KEY: evidence.secretAccessKey,
+    NATIVE_EVIDENCE_PATH_STYLE: evidence.pathStyle ? "on" : "off",
+    ...(evidence.endpoint === undefined ? {} : { NATIVE_EVIDENCE_ENDPOINT: evidence.endpoint }),
   };
 }
 

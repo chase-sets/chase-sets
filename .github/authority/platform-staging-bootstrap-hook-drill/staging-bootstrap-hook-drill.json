@@ -3,23 +3,9 @@
     {
       "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
       "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#7",
+      "stepAnchor": "name:Configure staging Kubernetes context#4",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#7",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#7",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",

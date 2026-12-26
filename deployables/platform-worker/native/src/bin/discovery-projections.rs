@@ -26,6 +26,7 @@ use chase_sets_projection_runner::{
         sweeps::Done,
     },
 };
+use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
 use std::{
     cell::Cell, future::Future, path::Path, pin::Pin, process::ExitCode, sync::Arc, task::Poll,
     time::Duration,
@@ -1203,6 +1204,7 @@ async fn host() -> Result<(), ()> {
     let merchant = config.merchant.take();
     let catalog_providers = config.catalog_providers.take();
     let ses = config.ses.take();
+    let evidence = config.evidence.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
     let binding = config.binding();
@@ -1356,6 +1358,9 @@ async fn host() -> Result<(), ()> {
         return Err(());
     }
     if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {
+        return Err(());
+    }
+    if evidence.is_some_and(|(binding, bucket)| !evidence_cleanup::keep(binding, bucket)) {
         return Err(());
     }
     let mut paths = vec![path];

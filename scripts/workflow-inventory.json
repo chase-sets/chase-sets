@@ -18839,6 +18839,24 @@
             },
             {
               "id": null,
+              "name": null,
+              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
               "name": "Resolve release commit",
               "uses": null,
               "run": true,
@@ -18860,24 +18878,6 @@
               "name": null,
               "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Configure staging Kubernetes context",
-              "uses": null,
-              "run": true,
               "if": null,
               "outputReferences": [],
               "artifact": null
@@ -21454,6 +21454,24 @@
             },
             {
               "id": null,
+              "name": null,
+              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
               "name": "Resolve release commit",
               "uses": null,
               "run": true,
@@ -21481,15 +21499,6 @@
             },
             {
               "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Export staging database URLs and TLS trust",
               "uses": "./.github/actions/export-managed-postgres-authority",
               "run": false,
@@ -21500,15 +21509,6 @@
             {
               "id": null,
               "name": "Resolve staging drill domains",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Configure staging Kubernetes context",
               "uses": null,
               "run": true,
               "if": null,
