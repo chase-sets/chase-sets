@@ -319,7 +319,7 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
             <ol class={Steps}>
                 for (number, (step, description, state)) in steps.iter().enumerate() {
                     if *state == "current" {
-                        <li class={(Step, Current)} aria-current="step">
+                        <li class={Step} aria-current="step">
                             <span class={Number}>{number + 1}</span>
                             <span><span class={Strong}>{*step}</span><span class={Muted}>{*description}</span></span>
                         </li>
