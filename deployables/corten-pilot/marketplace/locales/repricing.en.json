@@ -648,7 +648,7 @@
   "activity.skip.spiral_breaker_frozen": "Price held after repeated moves the same way",
   "activity.skip.resume_hysteresis": "Waiting for prices to stay available before it goes back on sale",
   "activity.skip.repause_cooldown": "Back on sale recently, so not paused again yet",
-  "activity.skip.command_error": "The change didn't go through",
+  "activity.skip.command_error": "We couldn't confirm the change",
   "activity.filter_name.changed": "Changed",
   "activity.filter_name.paused_for_missing_input": "Paused with no starting price",
   "activity.filter_name.floor_binding": "Held at your floor",
