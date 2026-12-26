@@ -2464,7 +2464,7 @@
     },
     "offers": {
       "classification": "slice",
-      "purpose": "Own offers feature behavior, read models, and UI contracts for the marketplace context.",
+      "purpose": "Own offers feature behavior and read models for the marketplace context.",
       "expectedConsumers": ["Internal marketplace module composition"]
     },
     "reports": {

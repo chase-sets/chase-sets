@@ -7,6 +7,7 @@ import {
   marketplaceListingCanonicalRequest,
   marketplaceOfferCanonicalRequest,
 } from "../../features/mutation-recovery/domain/contracts";
+import { MarketplaceApiError } from "../../client";
 import { createMarketplaceRequestApiClient } from "./api-client";
 
 const API = "https://api.internal.test/api/marketplace";
@@ -167,6 +168,8 @@ describe("the Listing commands Checkout sends", () => {
   it("hands the caller Marketplace's status, body and sentence when it refuses", async () => {
     const publish = () => client().publishListing("lst_1", { idempotencyKey: ATTEMPT });
 
+    answering(refusal(409, "listing_evidence_incomplete"));
+    await expect(publish()).rejects.toBeInstanceOf(MarketplaceApiError);
     answering(refusal(409, "listing_evidence_incomplete", "Add the photos first."));
     await expect(publish()).rejects.toMatchObject({
       status: 409,

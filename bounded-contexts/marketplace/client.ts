@@ -58,7 +58,10 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
   return attachResponseMetadata(await response.json(), response) as T;
 }
 
-/** The commands Checkout sends when a buyer's Offer or a seller's Sell List is confirmed. */
+/**
+ * The commands Checkout sends when a buyer's Offer or a seller's Sell List is confirmed.
+ * Server only: it hashes requests with `node:crypto`, and the package offers it from `./server` alone.
+ */
 export function createMarketplaceApiClient({ baseUrl, fetch }: MarketplaceApiClientOptions) {
   const client = honoClientResource(hc<MarketplaceApiApp>(baseUrl, { fetch }));
   const apiUrl = baseUrl.replace(/\/+$/, "");
