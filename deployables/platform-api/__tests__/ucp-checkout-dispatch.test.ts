@@ -506,7 +506,7 @@ describe("mounted UCP product capabilities", () => {
     const getPurchase = vi.fn<OrderingOrderServices["getPurchase"]>(async (_id, accountId) =>
       accountId === buyer.accountId ? routeOrder : null,
     );
-    const getSale = vi.fn<OrderingOrderServices["getSale"]>(async () => routeOrder);
+    const getSale = vi.fn<OrderingOrderServices["getSale"]>(async () => routeSale);
     const orders = { getPurchase, getSale };
     const callOptions = { id: routeOrder.order_id };
     const purchase = await expectTransportParity("get_order", callOptions, { ordering: { orders } });
@@ -1187,10 +1187,8 @@ const routeOrder = {
   item_subtotal_amount: "20.00",
   shipping_base_amount: "5.00",
   shipping_discount_amount: "0.00",
-  shipping_allowance_amount: "0.00",
   shipping_overage_amount: "0.00",
   protection_amount: "0.00",
-  protection_allowance_amount: "0.00",
   protection_overage_amount: "0.00",
   shipping_charge_amount: "5.00",
   sales_tax_amount: "2.00",
@@ -1202,14 +1200,6 @@ const routeOrder = {
   tax_provider_quote_reference: "quote_1",
   tax_quoted_at: "2026-10-16T00:00:00Z",
   total_amount: "27.00",
-  marketplace_sales_fee_amount: "0.00",
-  seller_net_amount: "20.00",
-  seller_item_net_amount: "20.00",
-  seller_payout_amount: "20.00",
-  shipping_allowance_percentage_bps: 0,
-  terms_schedule_id: null,
-  terms_agreement_id: null,
-  terms_resolved_at: "2026-10-16T00:00:00Z",
   shipping_destination_snapshot: {
     name: "Buyer",
     line1: "1 Main St",
@@ -1217,15 +1207,6 @@ const routeOrder = {
     city: "Chicago",
     state: "IL",
     postalCode: "60601",
-    country: "US",
-  },
-  shipping_origin_snapshot: {
-    name: "Seller",
-    line1: "2 Main St",
-    line2: null,
-    city: "Chicago",
-    state: "IL",
-    postalCode: "60602",
     country: "US",
   },
   status: "pending-payment",
@@ -1256,20 +1237,47 @@ const routeOrder = {
       unit_price_amount: "20.00",
       quantity: 1,
       line_total_amount: "20.00",
-      marketplace_sales_fee_percentage_bps: 0,
-      marketplace_sales_fee_fixed_amount: "0.00",
-      marketplace_sales_fee_cap_amount: null,
-      marketplace_sales_fee_unit_amount: "0.00",
-      marketplace_sales_fee_total_amount: "0.00",
-      seller_net_unit_amount: "20.00",
-      seller_net_total_amount: "20.00",
       listing_evidence_gallery: [],
     },
   ],
-  inventory_holds: [],
   money_timeline: { refunds: [], support_cases: [], refunded_amount: "0.00", currency_code: "USD" },
   payment_id: null,
 } satisfies NonNullable<Awaited<ReturnType<OrderingOrderServices["getPurchase"]>>>;
+
+/** The same order as its seller reads it, with the fees, terms and origin a buyer is not answered. */
+const routeSale = {
+  ...routeOrder,
+  shipping_allowance_amount: "0.00",
+  shipping_allowance_percentage_bps: 0,
+  protection_allowance_amount: "0.00",
+  marketplace_sales_fee_amount: "0.00",
+  seller_net_amount: "20.00",
+  seller_item_net_amount: "20.00",
+  seller_payout_amount: "20.00",
+  terms_schedule_id: null,
+  terms_agreement_id: null,
+  terms_resolved_at: "2026-10-16T00:00:00Z",
+  shipping_origin_snapshot: {
+    name: "Seller",
+    line1: "2 Main St",
+    line2: null,
+    city: "Chicago",
+    state: "IL",
+    postalCode: "60602",
+    country: "US",
+  },
+  lines: routeOrder.lines.map((line) => ({
+    ...line,
+    marketplace_sales_fee_percentage_bps: 0,
+    marketplace_sales_fee_fixed_amount: "0.00",
+    marketplace_sales_fee_cap_amount: null,
+    marketplace_sales_fee_unit_amount: "0.00",
+    marketplace_sales_fee_total_amount: "0.00",
+    seller_net_unit_amount: "20.00",
+    seller_net_total_amount: "20.00",
+  })),
+  inventory_holds: [],
+} satisfies NonNullable<Awaited<ReturnType<OrderingOrderServices["getSale"]>>>;
 
 function stateFixtureOptions(title: (typeof STATE_TITLES)[number]): FixtureOptions {
   switch (title) {

@@ -261,8 +261,8 @@ fn MethodCard<'a>(p: Pilot, clock: Clock, screen: &'a MethodsScreen, method: &'a
     }
 }
 
-/// Add's secure step (`StripeSetupCard`): Stripe's fields, mounted by the script with the setup's
-/// secret, and Save payment method (off until they are ready); a provider's own page is a link. Cancel
+/// Add's secure step: Stripe's fields, mounted by the script with the setup's secret, and Save
+/// payment method (off until they are ready); a provider's own page is a link. Cancel
 /// goes back to the page without saving anything.
 #[component(css = PaymentMethodsPage, js)]
 pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, p: Pilot, setup: &'a SetupSession) -> impl Render {

@@ -5,10 +5,10 @@
 // "Totals need refresh" and Update totals in place of Pay now (marketplace's markReviewStale). The
 // contact email does not change the totals.
 //
-// A new card (marketplace's DeferredStripePayment): Stripe's fields mount in the payment step for
-// the quoted amount, and Pay now turns on once they are ready. Pressing it has Stripe check the
-// card and turn it into a single-use confirmation token, which goes in the form's hidden field;
-// the form is then sent as Pay now sent it, and Checkout confirms the payment as it starts it.
+// A new card: Stripe's fields mount in the payment step for the quoted amount, and Pay now turns
+// on once they are ready. Pressing it has Stripe check the card and turn it into a single-use
+// confirmation token, which goes in the form's hidden field; the form is then sent as Pay now sent
+// it, and Checkout confirms the payment as it starts it.
 // Loading has one deadline over the whole chain, since Stripe sets none.
 import { keep } from "corten";
 import { loadStripe } from "./stripe.js";
