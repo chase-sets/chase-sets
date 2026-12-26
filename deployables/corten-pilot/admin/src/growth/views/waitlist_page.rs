@@ -57,7 +57,7 @@ fn admitted(t: Gro, wave: &Wave) -> MoneyDisplay {
 
 #[component(css = WaitlistPage)]
 fn Figure<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
-    html! { <Stat label={label} value={html! { <StatValue value={&value} /> }} note="" tone={StatTone::Neutral} /> }
+    html! { <Stat label={label} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css)]

@@ -73,7 +73,6 @@ fn line_payout(t: SellCheckoutMsg, estimate: Option<&SaleEstimateLine>) -> Money
 /// The words that differ between an account's page and a guest's.
 #[derive(Clone, Copy)]
 struct Words {
-    eyebrow: &'static str,
     title: &'static str,
     description: &'static str,
     back_to_sell_list: &'static str,
@@ -124,7 +123,6 @@ impl Words {
     fn of(t: SellCheckoutMsg, p: Pilot, account: bool) -> Self {
         if account {
             Words {
-                eyebrow: t.signed_eyebrow(),
                 title: t.signed_title(),
                 description: p.sale_review_description(),
                 back_to_sell_list: t.signed_back_to_sell_list(),
@@ -170,7 +168,6 @@ impl Words {
             }
         } else {
             Words {
-                eyebrow: t.guest_eyebrow(),
                 title: t.guest_title(),
                 description: t.guest_description(),
                 back_to_sell_list: t.guest_back_to_sell_list(),
