@@ -686,9 +686,6 @@ function minorUnitsToMoney(amount: number | null | undefined) {
   return typeof amount === "number" && Number.isFinite(amount) && amount > 0 ? (amount / 100).toFixed(2) : null;
 }
 
-/** The statuses in which Stripe takes no more evidence for a dispute. */
-const closedDisputeStatuses: ReadonlySet<string> = new Set(["won", "lost", "warning_closed", "prevented"]);
-
 function disputeLifecycleState(eventType: string, status: string | null): ProcessorPaymentDisputeLifecycleState {
   const normalizedStatus = status?.toLowerCase() ?? "";
   if (normalizedStatus === "won" || normalizedStatus === "warning_closed") {
@@ -2629,7 +2626,8 @@ export function createStripePaymentProcessorGateway(
           StripeDisputeResponse & Readonly<{ evidence_details?: Readonly<{ submission_count?: number }> | null }>
         >(path, { method: "GET" });
         if (!dispute.evidence_details?.submission_count) {
-          closedWithoutEvidence = closedDisputeStatuses.has(dispute.status?.trim().toLowerCase() ?? "");
+          // Stripe takes no more evidence in these statuses.
+          closedWithoutEvidence = ["won", "lost", "warning_closed", "prevented"].includes(dispute.status?.trim() ?? "");
           if (!closedWithoutEvidence) throw error;
         }
         return dispute;

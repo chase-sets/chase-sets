@@ -338,9 +338,24 @@ describe("dispute evidence reaches a processor that fails or does not answer (sy
       { payment_id: paymentIdFor("b"), status: "failed" },
     ]);
 
+    // Another report on the closed dispute ends the same way, and one that reopened gets its evidence.
+    const report = (id: string) => {
+      const event = disputed("b", "updated");
+      return { ...event, payload: { ...event.payload, providerEventId: id } };
+    };
+    await append("b", [report("evt_still_closed")]);
+    await pass();
+    expect(await blocked()).toEqual([]);
+    expect(await evidenceEvents("b")).toEqual([]);
+    expect(await operations()).toContainEqual({ payment_id: paymentIdFor("b"), status: "failed" });
+    answer = accept;
+    await append("b", [report("evt_reopened")]);
+    await pass();
+    expect(await evidenceEvents("b")).toEqual(["submitted"]);
+    expect(await operations()).toContainEqual({ payment_id: paymentIdFor("b"), status: "succeeded" });
+
     // A later dispute of the same payment is still answered.
     const later = disputed("a", "created");
-    answer = accept;
     await append("a", [
       { ...later, payload: { ...later.payload, providerEventId: "evt_later", providerDisputeId: "dp_later" } },
     ]);
