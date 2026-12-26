@@ -43,8 +43,6 @@
     "@chase-sets/platform-runtime": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
     "@chase-sets/product-measures": "workspace:*",
-    "@chase-sets/product-selection": "workspace:*",
-    "@chase-sets/seller-desk": "workspace:*",
     "hono": "^4.13.28",
     "sharp": "^0.35.5",
     "zod": "^4.6.6"

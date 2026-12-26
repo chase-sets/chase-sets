@@ -1897,7 +1897,7 @@
         "readModelTables": ["marketplace_review_pages"],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "Purchase and sale review forms submit through Marketplace review route support and redirect to review detail with a SubmitReview receipt; the review detail loader waits on marketplace_review_pages before rendering the submitted rating and feedback."
+          "behavior": "Purchase and sale review forms submit through Marketplace and redirect to review detail with a SubmitReview receipt; the review detail read waits on marketplace_review_pages before showing the submitted rating and feedback."
         }
       },
       "proof": {

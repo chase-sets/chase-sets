@@ -422,9 +422,16 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
     let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete();
     let next = paused.is_none_or(Paused::publish_next);
     let guidelines = on_marketplace("/help/buying/community-guidelines-and-enforcement");
+    let contact = on_marketplace("/contact");
     html! {
         if publish {
-            <p class={Hint}>{p.listing_page_public()} " " <a href={&guidelines}>{p.listing_page_guidelines()}</a></p>
+            <p class={Hint}>
+                {p.listing_page_public()}
+                " "
+                <a href={&guidelines}>{p.listing_page_guidelines()}</a>
+                " · "
+                <a href={&contact}>{p.listing_page_support()}</a>
+            </p>
         }
         <div class={Row}>
             if publish {
