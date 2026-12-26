@@ -34,7 +34,7 @@ pub fn ReferencePage<'a>(t: Ops, screen: &'a Screen, filters: &'a url::Filters, 
     let back = filters.select(None).on(url::Via::Console);
     html! {
         <BackHeader
-            href={&back.href()}
+            href={&back}
             back={t.projections_back_to_operations()}
             title={t.projections_reference_title()}
             description={t.projections_reference_description()}

@@ -3,7 +3,7 @@
 //! question asked before something is taken away, and the words for a role, a way to sign in and a moment.
 use corten::{prelude::*, view::AttrValue};
 use platform::{
-    buttons::{destructive, ghost},
+    buttons::{destructive, ghost, outline},
     section::{BackHeader, PageHeader},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
