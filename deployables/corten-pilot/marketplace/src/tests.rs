@@ -19335,6 +19335,9 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
                     "Offline sales require a positive whole-number quantity.",
                 ));
             }
+            if sent["note"] == "Unconfirmed" {
+                return Some(refusal(StatusCode::SERVICE_UNAVAILABLE, "offline_sale_unconfirmed", SALE_UNCONFIRMED));
+            }
             let id = path.trim_start_matches('/').trim_end_matches("/offline-sales");
             let requested = sent["quantity"].as_u64().unwrap_or_default();
             let (applied, collision) = if requested == 5 {
@@ -19811,6 +19814,34 @@ async fn a_refused_sale_is_its_dialog_again() {
     let (status, _, html) = pilot.send(post(url, "seller", &body, true)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Offline sales require a positive whole-number quantity."), "{html}");
+}
+
+/// The API's words for a sale that may already be recorded.
+const SALE_UNCONFIRMED: &str = "Press Record sale again without changing anything.";
+
+/// The browser gives a form a new key after any answer below 500, and a second key is a second sale.
+#[tokio::test]
+async fn a_sale_that_may_be_recorded_keeps_its_key_and_says_so() {
+    let pilot = Pilot::new().await;
+    for url in ["/account/inventory/items/inv_1/offline-sales?sale=inv_1", "/account/inventory/items/inv_1/sale"] {
+        let key = new_attempt();
+        let kept = format!(r#"name="idempotencyKey" data-submit value="{key}""#);
+        let body = format!(
+            "idempotencyKey={key}&quantity=2&salePriceAmount=3.5&channel=in-store&note=Unconfirmed&collisionMode=protect-orders"
+        );
+        for script in [true, false] {
+            let (status, _, html) = pilot.send(post(url, "seller", &body, script)).await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{url} {script}: {html}");
+            assert!(text(&html).contains(SALE_UNCONFIRMED), "{url} {script}: {html}");
+            assert!(html.contains(&kept), "{url} {script}: {html}");
+            assert!(html.contains(r#"value="3.5""#), "as typed: {html}");
+            assert_eq!(html.contains("<html"), !script, "{url} {script}");
+        }
+        let refused = body.replace("Unconfirmed", "Refused");
+        let (status, _, html) = pilot.send(post(url, "seller", &refused, true)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!html.contains(&kept), "a refused sale was not recorded, so its form is a new one: {html}");
+    }
 }
 
 const STOCK_ITEM: &str = "/account/inventory/items/inv_1";
@@ -28109,7 +28140,9 @@ async fn a_guest_sees_their_sell_list_with_the_standard_terms_and_continues_to_r
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Your Sell List is empty"), "{html}");
+    let page = text(&html);
+    assert!(page.contains("Your Sell List is empty"), "{html}");
+    assert!(!page.contains("Create an account to sell these"), "nothing is listed to sell: {page}");
     assert!(sell_list_calls(&pilot).is_empty(), "no guest list, no read");
 
     let (status, _, html) = pilot.send(with_guest(get(SELL_LIST_PAGE, None), None, "anon_one")).await;

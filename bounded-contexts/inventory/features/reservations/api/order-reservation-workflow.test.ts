@@ -96,6 +96,7 @@ function createServices(
     })),
     releaseHold: vi.fn(),
     expireDueCheckoutHolds: vi.fn(),
+    sweepDueCheckoutHolds: vi.fn(),
     extendCheckoutHold: vi.fn(),
     getHold: vi.fn(),
     getHoldState: vi.fn(),

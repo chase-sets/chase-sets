@@ -89,6 +89,7 @@ export { createInventoryRepresentativeSeedServices } from "./support/seed-suppor
 
 export {
   createInventoryChannelSkuRematchRunners,
+  createInventoryCheckoutHoldExpiryRunners,
   createInventoryJobRunners,
   type InventoryJobRunnerConfig,
 } from "./support/runtime-support/worker-jobs";
