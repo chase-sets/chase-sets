@@ -101,7 +101,7 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2968-3013",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2979-3024",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:2007-2056",
+    ref: "infrastructure/stripe-payments/index.ts:2007-2057",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -132,7 +132,7 @@ const chargeSourceRoles = [
   },
   {
     role: "attachment is not capture",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1602-1616",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1608-1622",
     markers: ['state.status === "provider-pending"', 'status: "pending-confirmation"', "providerAttachedAt"],
   },
   {
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3699-3752",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3707-3760",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:365-398",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:376-409",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1825-1870",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1836-1881",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -199,7 +199,7 @@ const chargeSourceRoles = [
   },
   {
     role: "capture fact",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1091-1128",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1097-1134",
     markers: ['case "RecordPaymentCapture"', 'type: "payments.payment-captured"', "capturedAt,"],
   },
 ] as const;
@@ -1310,7 +1310,7 @@ describe("canonical claim consistency guard", () => {
         "reconciliation recording",
         "capture fact",
       ],
-      extra: ["bounded-contexts/payments/features/payments/api/creation-recovery.ts:272-375"],
+      extra: ["bounded-contexts/payments/features/payments/api/creation-recovery.ts:310-413"],
     },
     ...chargeSourceRoles.slice(3).map(({ role }) => ({ name: `missing ${role}`, omitted: [role], extra: [] })),
   ])(
@@ -1398,7 +1398,7 @@ describe("canonical claim consistency guard", () => {
     const registry = withPaymentsTermsCanonicalClaims("charge-timing-and-statement-descriptor", [
       {
         claimId: "payment-charge-timing-and-capture",
-        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:495-513"],
+        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:506-524"],
       },
     ]);
 
