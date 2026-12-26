@@ -12,8 +12,8 @@
 //! Like admin-web's action, a refused or failed command is the page's banner, the form as it was
 //! sent. A queued or running batch's page is read again every two seconds (admin-web revalidates
 //! on the same interval), with or without JavaScript. The count commands send the browser's
-//! `Origin` and `Sec-Fetch-Site` as admin-web's client does: the API refuses a count command from
-//! another origin. admin-web's staging count-capture steps (the `countCapture` marker, a JSON
+//! `Origin` and `Sec-Fetch-Site`: the API refuses a count command from another origin.
+//! admin-web's staging count-capture steps (the `countCapture` marker, a JSON
 //! protocol for scripts/catalog-staging-count-lifecycle.mjs against admin-web on staging) are not
 //! served here.
 use std::time::Duration;
@@ -531,7 +531,7 @@ impl Screen {
 }
 
 /// A request to the batch API, with the browser's `Origin` and `Sec-Fetch-Site`, which the count
-/// commands check (admin-web's `createCatalogRequestApiClient` sends both).
+/// commands check.
 fn request(caller: &Caller<'_>, headers: &HeaderMap, method: Method, rest: &str) -> reqwest::RequestBuilder {
     let mut req = caller.request(method, &format!("{PATH}{rest}"), CATALOG);
     for name in [header::ORIGIN.as_str(), "sec-fetch-site"] {

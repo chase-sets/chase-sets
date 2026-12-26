@@ -50,11 +50,8 @@ import {
   type ScopeSyncBatchPreviewProbeScheduleState,
 } from "@chase-sets/catalog/server";
 import type {
-  BulkSourceObservationPromotionResult,
-  BulkSourceObservationReapplyResult,
-  CatalogBulkReviewJob,
-  CatalogItemDetail,
   CatalogProviderSourceObservationMappingContract,
+  SourceObservationBulkJob,
   SourceObservationListItem,
 } from "@chase-sets/catalog/server";
 import {
@@ -325,6 +322,16 @@ type SelectedOptionIdentity = Readonly<{
 type ScopeSelection = Readonly<{
   label: string | RegExp;
   choice: SelectChoice;
+}>;
+
+/** What the representative run checks on a promoted item (`GET /api/catalog/items/:id`). */
+type CatalogItemReadback = Readonly<{
+  catalog_item_id: string;
+  language_code: string;
+  updated_at: string;
+  field_values: readonly Readonly<{ reference?: Readonly<{ referenceId: string }> | null }>[];
+  external_catalog_item_references: readonly Readonly<{ providerKey: string; externalKey: string }>[];
+  external_product_references: readonly Readonly<{ providerKey: string; externalKey: string }>[];
 }>;
 
 type ProviderSyncJourney = Readonly<{
@@ -3830,9 +3837,11 @@ async function waitRepresentativeCommand(
   budget: RepresentativeBudget,
 ) {
   for (;;) {
-    const job = await readCatalogJson<
-      CatalogBulkReviewJob<BulkSourceObservationPromotionResult | BulkSourceObservationReapplyResult>
-    >(page, `/api/catalog/source-observations/bulk-jobs/${encodeURIComponent(jobId)}`, budget);
+    const job = await readCatalogJson<SourceObservationBulkJob>(
+      page,
+      `/api/catalog/source-observations/bulk-jobs/${encodeURIComponent(jobId)}`,
+      budget,
+    );
     if (job.jobId !== jobId || job.observationIds.length !== 1 || job.observationIds[0] !== observationId)
       throw new EvidenceUnknown("wrong-command-observation");
     if (job.status === "failed") throw new EvidenceUnknown("command-failed");
@@ -3986,7 +3995,7 @@ async function runRepresentativeCatalog(page: Page, remainingMs: number, retry: 
       progress.current = { ...progress.current, after: catalogReadDigest(after), absoluteCount: after.length };
       if (updatedObservation.promoted_catalog_item_id !== result.outcome.catalogItemId)
         throw new EvidenceUnknown("wrong-promoted-item");
-      const item = await readCatalogJson<CatalogItemDetail>(
+      const item = await readCatalogJson<CatalogItemReadback>(
         page,
         `/api/catalog/items/${encodeURIComponent(result.outcome.catalogItemId ?? "")}`,
         budget,

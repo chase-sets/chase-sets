@@ -8566,10 +8566,12 @@ async fn batch_commands_go_to_the_batch_and_count_commands_carry_the_browsers_or
     let quote = "intent=count-quote&selectionMode=ids&scopeRecordIds=scp_paf&countCap=5";
     let mut req = post_as("staff", "/catalog/scopes/sync-batches", quote, false);
     req.headers_mut().insert(header::ORIGIN, "http://localhost:7790".parse().unwrap());
+    req.headers_mut().insert("sec-fetch-site", "same-origin".parse().unwrap());
     let (status, _, html) = pilot.send(req).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let sent = pilot.sync_calls().pop().unwrap();
     assert_eq!(sent.headers[header::ORIGIN], "http://localhost:7790");
+    assert_eq!(sent.headers["sec-fetch-site"], "same-origin");
     assert_eq!(
         serde_json::from_str::<Value>(&sent.body).unwrap(),
         json!({ "selection": { "mode": "ids", "scopeRecordIds": ["scp_paf"] }, "cap": 5 })
@@ -8580,6 +8582,18 @@ async fn batch_commands_go_to_the_batch_and_count_commands_carry_the_browsers_or
     let (status, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", quote, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{html}");
     assert!(html.contains("Batch command blocked"), "{html}");
+    // Approve, the command that spends credits: the quote it names, with the same two headers.
+    let acquire = format!("intent=count-acquire&quoteId={QUOTE_ID}&countFingerprint=fp_1");
+    let mut req = post_as("staff", "/catalog/scopes/sync-batches", &acquire, false);
+    req.headers_mut().insert(header::ORIGIN, "http://localhost:7790".parse().unwrap());
+    req.headers_mut().insert("sec-fetch-site", "same-origin".parse().unwrap());
+    let (status, _, html) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let sent = pilot.sync_calls().pop().unwrap();
+    assert_eq!(sent.path, "/api/catalog/scope-sync-batches/counts/acquire");
+    assert_eq!(serde_json::from_str::<Value>(&sent.body).unwrap(), json!({ "quoteId": QUOTE_ID, "fingerprint": "fp_1" }));
+    assert_eq!(sent.headers[header::ORIGIN], "http://localhost:7790");
+    assert_eq!(sent.headers["sec-fetch-site"], "same-origin");
     // The retained quote's address reads it.
     let (status, _, html) = pilot.send(get(&format!("/catalog/scopes/sync-batches?quoteId={QUOTE_ID}"), Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);

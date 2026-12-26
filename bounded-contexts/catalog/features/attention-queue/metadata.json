@@ -21,10 +21,7 @@
       "owner": "catalog",
       "risk": "important",
       "strategy": "snapshot-return",
-      "surfaces": [
-        "api-route:bounded-contexts/catalog/features/attention-queue/api/route.ts:POST /commands",
-        "api-client:bounded-contexts/catalog/features/attention-queue/ui/client.ts:POST H739d2b8d9de5#1"
-      ],
+      "surfaces": ["api-route:bounded-contexts/catalog/features/attention-queue/api/route.ts:POST /commands"],
       "visibleDestination": {
         "routeId": "integrations",
         "description": "The #3820 attention-queue dismiss/defer/restore actions stay on the daily integrations surface and return the committed attention-dismissal aggregate snapshot (disposition + version per item key); the next loader re-reads the attention-queue read model so a parked item never re-appears (and a restored/aged-back item re-appears) without a stale row."
