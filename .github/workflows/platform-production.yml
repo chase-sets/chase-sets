@@ -2838,62 +2838,15 @@ jobs:
           RECOVERY_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.emergency_release == true && 'fix-forward' || 'none' }}
           RECOVERY_REFERENCE: ${{ github.event_name == 'workflow_dispatch' && inputs.emergency_reference || '' }}
           ROLLBACK_READINESS_RESULT: skipped
+          RELEASE_ATTEMPT_WORKFLOW_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          staging_result="${STAGING_JOB_RESULT:-unknown}"
-          attempt_reason="staging-${staging_result}"
-          if [ "${STAGING_APPLIED:-}" = "true" ]; then
-            staging_result="success"
-            attempt_reason="staging-applied"
-          elif [ "$staging_result" = "success" ]; then
-            staging_result="skipped"
-            attempt_reason="staging-not-applied"
-          fi
-
-          attempt_result="$staging_result"
-          attempt_phase="staging"
-          superseded_by_commit=""
-          if [ "${STAGING_SUPERSEDED:-}" = "true" ]; then
-            attempt_result="skipped"
-            attempt_phase="queue"
-            attempt_reason="candidate-superseded-not-on-main-before-staging-mutation"
-            superseded_by_commit="${STAGING_SUPERSEDED_BY_COMMIT:-}"
-            RELEASE_STATE_TRANSITIONS="$(jq -cn \
-              --arg commit "$RELEASE_COMMIT" \
-              --arg pending "$superseded_by_commit" \
-              --arg mode "$RELEASE_STATE_MODE" \
-              '[
-                {type:"pending", commit:$pending, mode:"automatic"},
-                {type:"superseded", commit:$commit, supersededByCommit:$pending, mode:$mode}
-              ]')"
-          elif [ -n "${ACTIVE_RELEASE_COMMIT:-}" ]; then
-            RELEASE_STATE_TRANSITIONS="$(jq -cn \
-              --arg commit "$ACTIVE_RELEASE_COMMIT" \
-              --arg digest "$ACTIVE_IMAGE_DIGEST" \
-              --arg mode "$RELEASE_STATE_MODE" \
-              '[
-                {type:"active", commit:$commit, imageDigest:$digest, mode:$mode},
-                {type:"failed", commit:$commit, imageDigest:$digest, mode:$mode}
-              ]')"
-          else
-            RELEASE_STATE_TRANSITIONS="$(jq -cn \
-              --arg commit "$RELEASE_COMMIT" \
-              --arg mode "$RELEASE_STATE_MODE" \
-              '[{type:"candidate", commit:$commit, mode:$mode}, {type:"failed", commit:$commit, mode:$mode}]')"
-          fi
-          export RELEASE_STATE_TRANSITIONS
-
-          export STAGING_RESULT="$staging_result"
-          if [ "${CANARY_RESULT:-skipped}" = "skipped" ]; then
-            export CANARY_SKIPPED_REASON="$attempt_reason"
-          fi
-          export RELEASE_ATTEMPT_RESULT="$attempt_result"
-          export RELEASE_ATTEMPT_PHASE="$attempt_phase"
-          export RELEASE_ATTEMPT_REASON="$attempt_reason"
-          export RELEASE_ATTEMPT_SUPERSEDED_BY_COMMIT="$superseded_by_commit"
-          export RELEASE_ATTEMPT_WORKFLOW_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}"
-
-          node ./scripts/release-health.mjs
+          # The release can be older than this script, so it comes from the workflow's commit.
+          recorder="$RUNNER_TEMP/staging-release-attempt"
+          mkdir -p "$recorder"
+          git archive "$GITHUB_SHA" scripts/staging-release-attempt.mjs | tar -x -C "$recorder"
+          cd "$recorder"
+          node scripts/staging-release-attempt.mjs "$GITHUB_WORKSPACE"
 
       - name: Upload staging release health summary
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
