@@ -1641,11 +1641,13 @@ async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
 async function checkoutShortOfStock(js, theme, forcedColors = "none") {
   const page = await open(js, "reduce", theme, forcedColors);
   await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
-  for (const [name, wayOn, address] of [
-    ["short_cart", "Review buy cart", "/account/cart"],
-    ["short", "Find another listing", "/search?q=Lugia"],
+  // The cart's checkout ends cancelled, so each run has one of its own.
+  const cart = ["chk_short_cart", js ? "script" : "plain", forcedColors].join("_");
+  for (const [name, session, wayOn, address] of [
+    ["short-cart", cart, "Review buy cart", "/account/cart"],
+    ["short", "chk_short", "Find another listing", "/search?q=Lugia"],
   ]) {
-    await visit(page, "/checkout/buy/session/chk_" + name);
+    await visit(page, "/checkout/buy/session/" + session);
     const answered = page.waitForResponse((response) => response.request().method() === "POST");
     // Stripe's fields cannot load here, so send the form as Pay now sends it once they have.
     await page.locator("form:has([data-commit])").evaluate((form) => {
@@ -1675,15 +1677,15 @@ async function checkoutShortOfStock(js, theme, forcedColors = "none") {
     await assertCheckoutRouteFrame(page, wayOn);
     await assertCheckoutRouteWidths(page);
     if (forcedColors === "active") await assertCheckoutForcedColors(page, wayOn);
-    await capture(page, "checkout-" + name.replace("_", "-"), theme, js);
+    await capture(page, "checkout-" + name, theme, js);
     await page.setViewportSize({ width: 1280, height: 900 });
-    await capture(page, "checkout-" + name.replace("_", "-") + "-1280", theme, js);
+    await capture(page, "checkout-" + name + "-1280", theme, js);
     await page.setViewportSize({ width: 390, height: 844 });
-    if (name === "short_cart") {
+    if (name === "short-cart") {
       // What Pay now held for the other lines is let go on the way to the cart.
       await onward.click();
       await page.waitForURL(origin + address);
-      await visit(page, "/checkout/buy/session/chk_" + name);
+      await visit(page, "/checkout/buy/session/" + session);
       await expect(page.getByRole("heading", { name: "Checkout cancelled" })).toBeVisible();
       await expect(page.locator('main [name="intent"]')).toHaveCount(0);
       await assertCheckoutRouteWidths(page);

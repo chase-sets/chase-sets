@@ -1475,7 +1475,7 @@ fn checkout_session(id: &str) -> Value {
         }
         "chk_cancelled" => session["cancelled_at"] = json!("2026-10-28T00:00:00.000Z"),
         // Lugia came from the buyer's cart, not from Buy now.
-        "chk_short_cart" => {
+        id if id.starts_with("chk_short_cart") => {
             session["source_type"] = json!("cart");
             session["lines"][0]["cartLineId"] = json!("cln_lugia");
         }
