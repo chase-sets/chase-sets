@@ -1054,13 +1054,7 @@ export const contextManifest = {
     "request-support": {
       classification: "support",
       purpose: "Provide Pricing request HTTP client composition for route loaders and composition seams.",
-      expectedConsumers: [
-        "bulk-reprice-ingestion",
-        "pricing-health",
-        "recommendations",
-        "repricing-engine",
-        "repricing-policies",
-      ],
+      expectedConsumers: ["bulk-reprice-ingestion", "recommendations", "repricing-engine", "repricing-policies"],
       crossCuttingRuntimeComposition: true,
     },
     routes: {
