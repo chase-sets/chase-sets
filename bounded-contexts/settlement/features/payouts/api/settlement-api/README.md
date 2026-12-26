@@ -35,7 +35,9 @@ The host relays every other request under `/api/settlement`: all writes, and the
 2. `/provider-health` tells how the TypeScript API's own Stripe connection is set up.
 3. `/payouts/reconciliation/jobs/{jobId}/events` is a stream.
 4. `/wallet/staging-proof-credits/{accountId}` is for staging only.
-5. `/clearance-policy` and `/payout-bounds-policy` are the policy documents every context has.
+5. `/wallet/prepaid/attention` and `/wallet/prepaid/accounts/{accountId}` are for operators, and
+   Prepaid Balance is off.
+6. `/clearance-policy` and `/payout-bounds-policy` are the policy documents every context has.
 
 ## Who may read what
 
@@ -60,7 +62,8 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
 2. `settlement_payout_pages`, `settlement_payout_readiness_pages`,
    `settlement_provider_idempotency_keys`, `settlement_provider_operations`,
    `settlement_reconciliation_runs` and `settlement_payout_reconciliation_jobs`.
-3. `platform_policy_documents`, for the payout bounds, and `event_store_events`, for review holds.
+3. `platform_policy_documents`, for the payout bounds, and `event_store_events`, for review holds
+   and for what a wallet with money added by card can spend.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 

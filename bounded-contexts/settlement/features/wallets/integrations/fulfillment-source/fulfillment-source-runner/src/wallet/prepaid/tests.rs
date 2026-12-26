@@ -514,6 +514,30 @@ fn a_wallet_without_added_funds_writes_what_it_always_did() {
         .stands([5000, 0, 8500, 3500], &[]);
 }
 
+/// Of 30.00 added and 50.00 earned.
+#[test]
+fn a_purchase_can_take_what_nothing_set_aside() {
+    let both = [("wfp_1", "10.00"), ("wfp_2", "20.00")];
+    let withdrawn = |amount| posted("led_out", "debit", amount, 4, json!({ "kind": "payout" }));
+    for (since, left) in [
+        (vec![], "80.00"),
+        (vec![placed("hold_1", "35.00", &both)], "45.00"),
+        (
+            vec![placed("hold_1", "35.00", &both), released("hold_1", "35.00")],
+            "80.00",
+        ),
+        (vec![refund(REFUND_RESERVED, "wfp_1", "6.00")], "74.00"),
+        // A lot that a dispute waits on buys nothing.
+        (vec![lost("4.00", "15.00")], "70.00"),
+        // Money owed comes off what was added.
+        (vec![withdrawn("60.00")], "20.00"),
+        (vec![withdrawn("90.00")], "0.00"),
+    ] {
+        let stream = Stream::new().and(since);
+        assert_eq!(fold(&stream.0).unwrap().spendable(), left, "{:?}", stream.0);
+    }
+}
+
 /// A fact repeats the amounts it takes from another one, so a form this port
 /// would not write again stalls the group.
 #[test]

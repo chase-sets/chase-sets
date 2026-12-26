@@ -170,6 +170,16 @@ impl Wallet {
         (lot.left - self.set_aside(&lot.funding)).max(0)
     }
 
+    /// `walletSpendableBalanceAmount`: what a purchase can take. It is what nothing
+    /// set aside in the open lots, and available balance less what holds reserve of
+    /// it, which money owed lowers.
+    pub fn spendable(&self) -> String {
+        let lots = self.added.lots.iter();
+        let open = lots.filter(|lot| !self.added.closed(&lot.funding));
+        let added: i64 = open.map(|lot| self.unreserved(lot)).sum();
+        format_cents((added + self.available - self.held).max(0))
+    }
+
     /// The portions an entry moves, and what they are of. The rest of its amount is
     /// the other balances'.
     pub(super) fn portions<'a>(

@@ -1,9 +1,11 @@
 //! An account's wallet, its ledger and what an adjustment did to it: `wallets/read-model/queries.ts`
 //! and `wallet-adjustment-queries.ts`.
 
-use crate::{Stop, count, list, not_found, objects, one, page::Page};
-use chase_sets_event_store::{DbError, Session, Type};
+use crate::{Stop, count, list, money, not_found, objects, one, page::Page};
+use chase_sets_api_mounts::Failed;
+use chase_sets_event_store::{DbError, Session, Type, column};
 use chase_sets_projection_runner::js;
+use chase_sets_settlement_fulfillment_source_runner::wallet::{Wallet, stream};
 use serde_json::{Value, json};
 
 const WALLET: &str = concat!(
@@ -13,6 +15,7 @@ const WALLET: &str = concat!(
         currency_code,
         pending_balance_amount text,
         available_balance_amount text,
+        prepaid_balance_amount text,
         total_credited_amount text,
         total_debited_amount text,
         negative_balance_status,
@@ -41,6 +44,7 @@ const ENTRIES: &str = concat!(
         posted_at time,
         available_at time,
         updated_at time,
+        prepaid_amount text,
         adjustment_id,
         adjustment_display_reference,
         adjustment_status,
@@ -92,6 +96,7 @@ pub async fn read(db: &mut Session, account: &str) -> Result<Value, DbError> {
             "currency_code": "usd",
             "pending_balance_amount": "0.00",
             "available_balance_amount": "0.00",
+            "prepaid_balance_amount": "0.00",
             "total_credited_amount": "0.00",
             "total_debited_amount": "0.00",
             "negative_balance_status": "in-good-standing",
@@ -101,6 +106,44 @@ pub async fn read(db: &mut Session, account: &str) -> Result<Value, DbError> {
             "updated_at": null,
         })
     }))
+}
+
+/// A page of the wallet's own stream after a version.
+const HISTORY: &str = "SELECT stream_version, event_type, payload FROM event_store_events \
+    WHERE stream_id = $1 AND stream_version > $2 ORDER BY stream_version LIMIT 500";
+
+/// `GET /wallet`: the wallet, and the one figure a page can offer for a purchase.
+pub async fn own(db: &mut Session, account: &str) -> Result<Value, Stop> {
+    let mut wallet = read(db, account).await?;
+    wallet["spendable_balance_amount"] = spendable(db, &wallet).await?.into();
+    Ok(wallet)
+}
+
+/// `getSpendableBalanceAmount`: only a wallet that holds money added by card sets some of it aside,
+/// and its stream says what.
+pub async fn spendable(db: &mut Session, wallet: &Value) -> Result<String, Stop> {
+    let text = |name: &str| wallet[name].as_str().unwrap_or_default();
+    if money::stored(text("prepaid_balance_amount"))? <= 0 {
+        return Ok(text("available_balance_amount").to_owned());
+    }
+    let stream = stream(text("account_id"));
+    let (mut wallet, mut version) = (Wallet::default(), 0_i64);
+    loop {
+        let after = version;
+        let events = db
+            .query(HISTORY, &[(&stream, Type::TEXT), (&after, Type::INT8)])
+            .await?;
+        for event in events {
+            version = column(&event, 0)?;
+            let (kind, payload): (String, Value) = (column(&event, 1)?, column(&event, 2)?);
+            wallet
+                .apply(&kind, &payload)
+                .map_err(|_| Failed("a wallet's events could not be read".into()))?;
+        }
+        if version == after {
+            return Ok(wallet.spendable());
+        }
+    }
 }
 
 /// `listWalletEntries`: as operators read them.
