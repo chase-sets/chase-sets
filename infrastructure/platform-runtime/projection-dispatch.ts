@@ -189,10 +189,10 @@ export async function rebuiltPositions(
 /**
  * Whether a subscription's durable writer receipt matches its status: the
  * checkpoint is at the status position and its recovery marker covers it. A
- * checkpoint that has never moved from 0 needs no marker, as the runtime's and
- * the native host's recovery checks treat it: no event was applied, so neither a
- * source with no facts yet nor a crash that truncated the UNLOGGED marker table
- * leaves anything to recover.
+ * checkpoint that has never moved from 0 needs no marker: the status read has already
+ * required recovery if events were applied without one, so neither a source with no
+ * facts yet nor a crash that truncated the UNLOGGED marker table leaves anything to
+ * recover.
  */
 export function writerReceiptCurrent(
   writer: Readonly<{ position: string; marker: string | null }> | undefined,

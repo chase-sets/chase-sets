@@ -112,13 +112,34 @@ const subscriptionCheckpointRecoveryJoinSql = `FROM ${SUBSCRIPTION_CHECKPOINTS_T
        ON recovery.projection_kind = 'subscription'
       AND recovery.projection_key = checkpoint.checkpoint_key`;
 
+// Ordered so that the plan reads one entry of the (projection_key, status, updated_at) index;
+// a plain EXISTS can scan the whole ledger.
+const subscriptionAppliedSql = (projectionKeySql: string) => `(
+      SELECT application.updated_at
+      FROM event_subscription_applications AS application
+      WHERE application.projection_key = ${projectionKeySql} AND application.status = 'applied'
+      ORDER BY application.updated_at
+      LIMIT 1
+    ) IS NOT NULL`;
+
+/**
+ * Whether a crash emptied the rows of any of these subscriptions: its marker is behind a moved
+ * checkpoint, or is missing although events were applied before the first checkpoint moved.
+ */
 export function subscriptionCheckpointsRequireRecoverySql(parameterIndex: number): string {
   return `EXISTS (
     SELECT 1
-    ${subscriptionCheckpointRecoveryJoinSql}
-    WHERE checkpoint.checkpoint_key = ANY($${parameterIndex}::text[])
-      AND checkpoint.last_global_position > 0
-      AND (recovery.last_global_position IS NULL OR recovery.last_global_position < checkpoint.last_global_position)
+    FROM unnest($${parameterIndex}::text[]) AS requested(checkpoint_key)
+    LEFT JOIN ${SUBSCRIPTION_CHECKPOINTS_TABLE} AS checkpoint
+      ON checkpoint.checkpoint_key = requested.checkpoint_key
+    LEFT JOIN ${PROJECTION_RECOVERY_MARKERS_TABLE} AS recovery
+      ON recovery.projection_kind = 'subscription'
+     AND recovery.projection_key = requested.checkpoint_key
+    WHERE CASE
+      WHEN checkpoint.last_global_position > 0
+        THEN recovery.last_global_position IS NULL OR recovery.last_global_position < checkpoint.last_global_position
+      ELSE recovery.last_global_position IS NULL AND ${subscriptionAppliedSql("requested.checkpoint_key")}
+    END
   )`;
 }
 
@@ -209,6 +230,38 @@ export async function loadSubscriptionCheckpointRecoveryState(
     : { checkpoint: null, recoveryRequired: false, missingZeroMarker: false };
 }
 
+/**
+ * The recovery state a run decides on. Until the first checkpoint moves, only a missing marker
+ * tells a crash from a worker that stopped after applying events: each run writes the marker
+ * before it applies any, and a crash truncates it together with the rows those events wrote.
+ */
+export async function loadSubscriptionRecoveryState(
+  db: PgQueryable,
+  checkpointKey: string,
+): Promise<SubscriptionCheckpointRecoveryState> {
+  const state = await loadSubscriptionCheckpointRecoveryState(db, checkpointKey);
+  if (state.checkpoint !== null && !state.missingZeroMarker) return state;
+  // One statement, so an application is never seen without the marker written before it.
+  const { rows } = await db.query<
+    Readonly<{ recovery_global_position: string | number | bigint | null; applied: boolean }>
+  >(
+    `SELECT (
+       SELECT last_global_position
+       FROM ${PROJECTION_RECOVERY_MARKERS_TABLE}
+       WHERE projection_kind = 'subscription' AND projection_key = $1
+     ) AS recovery_global_position,
+     ${subscriptionAppliedSql("$1")} AS applied`,
+    [checkpointKey],
+  );
+  const missingMarker = rows[0]?.recovery_global_position === null;
+  const applied = rows[0]?.applied === true;
+  return {
+    checkpoint: state.checkpoint,
+    recoveryRequired: missingMarker && applied,
+    missingZeroMarker: missingMarker && !applied,
+  };
+}
+
 /** The recovery state of each stored checkpoint among the given keys, in one read. */
 export async function loadSubscriptionCheckpointRecoveryStates(
   db: PgQueryable,
@@ -240,29 +293,38 @@ function parseSubscriptionCheckpointRecoveryState(
 }
 
 /**
- * Writes the marker a crash truncated from a checkpoint still at 0. Such a checkpoint needs no
- * recovery, but freshness reads join the marker and stay unproven without it. It only ever inserts,
- * and only at 0, so a caller without the group lease cannot vouch for a checkpoint that has moved.
+ * Writes the zero marker of a subscription whose checkpoint is absent or still at 0. Freshness reads
+ * join it, and its loss is what later shows that a crash emptied rows applied before the first
+ * checkpoint. It only ever inserts, and never once the checkpoint has moved or an event was applied,
+ * so a caller without the group lease cannot vouch for rows a crash emptied.
  */
+export async function writeZeroSubscriptionRecoveryMarker(db: PgQueryable, checkpointKey: string): Promise<void> {
+  // Recheck under the checkpoint row lock; the caller's earlier read may be stale.
+  await db.query(
+    `INSERT INTO ${PROJECTION_RECOVERY_MARKERS_TABLE} (
+       projection_kind, projection_key, last_global_position, updated_at
+     )
+     WITH checkpoint AS MATERIALIZED (
+       SELECT last_global_position
+       FROM ${SUBSCRIPTION_CHECKPOINTS_TABLE}
+       WHERE checkpoint_key = $1
+       FOR UPDATE
+     )
+     SELECT 'subscription', $1::text, 0, now()
+     WHERE NOT EXISTS (SELECT 1 FROM checkpoint WHERE last_global_position > 0)
+       AND NOT (${subscriptionAppliedSql("$1")})
+     ON CONFLICT (projection_kind, projection_key) DO NOTHING`,
+    [checkpointKey],
+  );
+}
+
+/** Writes back the marker a crash truncated from a checkpoint still at 0. */
 export async function restoreZeroSubscriptionRecoveryMarker(
   db: PgTransactionalPool,
   checkpointKey: string,
   context?: ProjectionRunContext,
 ): Promise<void> {
-  await withProjectionTransaction(db, context, async (client) => {
-    // Recheck under the checkpoint row lock; the caller's earlier read may be stale.
-    await client.query(
-      `INSERT INTO ${PROJECTION_RECOVERY_MARKERS_TABLE} (
-       projection_kind, projection_key, last_global_position, updated_at
-     )
-     SELECT 'subscription', checkpoint_key, last_global_position, now()
-     FROM ${SUBSCRIPTION_CHECKPOINTS_TABLE}
-     WHERE checkpoint_key = $1 AND last_global_position = 0
-     FOR UPDATE
-     ON CONFLICT (projection_kind, projection_key) DO NOTHING`,
-      [checkpointKey],
-    );
-  });
+  await withProjectionTransaction(db, context, (client) => writeZeroSubscriptionRecoveryMarker(client, checkpointKey));
 }
 
 export async function saveSubscriptionCheckpoint(
@@ -746,6 +808,7 @@ export async function claimSubscriptionApplication(
  * Claims an application only when inline execution cannot overtake the stream or
  * an existing applier. Unlike the runner claim, this never locks or rewrites an
  * existing ledger row; contention and every non-applied row defer to the runner.
+ * The first claim before any checkpoint moved also writes the zero recovery marker, as a run does.
  */
 export async function claimInlineSubscriptionApplication(
   db: PgQueryable,
@@ -817,6 +880,20 @@ export async function claimInlineSubscriptionApplication(
        ON CONFLICT (projection_key, event_id)
        DO NOTHING
        RETURNING status
+     ),
+     zero_marker AS (
+       INSERT INTO ${PROJECTION_RECOVERY_MARKERS_TABLE} (
+         projection_kind,
+         projection_key,
+         last_global_position,
+         updated_at
+       )
+       SELECT 'subscription', $1, 0, now()
+       FROM claimed
+       WHERE COALESCE((SELECT last_global_position FROM checkpoint), 0) = 0
+         AND NOT (${subscriptionAppliedSql("$1")})
+       ON CONFLICT (projection_kind, projection_key)
+       DO NOTHING
      ),
      current_application AS (
        SELECT status

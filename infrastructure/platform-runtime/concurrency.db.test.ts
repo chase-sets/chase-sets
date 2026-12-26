@@ -4018,6 +4018,88 @@ describe("projection-group-recovery-marker Postgres", () => {
     expect(rows.rows).toEqual([{ item_id: "marker.rebuild" }]);
   });
 
+  describe.each(["absent", "zero"] as const)(
+    "stopped before the first checkpoint save (checkpoint=%s)",
+    (checkpoint) => {
+      const streams = ["marker.a", "marker.b", "marker.c"];
+      const checkpoints = checkpoint === "zero" ? ["0"] : [];
+      const readItems = async () => {
+        const result = await pools.marker.query("SELECT item_id FROM worker_marker_items ORDER BY item_id");
+        return result.rows.map((row) => row.item_id);
+      };
+      const readCheckpoints = async () => {
+        const result = await pools.marker.query(
+          "SELECT last_global_position::text AS position FROM event_subscription_checkpoints",
+        );
+        return result.rows.map((row) => row.position);
+      };
+      // A database crash empties the unlogged tables and keeps the logged ones.
+      const crashDatabase = () => pools.marker.query("TRUNCATE worker_marker_items, event_projection_recovery_markers");
+      const applyWithoutCheckpoint = async () => {
+        await pools.marker.query(
+          "ALTER TABLE event_subscription_checkpoints ADD CONSTRAINT stop_before_checkpoint CHECK (last_global_position = 0)",
+        );
+        await expect(createProjectionGroupWorkerRunner(makeGroup()).runOnce()).rejects.toThrow(
+          "stop_before_checkpoint",
+        );
+        await pools.marker.query("ALTER TABLE event_subscription_checkpoints DROP CONSTRAINT stop_before_checkpoint");
+        const applied = await pools.marker.query("SELECT status FROM event_subscription_applications");
+        expect(applied.rows).toEqual(streams.map(() => ({ status: "applied" })));
+        expect(await readItems()).toEqual(streams);
+        expect(await readCheckpoints()).toEqual(checkpoints);
+      };
+
+      beforeEach(async () => {
+        if (checkpoint === "zero") await createProjectionGroupWorkerRunner(makeGroup()).runOnce();
+        expect(await readCheckpoints()).toEqual(checkpoints);
+        const store = createPostgresEventStore({ pool: pools.marker });
+        for (const streamId of streams)
+          await store.appendToStream({
+            streamId,
+            expectedVersion: "no_stream",
+            events: [{ eventType: "marker.recorded", payload: {} }],
+            context: {
+              tenantId: "tenant_test" as never,
+              audit: { performedByUserId: "user_test" as never, forAccountId: "account_test" as never },
+            },
+          });
+      });
+
+      it("recovers every row a database crash emptied", async () => {
+        await applyWithoutCheckpoint();
+        await crashDatabase();
+        const group = makeGroup();
+        // Restoring the marker here would hide the loss.
+        await restoreZeroSubscriptionRecoveryMarker(pools.marker, group.subscriptionRunners[0].checkpointKey);
+        expect((await pools.marker.query("SELECT 1 FROM event_projection_recovery_markers")).rows).toEqual([]);
+        await group.subscriptionRunners[0].refreshStatus();
+        expect(group.getStatus().recoveryRequired).toBe(true);
+        const worker = createProjectionGroupWorkerRunner(group);
+        await worker.runOnce();
+        expect(await readItems()).toEqual(streams);
+        await worker.runOnce();
+        expect(await readItems()).toEqual(streams);
+        expect(await readRebuild()).toMatchObject({ rebuilding_generation: null, state: "active" });
+      });
+
+      it("keeps its rows without a reset when only the worker stopped", async () => {
+        await applyWithoutCheckpoint();
+        await createProjectionGroupWorkerRunner(makeGroup()).runOnce();
+        expect(await readItems()).toEqual(streams);
+        expect(await truncateCount()).toBe(0);
+      });
+
+      it("needs no reset after a database crash when nothing was applied", async () => {
+        await crashDatabase();
+        const truncates = await truncateCount();
+        const worker = createProjectionGroupWorkerRunner(makeGroup());
+        await expect(worker.runOnce()).resolves.toMatchObject({ processed: streams.length });
+        expect(await readItems()).toEqual(streams);
+        expect(await truncateCount()).toBe(truncates);
+      });
+    },
+  );
+
   it("restores the zero recovery marker on an empty source without resetting the group", async () => {
     const group = makeGroup();
     const { checkpointKey } = group.subscriptionRunners[0];
@@ -4196,5 +4278,179 @@ describe("projection-group-recovery-marker Postgres", () => {
     await expect(read()).resolves.toEqual({ activeGeneration: "4", rebuildingGeneration: null, state: "active" });
     await restarted.runOnce();
     await expect(read()).resolves.toEqual({ activeGeneration: "4", rebuildingGeneration: null, state: "active" });
+  });
+});
+
+describe("projection-group-recovery-reaction Postgres", () => {
+  const sources = ["reactor", "source"] as const;
+  let pools: Readonly<Record<(typeof sources)[number], PgTransactionalPool>>;
+  const reactor = defineBoundedContextModule({
+    manifest: {
+      contextName: "reactor",
+      apiBasePath: "/reactor",
+      streamPrefix: "reactor.",
+      eventReactions: sources.map((sourceContextName) => ({
+        sourceContextName,
+        reactionName: "worker-reaction",
+        subscriptionVersion: 1,
+        reactionHandlerSetNames: ["worker-reaction"],
+        eventTypes: [`${sourceContextName}.recorded`],
+        streamPrefixes: [`${sourceContextName}.`],
+      })),
+      projectionGroups: [
+        {
+          projectionName: "worker-reaction",
+          handlerKind: "reaction",
+          sourceContextNames: [...sources],
+          ownedTables: [],
+          sideEffectOnly: true,
+        },
+      ],
+    },
+    // One row per handled event, so a replay shows as repeated effects.
+    schemaSql: "CREATE TABLE reactor_effects (source text NOT NULL, stream_id text NOT NULL);",
+    createServices: () => ({}),
+    buildApis: () => [],
+    buildSubscriptions: () =>
+      sources.map((sourceContextName) => ({
+        subscriptionName: `reactor.${sourceContextName}`,
+        handlerKind: "reaction" as const,
+        projectionName: "worker-reaction",
+        sourceContextName,
+        subscriptionVersion: 1,
+        eventTypes: [`${sourceContextName}.recorded`],
+        streamPrefixes: [`${sourceContextName}.`],
+        handlers: {
+          [`${sourceContextName}.recorded`]: async (
+            event: Parameters<ProjectorHandler>[0],
+            context?: Parameters<ProjectorHandler>[1],
+          ) => {
+            await context!.db!.query("INSERT INTO reactor_effects VALUES ($1, $2)", [
+              sourceContextName,
+              event.streamId,
+            ]);
+          },
+        },
+      })),
+  });
+  const source = defineBoundedContextModule({
+    manifest: { contextName: "source", apiBasePath: "/source", streamPrefix: "source." },
+    schemaSql: "",
+    createServices: () => ({}),
+    buildApis: () => [],
+  });
+  /** One worker process: its own group, so its own cached status. */
+  const makeWorker = () => {
+    const group = createMountedContextTestRuntime([
+      { contextName: "reactor", module: reactor, pool: pools.reactor, ports: {} },
+      { contextName: "source", module: source, pool: pools.source, ports: {}, mountRole: "source-only" },
+    ]).projectionGroups[0]!;
+    return { group, worker: createProjectionGroupWorkerRunner(group) };
+  };
+  const readEffects = async () => {
+    const result = await pools.reactor.query<{ source: string; count: number }>(
+      "SELECT source, count(*)::int AS count FROM reactor_effects GROUP BY source",
+    );
+    return Object.fromEntries(result.rows.map((row) => [row.source, row.count]));
+  };
+  const readGeneration = () =>
+    loadProjectionGroupGeneration(pools.reactor, {
+      targetContextName: "reactor",
+      projectionName: "worker-reaction",
+    });
+  const memberKey = "worker-reaction:reactor:v1";
+
+  beforeAll(async () => {
+    if (!adminDatabaseUrl) throw new Error("TEST_DATABASE_URL is required for reaction recovery DB tests.");
+    const urls = createMultiContextTestDatabaseUrls(adminDatabaseUrl, [...sources], "worker_reaction");
+    await ensureMultiContextTestDatabases(adminDatabaseUrl, urls);
+    pools = createMultiContextTestPools(urls);
+  });
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(reactor, pools.reactor);
+    await bootstrapContextDatabase(source, pools.source);
+    for (const [contextName, count] of [
+      ["reactor", 3],
+      ["source", 1],
+    ] as const)
+      for (let index = 0; index < count; index += 1)
+        await createPostgresEventStore({ pool: pools[contextName] }).appendToStream({
+          streamId: `${contextName}.${index}`,
+          expectedVersion: "no_stream",
+          events: [{ eventType: `${contextName}.recorded`, payload: {} }],
+          context: {
+            tenantId: "tenant_test" as never,
+            audit: { performedByUserId: "user_test" as never, forAccountId: "account_test" as never },
+          },
+        });
+    const { worker } = makeWorker();
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 4 });
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(await readEffects()).toEqual({ reactor: 3, source: 1 });
+  });
+  afterAll(async () => {
+    if (pools) await closeMultiContextTestPools(pools);
+  });
+
+  it("does not reset a healthy group on a status read before another worker saved its first checkpoint", async () => {
+    // An older build applies its first events without a marker, and saves both rows at the end of its pass.
+    await pools.reactor.query(`CREATE TABLE held_checkpoint AS SELECT * FROM event_subscription_checkpoints;
+      CREATE TABLE held_marker AS SELECT * FROM event_projection_recovery_markers;
+      DELETE FROM event_subscription_checkpoints; DELETE FROM event_projection_recovery_markers;`);
+    const { group, worker } = makeWorker();
+    await worker.refreshPriority!();
+    expect(group.getStatus().recoveryRequired).toBe(true);
+    await pools.reactor.query(`INSERT INTO event_subscription_checkpoints SELECT * FROM held_checkpoint;
+      INSERT INTO event_projection_recovery_markers SELECT * FROM held_marker;`);
+    const generation = await readGeneration();
+
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(await readEffects()).toEqual({ reactor: 3, source: 1 });
+    expect(await readGeneration()).toEqual(generation);
+    expect(group.getStatus().recoveryRequired).toBe(false);
+  });
+
+  it.each([1, 2])("does not repeat a recovery another worker has run for %s pass(es)", async (passes) => {
+    await pools.reactor.query("TRUNCATE event_projection_recovery_markers");
+    const first = makeWorker();
+    const second = makeWorker();
+    for (const { group, worker } of [first, second]) {
+      await worker.refreshPriority!();
+      expect(group.getStatus().recoveryRequired).toBe(true);
+    }
+    for (let pass = 0; pass < passes; pass += 1) await first.worker.runOnce();
+    expect(await readEffects()).toEqual({ reactor: 6, source: 2 });
+    const { rebuildingGeneration, activeGeneration } = (await readGeneration())!;
+
+    await expect(second.worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(await readEffects()).toEqual({ reactor: 6, source: 2 });
+    expect(await readGeneration()).toEqual({
+      activeGeneration: rebuildingGeneration ?? activeGeneration,
+      rebuildingGeneration: null,
+      state: "active",
+    });
+  });
+
+  it("replays the healthy member too when only one member of a reaction group lost its rows", async () => {
+    await pools.reactor.query("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key = $1", [memberKey]);
+    await pools.reactor.query("DELETE FROM event_projection_recovery_markers WHERE projection_key = $1", [memberKey]);
+    const { group, worker } = makeWorker();
+    await worker.refreshPriority!();
+    expect(
+      Object.fromEntries(
+        group.getStatus().subscriptions.map((member) => [member.sourceContextName, member.recoveryRequired]),
+      ),
+    ).toEqual({ reactor: true, source: false });
+
+    // The reset covers the group: the healthy member handles its events again, and effects already
+    // recorded stay. Only a handler that recognises its earlier effect avoids repeating it.
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 4 });
+    expect(await readEffects()).toEqual({ reactor: 6, source: 2 });
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(await readEffects()).toEqual({ reactor: 6, source: 2 });
+    expect(await readGeneration()).toMatchObject({ rebuildingGeneration: null, state: "active" });
+    expect(group.getStatus()).toMatchObject({ recoveryRequired: false, caughtUp: true });
   });
 });
