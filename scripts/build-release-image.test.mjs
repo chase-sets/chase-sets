@@ -54,7 +54,7 @@ function build({ env = {}, registry = "chase-sets", images = {}, fail = [] } = {
       return stored[args[3]] ? done(`${stored[args[3]]}\n`) : { exit: 1, stdout: "" };
     }
     if (call.startsWith("docker buildx imagetools create ")) stored[args[4]] ??= stored[args[5]];
-    if (call.startsWith("git rev-parse ")) return done(`${"e".repeat(40)}\n`);
+    if (call === "git rev-parse HEAD^{tree}") return done(`${"e".repeat(40)}\n`);
     if (call.startsWith("git rev-list ")) return done(`${earlier.join("\n")}\n`);
     return done();
   };
@@ -89,6 +89,13 @@ describe("release image", () => {
     expect(result.writes).toEqual([gate, promote]);
     expect(existsSync(join(root, "artifacts/release-health"))).toBe(true);
     expect(result.logs).toEqual([expect.stringContaining("skipping rebuild and boot smoke")]);
+  });
+
+  it("uses the account's own registry when its name is not the fallback's", () => {
+    const own = (name) => name.replaceAll("/chase-sets/", "/other/");
+    const result = build({ registry: "other", images: { [own(treeImage)]: digest } });
+    expect(result.outputs).toEqual({ image: own(image), built: "false" });
+    expect(result.writes).toEqual([gate.replace("--registry=chase-sets", "--registry=other"), own(promote)]);
   });
 
   it.each([
@@ -146,7 +153,8 @@ describe("release image", () => {
     const found = build({ env, images: { [image]: digest } });
     expect(found.outputs).toEqual({ image, built: "false" });
     expect(found.calls).toContain("doctl registry login --expiry-seconds 3600 --read-only=true");
-    for (const options of [{ registry: "" }, { registry: "other" }, { images: { [treeImage]: digest } }]) {
+    const elsewhere = { registry: "other", images: { [image.replace("/chase-sets/", "/other/")]: digest } };
+    for (const options of [{ registry: "" }, elsewhere, { images: { [treeImage]: digest } }]) {
       const refused = build({ env, ...options });
       expect(refused.error).toMatch(/^Staging-only recovery /);
       expect(refused.writes).toEqual([]);
