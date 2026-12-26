@@ -175,6 +175,49 @@ describe("ordering order read-model queries", () => {
     expect(sale.queries.some((sql) => sql.includes("FROM ordering_payment_deadline_inputs"))).toBe(false);
   });
 
+  it("leaves the seller's side of an order out of every purchase read", async () => {
+    const sellerOrder = {
+      marketplace_sales_fee_amount: "2.00",
+      protection_allowance_amount: "0.20",
+      seller_item_net_amount: "18.00",
+      seller_net_amount: "18.00",
+      seller_payout_amount: "22.99",
+      shipping_allowance_amount: "0.30",
+      shipping_allowance_percentage_bps: 250,
+      shipping_origin_snapshot: { line1: "2 Main St" },
+      terms_agreement_id: "cta_1",
+      terms_resolved_at: "2026-07-10T00:00:00.000Z",
+      terms_schedule_id: "cts_1",
+    };
+    const queries: string[] = [];
+    const db = {
+      query: async <T>(sql: string) => {
+        queries.push(sql);
+        return {
+          rows: (sql.includes("SELECT COUNT(*) AS count")
+            ? [{ count: "1" }]
+            : sql.includes("FROM ordering_order_pages AS page")
+              ? [{ order_id: "ord_1", total_amount: "24.99", ...sellerOrder }]
+              : []) as T[],
+        };
+      },
+    } satisfies PgQueryable;
+
+    expect(await listPurchases(db, { buyerAccountId: "acc_1" })).toEqual({
+      items: [{ order_id: "ord_1", total_amount: "24.99" }],
+      total: 1,
+    });
+    const purchase = await getPurchase(db, "ord_1", "acc_1");
+    expect(purchase).toMatchObject({ order_id: "ord_1", total_amount: "24.99", lines: [] });
+    for (const field of [...Object.keys(sellerOrder), "inventory_holds"]) {
+      expect(purchase).not.toHaveProperty(field);
+    }
+    expect(queries.join("\n")).not.toMatch(/ordering_order_hold_pages|seller_net_unit_amount/);
+
+    await expect(getSale(db, "ord_1", "acc_1")).resolves.toMatchObject({ ...sellerOrder, inventory_holds: [] });
+    expect((await listSales(db, { sellerAccountId: "acc_1" })).items[0]).toMatchObject(sellerOrder);
+  });
+
   it("looks accepted offers up by buyer, and asks nothing when no offer is named", async () => {
     const queries: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     const rows = [{ offer_id: "off_1", order_id: "ord_1" }];

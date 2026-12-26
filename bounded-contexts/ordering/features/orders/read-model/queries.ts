@@ -137,8 +137,38 @@ export type OrderingOrderDetailRow = OrderingOrderListRow &
     money_timeline: OrderingOrderMoneyTimeline;
   }>;
 
-export type OrderingPurchaseDetailRow = OrderingOrderDetailRow &
+/** What only the seller is answered about an order: its fees and earnings, their terms, and where it ships from. */
+const sellerOrderFields = [
+  "shipping_allowance_amount",
+  "shipping_allowance_percentage_bps",
+  "protection_allowance_amount",
+  "marketplace_sales_fee_amount",
+  "seller_net_amount",
+  "seller_item_net_amount",
+  "seller_payout_amount",
+  "terms_schedule_id",
+  "terms_agreement_id",
+  "terms_resolved_at",
+  "shipping_origin_snapshot",
+] as const satisfies readonly (keyof OrderingOrderListRow)[];
+
+type SellerOrderLineField =
+  | "marketplace_sales_fee_percentage_bps"
+  | "marketplace_sales_fee_fixed_amount"
+  | "marketplace_sales_fee_cap_amount"
+  | "marketplace_sales_fee_unit_amount"
+  | "marketplace_sales_fee_total_amount"
+  | "seller_net_unit_amount"
+  | "seller_net_total_amount";
+
+export type OrderingPurchaseListRow = Omit<OrderingOrderListRow, (typeof sellerOrderFields)[number]>;
+
+export type OrderingPurchaseLineRow = Omit<OrderingOrderLineRow, SellerOrderLineField>;
+
+export type OrderingPurchaseDetailRow = OrderingPurchaseListRow &
   Readonly<{
+    lines: readonly OrderingPurchaseLineRow[];
+    money_timeline: OrderingOrderMoneyTimeline;
     /** The latest payment started for this order. It may still be unconfirmed, or have failed. */
     payment_id: string | null;
   }>;
@@ -335,7 +365,18 @@ const baseOrderSelect = `
     ON payment_deadline.order_id = page.order_id
 `;
 
-function mapOrderLine(row: OrderLinePageRow, photoDelivery: ListingPhotoDelivery | undefined): OrderingOrderLineRow {
+type PurchaseLinePageRow = Omit<OrderLinePageRow, SellerOrderLineField>;
+
+/** The order as its buyer reads it. */
+function buyerOrder(row: BaseOrderPageRow): OrderingPurchaseListRow {
+  const purchase: { -readonly [Field in keyof BaseOrderPageRow]?: BaseOrderPageRow[Field] } = { ...row };
+  for (const field of sellerOrderFields) {
+    delete purchase[field];
+  }
+  return purchase as OrderingPurchaseListRow;
+}
+
+function mapOrderLine<Row extends PurchaseLinePageRow>(row: Row, photoDelivery: ListingPhotoDelivery | undefined) {
   const { listing_evidence_snapshot, ...safeRow } = row;
   return {
     ...safeRow,
@@ -401,7 +442,7 @@ async function getOrderMoneyTimeline(db: PgQueryable, orderId: string): Promise<
 export async function listPurchases(
   db: PgQueryable,
   params: Readonly<{ buyerAccountId: string; limit?: number; offset?: number }>,
-): Promise<{ items: OrderingOrderListRow[]; total: number }> {
+): Promise<{ items: OrderingPurchaseListRow[]; total: number }> {
   const limit = Math.max(1, Math.min(params.limit ?? 50, 250));
   const offset = Math.max(0, params.offset ?? 0);
 
@@ -422,7 +463,7 @@ export async function listPurchases(
   ]);
 
   return {
-    items: itemsResult.rows,
+    items: itemsResult.rows.map(buyerOrder),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
@@ -480,8 +521,8 @@ export async function getPurchase(
     return null;
   }
 
-  const [linesResult, holdsResult, moneyTimeline, paymentResult] = await Promise.all([
-    db.query<OrderLinePageRow>(
+  const [linesResult, moneyTimeline, paymentResult] = await Promise.all([
+    db.query<PurchaseLinePageRow>(
       `SELECT
          line_id,
          listing_id,
@@ -495,31 +536,10 @@ export async function getPurchase(
          unit_price_amount::text AS unit_price_amount,
          quantity,
          line_total_amount::text AS line_total_amount,
-         marketplace_sales_fee_percentage_bps,
-         marketplace_sales_fee_fixed_amount::text AS marketplace_sales_fee_fixed_amount,
-         marketplace_sales_fee_cap_amount::text AS marketplace_sales_fee_cap_amount,
-         marketplace_sales_fee_unit_amount::text AS marketplace_sales_fee_unit_amount,
-         marketplace_sales_fee_total_amount::text AS marketplace_sales_fee_total_amount,
-         seller_net_unit_amount::text AS seller_net_unit_amount,
-         seller_net_total_amount::text AS seller_net_total_amount,
          listing_evidence_snapshot
        FROM ordering_order_line_pages
        WHERE order_id = $1
        ORDER BY line_index ASC, line_id ASC`,
-      [orderId],
-    ),
-    db.query<OrderingOrderHoldRow>(
-      `SELECT
-         hold_id,
-         inventory_item_id,
-         seller_account_id,
-         quantity,
-         status,
-         created_at,
-         released_at
-       FROM ordering_order_hold_pages
-       WHERE order_id = $1
-       ORDER BY created_at ASC, hold_id ASC`,
       [orderId],
     ),
     getOrderMoneyTimeline(db, orderId),
@@ -532,9 +552,8 @@ export async function getPurchase(
   ]);
 
   return {
-    ...row,
+    ...buyerOrder(row),
     lines: linesResult.rows.map((line) => mapOrderLine(line, photoDelivery)),
-    inventory_holds: holdsResult.rows,
     money_timeline: moneyTimeline,
     payment_id: paymentResult.rows[0]?.payment_id ?? null,
   };
