@@ -2843,7 +2843,11 @@ fn saved_lists(stand: &Stand, session: &str, method: &Method, path: &str, header
             ));
         }
         Some(Ok(_)) => {
-            return Some(refusal(StatusCode::GONE, "intent-expired", "This Saved List addition expired. Save the Product again."));
+            return Some(refusal(
+                StatusCode::GONE,
+                "intent-expired",
+                "This Saved List addition expired. Save the Product again.",
+            ));
         }
     }
     if sent["trackedQuantity"] == 13 {
@@ -8030,7 +8034,9 @@ async fn a_guest_saves_a_watch_alert_as_an_intent_and_registers_to_claim_it() {
 
 /// The page a guest's alert brings them back to, with the intent `intent`.
 fn watch_claim(intent: &str) -> String {
-    format!("/items/charizard?market=watch&dimension.dim_condition=chc_nm&dimension.dim_form=chc_raw&claimProductAlertIntent={intent}")
+    format!(
+        "/items/charizard?market=watch&dimension.dim_condition=chc_nm&dimension.dim_form=chc_raw&claimProductAlertIntent={intent}"
+    )
 }
 
 /// The request from a browser that has `cookie` too.
@@ -8400,10 +8406,7 @@ async fn a_guests_add_to_list_from_a_search_result_registers_back_to_the_search(
     let pilot = Pilot::new().await;
     let (status, headers, html) = pilot.send(post_signed_out(SAVE, PREPARE)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
-    assert_eq!(
-        headers[header::LOCATION],
-        "/register?returnTo=%2Fsearch%3Fq%3Dchar%26claimSavedListIntent%3Dsli_1"
-    );
+    assert_eq!(headers[header::LOCATION], "/register?returnTo=%2Fsearch%3Fq%3Dchar%26claimSavedListIntent%3Dsli_1");
     let sent: Value = serde_json::from_str(&saved_list_calls(&pilot)[0].body).unwrap();
     assert_eq!((&sent["sourcePath"], &sent["sourceSurface"]), (&json!("/search?q=char"), &json!("search")));
     assert_eq!(sent["product"]["productId"], OFFERED);
@@ -8486,7 +8489,10 @@ async fn a_kept_product_that_expires_or_goes_elsewhere_before_add_product_is_not
     let (status, _, html) = add(&save_form(&open("sli_late").await, "svl_binder", "", "2")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     let sent = listed(&pilot);
-    assert_eq!(sent.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), [&*format!("{LIST_CLAIMS}sli_late/claim"), LIST_ADDITIONS]);
+    assert_eq!(
+        sent.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(),
+        [&*format!("{LIST_CLAIMS}sli_late/claim"), LIST_ADDITIONS]
+    );
     assert_eq!((&sent[1].1["addCommandId"], &sent[1].1["lineId"]), (&json!("slc_kept"), &json!("sll_kept")));
     assert_eq!((&sent[1].1["product"]["productId"], &sent[1].1["trackedQuantity"]), (&json!(OFFERED), &json!(2)));
 
