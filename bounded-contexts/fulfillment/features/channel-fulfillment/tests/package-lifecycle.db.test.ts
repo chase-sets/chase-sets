@@ -432,7 +432,7 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     const paid = (accountId: string) => readOrderPostage(pool, { tenantId: seller.tenantId, accountId, orders });
 
     expect(await paid(seller.sellerAccountId)).toEqual([251, 250, null]);
-    expect(await paid("acc_other")).toEqual([null, null, null]);
+    expect(await paid("acc_other")).toEqual(["none", "none", "none"]);
 
     const purchases = () =>
       findPostageOperationsByDigests(pool, {
@@ -477,11 +477,16 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     expect(await paid(seller.sellerAccountId)).toEqual([251, 250, null]);
     await buy(lead, "production", { batch: "batch_db_2", orders: [lead], amountCents: 520 }, true, "again");
     expect(await paid(seller.sellerAccountId)).toEqual([752, 250, null]);
-    // Postage that came back costs nothing.
-    await pool.query("UPDATE fulfillment_postage_label_operations SET status='effect-applied' WHERE operation_id=$1", [
-      asked.operation_id,
-    ]);
+    // Postage that may still come back is not settled, and once it has, no label stands for the order.
+    const refund = (status: string) =>
+      pool.query("UPDATE fulfillment_postage_label_operations SET status=$2 WHERE operation_id=$1", [
+        asked.operation_id,
+        status,
+      ]);
+    await refund("invoking");
     expect(await paid(seller.sellerAccountId)).toEqual([501, null, null]);
+    await refund("effect-applied");
+    expect(await paid(seller.sellerAccountId)).toEqual([501, "none", null]);
   });
 
   describe("voiding the label", () => {

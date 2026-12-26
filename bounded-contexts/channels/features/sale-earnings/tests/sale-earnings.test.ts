@@ -1,4 +1,5 @@
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
+import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { findMcpTool } from "@chase-sets/platform-runtime/mcp-contracts";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
@@ -7,7 +8,15 @@ import type { HistoricalOrder } from "../../tcgplayer-orders/domain/history";
 import { createSaleEarningsMcpHandlers } from "../api/mcp";
 import { saleEarningsRoutes } from "../api/route";
 import { createSaleEarnings, saleEarningsPermissions, type SaleEarningsServices } from "../api/runtime";
-import { saleCost, saleEarnings, summarizeEarnings, type ChannelSale, type SaleCost } from "../domain/earnings";
+import { createStampCost, parseStampCost } from "../api/stamp-cost";
+import {
+  fitsStampedLetter,
+  saleCost,
+  saleEarnings,
+  summarizeEarnings,
+  type ChannelSale,
+  type SaleCost,
+} from "../domain/earnings";
 
 const order = (over: Partial<HistoricalOrder> = {}): HistoricalOrder => ({
   orderNumber: "SHOP-1",
@@ -108,11 +117,18 @@ const database = (orders: readonly HistoricalOrder[], lines = [taken], ebay: rea
   })),
 });
 
+/** What the seller said a stamped letter costs. */
+const stamp = (cents: number | null = null) => ({ read: async () => cents });
+
 describe("the earnings read", () => {
   it("matches the label to the connection that has it and shows money in dollars", async () => {
     const readOrderPostage = vi.fn(async () => [null, 501]);
     const readSoldStockCosts = vi.fn(async () => new Map([["evt-1", { cents: "700", estimated: false }]]));
-    const earnings = createSaleEarnings(database([order()]) as never, { readOrderPostage, readSoldStockCosts });
+    const earnings = createSaleEarnings(
+      database([order()]) as never,
+      { readOrderPostage, readSoldStockCosts },
+      stamp(),
+    );
     const view = await earnings.read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
     expect(view).toMatchObject({ orderCount: 1, completeCount: 1, earned: "6.69", limited: false, next: null });
     expect(view.items).toMatchObject([{ gross: "21.50", fees: "2.80", postage: "5.01", cost: "7.00", earned: "6.69" }]);
@@ -145,6 +161,7 @@ describe("the earnings read", () => {
           events.map((event_id) => ({ ...taken, event_id })),
         ) as never,
         { readOrderPostage, readSoldStockCosts },
+        stamp(78),
       ).read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
     for (const events of [
       ["evt-1", "evt-2"],
@@ -176,10 +193,11 @@ describe("the earnings read", () => {
     );
     const readSoldStockCosts = async () =>
       new Map(["evt-1", "evt-2"].map((event) => [event, { cents: "700", estimated: false }]));
-    const view = await createSaleEarnings(database([order()], [taken], ebay) as never, {
-      readOrderPostage,
-      readSoldStockCosts,
-    }).read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
+    const view = await createSaleEarnings(
+      database([order()], [taken], ebay) as never,
+      { readOrderPostage, readSoldStockCosts },
+      stamp(78),
+    ).read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
     expect(view.items).toMatchObject([
       { channel: "ebay", orderNumber: "11-2", soldAt: "2026-12-02T10:00:00.000Z", earned: "5.48", missing: [] },
       { channel: "tcgplayer", orderNumber: "SHOP-1", refund: "0.00", cost: "7.00", missing: ["postage"] },
@@ -204,19 +222,80 @@ describe("the earnings read", () => {
   });
 
   it("without Inventory and Fulfillment, says those parts are not known", async () => {
-    const view = await createSaleEarnings(database([order()]) as never, {}).read({
+    const view = await createSaleEarnings(database([order()]) as never, {}, stamp(78)).read({
       tenantId: "tnt_1",
       accountId: "acc_1",
       days: 7,
       offset: 0,
     });
     expect(view.items[0]).toMatchObject({ postage: null, cost: null, missing: ["postage", "cost"] });
-    expect(view).toMatchObject({ completeCount: 0, earned: "0.00" });
+    expect(view).toMatchObject({ completeCount: 0, earned: "0.00", stampCount: 0 });
+  });
+
+  it("counts a shipped order with no label at what the seller says a stamped letter costs", async () => {
+    const orders = [
+      order(),
+      order({ orderNumber: "SHOP-2", status: "shipped" }),
+      // Not sent yet, tracked from $50, and too many cards for one letter.
+      order({ orderNumber: "SHOP-3", status: "ready" }),
+      order({ orderNumber: "SHOP-4", gross: 5000 }),
+      order({ orderNumber: "SHOP-5", lines: [{ ...order().lines[0]!, quantity: 21 }] }),
+      // Its label is still being bought, or its postage may still come back.
+      order({ orderNumber: "SHOP-6" }),
+      order({ orderNumber: "SHOP-7" }),
+    ];
+    const labels: Record<string, readonly (number | "none" | null)[]> = {
+      "SHOP-6": ["none", null],
+      "SHOP-7": ["none", 501],
+    };
+    const line = { itemId: "item-1", eventId: "evt-1", complete: true };
+    const ebayOrder = (order_id: string, left_open_list: boolean, refund = 0) => ({
+      order_id,
+      sold_at: new Date("2026-12-02T10:00:00Z"),
+      quantity: 1,
+      totals: { gross: 1900, fees: 252, refund, quantity: 1 },
+      lines: [line],
+      left_open_list,
+    });
+    const ebay = [ebayOrder("11-1", true), ebayOrder("11-2", false), ebayOrder("11-3", true, 1900)];
+    const read = (cents: number | null) =>
+      createSaleEarnings(
+        database(orders, [taken], ebay) as never,
+        {
+          readOrderPostage: async ({ orders: asked }) =>
+            asked.map(
+              ({ connectionId, externalOrderReference }) =>
+                (labels[externalOrderReference] ?? ["none", "none"])[connectionId === "conn-now" ? 1 : 0]!,
+            ),
+          readSoldStockCosts: async () => new Map([["evt-1", { cents: "700", estimated: false }]]),
+        },
+        stamp(cents),
+      ).read({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
+    const postage = (view: Awaited<ReturnType<typeof read>>) =>
+      Object.fromEntries(view.items.map((item) => [item.orderNumber, item.postage]));
+    const never = { "SHOP-3": null, "SHOP-4": null, "SHOP-5": null, "SHOP-6": null, "11-2": null, "11-3": null };
+
+    const set = await read(78);
+    expect(postage(set)).toEqual({ ...never, "SHOP-1": "0.78", "SHOP-2": "0.78", "SHOP-7": "5.01", "11-1": "0.78" });
+    // Stock costs are recorded for SHOP-1 and 11-1 only, so those two are complete once postage is.
+    expect(set).toMatchObject({ stampCost: "0.78", stampCount: 3, completeCount: 2, estimated: true });
+    const stamped = set.items.filter((item) => item.stamped).map((item) => [item.orderNumber, item.estimated]);
+    expect(stamped).toEqual([
+      ["11-1", true],
+      ["SHOP-1", true],
+      ["SHOP-2", true],
+    ]);
+
+    // Until the seller says, nothing is assumed, and the same sales are counted as waiting for it.
+    const unset = await read(null);
+    expect(postage(unset)).toEqual({ ...never, "SHOP-1": null, "SHOP-2": null, "SHOP-7": "5.01", "11-1": null });
+    expect(unset).toMatchObject({ stampCost: null, stampCount: 3, completeCount: 0 });
+    expect(unset.items.some((item) => item.stamped)).toBe(false);
   });
 
   it("pages the sales while the total covers the whole period", async () => {
     const orders = Array.from({ length: 45 }, (_, index) => order({ orderNumber: `SHOP-${index}` }));
-    const earnings = createSaleEarnings(database(orders) as never, {});
+    const earnings = createSaleEarnings(database(orders) as never, {}, stamp());
     const read = (offset: number) => earnings.read({ tenantId: "tnt_1", accountId: "acc_1", days: 90, offset });
     expect(await read(0)).toMatchObject({ orderCount: 45, previous: null, next: 20 });
     const last = await read(40);
@@ -235,7 +314,7 @@ describe("the earnings route", () => {
       c.set("context", { tenantId: "tnt_1" } as never);
       return next();
     });
-    app.route("/sale-earnings", saleEarningsRoutes({ read }));
+    app.route("/sale-earnings", saleEarningsRoutes({ read, saveStampCost: vi.fn() }));
     return { read, response: app.request(`/sale-earnings${path}`) };
   }
 
@@ -265,11 +344,73 @@ describe("the earnings route", () => {
   );
 });
 
+describe("the stamped letter cost", () => {
+  const all = ["orders.view", "inventory.view", "payouts.view", "channels.manage"];
+  function setup() {
+    const { eventStore: store } = createInMemoryEventStore();
+    const costs = createStampCost(store);
+    const put = (body: unknown, { permissions = all, forAccountId = "acc_1" } = {}) => {
+      const accountId = "acc_1";
+      const app = new Hono<ChannelsApiEnv>();
+      app.use("*", async (c, next) => {
+        c.set("actor", { accountId, permissions } as never);
+        c.set("context", { tenantId: "tnt_1", audit: { performedByUserId: "usr_1", forAccountId } } as never);
+        return next();
+      });
+      app.route("/", saleEarningsRoutes({ read: vi.fn(), saveStampCost: costs.save }));
+      return app.request("/stamp-cost", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    };
+    return { store, costs, put };
+  }
+
+  it("is kept for the seller's own account, and an empty answer stops using it", async () => {
+    const { store, costs, put } = setup();
+    expect(await costs.read("acc_1")).toBeNull();
+    const saved = await put({ amount: "0.78" });
+    expect([saved.status, await saved.json()]).toEqual([200, { stampCost: "0.78" }]);
+    expect([await costs.read("acc_1"), await costs.read("acc_2")]).toEqual([78, null]);
+    await put({ amount: "0.78" });
+    expect(await store.readAll()).toHaveLength(1);
+    expect(await (await put({ amount: null })).json()).toEqual({ stampCost: null });
+    expect(await costs.read("acc_1")).toBeNull();
+  });
+
+  it.each([{}, null, [], { amount: "" }, { amount: "0" }, { amount: "-1" }, { amount: "10.01" }, { amount: 0.78 }])(
+    "refuses %j and saves nothing",
+    async (body) => {
+      const { store, put } = setup();
+      expect((await put(body)).status).toBe(400);
+      expect(await store.readAll()).toHaveLength(0);
+    },
+  );
+
+  it("is saved only by someone who can read earnings and manage channels, for the account they act for", async () => {
+    const { store, put } = setup();
+    for (const missing of all) {
+      const permissions = all.filter((permission) => permission !== missing);
+      expect((await put({ amount: "0.78" }, { permissions })).status).toBe(403);
+    }
+    expect((await put({ amount: "0.78" }, { forAccountId: "acc_2" })).status).toBe(403);
+    expect(await store.readAll()).toHaveLength(0);
+  });
+
+  it("reads an amount of at most ten dollars, and fits only an order one letter could hold", () => {
+    expect(["0.01", "10.00", "10.01", "x"].map(parseStampCost)).toEqual([1, 1000, undefined, undefined]);
+    const fits = (over: Partial<ChannelSale>) => fitsStampedLetter(sale(over));
+    expect([fits({}), fits({ gross: 4999, quantity: 20 })]).toEqual([true, true]);
+    expect([fits({ gross: 5000 }), fits({ quantity: 21 }), fits({ gross: null })]).toEqual([false, false, false]);
+  });
+});
+
 describe("the earnings tool", () => {
   const all = ["orders.view", "inventory.view", "payouts.view"];
   function call(args: Record<string, unknown>, permissions: readonly string[] = all) {
     const read = vi.fn<SaleEarningsServices["read"]>((input) =>
-      createSaleEarnings(database([order()]) as never, {}).read(input),
+      createSaleEarnings(database([order()]) as never, {}, stamp()).read(input),
     );
     const tool = createSaleEarningsMcpHandlers({ read })["channels.get-sale-earnings"]!;
     const actor = { tenantId: "tnt_1", accountId: "acc_1", permissions };

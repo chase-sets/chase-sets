@@ -1403,10 +1403,14 @@ describeDb("TCGplayer connector sale interpretation", () => {
     ]);
     await runtime().interpretConnection("connection-1");
     expect(await sales()).toHaveLength(1);
-    const earnings = createSaleEarnings(pools.channels, {
-      readSoldStockCosts: (accountId, sold) => readSoldStockCosts(pools.inventory, accountId, sold),
-      readOrderPostage: async ({ orders }) => orders.map(() => 501),
-    });
+    const earnings = createSaleEarnings(
+      pools.channels,
+      {
+        readSoldStockCosts: (accountId, sold) => readSoldStockCosts(pools.inventory, accountId, sold),
+        readOrderPostage: async ({ orders }) => orders.map(() => 501),
+      },
+      { read: async () => null },
+    );
     const read = (days: 30 | 90, accountId = "account-1") =>
       earnings.read({ tenantId: context.tenantId, accountId, days, offset: 0 });
 
