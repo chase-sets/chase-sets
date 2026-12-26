@@ -234,7 +234,7 @@ describe("Deploy Production wiring for the marketplace", () => {
     );
     expect(deploy.env.CORTEN_MARKETPLACE_IMAGE).toBe("${{ needs.deploy-staging.outputs.corten_marketplace_image }}");
     expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")\nfi',
+      '${CORTEN_MARKETPLACE_IMAGE:+--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE"} \\\n',
     );
   });
 
