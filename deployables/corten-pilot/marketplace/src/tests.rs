@@ -17303,12 +17303,8 @@ async fn while_a_setting_catches_up_the_list_shows_what_was_set() {
     let page = text(&html);
     assert!(page.contains("You planned to be back on Nov 12, 2026.") && page.contains("Offers visible"), "{page}");
     // A new date replaces the one it had.
-    let (_, _, html) = pilot
-        .send(get(
-            &away("disabled&awayScope=listings&availableAgainAt=2026-12-20T05:00:00.000Z"),
-            Some("away_both"),
-        ))
-        .await;
+    let (_, _, html) =
+        pilot.send(get(&away("disabled&awayScope=listings&availableAgainAt=2026-12-20T05:00:00.000Z"), Some("away_both"))).await;
     let page = text(&html);
     assert!(page.contains("They come back on Dec 20, 2026, 5:00 AM UTC") && !page.contains("Nov 12, 2026"), "{page}");
     // Going away now cancels the time away that was scheduled.
