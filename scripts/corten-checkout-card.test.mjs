@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { STRIPE_API_VERSION } from "../infrastructure/stripe-config/index.ts";
 import { nextPage } from "./lib/corten-page.mjs";
-import { mount, pay } from "../deployables/corten-pilot/marketplace/src/views/checkout_page.js";
+import { mount, pay, stale } from "../deployables/corten-pilot/marketplace/src/views/checkout_page.js";
 
 // The Corten marketplace's new-card step at checkout, checked here because the Corten pilot has no
 // unit lane for its browser scripts.
@@ -61,7 +61,16 @@ function checkout({ refusal } = {}) {
     token,
     parts,
     save: find("[name=savePaymentMethodForFuture]"),
-    open: () => mount(parts.fields, parts, form, card, "Stripe could not complete it.", new AbortController().signal),
+    open: () =>
+      mount(
+        parts.fields,
+        parts,
+        form,
+        card,
+        "The payment form did not load.",
+        "Stripe could not complete it.",
+        new AbortController().signal,
+      ),
     press: () => {
       const event = { target: form, submitter: button, preventDefault: vi.fn() };
       return pay(event, token).then(() => event);
@@ -108,6 +117,30 @@ describe("paying with a new card at checkout", () => {
     expect(view.parts.error.hidden).toBe(false);
     expect(view.parts.error_text.textContent).toBe("Check the card number");
     expect(view.button.disabled).toBe(false);
+  });
+
+  it("says the form did not load, not that a payment failed, when Stripe's fields can't be drawn", async () => {
+    const view = checkout();
+    view.element.mount = () => {
+      throw new Error("blocked");
+    };
+    await view.open();
+    expect(view.parts.error.hidden).toBe(false);
+    expect(view.parts.error_text.textContent).toBe("The payment form did not load.");
+    expect(view.button.disabled).toBe(true);
+  });
+
+  it("asks for new totals when a payment choice changes, but not when the card is to be saved", () => {
+    document.body.innerHTML = `
+      <main data-checkout>
+        <input type="checkbox" name="savePaymentMethodForFuture">
+        <select name="paymentMethodType"></select>
+      </main>`;
+    const page = document.querySelector("main");
+    stale({ target: document.querySelector("input") });
+    expect(page.hasAttribute("data-stale")).toBe(false);
+    stale({ target: document.querySelector("select") });
+    expect(page.hasAttribute("data-stale")).toBe(true);
   });
 
   it("takes the earlier card fields down when the page draws them again", async () => {
