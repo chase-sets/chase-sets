@@ -1265,12 +1265,14 @@ async function persistProcessorSavedPaymentMethod(
   return { instrument, operationKey: null };
 }
 
-/** Payment facts that belong to the seller or to our own risk checks, not to the buyer. */
-const notForBuyerPaymentFields = [
+const sellerPaymentFields = [
   "marketplace_sales_fee_amount",
   "seller_net_amount",
   "seller_payout_amount",
   "seller_payouts",
+] as const satisfies readonly (keyof PaymentDetailRow)[];
+
+const riskPaymentFields = [
   "three_d_secure_request",
   "three_d_secure_reason_codes",
   "liability_shift_status",
@@ -1279,16 +1281,24 @@ const notForBuyerPaymentFields = [
   "liability_shift_recorded_at",
 ] as const satisfies readonly (keyof PaymentDetailRow)[];
 
-export type BuyerPaymentRow = Omit<PaymentDetailRow, (typeof notForBuyerPaymentFields)[number]> &
+export type BuyerPaymentRow = Omit<PaymentDetailRow, (typeof sellerPaymentFields | typeof riskPaymentFields)[number]> &
   Readonly<{
     processor_publishable_key: string | null;
     provider_events: readonly PaymentProviderEventRow[];
   }>;
 
-function buyerPayment(payment: BuyerPaymentRow): BuyerPaymentRow {
-  const shown: Record<string, unknown> = { ...payment };
-  for (const field of notForBuyerPaymentFields) delete shown[field];
-  return shown as BuyerPaymentRow;
+function withoutFields<Payment extends BuyerPaymentRow>(payment: Payment, fields: readonly string[]) {
+  return Object.fromEntries(Object.entries(payment).filter(([field]) => !fields.includes(field)));
+}
+
+/** A payment as its buyer reads it, without the seller's money and our own risk checks. */
+export function buyerPayment(payment: BuyerPaymentRow): BuyerPaymentRow {
+  return withoutFields(payment, [...sellerPaymentFields, ...riskPaymentFields]) as BuyerPaymentRow;
+}
+
+/** A payment as its start answers it. An earlier release of Checkout still requires the seller's money here. */
+export function startedPayment(payment: BuyerPaymentRow) {
+  return withoutFields(payment, riskPaymentFields);
 }
 
 export type PaymentServices = Readonly<{

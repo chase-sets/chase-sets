@@ -9,7 +9,13 @@ import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { paymentWebhookErrorFromUnknown } from "./webhook-errors";
-import { PaymentDeclineLimitUnavailableError, PaymentsRateLimitExceededError, type PaymentServices } from "./runtime";
+import {
+  buyerPayment,
+  PaymentDeclineLimitUnavailableError,
+  PaymentsRateLimitExceededError,
+  startedPayment,
+  type PaymentServices,
+} from "./runtime";
 import { normalizeRequestedBalanceCreditAmount } from "./balance-credit-request";
 import type { AccountId, OrderId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { AgenticProcessorPaymentInput, PaymentProcessorPublicConfig } from "@chase-sets/payment-processing";
@@ -381,9 +387,6 @@ function accountOrderInputSnapshot(order: AccountOrderInputForApi) {
     marketplace_checkout_fee_amount: order.marketplace_checkout_fee_amount,
     shipping_overage_amount: order.shipping_overage_amount,
     status: order.status,
-    pending_payment_at: order.pending_payment_at,
-    payment_deadline_at: order.payment_deadline_at,
-    payment_deadline_policy: order.payment_deadline_policy,
     listing_evidence: order.listing_evidence,
   };
 }
@@ -488,7 +491,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
             context,
           );
 
-          return c.json(payment, 201);
+          return c.json(startedPayment(payment), 201);
         } catch (error) {
           const rateLimited = paymentRateLimitResponse(c, error);
           if (rateLimited) {
@@ -859,7 +862,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
             context,
           );
 
-          return c.json(payment, 201);
+          return c.json(buyerPayment(payment), 201);
         } catch (error) {
           const rateLimited = paymentRateLimitResponse(c, error);
           if (rateLimited) {
