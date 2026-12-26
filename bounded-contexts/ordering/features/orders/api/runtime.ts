@@ -549,6 +549,14 @@ export type OrderingOrderServices = Readonly<{
       authenticityCheckOptIn?: boolean;
     }>,
   ) => Promise<CheckoutFulfillmentPreview>;
+  /** The orders this buyer's checkout already became; none while they are still being created. */
+  findCheckoutOrderIds: (
+    params: Readonly<{
+      buyerAccountId: AccountId;
+      checkoutSessionId: string;
+      sourceType: "cart-checkout" | "buy-now";
+    }>,
+  ) => Promise<readonly OrderId[]>;
   createOrdersFromAcceptedOffer: (
     params: Readonly<{
       offerId: string;
@@ -1799,16 +1807,19 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     return { existingCount, matchingCount };
   };
 
-  const completedOrderSourceResult = async (claim: OrderSourceClaim, governed = false) => {
-    if (claim.status === "compensating") return null;
-    if (claim.status === "created") {
-      return { orderIds: [...claim.orderIds], rejectedSellerAccountIds: [] };
-    }
+  const claimOrdersExist = async (claim: OrderSourceClaim) => {
+    if (claim.status !== "pending") return claim.status === "created";
     const streamStatus = await claimedOrderStreamStatus(claim);
-    if (streamStatus.existingCount !== claim.orderIds.length || streamStatus.matchingCount !== claim.orderIds.length) {
+    return streamStatus.existingCount === claim.orderIds.length && streamStatus.matchingCount === claim.orderIds.length;
+  };
+
+  const completedOrderSourceResult = async (claim: OrderSourceClaim, governed = false) => {
+    if (!(await claimOrdersExist(claim))) {
       return null;
     }
-    await completeOrderSourceClaim(deps.db, claim, claim.orderIds, governed);
+    if (claim.status === "pending") {
+      await completeOrderSourceClaim(deps.db, claim, claim.orderIds, governed);
+    }
     return { orderIds: [...claim.orderIds], rejectedSellerAccountIds: [] };
   };
 
@@ -2687,6 +2698,10 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         authenticityCheckOptIn: params.authenticityCheckOptIn,
         authenticityCheckOffer,
       });
+    },
+    findCheckoutOrderIds: async (params) => {
+      const claim = await getOrderSourceClaim(deps.db, params.sourceType, params.checkoutSessionId);
+      return claim?.buyerAccountId === params.buyerAccountId && (await claimOrdersExist(claim)) ? claim.orderIds : [];
     },
     createOrdersFromCheckout: async (params, context) => {
       const sourceIdentity = {
