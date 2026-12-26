@@ -1,13 +1,14 @@
 //! Which records a job is about: those its asker chose, or the ones a filter of
 //! their list finds.
-use crate::Unread;
+use crate::{Unread, unique};
 use serde_json::{Map, Value};
 
 /// `BulkSelection`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Selection<'a> {
     Ids(Vec<&'a str>),
-    /// The query of a list, which may name none of its members.
+    /// The query of a list, which may name none of its members. Only a job that an
+    /// earlier release queued has one.
     Filter(Option<&'a Map<String, Value>>),
 }
 
@@ -25,6 +26,15 @@ impl<'a> Selection<'a> {
         let ids = ids.ok_or(Unread)?.iter().map(Value::as_str);
         let ids: Option<_> = ids.collect();
         Ok(Some(Self::Ids(ids.ok_or(Unread)?)))
+    }
+}
+
+/// `selectedTotal`: how many records a job names. One with a filter counts as one until
+/// its records are found, and once it ended.
+pub fn total(payload: &Value) -> i64 {
+    match Selection::read(payload.get("selection")) {
+        Ok(Some(Selection::Ids(ids))) => unique(ids).len().try_into().unwrap_or(i64::MAX),
+        _ => 1,
     }
 }
 
@@ -107,7 +117,7 @@ macro_rules! list {
                 " WHERE ($1::text IS NULL OR status = $1)",
                 " AND ($2::text IS NULL OR key ILIKE $2 ESCAPE '\\' OR name ILIKE $2 ESCAPE '\\')",
                 $(" AND (", $filter, ")",)*
-                " ORDER BY ", $order, " LIMIT 50"
+                " ORDER BY ", $order
             ),
             binds: &[$($bind),*],
             load: concat!(
@@ -168,7 +178,7 @@ pub const REFERENCE_RECORDS: List = list!(
     ]
 );
 
-/// `listCatalogItemIds`, which finds every match, and `listCatalogItemBulkRows`.
+/// `listCatalogItemIds` and `listCatalogItemBulkRows`.
 pub const ITEMS: List = List {
     find: "SELECT item.catalog_item_id
      FROM catalog_admin_catalog_item_list_pages AS item

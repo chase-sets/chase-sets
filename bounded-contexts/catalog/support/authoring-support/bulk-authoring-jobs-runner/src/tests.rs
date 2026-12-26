@@ -16,6 +16,7 @@ mod publishing;
 
 const JOBS: &str = include_str!("../../bulk-authoring-jobs.ts");
 const LIFECYCLE: &str = include_str!("../../../runtime-support/bulk-lifecycle.ts");
+const FILTERED: &str = include_str!("../../../runtime-support/filtered-ids.ts");
 const ITEMS: [&str; 2] = [
     include_str!("../../../../features/catalog-items/api/runtime.ts"),
     include_str!("../../../../features/catalog-items/domain/domain.ts"),
@@ -215,14 +216,15 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
         let to = format!("function requireCreated{record}(");
         section(SOURCES[subject][1], &from, &to)
     };
-    let listed = |source: &'static str, list: &str, one: &str| {
-        let from = format!("export async function {list}(");
+    let listed = |source: &'static str, record: &str, one: &str| {
+        let from = format!("function {record}ListQuery(");
         section(source, &from, &format!("export async function {one}("))
     };
     let item_queries = include_str!("../../../../features/catalog-items/read-model/queries.ts");
     let sections = [
         ("the jobs", JOBS),
         ("bulk lifecycles", LIFECYCLE),
+        ("every match of a filter", FILTERED),
         ("dimensions", decided(0, "Dimension")),
         ("fields", decided(1, "Field")),
         ("components", decided(2, "Component")),
@@ -292,7 +294,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             "dimension filters",
             listed(
                 include_str!("../../../../features/dimensions/read-model/queries.ts"),
-                "listDimensions",
+                "dimension",
                 "getDimension",
             ),
         ),
@@ -300,7 +302,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             "field filters",
             listed(
                 include_str!("../../../../features/fields/read-model/queries.ts"),
-                "listFields",
+                "field",
                 "getField",
             ),
         ),
@@ -308,7 +310,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             "component filters",
             listed(
                 include_str!("../../../../features/components/read-model/queries.ts"),
-                "listComponents",
+                "component",
                 "getComponentDetail",
             ),
         ),
@@ -316,7 +318,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             "blueprint filters",
             listed(
                 include_str!("../../../../features/blueprints/read-model/queries.ts"),
-                "listBlueprints",
+                "blueprint",
                 "getBlueprintDetail",
             ),
         ),
@@ -324,7 +326,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             "category filters",
             listed(
                 include_str!("../../../../features/categories/read-model/queries.ts"),
-                "listCategories",
+                "category",
                 "getCategoryDetail",
             ),
         ),
@@ -332,7 +334,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             "reference data filters",
             listed(
                 include_str!("../../../../features/reference-data/read-model/queries.ts"),
-                "listReferenceTypes",
+                "referenceType",
                 "getReferenceRecord",
             ),
         ),
@@ -347,8 +349,9 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
     assert_eq!(
         pins,
         [
-            ("the jobs", 26073, 0xca2c_2506_26cc_d3f4),
-            ("bulk lifecycles", 8513, 0xb10c_4859_b93e_22d6),
+            ("the jobs", 29523, 0x99d9_7ea2_858a_1ab5),
+            ("bulk lifecycles", 9009, 0x7eae_31cd_b129_0026),
+            ("every match of a filter", 577, 0x0043_3541_1972_8eac),
             ("dimensions", 8873, 0xb5c9_74ff_de40_036e),
             ("fields", 3326, 0x311b_964f_8144_582a),
             ("components", 6370, 0x3b7c_9cca_0c90_c463),
@@ -361,21 +364,21 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
                 1399,
                 0x8cdc_83e0_6197_87c5
             ),
-            ("an item's tags", 282, 0xfef3_a1b2_3e87_c0af),
+            ("an item's tags", 421, 0xfef8_abd9_9266_07b6),
             ("an item's end and its state", 8461, 0xbffa_8a03_3d04_d301),
             ("the publish command", 5796, 0x17ce_b3d2_9e97_3513),
             ("publication readiness", 5322, 0xf933_2590_a4ea_0d1e),
             (
                 "items published, removed and edited together",
-                22238,
-                0xa8e4_94ab_bdab_778e
+                22418,
+                0xe5d1_d1a5_7579_450d
             ),
-            ("dimension filters", 1426, 0x7e98_dd82_7a0e_6d39),
-            ("field filters", 1595, 0x678d_a94d_860f_55ee),
-            ("component filters", 1697, 0x8892_c883_791a_f6b5),
-            ("blueprint filters", 1929, 0x01c0_c4bf_6408_342a),
-            ("category filters", 1736, 0x88cb_5fc5_66e5_63cd),
-            ("reference data filters", 4287, 0x8fd9_001d_d39b_da5e),
+            ("dimension filters", 1599, 0x5db9_dda9_bd18_1dbf),
+            ("field filters", 1773, 0xbe06_31fe_4ad0_4df2),
+            ("component filters", 1899, 0xe4a6_691c_4c23_491d),
+            ("blueprint filters", 2131, 0x2179_f39b_918c_ab54),
+            ("category filters", 1934, 0x73e6_dad0_153d_12b6),
+            ("reference data filters", 4753, 0xe495_3eb3_2e06_13fa),
             ("item filters", 14458, 0x2289_baca_d5d7_5f6c),
         ]
     );
@@ -406,6 +409,13 @@ fn reads_the_selection_a_job_stores() {
         Selection::read(Some(&bare)),
         Ok(Some(Selection::Filter(None)))
     );
+    let total = |selection: Value| selection::total(&json!({ "selection": selection }));
+    assert_eq!(
+        total(json!({ "mode": "ids", "ids": ["a", " b ", "a "] })),
+        2
+    );
+    assert_eq!(total(json!({ "mode": "ids", "ids": [" "] })), 0);
+    assert_eq!([total(filter), total(Value::Null)], [1, 1]);
 }
 
 #[test]

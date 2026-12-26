@@ -1,7 +1,7 @@
 //! One pass of the job on Catalog's database (`processScheduledRefresh`).
 use crate::{
     http::Providers,
-    profile::{self, Question, Row},
+    profile::{self, Asking, Row},
     rollout::Rollout,
     text,
 };
@@ -282,27 +282,26 @@ async fn refresh(
             claim(handler, settings, pass, provider).await
         })
         .await?;
+    // Batches kept before a failure stay, so every run records how many options they were.
+    let mut count = 0;
     let kept = match claimed {
         None => return Ok(false),
         Some(Err(says)) => Err(Stop::Failed(says)),
-        Some(Ok(questions)) => match reading::read(steps, settings, questions).await {
-            Ok(listings) => keeping::keep(steps, pass, &listings).await,
-            Err(stop) => Err(stop),
-        },
+        Some(Ok(asking)) => ask(steps, settings, pass, asking, &mut count).await,
     };
     let came = match &kept {
-        Ok(count) => Some(("succeeded", *count, None)),
+        Ok(()) => Some(("succeeded", None)),
         // Its session cannot be used again.
         Err(Stop::Database(Error::Drain)) => return Err(Fault::Ends(Error::Drain)),
         // Whoever holds the lease now takes the turn again.
         Err(Stop::Database(Error::Lease)) => None,
-        Err(stop) => Some(("failed", 0, stop.says())),
+        Err(stop) => Some(("failed", stop.says())),
     };
     let cut_short = matches!(kept, Err(Stop::OutOfTime | Stop::Database(Error::Lease)));
     steps
         .settle(CATALOG, async |handler: &mut Handler<'_>| {
-            if let Some((status, count, says)) = &came {
-                record(handler, pass, provider, (status, *count, says.as_deref())).await?;
+            if let Some((status, says)) = &came {
+                record(handler, pass, provider, (status, count, says.as_deref())).await?;
             }
             if cut_short {
                 let give_back = handler.prepare(GIVE_BACK).await?;
@@ -312,7 +311,22 @@ async fn refresh(
             Ok(())
         })
         .await?;
-    kept.map(|_| true).map_err(Fault::from)
+    kept.map(|()| true).map_err(Fault::from)
+}
+
+/// Asks a provider and keeps what it lists, counting it in `count`. Units an operator
+/// stopped are left out, and fail the run once the others are kept.
+async fn ask(
+    steps: &mut Steps<'_>,
+    settings: &Settings,
+    pass: &Pass,
+    asking: Asking,
+    count: &mut i32,
+) -> Result<(), Stop> {
+    let left_out = asking.left_out();
+    let listings = reading::read(steps, settings, asking.questions).await?;
+    keeping::keep(steps, pass, &listings, count).await?;
+    left_out.map_or(Ok(()), |says| Err(Stop::Failed(says)))
 }
 
 async fn reconcile(handler: &Handler<'_>) -> Result<(), Error> {
@@ -357,7 +371,7 @@ async fn claim(
     settings: &Settings,
     pass: &Pass,
     provider: &str,
-) -> Result<Option<Result<Vec<Question>, String>>, Error> {
+) -> Result<Option<Result<Asking, String>>, Error> {
     if counted(handler, settings).await? {
         return Ok(None);
     }
@@ -375,12 +389,13 @@ async fn claim(
             profile: get(row, 3)?,
         })
     });
-    let questions = profile::questions(provider, &rows.collect::<Result<Vec<_>, Error>>()?);
-    if questions.as_ref().is_ok_and(Vec::is_empty) {
+    let rows = rows.collect::<Result<Vec<_>, Error>>()?;
+    let asking = profile::questions(provider, &rows, &settings.rollout);
+    if asking.as_ref().is_ok_and(Asking::is_empty) {
         record(handler, pass, provider, ("skipped-no-targets", 0, None)).await?;
         return Ok(None);
     }
-    Ok(Some(questions))
+    Ok(Some(asking))
 }
 
 /// Records how a provider's turn came out: its status, how many options were kept and

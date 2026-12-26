@@ -74,26 +74,13 @@ pub struct Listing {
     pub observations: Vec<Observation>,
 }
 
-/// Reads what every question asks for. One that an operator stopped keeps the others
-/// from being asked too, since a refresh keeps all of a provider's lists or none.
+/// Reads what every question asks for. One that cannot be answered fails them all, before
+/// any list is kept.
 pub async fn read(
     steps: &mut Steps<'_>,
     settings: &Settings,
     questions: Vec<Question>,
 ) -> Result<Vec<Listing>, Stop> {
-    let access = |of: &Question| {
-        let Target {
-            provider_key,
-            unit_key,
-            ..
-        } = &of.target;
-        settings.rollout.access(provider_key, unit_key)
-    };
-    for question in &questions {
-        if let Access::Closed(says) = access(question) {
-            return Err(Stop::Failed(says.into()));
-        }
-    }
     let mut lists = Lists {
         settings,
         until: Instant::now() + READING,
@@ -102,7 +89,11 @@ pub async fn read(
     let mut seen = HashSet::new();
     let mut listings = Vec::with_capacity(questions.len());
     for question in questions {
-        let observations = match access(&question) {
+        let target = &question.target;
+        let access = settings
+            .rollout
+            .access(&target.provider_key, &target.unit_key);
+        let observations = match access {
             Access::CacheOnly => stored(steps, &question).await?,
             _ => asked(steps, &mut lists, &question).await?,
         };

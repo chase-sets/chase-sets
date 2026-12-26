@@ -348,7 +348,7 @@ describe("SQL execution fixture matrix through the real guard entrypoint", () =>
         38,
         "resolveProjectionDb(context, db)",
       ],
-      ["bounded-contexts/catalog/features/categories/read-model/queries.ts", 82, "db"],
+      ["bounded-contexts/catalog/features/categories/read-model/queries.ts", 90, "db"],
       ["bounded-contexts/discovery/features/search/read-model/market-signals.ts", 92, "db"],
       [fixtureFile, 29, "db"],
       [fixtureFile, 33, "db"],

@@ -38,9 +38,9 @@ projection.
 
 An answer may redirect only to another HTTPS address without a name or password. No list
 over 128 MiB and no page over 1 MiB is read. The stops an operator sets, on every
-provider, on a provider or on an ingestion unit, are read before anything is asked. One
-stopped query keeps the provider's others from being asked, since a refresh keeps all of
-a provider's lists or none.
+provider, on a provider or on an ingestion unit, are read before anything is asked. A
+stopped unit's queries are neither looked at nor asked. The provider's other units are
+read and kept, and the run is then recorded as `failed`, with what it kept.
 
 A pass counts the providers whose turn it was, those it was done with and those whose
 lists it kept. A provider with no profile to ask by, one whose turn an operator took
@@ -60,7 +60,9 @@ Of turns and records:
   moves on whether or not every provider answered. The schedule rows, which
   `scripts/catalog-provider-refresh-status.mjs` and the admin read, say which one failed.
 - Reasons are cut at 1,000 characters. Database failures, answers that are no JSON and
-  answers of another shape are recorded in fixed sentences, which quote nothing.
+  answers of another shape are recorded in fixed sentences, which quote nothing. That of
+  an unreadable profile begins with "An active provider profile could not be read: ".
+- A failed run records how many options it had kept.
 
 Of asking providers:
 
@@ -81,8 +83,10 @@ Of reading what they answer:
   these providers has one.
 - The last event of a mapping decides what may be proposed on it.
 
-A batch and an operator extension's post on the same scopes can deadlock. PostgreSQL then
-refuses one of them, and either may be repeated.
+A batch and an operator extension's post on the same scopes can deadlock, and PostgreSQL
+then refuses one of them. A batch is tried up to three times in all while the provider
+still has time. The incumbent does so after a deadlock or a serialization failure, and
+this crate after any database error that may pass, because such a batch kept nothing.
 
 ## Evidence and cutover
 

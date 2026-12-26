@@ -108,21 +108,38 @@ impl Rollout {
         Ok(Self { stops })
     }
 
-    /// `decide` for `provider-option-query` on one unit of a provider.
+    /// Whether one unit of a provider may be asked (`admitProviderOptionQuery`, of the
+    /// provider and then of the unit). A provider that is stopped itself says so, whatever
+    /// else stops the unit.
     pub fn access(&self, provider_key: &str, unit_key: &str) -> Access {
-        let mut covering = self.stops.iter().filter(|stop| match &stop.scope {
+        let provider = decide(self.stops.iter().filter(|stop| stop.on(provider_key, None)));
+        if matches!(provider, Access::Closed(_)) {
+            return provider;
+        }
+        let unit = Some(unit_key);
+        decide(self.stops.iter().filter(|stop| stop.on(provider_key, unit)))
+    }
+}
+
+impl Stop {
+    fn on(&self, provider_key: &str, unit_key: Option<&str>) -> bool {
+        match &self.scope {
             Scope::All => true,
             Scope::Providers(keys) => keys.iter().any(|key| key == provider_key),
-            Scope::Units(keys) => keys.iter().any(|key| key == unit_key),
-        });
-        let Some(first) = covering.next() else {
-            return Access::Open;
-        };
-        if first.cache_only && covering.all(|stop| stop.cache_only) {
-            Access::CacheOnly
-        } else {
-            Access::Closed(first.says)
+            Scope::Units(keys) => keys.iter().any(|key| Some(key.as_str()) == unit_key),
         }
+    }
+}
+
+/// `decide` for `provider-option-query`, of the stops that apply.
+fn decide<'a>(mut stops: impl Iterator<Item = &'a Stop>) -> Access {
+    let Some(first) = stops.next() else {
+        return Access::Open;
+    };
+    if first.cache_only && stops.all(|stop| stop.cache_only) {
+        Access::CacheOnly
+    } else {
+        Access::Closed(first.says)
     }
 }
 

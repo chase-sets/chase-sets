@@ -1066,7 +1066,8 @@ function applyRestorePointKeyStepMoves(record) {
 }
 
 // These jobs ask DigitalOcean for the staging cluster instead of reading Terraform state, so only the lookup and the
-// steps in `keeps` still receive a provider credential. Later steps move up one where the job drops Terraform.
+// steps in `keeps` still receive a provider credential. A job without listed moves drops Terraform before its first
+// named step here, so each of them moves up one.
 const stagingClusterLookups = new Map(
   [
     [
@@ -1083,35 +1084,57 @@ const stagingClusterLookups = new Map(
     ["platform-preview-wildcard-tls", previewWildcardJob, "Configure staging Kubernetes context#5"],
     ["platform-staging-helm-recovery", "staging-helm-recovery", "Configure staging Kubernetes context#6"],
     ["platform-staging-rollback-drill", "staging-rollback-drill", "Configure staging Kubernetes context#6"],
-    ["platform-staging-evidence-window", "staging-evidence-window", "Configure staging Kubernetes context#7", true],
+    ["platform-staging-evidence-window", "staging-evidence-window", "Configure staging Kubernetes context#7", {}],
     [
       "platform-staging-evidence-window-cleanup",
       "evidence-window-cleanup",
       "Configure staging Kubernetes context#6",
-      true,
+      {},
     ],
-    ["platform-preview-cleanup-worker", "destroy-preview", "Configure preview Kubernetes context#7", true],
+    ["platform-preview-cleanup-worker", "destroy-preview", "Configure preview Kubernetes context#7", {}],
     // The drills look the cluster up before they check out the release under test.
     [
       "platform-staging-bootstrap-hook-drill",
       "staging-bootstrap-hook-drill",
       "Configure staging Kubernetes context#7",
-      true,
       { "name:Configure staging Kubernetes context#7": "name:Configure staging Kubernetes context#4" },
     ],
     [
       "platform-staging-wake-drills",
       "staging-wake-drill",
       "Configure staging Kubernetes context#9",
-      true,
       {
         "name:Configure staging Kubernetes context#9": "name:Configure staging Kubernetes context#4",
         "name:Resolve staging drill domains#8": "name:Resolve staging drill domains#9",
       },
     ],
-  ].map(([workflow, jobId, step, terraform = false, moved = {}]) => [
+    // So does the advisory, whose wait for admission keeps the old step's place.
+    [
+      "platform-staging-advisory-evidence",
+      "staging-advisory-evidence",
+      "Configure staging Kubernetes context#8",
+      {
+        "name:Configure staging Kubernetes context#8": "name:Configure staging Kubernetes context#3",
+        "name:Terraform init staging platform#7": "name:Terraform init staging platform#8",
+        "name:Seed staging Kubernetes scenario data#9": "name:Seed staging Kubernetes scenario data#10",
+        "name:Staging marketplace critical flows#14": "name:Staging marketplace critical flows#15",
+      },
+    ],
+    [
+      "platform-pr",
+      "preview-deploy-smoke",
+      "Configure preview Kubernetes context#10",
+      {
+        "name:Build and push platform image#9": "name:Build and push platform image#8",
+        "name:Configure preview Kubernetes context#10": "name:Configure preview Kubernetes context#9",
+        "name:Apply preview Kubernetes runtime secrets#13": "name:Apply preview Kubernetes runtime secrets#12",
+        "name:Smoke check#19": "name:Smoke check#18",
+        "name:Stripe money smoke#20": "name:Stripe money smoke#19",
+      },
+    ],
+  ].map(([workflow, jobId, step, moved]) => [
     `.github/workflows/${workflow}.yml#${jobId}`,
-    { step: `name:${step}`, terraform, moved },
+    { step: `name:${step}`, moved },
   ]),
 );
 const stagingClusterLookupKeeps = new Set([
@@ -1123,8 +1146,20 @@ const stagingClusterLookupKeeps = new Set([
   "name:Retire empty preview Terraform state#15",
   "name:Resolve staging drill domains#8",
   "name:Resolve staging smoke domains#8",
+  "name:Terraform init staging platform#7",
+  "name:Seed staging Kubernetes scenario data#9",
+  "name:Staging marketplace critical flows#14",
+  "name:Validate preview configuration#3",
+  "name:Build and push platform image#9",
+  "name:Apply preview Kubernetes runtime secrets#13",
   "uses:./.github/actions/export-managed-postgres-authority",
 ]);
+
+function movedStagingClusterStep(stepAnchor, moved) {
+  if (moved) return moved[stepAnchor] ?? stepAnchor;
+  if (!stepAnchor.startsWith("name:")) return stepAnchor;
+  return stepAnchor.replace(/\d+$/, (position) => String(Number(position) - 1));
+}
 
 function applyStagingClusterLookups(grants) {
   const granted = new Set();
@@ -1132,8 +1167,9 @@ function applyStagingClusterLookups(grants) {
     const job = `${record.file}#${record.jobId}`;
     const lookup = stagingClusterLookups.get(job);
     if (!lookup || record.stepAnchor === "job") return [record];
+    const moved = { ...record, stepAnchor: movedStagingClusterStep(record.stepAnchor, lookup.moved) };
     if (!["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].includes(record.secretName)) {
-      return [record];
+      return [moved];
     }
     if (record.stepAnchor === lookup.step || record.stepAnchor.startsWith("uses:digitalocean/action-doctl@")) {
       const step = `${job}#${record.stepAnchor}`;
@@ -1142,9 +1178,7 @@ function applyStagingClusterLookups(grants) {
     } else if (!stagingClusterLookupKeeps.has(record.stepAnchor)) {
       return [];
     }
-    if (lookup.terraform) return [{ ...record, stepAnchor: lookup.moved[record.stepAnchor] ?? record.stepAnchor }];
-    if (!record.stepAnchor.startsWith("name:")) return [record];
-    return [{ ...record, stepAnchor: record.stepAnchor.replace(/\d+$/, (position) => String(Number(position) - 1)) }];
+    return [moved];
   });
 }
 
