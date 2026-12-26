@@ -501,7 +501,7 @@ async fn a_market_page_draws_the_items_stats_and_links_with_a_private_theme() {
     assert!(page.contains(r#"<link rel="canonical" href="https://chasesets.com/market/twilight""#), "{page}");
     assert!(page.contains(r#"<meta property="og:url" content="https://chasesets.com/market/twilight""#), "{page}");
     assert!(!page.contains("noindex"), "{page}");
-    assert!(page.contains(r#"<h1 class="market-page__title">Twilight Masquerade Elite Trainer Box</h1>"#), "{page}");
+    assert!(page.contains(r#"<h1 class="page-title__reading-title">Twilight Masquerade Elite Trainer Box</h1>"#), "{page}");
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
     // The stats are a list, not headings, and say what public-web says.
     for text in [

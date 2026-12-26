@@ -12,9 +12,11 @@ import {
   checkSurfaceRoles,
   checkTouchHover,
   collectLocalButtonCounts,
+  collectLocalHeadingCounts,
   collectLocalNoticeCounts,
   compareCortenPaintCounts,
   compareLocalButtonCounts,
+  compareLocalHeadingCounts,
   compareLocalNoticeCounts,
   countPaintLiterals,
 } from "./check-corten-paint-drift.mjs";
@@ -357,6 +359,23 @@ describe("Corten paint drift guard", () => {
     ]);
     expect(compareLocalNoticeCounts(counts, {})).toEqual([
       `${page}: 2 notice rules, 0 allowed; use platform::callout::Callout.`,
+    ]);
+  });
+
+  it("lets the headings pages size themselves only go down", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/page.css";
+    const counts = collectLocalHeadingCounts({
+      [page]:
+        "/* font: 600 1rem var(--font-display) */\n.title { font: 600 1.3rem/1.2 var(--font-display); }\n@media (width < 48rem) {\n  .name { font-family: var(--font-display, serif); }\n}\n.price { font-family: var(--font-mono); }",
+      "deployables/corten-pilot/platform/src/page_title.css": ".page-title { font-family: var(--font-display); }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalHeadingCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalHeadingCounts(counts, { [page]: 3 })).toEqual([
+      `${page}: 2 heading rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    ]);
+    expect(compareLocalHeadingCounts(counts, {})).toEqual([
+      `${page}: 2 heading rules, 0 allowed; use a size from platform::heading.`,
     ]);
   });
 });

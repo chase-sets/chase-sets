@@ -43,9 +43,9 @@ export async function collectCortenPaintCounts({ rootDir = repoRoot } = {}) {
 
 function loadBaseline(rootDir) {
   const absolutePath = path.join(rootDir, baselineRelativePath);
-  if (!existsSync(absolutePath)) return { files: {}, buttons: {}, notices: {} };
+  if (!existsSync(absolutePath)) return { files: {}, buttons: {}, notices: {}, headings: {} };
   const parsed = JSON.parse(readFileSync(absolutePath, "utf8"));
-  for (const key of ["files", "buttons", "notices"]) {
+  for (const key of ["files", "buttons", "notices", "headings"]) {
     if (!parsed?.[key] || typeof parsed[key] !== "object") {
       throw new Error(`${baselineRelativePath} must contain a ${key} object`);
     }
@@ -314,6 +314,12 @@ export function countLocalNotices(source) {
   ).length;
 }
 
+/** Counts the rules in which a page sets words in the headings' face itself, at a size of its own. */
+export function countLocalHeadings(source) {
+  const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...rules.matchAll(/\{([^{}]*)\}/g)].filter(([, styles]) => /var\(--font-display\b/.test(styles)).length;
+}
+
 function collectLocalCounts(sources, count) {
   return Object.fromEntries(
     Object.entries(sources)
@@ -326,6 +332,7 @@ function collectLocalCounts(sources, count) {
 
 export const collectLocalButtonCounts = (sources) => collectLocalCounts(sources, countLocalButtons);
 export const collectLocalNoticeCounts = (sources) => collectLocalCounts(sources, countLocalNotices);
+export const collectLocalHeadingCounts = (sources) => collectLocalCounts(sources, countLocalHeadings);
 
 /**
  * What the platform draws, a page does not draw again: its copy differs from the other pages', and a
@@ -352,6 +359,8 @@ export const compareLocalButtonCounts = (current, baseline) =>
   compareLocalCounts(current, baseline, "button", "platform::ui::button::Button");
 export const compareLocalNoticeCounts = (current, baseline) =>
   compareLocalCounts(current, baseline, "notice", "platform::callout::Callout");
+export const compareLocalHeadingCounts = (current, baseline) =>
+  compareLocalCounts(current, baseline, "heading", "a size from platform::heading");
 
 async function readCortenStyles(rootDir) {
   const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), {
@@ -391,10 +400,12 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const views = await collectCortenViews(rootDir);
   const buttons = collectLocalButtonCounts(styles);
   const notices = collectLocalNoticeCounts({ ...styles, ...readAppStyles(rootDir) });
+  const headings = collectLocalHeadingCounts({ ...styles, ...readAppStyles(rootDir) });
   const violations = [
     ...compareCortenPaintCounts(current, baseline.files),
     ...compareLocalButtonCounts(buttons, baseline.buttons),
     ...compareLocalNoticeCounts(notices, baseline.notices),
+    ...compareLocalHeadingCounts(headings, baseline.headings),
     ...checkSemanticPaintFiles(current),
     ...checkSpotlightTheme(views),
     ...checkSurfaceRoles({
@@ -416,6 +427,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     current,
     buttons,
     notices,
+    headings,
     baseline,
     violations,
   };
@@ -428,11 +440,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const styles = await readCortenStyles(rootDir);
     const buttons = collectLocalButtonCounts(styles);
     const notices = collectLocalNoticeCounts({ ...styles, ...readAppStyles(rootDir) });
+    const headings = collectLocalHeadingCounts({ ...styles, ...readAppStyles(rootDir) });
     const description =
-      "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button. notices: rules that fill a page's own box with a status color; use platform::callout::Callout.";
+      "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button. notices: rules that fill a page's own box with a status color; use platform::callout::Callout. headings: rules that set words in the headings' face at a size of their own; use platform::heading.";
     writeFileSync(
       path.join(rootDir, baselineRelativePath),
-      `${JSON.stringify({ version: 1, description, files: current, buttons, notices }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, description, files: current, buttons, notices, headings }, null, 2)}\n`,
       "utf8",
     );
     console.log(`Wrote ${baselineRelativePath} (${Object.keys(current).length} files).`);
