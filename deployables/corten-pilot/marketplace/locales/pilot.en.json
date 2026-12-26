@@ -409,7 +409,7 @@
   },
   "ebay_access": {
     "title": "Chase Sets needs access to your eBay account again",
-    "why": "We can’t keep our access going without you. Until you renew it, your eBay listings and orders may stop updating."
+    "why": "We can’t renew it ourselves. Until you do, your eBay listings and orders may stop updating."
   },
   "ebay_new": {
     "title": "List on eBay",

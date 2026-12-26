@@ -117,4 +117,5 @@ export function fixture(suffix: string) {
       sealed.tag,
     ]);
   }
+  return { db, runtime, authorize, connect, envelopes, damage };
 }
