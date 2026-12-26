@@ -109,13 +109,13 @@ describe("offer attempt caller partition", () => {
       unpartitionedMarketplaceOfferCallers(callers(source.replace(new RegExp(`${missing}: "[^"]+",?`), ""))),
     ).toHaveLength(1);
   });
-  it("rejects form producers missing attemptId, including test-file producers", () => {
+  it("rejects form producers with or without attemptId, including test-file producers", () => {
     const path = "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.tsx";
     const source =
       'import { it } from "vitest"; const form = <RouterForm><HiddenInput name="intent" value="decline-offer" /><HiddenInput name="attemptId" value={attemptId} /></RouterForm>;';
     const callers = (text: string) => enumerateMarketplaceAttemptCallers([{ path, source: text }]);
     expect(callers(source)).toHaveLength(1);
-    expect(unpartitionedMarketplaceOfferCallers(callers(source))).toEqual([]);
+    expect(unpartitionedMarketplaceOfferCallers(callers(source))).toHaveLength(1);
     expect(
       unpartitionedMarketplaceOfferCallers(
         callers(source.replace('<HiddenInput name="attemptId" value={attemptId} />', "")),
@@ -125,7 +125,6 @@ describe("offer attempt caller partition", () => {
   it.each([
     "deployables/platform-api/__tests__/mcp-sdk-agent-journey.e2e.test.ts",
     "deployables/platform-api/__tests__/seller-desk-journey.e2e.test.ts",
-    "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.tsx",
   ])("rejects main's missing-attempt caller: %s", (path) => {
     const source = execFileSync("git", ["show", `${mainBase}:${path}`], {
       cwd: root,

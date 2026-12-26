@@ -180,17 +180,14 @@
   "allowedSupportDirectories": [
     "request-support",
     "realtime-support",
-    "route-support",
     "runtime-support",
-    "seed-support",
-    "ui-support"
+    "seed-support"
   ],
   "publicExports": [
     ".",
     "./context",
     "./seed-support/*",
     "./server",
-    "./web",
     "./integration/link-intents"
   ],
   "allowedContextDependencies": [
@@ -1666,11 +1663,10 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-client:bounded-contexts/marketplace/client.ts:POST H8b8ec8f405d2#1",
-        "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/batch/retry",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-batch-recovery.tsx:H1abed2c1c746#1"
+        "api-route:bounded-contexts/marketplace/features/listings/api/route.ts:POST /listings/batch/retry"
       ],
       "visibleDestination": {
-        "description": "The Listing recovery notice renders the command-owned terminal vector. Only explicit unknown targets have a retry action; projected Listing rows never authorize a resend."
+        "description": "The Seller Listings page renders the command-owned terminal vector. Only explicit unknown targets have a retry action; projected Listing rows never authorize a resend."
       },
       "proof": {
         "authoritativeResponse": "Marketplace checks owner history, sends only targets whose outcome is unknown, and returns classified outcomes. A possible send is recovered through a read, not by repeating the command.",
@@ -1686,12 +1682,10 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/marketplace/features/offer-policy/api/route.ts:POST /:id/commands",
-        "api-client:bounded-contexts/marketplace/client.ts:POST H2cf4506767d6#1",
-        "fetcher-submit:bounded-contexts/marketplace/features/offers/ui/submitted-offer-detail-page.tsx:H0093c9d7d3b9#1",
-        "fetcher-submit:bounded-contexts/marketplace/features/offers/ui/submitted-offer-detail-page.tsx:Hd927c539992e#1"
+        "api-client:bounded-contexts/marketplace/client.ts:POST H2cf4506767d6#1"
       ],
       "visibleDestination": {
-        "description": "Submitted Offer list/detail controls render the authoritative command or detail snapshot, stream version and exact preview. Route revalidation refreshes Offer summaries but never replaces the reviewed policy snapshot with a projected list row."
+        "description": "The buyer's Offers page renders the authoritative command or detail snapshot, stream version and exact preview. A later read refreshes Offer summaries but never replaces the reviewed policy snapshot with a projected list row."
       },
       "proof": {
         "authoritativeResponse": "The runtime retains the first command snapshot atomically with its completed attempt and replays that snapshot for an exact attempt retry. Detail reads load the owner stream; a recovery lookup resolves only the matching retained receipt and version. Lists remain projected summaries.",
@@ -1853,44 +1847,16 @@
         "api-route:bounded-contexts/marketplace/features/offers/api/route.ts:POST /offers/submitted/:id/pause",
         "api-route:bounded-contexts/marketplace/features/offers/api/route.ts:POST /offers/submitted/:id/resume",
         "api-route:bounded-contexts/marketplace/features/offers/api/route.ts:POST /offers/submitted/:id/withdraw",
-        "api-route:bounded-contexts/marketplace/features/offers/api/route.ts:POST /offers/submitted/bulk",
-        "fetcher-submit:bounded-contexts/marketplace/features/offers/ui/submitted-offer-lifecycle.tsx:H8e231ba234d8#1"
+        "api-route:bounded-contexts/marketplace/features/offers/api/route.ts:POST /offers/submitted/bulk"
       ],
       "visibleDestination": {
-        "description": "Buyer Pause, Resume and Withdraw return the command result's id, version, status and changed/unchanged outcome per Offer; bulk returns one outcome per requested row. Submitted Offer list and detail show that status until the projected row reaches the same stream version, and list realtime patches revalidate per-status counts."
+        "description": "Buyer Pause, Resume and Withdraw return the command result's id, version, status and changed/unchanged outcome per Offer; bulk returns one outcome per requested row. The buyer's Offers pages show that status until the projected row reaches the same stream version."
       },
       "proof": {
         "authoritativeResponse": "changeOfferLifecycle folds the decided lifecycle event into the loaded Offer aggregate and returns its status and version; rejected rows carry not_found, offer_transition_rejected or offer_conflict without a write. Until the host admits lifecycle changes, every producer refuses with 503 offer_lifecycle_closed before any write.",
         "tests": [
           "bounded-contexts/marketplace/features/offers/api/route.test.ts",
           "bounded-contexts/marketplace/features/offers/api/runtime.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "marketplace.offer-match-seller-control-fresh-read-forms",
-      "owner": "marketplace",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/offers/ui/offer-match-detail-page.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.tsx:H5572ea7ef0df#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-offer-matches",
-        "apiContextName": "marketplace",
-        "apiRoutePath": "/account/offers/matches",
-        "readModelTables": ["marketplace_offer_pages", "marketplace_offer_seller_declines"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Decline offer-match forms redirect to Offer Matches with a Marketplace commit receipt; the list loader forwards afterWrite to the Offer Match read so declined Offers are hidden only after the Offer projection catches up."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/marketplace/features/offers/api/route.test.ts",
-          "bounded-contexts/marketplace/features/offers/api/runtime.test.ts",
-          "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx"
         ]
       }
     },
@@ -1913,185 +1879,6 @@
         "tests": [
           "bounded-contexts/marketplace/features/reviews/api/route.test.ts",
           "bounded-contexts/marketplace/features/reviews/api/runtime.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "marketplace.listing-detail-fresh-read-forms",
-      "owner": "marketplace",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H2df726441e2a#4",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H2df726441e2a#5",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H2df726441e2a#6",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx:H1abed2c1c746#1",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#1",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#2",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#3",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#4",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#5",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx:H1abed2c1c746#6"
-      ],
-      "visibleDestination": {
-        "routeId": "account-listing",
-        "apiContextName": "marketplace",
-        "apiRoutePath": "/account/listings/:id",
-        "readModelTables": ["marketplace_listing_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Listing detail forms redirect back to the listing detail with a Marketplace commit receipt; the loader forwards afterWrite to the listing API and treats fresh not-found or projection freshness timeout as temporary listing preparation while the listing projection catches up."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/marketplace/features/listings/ui/listing-detail-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-listing-detail-error-boundary.test.tsx"
-        ]
-      }
-    },
-    {
-      "id": "marketplace.listing-availability-fresh-read-forms",
-      "owner": "marketplace",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#4"
-      ],
-      "visibleDestination": {
-        "routeId": "account-listings",
-        "apiContextName": "marketplace",
-        "apiRoutePath": "/account/listing-availability",
-        "readModelTables": ["marketplace_seller_listing_availability_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "The Time away & order capacity card's Seller Listing Availability toggles and Away Window schedule/cancel redirect to Account Listings with a Marketplace receipt; the destination loader forwards it to availability and list reads before rendering the card's status control and away-window section."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.test.tsx",
-          "bounded-contexts/marketplace/features/listings/ui/listing-list-page.test.tsx"
-        ]
-      }
-    },
-    {
-      "id": "marketplace.order-capacity-fresh-read-form",
-      "owner": "marketplace",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx:H2df726441e2a#5"
-      ],
-      "visibleDestination": {
-        "routeId": "account-listings",
-        "apiContextName": "marketplace",
-        "apiRoutePath": "/account/order-capacity",
-        "readModelTables": ["marketplace_seller_order_capacity_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "The Time away & order capacity card's set/clear Order Capacity form redirects to Account Listings with a Marketplace receipt; the destination loader forwards it to the Order Capacity read before rendering the current cap. The read-only 'N of M' open-order count is an Ordering-owned best-effort read outside this write path."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.test.tsx"
-        ]
-      }
-    },
-    {
-      "id": "marketplace.listing-create-fresh-read-form",
-      "owner": "marketplace",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/listings/ui/listing-create-page.tsx:H569cfee4bbc9#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-listing",
-        "apiContextName": "marketplace",
-        "apiRoutePath": "/account/listings/:id",
-        "readModelTables": ["marketplace_listing_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "The create listing form submits through the dedicated Account Listings New route and redirects to the new listing detail with a Marketplace commit receipt; the detail loader waits on the listing projection before rendering price, quantity, photos, and status."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/marketplace/features/listings/ui/listing-create-page.test.tsx",
-          "bounded-contexts/marketplace/tests/account-listing-detail-error-boundary.test.tsx"
-        ]
-      }
-    },
-    {
-      "id": "marketplace.listing-bulk-status-forms",
-      "owner": "marketplace",
-      "risk": "important",
-      "strategy": "optimistic-with-correction",
-      "surfaces": ["post-form:bounded-contexts/marketplace/features/listings/ui/listing-list-page.tsx:H2df726441e2a#1"],
-      "visibleDestination": {
-        "description": "Bulk pause/withdraw submits the selected listing ids to the Account Listings route action, which batches the existing per-listing pause/withdraw commands and returns a per-row outcome list without redirecting; React Router revalidates the Account Listings loader on the same response, refreshing the table, status badges, and status counts from the Marketplace listings read model."
-      },
-      "proof": {
-        "correction": "Each selected listing's outcome (succeeded or failed, with the command error message) renders inline immediately from the action response; if a succeeded row's status has not yet caught up in the revalidated table read, the outcome banner stays visible until the next projection-backed reload reflects the new status, and failed rows leave the listing's status and badge unchanged so the seller can retry.",
-        "tests": [
-          "bounded-contexts/marketplace/features/listings/ui/listing-list-page.test.tsx"
-        ]
-      }
-    },
-    {
-      "id": "marketplace.offer-match-accept-fresh-read-form",
-      "owner": "marketplace",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/offers/ui/offer-match-detail-page.tsx:H2df726441e2a#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-offer-match",
-        "apiContextName": "marketplace",
-        "apiRoutePath": "/account/offers/matches/:id",
-        "readModelTables": ["marketplace_offer_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Accept Offer redirects back to the Offer Match detail with the AcceptOffer receipt; the detail loader forwards afterWrite to the offer read and treats fresh-write not-found or projection freshness timeout as temporary offer-match preparation while the offer projection catches up."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx"
-        ]
-      }
-    },
-    {
-      "id": "marketplace.offer-match-sell-list-handoff-forms",
-      "owner": "marketplace",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/offers/ui/offer-match-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.tsx:H2df726441e2a#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-sell-list",
-        "apiContextName": "checkout",
-        "apiRoutePath": "/account/sell-list",
-        "readModelTables": ["checkout_sell_list_line_pages", "checkout_sell_list_confirmation_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Marketplace Offer Match source-list forms post selected offer snapshots to the Checkout-owned Sell List action; Checkout redirects to Account Sell List with its receipt and waits on sell-list line and confirmation projections."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx"
         ]
       }
     },
@@ -2120,38 +1907,13 @@
       }
     },
     {
-      "id": "marketplace.review-reply-fresh-read-form",
-      "owner": "marketplace",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/marketplace/features/reviews/ui/review-detail-page.tsx:H14b7ab8ab869#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-review",
-        "apiContextName": "marketplace",
-        "apiRoutePath": "/reviews/:id",
-        "readModelTables": ["marketplace_review_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "The subject reply form posts to the account review route action and redirects back to the review detail with a SubmitReviewReply commit receipt; the loader forwards afterWrite to the review detail read so the posted response renders once the review projection catches up."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/marketplace/features/reviews/ui/review-detail-page.test.tsx"
-        ]
-      }
-    },
-    {
       "id": "marketplace.report-listing-command-snapshots",
       "owner": "marketplace",
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/marketplace/features/reports/api/route.ts:POST /listings/:id/report",
-        "api-route:bounded-contexts/marketplace/features/reports/api/route.ts:POST /reviews/:id/report",
-        "post-form:bounded-contexts/marketplace/features/reviews/ui/review-report-action.tsx:H14b7ab8ab869#1"
+        "api-route:bounded-contexts/marketplace/features/reports/api/route.ts:POST /reviews/:id/report"
       ],
       "visibleDestination": {
         "description": "Report Listing returns the command-owned report id, version, target, distinct report count, threshold, and auto-unlisted flag. The public listing action redirects with a static reported marker and does not depend on a just-written projection. Report Review (m108, #4269) returns the same command-owned report id/version/target shape, feeding the same reported-content moderation queue with no auto-unlist equivalent."
@@ -2736,8 +2498,7 @@
       "classification": "slice",
       "purpose": "Own the Seller Desk home surface and shared attention-queue composition, including marketplace-owned offer and listing sources, server-computed KPIs, and transport adapters while source contexts retain their read queries.",
       "expectedConsumers": [
-        "Marketplace account-desk route",
-        "Seller Desk web surfaces",
+        "Marketplace account API",
         "Native MCP clients",
         "Seller Desk MCP parity tools"
       ]
@@ -2755,11 +2516,6 @@
       "purpose": "Own a seller's review of the stock they have not listed: opening prices asked of Pricing, the prices the seller set, one confirmation, and what became of each item.",
       "expectedConsumers": ["Marketplace account API", "Marketplace worker", "Native MCP clients"]
     },
-    "route-support": {
-      "classification": "support",
-      "purpose": "Provide shared Marketplace review-submission route composition for purchase and sale routes that differ only by entry path and not-found copy.",
-      "expectedConsumers": ["routes"]
-    },
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by marketplace-owned features and composition seams.",
@@ -2768,7 +2524,7 @@
     },
     "realtime-support": {
       "classification": "support",
-      "purpose": "Provide Marketplace-owned realtime patch helpers shared by listings and offers account route modules.",
+      "purpose": "Provide Marketplace-owned realtime topics and projection patches shared by the listings and offers projections.",
       "expectedConsumers": ["listings", "offers"]
     },
     "runtime-support": {
@@ -2788,11 +2544,6 @@
       "purpose": "Provide reusable seed-support assets shared by marketplace-owned features and composition seams.",
       "expectedConsumers": ["Multiple marketplace slices", "Deployable composition for marketplace"],
       "crossCuttingRuntimeComposition": true
-    },
-    "ui-support": {
-      "classification": "support",
-      "purpose": "Expose Marketplace-owned Review presentation and reporting through the deployable-facing web surface.",
-      "expectedConsumers": ["listings"]
     },
     "routes": {
       "classification": "routes",

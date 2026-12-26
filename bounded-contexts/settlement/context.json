@@ -97,8 +97,8 @@
     {
       "version": 1,
       "ownerContext": "marketplace",
-      "proofSetId": "marketplace.offer-match-seller-control-fresh-read-forms",
-      "reason": "Settlement checkout risk changes must retain Marketplace seller-control fresh-read proof."
+      "proofSetId": "marketplace.offer-api-command-snapshots",
+      "reason": "Settlement checkout risk changes must retain Marketplace's proof of accepting and declining an Offer."
     }
   ],
   "localeCatalogs": ["contracts/localization/locales/en/settlement.ts"],

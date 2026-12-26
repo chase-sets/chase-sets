@@ -25179,12 +25179,15 @@ fn reviews_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
 /// A review on its own page, as Reputation's `GET /reviews/{id}` answers `acc_seller`: `rev_good`, a
 /// buyer's review of it, which it may report and reply to (until a reply posted at position 47 is
 /// read, when the read is still catching up); `rev_mine`, its review of a seller; `rev_replied`,
-/// already answered; `rev_redacted`, whose feedback an operator redacted; `rev_withdrawn`; and no
-/// other.
+/// already answered; `rev_reply_gone`, whose reply was withdrawn; `rev_mine_held`, its answered review
+/// while a support case holds it; `rev_redacted`, whose feedback an operator redacted;
+/// `rev_withdrawn`; and no other.
 fn review_api(id: &str, headers: &HeaderMap) -> Response {
     let mut review = match id {
-        "rev_good" | "rev_replied" | "rev_redacted" => review_item(id, "acc_buyer", "acc_seller", "buyer", Some(5)),
-        "rev_mine" => review_item(id, "acc_seller", "acc_maker", "buyer", Some(4)),
+        "rev_good" | "rev_replied" | "rev_reply_gone" | "rev_redacted" => {
+            review_item(id, "acc_buyer", "acc_seller", "buyer", Some(5))
+        }
+        "rev_mine" | "rev_mine_held" => review_item(id, "acc_seller", "acc_maker", "buyer", Some(4)),
         "rev_withdrawn" => review_item(id, "acc_troll", "acc_seller", "buyer", None),
         _ => return refusal(StatusCode::NOT_FOUND, "not_found", "Review not found."),
     };
@@ -25199,10 +25202,11 @@ fn review_api(id: &str, headers: &HeaderMap) -> Response {
     review["reply_id"] = json!(null);
     review["feedback_redacted_at"] = json!(null);
     match id {
-        "rev_replied" => {
+        "rev_replied" | "rev_reply_gone" | "rev_mine_held" => {
             review["reply_id"] = json!("rpl_1");
             review["reply_feedback"] = json!("Thanks for the order!");
-            review["reply_status"] = json!("active");
+            review["reply_status"] = json!(if id == "rev_reply_gone" { "withdrawn" } else { "active" });
+            review["held"] = json!(id == "rev_mine_held");
         }
         "rev_redacted" => review["feedback_redacted_at"] = json!("2026-10-12T15:00:00.000Z"),
         "rev_withdrawn" => {
@@ -25260,6 +25264,12 @@ async fn a_review_page_offers_the_reply_only_to_the_account_reviewed_and_links_i
     assert!(text(&html).contains("Your review of a seller"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_replied"), Some("review_reader"))).await;
     assert!(html.contains("Thanks for the order!") && !html.contains("Respond to this review"), "once: {html}");
+    let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_reply_gone"), Some("review_reader"))).await;
+    assert!(!html.contains("Thanks for the order!"), "a withdrawn reply is not shown: {html}");
+    assert!(!html.contains("Respond to this review"), "nor can the review be answered again: {html}");
+    let (status, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_mine_held"), Some("review_buyer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("Thanks for the order!"), "a held review's author is not shown its reply yet: {html}");
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_redacted"), Some("review_reader"))).await;
     assert!(html.contains("Text removed by Chase Sets"), "{html}");
     assert!(!html.contains("report-review-dialog-rev_redacted"), "a redacted review is not reported: {html}");
