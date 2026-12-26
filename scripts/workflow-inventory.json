@@ -68,7 +68,10 @@
     {
       "file": ".github/workflows/backlog-roadmap-status.yml",
       "name": "Backlog Roadmap Status",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -173,7 +176,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.probe-job.outputs.job_id"],
+              "outputReferences": [
+                "steps.probe-job.outputs.job_id"
+              ],
               "artifact": null
             },
             {
@@ -210,7 +215,9 @@
     {
       "file": ".github/workflows/browser-boundary-diagnostics.yml",
       "name": "Browser Boundary Diagnostics",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -320,7 +327,9 @@
     {
       "file": ".github/workflows/browser-boundary-timeout-verifier.yml",
       "name": "Browser Boundary Timeout Verifier",
-      "triggers": ["pull_request"],
+      "triggers": [
+        "pull_request"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -373,7 +382,9 @@
               "uses": null,
               "run": true,
               "if": "always()",
-              "outputReferences": ["steps.timeout.outputs.timeout_proven"],
+              "outputReferences": [
+                "steps.timeout.outputs.timeout_proven"
+              ],
               "artifact": null
             }
           ],
@@ -385,7 +396,9 @@
     {
       "file": ".github/workflows/catalog-completion-manifest.yml",
       "name": "Production Catalog Completion Manifest",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -487,15 +500,25 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/catalog-completion-report.yml",
       "name": "Catalog Completion Report",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -632,15 +655,26 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/catalog-provider-refresh-watch.yml",
       "name": "Catalog Provider Refresh Watch",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -748,7 +782,9 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ !failure() && steps.refresh-status.outputs.result == 'warning' }}",
-              "outputReferences": ["steps.refresh-status.outputs.result"],
+              "outputReferences": [
+                "steps.refresh-status.outputs.result"
+              ],
               "artifact": null
             },
             {
@@ -766,19 +802,31 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ success() && steps.refresh-status.outputs.result == 'success' }}",
-              "outputReferences": ["steps.refresh-status.outputs.result"],
+              "outputReferences": [
+                "steps.refresh-status.outputs.result"
+              ],
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/catalog-staging-count-preparation.yml",
       "name": "Catalog Staging Count Preparation",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -815,7 +863,9 @@
         {
           "id": "prepare-counts",
           "name": "Prepare Governed Scrydex Counts",
-          "needs": ["admit-reviewed-sha"],
+          "needs": [
+            "admit-reviewed-sha"
+          ],
           "if": "needs.admit-reviewed-sha.result == 'success'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -878,15 +928,25 @@
               }
             }
           ],
-          "secretReferences": ["CATALOG_ADMIN_E2E_PASSWORD", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+          "secretReferences": [
+            "CATALOG_ADMIN_E2E_PASSWORD",
+            "PLATFORM_ADMIN_EMAIL",
+            "PLATFORM_ADMIN_PASSWORD"
+          ]
         }
       ],
-      "secretReferences": ["CATALOG_ADMIN_E2E_PASSWORD", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+      "secretReferences": [
+        "CATALOG_ADMIN_E2E_PASSWORD",
+        "PLATFORM_ADMIN_EMAIL",
+        "PLATFORM_ADMIN_PASSWORD"
+      ]
     },
     {
       "file": ".github/workflows/catalog-staging-provider-uat.yml",
       "name": "Catalog Staging Provider UAT",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -948,7 +1008,9 @@
         {
           "id": "resolve-provider-uat-plan",
           "name": "Resolve Provider UAT Plan",
-          "needs": ["admit-reviewed-sha"],
+          "needs": [
+            "admit-reviewed-sha"
+          ],
           "if": "needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope != 'scope-sync-count-lifecycle' && inputs.journey_scope != 'scrydex-cache-capture' && inputs.journey_scope != 'scrydex-coordinate-preview' && inputs.journey_scope != 'scrydex-force-refresh-bounded'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -975,7 +1037,9 @@
         {
           "id": "scope-sync-count-lifecycle",
           "name": "Scope Sync Count Lifecycle",
-          "needs": ["admit-reviewed-sha"],
+          "needs": [
+            "admit-reviewed-sha"
+          ],
           "if": "needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope == 'scope-sync-count-lifecycle'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -1050,12 +1114,19 @@
               }
             }
           ],
-          "secretReferences": ["CATALOG_ADMIN_E2E_PASSWORD", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+          "secretReferences": [
+            "CATALOG_ADMIN_E2E_PASSWORD",
+            "PLATFORM_ADMIN_EMAIL",
+            "PLATFORM_ADMIN_PASSWORD"
+          ]
         },
         {
           "id": "scrydex-cache-capture",
           "name": "Scrydex Cache Capture",
-          "needs": ["admit-reviewed-sha", "scrydex-force-refresh-bounded"],
+          "needs": [
+            "admit-reviewed-sha",
+            "scrydex-force-refresh-bounded"
+          ],
           "if": "${{ !cancelled() && needs.admit-reviewed-sha.result == 'success' && (inputs.journey_scope == 'scrydex-cache-capture' || (inputs.journey_scope == 'scrydex-force-refresh-bounded' && needs.scrydex-force-refresh-bounded.result == 'success' && needs.scrydex-force-refresh-bounded.outputs.refresh_outcome == 'complete')) }}",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -1119,7 +1190,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ always() && steps.capture.outcome == 'success' && steps.capture-receipt.outcome == 'success' && steps.capture-receipt.outputs.capture_status == 'complete' }}",
-              "outputReferences": ["steps.capture-receipt.outputs.capture_status"],
+              "outputReferences": [
+                "steps.capture-receipt.outputs.capture_status"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -1135,7 +1208,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ always() && steps.capture-receipt.outcome == 'success' && steps.capture-receipt.outputs.capture_status == 'governed-unknown' }}",
-              "outputReferences": ["steps.capture-receipt.outputs.capture_status"],
+              "outputReferences": [
+                "steps.capture-receipt.outputs.capture_status"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -1146,12 +1221,18 @@
               }
             }
           ],
-          "secretReferences": ["CATALOG_ADMIN_E2E_PASSWORD", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+          "secretReferences": [
+            "CATALOG_ADMIN_E2E_PASSWORD",
+            "PLATFORM_ADMIN_EMAIL",
+            "PLATFORM_ADMIN_PASSWORD"
+          ]
         },
         {
           "id": "scrydex-coordinate-preview",
           "name": "Scrydex Coordinate Preview",
-          "needs": ["admit-reviewed-sha"],
+          "needs": [
+            "admit-reviewed-sha"
+          ],
           "if": "needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope == 'scrydex-coordinate-preview'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -1215,7 +1296,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ always() && steps.capture.outcome == 'success' && steps.receipt.outcome == 'success' && steps.receipt.outputs.capture_status == 'complete' }}",
-              "outputReferences": ["steps.receipt.outputs.capture_status"],
+              "outputReferences": [
+                "steps.receipt.outputs.capture_status"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -1231,7 +1314,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ always() && steps.receipt.outcome == 'success' && steps.receipt.outputs.capture_status == 'governed-unknown' }}",
-              "outputReferences": ["steps.receipt.outputs.capture_status"],
+              "outputReferences": [
+                "steps.receipt.outputs.capture_status"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -1242,12 +1327,18 @@
               }
             }
           ],
-          "secretReferences": ["CATALOG_ADMIN_E2E_PASSWORD", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+          "secretReferences": [
+            "CATALOG_ADMIN_E2E_PASSWORD",
+            "PLATFORM_ADMIN_EMAIL",
+            "PLATFORM_ADMIN_PASSWORD"
+          ]
         },
         {
           "id": "scrydex-force-refresh-bounded",
           "name": "Scrydex Force Refresh (bounded)",
-          "needs": ["admit-reviewed-sha"],
+          "needs": [
+            "admit-reviewed-sha"
+          ],
           "if": "needs.admit-reviewed-sha.result == 'success' && inputs.journey_scope == 'scrydex-force-refresh-bounded'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -1313,7 +1404,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ always() && steps.refresh-receipt.outcome == 'success' && steps.refresh-receipt.outputs.refresh_outcome == 'complete' }}",
-              "outputReferences": ["steps.refresh-receipt.outputs.refresh_outcome"],
+              "outputReferences": [
+                "steps.refresh-receipt.outputs.refresh_outcome"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -1329,7 +1422,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ always() && steps.refresh-receipt.outcome == 'success' && steps.refresh-receipt.outputs.refresh_outcome != 'complete' }}",
-              "outputReferences": ["steps.refresh-receipt.outputs.refresh_outcome"],
+              "outputReferences": [
+                "steps.refresh-receipt.outputs.refresh_outcome"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -1340,19 +1435,30 @@
               }
             }
           ],
-          "secretReferences": ["CATALOG_ADMIN_E2E_PASSWORD", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+          "secretReferences": [
+            "CATALOG_ADMIN_E2E_PASSWORD",
+            "PLATFORM_ADMIN_EMAIL",
+            "PLATFORM_ADMIN_PASSWORD"
+          ]
         },
         {
           "id": "staging-provider-uat",
           "name": "Staging Provider Sync UAT (${{ matrix.journey_scope }})",
-          "needs": ["admit-reviewed-sha", "resolve-provider-uat-plan"],
+          "needs": [
+            "admit-reviewed-sha",
+            "resolve-provider-uat-plan"
+          ],
           "if": "needs.admit-reviewed-sha.result == 'success' && needs.resolve-provider-uat-plan.result == 'success' && inputs.journey_scope != 'scope-sync-count-lifecycle' && inputs.journey_scope != 'scrydex-cache-capture' && inputs.journey_scope != 'scrydex-coordinate-preview' && inputs.journey_scope != 'scrydex-force-refresh-bounded'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
           "timeoutMinutes": 61,
           "environment": "staging",
           "permissions": null,
-          "strategyKeys": ["fail-fast", "matrix", "max-parallel"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix",
+            "max-parallel"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -1476,15 +1582,25 @@
               }
             }
           ],
-          "secretReferences": ["CATALOG_ADMIN_E2E_PASSWORD", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+          "secretReferences": [
+            "CATALOG_ADMIN_E2E_PASSWORD",
+            "PLATFORM_ADMIN_EMAIL",
+            "PLATFORM_ADMIN_PASSWORD"
+          ]
         }
       ],
-      "secretReferences": ["CATALOG_ADMIN_E2E_PASSWORD", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+      "secretReferences": [
+        "CATALOG_ADMIN_E2E_PASSWORD",
+        "PLATFORM_ADMIN_EMAIL",
+        "PLATFORM_ADMIN_PASSWORD"
+      ]
     },
     {
       "file": ".github/workflows/checkout-order-readiness-trace.yml",
       "name": "Checkout Order-Readiness Trace",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -1521,7 +1637,9 @@
         {
           "id": "staging-order-readiness-trace",
           "name": "Staging Order-Readiness Trace",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -1620,15 +1738,25 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/ci-image-mirrors.yml",
       "name": "CI Image Mirrors",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -1638,7 +1766,9 @@
         {
           "id": "anonymous-probe",
           "name": "Anonymous cold mirror probe",
-          "needs": ["publish"],
+          "needs": [
+            "publish"
+          ],
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -1755,7 +1885,9 @@
     {
       "file": ".github/workflows/collections-anonymous-owner-redaction.yml",
       "name": "Collections Anonymous Owner Redaction",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -1848,15 +1980,25 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/collections-cutover-authority-capture.yml",
       "name": "Collections Cutover Authority Capture",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -1976,15 +2118,28 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/corten-pilot.yml",
       "name": "Corten Pilot",
-      "triggers": ["pull_request", "push", "schedule", "workflow_dispatch"],
+      "triggers": [
+        "pull_request",
+        "push",
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": true,
@@ -2039,7 +2194,9 @@
               "uses": "./.github/actions/corten-pilot-check",
               "run": false,
               "if": "steps.platform-pilot.outputs.required != 'true'",
-              "outputReferences": ["steps.platform-pilot.outputs.required"],
+              "outputReferences": [
+                "steps.platform-pilot.outputs.required"
+              ],
               "artifact": null
             }
           ],
@@ -2051,7 +2208,9 @@
     {
       "file": ".github/workflows/discovery-suggestion-image-publish.yml",
       "name": "Publish fixed Discovery suggestion image for staging",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": null,
       "jobs": [
@@ -2083,7 +2242,9 @@
         {
           "id": "prove",
           "name": null,
-          "needs": ["admit"],
+          "needs": [
+            "admit"
+          ],
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -2156,7 +2317,10 @@
         {
           "id": "publish",
           "name": null,
-          "needs": ["admit", "prove"],
+          "needs": [
+            "admit",
+            "prove"
+          ],
           "if": "${{ needs.admit.result == 'success' && needs.prove.result == 'success' }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -2208,7 +2372,10 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.prove.outputs.archive_sha", "needs.prove.outputs.image_id"],
+              "outputReferences": [
+                "needs.prove.outputs.archive_sha",
+                "needs.prove.outputs.image_id"
+              ],
               "artifact": null
             },
             {
@@ -2235,7 +2402,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.prove.outputs.image_id"],
+              "outputReferences": [
+                "needs.prove.outputs.image_id"
+              ],
               "artifact": null
             },
             {
@@ -2255,15 +2424,21 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_REGISTRY_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_REGISTRY_TOKEN"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_REGISTRY_TOKEN"]
+      "secretReferences": [
+        "DIGITALOCEAN_REGISTRY_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/discovery-suggestion-staging-owner.yml",
       "name": "Install Discovery suggestion reader views in staging",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": null,
       "jobs": [
@@ -2295,7 +2470,9 @@
         {
           "id": "install-views",
           "name": null,
-          "needs": ["admit"],
+          "needs": [
+            "admit"
+          ],
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -2406,15 +2583,25 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/issue-form-labels.yml",
       "name": "Issue Form Labels",
-      "triggers": ["issues"],
+      "triggers": [
+        "issues"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -2475,7 +2662,9 @@
     {
       "file": ".github/workflows/marketplace-easypost-refund-event-replay.yml",
       "name": "Marketplace EasyPost Refund Event Replay",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -2550,15 +2739,23 @@
               }
             }
           ],
-          "secretReferences": ["EASYPOST_API_KEY", "EASYPOST_WEBHOOK_SECRET"]
+          "secretReferences": [
+            "EASYPOST_API_KEY",
+            "EASYPOST_WEBHOOK_SECRET"
+          ]
         }
       ],
-      "secretReferences": ["EASYPOST_API_KEY", "EASYPOST_WEBHOOK_SECRET"]
+      "secretReferences": [
+        "EASYPOST_API_KEY",
+        "EASYPOST_WEBHOOK_SECRET"
+      ]
     },
     {
       "file": ".github/workflows/marketplace-provider-proof-status.yml",
       "name": "Marketplace Provider Proof Status",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -2570,7 +2767,9 @@
         {
           "id": "provider-proof-status",
           "name": "Provider Proof Status",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -2669,7 +2868,11 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "refuse-unconfirmed",
@@ -2697,12 +2900,20 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/native-discovery-host-cache.yml",
       "name": "Native Discovery Host Cache",
-      "triggers": ["push", "schedule", "workflow_dispatch"],
+      "triggers": [
+        "push",
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -2748,7 +2959,9 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.rust.outputs.version"],
+              "outputReferences": [
+                "steps.rust.outputs.version"
+              ],
               "artifact": null
             },
             {
@@ -2769,7 +2982,9 @@
     {
       "file": ".github/workflows/native-group-census.yml",
       "name": "Native Group Census",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -2779,7 +2994,9 @@
         {
           "id": "census",
           "name": "Census Native Groups Against Stored Facts",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'rebuild native groups from stored facts into a disposable target'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -2842,7 +3059,9 @@
               "uses": "./.github/actions/export-managed-postgres-authority",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.plan.outputs.contexts"],
+              "outputReferences": [
+                "steps.plan.outputs.contexts"
+              ],
               "artifact": null
             },
             {
@@ -2898,7 +3117,11 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "refuse-unconfirmed",
@@ -2926,12 +3149,18 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-catalog-assets-apply.yml",
       "name": "Platform Catalog Assets Apply",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -3070,15 +3299,25 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-catalog-assets-state-repair.yml",
       "name": "Platform Catalog Assets State Repair",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -3199,15 +3438,26 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-ci-flake-digest.yml",
       "name": "Platform CI Flake Digest",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read",
@@ -3298,7 +3548,10 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.artifact.outputs.artifact-digest", "steps.artifact.outputs.artifact-id"],
+              "outputReferences": [
+                "steps.artifact.outputs.artifact-digest",
+                "steps.artifact.outputs.artifact-id"
+              ],
               "artifact": null
             },
             {
@@ -3316,7 +3569,9 @@
         {
           "id": "reporter",
           "name": "Report CI Flake Digest Failure",
-          "needs": ["digest"],
+          "needs": [
+            "digest"
+          ],
           "if": "${{ always() && needs.digest.result == 'failure' }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -3356,7 +3611,10 @@
     {
       "file": ".github/workflows/platform-compose-boot-smoke.yml",
       "name": "Platform Compose Boot Smoke",
-      "triggers": ["workflow_call", "workflow_dispatch"],
+      "triggers": [
+        "workflow_call",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -3555,7 +3813,10 @@
     {
       "file": ".github/workflows/platform-coverage.yml",
       "name": "Platform Coverage",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -3719,7 +3980,10 @@
         {
           "id": "coverage-summary",
           "name": "Coverage Summary (non-blocking)",
-          "needs": ["coverage-db", "coverage-fast"],
+          "needs": [
+            "coverage-db",
+            "coverage-fast"
+          ],
           "if": "always()",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -3796,7 +4060,11 @@
         {
           "id": "reporter",
           "name": "Report Coverage Failure",
-          "needs": ["coverage-db", "coverage-fast", "coverage-summary"],
+          "needs": [
+            "coverage-db",
+            "coverage-fast",
+            "coverage-summary"
+          ],
           "if": "${{ always() }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -3836,7 +4104,10 @@
     {
       "file": ".github/workflows/platform-credential-health.yml",
       "name": "Platform Credential Health",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -3855,7 +4126,10 @@
           "permissions": {
             "contents": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -3946,7 +4220,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.app-token.outputs.token"],
+              "outputReferences": [
+                "steps.app-token.outputs.token"
+              ],
               "artifact": null
             },
             {
@@ -3966,12 +4242,17 @@
               }
             }
           ],
-          "secretReferences": ["CREDENTIAL_ROTATION_APP_PRIVATE_KEY"]
+          "secretReferences": [
+            "CREDENTIAL_ROTATION_APP_PRIVATE_KEY"
+          ]
         },
         {
           "id": "report",
           "name": "Report credential health",
-          "needs": ["liveness", "metadata"],
+          "needs": [
+            "liveness",
+            "metadata"
+          ],
           "if": "${{ always() }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -4053,7 +4334,9 @@
               "uses": null,
               "run": true,
               "if": "${{ steps.report.outputs.status == 'failure' }}",
-              "outputReferences": ["steps.report.outputs.status"],
+              "outputReferences": [
+                "steps.report.outputs.status"
+              ],
               "artifact": null
             }
           ],
@@ -4078,7 +4361,10 @@
     {
       "file": ".github/workflows/platform-database-restore-drill.yml",
       "name": "Platform Database Restore Drill",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -4115,7 +4401,9 @@
         {
           "id": "restore-drill",
           "name": "Staging Database Restore Drill",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && (github.event_name == 'schedule' || needs.refuse-unconfirmed.result == 'skipped')",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -4170,7 +4458,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.staging-cluster.outputs.cluster_id"],
+              "outputReferences": [
+                "steps.staging-cluster.outputs.cluster_id"
+              ],
               "artifact": null
             },
             {
@@ -4226,15 +4516,22 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/platform-db-duration-drift.yml",
       "name": "Platform DB Duration Drift",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read",
@@ -4316,7 +4613,9 @@
         {
           "id": "reporter",
           "name": "Report DB Duration Drift Failure",
-          "needs": ["digest"],
+          "needs": [
+            "digest"
+          ],
           "if": "${{ always() && needs.digest.result == 'failure' }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -4356,7 +4655,11 @@
     {
       "file": ".github/workflows/platform-delivery-health.yml",
       "name": "Platform Delivery Health",
-      "triggers": ["schedule", "workflow_dispatch", "workflow_run"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch",
+        "workflow_run"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read",
@@ -4439,7 +4742,9 @@
               "uses": null,
               "run": true,
               "if": "steps.collect.outputs.p0_breach_count != '0'",
-              "outputReferences": ["steps.collect.outputs.p0_breach_count"],
+              "outputReferences": [
+                "steps.collect.outputs.p0_breach_count"
+              ],
               "artifact": null
             }
           ],
@@ -4448,7 +4753,9 @@
         {
           "id": "reporter",
           "name": "Report Delivery Health Failure",
-          "needs": ["publish"],
+          "needs": [
+            "publish"
+          ],
           "if": "${{ always() && needs.publish.result == 'failure' }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -4488,7 +4795,10 @@
     {
       "file": ".github/workflows/platform-dependency-audit.yml",
       "name": "Platform Dependency Audit",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -4561,7 +4871,9 @@
         {
           "id": "reporter",
           "name": "Report dependency audit status",
-          "needs": ["audit"],
+          "needs": [
+            "audit"
+          ],
           "if": "${{ always() }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -4589,7 +4901,9 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ needs.audit.result == 'failure' || (needs.audit.result == 'success' && needs.audit.outputs.alert_status == 'failure') }}",
-              "outputReferences": ["needs.audit.outputs.alert_status"],
+              "outputReferences": [
+                "needs.audit.outputs.alert_status"
+              ],
               "artifact": null
             },
             {
@@ -4598,7 +4912,9 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ needs.audit.result == 'success' && needs.audit.outputs.alert_status == 'warning' }}",
-              "outputReferences": ["needs.audit.outputs.alert_status"],
+              "outputReferences": [
+                "needs.audit.outputs.alert_status"
+              ],
               "artifact": null
             },
             {
@@ -4607,7 +4923,9 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ needs.audit.result == 'success' && needs.audit.outputs.alert_status == 'success' }}",
-              "outputReferences": ["needs.audit.outputs.alert_status"],
+              "outputReferences": [
+                "needs.audit.outputs.alert_status"
+              ],
               "artifact": null
             }
           ],
@@ -4619,7 +4937,10 @@
     {
       "file": ".github/workflows/platform-digitalocean-drift-digest.yml",
       "name": "Platform DigitalOcean Drift Digest",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -4718,7 +5039,10 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ !failure() && steps.drift-alert.outputs.status == 'warning' }}",
-              "outputReferences": ["steps.drift-alert.outputs.status", "steps.drift-alert.outputs.summary"],
+              "outputReferences": [
+                "steps.drift-alert.outputs.status",
+                "steps.drift-alert.outputs.summary"
+              ],
               "artifact": null
             },
             {
@@ -4736,19 +5060,27 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ success() && steps.drift-alert.outputs.status == 'success' }}",
-              "outputReferences": ["steps.drift-alert.outputs.status"],
+              "outputReferences": [
+                "steps.drift-alert.outputs.status"
+              ],
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_READONLY_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_READONLY_TOKEN"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_READONLY_TOKEN"]
+      "secretReferences": [
+        "DIGITALOCEAN_READONLY_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/platform-discovery-reader-preflight.yml",
       "name": "Read staging Discovery suggestion reader ACLs",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": null,
       "jobs": [
@@ -4831,15 +5163,25 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-discovery-staging-reader-provision.yml",
       "name": "Provision the staging Discovery suggestion reader",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": null,
       "jobs": [
@@ -4905,15 +5247,25 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-discovery-staging-temp-plan.yml",
       "name": "Plan staging Discovery PUBLIC TEMP policy",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": null,
       "jobs": [
@@ -4969,15 +5321,25 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-discovery-staging-temp-preserve.yml",
       "name": "Preserve staging Discovery TEMP grants",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": null,
       "jobs": [
@@ -5043,15 +5405,25 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-doks-foundation.yml",
       "name": "Platform DOKS Foundation Apply",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -5178,7 +5550,9 @@
               "uses": null,
               "run": true,
               "if": "steps.confirm.outputs.apply == 'true'",
-              "outputReferences": ["steps.confirm.outputs.apply"],
+              "outputReferences": [
+                "steps.confirm.outputs.apply"
+              ],
               "artifact": null
             },
             {
@@ -5187,7 +5561,9 @@
               "uses": null,
               "run": true,
               "if": "steps.confirm.outputs.apply == 'true'",
-              "outputReferences": ["steps.confirm.outputs.apply"],
+              "outputReferences": [
+                "steps.confirm.outputs.apply"
+              ],
               "artifact": null
             },
             {
@@ -5216,15 +5592,26 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-domain-health.yml",
       "name": "Platform Domain Health",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -5289,7 +5676,9 @@
     {
       "file": ".github/workflows/platform-e2e-browser-cache.yml",
       "name": "Seed Platform E2E Chromium Cache",
-      "triggers": ["push"],
+      "triggers": [
+        "push"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -5344,7 +5733,10 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.e2e-browser-cache.outputs.key", "steps.e2e-browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.e2e-browser-cache.outputs.key",
+                "steps.e2e-browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -5353,7 +5745,10 @@
               "uses": null,
               "run": true,
               "if": "steps.cache.outputs.cache-hit != 'true'",
-              "outputReferences": ["steps.cache.outputs.cache-hit", "steps.e2e-browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.cache.outputs.cache-hit",
+                "steps.e2e-browser-cache.outputs.path"
+              ],
               "artifact": null
             }
           ],
@@ -5365,7 +5760,9 @@
     {
       "file": ".github/workflows/platform-emergency-recovery.yml",
       "name": "Platform Emergency Recovery",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -5439,7 +5836,9 @@
     {
       "file": ".github/workflows/platform-ephemeral-verification.yml",
       "name": "Platform Ephemeral Verification",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -5476,7 +5875,9 @@
         {
           "id": "verify-release",
           "name": "Verify Release in Ephemeral Namespace",
-          "needs": ["select-promoted-release"],
+          "needs": [
+            "select-promoted-release"
+          ],
           "if": "always() && needs.select-promoted-release.outputs.eligible == 'true'\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -5535,7 +5936,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.handoff.outputs.release_commit"],
+              "outputReferences": [
+                "steps.handoff.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -5584,7 +5987,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -5620,7 +6025,10 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.image.outputs.digest", "steps.image.outputs.image"],
+              "outputReferences": [
+                "steps.image.outputs.digest",
+                "steps.image.outputs.image"
+              ],
               "artifact": null
             },
             {
@@ -5656,7 +6064,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -5692,7 +6102,10 @@
               "uses": null,
               "run": true,
               "if": "always() && inputs.dispatch_source == 'manual' && inputs.census_terminal_binding != '' && steps.namespace.outcome != 'skipped'",
-              "outputReferences": ["steps.image.outputs.digest", "steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.image.outputs.digest",
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -5725,7 +6138,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "always()",
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -5804,7 +6219,10 @@
     {
       "file": ".github/workflows/platform-merge-gate-verification.yml",
       "name": "Platform Merge Gate Verification",
-      "triggers": ["workflow_call", "workflow_dispatch"],
+      "triggers": [
+        "workflow_call",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read",
@@ -5930,7 +6348,9 @@
         {
           "id": "stranded-fixture-drill",
           "name": "Stranded Fixture Drill",
-          "needs": ["preflight"],
+          "needs": [
+            "preflight"
+          ],
           "if": "github.event_name == 'workflow_dispatch' && inputs.drill == 'stranded-fixture'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -5989,12 +6409,16 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         },
         {
           "id": "verify",
           "name": "Verify Merge Candidate",
-          "needs": ["preflight"],
+          "needs": [
+            "preflight"
+          ],
           "if": "always() && needs.preflight.result == 'success' && inputs.drill != 'stranded-fixture' && inputs.drill != 'withheld-credential'\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -6060,7 +6484,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.candidate.outputs.candidate_tree"],
+              "outputReferences": [
+                "steps.candidate.outputs.candidate_tree"
+              ],
               "artifact": null
             },
             {
@@ -6131,7 +6557,10 @@
               "uses": null,
               "run": true,
               "if": "always() && steps.provisioning-upload.outcome == 'success'",
-              "outputReferences": ["steps.owner.outputs.workflow_id", "steps.owner.outputs.workflow_path"],
+              "outputReferences": [
+                "steps.owner.outputs.workflow_id",
+                "steps.owner.outputs.workflow_path"
+              ],
               "artifact": null
             },
             {
@@ -6167,7 +6596,10 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.image.outputs.digest", "steps.image.outputs.repository"],
+              "outputReferences": [
+                "steps.image.outputs.digest",
+                "steps.image.outputs.repository"
+              ],
               "artifact": null
             },
             {
@@ -6185,7 +6617,10 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.image.outputs.digest", "steps.image.outputs.repository"],
+              "outputReferences": [
+                "steps.image.outputs.digest",
+                "steps.image.outputs.repository"
+              ],
               "artifact": null
             },
             {
@@ -6212,7 +6647,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.candidate.outputs.candidate_sha"],
+              "outputReferences": [
+                "steps.candidate.outputs.candidate_sha"
+              ],
               "artifact": null
             },
             {
@@ -6370,7 +6807,11 @@
     {
       "file": ".github/workflows/platform-merge-group-failure-signatures.yml",
       "name": "Platform Delivery Failure Signatures",
-      "triggers": ["schedule", "workflow_dispatch", "workflow_run"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch",
+        "workflow_run"
+      ],
       "permissions": {},
       "concurrency": null,
       "jobs": [
@@ -6459,7 +6900,9 @@
         {
           "id": "reporter",
           "name": "Report Delivery Failure Signatures Failure",
-          "needs": ["evaluate"],
+          "needs": [
+            "evaluate"
+          ],
           "if": "${{ always() && needs.evaluate.result == 'failure' }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -6499,7 +6942,10 @@
     {
       "file": ".github/workflows/platform-merge-qualification-observer.yml",
       "name": "Platform Merge Qualification Observer",
-      "triggers": ["schedule", "workflow_run"],
+      "triggers": [
+        "schedule",
+        "workflow_run"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -6512,7 +6958,10 @@
         {
           "id": "cleanup",
           "name": "Cleanup Merge Qualification Resources",
-          "needs": ["inspect", "reconcile"],
+          "needs": [
+            "inspect",
+            "reconcile"
+          ],
           "if": "always() && needs.reconcile.outputs.pending == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -6522,7 +6971,10 @@
             "actions": "read",
             "contents": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -6565,7 +7017,9 @@
               "uses": "./.github/actions/setup-pnpm-workspace",
               "run": false,
               "if": "steps.ownership.outputs.provisioned == 'true'",
-              "outputReferences": ["steps.ownership.outputs.provisioned"],
+              "outputReferences": [
+                "steps.ownership.outputs.provisioned"
+              ],
               "artifact": null
             },
             {
@@ -6574,7 +7028,9 @@
               "uses": null,
               "run": true,
               "if": "steps.ownership.outputs.provisioned == 'true'",
-              "outputReferences": ["steps.ownership.outputs.provisioned"],
+              "outputReferences": [
+                "steps.ownership.outputs.provisioned"
+              ],
               "artifact": null
             },
             {
@@ -6583,7 +7039,9 @@
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": "steps.ownership.outputs.provisioned == 'true'",
-              "outputReferences": ["steps.ownership.outputs.provisioned"],
+              "outputReferences": [
+                "steps.ownership.outputs.provisioned"
+              ],
               "artifact": null
             },
             {
@@ -6592,7 +7050,9 @@
               "uses": null,
               "run": true,
               "if": "steps.ownership.outputs.provisioned == 'true'",
-              "outputReferences": ["steps.ownership.outputs.provisioned"],
+              "outputReferences": [
+                "steps.ownership.outputs.provisioned"
+              ],
               "artifact": null
             },
             {
@@ -6601,7 +7061,9 @@
               "uses": null,
               "run": true,
               "if": "steps.ownership.outputs.provisioned == 'true'",
-              "outputReferences": ["steps.ownership.outputs.provisioned"],
+              "outputReferences": [
+                "steps.ownership.outputs.provisioned"
+              ],
               "artifact": null
             },
             {
@@ -6610,7 +7072,9 @@
               "uses": null,
               "run": true,
               "if": "steps.ownership.outputs.provisioned == 'true'",
-              "outputReferences": ["steps.ownership.outputs.provisioned"],
+              "outputReferences": [
+                "steps.ownership.outputs.provisioned"
+              ],
               "artifact": null
             },
             {
@@ -6619,7 +7083,9 @@
               "uses": null,
               "run": true,
               "if": "always() && steps.target.outputs.provider_cleanup_allowed == 'true'",
-              "outputReferences": ["steps.target.outputs.provider_cleanup_allowed"],
+              "outputReferences": [
+                "steps.target.outputs.provider_cleanup_allowed"
+              ],
               "artifact": null
             },
             {
@@ -6628,7 +7094,9 @@
               "uses": null,
               "run": true,
               "if": "always() && matrix.conclusion == 'cancelled' && steps.target.outputs.provider_cleanup_allowed == 'true'",
-              "outputReferences": ["steps.target.outputs.provider_cleanup_allowed"],
+              "outputReferences": [
+                "steps.target.outputs.provider_cleanup_allowed"
+              ],
               "artifact": null
             },
             {
@@ -6637,7 +7105,10 @@
               "uses": null,
               "run": true,
               "if": "always() && steps.target.outputs.namespace_cleanup_allowed == 'true'",
-              "outputReferences": ["steps.target.outputs.namespace", "steps.target.outputs.namespace_cleanup_allowed"],
+              "outputReferences": [
+                "steps.target.outputs.namespace",
+                "steps.target.outputs.namespace_cleanup_allowed"
+              ],
               "artifact": null
             },
             {
@@ -6646,7 +7117,9 @@
               "uses": null,
               "run": true,
               "if": "always() && steps.target.outputs.cleanup_status == 'absent'",
-              "outputReferences": ["steps.target.outputs.cleanup_status"],
+              "outputReferences": [
+                "steps.target.outputs.cleanup_status"
+              ],
               "artifact": null
             },
             {
@@ -6686,7 +7159,9 @@
         {
           "id": "inspect",
           "name": "Inspect Merge Qualification",
-          "needs": ["reconcile"],
+          "needs": [
+            "reconcile"
+          ],
           "if": "needs.reconcile.outputs.pending == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -6696,7 +7171,10 @@
             "actions": "read",
             "contents": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -6723,7 +7201,10 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.inspect.outputs.decision", "steps.inspect.outputs.provisioning_observation"],
+              "outputReferences": [
+                "steps.inspect.outputs.decision",
+                "steps.inspect.outputs.provisioning_observation"
+              ],
               "artifact": null
             },
             {
@@ -6748,7 +7229,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.prepare.outputs.provisioned == 'true'",
-              "outputReferences": ["steps.prepare.outputs.provisioned"],
+              "outputReferences": [
+                "steps.prepare.outputs.provisioned"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -6764,7 +7247,9 @@
         {
           "id": "producer-inspect",
           "name": "Inspect Producer Dispatch Loss",
-          "needs": ["reconcile"],
+          "needs": [
+            "reconcile"
+          ],
           "if": "needs.reconcile.outputs.producer_pending == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -6774,7 +7259,10 @@
             "actions": "read",
             "contents": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -6801,7 +7289,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.inspect.outputs.event_written == 'true'",
-              "outputReferences": ["steps.inspect.outputs.event_written"],
+              "outputReferences": [
+                "steps.inspect.outputs.event_written"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -6817,7 +7307,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.inspect.outputs.event_written"],
+              "outputReferences": [
+                "steps.inspect.outputs.event_written"
+              ],
               "artifact": null
             },
             {
@@ -6826,7 +7318,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.settle.outputs.settled == 'true'",
-              "outputReferences": ["steps.settle.outputs.settled"],
+              "outputReferences": [
+                "steps.settle.outputs.settled"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -6933,7 +7427,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.idle_index.outcome != 'success' && steps.settled_index.outputs.state == 'valid'",
-              "outputReferences": ["steps.settled_index.outputs.state"],
+              "outputReferences": [
+                "steps.settled_index.outputs.state"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -6949,7 +7445,11 @@
         {
           "id": "settle",
           "name": "Write Settled-Attempt Index",
-          "needs": ["producer-inspect", "reconcile", "terminalize"],
+          "needs": [
+            "producer-inspect",
+            "reconcile",
+            "terminalize"
+          ],
           "if": "${{ !cancelled() && needs.reconcile.result == 'success' && needs.reconcile.outputs.idle_index != 'true' }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -6977,7 +7477,9 @@
               "uses": "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131",
               "run": false,
               "if": "needs.reconcile.outputs.settled_index_state == 'valid'",
-              "outputReferences": ["needs.reconcile.outputs.settled_index_state"],
+              "outputReferences": [
+                "needs.reconcile.outputs.settled_index_state"
+              ],
               "artifact": {
                 "direction": "download",
                 "action": "actions/download-artifact",
@@ -7009,7 +7511,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.reconcile.outputs.settled_index_state"],
+              "outputReferences": [
+                "needs.reconcile.outputs.settled_index_state"
+              ],
               "artifact": null
             },
             {
@@ -7034,7 +7538,11 @@
         {
           "id": "terminalize",
           "name": "Terminalize After Cleanup",
-          "needs": ["cleanup", "inspect", "reconcile"],
+          "needs": [
+            "cleanup",
+            "inspect",
+            "reconcile"
+          ],
           "if": "always() && needs.reconcile.outputs.pending == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -7045,7 +7553,10 @@
             "contents": "read",
             "pull-requests": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -7122,7 +7633,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.terminalize.outputs.event_written == 'true'",
-              "outputReferences": ["steps.terminalize.outputs.event_written"],
+              "outputReferences": [
+                "steps.terminalize.outputs.event_written"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -7138,7 +7651,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.terminalize.outputs.event_written"],
+              "outputReferences": [
+                "steps.terminalize.outputs.event_written"
+              ],
               "artifact": null
             },
             {
@@ -7147,7 +7662,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.settle.outputs.settled == 'true'",
-              "outputReferences": ["steps.settle.outputs.settled"],
+              "outputReferences": [
+                "steps.settle.outputs.settled"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -7172,7 +7689,9 @@
     {
       "file": ".github/workflows/platform-merge-qualification.yml",
       "name": "Platform Merge Qualification Advisory",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read",
@@ -7186,7 +7705,9 @@
         {
           "id": "gate",
           "name": "Merge Qualification Gate",
-          "needs": ["plan"],
+          "needs": [
+            "plan"
+          ],
           "if": "needs.plan.result == 'success' && needs.plan.outputs.enabled == 'true' && needs.plan.outputs.route == 'isolated' && needs.plan.outputs.built_image_digest != ''\n",
           "uses": "./.github/workflows/platform-merge-gate-verification.yml",
           "runsOn": null,
@@ -7249,7 +7770,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.self.outputs.started_at"],
+              "outputReferences": [
+                "steps.self.outputs.started_at"
+              ],
               "artifact": null
             },
             {
@@ -7258,7 +7781,9 @@
               "uses": null,
               "run": true,
               "if": "steps.policy.outputs.enabled == 'true'",
-              "outputReferences": ["steps.policy.outputs.enabled"],
+              "outputReferences": [
+                "steps.policy.outputs.enabled"
+              ],
               "artifact": null
             },
             {
@@ -7267,7 +7792,10 @@
               "uses": null,
               "run": true,
               "if": "steps.policy.outputs.enabled == 'true'",
-              "outputReferences": ["steps.parent.outputs.candidate_sha", "steps.policy.outputs.enabled"],
+              "outputReferences": [
+                "steps.parent.outputs.candidate_sha",
+                "steps.policy.outputs.enabled"
+              ],
               "artifact": null
             },
             {
@@ -7276,7 +7804,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.policy.outputs.enabled == 'true'",
-              "outputReferences": ["steps.policy.outputs.enabled"],
+              "outputReferences": [
+                "steps.policy.outputs.enabled"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -7292,7 +7822,9 @@
               "uses": null,
               "run": true,
               "if": "steps.policy.outputs.enabled == 'true'",
-              "outputReferences": ["steps.policy.outputs.enabled"],
+              "outputReferences": [
+                "steps.policy.outputs.enabled"
+              ],
               "artifact": null
             },
             {
@@ -7321,7 +7853,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "always() && steps.policy.outputs.enabled == 'true' && steps.decision.outcome == 'success'",
-              "outputReferences": ["steps.policy.outputs.enabled"],
+              "outputReferences": [
+                "steps.policy.outputs.enabled"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -7337,7 +7871,10 @@
         {
           "id": "publish",
           "name": "Merge Qualification (advisory)",
-          "needs": ["gate", "plan"],
+          "needs": [
+            "gate",
+            "plan"
+          ],
           "if": "always() && needs.plan.outputs.enabled == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -7381,7 +7918,9 @@
               "uses": "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131",
               "run": false,
               "if": "needs.gate.outputs.provisioned == 'true'",
-              "outputReferences": ["needs.gate.outputs.provisioned"],
+              "outputReferences": [
+                "needs.gate.outputs.provisioned"
+              ],
               "artifact": {
                 "direction": "download",
                 "action": "actions/download-artifact",
@@ -7420,7 +7959,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.publish.outputs.record_written == 'true'",
-              "outputReferences": ["steps.publish.outputs.record_written"],
+              "outputReferences": [
+                "steps.publish.outputs.record_written"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -7439,7 +7980,10 @@
     {
       "file": ".github/workflows/platform-merge-queue-posture.yml",
       "name": "Platform Merge Queue Posture",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -7519,7 +8063,9 @@
         {
           "id": "reporter",
           "name": "Report Merge Queue Posture Failure",
-          "needs": ["posture"],
+          "needs": [
+            "posture"
+          ],
           "if": "${{ always() && needs.posture.result == 'failure' }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -7559,7 +8105,9 @@
     {
       "file": ".github/workflows/platform-postgres-convergence-preflight.yml",
       "name": "Platform Postgres Convergence Preflight",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": null,
       "jobs": [
@@ -7624,7 +8172,10 @@
     {
       "file": ".github/workflows/platform-postgres-growth-evidence.yml",
       "name": "Platform Postgres Growth Evidence",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -7634,7 +8185,9 @@
         {
           "id": "growth-evidence",
           "name": "Build Postgres Growth Evidence",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -7766,7 +8319,9 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ !failure() && steps.growth.outputs.result == 'warning' }}",
-              "outputReferences": ["steps.growth.outputs.result"],
+              "outputReferences": [
+                "steps.growth.outputs.result"
+              ],
               "artifact": null
             },
             {
@@ -7784,11 +8339,17 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ success() && steps.growth.outputs.result == 'success' }}",
-              "outputReferences": ["steps.growth.outputs.result"],
+              "outputReferences": [
+                "steps.growth.outputs.result"
+              ],
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "refuse-unconfirmed",
@@ -7816,12 +8377,19 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-postgres-slow-query-digest.yml",
       "name": "Platform Postgres Slow Query Digest",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -7856,7 +8424,9 @@
         {
           "id": "slow-query-digest",
           "name": "Build Postgres Slow Query Digest",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -7954,7 +8524,9 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ !failure() && steps.digest.outputs.result == 'warning' }}",
-              "outputReferences": ["steps.digest.outputs.result"],
+              "outputReferences": [
+                "steps.digest.outputs.result"
+              ],
               "artifact": null
             },
             {
@@ -7972,19 +8544,32 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ success() && steps.digest.outputs.result == 'success' }}",
-              "outputReferences": ["steps.digest.outputs.result"],
+              "outputReferences": [
+                "steps.digest.outputs.result"
+              ],
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "name": "Platform PR",
-      "triggers": ["merge_group", "pull_request"],
+      "triggers": [
+        "merge_group",
+        "pull_request"
+      ],
       "permissions": {
         "contents": "read",
         "pull-requests": "read"
@@ -7997,7 +8582,9 @@
         {
           "id": "build",
           "name": "Build",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.build_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -8040,7 +8627,9 @@
         {
           "id": "canonical-proof-sets",
           "name": "Canonical Proof Sets",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.required_proof_paths_json != '[]'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -8083,7 +8672,9 @@
         {
           "id": "capture-hermetic-chromium",
           "name": "Capture Hermetic Chromium",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true' && contains(fromJson(needs['change-scope'].outputs.e2e_suites_json), 'tcgplayer_connector_extension')",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -8146,7 +8737,9 @@
         {
           "id": "catalog-uat-synthetic",
           "name": "Catalog UAT Synthetic Tests",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.catalog_uat_synthetic_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -8306,7 +8899,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.scope.outputs.changed_files_json"],
+              "outputReferences": [
+                "steps.scope.outputs.changed_files_json"
+              ],
               "artifact": null
             },
             {
@@ -8315,7 +8910,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.scope.outputs.changed_files_json"],
+              "outputReferences": [
+                "steps.scope.outputs.changed_files_json"
+              ],
               "artifact": null
             },
             {
@@ -8324,7 +8921,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.scope.outputs.changed_files_json"],
+              "outputReferences": [
+                "steps.scope.outputs.changed_files_json"
+              ],
               "artifact": null
             },
             {
@@ -8333,7 +8932,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.scope.outputs.scope_json"],
+              "outputReferences": [
+                "steps.scope.outputs.scope_json"
+              ],
               "artifact": null
             },
             {
@@ -8342,7 +8943,9 @@
               "uses": null,
               "run": true,
               "if": "github.event_name == 'pull_request' && steps.gate-plan.outputs.static_required == 'true'",
-              "outputReferences": ["steps.gate-plan.outputs.static_required"],
+              "outputReferences": [
+                "steps.gate-plan.outputs.static_required"
+              ],
               "artifact": null
             }
           ],
@@ -8351,7 +8954,9 @@
         {
           "id": "compose-preview-smoke",
           "name": "Compose Boot Smoke",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.compose_preview_smoke_required == 'true'",
           "uses": "./.github/workflows/platform-compose-boot-smoke.yml",
           "runsOn": null,
@@ -8366,7 +8971,9 @@
         {
           "id": "corten-admin-browser",
           "name": "Corten Admin Browser Tests",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_admin_browser_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -8447,7 +9054,9 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.rust.outputs.version"],
+              "outputReferences": [
+                "steps.rust.outputs.version"
+              ],
               "artifact": null
             },
             {
@@ -8474,7 +9083,10 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.key",
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -8483,7 +9095,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -8492,7 +9106,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -8519,7 +9135,9 @@
         {
           "id": "corten-marketplace-browser",
           "name": "Corten Marketplace Browser Tests",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_marketplace_browser_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -8600,7 +9218,9 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.rust.outputs.version"],
+              "outputReferences": [
+                "steps.rust.outputs.version"
+              ],
               "artifact": null
             },
             {
@@ -8627,7 +9247,10 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.key",
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -8636,7 +9259,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -8645,7 +9270,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -8672,7 +9299,9 @@
         {
           "id": "corten-pilot-check",
           "name": "Corten Pilot Check",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_pilot_check_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -8708,7 +9337,9 @@
         {
           "id": "corten-public-browser",
           "name": "Corten Public Browser Tests",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_public_browser_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -8789,7 +9420,9 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.rust.outputs.version"],
+              "outputReferences": [
+                "steps.rust.outputs.version"
+              ],
               "artifact": null
             },
             {
@@ -8816,7 +9449,10 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.key",
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -8825,7 +9461,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -8834,7 +9472,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -8861,14 +9501,19 @@
         {
           "id": "db-tests",
           "name": "DB Profile Tests (${{ matrix.db-workspace-group }})",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.db_tests_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": "${{ matrix.db-workspace-group == 'api' && 30 || 45 }}",
           "environment": null,
           "permissions": null,
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -8940,7 +9585,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "always() && steps.platform-api-selected.outputs.selected == 'true'",
-              "outputReferences": ["steps.platform-api-selected.outputs.selected"],
+              "outputReferences": [
+                "steps.platform-api-selected.outputs.selected"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -8981,7 +9628,10 @@
         {
           "id": "docker-image",
           "name": "Docker Image Build",
-          "needs": ["change-scope", "known-failure-guard"],
+          "needs": [
+            "change-scope",
+            "known-failure-guard"
+          ],
           "if": "!cancelled() && (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.docker_image_required == 'true'\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -9107,7 +9757,10 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "github.event_name == 'merge_group' && steps.qualification_policy.outputs.enabled == 'true' && steps.push.outputs.image_pushed == 'true' && steps.candidate_record.outcome == 'success'",
-              "outputReferences": ["steps.push.outputs.image_pushed", "steps.qualification_policy.outputs.enabled"],
+              "outputReferences": [
+                "steps.push.outputs.image_pushed",
+                "steps.qualification_policy.outputs.enabled"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -9123,7 +9776,10 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "always() && github.event_name == 'merge_group' && steps.qualification_policy.outputs.enabled == 'true' && steps.push.outputs.image_pushed == 'true'",
-              "outputReferences": ["steps.push.outputs.image_pushed", "steps.qualification_policy.outputs.enabled"],
+              "outputReferences": [
+                "steps.push.outputs.image_pushed",
+                "steps.qualification_policy.outputs.enabled"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -9139,7 +9795,10 @@
               "uses": null,
               "run": true,
               "if": "github.event_name == 'merge_group' && steps.qualification_policy.outputs.enabled == 'true' && steps.push.outputs.image_pushed == 'true' && steps.candidate_record.outcome == 'success'",
-              "outputReferences": ["steps.push.outputs.image_pushed", "steps.qualification_policy.outputs.enabled"],
+              "outputReferences": [
+                "steps.push.outputs.image_pushed",
+                "steps.qualification_policy.outputs.enabled"
+              ],
               "artifact": null
             },
             {
@@ -9152,12 +9811,17 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "DIGITALOCEAN_REGISTRY_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "DIGITALOCEAN_REGISTRY_TOKEN"
+          ]
         },
         {
           "id": "e2e-tests",
           "name": "E2E Tests (${{ matrix.suite_batch }})",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -9167,7 +9831,10 @@
             "contents": "read",
             "pull-requests": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -9221,7 +9888,10 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.e2e-browser-cache.outputs.key", "steps.e2e-browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.e2e-browser-cache.outputs.key",
+                "steps.e2e-browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -9230,7 +9900,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.e2e-browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.e2e-browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -9239,7 +9911,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.e2e-browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.e2e-browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -9266,7 +9940,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ !cancelled() && steps.operator-evidence.outputs.publish == 'true' }}",
-              "outputReferences": ["steps.operator-evidence.outputs.publish"],
+              "outputReferences": [
+                "steps.operator-evidence.outputs.publish"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -9298,7 +9974,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.responsive-evidence.outputs.publish == 'true'",
-              "outputReferences": ["steps.responsive-evidence.outputs.publish"],
+              "outputReferences": [
+                "steps.responsive-evidence.outputs.publish"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -9352,7 +10030,9 @@
         {
           "id": "native-crate-tests",
           "name": "Native Crate Tests",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.native_crates_json != '[]'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -9623,7 +10303,10 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.image.outputs.digest", "steps.image.outputs.image"],
+              "outputReferences": [
+                "steps.image.outputs.digest",
+                "steps.image.outputs.image"
+              ],
               "artifact": null
             },
             {
@@ -9681,7 +10364,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.preview_domains.outputs.marketplace_domain"],
+              "outputReferences": [
+                "steps.preview_domains.outputs.marketplace_domain"
+              ],
               "artifact": null
             },
             {
@@ -9708,7 +10393,9 @@
               "uses": null,
               "run": true,
               "if": "always() && (steps.preview_deploy.outcome == 'failure' || steps.preview_deploy.outcome == 'cancelled' || (success() && steps.smoke_retention.outputs.release == 'true'))",
-              "outputReferences": ["steps.smoke_retention.outputs.release"],
+              "outputReferences": [
+                "steps.smoke_retention.outputs.release"
+              ],
               "artifact": null
             },
             {
@@ -9805,7 +10492,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.clock.outputs.started_at"],
+              "outputReferences": [
+                "steps.clock.outputs.started_at"
+              ],
               "artifact": null
             }
           ],
@@ -9814,7 +10503,9 @@
         {
           "id": "static",
           "name": "Static Checks",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "${{ !cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.static_required == 'true' }}",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -9896,7 +10587,9 @@
         {
           "id": "static-source",
           "name": "${{ matrix.name }}",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.static_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -9905,7 +10598,10 @@
           "permissions": {
             "contents": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -9950,7 +10646,9 @@
               "uses": null,
               "run": true,
               "if": "matrix.phase == 'checks'",
-              "outputReferences": ["needs.change-scope.outputs.changed_files_json"],
+              "outputReferences": [
+                "needs.change-scope.outputs.changed_files_json"
+              ],
               "artifact": null
             },
             {
@@ -9959,7 +10657,9 @@
               "uses": null,
               "run": true,
               "if": "matrix.phase == 'tests'",
-              "outputReferences": ["needs.change-scope.outputs.changed_files_json"],
+              "outputReferences": [
+                "needs.change-scope.outputs.changed_files_json"
+              ],
               "artifact": null
             }
           ],
@@ -9968,7 +10668,9 @@
         {
           "id": "terraform-observability-plan",
           "name": "Terraform Observability Plan",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_observability_plan_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -10054,7 +10756,9 @@
         {
           "id": "terraform-preview-plan",
           "name": "Terraform Preview Plan",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_preview_plan_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -10214,7 +10918,9 @@
         {
           "id": "terraform-production-plan",
           "name": "Terraform Production Plan",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_production_plan_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -10338,7 +11044,9 @@
         {
           "id": "terraform-staging-plan",
           "name": "Terraform Staging Plan",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.terraform_staging_plan_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -10498,7 +11206,9 @@
         {
           "id": "typecheck",
           "name": "Typecheck",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.typecheck_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -10541,14 +11251,19 @@
         {
           "id": "unit-tests",
           "name": "Unit Tests (${{ matrix.shard }})",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.unit_tests_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 20,
           "environment": null,
           "permissions": null,
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -10584,7 +11299,9 @@
         {
           "id": "workflow-lint",
           "name": "Workflow Lint",
-          "needs": ["change-scope"],
+          "needs": [
+            "change-scope"
+          ],
           "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.workflow_lint_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -10647,7 +11364,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.build-actionlint.outputs.binary"],
+              "outputReferences": [
+                "steps.build-actionlint.outputs.binary"
+              ],
               "artifact": null
             },
             {
@@ -10756,7 +11475,10 @@
     {
       "file": ".github/workflows/platform-preview-cleanup-observer.yml",
       "name": "Platform Preview Cleanup Observer",
-      "triggers": ["workflow_dispatch", "workflow_run"],
+      "triggers": [
+        "workflow_dispatch",
+        "workflow_run"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -10826,7 +11548,9 @@
               "uses": null,
               "run": true,
               "if": "steps.observe.outputs.classification == 'unreported' && inputs.dry_run != true",
-              "outputReferences": ["steps.observe.outputs.classification"],
+              "outputReferences": [
+                "steps.observe.outputs.classification"
+              ],
               "artifact": null
             },
             {
@@ -10863,7 +11587,9 @@
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "name": "Platform Preview Cleanup Worker",
-      "triggers": ["workflow_call"],
+      "triggers": [
+        "workflow_call"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -10872,7 +11598,9 @@
         {
           "id": "destroy-preview",
           "name": "Destroy Preview",
-          "needs": ["resolve-targets"],
+          "needs": [
+            "resolve-targets"
+          ],
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -10882,7 +11610,11 @@
             "contents": "read",
             "pull-requests": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix", "max-parallel"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix",
+            "max-parallel"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -10963,7 +11695,9 @@
               "uses": null,
               "run": true,
               "if": "always() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != ''",
-              "outputReferences": ["steps.batch-targets.outputs.target_file"],
+              "outputReferences": [
+                "steps.batch-targets.outputs.target_file"
+              ],
               "artifact": null
             },
             {
@@ -10972,7 +11706,9 @@
               "uses": null,
               "run": true,
               "if": "always() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != ''",
-              "outputReferences": ["steps.batch-targets.outputs.target_file"],
+              "outputReferences": [
+                "steps.batch-targets.outputs.target_file"
+              ],
               "artifact": null
             },
             {
@@ -10981,7 +11717,9 @@
               "uses": null,
               "run": true,
               "if": "${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}",
-              "outputReferences": ["steps.batch-targets.outputs.target_file"],
+              "outputReferences": [
+                "steps.batch-targets.outputs.target_file"
+              ],
               "artifact": null
             },
             {
@@ -10990,7 +11728,9 @@
               "uses": null,
               "run": true,
               "if": "${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}",
-              "outputReferences": ["steps.batch-targets.outputs.target_file"],
+              "outputReferences": [
+                "steps.batch-targets.outputs.target_file"
+              ],
               "artifact": null
             },
             {
@@ -10999,7 +11739,9 @@
               "uses": null,
               "run": true,
               "if": "${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' && (github.event_name == 'schedule' || success()) }}",
-              "outputReferences": ["steps.batch-targets.outputs.target_file"],
+              "outputReferences": [
+                "steps.batch-targets.outputs.target_file"
+              ],
               "artifact": null
             },
             {
@@ -11008,7 +11750,9 @@
               "uses": null,
               "run": true,
               "if": "${{ !cancelled() && steps.batch-targets.outcome == 'success' && steps.batch-targets.outputs.target_file != '' }}",
-              "outputReferences": ["steps.batch-targets.outputs.target_file"],
+              "outputReferences": [
+                "steps.batch-targets.outputs.target_file"
+              ],
               "artifact": null
             },
             {
@@ -11125,7 +11869,10 @@
     {
       "file": ".github/workflows/platform-preview-cleanup.yml",
       "name": "Platform Preview Cleanup",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -11134,14 +11881,19 @@
         {
           "id": "delete-stale-verification-webhooks",
           "name": "Delete Stale Verification Webhooks",
-          "needs": ["discover-stale-verification-webhooks"],
+          "needs": [
+            "discover-stale-verification-webhooks"
+          ],
           "if": "needs.discover-stale-verification-webhooks.outputs.target_count != '0'",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 10,
           "environment": "preview",
           "permissions": null,
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -11163,12 +11915,17 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["EASYPOST_API_KEY", "STRIPE_SECRET_KEY"]
+          "secretReferences": [
+            "EASYPOST_API_KEY",
+            "STRIPE_SECRET_KEY"
+          ]
         },
         {
           "id": "destroy-preview",
           "name": "Destroy Preview",
-          "needs": ["discover-preview-cleanup"],
+          "needs": [
+            "discover-preview-cleanup"
+          ],
           "if": "needs.discover-preview-cleanup.outputs.target_count != '0'",
           "uses": "./.github/workflows/platform-preview-cleanup-worker.yml",
           "runsOn": null,
@@ -11178,7 +11935,11 @@
             "contents": "read",
             "pull-requests": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix", "max-parallel"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix",
+            "max-parallel"
+          ],
           "outputs": null,
           "steps": [],
           "secretReferences": [
@@ -11200,14 +11961,19 @@
         {
           "id": "destroy-stale-gate",
           "name": "Destroy Stale Gate Namespace",
-          "needs": ["discover-stale-gate"],
+          "needs": [
+            "discover-stale-gate"
+          ],
           "if": "needs.discover-stale-gate.outputs.target_count != '0'",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 20,
           "environment": "preview",
           "permissions": null,
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -11265,19 +12031,28 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "EASYPOST_API_KEY", "STRIPE_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "EASYPOST_API_KEY",
+            "STRIPE_SECRET_KEY"
+          ]
         },
         {
           "id": "destroy-stale-verification",
           "name": "Destroy Stale Verification Namespace",
-          "needs": ["discover-stale-verification"],
+          "needs": [
+            "discover-stale-verification"
+          ],
           "if": "needs.discover-stale-verification.outputs.target_count != '0'",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 20,
           "environment": "preview",
           "permissions": null,
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -11335,12 +12110,18 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "EASYPOST_API_KEY", "STRIPE_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "EASYPOST_API_KEY",
+            "STRIPE_SECRET_KEY"
+          ]
         },
         {
           "id": "discover-preview-cleanup",
           "name": "Discover Preview Cleanup",
-          "needs": ["validate-cleanup-ref"],
+          "needs": [
+            "validate-cleanup-ref"
+          ],
           "if": "(github.event_name == 'schedule' && github.event.schedule == '17 10 * * *') || github.event_name == 'workflow_dispatch'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -11462,7 +12243,11 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "discover-stale-gate",
@@ -11535,7 +12320,9 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         },
         {
           "id": "discover-stale-verification",
@@ -11590,7 +12377,9 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         },
         {
           "id": "discover-stale-verification-webhooks",
@@ -11626,7 +12415,10 @@
         {
           "id": "report-stale-gate-sweep",
           "name": "Report Gate Sweep Totals",
-          "needs": ["destroy-stale-gate", "discover-stale-gate"],
+          "needs": [
+            "destroy-stale-gate",
+            "discover-stale-gate"
+          ],
           "if": "always() && github.event_name == 'schedule' && needs.discover-stale-gate.result != 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -11707,7 +12499,9 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ github.event.schedule == '17 10 * * *' && github.run_attempt == 1 && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.discover-preview-cleanup.outputs.result != 'warning' }}",
-              "outputReferences": ["needs.discover-preview-cleanup.outputs.result"],
+              "outputReferences": [
+                "needs.discover-preview-cleanup.outputs.result"
+              ],
               "artifact": null
             }
           ],
@@ -11781,7 +12575,10 @@
               "uses": null,
               "run": true,
               "if": "steps.idle-drafts.outputs.target_count != '0'",
-              "outputReferences": ["steps.idle-drafts.outputs.pr_numbers", "steps.idle-drafts.outputs.target_count"],
+              "outputReferences": [
+                "steps.idle-drafts.outputs.pr_numbers",
+                "steps.idle-drafts.outputs.target_count"
+              ],
               "artifact": null
             },
             {
@@ -11819,7 +12616,9 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         },
         {
           "id": "validate-cleanup-ref",
@@ -11866,7 +12665,9 @@
     {
       "file": ".github/workflows/platform-preview-pool-census.yml",
       "name": "Platform Preview Pool Census",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -11950,15 +12751,21 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/platform-preview-wildcard-tls.yml",
       "name": "Platform Preview Wildcard TLS",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -11995,7 +12802,9 @@
         {
           "id": "restore-preview-wildcard-tls",
           "name": "Restore Preview Wildcard TLS",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -12060,15 +12869,21 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/platform-production-cluster-addons.yml",
       "name": "Platform Production Cluster Add-ons",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -12104,7 +12919,9 @@
         {
           "id": "maintain",
           "name": "Maintain production add-ons",
-          "needs": ["admit"],
+          "needs": [
+            "admit"
+          ],
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -12203,15 +13020,26 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-production-lock-monitor.yml",
       "name": "Platform Production Release Lock Monitor",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read",
         "issues": "write"
@@ -12280,7 +13108,11 @@
     {
       "file": ".github/workflows/platform-production-marker-recovery-receipt.yml",
       "name": "Platform Production Marker Recovery Receipt",
-      "triggers": ["schedule", "workflow_dispatch", "workflow_run"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch",
+        "workflow_run"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -12329,7 +13161,9 @@
         {
           "id": "receipt",
           "name": "Publish Production Marker Recovery Receipt",
-          "needs": ["find"],
+          "needs": [
+            "find"
+          ],
           "if": "needs.find.outputs.sources != '[]'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -12339,7 +13173,10 @@
             "actions": "read",
             "contents": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -12385,7 +13222,9 @@
     {
       "file": ".github/workflows/platform-production-memory-probe.yml",
       "name": "Platform Production Memory Probe",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -12467,7 +13306,9 @@
               "uses": null,
               "run": true,
               "if": "${{ !cancelled() && steps.admit.outcome == 'success' }}",
-              "outputReferences": ["steps.context.outputs.cluster_id"],
+              "outputReferences": [
+                "steps.context.outputs.cluster_id"
+              ],
               "artifact": null
             },
             {
@@ -12514,7 +13355,10 @@
     {
       "file": ".github/workflows/platform-production-restore-point-cleanup.yml",
       "name": "Platform Production Restore Point Cleanup",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -12524,7 +13368,9 @@
         {
           "id": "cleanup",
           "name": "Cleanup Production Restore Points",
-          "needs": ["refuse-unconfirmed-apply"],
+          "needs": [
+            "refuse-unconfirmed-apply"
+          ],
           "if": "${{ !cancelled() && (needs.refuse-unconfirmed-apply.result == 'skipped' || needs.refuse-unconfirmed-apply.result == 'success') }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -12617,7 +13463,9 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         },
         {
           "id": "refuse-unconfirmed-apply",
@@ -12645,12 +13493,16 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/platform-production-stale-helm-recovery.yml",
       "name": "Platform Production Stale Helm Recovery",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -12663,7 +13515,9 @@
         {
           "id": "recover-production-stale-helm-upgrade",
           "name": "Recover Production Stale Helm Upgrade",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -12774,7 +13628,11 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "refuse-unconfirmed",
@@ -12822,12 +13680,18 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-production-stripe-webhook-endpoint-create.yml",
       "name": "Platform Production Stripe Webhook Endpoint Create",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -12897,7 +13761,9 @@
     {
       "file": ".github/workflows/platform-production-stripe-webhook-endpoint-verify.yml",
       "name": "Platform Production Stripe Webhook Endpoint Verify",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -12947,7 +13813,9 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["STRIPE_SECRET_KEY"]
+          "secretReferences": [
+            "STRIPE_SECRET_KEY"
+          ]
         },
         {
           "id": "verify",
@@ -12990,15 +13858,21 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["STRIPE_SECRET_KEY"]
+          "secretReferences": [
+            "STRIPE_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["STRIPE_SECRET_KEY"]
+      "secretReferences": [
+        "STRIPE_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-production.yml",
       "name": "Platform Deploy",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "checks": "read",
@@ -13013,14 +13887,19 @@
         {
           "id": "build-corten-pilot-images",
           "name": "Build Corten pilot image (${{ matrix.pilot }})",
-          "needs": ["resolve-release"],
+          "needs": [
+            "resolve-release"
+          ],
           "if": "needs.resolve-release.outputs.deployment_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 35,
           "environment": "staging",
           "permissions": null,
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": {
             "corten_admin_gc_refusal": "${{ steps.corten_gc_refusal.outputs.corten_admin_gc_refusal }}",
             "corten_admin_image": "${{ steps.corten_pilot_image.outputs.corten_admin_image }}",
@@ -13036,7 +13915,9 @@
               "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
               "run": false,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -13072,7 +13953,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -13081,7 +13964,10 @@
               "uses": null,
               "run": true,
               "if": "steps.corten_pilot_gate.outcome == 'success'",
-              "outputReferences": ["steps.corten_pilot_gate.outputs.exists", "steps.corten_pilot_gate.outputs.image"],
+              "outputReferences": [
+                "steps.corten_pilot_gate.outputs.exists",
+                "steps.corten_pilot_gate.outputs.image"
+              ],
               "artifact": null
             },
             {
@@ -13090,7 +13976,10 @@
               "uses": null,
               "run": true,
               "if": "steps.corten_pilot_push.outcome == 'success'",
-              "outputReferences": ["steps.corten_pilot_gate.outputs.image", "steps.corten_pilot_push.outputs.image"],
+              "outputReferences": [
+                "steps.corten_pilot_gate.outputs.image",
+                "steps.corten_pilot_push.outputs.image"
+              ],
               "artifact": null
             },
             {
@@ -13106,12 +13995,16 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         },
         {
           "id": "build-image",
           "name": "Build Release Image",
-          "needs": ["resolve-release"],
+          "needs": [
+            "resolve-release"
+          ],
           "if": "needs.resolve-release.outputs.deployment_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -13137,7 +14030,9 @@
               "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
               "run": false,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -13173,7 +14068,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -13182,7 +14079,10 @@
               "uses": null,
               "run": true,
               "if": "steps.release_image.outputs.built == 'true'",
-              "outputReferences": ["steps.release_image.outputs.built", "steps.release_image.outputs.image"],
+              "outputReferences": [
+                "steps.release_image.outputs.built",
+                "steps.release_image.outputs.image"
+              ],
               "artifact": null
             },
             {
@@ -13191,7 +14091,10 @@
               "uses": null,
               "run": true,
               "if": "steps.release_image.outputs.built == 'true'",
-              "outputReferences": ["steps.release_image.outputs.built", "steps.release_image.outputs.image"],
+              "outputReferences": [
+                "steps.release_image.outputs.built",
+                "steps.release_image.outputs.image"
+              ],
               "artifact": null
             },
             {
@@ -13216,12 +14119,19 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         },
         {
           "id": "check-corten-image-receipts",
           "name": "Check Required Corten Image Receipts",
-          "needs": ["build-corten-pilot-images", "build-image", "deploy-staging", "resolve-release"],
+          "needs": [
+            "build-corten-pilot-images",
+            "build-image",
+            "deploy-staging",
+            "resolve-release"
+          ],
           "if": "!cancelled() && needs.resolve-release.result == 'success' && (\n  (\n    needs.deploy-staging.result == 'skipped' &&\n    needs.resolve-release.outputs.deployment_required == 'true' &&\n    needs.build-image.result == 'success' &&\n    needs.build-corten-pilot-images.result == 'success' &&\n    (\n      needs.build-corten-pilot-images.outputs.corten_admin_image == '' ||\n      needs.build-corten-pilot-images.outputs.corten_marketplace_image == '' ||\n      needs.build-corten-pilot-images.outputs.corten_public_image == ''\n    )\n  ) ||\n  (\n    needs.deploy-staging.result == 'success' &&\n    needs.deploy-staging.outputs.deployed == 'true' &&\n    (\n      needs.deploy-staging.outputs.corten_admin_image == '' ||\n      needs.deploy-staging.outputs.corten_marketplace_image == '' ||\n      needs.deploy-staging.outputs.corten_public_image == ''\n    )\n  )\n)",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -13246,7 +14156,10 @@
         {
           "id": "close-resolved-deploy-incidents",
           "name": "Close Resolved Production Deploy Incidents",
-          "needs": ["deploy-production", "resolve-release"],
+          "needs": [
+            "deploy-production",
+            "resolve-release"
+          ],
           "if": "always() && inputs.staging_recovery_only != true && needs.deploy-production.result == 'success'\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -13265,7 +14178,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             }
           ],
@@ -13366,12 +14281,19 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "deploy-production",
           "name": "Deploy Production",
-          "needs": ["deploy-staging", "resolve-release"],
+          "needs": [
+            "deploy-staging",
+            "resolve-release"
+          ],
           "if": "needs.deploy-staging.outputs.deployed == 'true' && needs.deploy-staging.outputs.corten_admin_image != '' && needs.deploy-staging.outputs.corten_marketplace_image != '' && needs.deploy-staging.outputs.corten_public_image != ''",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -13420,7 +14342,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -13438,7 +14362,9 @@
               "uses": null,
               "run": true,
               "if": "env.SHOULD_DEPLOY != 'false'",
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -13602,7 +14528,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "always() && env.SHOULD_DEPLOY != 'false' && steps.terraform_plan.outputs.plan_written == 'true'",
-              "outputReferences": ["steps.terraform_plan.outputs.plan_written"],
+              "outputReferences": [
+                "steps.terraform_plan.outputs.plan_written"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -13925,7 +14853,9 @@
               "uses": null,
               "run": true,
               "if": "failure() && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'",
-              "outputReferences": ["steps.rollback_target.outputs.last_known_good_commit"],
+              "outputReferences": [
+                "steps.rollback_target.outputs.last_known_good_commit"
+              ],
               "artifact": null
             },
             {
@@ -13995,7 +14925,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.production_marker.outputs.marker_updated == 'true'",
-              "outputReferences": ["steps.production_marker.outputs.marker_updated"],
+              "outputReferences": [
+                "steps.production_marker.outputs.marker_updated"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -14011,7 +14943,10 @@
               "uses": null,
               "run": true,
               "if": "inputs.agent_grant_revocation_activation == 'production'",
-              "outputReferences": ["needs.resolve-release.outputs.release_commit", "steps.image.outputs.digest"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit",
+                "steps.image.outputs.digest"
+              ],
               "artifact": null
             },
             {
@@ -14064,7 +14999,9 @@
               "uses": null,
               "run": true,
               "if": "always()",
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -14073,7 +15010,9 @@
               "uses": null,
               "run": true,
               "if": "failure()",
-              "outputReferences": ["steps.image.outputs.image"],
+              "outputReferences": [
+                "steps.image.outputs.image"
+              ],
               "artifact": null
             },
             {
@@ -14213,7 +15152,12 @@
         {
           "id": "deploy-staging",
           "name": "Deploy Staging",
-          "needs": ["build-corten-pilot-images", "build-image", "deployment-contract-preflight", "resolve-release"],
+          "needs": [
+            "build-corten-pilot-images",
+            "build-image",
+            "deployment-contract-preflight",
+            "resolve-release"
+          ],
           "if": "!cancelled() && needs.resolve-release.result == 'success' && needs.deployment-contract-preflight.result == 'success' && needs.build-image.result == 'success' && needs.build-corten-pilot-images.result == 'success' && needs.resolve-release.outputs.deployment_required == 'true' && needs.build-corten-pilot-images.outputs.corten_admin_image != '' && needs.build-corten-pilot-images.outputs.corten_marketplace_image != '' && needs.build-corten-pilot-images.outputs.corten_public_image != ''",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -14288,7 +15232,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -14479,7 +15425,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "always() && env.SHOULD_DEPLOY != 'false' && steps.terraform_plan.outputs.plan_written == 'true'",
-              "outputReferences": ["steps.terraform_plan.outputs.plan_written"],
+              "outputReferences": [
+                "steps.terraform_plan.outputs.plan_written"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -14594,7 +15542,9 @@
               "uses": null,
               "run": true,
               "if": "env.SHOULD_DEPLOY != 'false'",
-              "outputReferences": ["steps.staging_managed_postgres_ca.outputs.managed-postgres-ca-sha256"],
+              "outputReferences": [
+                "steps.staging_managed_postgres_ca.outputs.managed-postgres-ca-sha256"
+              ],
               "artifact": null
             },
             {
@@ -14685,7 +15635,9 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": "env.SHOULD_DEPLOY != 'false'",
-              "outputReferences": ["steps.staging-playwright-chromium.outputs.version"],
+              "outputReferences": [
+                "steps.staging-playwright-chromium.outputs.version"
+              ],
               "artifact": null
             },
             {
@@ -14703,7 +15655,10 @@
               "uses": null,
               "run": true,
               "if": "env.SHOULD_DEPLOY != 'false'",
-              "outputReferences": ["needs.resolve-release.outputs.release_commit", "steps.image.outputs.digest"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit",
+                "steps.image.outputs.digest"
+              ],
               "artifact": null
             },
             {
@@ -14789,7 +15744,10 @@
               "uses": null,
               "run": true,
               "if": "inputs.agent_grant_revocation_activation == 'staging'",
-              "outputReferences": ["needs.resolve-release.outputs.release_commit", "steps.image.outputs.digest"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit",
+                "steps.image.outputs.digest"
+              ],
               "artifact": null
             },
             {
@@ -14896,7 +15854,9 @@
         {
           "id": "deployment-contract-preflight",
           "name": "Preflight Deployment Contract (${{ matrix.environment }})",
-          "needs": ["resolve-release"],
+          "needs": [
+            "resolve-release"
+          ],
           "if": "needs.resolve-release.outputs.deployment_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -14905,7 +15865,10 @@
           "permissions": {
             "contents": "read"
           },
-          "strategyKeys": ["fail-fast", "matrix"],
+          "strategyKeys": [
+            "fail-fast",
+            "matrix"
+          ],
           "outputs": null,
           "steps": [
             {
@@ -14923,7 +15886,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -14932,7 +15897,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.deployment_contract_inputs.outputs.contract_root"],
+              "outputReferences": [
+                "steps.deployment_contract_inputs.outputs.contract_root"
+              ],
               "artifact": null
             },
             {
@@ -14966,7 +15933,9 @@
         {
           "id": "dispatch-ephemeral-verification",
           "name": "Dispatch Ephemeral Verification",
-          "needs": ["deploy-production"],
+          "needs": [
+            "deploy-production"
+          ],
           "if": "always() && inputs.staging_recovery_only != true && needs.deploy-production.result == 'success' && vars.PLATFORM_EPHEMERAL_VERIFICATION_ENABLED == 'true'\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -15089,7 +16058,10 @@
         {
           "id": "notify-production-rollback-incident",
           "name": "Notify Production Rollback Incident",
-          "needs": ["deploy-production", "resolve-release"],
+          "needs": [
+            "deploy-production",
+            "resolve-release"
+          ],
           "if": "always() && inputs.staging_recovery_only != true && needs.deploy-production.outputs.rollback_result == 'failure'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -15130,7 +16102,9 @@
         {
           "id": "notify-staging-advisory-dispatch-failure",
           "name": "Notify Staging Advisory Dispatch Failure",
-          "needs": ["deploy-staging"],
+          "needs": [
+            "deploy-staging"
+          ],
           "if": "always() && needs.deploy-staging.outputs.advisory_dispatch_result == 'failure'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -15158,7 +16132,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.deploy-staging.outputs.active_release_commit"],
+              "outputReferences": [
+                "needs.deploy-staging.outputs.active_release_commit"
+              ],
               "artifact": null
             }
           ],
@@ -15167,7 +16143,10 @@
         {
           "id": "reconcile-managed-postgres-ca-production",
           "name": "Reconcile Managed Postgres CA (production)",
-          "needs": ["reconcile-managed-postgres-ca-staging", "resolve-release"],
+          "needs": [
+            "reconcile-managed-postgres-ca-staging",
+            "resolve-release"
+          ],
           "if": "inputs.staging_recovery_only != true && needs.resolve-release.outputs.deployment_required != 'true' && needs['reconcile-managed-postgres-ca-staging'].result == 'success'\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -15185,7 +16164,9 @@
               "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
               "run": false,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -15273,7 +16254,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256"],
+              "outputReferences": [
+                "steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256"
+              ],
               "artifact": null
             },
             {
@@ -15289,12 +16272,18 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "reconcile-managed-postgres-ca-staging",
           "name": "Reconcile Managed Postgres CA (staging)",
-          "needs": ["resolve-release"],
+          "needs": [
+            "resolve-release"
+          ],
           "if": "inputs.staging_recovery_only != true && needs.resolve-release.outputs.deployment_required != 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -15312,7 +16301,9 @@
               "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
               "run": false,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -15393,7 +16384,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256"],
+              "outputReferences": [
+                "steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256"
+              ],
               "artifact": null
             },
             {
@@ -15402,7 +16395,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256"],
+              "outputReferences": [
+                "steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256"
+              ],
               "artifact": null
             },
             {
@@ -15435,7 +16430,9 @@
               "uses": null,
               "run": true,
               "if": "steps.ca_state_after.outputs.unchanged == 'true'",
-              "outputReferences": ["steps.ca_state_after.outputs.unchanged"],
+              "outputReferences": [
+                "steps.ca_state_after.outputs.unchanged"
+              ],
               "artifact": null
             },
             {
@@ -15444,7 +16441,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256"],
+              "outputReferences": [
+                "steps.managed_postgres_ca.outputs.managed-postgres-ca-sha256"
+              ],
               "artifact": null
             },
             {
@@ -15464,7 +16463,11 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "reconcile-production-marker",
@@ -15578,7 +16581,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.recovery_marker_push_token.outputs.token"],
+              "outputReferences": [
+                "steps.recovery_marker_push_token.outputs.token"
+              ],
               "artifact": null
             }
           ],
@@ -15592,7 +16597,11 @@
         {
           "id": "record-staging-release-health",
           "name": "Record Staging Release Health",
-          "needs": ["deploy-production", "deploy-staging", "resolve-release"],
+          "needs": [
+            "deploy-production",
+            "deploy-staging",
+            "resolve-release"
+          ],
           "if": "always() && (inputs.staging_recovery_only != true || needs.resolve-release.result == 'success') && needs.resolve-release.outputs.deployment_required == 'true' && needs.deploy-staging.outputs.applied != 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -15617,7 +16626,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -15638,7 +16649,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
+              "outputReferences": [
+                "needs.resolve-release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -15776,7 +16789,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -15785,7 +16800,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -15803,7 +16820,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -15812,7 +16831,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.deployment_scope.outputs.deploy"],
+              "outputReferences": [
+                "steps.deployment_scope.outputs.deploy"
+              ],
               "artifact": null
             },
             {
@@ -15821,7 +16842,9 @@
               "uses": null,
               "run": true,
               "if": "inputs.staging_recovery_only != true",
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -15830,7 +16853,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             }
           ],
@@ -15883,7 +16908,10 @@
     {
       "file": ".github/workflows/platform-registry-cleanup.yml",
       "name": "Platform Registry Cleanup",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -15893,7 +16921,9 @@
         {
           "id": "cleanup",
           "name": "Cleanup DOCR Images",
-          "needs": ["refuse-unconfirmed-apply"],
+          "needs": [
+            "refuse-unconfirmed-apply"
+          ],
           "if": "${{ !cancelled() && (needs.refuse-unconfirmed-apply.result == 'skipped' || needs.refuse-unconfirmed-apply.result == 'success') }}",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -15976,7 +17006,9 @@
               "uses": null,
               "run": true,
               "if": "steps.deploy_lane.outputs.deferred != 'true'",
-              "outputReferences": ["steps.deploy_lane.outputs.deferred"],
+              "outputReferences": [
+                "steps.deploy_lane.outputs.deferred"
+              ],
               "artifact": null
             },
             {
@@ -16036,12 +17068,16 @@
               "name": "Report registry cleanup recovery",
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
-              "if": "${{ success() }}",
-              "outputReferences": [],
+              "if": "${{ success() && steps.deploy_lane.outputs.deferred != 'true' && env.DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN == 'false' }}",
+              "outputReferences": [
+                "steps.deploy_lane.outputs.deferred"
+              ],
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_REGISTRY_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_REGISTRY_TOKEN"
+          ]
         },
         {
           "id": "refuse-unconfirmed-apply",
@@ -16069,12 +17105,16 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_REGISTRY_TOKEN"]
+      "secretReferences": [
+        "DIGITALOCEAN_REGISTRY_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/platform-release-candidate.yml",
       "name": "Platform Release Candidate Dispatch",
-      "triggers": ["push"],
+      "triggers": [
+        "push"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -16122,7 +17162,9 @@
               "uses": null,
               "run": true,
               "if": "steps.candidate.outputs.admitted == 'true'",
-              "outputReferences": ["steps.candidate.outputs.admitted"],
+              "outputReferences": [
+                "steps.candidate.outputs.admitted"
+              ],
               "artifact": null
             },
             {
@@ -16190,7 +17232,9 @@
     {
       "file": ".github/workflows/platform-rollback-readiness.yml",
       "name": "Platform Rollback Readiness",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -16286,15 +17330,21 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/platform-seed-packs-apply.yml",
       "name": "Platform Seed Packs Apply",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -16415,7 +17465,11 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "plan",
@@ -16524,19 +17578,31 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.upload-reviewed-plan.outputs.artifact-digest"],
+              "outputReferences": [
+                "steps.upload-reviewed-plan.outputs.artifact-digest"
+              ],
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-staging-admin-qa-actor-fixtures.yml",
       "name": "Platform Staging Admin QA Actor Fixtures",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -16548,7 +17614,9 @@
         {
           "id": "provision-admin-qa-actor-fixtures",
           "name": "Provision Admin QA Actor Fixtures",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'provision admin qa fixtures'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -16699,7 +17767,9 @@
     {
       "file": ".github/workflows/platform-staging-admin-smoke.yml",
       "name": "Platform Staging Admin Smoke Evidence",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -16736,7 +17806,9 @@
         {
           "id": "staging-admin-smoke-evidence",
           "name": "Staging Admin Smoke Evidence",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -16852,12 +17924,19 @@
           ]
         }
       ],
-      "secretReferences": ["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "PLATFORM_ADMIN_EMAIL",
+        "PLATFORM_ADMIN_PASSWORD",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-staging-advisory-evidence.yml",
       "name": "Platform Staging Advisory Evidence",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -16870,7 +17949,9 @@
         {
           "id": "notify-staging-advisory-evidence",
           "name": "Notify Staging Advisory Evidence",
-          "needs": ["staging-advisory-evidence"],
+          "needs": [
+            "staging-advisory-evidence"
+          ],
           "if": "always()",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -17051,7 +18132,9 @@
               "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": "steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success'",
-              "outputReferences": ["steps.staging-playwright-chromium.outputs.version"],
+              "outputReferences": [
+                "steps.staging-playwright-chromium.outputs.version"
+              ],
               "artifact": null
             },
             {
@@ -17177,7 +18260,9 @@
     {
       "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
       "name": "Platform Staging Bootstrap Hook Drill",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -17214,7 +18299,9 @@
         {
           "id": "staging-bootstrap-hook-drill",
           "name": "Staging Bootstrap Hook Drill",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -17359,7 +18446,9 @@
     {
       "file": ".github/workflows/platform-staging-cluster-addons.yml",
       "name": "Platform Staging Cluster Add-ons",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -17371,7 +18460,9 @@
         {
           "id": "apply-staging-cluster-addons",
           "name": "Apply Staging Cluster Add-ons",
-          "needs": ["refuse-invalid-dispatch"],
+          "needs": [
+            "refuse-invalid-dispatch"
+          ],
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -17507,7 +18598,9 @@
               "uses": null,
               "run": true,
               "if": "inputs.capture_maintenance_candidate == true && github.ref == 'refs/heads/main' && inputs.release_ref == github.sha && inputs.ingress_nginx_only == true && inputs.preflight_only == false && inputs.ingress_restore == false && steps.candidate-preflight.outcome == 'success' && steps.apply.outcome == 'success' && steps.after-apply.outcome == 'success' && steps.evidence.outcome == 'success'",
-              "outputReferences": ["steps.candidate-preflight.outputs.archive"],
+              "outputReferences": [
+                "steps.candidate-preflight.outputs.archive"
+              ],
               "artifact": null
             },
             {
@@ -17541,7 +18634,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "steps.maintenance-candidate.outcome == 'success' && steps.scan.outcome == 'success' && steps.scan.outputs.candidate_scan == 'approved'",
-              "outputReferences": ["steps.scan.outputs.candidate_scan"],
+              "outputReferences": [
+                "steps.scan.outputs.candidate_scan"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -17586,7 +18681,11 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "refuse-invalid-dispatch",
@@ -17614,12 +18713,19 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-staging-evidence-window-cleanup.yml",
       "name": "Platform Staging Evidence Window Cleanup",
-      "triggers": ["workflow_dispatch", "workflow_run"],
+      "triggers": [
+        "workflow_dispatch",
+        "workflow_run"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -17730,15 +18836,25 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-staging-evidence-window.yml",
       "name": "Platform Staging Evidence Window",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -17772,7 +18888,9 @@
         {
           "id": "staging-evidence-window",
           "name": "Staging Evidence Window",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -17954,12 +19072,19 @@
           ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY", "STRIPE_SECRET_KEY"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY",
+        "STRIPE_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-staging-helm-recovery.yml",
       "name": "Platform Staging Helm Recovery",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -17996,7 +19121,9 @@
         {
           "id": "staging-helm-recovery",
           "name": "Staging Helm Recovery",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -18104,15 +19231,21 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/platform-staging-mixed-version-wake-drills.yml",
       "name": "Platform Staging Mixed-Version Wake Evidence",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -18125,7 +19258,9 @@
         {
           "id": "evaluate-mixed-version-wake-evidence",
           "name": "Evaluate Mixed-Version Wake Evidence",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -18239,7 +19374,9 @@
     {
       "file": ".github/workflows/platform-staging-projection-operations.yml",
       "name": "Platform Staging Projection Operations",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -18276,7 +19413,9 @@
         {
           "id": "staging-projection-operations",
           "name": "Staging Projection Operations",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -18383,12 +19522,19 @@
           ]
         }
       ],
-      "secretReferences": ["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "PLATFORM_ADMIN_EMAIL",
+        "PLATFORM_ADMIN_PASSWORD",
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/platform-staging-representative-commerce-state.yml",
       "name": "Platform Staging Representative Commerce State",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -18400,7 +19546,9 @@
         {
           "id": "combined-parcel-probe",
           "name": "Combined Parcel Probe",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'execute combined-parcel probe 6461'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -18694,12 +19842,16 @@
               }
             }
           ],
-          "secretReferences": ["EASYPOST_API_KEY"]
+          "secretReferences": [
+            "EASYPOST_API_KEY"
+          ]
         },
         {
           "id": "refresh-representative-commerce-state",
           "name": "Refresh Representative Commerce State",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'seed staging commerce'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -18847,7 +19999,9 @@
         {
           "id": "verify-sandbox-provider-evidence",
           "name": "Verify Sandbox Provider Evidence",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'verify sandbox providers'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -18965,7 +20119,9 @@
     {
       "file": ".github/workflows/platform-staging-reset.yml",
       "name": "Platform Staging Reset",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "checks": "read",
@@ -19031,7 +20187,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -19040,7 +20198,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -19191,7 +20351,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.release.outputs.release_commit"],
+              "outputReferences": [
+                "steps.release.outputs.release_commit"
+              ],
               "artifact": null
             },
             {
@@ -19341,7 +20503,9 @@
     {
       "file": ".github/workflows/platform-staging-rollback-drill.yml",
       "name": "Platform Staging Rollback Drill",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -19378,7 +20542,9 @@
         {
           "id": "staging-rollback-drill",
           "name": "Staging DOKS Rollback Drill",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -19460,7 +20626,9 @@
               "uses": null,
               "run": true,
               "if": "steps.helm_revisions.outputs.original_revision != ''",
-              "outputReferences": ["steps.helm_revisions.outputs.original_revision"],
+              "outputReferences": [
+                "steps.helm_revisions.outputs.original_revision"
+              ],
               "artifact": null
             },
             {
@@ -19469,7 +20637,9 @@
               "uses": null,
               "run": true,
               "if": "steps.rollback.outputs.completed == 'true'",
-              "outputReferences": ["steps.rollback.outputs.completed"],
+              "outputReferences": [
+                "steps.rollback.outputs.completed"
+              ],
               "artifact": null
             },
             {
@@ -19478,7 +20648,9 @@
               "uses": null,
               "run": true,
               "if": "steps.rollback_smoke.outcome == 'success'",
-              "outputReferences": ["steps.helm_revisions.outputs.target_ca_sha256"],
+              "outputReferences": [
+                "steps.helm_revisions.outputs.target_ca_sha256"
+              ],
               "artifact": null
             },
             {
@@ -19499,7 +20671,9 @@
               "uses": null,
               "run": true,
               "if": "always() && steps.roll_forward.outputs.completed == 'true'",
-              "outputReferences": ["steps.roll_forward.outputs.completed"],
+              "outputReferences": [
+                "steps.roll_forward.outputs.completed"
+              ],
               "artifact": null
             },
             {
@@ -19508,7 +20682,9 @@
               "uses": null,
               "run": true,
               "if": "steps.roll_forward_smoke.outcome == 'success'",
-              "outputReferences": ["steps.helm_revisions.outputs.original_ca_sha256"],
+              "outputReferences": [
+                "steps.helm_revisions.outputs.original_ca_sha256"
+              ],
               "artifact": null
             },
             {
@@ -19576,15 +20752,25 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+          "secretReferences": [
+            "DIGITALOCEAN_ACCESS_TOKEN",
+            "PLATFORM_ADMIN_EMAIL",
+            "PLATFORM_ADMIN_PASSWORD"
+          ]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
+      "secretReferences": [
+        "DIGITALOCEAN_ACCESS_TOKEN",
+        "PLATFORM_ADMIN_EMAIL",
+        "PLATFORM_ADMIN_PASSWORD"
+      ]
     },
     {
       "file": ".github/workflows/platform-staging-route-matrix-evidence.yml",
       "name": "Platform Staging Route Matrix Evidence",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "actions": "read",
         "contents": "read"
@@ -19622,7 +20808,9 @@
         {
           "id": "staging-route-matrix-evidence",
           "name": "Staging Route Matrix Evidence",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -19784,15 +20972,25 @@
               }
             }
           ],
-          "secretReferences": ["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD", "PROMETHEUS_QUERY_TOKEN"]
+          "secretReferences": [
+            "PLATFORM_ADMIN_EMAIL",
+            "PLATFORM_ADMIN_PASSWORD",
+            "PROMETHEUS_QUERY_TOKEN"
+          ]
         }
       ],
-      "secretReferences": ["PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD", "PROMETHEUS_QUERY_TOKEN"]
+      "secretReferences": [
+        "PLATFORM_ADMIN_EMAIL",
+        "PLATFORM_ADMIN_PASSWORD",
+        "PROMETHEUS_QUERY_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/platform-staging-wake-drills.yml",
       "name": "Platform Staging Wake Drills",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -19829,7 +21027,9 @@
         {
           "id": "staging-wake-drill",
           "name": "Staging Wake Drill",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -20013,7 +21213,10 @@
     {
       "file": ".github/workflows/platform-terraform-state-snapshot.yml",
       "name": "Platform Terraform State Snapshot",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -20116,15 +21319,23 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "SPACES_ACCESS_ID",
+            "SPACES_SECRET_KEY"
+          ]
         }
       ],
-      "secretReferences": ["SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "SPACES_ACCESS_ID",
+        "SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/project-status-sync.yml",
       "name": "Project Status Sync",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -20174,15 +21385,22 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["PROJECTS_TOKEN"]
+          "secretReferences": [
+            "PROJECTS_TOKEN"
+          ]
         }
       ],
-      "secretReferences": ["PROJECTS_TOKEN"]
+      "secretReferences": [
+        "PROJECTS_TOKEN"
+      ]
     },
     {
       "file": ".github/workflows/public-docs-stale-review.yml",
       "name": "Public Docs Stale Review",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -20261,7 +21479,10 @@
     {
       "file": ".github/workflows/release-route-pictures.yml",
       "name": "Release Route Pictures",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "triggers": [
+        "schedule",
+        "workflow_dispatch"
+      ],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
@@ -20271,7 +21492,9 @@
         {
           "id": "pictures",
           "name": "Release Route Pictures",
-          "needs": ["released"],
+          "needs": [
+            "released"
+          ],
           "if": "needs.released.outputs.pictured == 'false'",
           "uses": null,
           "runsOn": "ubuntu-24.04",
@@ -20343,7 +21566,10 @@
               "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.key",
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -20352,7 +21578,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -20361,7 +21589,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -20370,7 +21600,9 @@
               "uses": null,
               "run": true,
               "if": "${{ !cancelled() && steps.browser-cache.outcome == 'success' }}",
-              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "outputReferences": [
+                "steps.browser-cache.outputs.path"
+              ],
               "artifact": null
             },
             {
@@ -20379,7 +21611,9 @@
               "uses": null,
               "run": true,
               "if": null,
-              "outputReferences": ["steps.source.outputs.commit"],
+              "outputReferences": [
+                "steps.source.outputs.commit"
+              ],
               "artifact": null
             },
             {
@@ -20388,7 +21622,9 @@
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
               "if": "${{ !cancelled() }}",
-              "outputReferences": ["steps.source.outputs.commit"],
+              "outputReferences": [
+                "steps.source.outputs.commit"
+              ],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
@@ -20437,7 +21673,9 @@
     {
       "file": ".github/workflows/representative-catalog-snapshot.yml",
       "name": "Representative Catalog Snapshot",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -20449,7 +21687,9 @@
         {
           "id": "publish",
           "name": "Publish Coordinated Representative Snapshot",
-          "needs": ["refuse-unconfirmed"],
+          "needs": [
+            "refuse-unconfirmed"
+          ],
           "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -20521,7 +21761,10 @@
               }
             }
           ],
-          "secretReferences": ["SEED_PACKS_SPACES_ACCESS_ID", "SEED_PACKS_SPACES_SECRET_KEY"]
+          "secretReferences": [
+            "SEED_PACKS_SPACES_ACCESS_ID",
+            "SEED_PACKS_SPACES_SECRET_KEY"
+          ]
         },
         {
           "id": "refuse-unconfirmed",
@@ -20549,12 +21792,17 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["SEED_PACKS_SPACES_ACCESS_ID", "SEED_PACKS_SPACES_SECRET_KEY"]
+      "secretReferences": [
+        "SEED_PACKS_SPACES_ACCESS_ID",
+        "SEED_PACKS_SPACES_SECRET_KEY"
+      ]
     },
     {
       "file": ".github/workflows/review-cadence-digest.yml",
       "name": "Review Cadence Digest",
-      "triggers": ["workflow_dispatch"],
+      "triggers": [
+        "workflow_dispatch"
+      ],
       "permissions": {
         "contents": "read"
       },
@@ -20630,7 +21878,9 @@
         {
           "id": "reporter",
           "name": "Report Review Cadence Digest",
-          "needs": ["digest"],
+          "needs": [
+            "digest"
+          ],
           "if": "${{ always() }}",
           "uses": null,
           "runsOn": "ubuntu-latest",

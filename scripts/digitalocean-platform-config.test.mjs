@@ -4974,6 +4974,7 @@ describe("DigitalOcean platform configuration", () => {
 
   it("guards scheduled registry cleanup against queued or active platform release work", () => {
     const deployLaneStep = workflowStep(platformRegistryCleanupWorkflow, "Check deploy lane");
+    const deployLaneScript = readFileSync(resolve("scripts/digitalocean-registry-cleanup-workflow.mjs"), "utf8");
     const cleanupStep = workflowStep(platformRegistryCleanupWorkflow, "Cleanup registry tags");
     const validateStep = workflowStep(platformRegistryCleanupWorkflow, "Validate canonical registry cleanup record");
     const uploadStep = workflowStep(platformRegistryCleanupWorkflow, "Upload registry cleanup artifact");
@@ -4994,13 +4995,16 @@ describe("DigitalOcean platform configuration", () => {
     expect(resetJob).not.toContain("docker/setup-buildx-action");
     expect(resetJob).not.toContain("gh workflow run");
     expect(workflowStep(resetJob, "Report staging recovery required")).toContain("staging-only recovery");
-    expect(deployLaneStep).toContain('{ workflow: "platform-production.yml" }');
-    expect(deployLaneStep).toContain('{ workflow: "platform-staging-reset.yml" }');
-    expect(deployLaneStep).toContain('{ workflow: "platform-release-candidate.yml", event: "push" }');
-    expect(deployLaneStep).toContain('{ workflow: "platform-pr.yml", event: "merge_group" }');
-    expect(deployLaneStep).toContain('const statuses = ["queued", "in_progress", "waiting", "requested", "pending"];');
-    expect(deployLaneStep).toContain('reason: "deploy-lane-active"');
-    expect(deployLaneStep).toContain('result: "deferred"');
+    expect(deployLaneStep).toContain("node ./scripts/digitalocean-registry-cleanup-workflow.mjs check-deploy-lane");
+    expect(deployLaneScript).toContain('{ workflow: "platform-production.yml" }');
+    expect(deployLaneScript).toContain('{ workflow: "platform-staging-reset.yml" }');
+    expect(deployLaneScript).toContain('{ workflow: "platform-release-candidate.yml", event: "push" }');
+    expect(deployLaneScript).toContain('{ workflow: "platform-pr.yml", event: "merge_group" }');
+    expect(deployLaneScript).toContain(
+      'const activeStatuses = ["queued", "in_progress", "waiting", "requested", "pending"];',
+    );
+    expect(deployLaneScript).toContain('reason: "deploy-lane-active"');
+    expect(deployLaneScript).toContain('result: "deferred"');
     expect(cleanupStep).toContain("if: steps.deploy_lane.outputs.deferred != 'true'");
     expect(cleanupStep).toContain("--retain-recent-sha-tree-tags=25");
     expect(platformRegistryCleanupWorkflow).toContain(

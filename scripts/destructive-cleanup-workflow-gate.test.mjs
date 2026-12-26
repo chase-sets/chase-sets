@@ -1,10 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import { cleanupDigitalOceanRegistry } from "./digitalocean-registry-cleanup.mjs";
+import {
+  cleanupDigitalOceanRegistry,
+  validateDigitalOceanRegistryCleanupRecord,
+} from "./digitalocean-registry-cleanup.mjs";
 
 const registryWorkflowPath = resolve(".github/workflows/platform-registry-cleanup.yml");
 const restoreWorkflowPath = resolve(".github/workflows/platform-production-restore-point-cleanup.yml");
@@ -583,6 +586,7 @@ function assertRegistryStepTopology(workflow) {
     { index: 6, name: "Check deploy lane" },
     { index: 7, name: "Cleanup registry tags" },
     { index: 8, name: "Record cancelled registry cleanup" },
+    { index: 13, name: "Report registry cleanup recovery" },
   ]);
   for (const consumer of resolvedConsumers) expect(indices.resolver).toBeLessThan(consumer.index);
   return indices;
@@ -598,10 +602,53 @@ function movedRegistryResolverMutant(workflow) {
   return mutant;
 }
 
-function extractNodeHeredoc(block) {
-  const match = /(?:^|\n)node <<'NODE'\n([\s\S]*?)\nNODE(?:\n|$)/.exec(block);
-  if (!match) throw new Error("The real Check deploy lane Node heredoc is missing.");
-  return match[1];
+const registryRecordPath = "artifacts/release-health/digitalocean-registry-cleanup.json";
+const registryWorkflowScript = "scripts/digitalocean-registry-cleanup-workflow.mjs";
+const registryWorkflowModules = [
+  registryWorkflowScript,
+  "scripts/digitalocean-registry-cleanup.mjs",
+  "scripts/digitalocean-registry-gc-gate.mjs",
+  "scripts/lib/output-file.mjs",
+];
+
+// The arguments the workflow step gives its script, with the one value it expands.
+function registryStepArguments(stepName, resolved) {
+  const { run } = requireNamedStep(requireJob(registryWorkflow, "cleanup"), stepName);
+  const [first, command, ...rest] = run.replaceAll("\\\n", " ").trim().split("\n");
+  expect(first).toBe("set -euo pipefail");
+  expect(rest).toEqual([]);
+  const prefix = `node ./${registryWorkflowScript} `;
+  expect(command.startsWith(prefix)).toBe(true);
+  return command
+    .slice(prefix.length)
+    .replace(' >> "$GITHUB_STEP_SUMMARY"', "")
+    .replace(`"\${${registryResolvedName}}"`, resolved)
+    .split(/\s+/);
+}
+
+function copyRegistryScripts(directory, mutate = (source) => source) {
+  mkdirSync(join(directory, "scripts", "lib"), { recursive: true });
+  for (const path of registryWorkflowModules) copyFileSync(resolve(path), join(directory, path));
+  const recordSource = join(directory, "scripts/digitalocean-registry-cleanup.mjs");
+  writeFileSync(recordSource, mutate(readFileSync(recordSource, "utf8")));
+  return join(directory, registryWorkflowScript);
+}
+
+function runRegistryScript(stepName, { resolved = "false", requested = "false", record } = {}) {
+  const directory = temporaryDirectory("registry-workflow-script");
+  const recordPath = join(directory, registryRecordPath);
+  if (record !== undefined) {
+    mkdirSync(dirname(recordPath), { recursive: true });
+    writeFileSync(recordPath, record);
+  }
+  const { environment } = strictDeferredEnvironment(directory, requested, resolved);
+  const result = spawnSync(
+    process.execPath,
+    [copyRegistryScripts(directory), ...registryStepArguments(stepName, resolved)],
+    { cwd: directory, env: environment, encoding: "utf8", windowsHide: true },
+  );
+  expect(result.error).toBeUndefined();
+  return { ...result, record: existsSync(recordPath) ? readFileSync(recordPath, "utf8") : null };
 }
 
 function strictDeferredEnvironment(directory, requested, resolved) {
@@ -671,6 +718,7 @@ childProcess.spawnSync = (command, args) => {
     : [];
   return { status: 0, stdout: JSON.stringify({ workflow_runs: workflowRuns }), stderr: "" };
 };
+require("node:module").syncBuiltinESMExports();
 `,
   );
   return preloadPath;
@@ -709,26 +757,24 @@ fs.writeFileSync(process.env.TEST_BARRIER_RESULT, JSON.stringify({ status: resul
 }
 
 function executeDeferredRecord(
-  program,
+  mutate,
   { requested, resolved, preload = true, restoreAmbientPath = false, blocker = defaultReleaseBlocker } = {},
 ) {
   const directory = temporaryDirectory("registry-deferred-record");
-  const artifactDirectory = join(directory, "artifacts", "release-health");
-  mkdirSync(artifactDirectory, { recursive: true });
   const { environment, emptyPath } = strictDeferredEnvironment(directory, requested, resolved);
   if (restoreAmbientPath) environment.PATH = ambientPath;
   if (environment.PATH !== emptyPath) throw new Error("Deferred-record execution refused a non-isolated PATH.");
 
   proveNativeChildBarrier(directory, environment);
   const preloadPath = writeSpawnPreload(directory, blocker);
-  const args = preload ? ["-r", preloadPath, "-e", program] : ["-e", program];
-  const result = spawnSync(process.execPath, args, {
+  const command = [copyRegistryScripts(directory, mutate), ...registryStepArguments("Check deploy lane", resolved)];
+  const result = spawnSync(process.execPath, preload ? ["-r", preloadPath, ...command] : command, {
     cwd: directory,
     env: environment,
     encoding: "utf8",
     windowsHide: true,
   });
-  const recordPath = join(artifactDirectory, "digitalocean-registry-cleanup.json");
+  const recordPath = join(directory, registryRecordPath);
   if (!preload) return { result, recordPath, environment, preloadPath };
 
   expect(result.error).toBeUndefined();
@@ -750,22 +796,21 @@ function executeDeferredRecord(
   };
 }
 
-function swappedRecordSourceMutant(program) {
-  const modeSource = `process.env.${registryResolvedName} === "true" ? "dry-run" : "apply"`;
-  const requestedSource = `process.env.${registryRequestedName} === "true" ? "dry-run" : "apply"`;
-  expect(program).toContain(modeSource);
-  expect(program).toContain(requestedSource);
-  return program
-    .replace(modeSource, "__MODE_SOURCE__")
-    .replace(requestedSource, modeSource)
-    .replace("__MODE_SOURCE__", requestedSource);
+const recordModeSource = 'mode: options.dryRun === true ? "dry-run" : options.dryRun === false ? "apply" : "invalid"';
+const recordRequestedModeSource =
+  'options.requestedDryRun === true ? "dry-run" : options.requestedDryRun === false ? "apply" : "unknown"';
+
+function swappedRecordSourceMutant(source) {
+  expect(source).toContain(recordModeSource);
+  expect(source).toContain(recordRequestedModeSource);
+  return source
+    .replace(recordModeSource, recordModeSource.replaceAll("options.dryRun", "options.requestedDryRun"))
+    .replace(recordRequestedModeSource, recordRequestedModeSource.replaceAll("requestedDryRun", "dryRun"));
 }
 
-function collapsedRecordSourceMutant(program) {
-  const modeSource = `process.env.${registryResolvedName} === "true" ? "dry-run" : "apply"`;
-  const requestedSource = `process.env.${registryRequestedName} === "true" ? "dry-run" : "apply"`;
-  expect(program).toContain(modeSource);
-  return program.replace(modeSource, requestedSource);
+function collapsedRecordSourceMutant(source) {
+  expect(source).toContain(recordModeSource);
+  return source.replace(recordModeSource, recordModeSource.replaceAll("options.dryRun", "options.requestedDryRun"));
 }
 
 function runRestoreResolver(block, eventName, mode) {
@@ -915,10 +960,7 @@ describe("registry cleanup requested and resolved authorities", () => {
     }
   });
 
-  it("executes the real deferred-record heredoc offline with distinct fields and discriminating mutants", () => {
-    const cleanup = requireJob(registryWorkflow, "cleanup");
-    const deployLane = requireNamedStep(cleanup, "Check deploy lane");
-    const program = extractNodeHeredoc(deployLane.run);
+  it("executes the real deploy lane check offline with distinct fields and discriminating mutants", () => {
     const rows = [
       { requested: "false", resolved: "false", mode: "apply", requestedMode: "apply" },
       { requested: "true", resolved: "true", mode: "dry-run", requestedMode: "dry-run" },
@@ -926,10 +968,13 @@ describe("registry cleanup requested and resolved authorities", () => {
       { requested: "true", resolved: "false", mode: "apply", requestedMode: "dry-run" },
     ];
     for (const row of rows) {
-      const execution = executeDeferredRecord(program, row);
+      const execution = executeDeferredRecord(undefined, row);
       expect(execution.childCalls).toEqual(expectedDeferredChildCalls());
+      expect(validateDigitalOceanRegistryCleanupRecord(execution.record)).toEqual([]);
       expect(execution.record).toMatchObject({
         result: "deferred",
+        repository: "chase-sets-platform",
+        garbageCollection: { status: "skipped", reason: "deploy-lane-active" },
         mode: row.mode,
         requestedMode: row.requestedMode,
         deployLaneBlockers: [
@@ -943,28 +988,25 @@ describe("registry cleanup requested and resolved authorities", () => {
     }
 
     const divergence = { requested: "true", resolved: "false" };
-    const swapped = executeDeferredRecord(swappedRecordSourceMutant(program), divergence).record;
+    const swapped = executeDeferredRecord(swappedRecordSourceMutant, divergence).record;
     expect(swapped).not.toMatchObject({ mode: "apply", requestedMode: "dry-run" });
-    const collapsed = executeDeferredRecord(collapsedRecordSourceMutant(program), divergence).record;
+    const collapsed = executeDeferredRecord(collapsedRecordSourceMutant, divergence).record;
     expect(collapsed).not.toMatchObject({ mode: "apply", requestedMode: "dry-run" });
 
-    const noPreload = executeDeferredRecord(program, { ...divergence, preload: false });
+    const noPreload = executeDeferredRecord(undefined, { ...divergence, preload: false });
     expect(noPreload.result.status).not.toBe(0);
     expect(existsSync(noPreload.recordPath)).toBe(false);
-    expect(() => executeDeferredRecord(program, { ...divergence, restoreAmbientPath: true })).toThrow(
+    expect(() => executeDeferredRecord(undefined, { ...divergence, restoreAmbientPath: true })).toThrow(
       "Deferred-record execution refused a non-isolated PATH.",
     );
   });
 
   it("defers before a deploy exists for merge groups and release-candidate dispatch, not ordinary PR runs", () => {
-    const program = extractNodeHeredoc(
-      requireNamedStep(requireJob(registryWorkflow, "cleanup"), "Check deploy lane").run,
-    );
     for (const blocker of [
       { workflow: "platform-pr.yml", status: "in_progress", event: "merge_group" },
       { workflow: "platform-release-candidate.yml", status: "requested", event: "push" },
     ]) {
-      const execution = executeDeferredRecord(program, { requested: "false", resolved: "false", blocker });
+      const execution = executeDeferredRecord(undefined, { requested: "false", resolved: "false", blocker });
       expect(execution.publications).toEqual([["deferred", "true"]]);
       expect(execution.record?.deployLaneBlockers).toEqual([
         { ...blocker, id: 612701, headSha: "synthetic-head", url: "https://example.invalid/synthetic-blocker" },
@@ -972,10 +1014,85 @@ describe("registry cleanup requested and resolved authorities", () => {
       expect(execution.childCalls).toEqual(expectedDeferredChildCalls());
     }
 
-    const idle = executeDeferredRecord(program, { requested: "false", resolved: "false", blocker: null });
+    const idle = executeDeferredRecord(undefined, { requested: "false", resolved: "false", blocker: null });
     expect(idle.publications).toEqual([["deferred", "false"]]);
     expect(idle.record).toBeNull();
     expect(idle.childCalls).toEqual(expectedDeferredChildCalls());
+  });
+
+  it("records a cancelled cleanup once and never replaces the record of one that finished", () => {
+    const step = "Record cancelled registry cleanup";
+    expect(requireNamedStep(requireJob(registryWorkflow, "cleanup"), step).if).toBe("${{ cancelled() }}");
+
+    const cancelled = runRegistryScript(step, { requested: "true", resolved: "false" });
+    expect(cancelled.status, cancelled.stderr).toBe(0);
+    const record = JSON.parse(cancelled.record);
+    expect(validateDigitalOceanRegistryCleanupRecord(record)).toEqual([]);
+    expect(record).toMatchObject({
+      result: "failure",
+      mode: "apply",
+      requestedMode: "dry-run",
+      garbageCollection: { status: "cancelled", reason: "workflow-cancelled" },
+      errors: ["Registry cleanup workflow was cancelled before terminal GC observation."],
+    });
+
+    const finished = runRegistryScript(step, { record: '{"result":"success"}' });
+    expect(finished.status, finished.stderr).toBe(0);
+    expect(finished.record).toBe('{"result":"success"}');
+  });
+
+  it("summarizes a record with its blockers and errors and refuses a missing one", () => {
+    const step = "Summarize registry cleanup";
+    expect(requireNamedStep(requireJob(registryWorkflow, "cleanup"), step).run).toContain('>> "$GITHUB_STEP_SUMMARY"');
+
+    const summary = runRegistryScript(step, {
+      record: JSON.stringify({
+        result: "deferred",
+        mode: "apply",
+        retainRecentShaTreeTags: 25,
+        retainedRecentShaTreeTags: [{}, {}],
+        deletedTags: [{}],
+        garbageCollection: { status: "skipped", reason: "deploy-lane-active" },
+        deployLaneBlockers: [
+          { workflow: "platform-pr.yml", id: 7, status: "queued", url: "https://example.invalid/7" },
+        ],
+        errors: ["synthetic error"],
+      }),
+    });
+    expect(summary.status, summary.stderr).toBe(0);
+    expect(summary.stdout.split("\n")).toEqual([
+      "## DigitalOcean Registry Cleanup",
+      "",
+      "- Result: deferred",
+      "- Mode: apply",
+      "- Retained SHA/tree tags: 2/25",
+      "- Explicitly protected tags: 0",
+      "- Explicitly protected digests: 0",
+      "- Cleanup candidates: 0",
+      "- Deleted tags: 1",
+      "- Failed deletes: 0",
+      "- Garbage collection: skipped/deploy-lane-active",
+      "",
+      "### Deploy lane blockers",
+      "- platform-pr.yml #7: queued (https://example.invalid/7)",
+      "",
+      "### Errors",
+      "- synthetic error",
+      "",
+    ]);
+
+    const missing = runRegistryScript(step);
+    expect(missing.status).toBe(1);
+    expect(missing.stdout).toBe("No registry cleanup record was written.\n");
+  });
+
+  it("reports recovery only for a cleanup that ran and applied", () => {
+    const recovery = requireJob(registryWorkflow, "cleanup").steps.at(-1);
+    expect(recovery.name).toBe("Report registry cleanup recovery");
+    expect(recovery.if).toBe(
+      `\${{ success() && steps.deploy_lane.outputs.deferred != 'true' && env.${registryResolvedName} == 'false' }}`,
+    );
+    expect(recovery.with["alert-status"]).toBe("success");
   });
 
   it("feeds split workflow publications through the exported cleanup gate before any provider call", async () => {

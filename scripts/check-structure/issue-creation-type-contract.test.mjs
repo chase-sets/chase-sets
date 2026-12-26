@@ -49,7 +49,6 @@ const reviewedSites = {
   ".github/workflows/platform-production-cluster-addons.yml": 2,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
   ".github/workflows/platform-production.yml": 2,
-  ".github/workflows/platform-registry-cleanup.yml": 1,
   ".github/workflows/platform-seed-packs-apply.yml": 2,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
   // Reads the production ref and the kept picture artifacts; its token cannot write.
@@ -58,6 +57,8 @@ const reviewedSites = {
   "scripts/catalog-staging-count-preparation.mjs": 1,
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs": 1,
   "scripts/connector-pairing-drill-deploy-binding.mjs": 4,
+  // Lists workflow runs only.
+  "scripts/digitalocean-registry-cleanup-workflow.mjs": 1,
   "scripts/easypost-refund-event-replay.mjs": 1,
   "scripts/file-incident.sh": 2,
   "scripts/guest-buy-now-freshness-probe.mjs": 4,
@@ -109,7 +110,6 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "e8c8db0eed7f72dcb661a9fc8545863eff4faa39346a53957b96164f57d821c4",
   ".github/workflows/platform-production.yml": "cffe105373a5058ca478cd26e37ffd43eb23c0cf51ced76357c3439737406a7f",
-  ".github/workflows/platform-registry-cleanup.yml": "c500979160961b98da3ecc8db439bba5370f5e3914f8ab784bebb2c88f562e71",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
@@ -120,6 +120,8 @@ const reviewedSiteContexts = {
     "9074c190b4a94e3e32314b3e4e4322075ffa9440cc637dd196c6c6242b7945b2",
   "scripts/connector-pairing-drill-deploy-binding.mjs":
     "6d3785ad8bc20505e7c58f78b51be268755920eef80a3ba888a7a54c72acaa60",
+  "scripts/digitalocean-registry-cleanup-workflow.mjs":
+    "fd1209b376e7d650856690bfa7cb78659ef489b1ede941352ba2dbbfdec42aba",
   "scripts/easypost-refund-event-replay.mjs": "0a1980a7006e3c58b1df5f799bb0092c322c9a41659314ebbd50679de83a6cfd",
   "scripts/file-incident.sh": "609a3340e0eccaf79f83906f2139768ec7cd6f8e5e46325966fda34150c33ac5",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
