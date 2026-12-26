@@ -112,7 +112,6 @@ const registeredSelectedListingSnapshotProducers = new Map([
 ]);
 
 const registeredSelectedListingSnapshotConsumers = new Set([
-  "bounded-contexts/checkout/client.ts",
   "bounded-contexts/checkout/features/cart/api/contracts.ts",
   "bounded-contexts/checkout/features/cart/api/mcp.ts",
   "bounded-contexts/checkout/features/cart/api/route.ts",
@@ -342,12 +341,12 @@ describe("marketplace-listing-price-pair-caller-closure", () => {
     },
   );
 
-  it("keeps the pair and source version on the public Checkout selected-Listing input", () => {
-    const text = source("bounded-contexts/checkout/client.ts");
-    const contract = text.match(/export type CheckoutSelectedListingSnapshotInput = Readonly<\{([\s\S]*?)\}>;/)?.[1];
-    expect(contract).toContain("priceAmount?: string | null;");
-    expect(contract).toContain("priceCurrencyCode?: string | null;");
-    expect(contract).toContain("listingStreamVersion?: number | null;");
+  it("keeps the pair and source version on the selected-Listing input Checkout's cart route reads", () => {
+    const text = source("bounded-contexts/checkout/features/cart/api/route.ts");
+    const parser = text.match(/function parseSelectedListingSnapshot\(value: unknown\) \{([\s\S]*?)\n\}/)?.[1];
+    expect(parser).toContain("priceAmount: optionalBodyString(source.priceAmount),");
+    expect(parser).toContain("priceCurrencyCode: optionalBodyString(source.priceCurrencyCode),");
+    expect(parser).toContain("Number(source.listingStreamVersion),");
   });
 
   it("keeps both closed Checkout MCP selected-Listing schemas pair-and-version complete", () => {

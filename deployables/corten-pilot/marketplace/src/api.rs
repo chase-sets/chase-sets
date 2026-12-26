@@ -2162,7 +2162,7 @@ impl CheckoutStart for Caller<'_> {
 }
 
 /// A buy checkout session as the Checkout API reads it (`GET /account/checkout-sessions/{id}`,
-/// `CheckoutSessionRow` in bounded-contexts/checkout/client.ts), the fields the checkout page reads.
+/// `CheckoutSessionRow` in Checkout's sessions/read-model/queries.ts), the fields the checkout page reads.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct CheckoutSession {
     pub session_id: String,

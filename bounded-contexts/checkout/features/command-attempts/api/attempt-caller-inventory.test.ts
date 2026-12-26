@@ -34,8 +34,8 @@ const CART_WRITE_SHAPES: readonly Readonly<{ name: string; pattern: RegExp }>[] 
  * idempotent elsewhere (decision 7).
  */
 // marketplace-web's cart, search and item-detail route modules left with that deployable, and Discovery's
-// item-detail action left with them; the Corten marketplace's cart, bulk-add and item add-to-cart forms post
-// to the owner routes above.
+// item-detail action and Checkout's request client left with them; the Corten marketplace's cart, bulk-add
+// and item add-to-cart forms post to the owner routes above.
 const EXPECTED_PARTITION: readonly CallerRow[] = [
   {
     path: "bounded-contexts/checkout/features/cart/api/mcp.ts",
@@ -95,10 +95,9 @@ function gitLsFiles() {
 }
 
 /**
- * Classifies every file that holds a cart-write shape. A client write counts as
- * attempt-producing only when the same file resolves it through
- * `submitCheckoutCartAttempt`; unkeyed service writes and ordered unkeyed
- * writes are never classifiable.
+ * Classifies every file that holds a cart-write shape. Client writes, unkeyed
+ * service writes and ordered unkeyed writes are never classifiable: no
+ * TypeScript caller writes a Buy Cart over HTTP.
  */
 function partitionCartWriteCallers(files: readonly SourceFile[]) {
   const rows: CallerRow[] = [];
@@ -110,11 +109,10 @@ function partitionCartWriteCallers(files: readonly SourceFile[]) {
     }
     const expected = EXPECTED_PARTITION.find((row) => row.path === file.path);
     const forbidden = shapes.some(
-      (shape) => shape === "unkeyed cart service write" || shape === "ordered unkeyed writes",
+      (shape) =>
+        shape === "client cart write" || shape === "unkeyed cart service write" || shape === "ordered unkeyed writes",
     );
-    const clientWithoutAttempt =
-      shapes.includes("client cart write") && !/\bsubmitCheckoutCartAttempt\(/.test(file.content);
-    if (!expected || forbidden || clientWithoutAttempt || expected.shapes.join() !== shapes.join()) {
+    if (!expected || forbidden || expected.shapes.join() !== shapes.join()) {
       unclassified.push(`${file.path}: ${shapes.join(", ")}`);
       continue;
     }
@@ -230,7 +228,6 @@ function partitionEntryCallers(files: readonly SourceFile[]) {
 let trackedSourcesCache: readonly SourceFile[] | null = null;
 
 const SELL_LIST_CALLERS = [
-  "bounded-contexts/checkout/features/command-attempts/api/sell-list-submission.ts",
   "bounded-contexts/checkout/features/sell-list/api/route.ts",
   "bounded-contexts/checkout/features/sell-list/api/runtime.ts",
   "bounded-contexts/checkout/support/runtime-support/seed.ts",
@@ -238,7 +235,7 @@ const SELL_LIST_CALLERS = [
 
 function partitionSellListCallers(files: readonly SourceFile[]) {
   const write =
-    /\.(?:addSellListLine|addGuestSellListLine|removeSellListLine|removeGuestSellListLine|removeSellListLines|executeSellListAttempt)\(|(?<!function )\b(?:submitCheckoutSellListAdd|saveSellListLine|saveGuestSelectedOfferToSellList)\(/g;
+    /\.(?:addSellListLine|addGuestSellListLine|removeSellListLine|removeGuestSellListLine|removeSellListLines|executeSellListAttempt)\(|(?<!function )\b(?:saveSellListLine|saveGuestSelectedOfferToSellList)\(/g;
   const unclassified: string[] = [];
   for (const file of files) {
     const calls = [...file.content.matchAll(write)];
@@ -252,10 +249,7 @@ function partitionSellListCallers(files: readonly SourceFile[]) {
           const args = callArguments(file.content, match.index! + match[0].lastIndexOf("("));
           return !/\battemptId\b|\bbody\b|\bsellListLine\b/.test(args);
         })) ||
-      (!exempt &&
-        !/\b(?:submitCheckoutCartAttempt|submitCheckoutSellListAdd|executeSellListAttempt|saveSellListLine)\(/.test(
-          file.content,
-        ))
+      (!exempt && !/\b(?:executeSellListAttempt|saveSellListLine)\(/.test(file.content))
     )
       unclassified.push(file.path);
   }

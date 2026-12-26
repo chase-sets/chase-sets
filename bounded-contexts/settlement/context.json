@@ -114,7 +114,7 @@
     "liability-allocation",
     "liability-reconciliation"
   ],
-  "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
+  "allowedSupportDirectories": ["runtime-support", "seed-support"],
   "publicExports": [".", "./context", "./seed-support/*", "./server", "./integration/link-intents"],
   "allowedContextDependencies": ["@chase-sets/identity"],
   "seedRequirements": ["identity", "payments"],
@@ -879,12 +879,6 @@
       "classification": "slice",
       "purpose": "Reconcile the ledger's liability total (wallet balances plus in-flight payout demand) against the provider platform balance on a schedule, recording runs and flagging solvency shortfalls for operator investigation.",
       "expectedConsumers": ["Internal settlement module composition"]
-    },
-    "request-support": {
-      "classification": "support",
-      "purpose": "Provide reusable request-support assets shared by settlement-owned features and composition seams.",
-      "expectedConsumers": ["wallets"],
-      "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {
       "classification": "support",
