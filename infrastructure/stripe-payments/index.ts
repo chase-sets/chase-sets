@@ -686,6 +686,9 @@ function minorUnitsToMoney(amount: number | null | undefined) {
   return typeof amount === "number" && Number.isFinite(amount) && amount > 0 ? (amount / 100).toFixed(2) : null;
 }
 
+/** The statuses in which Stripe takes no more evidence for a dispute. */
+const closedDisputeStatuses: ReadonlySet<string> = new Set(["won", "lost", "warning_closed", "prevented"]);
+
 function disputeLifecycleState(eventType: string, status: string | null): ProcessorPaymentDisputeLifecycleState {
   const normalizedStatus = status?.toLowerCase() ?? "";
   if (normalizedStatus === "won" || normalizedStatus === "warning_closed") {
@@ -2599,6 +2602,7 @@ export function createStripePaymentProcessorGateway(
       }
 
       const path = `/v1/disputes/${encodeURIComponent(providerDisputeId)}`;
+      let closedWithoutEvidence = false;
       const body = await stripeRequest<StripeDisputeResponse>(
         path,
         {
@@ -2624,7 +2628,10 @@ export function createStripePaymentProcessorGateway(
         const dispute = await stripeRequest<
           StripeDisputeResponse & Readonly<{ evidence_details?: Readonly<{ submission_count?: number }> | null }>
         >(path, { method: "GET" });
-        if (!dispute.evidence_details?.submission_count) throw error;
+        if (!dispute.evidence_details?.submission_count) {
+          closedWithoutEvidence = closedDisputeStatuses.has(dispute.status?.trim().toLowerCase() ?? "");
+          if (!closedWithoutEvidence) throw error;
+        }
         return dispute;
       });
 
@@ -2632,10 +2639,16 @@ export function createStripePaymentProcessorGateway(
         throw new Error("Stripe did not return a dispute id after evidence submission.");
       }
 
+      const processorStatus = body.status?.trim() ?? "unknown";
+      if (closedWithoutEvidence) {
+        return { outcome: "closed-without-evidence", providerDisputeId: body.id, processorStatus };
+      }
+
       return {
+        outcome: "submitted",
         processorName: "stripe",
         providerDisputeId: body.id,
-        processorStatus: body.status?.trim() ?? "unknown",
+        processorStatus,
         submittedAt: new Date().toISOString(),
       };
     },

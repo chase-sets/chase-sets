@@ -172,6 +172,7 @@ function gateway(): PaymentProcessorGateway {
     sensitivePaymentDetailsHandledByProcessor: true,
   });
   const submitDisputeEvidence: NonNullable<PaymentProcessorGateway["submitDisputeEvidence"]> = async () => ({
+    outcome: "submitted",
     processorName: "stripe",
     providerDisputeId: "dp_1",
     processorStatus: "under_review",
@@ -230,6 +231,25 @@ describe("payment dispute evidence submission", () => {
     expect(processorGateway.submitDisputeEvidence).toHaveBeenCalledTimes(1);
     expect(commandHandler).not.toHaveBeenCalled();
     const calls = vi.mocked(db.query).mock.calls;
+    expect(calls.some(([sql]) => String(sql).includes("succeeded"))).toBe(false);
+    expect(calls.some(([sql]) => String(sql).includes("INSERT INTO payments_provider_idempotency_keys"))).toBe(false);
+  });
+
+  it("ends the work without claiming evidence when the dispute closed before the processor had any", async () => {
+    const processorGateway = gateway();
+    vi.mocked(processorGateway.submitDisputeEvidence!).mockResolvedValue({
+      outcome: "closed-without-evidence",
+      providerDisputeId: "dp_1",
+      processorStatus: "lost",
+    });
+    const db = fakeDb({ shipments: [shipment()] });
+    const commandHandler = paymentCommandHandler();
+    await expect(
+      submitPaymentDisputeEvidence({ db, processorGateway, commandHandler }, dispute(), context),
+    ).resolves.toEqual({ status: "closed-without-evidence", providerDisputeId: "dp_1" });
+    expect(commandHandler).not.toHaveBeenCalled();
+    const calls = vi.mocked(db.query).mock.calls;
+    expect(calls.some(([sql]) => String(sql).includes("SET status = 'failed'"))).toBe(true);
     expect(calls.some(([sql]) => String(sql).includes("succeeded"))).toBe(false);
     expect(calls.some(([sql]) => String(sql).includes("INSERT INTO payments_provider_idempotency_keys"))).toBe(false);
   });

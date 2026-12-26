@@ -320,8 +320,37 @@ describe("Stripe payment processor gateway", () => {
         () => stripeResponse(body, status),
         () => stripeResponse({ id: "dp_1", status: "under_review", evidence_details: { submission_count: 1 } }),
       );
-      await expect(send()).resolves.toMatchObject({ providerDisputeId: "dp_1", processorStatus: "under_review" });
+      await expect(send()).resolves.toMatchObject({
+        outcome: "submitted",
+        providerDisputeId: "dp_1",
+        processorStatus: "under_review",
+      });
       expect(calls()).toEqual(["POST /v1/disputes/dp_1", "GET /v1/disputes/dp_1"]);
+    });
+
+    it.each([
+      [400, "lost", { submission_count: 0 }],
+      [400, "won", null],
+      [500, "warning_closed", undefined],
+      [400, "prevented", { submission_count: 0 }],
+    ])("says after a %i that a %s dispute closed without evidence", async (status, disputeStatus, evidence_details) => {
+      stripeAnswers(
+        () => stripeResponse(refused, status),
+        () => stripeResponse({ id: "dp_1", status: disputeStatus, evidence_details }),
+      );
+      await expect(send()).resolves.toEqual({
+        outcome: "closed-without-evidence",
+        providerDisputeId: "dp_1",
+        processorStatus: disputeStatus,
+      });
+    });
+
+    it("takes evidence a closed dispute has as sent", async () => {
+      stripeAnswers(
+        () => stripeResponse(refused, 400),
+        () => stripeResponse({ id: "dp_1", status: "lost", evidence_details: { submission_count: 1 } }),
+      );
+      await expect(send()).resolves.toMatchObject({ outcome: "submitted", processorStatus: "lost" });
     });
 
     it.each([{ submission_count: 0 }, null, undefined])(
@@ -405,6 +434,7 @@ describe("Stripe payment processor gateway", () => {
     });
 
     expect(result).toMatchObject({
+      outcome: "submitted",
       processorName: "stripe",
       providerDisputeId: "dp_123",
       processorStatus: "under_review",
