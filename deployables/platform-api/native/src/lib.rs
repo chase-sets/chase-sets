@@ -22,6 +22,7 @@ use relay::Relay;
 /// Every context this build can answer. Which of them it does answer is configuration.
 pub static CONTEXTS: &[&Context] = &[
     &chase_sets_collections_api::CONTEXT,
+    &chase_sets_discovery_api::CONTEXT,
     &chase_sets_notifications_api::CONTEXT,
     &chase_sets_settlement_api::CONTEXT,
 ];

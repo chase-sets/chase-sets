@@ -1,8 +1,8 @@
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
+import { noteEvents } from "./freshness";
 import { composeTypeScriptApi } from "./hosts";
 
 /** How many notifications the owner has: more than a page holds. */
@@ -29,7 +29,7 @@ export async function seedNotifications(urls: ContextUrls): Promise<Fixture> {
     const { callers, tokens } = await seedCallers(api.pools.auth, api.pools.identity);
     await seedFeed(api.pools.notifications);
     await seedPreferences(api.pools.notifications);
-    for (const source of ["ordering", "fulfillment"] as const) await seedEvents(api.pools[source], source);
+    for (const source of ["ordering", "fulfillment"] as const) await noteEvents(api.pools[source], source, stored);
     return { callers, secrets: [...tokens, "Ancient Dragon", "order_created", "notifications:odd"] };
   } finally {
     await api.close();
@@ -92,17 +92,4 @@ async function seedPreferences(notifications: PgTransactionalPool) {
       enabled,
       updated_at: "2026-12-01T00:00:00.000Z",
     });
-}
-
-/** Events for a read to wait for. */
-async function seedEvents(pool: PgTransactionalPool, source: string) {
-  await createPostgresEventStore({ pool }).appendToStream({
-    streamId: `${source}.parity-${id("ord", 1)}`,
-    expectedVersion: "no_stream",
-    context: {
-      tenantId: "tnt_identity",
-      audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
-    } as unknown as EventStoreContext,
-    events: Array.from({ length: stored }, (_, n) => ({ eventType: `${source}.parity.noted`, payload: { n } })),
-  });
 }

@@ -3,16 +3,11 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
+import { noteEvents } from "./freshness";
 import { composeTypeScriptApi } from "./hosts";
+import { ago, day, hour, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
-
-export const minute = 60_000;
-export const hour = 60 * minute;
-export const day = 24 * hour;
-const start = Date.now();
-/** A time so long before the run, to the microsecond. */
-export const ago = (milliseconds: number) => new Date(start - milliseconds).toISOString().replace("Z", "456Z");
 
 /** How many entries the owner's wallet has: more than the largest page holds. */
 export const entries = 260;
@@ -239,7 +234,7 @@ export async function seedSettlement(urls: ContextUrls): Promise<Fixture> {
     await seedPayouts(db);
     await seedOperations(db);
     await seedHolds(db);
-    for (const source of ["payments", "fulfillment"] as const) await seedEvents(api.pools[source], source);
+    for (const source of ["payments", "fulfillment"] as const) await noteEvents(api.pools[source], source, noted);
     return { callers, secrets: [...tokens, providerWords, "_parity_", "Rúnir", "seller-contact", "goodwill"] };
   } finally {
     await api.close();
@@ -522,17 +517,4 @@ async function seedHolds(db: PgTransactionalPool) {
     ["placed", { reason: 5, source: "elsewhere", sourceReference: ["x"] }],
     ["placed", { source: "badge-migration", sourceReference: "" }],
   ]);
-}
-
-/** Events for a read to wait for. */
-async function seedEvents(pool: PgTransactionalPool, source: string) {
-  await createPostgresEventStore({ pool }).appendToStream({
-    streamId: `${source}.parity-${id("ord", 1)}`,
-    expectedVersion: "no_stream",
-    context: {
-      tenantId: "tnt_identity",
-      audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
-    } as unknown as EventStoreContext,
-    events: Array.from({ length: noted }, (_, n) => ({ eventType: `${source}.parity.noted`, payload: { n } })),
-  });
 }

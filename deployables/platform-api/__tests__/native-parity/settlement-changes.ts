@@ -1,10 +1,12 @@
-import { CHASE_SETS_READ_AFTER_WRITE_HEADER, encodeFreshWriteReceipt } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
 import { accounts, insert, type CallerName } from "./callers";
 import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
-import { ago, day, decided, held, hour, jobs, minute, noted, payouts as paid } from "./settlement-fixtures";
+import * as fresh from "./freshness";
+import type { Subscribed } from "./freshness";
+import { decided, held, jobs, noted, payouts as paid } from "./settlement-fixtures";
 import { hold, job, payout } from "./settlement-reads";
+import { ago, day, hour, minute } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -229,7 +231,6 @@ export async function quickAmounts(bench: Bench) {
   await balance("900.10");
 }
 
-type Subscribed = readonly [projection: string, version: number];
 const ofPayouts: Subscribed = ["settlement-payout-projection", 1];
 const ofSetup: Subscribed = ["settlement-payout-readiness-projection", 1];
 const ofEither: readonly Subscribed[] = [
@@ -248,40 +249,11 @@ const ofPayments: readonly Subscribed[] = [["settlement-payment-input-projection
 
 /** A read that names what was just stored waits for the projections it is made of. */
 export async function readAfterWrite(bench: Bench) {
-  const { compare, at } = bench;
-  const applied = async (source: string, position: number, projections: readonly Subscribed[]) => {
-    for (const [projection, version] of projections) {
-      const key = `${projection}:${source}:v${version}`;
-      await everywhere(
-        bench,
-        `INSERT INTO event_subscription_checkpoints
-            (checkpoint_key, projection_name, source_context_name, subscription_version, last_global_position, updated_at)
-          VALUES ($1, $2, $3, $4, $5, now())
-          ON CONFLICT (checkpoint_key) DO UPDATE SET last_global_position = EXCLUDED.last_global_position`,
-        [key, projection, source, version, position],
-      );
-      await everywhere(
-        bench,
-        `INSERT INTO event_projection_recovery_markers (projection_kind, projection_key, last_global_position, updated_at)
-          VALUES ('subscription', $1, $2, now())
-          ON CONFLICT (projection_kind, projection_key) DO UPDATE SET last_global_position = EXCLUDED.last_global_position`,
-        [key, position],
-      );
-    }
-  };
-  const after = (path: string, sources: Readonly<Record<string, number>>, caller: CallerName = "owner") =>
-    at(path, caller, {
-      headers: {
-        [CHASE_SETS_READ_AFTER_WRITE_HEADER]: encodeFreshWriteReceipt({
-          observedAtMs: Date.now(),
-          sources: Object.entries(sources).map(([sourceContextName, position]) => ({
-            sourceContextName,
-            maxGlobalPosition: String(position),
-            eventIds: [],
-          })),
-        }),
-      },
-    });
+  const { compare } = bench;
+  const applied = (source: string, position: number, projections: readonly Subscribed[]) =>
+    fresh.applied(bench, "settlement", source, position, projections);
+  const after = (path: string, sources: Readonly<Record<string, number>>, caller?: CallerName) =>
+    fresh.after(bench, path, sources, caller);
   const [aPayout, aSetup, aWallet] = [payout(paid.busy), "/payout-readiness", "/wallet"];
 
   for (const path of [aPayout, aSetup, aWallet])

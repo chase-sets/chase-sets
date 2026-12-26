@@ -3,6 +3,7 @@ import { module as authModule } from "@chase-sets/auth";
 import {
   AUTH_GUEST_CHECKOUT_COOKIE_NAME,
   AUTH_SESSION_COOKIE_NAME,
+  EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS,
   resolveAgentOAuthScopedPermissions,
   resolveRolePermissions,
   type PermissionKey,
@@ -109,6 +110,9 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
     [8, accounts.owner, "fulfillment"],
     [9, accounts.platform, "platform-admin"],
   ] as const;
+  /** The one whose email is not verified, for which Auth withholds some of what the role may do. */
+  const unverified = 4;
+  const withheld: ReadonlySet<string> = new Set(EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS);
   for (const [n, account, role] of members) {
     await insert(auth, "auth_identity_user_memberships", {
       membership_id: id("mem", n),
@@ -125,7 +129,13 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
       family_name: String(n),
       primary_email: `member-${n}@example.test`,
       status: "active",
-      contact_methods: [{ type: "email", value: `member-${n}@example.test`, isVerified: true }],
+      contact_methods: [
+        {
+          type: "email",
+          value: `member-${n}@example.test`,
+          verifiedAt: n === unverified ? null : "2026-12-01T00:00:00.000Z",
+        },
+      ],
     });
   }
 
@@ -156,7 +166,9 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
   };
   const member = async (user: number, headers?: Headers): Promise<Caller> => ({
     headers: headers ?? (await session(user)).headers,
-    may: resolveRolePermissions(members[user - 1]![2]),
+    may: resolveRolePermissions(members[user - 1]![2]).filter(
+      (permission) => user !== unverified || !withheld.has(permission),
+    ),
   });
 
   const owner = await session(1);
