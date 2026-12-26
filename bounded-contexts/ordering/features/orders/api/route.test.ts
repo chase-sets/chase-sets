@@ -43,6 +43,7 @@ function createServices(): OrderingOrderServices {
   return {
     cancelPurchase: vi.fn(async () => ({ orderId: "ord_1", version: 3 })),
     createOrdersFromCheckout: vi.fn(async () => ({ orderIds: ["ord_checkout" as never] })),
+    findCheckoutOrderIds: vi.fn(async () => []),
     previewCheckoutFulfillment: vi.fn(async () => ({
       revision: "preview_1",
       optimizationGoal: "lowest-total",
@@ -235,6 +236,42 @@ describe("ordering purchase routes", () => {
     expect((await guest.request(`${path}?offerIds=off_1`)).status).toBe(403);
     expect((await buildApp({ actor: null, services }).request(`${path}?offerIds=off_1`)).status).toBe(401);
     expect(services.listAcceptedOfferOrders).toHaveBeenCalledOnce();
+  });
+
+  it("answers which orders a checkout became, for the asking buyer or guest only", async () => {
+    const services = {
+      ...createServices(),
+      findCheckoutOrderIds: vi.fn(async () => ["ord_1" as never]),
+    } satisfies OrderingOrderServices;
+    const actor = {
+      sessionId: "ses_1",
+      tenantId: "tnt_identity",
+      userId: "usr_buyer",
+      accountId: "acc_buyer",
+      membershipId: "mbr_1",
+      roleKey: "owner",
+      permissions: ["orders.manage"],
+    };
+    const guest = { ...actor, accountId: "acc_guest", permissions: ["guest-checkout.manage"] };
+    const path = "/account/purchases/checkout/orders?checkoutSessionId=chk_1&buyerAccountId=acc_other";
+
+    for (const asking of [actor, guest]) {
+      const response = await buildApp({ actor: asking, services }).request(`${path}&sourceType=buy-now`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ orderIds: ["ord_1"] });
+      expect(services.findCheckoutOrderIds).toHaveBeenLastCalledWith({
+        buyerAccountId: asking.accountId,
+        checkoutSessionId: "chk_1",
+        sourceType: "buy-now",
+      });
+    }
+
+    for (const sourceType of ["", "&sourceType=accepted-offer"]) {
+      expect((await buildApp({ actor, services }).request(`${path}${sourceType}`)).status).toBe(400);
+    }
+    expect((await buildApp({ actor: null, services }).request(`${path}&sourceType=buy-now`)).status).toBe(401);
+    expect(services.findCheckoutOrderIds).toHaveBeenCalledTimes(2);
+    expect(services.getPurchase).not.toHaveBeenCalled();
   });
 
   it.each(["purchases", "sales"])(

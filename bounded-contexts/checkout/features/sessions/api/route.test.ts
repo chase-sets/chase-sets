@@ -21,10 +21,12 @@ const {
   mockPreviewBuyNowCheckoutSupplyThroughOrdering,
   mockSubmitPurchaseIntentThroughMarketplace,
   mockReleaseCheckoutInventoryReservations,
+  mockFindCheckoutOrdersThroughOrdering,
   mockReadGuestContactAuthority,
   mockRequiresBoundGuestContact,
 } = vi.hoisted(() => ({
   mockReleaseCheckoutInventoryReservations: vi.fn(),
+  mockFindCheckoutOrdersThroughOrdering: vi.fn(),
   mockReadGuestContactAuthority: vi.fn(),
   mockRequiresBoundGuestContact: vi.fn(),
   mockCreateCheckoutInventoryReservations: vi.fn(),
@@ -44,6 +46,7 @@ vi.mock("../../../support/request-support/checkout-confirmation", async (importO
   previewBuyNowCheckoutSupplyThroughOrdering: mockPreviewBuyNowCheckoutSupplyThroughOrdering,
   submitPurchaseIntentThroughMarketplace: mockSubmitPurchaseIntentThroughMarketplace,
   releaseCheckoutInventoryReservations: mockReleaseCheckoutInventoryReservations,
+  findCheckoutOrdersThroughOrdering: mockFindCheckoutOrdersThroughOrdering,
   readGuestContactAuthorityThroughAuth: mockReadGuestContactAuthority,
   requiresBoundGuestContact: mockRequiresBoundGuestContact,
   normalizeRequestedBalanceCreditAmount: (value: unknown) =>
@@ -61,6 +64,7 @@ beforeEach(async () => {
   );
   mockRequiresBoundGuestContact.mockReset().mockImplementation(actual.requiresBoundGuestContact);
   mockReadGuestContactAuthority.mockReset().mockResolvedValue(BOUND_GUEST_CONTACT);
+  mockFindCheckoutOrdersThroughOrdering.mockReset().mockResolvedValue([]);
 });
 import { createAccountCartRoutes } from "../../cart/api/route";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
@@ -290,7 +294,14 @@ function createServices(overrides: Partial<CheckoutSessionServices> = {}): Check
     }),
     getConfirmationBinding: vi.fn(async () => ({ orderHash: null, paymentHash: null })),
     selectOptimizationGoal: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
-    recordFulfillmentPreview: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
+    recordFulfillmentPreview: vi.fn<CheckoutSessionServices["recordFulfillmentPreview"]>(async (params) => ({
+      sessionId: params.sessionId,
+      session: createSession({
+        session_id: params.sessionId,
+        fulfillment_preview_revision: params.fulfillmentPreviewRevision,
+        fulfillment_preview_snapshot: params.fulfillmentPreviewSnapshot ?? null,
+      }),
+    })),
     selectShippingOption: vi.fn(async ({ sessionId }) => mutationResult(sessionId)),
     describeCatalogLine: vi.fn(async () => ({ itemTitle: "Charizard", itemSubtitle: null, productSummary: null })),
     firstPreviewShippingAddress: vi.fn(async () => null),
@@ -348,7 +359,7 @@ useMockReset(
 
 describe("checkout session routes", () => {
   beforeEach(() => {
-    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
     mockPreviewBuyNowCheckoutSupplyThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
   });
@@ -2008,6 +2019,7 @@ describe("checkout session routes", () => {
     } as const;
     mockCreateCheckoutInventoryReservations.mockResolvedValue({
       reservations: [reservation],
+      ended: [],
       unavailableLines: [unavailableLine],
     });
     const services = createServices({
@@ -2190,6 +2202,7 @@ describe("checkout session routes", () => {
           ]),
         }),
       }),
+      expect.any(Object),
       expect.any(Object),
     );
     expect(services.recordOrdersCreated).toHaveBeenCalledWith(
@@ -2500,11 +2513,16 @@ describe("checkout session routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockCreateCheckoutOrdersThroughOrdering).toHaveBeenCalledWith(expect.any(Request), expect.any(Object), {
-      fulfillmentPreviewRevision: "fulfillment-rev-2",
-      acknowledgedMaterialChanges: true,
-      checkoutReservations: [],
-    });
+    expect(mockCreateCheckoutOrdersThroughOrdering).toHaveBeenCalledWith(
+      expect.any(Request),
+      expect.any(Object),
+      expect.objectContaining({ readyLineKeys: expect.any(Array) }),
+      {
+        fulfillmentPreviewRevision: "fulfillment-rev-2",
+        acknowledgedMaterialChanges: true,
+        checkoutReservations: [],
+      },
+    );
     expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledTimes(1);
   });
 
@@ -3614,6 +3632,7 @@ describe("checkout session routes", () => {
       expect.any(Request),
       expect.objectContaining({ shipping_address: unverifiedAddress }),
       expect.any(Object),
+      expect.any(Object),
     );
     expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledWith(
       expect.any(Request),
@@ -4050,8 +4069,11 @@ describe("HTTP union cleanup caller closure", () => {
       }),
     });
   beforeEach(() => {
-    mockCreateCheckoutInventoryReservations.mockReset().mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations
+      .mockReset()
+      .mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
     mockCreateCheckoutOrdersThroughOrdering.mockReset();
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockReset().mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutPaymentThroughPayments.mockReset().mockResolvedValue({ payment_id: "pay_union" });
   });
 
@@ -4542,7 +4564,8 @@ describe("confirmation bound-hash conflict", () => {
   }
 
   beforeEach(() => {
-    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({
       orderIds: ["ord_1"],
       readyLineKeys: ["cli_1"],
@@ -4666,6 +4689,10 @@ describe("confirmation bound-hash conflict", () => {
    * write cleared it. The orders keep that revision, which the page posts back to resume their payment.
    */
   async function ordersBoundToRevision(acknowledgedMaterialChanges = false) {
+    mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue({
+      ...readyBuyNowSupplyPreview(),
+      revision: "rev_1",
+    });
     const first = createServices();
     expect(
       (await confirm(first, { ...confirmBody, fulfillmentPreviewRevision: "rev_1", acknowledgedMaterialChanges }))
@@ -5147,7 +5174,7 @@ describe("guest contact confirm guard", () => {
   }
 
   function guestServices() {
-    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], unavailableLines: [] });
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({ reservations: [], ended: [], unavailableLines: [] });
     mockPreviewBuyNowCheckoutSupplyThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(readyBuyNowSupplyPreview());
     mockCreateCheckoutOrdersThroughOrdering.mockResolvedValue({

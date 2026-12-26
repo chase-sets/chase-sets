@@ -74,7 +74,10 @@ describe("inventory hold routes", () => {
     });
   });
 
-  it("expires due checkout holds before creating a repeat reservation attempt", async () => {
+  it.each([
+    ["ended", "expired"],
+    ["still listed as active", "active"],
+  ] as const)("replaces a checkout hold that ran out and is %s", async (_name, status) => {
     const expiredAttempt = {
       hold_id: "hld_checkout_old",
       account_id: "acc_inventory",
@@ -88,7 +91,7 @@ describe("inventory hold routes", () => {
         lineKey: "cli_1",
       },
       expires_at: "2026-07-07T00:00:00.000Z",
-      status: "expired",
+      status,
       created_at: "2026-07-07T00:00:00.000Z",
       updated_at: "2026-07-07T00:15:00.000Z",
       released_at: "2026-07-07T00:15:00.000Z",

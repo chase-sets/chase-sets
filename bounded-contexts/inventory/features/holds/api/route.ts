@@ -193,7 +193,8 @@ export function inventoryCheckoutReservationRoutes(
             };
           }
 
-          if (existing.status === "active") {
+          // A lapsed hold was ended above, also while the read model still lists it as active.
+          if (checkoutReservationIsCurrent(existing, now.getTime())) {
             throw new InventoryDomainError("Checkout reservation already exists for different stock.");
           }
         }
