@@ -1,3 +1,4 @@
+import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SettlementApiEnv } from "../../../api";
@@ -46,7 +47,7 @@ function createApp(
 }
 
 function mockIdentityCurrentActorDisplay(email: string | null) {
-  const fetch = vi.fn(async (input: RequestInfo | URL) => {
+  const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     expect(String(input)).toBe("http://localhost/api/identity/current-actor-display");
     return Response.json({
       account: {
@@ -286,11 +287,19 @@ describe("settlement payout setup routes", () => {
     const response = await app.request("http://localhost/payout-setup/embedded-session", {
       method: "POST",
       body: JSON.stringify({}),
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        authorization: "Bearer seller-session",
+        cookie: "seller_session=current",
+      },
     });
 
     expect(response.status).toBe(201);
     expect(fetch).toHaveBeenCalledTimes(1);
+    const forwarded = new Headers(fetch.mock.calls[0]?.[1]?.headers);
+    expect(forwarded.get("authorization")).toBe("Bearer seller-session");
+    expect(forwarded.get("cookie")).toBe("seller_session=current");
+    expect(forwarded.get(CHASE_SETS_READ_TARGET_CONTEXT_HEADER)).toBe("identity");
     expect(createPayoutSetupSession).toHaveBeenCalledWith(
       expect.objectContaining({
         accountId: "acc_seller",

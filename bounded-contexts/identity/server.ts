@@ -1,6 +1,5 @@
 import {
   createActorEventStoreContext as createGenericActorEventStoreContext,
-  hasPermission as hasActorPermission,
   type ResolvedActor,
 } from "@chase-sets/platform-runtime/auth";
 export type { IdentityHostPorts, IdentityServices } from "./support/runtime-support/services";
@@ -31,7 +30,6 @@ import {
 } from "@chase-sets/platform-runtime/http";
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import { IdentityApiError } from "./support/request-support/api-error";
-import { hasPermission } from "./support/request-support/permissions";
 export { createIdentityWalletFundingEligibilityResolver } from "./features/accounts/api/wallet-funding-eligibility";
 export { createIdentityManualPayoutReviewBadgeReader } from "./features/accounts/api/runtime";
 export { createCommittedManualPayoutReviewBadgeReader } from "./support/runtime-support/payout-review-badge";
