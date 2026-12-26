@@ -1,6 +1,6 @@
 //! Signing in to admin: admin-web's `/access/sign-in` (and `/catalog/sign-in`, the same page),
-//! `/access/sign-in/magic`, `/access/account-select` and `/access/sign-out`, through Auth's API as
-//! its auth host does (`adminAuthHostConfig`, through `platform::auth`).
+//! `/access/sign-in/magic`, `/access/account-select` and `/access/sign-out`, through Auth's API
+//! (`platform::auth`).
 //!
 //! The page asks for an email or phone first, as admin-web's does; that step is a GET to the same
 //! page (`signInIdentifier`, `signInMethod=password`), so the page needs no script. An email

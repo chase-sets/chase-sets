@@ -1,4 +1,3 @@
-export * from "./support/route-support/auth-host";
 export {
   parseReceiptLookupCredential,
   resolveReceiptLookupServiceActor,
@@ -58,12 +57,7 @@ export {
   type AuthLinkedPlatformAuthorizationResolver,
   type AuthRequestActorResolverOptions,
 } from "./support/runtime-support/runtime";
-export {
-  AuthApiError,
-  createAuthRequestApiClient,
-  createInternalAuthRequestApiClient,
-} from "./support/request-support/api-client";
-export { clearGuestCheckoutCookie } from "./support/auth-support/http";
+export { createInternalAuthRequestApiClient } from "./support/request-support/api-client";
 export {
   createFacebookSocialLoginProvider,
   createGoogleSocialLoginProvider,
@@ -111,7 +105,3 @@ export {
   createAgentWebhookDispatchRunners,
   createAgentWebhookOrderResolvers,
 } from "./support/runtime-support/worker-jobs";
-export {
-  createGuestPaymentClaimRoute,
-  type ReadGuestPaymentClaimability,
-} from "./support/route-support/guest-payment-claim/route";

@@ -1,5 +1,4 @@
-//! Signing in: marketplace's `sign-in`, `sign-in/magic`, `account/select` and `sign-out` routes, and
-//! its auth host's actions (bounded-contexts/auth/support/route-support/auth-host.ts).
+//! Signing in: marketplace's `sign-in`, `sign-in/magic`, `account/select` and `sign-out` routes.
 //!
 //! The page asks for an email or phone first, as marketplace's does. Marketplace's identifier form
 //! is a GET to the same page without JavaScript (`signInIdentifier`, and `signInMethod=password`);
@@ -301,7 +300,7 @@ pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Auth
 }
 
 /// A guest who saved its checkout to an account signed in: the same, with the guest checkout's
-/// cookie cleared (`clearGuestCheckoutCookie`), since Auth ended the guest's access.
+/// cookie cleared, since Auth ended the guest's access.
 pub(crate) fn complete_claim(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     let res = complete(req, config, return_to, result)?;
     Ok(res.with_cookie(secure(config, SetCookie::remove(GUEST_CHECKOUT_COOKIE))))

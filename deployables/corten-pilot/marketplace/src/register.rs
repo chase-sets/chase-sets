@@ -1,5 +1,4 @@
-//! Creating an account: marketplace's `register` route and its auth host's register action
-//! (`createRegisterAction`, bounded-contexts/auth/support/route-support/auth-host.ts).
+//! Creating an account: marketplace's `register` route.
 //!
 //! The page offers marketplace's four ways, in its order: a passkey (recommended), a phone code, a
 //! magic link and a password. Marketplace switches between them with a segmented control; here
