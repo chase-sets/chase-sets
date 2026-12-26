@@ -1840,6 +1840,9 @@ export async function captureKubernetesRollbackTarget(options = {}) {
   let failedRollbackRecovery;
   if (!initialHistory.some((entry) => entry.status === "deployed")) {
     const recovery = await healFailedRollbackTail(options, initialHistory, expectedIdentity);
+    if (recovery?.repairPending) {
+      return recovery;
+    }
     if (recovery) {
       ({ history: initialHistory, failedRollbackRecovery } = recovery);
     }
@@ -1926,6 +1929,10 @@ async function healFailedRollbackTail(options, initialHistory, expectedIdentity)
   assertNoActiveHelmOperation(await readHelmOperationCensus(options));
   const stableHistory = await readHelmHistory(options);
   assertHelmHistoryUnchanged(initialHistory, stableHistory, "failed-rollback recovery admission");
+  // A check must not write. The capture directly before the release makes this repair.
+  if (options.checkOnly) {
+    return { repairPending: { targetRevision } };
+  }
 
   const rollback = await rollbackPlatformOnKubernetes({
     ...options,
@@ -4485,7 +4492,7 @@ export function parseArgs(argv, env = process.env) {
     ].includes(command)
   ) {
     throw new Error(
-      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
+      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--check-only] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
     );
   }
 
@@ -4538,6 +4545,7 @@ export function parseArgs(argv, env = process.env) {
     attemptsOutPath: readOption(rest, "--attempts-out"),
     admissionRetryRollbackTargetPath: readOption(rest, "--admission-retry-rollback-target"),
     deployAttemptsPath: readOption(rest, "--deploy-attempts"),
+    checkOnly: rest.includes("--check-only"),
     jobName: readOption(rest, "--job-name", env.PLATFORM_KUBERNETES_SCENARIO_SEED_JOB_NAME),
     githubOutputPath: readOption(rest, "--github-output", env.GITHUB_OUTPUT),
     githubSummaryPath: readOption(rest, "--github-summary"),
@@ -4710,6 +4718,10 @@ async function main(argv, env = process.env, overrides = {}) {
 
   if (options.command === "capture-rollback-target") {
     const target = await captureKubernetesRollbackTarget(options);
+    if (options.checkOnly) {
+      console.log(JSON.stringify(target, null, 2));
+      return 0;
+    }
     if (options.outPath) {
       const { writeJsonRecord } = await import("./lib/output-file.mjs");
       await writeJsonRecord(options.outPath, target);
