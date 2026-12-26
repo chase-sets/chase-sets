@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
+  apiHostImageCrates,
   categoryHostImageCrates,
   classifyChanges,
   deriveStaticChangedFiles,
@@ -5066,8 +5067,6 @@ describe("change-scope", () => {
     "bounded-contexts/catalog/native/Cargo.toml",
     "infrastructure/event-core/native/Cargo.lock",
     "infrastructure/platform-runtime/native/target/debug/build/output.json",
-    "deployables/platform-api/native/src/relay.rs",
-    "deployables/platform-api/native/Cargo.lock",
   ])("keeps unwired Rust inputs out of incumbent runtime scope: %s", (file) => {
     expect(classifyChanges({ changedFiles: [file] })).toMatchObject({
       directlyRuntimeAffectedWorkspaces: [],
@@ -5092,7 +5091,10 @@ describe("change-scope", () => {
     "infrastructure/event-core-postgres/native/Cargo.toml",
     "infrastructure/bounded-context-runtime/native-projection-runner/Cargo.lock",
     "deployables/platform-worker/native/src/bin/discovery-projections.rs",
-  ])("rebuilds the platform image for a native category host input without a cluster preview: %s", (file) => {
+    "infrastructure/event-core-postgres/native-event-store/src/lib.rs",
+    "deployables/platform-api/native/src/relay.rs",
+    "deployables/platform-api/native/Cargo.lock",
+  ])("rebuilds the platform image for a native host input without a cluster preview: %s", (file) => {
     expect(classifyChanges({ changedFiles: [file] })).toMatchObject({
       dockerImageRequired: true,
       deployRequired: true,
@@ -5103,11 +5105,12 @@ describe("change-scope", () => {
   it.each([
     "infrastructure/platform-runtime/native/target/release/discovery-projections",
     "infrastructure/event-core-postgres/native/fuzz/target/debug/out.rs",
-  ])("keeps native category host build output out of image scope: %s", (file) => {
+    "deployables/platform-api/native/target/release/chase-sets-platform-api",
+  ])("keeps native host build output out of image scope: %s", (file) => {
     expect(classifyChanges({ changedFiles: [file] })).toMatchObject({ dockerImageRequired: false });
   });
 
-  it("lists exactly the crates the category-host stage builds and the build context re-includes", () => {
+  it("lists exactly the crates the native host stages build and the build context re-includes", () => {
     const dockerfile = readFileSync(path.join(repoRoot, "Dockerfile"), "utf8").replaceAll("\r\n", "\n");
     const stage = (name) => {
       const start = dockerfile.indexOf(` AS ${name}\n`);
@@ -5115,23 +5118,33 @@ describe("change-scope", () => {
       const end = dockerfile.indexOf("\nFROM ", start);
       return dockerfile.slice(start, end);
     };
-    // The host builds only what the sources stage projects, offline from these roots alone: the
-    // worker crate's Cargo path closure.
-    const sources = stage("category-host-sources");
-    expect(sources).toContain("RUN --network=none \\\n");
-    expect([...sources.matchAll(/--mount=(\S+)/gu)].map((match) => match[1])).toEqual(
-      ["scripts/native-host-sources.mjs", "bounded-contexts", "infrastructure", nativeHostRootCrate].map(
-        (root) => `type=bind,source=${root},target=/context/${root}`,
-      ),
-    );
-    expect(sources).toContain("node /context/scripts/native-host-sources.mjs /context /out");
-    expect([...stage("category-host").matchAll(/^(?:COPY|ADD) .*$/gmu)].map((match) => match[0])).toEqual([
-      "COPY --from=category-host-sources /out/ /src/",
+    // Each host builds only what its sources stage projects, offline from these roots alone: its
+    // root crate's Cargo path closure.
+    const apiRootCrate = "deployables/platform-api/native";
+    for (const [name, rootCrate, argument] of [
+      ["category-host", nativeHostRootCrate, ""],
+      ["api-host", apiRootCrate, ` ${apiRootCrate}`],
+    ]) {
+      const sources = stage(`${name}-sources`);
+      expect(sources).toContain("RUN --network=none \\\n");
+      expect([...sources.matchAll(/--mount=(\S+)/gu)].map((match) => match[1])).toEqual(
+        ["scripts/native-host-sources.mjs", "bounded-contexts", "infrastructure", rootCrate].map(
+          (root) => `type=bind,source=${root},target=/context/${root}`,
+        ),
+      );
+      expect(`${sources}\n`).toContain(`node /context/scripts/native-host-sources.mjs /context /out${argument}\n`);
+      expect([...stage(name).matchAll(/^(?:COPY|ADD) .*$/gmu)].map((match) => match[0])).toEqual([
+        `COPY --from=${name}-sources /out/ /src/`,
+      ]);
+      expect(stage(name)).toContain(`WORKDIR /src/${rootCrate}\n`);
+    }
+    const worker = nativeCrateClosure(repoRoot);
+    expect(worker).toEqual([...categoryHostImageCrates].sort());
+    expect(nativeCrateClosure(repoRoot, apiRootCrate).filter((crate) => !worker.includes(crate))).toEqual([
+      ...apiHostImageCrates,
     ]);
-    expect(stage("category-host")).toContain(`WORKDIR /src/${nativeHostRootCrate}\n`);
-    expect(nativeCrateClosure(repoRoot)).toEqual([...categoryHostImageCrates].sort());
     const ignore = readFileSync(path.join(repoRoot, ".dockerignore"), "utf8").split(/\r?\n/u);
-    for (const crate of categoryHostImageCrates) {
+    for (const crate of [...categoryHostImageCrates, ...apiHostImageCrates]) {
       const target = ignore.indexOf(crate + "/**/target");
       expect(target).toBeGreaterThan(-1);
       if (crate.startsWith("deployables/")) continue;
@@ -5159,12 +5172,12 @@ describe("change-scope", () => {
 
   it.each([
     ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/src/postgres.rs", false, false],
-    // The platform image also builds the native category host from this crate.
+    // The platform image also builds its native hosts from these two crates.
     ["infrastructure/event-core-postgres/native/src/lib.rs", true, true],
     ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true, false],
     ["infrastructure/event-core-postgres/native/Cargo.toml", true, true],
-    ["infrastructure/observability/native/src/lib.rs", true, false],
-    ["infrastructure/observability/native/Cargo.toml", true, false],
+    ["infrastructure/observability/native/src/lib.rs", true, true],
+    ["infrastructure/observability/native/Cargo.toml", true, true],
   ])("preserves Corten consumers independently of incumbent image scope: %s", (file, deployRequired, platformImage) => {
     const changedFiles = [file];
     expect(classifyChanges({ changedFiles })).toMatchObject({
