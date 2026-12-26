@@ -286,7 +286,7 @@ function clock() {
   return () => values.shift() ?? values.at(-1);
 }
 
-function scopeFor(changedFiles = ["bounded-contexts/checkout/features/cart/ui/cart-page.tsx"]) {
+function scopeFor(changedFiles = ["bounded-contexts/checkout/features/cart/api/route.ts"]) {
   return classifyChanges({ changedFiles });
 }
 
