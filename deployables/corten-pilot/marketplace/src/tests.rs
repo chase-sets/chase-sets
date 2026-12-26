@@ -8040,7 +8040,7 @@ fn watch_claim(intent: &str) -> String {
 }
 
 /// The request from a browser that has `cookie` too.
-fn with_cookie(mut req: Request<Body>, cookie: &str) -> Request<Body> {
+fn also_with(mut req: Request<Body>, cookie: &str) -> Request<Body> {
     let sent = req.headers().get(header::COOKIE).map(|v| format!("{}; ", v.to_str().unwrap())).unwrap_or_default();
     req.headers_mut().insert(header::COOKIE, format!("{sent}{cookie}").parse().unwrap());
     req
@@ -8051,7 +8051,7 @@ const GUEST_ALERTS: &str = "chase_sets_anonymous_product_alerts=anon_cmd_1";
 #[tokio::test]
 async fn a_guest_back_with_an_account_gets_the_alert_they_set() {
     let pilot = Pilot::new().await;
-    let (status, headers, html) = pilot.send(with_cookie(get(&watch_claim("pai_1"), Some("watcher")), GUEST_ALERTS)).await;
+    let (status, headers, html) = pilot.send(also_with(get(&watch_claim("pai_1"), Some("watcher")), GUEST_ALERTS)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     let calls = alert_calls(&pilot);
     assert_eq!(calls.len(), 1, "{calls:?}");
@@ -8063,7 +8063,7 @@ async fn a_guest_back_with_an_account_gets_the_alert_they_set() {
         to.starts_with("/items/charizard?market=watch&dimension.dim_condition=chc_nm&dimension.dim_form=chc_raw&watched=%7B"),
         "{to}"
     );
-    let (_, _, html) = pilot.send(with_cookie(get(to, Some("watcher")), GUEST_ALERTS)).await;
+    let (_, _, html) = pilot.send(also_with(get(to, Some("watcher")), GUEST_ALERTS)).await;
     assert!(
         text(&html).contains("Watch alert saved We will notify you when this product matches your alert. Manage alerts"),
         "{html}"
@@ -8083,7 +8083,7 @@ async fn an_alert_that_cannot_be_claimed_is_said_on_the_watch_tab() {
         ("pai_1", None, GUEST_ALERTS, "Sign in to finish saving this Watch alert.", 0),
     ] {
         let before = alert_calls(&pilot).len();
-        let (status, _, html) = pilot.send(with_cookie(get(&watch_claim(intent), session), cookie)).await;
+        let (status, _, html) = pilot.send(also_with(get(&watch_claim(intent), session), cookie)).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         assert!(text(&html).contains(says), "{intent} {session:?}: {}", text(&html));
         assert!(html.contains(r#"id="rail-title">Watch</h2>"#), "{html}");
@@ -8452,7 +8452,7 @@ async fn a_guest_back_with_an_account_finishes_the_add_to_list_they_started() {
     ] {
         let before = listed(&pilot).len();
         let (status, _, html) =
-            pilot.send(with_cookie(get(&format!("{page}claimSavedListIntent=sli_1"), Some("watcher")), GUEST_LISTS)).await;
+            pilot.send(also_with(get(&format!("{page}claimSavedListIntent=sli_1"), Some("watcher")), GUEST_LISTS)).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         // Open for the product they picked, whatever the page's own address chooses.
         assert!(html.contains(OPEN_SAVE), "{page}: {html}");
@@ -8463,7 +8463,7 @@ async fn a_guest_back_with_an_account_finishes_the_add_to_list_they_started() {
         assert_eq!(listed(&pilot).len(), before, "opening it adds nothing");
 
         let body = save_form(dialog, "new", "Chase+cards", "2");
-        let (status, headers, html) = pilot.send(with_cookie(post(SAVE, "watcher", &body, false), GUEST_LISTS)).await;
+        let (status, headers, html) = pilot.send(also_with(post(SAVE, "watcher", &body, false), GUEST_LISTS)).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
         assert!(headers[header::LOCATION].to_str().unwrap().starts_with(back), "{headers:?}");
         let claimed = listed(&pilot).split_off(before);
@@ -8480,11 +8480,11 @@ async fn a_kept_product_that_expires_or_goes_elsewhere_before_add_product_is_not
     let pilot = Pilot::new().await;
     let open = async |intent: &str| {
         let page = format!("/items/charizard?claimSavedListIntent={intent}");
-        let (_, _, html) = pilot.send(with_cookie(get(&page, Some("watcher")), GUEST_LISTS)).await;
+        let (_, _, html) = pilot.send(also_with(get(&page, Some("watcher")), GUEST_LISTS)).await;
         assert!(html.contains(OPEN_SAVE), "{html}");
         save_dialog(&html).to_owned()
     };
-    let add = async |body: &str| pilot.send(with_cookie(post(SAVE, "watcher", body, false), GUEST_LISTS)).await;
+    let add = async |body: &str| pilot.send(also_with(post(SAVE, "watcher", body, false), GUEST_LISTS)).await;
     // Expired: the same addition without it, with the same ids, so it is still one.
     let (status, _, html) = add(&save_form(&open("sli_late").await, "svl_binder", "", "2")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
@@ -8512,7 +8512,7 @@ async fn a_kept_product_that_expires_or_goes_elsewhere_before_add_product_is_not
 async fn a_kept_product_opens_with_what_it_began_with_or_says_it_is_gone() {
     let pilot = Pilot::new().await;
     // A claim that was cut off can only go on to the list, title and quantity it began with.
-    let (_, _, html) = pilot.send(with_cookie(get("/search?claimSavedListIntent=sli_cut", Some("watcher")), GUEST_LISTS)).await;
+    let (_, _, html) = pilot.send(also_with(get("/search?claimSavedListIntent=sli_cut", Some("watcher")), GUEST_LISTS)).await;
     let dialog = save_dialog(&html);
     assert!(html.contains(OPEN_SAVE) && dialog.contains(r#"name="list" value="new" checked>"#), "{dialog}");
     assert!(dialog.contains(r#"value="Chase cards""#) && dialog.contains(r#"value="4""#), "{dialog}");
@@ -8520,7 +8520,7 @@ async fn a_kept_product_opens_with_what_it_began_with_or_says_it_is_gone() {
     // On a list already: the page as it is, with no dialog in front of it.
     for (page, to) in [("/search?q=char&", "/search?q=char"), ("/items/charizard?", "/items/charizard")] {
         let page = format!("{page}claimSavedListIntent=sli_done");
-        let (status, headers, html) = pilot.send(with_cookie(get(&page, Some("watcher")), GUEST_LISTS)).await;
+        let (status, headers, html) = pilot.send(also_with(get(&page, Some("watcher")), GUEST_LISTS)).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
         assert_eq!(headers[header::LOCATION], to);
     }
@@ -8528,13 +8528,13 @@ async fn a_kept_product_opens_with_what_it_began_with_or_says_it_is_gone() {
     // Gone, or in another browser: the search says so; the item's page can still add its product.
     for (intent, cookie) in [("sli_gone", GUEST_LISTS), ("sli_1", "other=1")] {
         let page = format!("/search?q=char&claimSavedListIntent={intent}");
-        let (status, headers, html) = pilot.send(with_cookie(get(&page, Some("watcher")), cookie)).await;
+        let (status, headers, html) = pilot.send(also_with(get(&page, Some("watcher")), cookie)).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
         assert_eq!(headers[header::LOCATION], "/search?q=char");
         let notice = cookies_set(&headers).remove("__Host-corten-notice").expect("the notice");
         assert!(notice.contains("find+the+product+you+picked"), "{notice}");
         let page = format!("{SAVE_PAGE}&claimSavedListIntent={intent}");
-        let (status, _, html) = pilot.send(with_cookie(get(&page, Some("watcher")), cookie)).await;
+        let (status, _, html) = pilot.send(also_with(get(&page, Some("watcher")), cookie)).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         let dialog = save_dialog(&html);
         assert!(html.contains(OPEN_SAVE) && !dialog.contains(r#"name="claim""#), "{dialog}");
@@ -8544,7 +8544,7 @@ async fn a_kept_product_opens_with_what_it_began_with_or_says_it_is_gone() {
     // Nothing is read for someone who has no lists to add to.
     let before = saved_list_calls(&pilot).len();
     for session in [None, Some("buyer")] {
-        let (status, _, html) = pilot.send(with_cookie(get("/search?claimSavedListIntent=sli_1", session), GUEST_LISTS)).await;
+        let (status, _, html) = pilot.send(also_with(get("/search?claimSavedListIntent=sli_1", session), GUEST_LISTS)).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         assert!(!html.contains(OPEN_SAVE), "{html}");
     }
