@@ -9,6 +9,13 @@ permissions:
   contents: read
   pull-requests: read
 
+# A hosted runner's git fetch sometimes receives nothing for minutes. git then waits without a limit,
+# which has used up a whole job timeout and removed a PR from the merge queue. With these set, git
+# gives up after 30 seconds below 1,000 bytes a second, and actions/checkout tries again (3 attempts).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "30"
+
 concurrency:
   group: platform-pr-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
