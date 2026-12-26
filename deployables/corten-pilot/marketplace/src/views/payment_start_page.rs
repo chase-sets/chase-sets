@@ -276,7 +276,11 @@ fn Summary<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                 if screen.wallet_shown() {
                     <div>
                         <dt>{Pilot::default().cart_wallet_used()}</dt>
-                        <dd><NumericValue value={&money(t, &amount(if screen.wallet_withheld() { 0 } else { screen.wallet_credit().0 }))} /></dd>
+                        <dd>
+                            <NumericValue
+                                value={&money(t, &amount(if screen.wallet_withheld() { 0 } else { screen.wallet_credit().0 }))}
+                            />
+                        </dd>
                     </div>
                     if charged {
                         <div>

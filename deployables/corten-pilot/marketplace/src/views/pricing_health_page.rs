@@ -890,11 +890,19 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
                             <th scope="row" class={GoalCell}>{p.health_goal_now()}</th>
                             <td>
                                 <CellLabel>{p.health_value()}</CellLabel>
-                                <Each w={w} waits={false} values={each(Some(now), |cur, c| Some(w.money(&c.modeled_value_amount, cur)))} />
+                                <Each
+                                    w={w}
+                                    waits={false}
+                                    values={each(Some(now), |cur, c| Some(w.money(&c.modeled_value_amount, cur)))}
+                                />
                             </td>
                             <td>
                                 <CellLabel>{p.health_wait()}</CellLabel>
-                                <Each w={w} waits={true} values={each(Some(now), |_, c| c.expected_wait.median_days.map(|d| w.days(d)))} />
+                                <Each
+                                    w={w}
+                                    waits={true}
+                                    values={each(Some(now), |_, c| c.expected_wait.median_days.map(|d| w.days(d)))}
+                                />
                             </td>
                             <td>
                                 <CellLabel>{p.health_profit()}</CellLabel>
@@ -983,7 +991,11 @@ fn Candidate<'a>(w: Words, data: &'a PricingHealth, c: &'a HealthCandidate, targ
                     </td>
                     <td>
                         <CellLabel>{p.health_profit()}</CellLabel>
-                        <Each w={w} waits={false} values={each(c.profit_per_day.as_ref(), |cur, v| v.map(|v| w.money_of(v, cur)))} />
+                        <Each
+                            w={w}
+                            waits={false}
+                            values={each(c.profit_per_day.as_ref(), |cur, v| v.map(|v| w.money_of(v, cur)))}
+                        />
                     </td>
                     <td>
                         <CellLabel>{p.health_moves()}</CellLabel>

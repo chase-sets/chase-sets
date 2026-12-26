@@ -80,7 +80,8 @@ fn Row<'a>(t: Sup, item: &'a Item) -> impl Render {
 pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Render {
     let m = &screen.metrics;
     let triage = duration(t, m.median_time_to_triage_ms);
-    let triage = if m.median_time_to_triage_ms.is_some() { MoneyDisplay::Formatted(triage) } else { MoneyDisplay::Fallback(triage) };
+    let triage =
+        if m.median_time_to_triage_ms.is_some() { MoneyDisplay::Formatted(triage) } else { MoneyDisplay::Fallback(triage) };
     let empty = match &screen.case_id {
         Some(case_id) => t.cfa_case_empty(case_id).to_string(),
         None => t.cfa_empty().to_owned(),

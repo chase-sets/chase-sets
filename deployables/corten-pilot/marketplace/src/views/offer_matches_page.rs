@@ -281,7 +281,9 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
                             {t.source_from_listing()}
                         </span>
                         <span class={Strong}>
-                            <NumericValue value={&money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t)} />
+                            <NumericValue
+                                value={&money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t)}
+                            />
                         </span>
                         <span class={Hint}>
                             {t.list_listing_quantity(crate::text::offer_matches_msg::ListListingQuantity { visible: offer.listing_visible_quantity, cap: offer.listing_quantity_cap })}

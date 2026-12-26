@@ -111,10 +111,8 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
     let here = url::Feedback { filters: chosen.filters(), after_write: None };
     let export = url::Export { filters: chosen.filters() };
     let m = &screen.metrics;
-    let rating = m
-        .average_rating
-        .clone()
-        .map_or_else(|| MoneyDisplay::Fallback(t.fb_not_set().to_owned()), MoneyDisplay::Formatted);
+    let rating =
+        m.average_rating.clone().map_or_else(|| MoneyDisplay::Fallback(t.fb_not_set().to_owned()), MoneyDisplay::Formatted);
     html! {
         <crate::views::PageHeader eyebrow={t.fb_eyebrow()} title={t.fb_title()} description={t.fb_description()} />
         if let Some(refusal) = &screen.refusal {

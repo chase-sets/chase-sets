@@ -857,11 +857,15 @@ fn FilterForm<'a>(t: SellerListingsMsg, p: Pilot, filters: &'a Filters) -> impl 
         if applied {
             <p class={Chips {}}>
                 if !filters.search.is_empty() {
-                    <a class={Chip {}} href={filters.without_search()}>{t.list_search_filter_chip(&filters.search)}<ChipRemove /></a>
+                    <a class={Chip {}} href={filters.without_search()}>
+                        {t.list_search_filter_chip(&filters.search)}
+                        <ChipRemove />
+                    </a>
                 }
                 if filters.status.is_some() {
                     <a class={Chip {}} href={filters.without_status()}>
-                        {t.list_status_filter_chip(filter_label(t, filters.status))}<ChipRemove />
+                        {t.list_status_filter_chip(filter_label(t, filters.status))}
+                        <ChipRemove />
                     </a>
                 }
             </p>

@@ -163,12 +163,16 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                             <dl class={Facts}>
                                 <div>
                                     <dt>{t.waiting()}</dt>
-                                    <dd data-turnaround="waiting"><NumericValue value={&money(t, &report.waiting_cents, &report.currency_code)} /></dd>
+                                    <dd data-turnaround="waiting">
+                                        <NumericValue value={&money(t, &report.waiting_cents, &report.currency_code)} />
+                                    </dd>
                                 </div>
                                 <div>
                                     <dt>{t.in_lots()}</dt>
                                     <dd data-turnaround="in-lots">
-                                        <NumericValue value={&money(t, &report.in_lots_unpublished_cents, &report.currency_code)} />
+                                        <NumericValue
+                                            value={&money(t, &report.in_lots_unpublished_cents, &report.currency_code)}
+                                        />
                                     </dd>
                                 </div>
                                 <div>
@@ -222,7 +226,9 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                     if cents(&report.untimed_cents) > 0 {
                                         <div>
                                             <dt>{t.untimed()}</dt>
-                                            <dd><NumericValue value={&money(t, &report.untimed_cents, &report.currency_code)} /></dd>
+                                            <dd>
+                                                <NumericValue value={&money(t, &report.untimed_cents, &report.currency_code)} />
+                                            </dd>
                                         </div>
                                     }
                                 </dl>
