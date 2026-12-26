@@ -1,13 +1,14 @@
 {
   "dir": "bounded-contexts/settlement/features/wallets/api/wallet-sweeps-runner",
-  "holds": "Runs three of Settlement's leased scheduled jobs, which append the release of an expired spend hold, the availability of a seller's credit whose clearance window has passed, and the accounts that share a payment instrument or an address, whose clusters and cursor it keeps.",
-  "manifest": "390583624abd3b0d255f77389bd1812c8bfca9477262f0c727bac072f78b7b8e",
+  "holds": "Runs three of Settlement's leased scheduled jobs, which append the release of an expired spend hold, the availability of a seller's credit whose clearance window has passed, and the accounts that share a payment instrument or an address, whose clusters and cursor it keeps. Before it makes a credit available it reads the events of Payments and Platform Operations that the support hold projection may not have applied.",
+  "manifest": "1d4829db3c85638fe2e7e546948da64010e8f4e51ca67f603c20c641098def4f",
   "consumers": {
-    "examples/settlement_wallet_sweeps_runner_parity.rs": "91affe344fe12bf013a0d9a27bbeb1350ff808a230a11918991641f22ee188af",
-    "src/linkage.rs": "94f4e62cc8ea3b126f669418f8b0573cd465aca765984d079d75e095405eaa32",
+    "examples/settlement_wallet_sweeps_runner_parity.rs": "e9ab277de13b6a8e89d7697f1bd842b7cf8a1ebf49ff1b5dca73b745f7dcc348",
     "src/lib.rs": "cb397905297b14df9b85181522d617ffdbfac54ebd73fba97fff7dbf23d1a3e7",
-    "src/postgres.rs": "f9d93aae6a3c13bbbbadaea19d713082886e13d8943eb79c413f204a632d30bc",
+    "src/linkage.rs": "94f4e62cc8ea3b126f669418f8b0573cd465aca765984d079d75e095405eaa32",
+    "src/postgres.rs": "f4cf8a2ffde39f00a8bacfd4a41f84acc3f33eb8d9c7deb16745f819bcaca050",
+    "src/postgres/holds.rs": "4e19ddb7634c0b79d84eed184a506191f22e4492c0d39edc4ef9f17b2dd6a1ca",
     "src/postgres/linkage.rs": "b3da9eb8cd5292218368e69c6677bec373e5ba3d2cd97b88d91069851fbcc86d",
-    "src/tests.rs": "3b20bc7393e794d7911bf75b5c25079aa06495c11394ee43d43bf05b97126690"
+    "src/tests.rs": "a63b5908c298a19a93af01af9206a8ea90fa497f000297a375f97bf654bc7ebb"
   }
 }
