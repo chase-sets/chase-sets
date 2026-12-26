@@ -209,6 +209,9 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     readIntent = () => {
       throw new Error("Unexpected PaymentIntent read");
     },
+    retrySession = () => {
+      throw new Error("Unexpected retried Session request");
+    },
     loopback,
     balanceCreditResolver = wallet(),
     db = pools.payments,
@@ -223,6 +226,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     listSessions?: (query: URLSearchParams) => Response | Promise<Response>;
     readSession?: () => Response | Promise<Response>;
     readIntent?: () => Response | Promise<Response>;
+    retrySession?: (id: string, expire: boolean) => Response | Promise<Response>;
     loopback?: string;
     balanceCreditResolver?: BalanceCreditResolver;
     db?: PgTransactionalPool;
@@ -240,6 +244,8 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       if (init.method === "GET" && url.includes("/checkout/sessions?")) return listSessions(new URL(url).searchParams);
       if (init.method === "GET" && url.endsWith("/checkout/sessions/cs_synthetic_creation")) return readSession();
       if (init.method === "GET" && url.endsWith("/payment_intents/pi_syntheticCreation")) return readIntent();
+      const retried = /\/checkout\/sessions\/(cs_synthetic_retry_\d+)(\/expire)?$/.exec(url);
+      if (retried) return retrySession(retried[1]!, Boolean(retried[2]));
       if (init.method === "GET" && url.endsWith("/charges/ch_synthetic_refunded"))
         return Response.json({ id: "ch_synthetic_refunded", refunded: true, amount_refunded: 15_00 });
       if (init.method !== "POST") throw new Error("Unexpected provider read");
@@ -1180,14 +1186,26 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
 
   describe("retrying a payment for the same orders", () => {
     const failed = "payments.payment-failed";
-    const nextSession = (request: CreateRequest, count: number) =>
-      Response.json({
-        id: `cs_synthetic_retry_${count}`,
-        object: "checkout.session",
-        status: "open",
-        payment_status: "unpaid",
-        metadata: { payment_id: request.form.get("metadata[payment_id]") },
-      });
+    const cancelled = "payments.payment-cancelled";
+    type RetrySession = { status: string; payment_status: string; amount_total?: number; metadata: object };
+    let sessions: Map<string, RetrySession>;
+    beforeEach(() => {
+      sessions = new Map();
+    });
+    const sessionReply = (id: string) =>
+      sessions.has(id)
+        ? Response.json({ id, object: "checkout.session", currency: "usd", ...sessions.get(id)! })
+        : Response.json({ error: { type: "api_error" } }, { status: 500 });
+    function nextSession(request: CreateRequest, count: number) {
+      const id = `cs_synthetic_retry_${count}`;
+      const metadata = { payment_id: request.form.get("metadata[payment_id]") };
+      sessions.set(id, { status: "open", payment_status: "unpaid", metadata });
+      return sessionReply(id);
+    }
+    function retrySession(id: string, expire: boolean) {
+      if (expire) sessions.get(id)!.status = "expired";
+      return sessionReply(id);
+    }
     const endReservation = (id: string, status: "failed" | "released") =>
       pools.payments.query("UPDATE payments_payment_creation_reservations SET status = $2 WHERE payment_id = $1", [
         id,
@@ -1209,7 +1227,10 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     }
 
     it.each(["shown", "not shown yet"] as const)("makes a new payment after each decline: %s", async (page) => {
-      const { input, posts, services } = fixture({ reply: (request) => nextSession(request, posts.length) });
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
       const request = await input("0.00");
       const ids: string[] = [];
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -1231,7 +1252,10 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     });
 
     it("makes one payment when Retry is pressed twice at once", async () => {
-      const { input, posts, services } = fixture({ reply: (request) => nextSession(request, posts.length) });
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
       const request = await input("0.00");
       const { payment_id: first } = await services.recoverCheckoutPayment(request, context);
       await decline(services, first);
@@ -1269,7 +1293,10 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     });
 
     it.each(["shown", "not shown yet"] as const)("makes a new payment after one was cancelled: %s", async (page) => {
-      const { input, posts, services } = fixture({ reply: (request) => nextSession(request, posts.length) });
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
       const request = await input("0.00");
       const { payment_id: first } = await services.recoverCheckoutPayment(request, context);
       await services.commandHandler({
@@ -1303,7 +1330,10 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     });
 
     it("finds a declined payment that was paid after all instead of making another", async () => {
-      const { input, posts, services } = fixture({ reply: (request) => nextSession(request, posts.length) });
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
       const request = await input("0.00");
       const { payment_id: id } = await services.recoverCheckoutPayment(request, context);
       await decline(services, id);
@@ -1319,8 +1349,76 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       expect(posts).toHaveLength(1);
     });
 
+    it.each(["checkout-recovery", "checkout"])("closes a declined %s payment before making another", async (from) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => {
+          for (const session of sessions.values()) expect(session.status).toBe("expired");
+          return nextSession(request, posts.length);
+        },
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } =
+        from === "checkout"
+          ? await services.createAccountPayment(request, context)
+          : await services.recoverCheckoutPayment(request, context);
+      await decline(services, first);
+      await projectPayment(first);
+      const { payment_id: next } = await services.recoverCheckoutPayment(request, context);
+      expect(next).not.toBe(first);
+      expect(posts).toHaveLength(2);
+      expect(await history(first)).toEqual([created, attached, published, failed, cancelled]);
+    });
+
+    it.each(["checkout-recovery", "checkout"])("takes a declined %s payment that was paid since", async (from) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const first =
+        from === "checkout"
+          ? await services.createAccountPayment(request, context)
+          : await services.recoverCheckoutPayment(request, context);
+      await decline(services, first.payment_id);
+      await projectPayment(first.payment_id);
+      Object.assign(sessions.get("cs_synthetic_retry_1")!, {
+        status: "complete",
+        payment_status: "paid",
+        amount_total: Math.round(Number(first.processor_amount) * 100),
+      });
+      const retry = services.recoverCheckoutPayment(request, context);
+      if (from === "checkout")
+        await expect(retry).rejects.toMatchObject({ code: "active_payment_exists_for_order_set" });
+      else await expect(retry).resolves.toMatchObject({ payment_id: first.payment_id, status: "captured" });
+      expect(posts).toHaveLength(1);
+      expect(await history(first.payment_id)).toEqual([created, attached, published, failed, captured]);
+    });
+
+    it.each([
+      ["is still working on it", () => Object.assign(sessions.get("cs_synthetic_retry_1")!, { status: "complete" })],
+      ["does not answer", () => sessions.clear()],
+    ])("starts nothing while the processor %s", async (_case, change) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } = await services.recoverCheckoutPayment(request, context);
+      await decline(services, first);
+      change();
+      await expect(services.recoverCheckoutPayment(request, context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      expect(posts).toHaveLength(1);
+      expect(await history(first)).toEqual([created, attached, published, failed]);
+    });
+
     it("offers a new payment once the last one ended", async () => {
-      const { input, posts, services } = fixture({ reply: (request) => nextSession(request, posts.length) });
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
       const request = await input("0.00");
       const { payment_id: id } = await services.recoverCheckoutPayment(request, context);
       await projectPayment(id);

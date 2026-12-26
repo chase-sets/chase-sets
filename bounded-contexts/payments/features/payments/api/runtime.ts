@@ -1625,6 +1625,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
   async function findCheckoutRecovery(params: Parameters<typeof checkoutRecoveryReference>[0]) {
     const firstReference = checkoutRecoveryReference(params);
     let reference = firstReference;
+    let ended: PaymentId | null = null;
     for (;;) {
       const named =
         (await getPaymentBySource(deps.db, checkoutRecoverySource, reference, params.accountId)) ??
@@ -1633,9 +1634,41 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         ? await loadExistingPaymentSnapshot(named.payment_id as PaymentId, params.accountId)
         : undefined;
       if (!payment || (payment.status !== "failed" && payment.status !== "cancelled")) {
-        return { reference, payment: payment ?? null };
+        return { reference, payment: payment ?? null, ended };
       }
-      reference = `${firstReference}:after:${payment.payment_id}`;
+      ended = payment.payment_id as PaymentId;
+      reference = `${firstReference}:after:${ended}`;
+    }
+  }
+
+  /**
+   * Ends the declined payments of these orders at the processor. Their pages may still be open and could take the
+   * money after the next payment did. Refuses while the processor cannot say that one is over.
+   */
+  async function closeDeclinedPayments(
+    params: Readonly<{ accountId: AccountId; orderIds: readonly OrderId[]; ended: PaymentId | null }>,
+    context: EventStoreContext,
+  ) {
+    const paymentIds = new Set<string>(params.ended ? [params.ended] : []);
+    for (const orderId of params.orderIds) {
+      for (const id of await listPaymentIdsForOrderDeadline(deps.db, orderId, params.accountId)) paymentIds.add(id);
+    }
+    for (const id of paymentIds) {
+      const { state } = await readPaymentState(id);
+      if (state.buyerAccountId !== params.accountId || state.status !== "failed") continue;
+      // The buyer never had a page for a payment the processor refused to make.
+      if (state.failureCode === "payment_creation_rejected" && !state.providerAttachedAt) continue;
+      const payment = paymentStateToDetailRow(state);
+      const reference = payment.processor_payment_reference;
+      if (!reference || payment.processor_payment_kind === "balance-credit") continue;
+      const closure = await deps.processorGateway.closePayment(reference).catch(() => null);
+      const result = closure && verifiedProviderResult(payment, closure.result);
+      if (!result) throw paymentCreationInProgress(false);
+      if (hasNothingLeftToRecord(payment, result)) continue;
+      if (!closure.closed && result.outcome !== "captured") throw paymentCreationInProgress(false);
+      if ((await applyProviderPaymentResult(payment, result, context)).attention) {
+        throw paymentCreationInProgress(false);
+      }
     }
   }
 
@@ -3027,13 +3060,19 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         allowZero: true,
       });
       const paymentMethodCategory = normalizeMarketplaceCheckoutFeePaymentMethodCategory(params.paymentMethodCategory);
-      const recovery = await findCheckoutRecovery({
+      const names = {
         accountId: params.accountId,
         orderIds,
         currencyCode,
         requestedBalanceCreditAmount,
         paymentMethodCategory,
-      });
+      };
+      let recovery = await findCheckoutRecovery(names);
+      if (!recovery.payment) {
+        await closeDeclinedPayments({ accountId: params.accountId, orderIds, ended: recovery.ended }, context);
+        // One of them can turn out to be paid.
+        recovery = await findCheckoutRecovery(names);
+      }
       return this.createAccountPayment(
         {
           ...params,
