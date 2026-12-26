@@ -2,58 +2,15 @@ import { hc } from "hono/client";
 import type { ZodType } from "zod";
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import type { buildPaymentsApi } from "./api";
-import type {
-  CreateAccountPaymentRequest,
-  CreateSavedPaymentSetupSessionRequest,
-  SavedPaymentMethodAttempt,
-} from "./features/payments/api/route";
+import type { CreateAccountPaymentRequest } from "./features/payments/api/route";
 import {
-  paymentsCheckoutRecoveryOptionsSchema,
   paymentsCheckoutStatusSchema,
   paymentsPaymentDetailSchema,
   type PaymentsCheckoutStatus,
-  type PaymentsCheckoutRecoveryOptions,
-  type PaymentsAccountOrderInput,
-  type PaymentsMarketplaceCheckoutFeePolicy,
   type PaymentsPaymentDetail,
 } from "./features/payments/api/contracts";
 
 type PaymentsApiApp = ReturnType<typeof buildPaymentsApi>;
-const DEFAULT_BASE_URL = "/api/marketplace";
-
-export type { CreateAccountPaymentRequest, CreateSavedPaymentSetupSessionRequest, SavedPaymentMethodAttempt };
-
-export type PaymentsSavedCheckoutInstrument = Readonly<{
-  instrument_id: string;
-  account_id: string;
-  payment_method_category: "card" | "bank-account" | "platform-credit";
-  provider: string;
-  display_label: string;
-  confirmation_experience: "trusted-payment-step" | "off-session-token";
-  is_default: boolean;
-  readiness: "ready" | "setup-required" | "removed";
-  allow_redisplay?: "always" | "limited" | "unspecified";
-  consent_id?: string | null;
-  removed_at?: string | null;
-  created_at: string;
-  updated_at: string;
-}>;
-
-export type PaymentsSavedCheckoutSetupSession = Readonly<{
-  setup_reference_id: string;
-  processor_setup_reference: string;
-  processor_client_secret: string | null;
-  processor_redirect_url: string | null;
-  processor_status: string;
-  processor_publishable_key?: string | null;
-}>;
-
-export type PaymentsPaymentMethodReconciliationResult = Readonly<{
-  checked: number;
-  updated: number;
-  removed: number;
-  items: readonly PaymentsSavedCheckoutInstrument[];
-}>;
 
 function paymentsApiErrorMessage(status: number, body: unknown) {
   if (body && typeof body === "object" && "error" in body) {
@@ -93,16 +50,11 @@ export class PaymentsApiResponseError extends PaymentsApiError {
   }
 }
 
-export interface PaymentsApiClientOptions {
-  baseUrl?: string;
-  fetch?: typeof globalThis.fetch;
-  headers?: HeadersInit | (() => HeadersInit);
-  credentials?: RequestCredentials;
-}
-
-function resolveHeaders(headers?: HeadersInit | (() => HeadersInit)) {
-  return typeof headers === "function" ? headers() : headers;
-}
+export type PaymentsApiClientOptions = Readonly<{
+  baseUrl: string;
+  fetch: typeof globalThis.fetch;
+  headers?: HeadersInit;
+}>;
 
 /**
  * Hono's client spreads a header object into each request, which reads only own enumerable keys (a `Headers`
@@ -141,21 +93,9 @@ async function decodeJsonResponse<T extends object>(response: PaymentsApiRespons
   return attachResponseMetadata(decoded.data, response);
 }
 
-export function createPaymentsApiClient({
-  baseUrl = DEFAULT_BASE_URL,
-  fetch = globalThis.fetch,
-  headers: initialHeaders,
-  credentials = "include",
-}: PaymentsApiClientOptions = {}) {
-  const configuredFetch: typeof globalThis.fetch = (input, init = {}) =>
-    fetch(input, {
-      ...init,
-      credentials: init.credentials ?? credentials,
-    });
-  const client = hc<PaymentsApiApp>(baseUrl, {
-    fetch: configuredFetch,
-    headers: honoHeaderValues(resolveHeaders(initialHeaders)),
-  });
+/** What Checkout asks of Payments: the total to pay, the payment it starts, and the payment it already started. */
+export function createPaymentsApiClient({ baseUrl, fetch, headers }: PaymentsApiClientOptions) {
+  const client = hc<PaymentsApiApp>(baseUrl, { fetch, headers: honoHeaderValues(headers) });
 
   return {
     async createAccountPayment(body: CreateAccountPaymentRequest): Promise<PaymentsPaymentDetail> {
@@ -166,42 +106,12 @@ export function createPaymentsApiClient({
         paymentsPaymentDetailSchema,
       );
     },
-    async getAccountPayment(
-      paymentId: string,
-      options?: Readonly<{ readProcessorStatus: boolean }>,
-    ): Promise<PaymentsPaymentDetail> {
-      return decodeJsonResponse(
-        await client.account.payments[":id"].$get({
-          param: { id: paymentId },
-          ...(options?.readProcessorStatus ? { query: { readProcessorStatus: "1" } } : {}),
-        }),
-        paymentsPaymentDetailSchema,
-      );
-    },
     async getCheckoutPaymentStart(
       sessionId: string,
     ): Promise<{ state: "not-started" | "ambiguous" } | { state: "recorded"; paymentId: string }> {
       return parseJsonResponse(
         await client.account.checkout["payment-start"][":sessionId"].$get({
           param: { sessionId },
-        }),
-      );
-    },
-    async listAccountOrderInputs(params: Readonly<{ orderIds: readonly string[] }>): Promise<{
-      orders: readonly PaymentsAccountOrderInput[];
-    }> {
-      return parseJsonResponse(
-        await client.account["order-inputs"].$get({
-          query: {
-            orderIds: params.orderIds.join(","),
-          },
-        }),
-      );
-    },
-    async getPaymentMoneyTimeline(paymentId: string) {
-      return parseJsonResponse(
-        await client.account.payments[":id"].timeline.$get({
-          param: { id: paymentId },
         }),
       );
     },
@@ -246,94 +156,5 @@ export function createPaymentsApiClient({
         paymentsCheckoutStatusSchema,
       );
     },
-    async listSavedCheckoutInstruments(): Promise<{ items: readonly PaymentsSavedCheckoutInstrument[] }> {
-      return parseJsonResponse(await client.account.checkout["saved-instruments"].$get());
-    },
-    async listPaymentMethods(): Promise<{ items: readonly PaymentsSavedCheckoutInstrument[] }> {
-      return parseJsonResponse(await client.account["payment-methods"].$get());
-    },
-    async createSavedPaymentSetupSession(
-      body: CreateSavedPaymentSetupSessionRequest,
-    ): Promise<PaymentsSavedCheckoutSetupSession> {
-      return parseJsonResponse(
-        await client.account["payment-methods"]["setup-sessions"].$post({
-          json: body,
-        }),
-      );
-    },
-    async reconcileSavedPaymentSetupSession(
-      processorSetupReference: string,
-    ): Promise<{ instrument: PaymentsSavedCheckoutInstrument | null }> {
-      return parseJsonResponse(
-        await client.account["payment-methods"]["setup-sessions"][":processorSetupReference"].reconcile.$post({
-          param: { processorSetupReference },
-        }),
-      );
-    },
-    async setDefaultPaymentMethod(
-      instrumentId: string,
-      attempt: SavedPaymentMethodAttempt,
-    ): Promise<PaymentsSavedCheckoutInstrument> {
-      return parseJsonResponse(
-        await client.account["payment-methods"][":instrumentId"].default.$post({
-          param: { instrumentId },
-          json: attempt,
-        }),
-      );
-    },
-    async removePaymentMethod(
-      instrumentId: string,
-      attempt: SavedPaymentMethodAttempt,
-    ): Promise<PaymentsSavedCheckoutInstrument> {
-      return parseJsonResponse(
-        await client.account["payment-methods"][":instrumentId"].remove.$post({
-          param: { instrumentId },
-          json: attempt,
-        }),
-      );
-    },
-    async reconcilePaymentMethods(): Promise<PaymentsPaymentMethodReconciliationResult> {
-      return parseJsonResponse(await client.account["payment-methods"].reconcile.$post());
-    },
-    async recoverCheckoutPayment(body: CreateAccountPaymentRequest): Promise<PaymentsPaymentDetail> {
-      return decodeJsonResponse(
-        await client.account.checkout.recover.$post({
-          json: body,
-        }),
-        paymentsPaymentDetailSchema,
-      );
-    },
-    async getCheckoutRecoveryOptions(
-      params: Readonly<{
-        orderIds: readonly string[];
-        currencyCode?: string;
-        requestedBalanceCreditAmount?: string | null;
-        paymentMethodCategory?: string | null;
-      }>,
-    ): Promise<PaymentsCheckoutRecoveryOptions> {
-      return decodeJsonResponse(
-        await client.account.checkout.recovery.$get({
-          query: {
-            orderIds: params.orderIds.join(","),
-            currencyCode: params.currencyCode ?? "usd",
-            requestedBalanceCreditAmount: params.requestedBalanceCreditAmount ?? undefined,
-            paymentMethodCategory: params.paymentMethodCategory ?? undefined,
-          },
-        }),
-        paymentsCheckoutRecoveryOptionsSchema,
-      );
-    },
-    async getMarketplaceCheckoutFeePolicy(): Promise<PaymentsMarketplaceCheckoutFeePolicy> {
-      return parseJsonResponse(await client.account["marketplace-checkout-fee-policy"].$get());
-    },
   };
 }
-
-export type {
-  PaymentsCheckoutStatus,
-  PaymentsCheckoutRecoveryOptions,
-  PaymentsAccountOrderInput,
-  PaymentsMarketplaceCheckoutFeePolicy,
-  PaymentsPaymentDetail,
-} from "./features/payments/api/contracts";
-export const paymentsApi = createPaymentsApiClient();

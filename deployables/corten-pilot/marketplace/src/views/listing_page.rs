@@ -1,8 +1,7 @@
-//! A listing's public page, after discovery's `routes/public-listing.tsx`: the status, the item,
-//! its product's options and price; the purchase panel (`ListingPurchasePanel`) with Buy this
-//! listing and Compare market; the seller (`AccountTrustCard`); and Report Listing, folded until
-//! it is wanted. One column, two from 64rem. A seller away or at capacity shows a warning, and the
-//! page offers no Buy.
+//! A listing's public page: the status, the item, its product's options and price; the purchase
+//! panel (`ListingPurchasePanel`) with Buy this listing and Compare market; the seller
+//! (`AccountTrustCard`); and Report Listing, folded until it is wanted. One column, two from 64rem.
+//! A seller away or at capacity shows a warning, and the page offers no Buy.
 use corten::prelude::*;
 use platform::{
     callout::Callout,

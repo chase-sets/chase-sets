@@ -10707,7 +10707,7 @@ async fn mark_read_draws_the_feed_the_api_answered_with_and_without_a_script_red
 #[tokio::test]
 async fn a_link_to_the_retired_notification_sheet_goes_to_the_notification_center() {
     let pilot = Pilot::new().await;
-    // marketplace's account-notifications.test.tsx cases: any page, any other parameter dropped.
+    // Any page, any other parameter dropped.
     for (from, to) in [
         ("/search?notifications=feed", "/account/notifications"),
         ("/?notifications=feed", "/account/notifications"),

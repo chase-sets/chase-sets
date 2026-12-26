@@ -5,14 +5,50 @@ import {
   decodeFreshWriteReceipt,
   encodeFreshWriteReceipt,
 } from "@chase-sets/http/responses";
+import { CHASE_SETS_INTERNAL_API_ORIGIN_ENV } from "@chase-sets/platform-runtime/http";
 import {
   createPaymentsRequestApiHeaders,
+  createPaymentsRequestApiClient,
   hasPaymentsFreshReadAfterWriteSource,
 } from "../../features/payments/api/request-client";
 
 describe("payments request API client support", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it("sends each of Checkout's requests with the caller's session, to Payments", async () => {
+    vi.stubEnv(CHASE_SETS_INTERNAL_API_ORIGIN_ENV, "https://api.internal.test");
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ state: "recorded", paymentId: "pay_1" }));
+    const client = createPaymentsRequestApiClient(
+      new Request("https://app.test/checkout/chk_1", { headers: { cookie: "chase_sets_session=tok_1" } }),
+      { fetch },
+    );
+
+    await expect(client.getCheckoutPaymentStart("chk_1")).resolves.toEqual({ state: "recorded", paymentId: "pay_1" });
+    // These three decode what comes back, which payments-client-decoding.test.ts covers.
+    await client.getCheckoutStatus({ orderIds: ["ord_1", "ord_2"], paymentMethodCategory: "card" }).catch(() => null);
+    await client.previewCheckoutStatus({ amount: "24.99", requestedBalanceCreditAmount: "5.00" }).catch(() => null);
+    await client.createAccountPayment({ orderIds: ["ord_1"], sourceContext: "checkout" }).catch(() => null);
+
+    const api = "https://api.internal.test/api/marketplace/account";
+    expect(fetch.mock.calls.map(([url, init]) => [init?.method, String(url), init?.body])).toEqual([
+      ["GET", `${api}/checkout/payment-start/chk_1`, undefined],
+      ["GET", `${api}/checkout/status?orderIds=ord_1%2Cord_2&currencyCode=usd&paymentMethodCategory=card`, undefined],
+      [
+        "GET",
+        `${api}/checkout/preview-status?amount=24.99&currencyCode=usd&requestedBalanceCreditAmount=5.00`,
+        undefined,
+      ],
+      ["POST", `${api}/payments`, JSON.stringify({ orderIds: ["ord_1"], sourceContext: "checkout" })],
+    ]);
+    for (const [, init] of fetch.mock.calls) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("cookie")).toBe("chase_sets_session=tok_1");
+      expect(headers.get(CHASE_SETS_READ_TARGET_CONTEXT_HEADER)).toBe("payments");
+      expect(init?.credentials).toBe("include");
+    }
   });
 
   it("encodes after-write source metadata as Payments fresh-read headers", () => {

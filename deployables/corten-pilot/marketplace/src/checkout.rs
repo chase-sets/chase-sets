@@ -1,9 +1,8 @@
-//! The buy checkout page (marketplace's `checkout/buy/session/:sessionId`: `checkout-session.tsx`'s
-//! loader and action, and `features/sessions/ui/*`'s model and sections) for a signed-in buyer or
-//! a guest checkout: the session the Checkout API keeps, the buyer's saved addresses and payment
-//! methods, the wallet, and Payments' quote for the payable total; Update totals (the review
-//! writes) and Pay now. A guest has no saved address, payment method or wallet, so every step is a
-//! form and Pay now refuses a saved method (`GUEST_SAVED_PAYMENT_UNAVAILABLE`); its payment page is
+//! The buy checkout page (`/checkout/buy/session/{id}`) for a signed-in buyer or a guest checkout:
+//! the session the Checkout API keeps, the buyer's saved addresses and payment methods, the wallet,
+//! and Payments' quote for the payable total; Update totals (the review writes) and Pay now. A
+//! guest has no saved address, payment method or wallet, so every step is a form and Pay now
+//! refuses a saved method (`GUEST_SAVED_PAYMENT_UNAVAILABLE`); its payment page is
 //! `/checkout/payments/{id}`.
 //!
 //! A purchase intent (an offer's checkout, `source_type` `offer-intent`, marketplace's
@@ -27,11 +26,10 @@
 //! page. Payments quotes the fee (`/account/checkout/preview-status`), as marketplace's loader
 //! reads it.
 //!
-//! Checkout received (`/checkout/buy/session/{id}/confirmation`, marketplace's
-//! `buy-checkout-confirmation.tsx`) is where Pay now with a saved card that needs no secure step
-//! lands, as marketplace's action sends it there (`acceleratedSavedPayment`); any other Pay now
-//! comes back to the checkout page. It shows the started payment's references, total and status,
-//! and Continue to payment, the pilot's payment page (`payment`).
+//! Checkout received (`/checkout/buy/session/{id}/confirmation`) is where Pay now with a saved card
+//! that needs no secure step lands; any other Pay now comes back to the checkout page. It shows the
+//! started payment's references, total and status, and Continue to payment, the pilot's payment
+//! page (`payment`).
 use std::time::SystemTime;
 
 use corten::{
