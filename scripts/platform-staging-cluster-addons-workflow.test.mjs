@@ -42,6 +42,7 @@ const bashLauncher = process.platform === "win32" ? "C:/Program Files/Git/bin/ba
 const STEP = Object.freeze({
   resolve: "Resolve release commit",
   context: "Configure staging Kubernetes context",
+  identity: "Record staging cluster identity",
   before: "Capture Helm releases before apply",
   candidatePreflight: "Prepare staging ingress maintenance candidate",
   probe: "Probe DigitalOcean token presence",
@@ -490,15 +491,7 @@ function assertStepLocalSecrets(raw) {
       .filter((step) => JSON.stringify(step.env ?? {}).includes(`secrets.${secret} `))
       .map((step) => step.name);
   expect(stepsWith(TOKEN)).toEqual(TOKEN_STEPS);
-  expect(stepsWith("SPACES_ACCESS_ID")).toEqual([STEP.context]);
-  expect(stepsWith("SPACES_SECRET_KEY")).toEqual([STEP.context]);
-  expect(
-    JSON.stringify(workflow)
-      .match(/secrets\.[A-Z_]+/g)
-      ?.every((ref) =>
-        ["secrets.DIGITALOCEAN_ACCESS_TOKEN", "secrets.SPACES_ACCESS_ID", "secrets.SPACES_SECRET_KEY"].includes(ref),
-      ),
-  ).toBe(true);
+  expect(new Set(JSON.stringify(workflow).match(/secrets\.[A-Z_]+/g))).toEqual(new Set([`secrets.${TOKEN}`]));
   const doctl = applySteps(workflow).find((step) => String(step.uses ?? "").startsWith("digitalocean/action-doctl@"));
   expect(doctl?.with).toEqual({ no_auth: "true" });
 }
@@ -506,33 +499,18 @@ function assertStepLocalSecrets(raw) {
 function assertStagingOnlyContext(raw) {
   const workflow = parseYaml(raw);
   const context = stepNamed(workflow, STEP.context);
-  expect(context.run).toContain("-backend-config=key=doks/staging.tfstate");
-  expect(context.run).toContain('kubeconfig="${RUNNER_TEMP}/chase-sets-staging.kubeconfig"');
-  expect(context.run).toContain('doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"');
-  expect(context.run).toContain('doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"');
-  const guard = context.run.indexOf('case "$current_context" in');
-  const production = context.run.indexOf("*production*)", guard);
-  const staging = context.run.indexOf("*chase-sets-staging*)", guard);
-  const fallthrough = context.run.indexOf("*)", staging + "*chase-sets-staging*)".length);
-  const exported = context.run.indexOf('echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"');
-  const uid = context.run.indexOf('echo "KUBE_SYSTEM_UID=${staging_uid}" >> "$GITHUB_ENV"');
-  expect(guard).toBeGreaterThan(0);
-  expect(production).toBeGreaterThan(guard);
-  expect(staging).toBeGreaterThan(production);
-  expect(fallthrough).toBeGreaterThan(staging);
-  expect(exported).toBeGreaterThan(fallthrough);
-  expect(uid).toBeGreaterThan(fallthrough);
-  expect(uid).toBeLessThan(exported);
-  expect(context.run.slice(fallthrough, uid)).toContain("get namespace kube-system --request-timeout=15s -o json");
-  expect(context.run.slice(fallthrough, uid)).toContain('.status.phase == "Active"');
-  expect(context.run.slice(production, staging)).toMatch(/\n\s+exit 1\n/);
-  expect(context.run.slice(fallthrough, exported)).toMatch(/\n\s+exit 1\n/);
+  expect(context.run.trim().split("\n").at(-1)).toBe('"$lookup/scripts/use-staging-cluster.sh"');
+  expect(context.run).not.toMatch(/\bdoctl\b|\bterraform\b/);
 
   const steps = applySteps(workflow);
   const contextIndex = stepIndex(workflow, STEP.context);
   for (const step of steps.slice(0, contextIndex)) {
     expect(String(step.run ?? "")).not.toMatch(/\bhelm\b|\bkubectl\b/);
   }
+  const identity = steps[contextIndex + 1];
+  expect(identity.name).toBe(STEP.identity);
+  expect(identity).not.toHaveProperty("if");
+  expect(identity).not.toHaveProperty("continue-on-error");
   const probe = stepNamed(workflow, STEP.probe);
   expect(stepIndex(workflow, STEP.probe) + 1).toBe(stepIndex(workflow, STEP.apply));
   expect(probe.if).toBe("inputs.ingress_restore == false");
@@ -1010,21 +988,19 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     ["untyped UID", { phase: "Active" }, ["018fb168-1dce-43ae-a520-027ee8f4b28e"], false, false],
   ])("SYNTHETIC exact staging cluster UID from %s", (_label, status, uid, deleting, accepted) => {
     const workflow = parseYaml(source);
-    const { run } = stepNamed(workflow, STEP.context);
-    const start = run.indexOf('if [ "$INGRESS_NGINX_ONLY" = "true" ]; then');
-    const end = run.indexOf('echo "KUBECONFIG=${kubeconfig}"');
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(end).toBeGreaterThan(start);
+    const { run } = stepNamed(workflow, STEP.identity);
     const prefix = `
       set -euo pipefail
       GITHUB_ENV="$1"
       namespace_json="$2"
       INGRESS_NGINX_ONLY=true
-      kubeconfig=synthetic-kubeconfig
-      current_context=do-nyc3-chase-sets-staging
       kubectl() {
-        test "$*" = "--kubeconfig synthetic-kubeconfig --context do-nyc3-chase-sets-staging get namespace kube-system --request-timeout=15s -o json"
-        printf '%s' "$namespace_json"
+        case "$*" in
+          "config current-context") echo do-nyc3-chase-sets-staging ;;
+          "--context do-nyc3-chase-sets-staging get namespace kube-system --request-timeout=15s -o json")
+            printf '%s' "$namespace_json" ;;
+          *) return 9 ;;
+        esac
       }
     `;
     const metadata = { name: "kube-system", uid, ...(deleting ? { deletionTimestamp: "2026-12-04T00:00:00Z" } : {}) };
@@ -1041,12 +1017,14 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
           envPath.replaceAll("\\", "/"),
           JSON.stringify({ apiVersion: "v1", kind: "Namespace", metadata, status }),
         ],
-        { input: prefix + run.slice(start, end), cwd: repoRoot, encoding: "utf8", timeout: 15_000 },
+        { input: prefix + run, cwd: repoRoot, encoding: "utf8", timeout: 15_000 },
       );
       expect(result.error).toBeUndefined();
       if (accepted) {
         expect(result.status, result.stderr).toBe(0);
-        expect(readFileSync(envPath, "utf8").trim()).toBe(`KUBE_SYSTEM_UID=${uid}`);
+        expect(readFileSync(envPath, "utf8").trim()).toBe(
+          `KUBE_SYSTEM_UID=${uid}\nKUBE_CONTEXT=do-nyc3-chase-sets-staging`,
+        );
       } else {
         expect(result.status, result.stderr).not.toBe(0);
         expect(readdirSync(directory)).toEqual([]);
@@ -1997,11 +1975,25 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
         "an authenticating doctl install",
         (raw) => replaceOnce(raw, 'no_auth: "true"', 'no_auth: "false"'),
       ],
-      ["staging-only context", "no context guard", (raw) => replaceOnce(raw, "*chase-sets-staging*)", "*)")],
       [
         "staging-only context",
-        "a production state key",
-        (raw) => replaceOnce(raw, "key=doks/staging.tfstate", "key=doks/production.tfstate"),
+        "a cluster lookup of its own",
+        (raw) =>
+          replaceOnce(
+            raw,
+            '"$lookup/scripts/use-staging-cluster.sh"',
+            'doctl kubernetes cluster kubeconfig show another-cluster > "$KUBECONFIG"',
+          ),
+      ],
+      [
+        "staging-only context",
+        "an inventory before the cluster identity is recorded",
+        (raw) =>
+          mutate(raw, (wf) => {
+            const steps = wf.jobs[APPLY_JOB].steps;
+            const [identity] = steps.splice(stepIndex(wf, STEP.identity), 1);
+            steps.splice(stepIndex(wf, STEP.before) + 1, 0, identity);
+          }),
       ],
       [
         "staging-only context",

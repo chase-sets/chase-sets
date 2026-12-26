@@ -143,8 +143,6 @@ jobs:
       cancel-in-progress: false
     needs: refuse-invalid-dispatch
     env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       CONFIRM: ${{ inputs.confirm }}
       RELEASE_REF: ${{ inputs.release_ref }}
       PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
@@ -178,12 +176,6 @@ jobs:
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_wrapper: false
-        env:
-          NODE_OPTIONS: --no-deprecation
-
       # Install only: the action's auth path runs `doctl auth init -t <token>`,
       # putting the token on a process command line. doctl reads
       # DIGITALOCEAN_ACCESS_TOKEN from the environment of the steps that use it.
@@ -194,109 +186,23 @@ jobs:
           no_auth: "true"
 
       - name: Configure staging Kubernetes context
-        working-directory: infrastructure/digitalocean/doks
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
+          # The checked-out release can be older than this script, so it comes from the workflow's commit.
+          lookup="$RUNNER_TEMP/staging-cluster-lookup"
+          mkdir -p "$lookup"
+          git archive "$GITHUB_SHA" scripts/use-staging-cluster.sh | tar -x -C "$lookup"
+          "$lookup/scripts/use-staging-cluster.sh"
 
-          kubeconfig="${RUNNER_TEMP}/chase-sets-staging.kubeconfig"
-          terraform output -raw kubeconfig > "$kubeconfig" || true
-          chmod 600 "$kubeconfig"
-
-          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
-            echo "Terraform DOKS kubeconfig output did not contain a usable current-context; refreshing from DigitalOcean cluster identity." >&2
-            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
-            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
-            if [ -z "$cluster_id" ] && [ -z "$cluster_name" ]; then
-              cluster_address="$(
-                terraform state list \
-                  | awk '/(^|\.)digitalocean_kubernetes_cluster\./ { print; exit }'
-              )"
-              if [ -n "$cluster_address" ]; then
-                echo "Using staging DOKS cluster Terraform state address ${cluster_address}." >&2
-                cluster_state="$(terraform state show -no-color "$cluster_address")"
-                cluster_id="$(
-                  printf '%s\n' "$cluster_state" \
-                    | awk -F '=' '
-                        {
-                          key=$1
-                          gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                          if (key == "id") {
-                            value=$2
-                            gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)
-                            print value
-                            exit
-                          }
-                        }
-                      '
-                )"
-                cluster_name="$(
-                  printf '%s\n' "$cluster_state" \
-                    | awk -F '=' '
-                        {
-                          key=$1
-                          gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                          if (key == "name") {
-                            value=$2
-                            gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)
-                            print value
-                            exit
-                          }
-                        }
-                      '
-                )"
-              fi
-            fi
-            if [ -n "$cluster_id" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-            elif [ -n "$cluster_name" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
-            else
-              echo "DOKS Terraform state does not expose cluster_id or cluster_name; cannot configure staging Kubernetes context." >&2
-              exit 1
-            fi
-            chmod 600 "$kubeconfig"
-          fi
-
-          current_context="$(KUBECONFIG="$kubeconfig" kubectl config current-context 2>/dev/null || true)"
-          if [ -z "$current_context" ]; then
-            echo "Staging Kubernetes kubeconfig is present but has no current context after Terraform and DigitalOcean refresh attempts." >&2
-            KUBECONFIG="$kubeconfig" kubectl config get-contexts || true
-            exit 1
-          fi
-
-          # Fail before any Helm command unless the context names the staging
-          # cluster; KUBECONFIG is exported only after this guard passes.
-          case "$current_context" in
-            *production*)
-              echo "Refusing Kubernetes context ${current_context}: it names a production cluster." >&2
-              exit 1
-              ;;
-            *chase-sets-staging*)
-              ;;
-            *)
-              echo "Refusing Kubernetes context ${current_context}: it does not name the chase-sets-staging cluster." >&2
-              exit 1
-              ;;
-          esac
-
+      - name: Record staging cluster identity
+        run: |
+          set -euo pipefail
+          current_context="$(kubectl config current-context)"
           if [ "$INGRESS_NGINX_ONLY" = "true" ]; then
             staging_uid="$(
-              kubectl --kubeconfig "$kubeconfig" --context "$current_context" get namespace kube-system --request-timeout=15s -o json |
+              kubectl --context "$current_context" get namespace kube-system --request-timeout=15s -o json |
                 jq -er '
                   select(.apiVersion == "v1" and .kind == "Namespace" and .metadata.name == "kube-system" and
                     .metadata.deletionTimestamp == null and .status.phase == "Active") |
@@ -304,7 +210,6 @@ jobs:
             )"
             echo "KUBE_SYSTEM_UID=${staging_uid}" >> "$GITHUB_ENV"
           fi
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
           echo "KUBE_CONTEXT=${current_context}" >> "$GITHUB_ENV"
           echo "Configured staging Kubernetes context: ${current_context}"
 
