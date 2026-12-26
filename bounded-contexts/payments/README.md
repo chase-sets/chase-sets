@@ -59,8 +59,12 @@ for a new card confirmed on the page, and starts nothing.
 When the processor declines the card entered at **Pay now**, its answer names the payment it made, so Payments attaches
 that payment and records it as failed in the same request. If the answer is lost, the webhook or the scheduled check
 records it the same way. The buyer then sees the failed payment and can retry it. Settlement releases the wallet credit
-from the failed payment's event. An answer that does not name this payment settles nothing: the payment stays uncertain
-and nothing is sent again.
+from the failed payment's event, and paying again cancels the failed payment without changing why its credit came back.
+An answer that does not name this payment settles nothing: the payment stays uncertain and nothing is sent again.
+
+A declined saved card ends the same way when the webhook or the scheduled check records the decline before the answer is
+handled. When the answer comes first, the payment is recorded as rejected (`payments.payment.provider-rejected.v1`) and
+the request is refused.
 
 ### Card-Decline Admission
 

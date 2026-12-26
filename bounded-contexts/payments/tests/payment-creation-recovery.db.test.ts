@@ -548,6 +548,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
 
   it.each([
     ["the answer", newCard],
+    ["the answer, paying again before the credit is back", newCard],
     ["a webhook before the answer", newCard],
     ["a webhook before the answer", saved],
     ["a webhook after a lost answer", newCard],
@@ -606,6 +607,8 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         ).resolves.toMatchObject({ payment_id: id, status: "failed" });
       expect(posts).toHaveLength(1);
 
+      const payAgain = async () => (await services.recoverCheckoutPayment(await input(), context)).payment_id;
+      let next = from.endsWith("before the credit is back") ? await payAgain() : null;
       await deliverCaptureToWallet(id);
       expect(await hold(id)).toMatchObject({ status: "released", release_reason: "payment-failed" });
       await expireClaim();
@@ -619,7 +622,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       );
       expect(rows).toEqual([{ status: "succeeded", reservation: "failed" }]);
 
-      const { payment_id: next } = await services.recoverCheckoutPayment(await input(), context);
+      next ??= await payAgain();
       expect(next).not.toBe(id);
       expect((await paymentEvents(next))[0]?.payload).toMatchObject({ balanceCreditAmount: "10.00" });
       expect(await hold(next)).toMatchObject({ status: "active" });

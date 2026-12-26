@@ -325,11 +325,11 @@ export function createPaymentCreationRecovery(
             await wallet.setSpendHoldExpiry(hold, context);
             acknowledged = true;
           } else if (state.providerAttachedAt && (state.status === "failed" || state.status === "cancelled")) {
+            // Paying again cancels a failed payment. Its credit still came back because the payment
+            // failed, so ask for that release even though the payment is now cancelled.
             acknowledged =
-              (await wallet?.hasReleasedSpendHold?.(
-                hold,
-                state.status === "failed" ? "payment-failed" : "payment-cancelled",
-              )) === true;
+              (await wallet?.hasReleasedSpendHold?.(hold, state.failedAt ? "payment-failed" : "payment-cancelled")) ===
+              true;
           }
         } catch {
           // Keep work selectable until Settlement acknowledges the effect.
