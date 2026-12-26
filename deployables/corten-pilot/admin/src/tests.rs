@@ -7183,6 +7183,13 @@ async fn sessions_list_and_page_read_auth_as_admin_web_does() {
     assert_eq!(asked, "/api/auth/sessions?limit=50&offset=0", "a status it does not list filters nothing");
 }
 
+/// A code is made readable up to 40 characters: a longer one is not a code anybody would read.
+#[test]
+fn a_code_too_long_to_read_is_not_made_readable() {
+    assert_eq!(crate::access::humanized(&"a".repeat(40)).map(|words| words.len()), Some(40));
+    assert_eq!(crate::access::humanized(&"a".repeat(41)), None);
+}
+
 #[tokio::test]
 async fn a_sessions_switch_or_revoke_writes_to_auth_and_reads_the_page_after_it() {
     let pilot = Pilot::new().await;

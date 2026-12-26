@@ -22,7 +22,7 @@ use crate::{
     text::{PaymentMsg, Pilot},
 };
 
-/// The page (`GuestPaymentClaimRoute`).
+/// The page.
 #[component(css = super::payment_page::PaymentPage)]
 pub fn GuestClaimPage<'a>(t: PaymentMsg, p: Pilot, screen: &'a ClaimScreen) -> impl Render {
     let payment = url::GuestPayment { id: &screen.payment_id, place: GuestPlace::default() };
