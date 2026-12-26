@@ -763,7 +763,7 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
     }
     // One place offers Buy, Sell and Make an offer at a time: the held dock on tall phones and
     // tablets, the in-page switcher where the dock would cover a short screen or beside the rail.
-    const switcher = page.locator(".item-detail__intent-links");
+    const switcher = page.locator("[data-market-intents]");
     if (width < 1280 && height > 768) {
       await expect(dock).toBeVisible();
       await expect(dock.locator("a, button").first()).toBeInViewport({ ratio: 1 });

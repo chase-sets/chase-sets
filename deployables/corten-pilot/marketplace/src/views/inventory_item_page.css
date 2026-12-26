@@ -169,12 +169,6 @@
   width: 100%;
   box-sizing: border-box;
 }
-/* The history filter that is shown. */
-.choice[aria-current="page"] {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  border-color: var(--color-primary);
-}
 /* A row's title with how many at its end. */
 .lead {
   justify-content: space-between;

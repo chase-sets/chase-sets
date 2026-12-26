@@ -14,6 +14,7 @@ use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::{Callout, CalloutApart, CalloutBeside},
+    numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
     ui::{
@@ -68,15 +69,15 @@ pub(super) fn language(t: InventoryMsg, code: &str) -> String {
 }
 
 /// The acquisition cost (`displayCost`).
-fn cost(t: InventoryMsg, item: &InventoryItem) -> String {
+fn cost(t: InventoryMsg, item: &InventoryItem) -> MoneyDisplay {
     let Some(amount) = item.acquisition_cost_amount.as_deref().filter(|a| !a.is_empty()) else {
-        return t.list_not_set().to_owned();
+        return MoneyDisplay::Fallback(t.list_not_set().to_owned());
     };
     let currency = item.acquisition_cost_currency_code.as_deref().and_then(|c| Currency::parse(c.trim()));
     match (platform::money::decimal(amount), currency) {
-        (Some(decimal), Some(currency)) => t.money(decimal, currency).to_string(),
-        (_, Some(_)) => amount.to_owned(),
-        _ => t.list_acquisition_cost_currency_not_recorded(amount).to_string(),
+        (Some(decimal), Some(currency)) => MoneyDisplay::Formatted(t.money(decimal, currency).to_string()),
+        (_, Some(_)) => MoneyDisplay::Fallback(amount.to_owned()),
+        _ => MoneyDisplay::Fallback(t.list_acquisition_cost_currency_not_recorded(amount).to_string()),
     }
 }
 

@@ -16,6 +16,7 @@ use platform::{
     callout::Callout,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        chip::{Chip, Chips},
         steps::{Step, StepState, Steps, StepsLayout},
     },
 };
@@ -136,10 +137,10 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
             }
             <section class={Section} aria-labelledby="channels-connections">
                 <h2 id="channels-connections" class={PartTitle}>{t.connections_section_title()}</h2>
-                <nav class={Filter} aria-label={p.channels_filter()}>
+                <nav class={Chips {}} aria-label={p.channels_filter()}>
                     for status in statuses {
                         <a
-                            class={Choice}
+                            class={Chip {}}
                             href={url::Channels { place: ListPlace::of(status) }}
                             aria-current={if status == current { Some("page") } else { None }}
                         >

@@ -6974,7 +6974,7 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
         "the market summary styles only its price: {html}"
     );
     assert!(page.contains("Best available listing $389.00 Card Vault \u{b7} 2 available"), "{page}");
-    assert!(html.contains("intent-links"), "the market intent rail has a named hierarchy hook: {html}");
+    assert!(html.contains("data-market-intents"), "the market intent rail has a named hierarchy hook: {html}");
     assert!(html.contains(r#"id="item-choice-intent-buy""#), "the current buy intent remains addressable: {html}");
     // The book: the buyable listings in the API's order, the lowest marked, the limit shown.
     assert!(page.contains("3 active listings"), "{page}");
@@ -9905,7 +9905,7 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
         assert!(!html.contains("Save search") && !html.contains("Save this search"), "{path}: {html}");
     }
     let chip = html
-        .split_once(r#"<a class="search-page__chip" href="/categories/singles-x1">"#)
+        .split_once(r#"<a class="chip__chip" href="/categories/singles-x1">"#)
         .and_then(|(_, rest)| rest.split_once("</a>"))
         .map(|(contents, _)| contents)
         .expect("the landing links to Singles");

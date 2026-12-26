@@ -7,9 +7,10 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{outline, primary},
+    callout::{Callout, CalloutApart},
+    numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -110,6 +111,10 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
     let here = url::Feedback { filters: chosen.filters(), after_write: None };
     let export = url::Export { filters: chosen.filters() };
     let m = &screen.metrics;
+    let rating = m
+        .average_rating
+        .clone()
+        .map_or_else(|| MoneyDisplay::Fallback(t.fb_not_set().to_owned()), MoneyDisplay::Formatted);
     html! {
         <crate::views::PageHeader eyebrow={t.fb_eyebrow()} title={t.fb_title()} description={t.fb_description()} />
         if let Some(refusal) = &screen.refusal {
@@ -124,7 +129,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
             <Stat label={t.fb_reviewed()} value={m.reviewed_count} note="" tone={StatTone::Neutral} />
             <Stat
                 label={t.fb_average_rating()}
-                value={m.average_rating.as_deref().unwrap_or(t.fb_not_set())}
+                value={html! { <StatValue value={&rating} /> }}
                 note=""
                 tone={StatTone::Neutral}
             />

@@ -1,7 +1,7 @@
 //! Seller Desk proceeds turnaround: one plain headline, the money in each state per currency, and
 //! the measurement behind a fold. A hop reads Unknown only when no attributed cents cover it.
 use corten::{i18n::Decimal, prelude::*, style::Class};
-use platform::callout::Callout;
+use platform::{callout::Callout, numeric_value::NumericValue};
 
 use super::Fold;
 use crate::{
@@ -163,18 +163,18 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                             <dl class={Facts}>
                                 <div>
                                     <dt>{t.waiting()}</dt>
-                                    <dd data-turnaround="waiting">{money(t, &report.waiting_cents, &report.currency_code)}</dd>
+                                    <dd data-turnaround="waiting"><NumericValue value={&money(t, &report.waiting_cents, &report.currency_code)} /></dd>
                                 </div>
                                 <div>
                                     <dt>{t.in_lots()}</dt>
                                     <dd data-turnaround="in-lots">
-                                        {money(t, &report.in_lots_unpublished_cents, &report.currency_code)}
+                                        <NumericValue value={&money(t, &report.in_lots_unpublished_cents, &report.currency_code)} />
                                     </dd>
                                 </div>
                                 <div>
                                     <dt>{t.published()}</dt>
                                     <dd data-turnaround="published">
-                                        {money(t, &report.published_cents, &report.currency_code)}
+                                        <NumericValue value={&money(t, &report.published_cents, &report.currency_code)} />
                                     </dd>
                                 </div>
                             </dl>
@@ -222,7 +222,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                     if cents(&report.untimed_cents) > 0 {
                                         <div>
                                             <dt>{t.untimed()}</dt>
-                                            <dd>{money(t, &report.untimed_cents, &report.currency_code)}</dd>
+                                            <dd><NumericValue value={&money(t, &report.untimed_cents, &report.currency_code)} /></dd>
                                         </div>
                                     }
                                 </dl>

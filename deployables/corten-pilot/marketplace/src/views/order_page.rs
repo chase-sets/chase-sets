@@ -16,6 +16,7 @@ use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
     glyphs,
+    numeric_value::NumericValue,
     surface::{Elevation, Surface},
     theme::gap_1,
     ui::{
@@ -288,17 +289,17 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, side: Side, order: &'
             <dl class={(Facts, CardFacts)}>
                 <div>
                     <dt class={Muted}>{t.list_quantity()}</dt>
-                    <dd class={Strong}>{order.total_quantity}</dd>
+                    <dd class={Strong}><NumericValue value={&order.total_quantity.to_string()} /></dd>
                 </div>
                 <div>
                     // On a sale the total is the buyer's, with their shipping and tax: not the seller's money.
                     <dt class={Muted}>{if side == Side::Seller { p.orders_buyer_total() } else { t.list_total() }}</dt>
-                    <dd class={Strong}>{&usd(t, &order.total_amount)}</dd>
+                    <dd class={Strong}><NumericValue value={&usd(t, &order.total_amount)} /></dd>
                 </div>
                 if side == Side::Seller {
                     <div>
                         <dt class={Muted}>{p.order_you_get()}</dt>
-                        <dd class={Strong}>{&usd(t, &order.seller_payout_amount)}</dd>
+                        <dd class={Strong}><NumericValue value={&usd(t, &order.seller_payout_amount)} /></dd>
                     </div>
                 }
             </dl>
@@ -845,7 +846,7 @@ fn Line<'a>(t: OrdersMsg, p: Pilot, side: Side, line: &'a OrderLine) -> impl Ren
         <article class={LineItem}>
             <div class={LineHead}>
                 <h3 class={Strong}>{&line.item_title}</h3>
-                <p class={Amount}>{&usd(t, &line.line_total_amount)}</p>
+                <p class={Amount}><NumericValue value={&usd(t, &line.line_total_amount)} /></p>
             </div>
             if let Some(subtitle) = &line.item_subtitle {
                 <p class={Muted}>{subtitle}</p>
@@ -881,12 +882,12 @@ fn Sums<'a>(lines: Vec<(&'a str, String)>, total: (&'a str, String)) -> impl Ren
             for (label, value) in lines.iter() {
                 <div>
                     <dt>{*label}</dt>
-                    <dd>{value}</dd>
+                    <dd><NumericValue value={value} /></dd>
                 </div>
             }
             <div class={Sum}>
                 <dt>{total.0}</dt>
-                <dd>{&total.1}</dd>
+                <dd><NumericValue value={&total.1} /></dd>
             </div>
         </dl>
     }
@@ -936,12 +937,12 @@ fn PaidWith<'a>(t: OrdersMsg, p: Pilot, paid: &'a Paid) -> impl Render {
                 if let Some(fee) = &fee {
                     <div>
                         <dt>{p.order_checkout_fee()}</dt>
-                        <dd>{fee}</dd>
+                        <dd><NumericValue value={fee} /></dd>
                     </div>
                 }
                 <div class={Sum}>
                     <dt>{p.order_you_paid()}</dt>
-                    <dd>{&amount}</dd>
+                    <dd><NumericValue value={&amount} /></dd>
                 </div>
             </dl>
         }

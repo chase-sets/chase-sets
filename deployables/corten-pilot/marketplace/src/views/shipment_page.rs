@@ -21,6 +21,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
+    numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
         accordion::Accordion,
@@ -164,10 +165,10 @@ fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -
 }
 
 /// A fact: its label and its value.
-type Fact = (String, String);
+type Fact = (String, MoneyDisplay);
 
 fn fact(label: &str, value: impl Into<String>) -> Fact {
-    (label.trim_end().trim_end_matches(':').to_owned(), value.into())
+    (label.trim_end().trim_end_matches(':').to_owned(), MoneyDisplay::Fallback(value.into()))
 }
 
 /// "Required" or "Not required" (`formatPostagePolicyRequirement`).
@@ -656,7 +657,8 @@ fn Shipping<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail, side: Side) ->
         }
         facts.push(fact(p.shipment_label(), label_state(p, &s.label_status)));
         if let Some(cents) = s.postage_amount_cents {
-            facts.push(fact(p.shipment_postage(), amount(t, s, Decimal::new(i128::from(cents), 2))));
+            let postage = MoneyDisplay::Formatted(amount(t, s, Decimal::new(i128::from(cents), 2)));
+            facts.push((p.shipment_postage().to_owned(), postage));
         }
     }
     if let Some(count) = s.package_count {

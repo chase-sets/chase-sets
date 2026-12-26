@@ -1,9 +1,22 @@
 use corten::prelude::*;
 
-/// The design system's numeric role, applied to the value rather than surrounding copy.
+/// The design system's numeric role, for a figure that stands alone: a price, a total, a count, a
+/// rating. An amount inside a sentence keeps the sentence's face.
 #[component(css)]
 pub fn NumericValue(value: &str) -> impl Render {
     html! { <span class={Amount}>{value}</span> }
+}
+
+/// The value of a `Stat`, whose place is already in the numeric role: a figure as it is, and words
+/// where one would stand ("None scheduled") in the face headings have.
+#[component(css = NumericValue)]
+pub fn StatValue(value: &MoneyDisplay) -> impl Render {
+    html! {
+        match value {
+            MoneyDisplay::Formatted(figure) => { {figure} }
+            MoneyDisplay::Fallback(words) => { <span class={Words}>{words}</span> }
+        }
+    }
 }
 
 /// A price display keeps track of whether formatting succeeded, so fallback text never
@@ -24,6 +37,13 @@ impl MoneyDisplay {
         match self {
             Self::Formatted(text) | Self::Fallback(text) => text,
         }
+    }
+}
+
+/// A figure that is always known.
+impl From<String> for MoneyDisplay {
+    fn from(figure: String) -> Self {
+        Self::Formatted(figure)
     }
 }
 
@@ -48,5 +68,10 @@ mod tests {
         assert_eq!(amount.to_html(), r#"<span class="numeric-value__amount">$12.50</span>"#);
         assert_eq!(fallback.to_html(), "Pending &lt;review&gt;");
         assert_eq!(fallback.text(), "Pending <review>");
+        assert_eq!(html! { <StatValue value={&amount} /> }.to_html(), "$12.50");
+        assert_eq!(
+            html! { <StatValue value={&fallback} /> }.to_html(),
+            r#"<span class="numeric-value__words">Pending &lt;review&gt;</span>"#
+        );
     }
 }

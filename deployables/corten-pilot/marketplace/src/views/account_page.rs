@@ -4,6 +4,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
+    numeric_value::NumericValue,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         card::{CardPanel, CardSize, CardSurface},
@@ -324,7 +325,7 @@ fn ListingCard<'a>(t: AccountMsg, p: Pilot, listing: &'a AccountListing) -> impl
             if let Some(options) = options_text(listing.product_summary.as_deref()) {
                 <p class={Quiet}>{&options}</p>
             }
-            <p class={Price}>{&price(t, listing)}</p>
+            <p class={Price}><NumericValue value={&price(t, listing)} /></p>
             <p class={Quiet}>{&stock}</p>
             if let Some(from) = ships_from(t, listing.ship_from_code.as_deref()) {
                 <p class={Quiet}>{&from}</p>

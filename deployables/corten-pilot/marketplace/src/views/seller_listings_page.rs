@@ -22,11 +22,13 @@ use platform::{
     callout::Callout,
     glyphs,
     ink_foil::{Density, FoilPanel},
+    numeric_value::NumericValue,
     surface::{Elevation, Surface},
     theme::gap_3,
     ui::stack::{Gap, Stack as KitStack},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        chip::{Chip, ChipRemove, Chips},
         icon::Icon,
         missing_picture::MissingPicture,
         motion::{Effect, Motion},
@@ -853,13 +855,13 @@ fn FilterForm<'a>(t: SellerListingsMsg, p: Pilot, filters: &'a Filters) -> impl 
             </p>
         </form>
         if applied {
-            <p class={Chips}>
+            <p class={Chips {}}>
                 if !filters.search.is_empty() {
-                    <a class={Chip} href={filters.without_search()}>{t.list_search_filter_chip(&filters.search)}</a>
+                    <a class={Chip {}} href={filters.without_search()}>{t.list_search_filter_chip(&filters.search)}<ChipRemove /></a>
                 }
                 if filters.status.is_some() {
-                    <a class={Chip} href={filters.without_status()}>
-                        {t.list_status_filter_chip(filter_label(t, filters.status))}
+                    <a class={Chip {}} href={filters.without_status()}>
+                        {t.list_status_filter_chip(filter_label(t, filters.status))}<ChipRemove />
                     </a>
                 }
             </p>
@@ -1080,7 +1082,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                 <dd>
                     <span class={Strong}>
                         if row.price_currency_code.is_some() {
-                            {money(t, Some(&row.price_amount), row.price_currency_code.as_deref())}
+                            <NumericValue value={&money(t, Some(&row.price_amount), row.price_currency_code.as_deref())} />
                         } else {
                             {t.list_price_incomplete()}
                         }
@@ -1146,7 +1148,9 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, fees: &'a [FeeLoc
                                         <dt>{t.list_locked_fee()}</dt>
                                         <dd>
                                             <span>
-                                                {money(t, row.marketplace_sales_fee_unit_amount.as_deref(), row.price_currency_code.as_deref())}
+                                                <NumericValue
+                                                    value={&money(t, row.marketplace_sales_fee_unit_amount.as_deref(), row.price_currency_code.as_deref())}
+                                                />
                                             </span>
                                             <span class={Hint}>
                                                 {t.list_seller_net_report(&money(t, row.seller_net_unit_amount.as_deref(), row.price_currency_code.as_deref()))}

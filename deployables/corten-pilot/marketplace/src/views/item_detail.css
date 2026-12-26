@@ -260,30 +260,6 @@
     grid-template-columns: minmax(0, 14rem);
   }
 }
-.market-col > .intent-links > a[aria-current="page"] {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
-}
-.market-col > .intent-links > a:not([aria-current="page"]) {
-  background: var(--background);
-  border: 1px solid var(--border);
-  color: var(--muted-foreground);
-}
-@media (hover: hover) {
-  .market-col > .intent-links > a:not([aria-current="page"]):hover {
-    background: var(--accent);
-    color: var(--foreground);
-  }
-}
-/* The others keep a 1px border here, so the chosen one needs more than the kit's 1px outline. */
-@media (forced-colors: active) {
-  .market-col > .intent-links > a[aria-current="page"]:not(:focus-visible) {
-    outline: 3px solid Highlight;
-    outline-offset: -3px;
-  }
-}
 .market-col {
   display: grid;
   gap: var(--space-4);

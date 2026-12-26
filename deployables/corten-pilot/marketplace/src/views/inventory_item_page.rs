@@ -18,6 +18,7 @@ use platform::{
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
+        chip::{Chip, Chips},
         icon::Icon,
         motion::{Effect, Motion},
     },
@@ -581,7 +582,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -
         <section class={Section} aria-labelledby="item-ledger-title">
             <h2 id="item-ledger-title" class={PartTitle}>{t.item_stock_ledger()}</h2>
             <nav
-                class={Row}
+                class={Chips {}}
                 aria-label={t.item_stock_ledger()}
                 data-keep-place
                 data-no-prefetch={local}
@@ -589,7 +590,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -
             >
                 <a
                     id={LedgerAll}
-                    class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
+                    class={Chip {}}
                     href={link(None)}
                     aria-current={selected.is_none().then_some("page")}
                     ref={filter.with("")}
@@ -599,7 +600,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -
                 for k in screen.kinds() {
                     <a
                         id={LedgerKind(k)}
-                        class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
+                        class={Chip {}}
                         href={link(Some(k))}
                         aria-current={(selected == Some(k)).then_some("page")}
                         ref={filter.with(k)}

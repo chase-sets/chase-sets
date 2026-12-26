@@ -383,7 +383,7 @@ pub(crate) fn FiltersForm<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::F
         if !applied.is_empty() {
             <ul class={Chips} aria-label={t.projections_filters()}>
                 for chip in &applied {
-                    <li class={Chip}>{chip}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{chip}</li>
                 }
             </ul>
         }

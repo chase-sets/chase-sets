@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkChosenFill,
   checkLocalBadges,
+  checkLocalChips,
   checkLocalPhoneSummaries,
   checkQuietOpeners,
   checkSemanticPaintFiles,
@@ -197,6 +199,43 @@ describe("Corten paint drift guard", () => {
       `${views}policy_console/views/policy_console_page.css:1: draw .tag with platform::ui::badge::Badge instead of a page's own rule.`,
       `${views}views/market_nav.css:1: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
     ]);
+  });
+
+  it("holds a page's filter pills to the platform's chip", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/search_page.css";
+    expect(
+      checkLocalChips({
+        [page]: ".chips {\n  display: flex;\n}\n/* .chip is the platform's */",
+        "deployables/corten-pilot/platform/src/ui/chip.css": ".chip { display: inline-flex; }",
+      }),
+    ).toEqual([]);
+    expect(checkLocalChips({ [page]: ".row {\n  gap: 0;\n}\n.chip:hover {\n  color: green;\n}" })).toEqual([
+      `${page}:4: draw .chip with platform::ui::chip::Chip instead of a page's own rule.`,
+    ]);
+  });
+
+  it("keeps a button's solid fill off what is only chosen", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/search_page.css";
+    expect(
+      checkChosenFill({
+        [page]: [
+          '.tab[aria-current="page"] { background: var(--color-primary-soft); }',
+          '.option[aria-selected="true"] { background: var(--color-surface); }',
+          '.steps [aria-current="step"]::before { background: var(--primary); }',
+          ".buy { background: var(--color-primary); }",
+        ].join("\n"),
+      }),
+    ).toEqual([]);
+    expect(
+      checkChosenFill({
+        [page]: [
+          ".row { gap: 0; }",
+          '.tab[aria-current="page"] { color: red; background: var(--color-primary); }',
+          '.page[aria-pressed="true"] { background-color: var(--primary); }',
+          '.option[aria-selected="true"] { background: var(--color-text); }',
+        ].join("\n"),
+      }),
+    ).toEqual([2, 3, 4].map((line) => `${page}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`));
   });
 
   it("holds the public site's statuses and tags to the kit's badge", () => {

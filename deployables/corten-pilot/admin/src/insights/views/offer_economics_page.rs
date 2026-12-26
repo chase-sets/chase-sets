@@ -3,10 +3,13 @@
 //! foregone fee is measured against, the weekly sell-through (a table that stacks on a phone, a row a
 //! block of labelled lines) and the order protection reserve.
 use corten::prelude::*;
-use platform::ui::{
-    badge::BadgeTone,
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    numeric_value::{MoneyDisplay, StatValue},
+    ui::{
+        badge::BadgeTone,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use super::{date, usd};
@@ -17,15 +20,17 @@ use crate::{
 };
 
 #[component(css = OfferEconomicsPage)]
-fn Figure<'a>(label: &'a str, value: String) -> impl Render {
-    html! { <Stat label={label} value={value.as_str()} note="" tone={StatTone::Neutral} /> }
+fn Figure<'a, V: Into<MoneyDisplay>>(label: &'a str, value: V) -> impl Render {
+    let value = value.into();
+    html! { <Stat label={label} value={html! { <StatValue value={&value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css)]
 pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
     let s = snapshot;
     let n = |v: u64| o.number(v).to_string();
-    let share = ratio_percent(s.locked_gmv_share_ratio.as_deref()).unwrap_or_else(|| o.oe_not_available().to_owned());
+    let share = ratio_percent(s.locked_gmv_share_ratio.as_deref())
+        .map_or_else(|| MoneyDisplay::Fallback(o.oe_not_available().to_owned()), MoneyDisplay::Formatted);
     let schedule = match &s.standard_schedule_source.schedule_label {
         Some(label) => o
             .oe_standard_schedule_description(crate::text::ops::OeStandardScheduleDescription {

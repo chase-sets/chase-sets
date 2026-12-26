@@ -14,6 +14,7 @@ use platform::{
     ui::{
         badge::BadgeTone,
         button::Button,
+        chip::{Chip, Chips},
         table::{CellLabel, Table as KitTable, TableLayout, TableNumeric},
     },
 };
@@ -566,13 +567,9 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                 if let Some(refusal) = unlisted {
                     <Refused t={t} refusal={refusal} sign_in={&sign_in} />
                 }
-                <nav class={Filters} aria-label={t.ww_status()}>
+                <nav class={Chips {}} aria-label={t.ww_status()}>
                     for (status, href, on) in &filters {
-                        if *on {
-                            <a class={small::primary()} href={href} aria-current="page">{status_label(t, status)}</a>
-                        } else {
-                            <a class={small::outline()} href={href}>{status_label(t, status)}</a>
-                        }
+                        <a class={Chip {}} href={href} aria-current={on.then_some("page")}>{status_label(t, status)}</a>
                     }
                 </nav>
                 if screen.adjustments.is_empty() {

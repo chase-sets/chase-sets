@@ -9,6 +9,7 @@ use corten::{
 };
 use platform::{
     buttons::primary,
+    numeric_value::{MoneyDisplay, NumericValue, StatValue},
     ui::{
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -83,8 +84,9 @@ fn granularity_label(o: Ops, granularity: &str) -> &'static str {
 }
 
 #[component(css = OpsDashboardPage)]
-fn Figure<'a>(label: &'a str, value: String) -> impl Render {
-    html! { <Stat label={label} value={value.as_str()} note="" tone={StatTone::Neutral} /> }
+fn Figure<'a, V: Into<MoneyDisplay>>(label: &'a str, value: V) -> impl Render {
+    let value = value.into();
+    html! { <Stat label={label} value={html! { <StatValue value={&value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css = OpsDashboardPage)]
@@ -141,7 +143,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
     let f = url::View::FIELDS;
     let s = &screen.summary;
     let n = |v: u64| o.number(v).to_string();
-    let na = || o.od_not_available().to_owned();
+    let na = || MoneyDisplay::Fallback(o.od_not_available().to_owned());
     let when = |at: &str| {
         parse_timestamp(at).map_or_else(|| at.to_owned(), |w| o.date_time(w, DateStyle::Medium, TimeStyle::Short).to_string())
     };
@@ -194,11 +196,11 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                 <dl class={KitStats { surface: StatsSurface::Cards }}>
                     <Figure
                         label={o.od_sell_through_rate()}
-                        value={ratio_percent(s.liquidity.sell_through_rate.as_deref()).unwrap_or_else(na)}
+                        value={ratio_percent(s.liquidity.sell_through_rate.as_deref()).map_or_else(na, MoneyDisplay::Formatted)}
                     />
                     <Figure
                         label={o.od_median_spread()}
-                        value={s.liquidity.median_spread_amount.as_deref().map_or_else(na, |a| usd(o, a))}
+                        value={s.liquidity.median_spread_amount.as_deref().map_or_else(na, |a| usd(o, a).into())}
                     />
                     <Figure label={o.od_spread_sample_count()} value={n(s.liquidity.spread_sample_count)} />
                 </dl>
@@ -232,7 +234,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_gmv()}</CellLabel>
-                                                {usd(o, &item.gmv_amount)}
+                                                <NumericValue value={&usd(o, &item.gmv_amount)} />
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_trade_count()}</CellLabel>
@@ -286,18 +288,20 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_tape_gmv()}</CellLabel>
-                                                {usd(o, &run.tape_gmv_amount)}
+                                                <NumericValue value={&usd(o, &run.tape_gmv_amount)} />
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_ledger_sale_total()}</CellLabel>
-                                                {usd(o, &run.ledger_sale_amount)}
+                                                <NumericValue value={&usd(o, &run.ledger_sale_amount)} />
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_delta()}</CellLabel>
-                                                {match ratio_percent(run.delta_ratio.as_deref()) {
-                                                    Some(ratio) => format!("{} ({ratio})", usd(o, &run.delta_amount)),
-                                                    None => usd(o, &run.delta_amount),
-                                                }}
+                                                <NumericValue
+                                                    value={&match ratio_percent(run.delta_ratio.as_deref()) {
+                                                        Some(ratio) => format!("{} ({ratio})", usd(o, &run.delta_amount)),
+                                                        None => usd(o, &run.delta_amount),
+                                                    }}
+                                                />
                                             </td>
                                             <td>
                                                 <CellLabel>{o.od_completed_at()}</CellLabel>

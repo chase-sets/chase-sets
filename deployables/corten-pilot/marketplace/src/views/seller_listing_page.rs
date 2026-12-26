@@ -17,6 +17,7 @@ use corten::{
 };
 use platform::{
     buttons::{destructive, outline, primary},
+    numeric_value::MoneyDisplay,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -546,7 +547,9 @@ fn Fact<'a, V: Render>(label: &'a str, value: V, note: Option<&'a str>) -> impl 
 fn Summary<'a>(t: SellerListingMsg, p: Pilot, clock: Clock, listing: &'a SellerListing) -> impl Render {
     let l = listing;
     let currency = l.price_currency_code.as_deref();
-    let or_not_set = |amount: Option<String>| amount.unwrap_or_else(|| p.listing_page_not_set().to_owned());
+    let or_not_set = |amount: Option<String>| {
+        amount.map_or_else(|| MoneyDisplay::Fallback(p.listing_page_not_set().to_owned()), MoneyDisplay::Formatted)
+    };
     let contribution = l
         .shipping_allowance_percentage_bps
         .filter(|bps| *bps > 0)
@@ -1073,13 +1076,13 @@ fn FeeHistory<'a>(
                                 }
                                 <dl class={Facts}>
                                     if let Some(price) = money(t, e.price_amount.as_deref().or(Some(&listing.price_amount)), currency(e)) {
-                                        <Fact label={p.listing_page_price()} value={price} note={None} />
+                                        <Fact label={p.listing_page_price()} value={MoneyDisplay::from(price)} note={None} />
                                     }
                                     if let Some(fee) = money(t, e.marketplace_sales_fee_unit_amount.as_deref(), currency(e)) {
-                                        <Fact label={p.listing_page_sales_fee()} value={fee} note={None} />
+                                        <Fact label={p.listing_page_sales_fee()} value={MoneyDisplay::from(fee)} note={None} />
                                     }
                                     if let Some(net) = money(t, e.seller_net_unit_amount.as_deref(), currency(e)) {
-                                        <Fact label={p.listing_page_you_get()} value={net} note={None} />
+                                        <Fact label={p.listing_page_you_get()} value={MoneyDisplay::from(net)} note={None} />
                                     }
                                     if let Some(cap) = e.quantity_cap {
                                         <Fact label={p.listing_page_quantity()} value={cap} note={None} />

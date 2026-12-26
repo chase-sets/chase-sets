@@ -191,6 +191,40 @@ export function checkLocalBadges(sources) {
   return violations;
 }
 
+/** A choice drawn as a pill is the platform's, so what is chosen looks the same on every page. */
+export function checkLocalChips(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!badgeApps.some((app) => file.startsWith(app))) continue;
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/\.chip(?![\w-])/g)) {
+      const line = rules.slice(0, rule.index).split("\n").length;
+      violations.push(`${file}:${line}: draw .chip with platform::ui::chip::Chip instead of a page's own rule.`);
+    }
+  }
+  return violations;
+}
+
+/**
+ * What is chosen is soft primary or raised. A solid fill is what a button that does something looks
+ * like, so a filter or a page number filled that way reads as the page's main action. A step is
+ * where someone is, not a choice.
+ */
+export function checkChosenFill(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const [rule, selector, styles] of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      if (!/\[aria-(?:current|pressed|selected)\b/.test(selector) || /\[aria-current="step"\]/.test(selector)) continue;
+      const fill = /(?:^|[;\s])background(?:-color)?\s*:\s*var\(--(?:primary|color-primary|color-text|foreground)\)/;
+      if (!fill.test(styles)) continue;
+      const line = rules.slice(0, rules.indexOf(rule) + selector.search(/\S/)).split("\n").length;
+      violations.push(`${file}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`);
+    }
+  }
+  return violations;
+}
+
 /** The summary folded above a page's work on a phone is the kit's, so all of them open, wrap and hide alike. */
 export function checkLocalPhoneSummaries(sources) {
   return Object.entries(sources).flatMap(([file, source]) => {
@@ -336,6 +370,8 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkSharedHoverFill(readAppStyles(rootDir)),
     ...checkTouchHover({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalBadges(styles),
+    ...checkLocalChips(styles),
+    ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalPhoneSummaries(styles),
   ].sort();
   return {

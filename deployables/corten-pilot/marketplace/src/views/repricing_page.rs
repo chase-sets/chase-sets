@@ -15,8 +15,10 @@ use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
+    numeric_value::NumericValue,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        chip::{Chip, Chips},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         visually_hidden::VisuallyHidden,
     },
@@ -1159,7 +1161,9 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                                         />
                                     </td>
                                     <td class={Number} data-label={t.editor_preview_price()}>
-                                        {money(t, trace.target_price_amount.as_deref().unwrap_or(&trace.current_price_amount), rule_currency(run, trace.rule_index))}
+                                        <NumericValue
+                                            value={&money(t, trace.target_price_amount.as_deref().unwrap_or(&trace.current_price_amount), rule_currency(run, trace.rule_index))}
+                                        />
                                         if let Some(reason) = shipping_benefit(t, trace, rule_currency(run, trace.rule_index)) {
                                             <span class={Hint}>{reason}</span>
                                         }
@@ -1779,16 +1783,16 @@ fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> 
                         <Stat label={name.as_str()} value={value.as_str()} note="" tone={StatTone::Neutral} />
                     }
                 </dl>
-                <nav class={Chips} aria-label={t.activity_filters_label()}>
+                <nav class={Chips {}} aria-label={t.activity_filters_label()}>
                     <a
-                        class={(outline(), Chip)}
+                        class={Chip {}}
                         href={&at(None, None)}
                         aria-current={screen.filter.is_none().then_some("true")}
                     >
                         {t.activity_filter_all()}
                     </a>
                     for (href, label, current) in &chips {
-                        <a class={(outline(), Chip)} href={href} aria-current={current.then_some("true")}>
+                        <a class={Chip {}} href={href} aria-current={current.then_some("true")}>
                             {label}
                         </a>
                     }
@@ -1846,7 +1850,7 @@ fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> 
                                     />
                                 </td>
                                 <td class={Number} data-label={t.activity_column_price()}>
-                                    {price(t, &row.trace, currency(row.trace.rule_index))}
+                                    <NumericValue value={&price(t, &row.trace, currency(row.trace.rule_index))} />
                                     if let Some(reason) = shipping_benefit(t, &row.trace, currency(row.trace.rule_index)) {
                                         <span class={Hint}>{reason}</span>
                                     }

@@ -17,6 +17,7 @@ use platform::{
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
+        chip::{Chip, ChipRemove, Chips},
         icon::Icon,
         input::Input,
         missing_picture::MissingPicture,
@@ -385,17 +386,17 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                     </a>
                 </div>
                 if !chips.is_empty() {
-                    <ul class={Chips} aria-label={t.page_filters()}>
+                    <ul class={Chips {}} aria-label={t.page_filters()}>
                         for chip in &chips {
                             <li>
                                 <a
-                                    class={Chip}
+                                    class={Chip {}}
                                     href={&chip.href}
                                     aria-label={&t.page_remove_filter(&chip.label).to_string()}
                                     data-keep-place
                                     on:click={handlers::refine(event, target, fallback.clone())}
                                 >
-                                    {&chip.label}<span class={Remove} aria-hidden="true">"×"</span>
+                                    {&chip.label}<ChipRemove />
                                 </a>
                             </li>
                         }
@@ -634,10 +635,10 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
         });
     html! {
         <div class={Hero}>
-            <ul class={Chips} aria-label={t.page_browse_categories()}>
+            <ul class={Chips {}} aria-label={t.page_browse_categories()}>
                 <li>
                     <a
-                        class={Chip}
+                        class={Chip {}}
                         href={&category_destination("", terms)}
                         aria-current={screen.category.is_empty().then_some("true")}
                     >
@@ -647,7 +648,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                 </li>
                 for category in screen.categories.iter().take(FEATURED) {
                     <li>
-                        <a class={Chip} href={&category_destination(&category.category.slug, terms)}>
+                        <a class={Chip {}} href={&category_destination(&category.category.slug, terms)}>
                             <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
                             <ToldApart category={category} />
                         </a>
@@ -708,10 +709,10 @@ fn ChooseCategory<'a>(p: Pilot, screen: &'a SearchScreen) -> impl Render {
         if let Some(first) = sharing.first() {
             <div class={Choose}>
                 <p id={ChooseCategoryId}>{p.search_shared_category(&first.category.name)}</p>
-                <ul class={Chips} aria-labelledby={ChooseCategoryId}>
+                <ul class={Chips {}} aria-labelledby={ChooseCategoryId}>
                     for category in &sharing {
                         <li>
-                            <a class={Chip} href={&category_destination(&category.category.slug, &screen.terms)}>
+                            <a class={Chip {}} href={&category_destination(&category.category.slug, &screen.terms)}>
                                 <ToldApart category={category} />
                             </a>
                         </li>
@@ -1122,10 +1123,10 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
             if !screen.categories.is_empty() {
                 <div class={Choose}>
                     <p id={TryCategoriesId} class={Strong}>{t.page_browse_categories()}</p>
-                    <ul class={Chips} aria-labelledby={TryCategoriesId}>
+                    <ul class={Chips {}} aria-labelledby={TryCategoriesId}>
                         for category in screen.categories.iter().take(FEATURED).take(3) {
                             <li>
-                                <a class={Chip} href={&category_destination(&category.category.slug, &Terms::default())}>
+                                <a class={Chip {}} href={&category_destination(&category.category.slug, &Terms::default())}>
                                     <ToldApart category={category} />
                                 </a>
                             </li>

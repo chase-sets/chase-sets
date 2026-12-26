@@ -111,10 +111,13 @@
   color: var(--color-text-secondary);
 }
 @media (hover: hover) {
-  .status-rail > div:is(:hover, :focus-within, :has([aria-current])) {
+  .status-rail > div:hover {
     border-color: var(--color-primary);
-    background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
   }
+}
+.status-rail > div:has([aria-current]) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
 }
 .status-rail .hint {
   grid-column: 1 / -1;
@@ -182,7 +185,6 @@
 }
 .actions,
 .row,
-.chips,
 .pages {
   display: flex;
   flex-wrap: wrap;
@@ -268,21 +270,6 @@
   display: grid;
   gap: var(--space-3);
   grid-template-columns: minmax(0, 1fr);
-}
-.chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-full);
-  color: var(--color-text);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-.chip::after {
-  content: "\00d7";
-  margin-inline-start: var(--space-2);
 }
 .listings {
   display: grid;

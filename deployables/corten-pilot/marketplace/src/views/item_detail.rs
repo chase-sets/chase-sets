@@ -11,7 +11,7 @@ use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
     chart::{self, Chart, TimeSeries},
-    numeric_value::MoneyDisplay,
+    numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -831,7 +831,12 @@ fn SalesRead<'a>(
     let label = t.panel_chart_label(title).to_string();
     html! {
         <dl class={KitStats { surface: StatsSurface::Cards }}>
-            <Stat label={t.panel_spread_label()} value={&spread} note={spread_note.as_deref()} tone={StatTone::Neutral} />
+            <Stat
+                label={t.panel_spread_label()}
+                value={html! { <StatValue value={&spread} /> }}
+                note={spread_note.as_deref()}
+                tone={StatTone::Neutral}
+            />
         </dl>
         for group in &groups {
             <section class={SalesGroup}>
@@ -841,19 +846,19 @@ fn SalesRead<'a>(
                 <dl class={KitStats { surface: StatsSurface::Cards }}>
                     <Stat
                         label={t.panel_last_sold_label()}
-                        value={&group.sold.0}
+                        value={html! { <StatValue value={&group.sold.0} /> }}
                         note={group.sold.1.as_deref()}
                         tone={StatTone::Neutral}
                     />
                     <Stat
                         label={t.panel_median30d_label()}
-                        value={&group.m30.0}
+                        value={html! { <StatValue value={&group.m30.0} /> }}
                         note={group.m30.1.as_str()}
                         tone={StatTone::Neutral}
                     />
                     <Stat
                         label={t.panel_median90d_label()}
-                        value={&group.m90.0}
+                        value={html! { <StatValue value={&group.m90.0} /> }}
                         note={group.m90.1.as_str()}
                         tone={StatTone::Neutral}
                     />
@@ -1077,7 +1082,11 @@ fn Intent<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
         analytics::railIntent(changed, market.as_str(), workflow, selection, screen.rail_viewer(), "desktop_rail")
     };
     html! {
-        <nav class={(SegmentedLinks { width: SegmentedWidth::Fill }, IntentLinks)} aria-label={t.page_choose_market_intent()}>
+        <nav
+            class={SegmentedLinks { width: SegmentedWidth::Fill }}
+            aria-label={t.page_choose_market_intent()}
+            data-market-intents
+        >
             <a
                 id={(ItemChoiceId, "-intent-buy")}
                 data-keep-place

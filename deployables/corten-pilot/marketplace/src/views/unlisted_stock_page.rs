@@ -4,10 +4,12 @@
 //! JavaScript; its list and page buttons keep the prices typed.
 use corten::{i18n::Currency, prelude::*};
 use platform::{
+    buttons::outline,
     callout::Callout,
     glyphs,
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
+        chip::{Chip, Chips},
         icon::Icon,
     },
 };
@@ -357,15 +359,16 @@ fn NotKept<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
     }
 }
 
-/// To another list or page: a button that keeps the prices typed first, or a link when there is
-/// nothing to keep.
+/// To another list (a chip, `current` for the one shown) or another page of this one: a button that
+/// keeps the prices typed first, or a link when there is nothing to keep.
 #[component(css = UnlistedStockPage)]
-fn Go<'a>(screen: &'a StockScreen, view: StockView, offset: u64, current: bool, label: &'a str) -> impl Render {
-    let current = current.then_some("page");
+fn Go<'a>(screen: &'a StockScreen, view: StockView, offset: u64, list: Option<bool>, label: &'a str) -> impl Render {
+    let current = (list == Some(true)).then_some("page");
+    let look = (list.is_none().then(outline), list.is_some().then_some(Chip {}));
     html! {
         if screen.editable() {
             <button
-                class={Tab}
+                class={look}
                 type="submit"
                 name={StockForm::FIELDS.go}
                 value={format!("{}.{offset}", view.param())}
@@ -374,7 +377,7 @@ fn Go<'a>(screen: &'a StockScreen, view: StockView, offset: u64, current: bool, 
                 {label}
             </button>
         } else {
-            <a class={Tab} href={url::UnlistedStock { place: Place::of(view, offset) }} aria-current={current}>{label}</a>
+            <a class={look} href={url::UnlistedStock { place: Place::of(view, offset) }} aria-current={current}>{label}</a>
         }
     }
 }
@@ -383,11 +386,11 @@ fn Go<'a>(screen: &'a StockScreen, view: StockView, offset: u64, current: bool, 
 fn Tabs<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl Render {
     let views = StockView::ALL.into_iter().filter(|view| review.views.of(*view).items > 0);
     html! {
-        <nav class={Lists} aria-label={p.unlisted_stock_lists()}>
+        <nav class={Chips {}} aria-label={p.unlisted_stock_lists()}>
             for view in views {
                 let count = p.number(review.views.of(view).items);
                 let label = p.unlisted_stock_list(pilot::UnlistedStockList { name: view_name(p, view), count }).to_string();
-                <Go screen={screen} view={view} offset={0} current={view == screen.view} label={&label} />
+                <Go screen={screen} view={view} offset={0} list={Some(view == screen.view)} label={&label} />
             }
         </nav>
     }
@@ -404,7 +407,7 @@ fn Pages<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl
                         screen={screen}
                         view={screen.view}
                         offset={offset.saturating_sub(PAGE)}
-                        current={false}
+                        list={None}
                         label={p.inventory_previous()}
                     />
                 }
@@ -416,7 +419,7 @@ fn Pages<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl
                     })}
                 </span>
                 if offset + PAGE < total {
-                    <Go screen={screen} view={screen.view} offset={offset + PAGE} current={false} label={p.inventory_next()} />
+                    <Go screen={screen} view={screen.view} offset={offset + PAGE} list={None} label={p.inventory_next()} />
                 }
             </nav>
         }

@@ -39,14 +39,10 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.actions,
-.filters {
+.actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-.filters > a {
-  min-inline-size: 2.75rem;
 }
 /* A status keeps its words on one line; the column widens instead. */
 .whole {

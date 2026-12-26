@@ -15,6 +15,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
+    numeric_value::{MoneyDisplay, NumericValue, StatValue},
     surface::{Elevation, Surface},
     ui::{
         accordion::Accordion,
@@ -598,10 +599,10 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
     let forecast = c.listing_count > 0;
     let risk = |c: &HealthCount| {
         if c.listing_count == 0 {
-            (p.health_risk_none().to_owned(), String::new())
+            (MoneyDisplay::Fallback(p.health_risk_none().to_owned()), String::new())
         } else {
             (
-                p.health_listings(c.listing_count).to_string(),
+                MoneyDisplay::Fallback(p.health_listings(c.listing_count).to_string()),
                 format!("{}, {}", p.health_items(c.unit_count), w.money(&c.value_amount, currency)),
             )
         }
@@ -615,6 +616,7 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
         summary.expected_sales.listing_count.filter(|n| n.is_finite()).map(|n| {
             p.health_sales_note(pilot::HealthSalesNote { expected: &w.number(n, 1), count: c.listing_count }).to_string()
         });
+    let wait = MoneyDisplay::Fallback(summary.expected_wait.median_days.map_or_else(|| w.missing(), |d| w.days(d)));
     let slowest = summary.expected_wait.p90_days.filter(|d| *d >= 1.0).map(|d| p.health_wait_note(&w.days(d)).to_string());
     html! {
         <div class={Tight} data-pricing-health-currency={currency}>
@@ -643,7 +645,7 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
                     />
                     <Stat
                         label={p.health_wait()}
-                        value={summary.expected_wait.median_days.map_or_else(|| w.missing(), |d| w.days(d))}
+                        value={html! { <StatValue value={&wait} /> }}
                         note={slowest.as_deref().unwrap_or_default()}
                         tone={StatTone::Neutral}
                     />
@@ -657,13 +659,13 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
                     }
                     <Stat
                         label={p.health_slow()}
-                        value={&slow.0}
+                        value={html! { <StatValue value={&slow.0} /> }}
                         note={&slow.1}
                         tone={tone(summary.value_at_risk.slow.listing_count)}
                     />
                     <Stat
                         label={p.health_hopeless()}
-                        value={&hopeless.0}
+                        value={html! { <StatValue value={&hopeless.0} /> }}
                         note={&hopeless.1}
                         tone={tone(summary.value_at_risk.hopeless.listing_count)}
                     />
@@ -828,15 +830,22 @@ fn Goals<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> imp
     }
 }
 
-/// A figure of each currency, a line each, or that there is none.
+/// A value of each currency, a line each, or that there is none. A wait is said in words ("Under a
+/// day"); the others are figures.
 #[component(css = PricingHealthPage)]
-fn Each(w: Words, values: Vec<String>) -> impl Render {
+fn Each(w: Words, waits: bool, values: Vec<String>) -> impl Render {
     html! {
         if values.is_empty() {
             <span>{w.p.health_not_available()}</span>
         }
         for value in values {
-            <span class={Line}>{value}</span>
+            <span class={Line}>
+                if waits {
+                    {value}
+                } else {
+                    <NumericValue value={&value} />
+                }
+            </span>
         }
     }
 }
@@ -881,16 +890,17 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
                             <th scope="row" class={GoalCell}>{p.health_goal_now()}</th>
                             <td>
                                 <CellLabel>{p.health_value()}</CellLabel>
-                                <Each w={w} values={each(Some(now), |cur, c| Some(w.money(&c.modeled_value_amount, cur)))} />
+                                <Each w={w} waits={false} values={each(Some(now), |cur, c| Some(w.money(&c.modeled_value_amount, cur)))} />
                             </td>
                             <td>
                                 <CellLabel>{p.health_wait()}</CellLabel>
-                                <Each w={w} values={each(Some(now), |_, c| c.expected_wait.median_days.map(|d| w.days(d)))} />
+                                <Each w={w} waits={true} values={each(Some(now), |_, c| c.expected_wait.median_days.map(|d| w.days(d)))} />
                             </td>
                             <td>
                                 <CellLabel>{p.health_profit()}</CellLabel>
                                 <Each
                                     w={w}
+                                    waits={false}
                                     values={each(Some(now), |cur, c| c.profit_per_day.value.map(|v| w.money_of(v, cur)))}
                                 />
                             </td>
@@ -921,15 +931,15 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
                         <dl class={Pairs}>
                             <Fact
                                 label={p.health_comparison_covered()}
-                                value={html! { <Each w={w} values={each(c.coverage.as_ref(), |_, v| Some(w.percent(Some(*v))))} /> }}
+                                value={html! { <Each w={w} waits={false} values={each(c.coverage.as_ref(), |_, v| Some(w.percent(Some(*v))))} /> }}
                             />
                             <Fact
                                 label={p.health_comparison_tenth()}
-                                value={html! { <Each w={w} values={each(c.p90_wait_days.as_ref(), |_, v| v.map(|d| w.days(d)))} /> }}
+                                value={html! { <Each w={w} waits={true} values={each(c.p90_wait_days.as_ref(), |_, v| v.map(|d| w.days(d)))} /> }}
                             />
                             <Fact
                                 label={p.health_edge()}
-                                value={html! { <Each w={w} values={each(c.bound_status_count.as_ref(), |_, v| Some(w.number(*v, 0)))} /> }}
+                                value={html! { <Each w={w} waits={false} values={each(c.bound_status_count.as_ref(), |_, v| Some(w.number(*v, 0)))} /> }}
                             />
                             if let Some(held) = w.counted(&c.held_reasons, |r| w.held(r)) {
                                 <Fact label={p.health_comparison_held()} value={held} />
@@ -965,15 +975,15 @@ fn Candidate<'a>(w: Words, data: &'a PricingHealth, c: &'a HealthCandidate, targ
                 "completed" => {
                     <td>
                         <CellLabel>{p.health_value()}</CellLabel>
-                        <Each w={w} values={each(c.value.as_ref(), |cur, v| Some(w.money(v, cur)))} />
+                        <Each w={w} waits={false} values={each(c.value.as_ref(), |cur, v| Some(w.money(v, cur)))} />
                     </td>
                     <td>
                         <CellLabel>{p.health_wait()}</CellLabel>
-                        <Each w={w} values={each(c.median_wait_days.as_ref(), |_, v| v.map(|d| w.days(d)))} />
+                        <Each w={w} waits={true} values={each(c.median_wait_days.as_ref(), |_, v| v.map(|d| w.days(d)))} />
                     </td>
                     <td>
                         <CellLabel>{p.health_profit()}</CellLabel>
-                        <Each w={w} values={each(c.profit_per_day.as_ref(), |cur, v| v.map(|v| w.money_of(v, cur)))} />
+                        <Each w={w} waits={false} values={each(c.profit_per_day.as_ref(), |cur, v| v.map(|v| w.money_of(v, cur)))} />
                     </td>
                     <td>
                         <CellLabel>{p.health_moves()}</CellLabel>

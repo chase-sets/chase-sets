@@ -15,6 +15,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
+    numeric_value::NumericValue,
     theme::gap_3,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -280,7 +281,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
                             {t.source_from_listing()}
                         </span>
                         <span class={Strong}>
-                            {money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t)}
+                            <NumericValue value={&money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t)} />
                         </span>
                         <span class={Hint}>
                             {t.list_listing_quantity(crate::text::offer_matches_msg::ListListingQuantity { visible: offer.listing_visible_quantity, cap: offer.listing_quantity_cap })}
@@ -291,7 +292,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
             <div>
                 <dt>{t.list_best_offer()}</dt>
                 <dd>
-                    <span class={Strong}>{price(t, offer)}</span>
+                    <span class={Strong}><NumericValue value={&price(t, offer)} /></span>
                     <Buyer t={t} p={p} offer={offer} />
                 </dd>
             </div>
@@ -447,7 +448,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
                         {t.source_from_inventory()}
                     </span>
                 </p>
-                <p class={Big}>{price(t, offer)}</p>
+                <p class={Big}><NumericValue value={&price(t, offer)} /></p>
                 if let Some(subtitle) = &offer.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
