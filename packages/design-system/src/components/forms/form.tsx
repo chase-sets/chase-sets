@@ -23,6 +23,7 @@ const defaultFormContext: FormContextValue = {
 
 const FormContext = createContext<FormContextValue>(defaultFormContext);
 
+/** State of the enclosing `Form`, such as whether it is submitting; outside a form it reads as idle. */
 export function useFormContext(): FormContextValue {
   return useContext(FormContext);
 }
@@ -71,6 +72,7 @@ const spacingClasses = {
   lg: "grid gap-6",
 } satisfies Record<NonNullable<FormProps["spacing"]>, string>;
 
+/** Form element that disables its controls while it submits and tells its fields how to announce errors. */
 export const Form = forwardRef<HTMLFormElement, FormProps>(function Form(
   {
     children,

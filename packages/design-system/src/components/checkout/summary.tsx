@@ -79,6 +79,7 @@ export interface CheckoutSummaryLineItemProps extends Omit<HTMLAttributes<HTMLDi
   item: CheckoutSummaryItem;
 }
 
+/** One item in an order summary, with a price that is exact, a starting price or still to come. */
 export function CheckoutSummaryLineItem({ item, ...rest }: CheckoutSummaryLineItemProps) {
   return (
     <div {...rest} className="grid grid-cols-[3.5rem_minmax(0,1fr)_auto] gap-3 py-3">
@@ -139,6 +140,7 @@ export interface CheckoutTotalsProps extends Omit<HTMLAttributes<HTMLDListElemen
   pending?: boolean;
 }
 
+/** Amounts and their total as a description list; `deferred` keeps the total quiet until it can be charged. */
 export function CheckoutTotals({
   lines,
   totalLabel,
@@ -194,6 +196,7 @@ export interface CheckoutSummaryPanelProps extends Omit<HTMLAttributes<HTMLEleme
   reassurance?: ReactNode;
 }
 
+/** Order summary with its items, totals and the actions that follow from them. */
 export function CheckoutSummaryPanel({
   title,
   subtitle,

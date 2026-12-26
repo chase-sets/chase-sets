@@ -11,6 +11,7 @@ export interface DetailConfidenceModuleProps {
   items: Array<{ label: string; value: ReactNode; icon?: IconName; tone?: StatusTone }>;
 }
 
+/** Card of labelled facts with icons, in two columns when there is room. */
 export function DetailConfidenceModule({ title, description, items }: DetailConfidenceModuleProps) {
   return (
     <Card elevation="tinted">
@@ -42,6 +43,7 @@ export interface SpecificationListProps {
   specs: Array<{ label: string; value: ReactNode }>;
 }
 
+/** Card of label and value pairs, such as a product's details. */
 export function SpecificationList({ title, specs }: SpecificationListProps) {
   return (
     <Card elevation="tinted">

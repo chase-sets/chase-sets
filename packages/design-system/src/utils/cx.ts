@@ -7,6 +7,7 @@ export type ClassValue =
   | ClassValue[]
   | { [key: string]: boolean | null | undefined };
 
+/** Joins class names and leaves out the empty and disabled ones. */
 export function cx(...values: ClassValue[]): string {
   const classes: string[] = [];
 

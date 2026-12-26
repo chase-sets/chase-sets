@@ -11,6 +11,7 @@ export interface MarketplaceEmptyStateProps {
   trustCue?: ReactNode;
 }
 
+/** Empty marketplace list with ways to recover and links worth trying instead. */
 export function MarketplaceEmptyState({
   title,
   description,

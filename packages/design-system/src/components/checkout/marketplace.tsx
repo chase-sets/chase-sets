@@ -36,6 +36,7 @@ export interface PriceBreakdownProps {
   reassurance?: ReactNode;
 }
 
+/** Card that shows line by line how an amount adds up; `deferred` keeps the total quiet until it is final. */
 export function PriceBreakdown({
   title,
   description,
@@ -91,6 +92,7 @@ export interface OrderProtectionModuleProps {
   items: Array<{ title: ReactNode; description: ReactNode; icon?: IconName }>;
 }
 
+/** Card for the points of Order Protection, each with an icon, a title and a sentence. */
 export function OrderProtectionModule({ title, items }: OrderProtectionModuleProps) {
   return (
     <Card elevation="tinted" data-card-emitter="order-protection">
@@ -145,6 +147,10 @@ const marketplaceNoticeIcons: Record<CheckoutPrimitiveTone, IconName> = {
   danger: "xCircle",
 };
 
+/**
+ * Bordered message inside a marketplace form or page; it is not a live region, so wrap it in one
+ * when it appears after an action.
+ */
 export function MarketplaceNotice({ tone = "info", title, description, action }: MarketplaceNoticeProps) {
   return (
     <div className={cx("flex gap-3 rounded-tokenMd border p-4", noticeToneClasses[tone])}>

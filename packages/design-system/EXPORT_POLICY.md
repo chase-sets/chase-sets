@@ -9,6 +9,9 @@ production user. `scripts/check-design-system-dead-exports.mjs` checks it.
 - An export that only the package itself uses is listed in the guard with the part that uses it. The
   guard does not check that part, so a change that removes it removes the entry too.
 - An export read another way, such as a brand asset a script renders, is listed with that reason.
+- Every export has a comment above it whose first sentence says what it is for.
+  `scripts/check-design-system-component-docs.mjs` fails without one.
 
 The guard fails on entries for exports that are gone or that a page now uses, and on blank reasons. The
-generated [Component Index](COMPONENT_INDEX.md) lists the purpose and a current user of each export.
+generated [Component Index](COMPONENT_INDEX.md) lists the purpose of each export with a page that uses it or
+the reason it stays.

@@ -149,6 +149,7 @@ function DisclosureItem({
   );
 }
 
+/** Titled panel that opens to show secondary detail; its content stays in the document while it is closed. */
 export function ProgressiveDisclosure({
   title,
   headingLevel,

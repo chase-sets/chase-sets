@@ -6,6 +6,7 @@ export interface LoadingSpinnerProps extends Omit<HTMLAttributes<HTMLDivElement>
   size?: "sm" | "md" | "lg";
 }
 
+/** Spinner with a visible label, announced politely. */
 export function LoadingSpinner({ label = "Loading", size = "md", ...rest }: LoadingSpinnerProps) {
   const sizeClass = size === "sm" ? "h-4 w-4" : size === "lg" ? "h-8 w-8" : "h-6 w-6";
 
@@ -24,6 +25,7 @@ export interface SkeletonProps extends Omit<HTMLAttributes<HTMLDivElement>, "cla
   height?: "sm" | "md" | "lg";
 }
 
+/** Pulsing placeholder for content that is loading; assistive technology skips it, so announce the wait separately. */
 export function Skeleton({ height = "md", ...rest }: SkeletonProps) {
   const heightClass = height === "sm" ? "h-4" : height === "lg" ? "h-24" : "h-12";
 

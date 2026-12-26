@@ -57,6 +57,10 @@ function getReducedMotionSnapshot(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+/**
+ * Root every design-system tree is rendered in; it sets the color mode, density, reduced motion,
+ * theme overrides and link component.
+ */
 export function ChaseRoot({
   children,
   density = "comfortable",
@@ -109,6 +113,7 @@ export function ChaseRoot({
   );
 }
 
+/** Motion settings of the nearest `ChaseRoot`. */
 export function useChaseMotion(): ChaseMotionSettings {
   return useContext(MotionContext);
 }
