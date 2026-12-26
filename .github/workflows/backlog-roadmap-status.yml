@@ -1,27 +1,19 @@
-name: Backlog Roadmap Status
-run-name: ${{ github.event_name == 'workflow_dispatch' && format('Backlog Roadmap Status probe {0}', inputs.authority_nonce) || 'Audit label registry' }}
+name: Audit label registry
 
 on:
   schedule:
     # Daily, 13:00 UTC (before the US Central working day).
     - cron: "0 13 * * *"
-  workflow_dispatch:
-    inputs:
-      authority_nonce:
-        description: Lowercase 32-hex nonce binding this exact authority probe.
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: backlog-roadmap-status-${{ github.event_name }}-${{ github.ref }}
+  group: label-registry-audit
   cancel-in-progress: false
 
 jobs:
   audit-labels:
-    if: github.event_name == 'schedule'
     name: Audit label registry
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -37,41 +29,3 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node ./scripts/label-registry.mjs
-
-  probe-authority:
-    if: github.event_name == 'workflow_dispatch'
-    name: probe-authority
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - uses: ./.github/actions/setup-pnpm-workspace
-
-      - name: Resolve exact probe-authority job
-        id: probe-job
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node ./scripts/roadmap-status.mjs --resolve-probe-job
-
-      - name: Produce refined inventory authority probe
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          ROADMAP_WORKFLOW: backlog-roadmap-status.yml
-          ROADMAP_AUTHORITY_NONCE: ${{ inputs.authority_nonce }}
-          ROADMAP_PROBE_JOB_ID: ${{ steps.probe-job.outputs.job_id }}
-        run: node ./scripts/roadmap-status.mjs --probe-authority --out artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json
-
-      - name: Validate refined inventory authority probe
-        run: node ./scripts/roadmap-status.mjs --validate-probe-authority --input artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json
-
-      - name: Upload refined inventory authority probe
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: roadmap-refined-inventory-authority-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json
-          if-no-files-found: error
