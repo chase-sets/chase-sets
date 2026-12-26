@@ -380,6 +380,58 @@ describe("DB selection across workflow changes", () => {
     }
   });
 
+  it("fails when the old workflow of a filtered clone cannot be downloaded", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "change-scope-filtered-"));
+    const origin = path.join(dir, "origin");
+    const clone = path.join(dir, "clone");
+    const git = (cwd, ...args) => execGit("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const commit = (source, message) => {
+      const target = path.join(origin, platformPrWorkflow);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, source);
+      git(origin, "add", ".");
+      git(origin, "commit", "-qm", message);
+      return git(origin, "rev-parse", "HEAD").trim();
+    };
+    const publicPresence = {
+      name: "@chase-sets/public-presence",
+      root: "bounded-contexts",
+      dirName: "public-presence",
+      dir: path.resolve("bounded-contexts/public-presence"),
+      packageJson: { scripts: { test: "vitest run" } },
+    };
+    try {
+      mkdirSync(origin);
+      git(origin, "init", "-q");
+      git(origin, "config", "user.name", "Scope fixture");
+      git(origin, "config", "user.email", "scope@example.invalid");
+      git(origin, "config", "uploadpack.allowFilter", "true");
+      git(origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+      const base = commit(workflow, "Base workflow");
+      const head = commit(previewOnly, "Preview step");
+      git(dir, "clone", "-q", "--filter=blob:none", pathToFileURL(origin).href, clone);
+      const resolveInClone = () =>
+        resolveChangeScope(base, head, {
+          workspaces: [...dbWorkspaces, publicPresence],
+          execFileSync: (_name, args) => git(clone, ...args),
+        });
+
+      git(clone, "remote", "set-url", "origin", pathToFileURL(path.join(dir, "missing")).href);
+      expect(resolveInClone).toThrow(`git show ${base}:${platformPrWorkflow}`);
+
+      git(clone, "remote", "set-url", "origin", pathToFileURL(origin).href);
+      const { scope, fallbackReason } = resolveInClone();
+      expect(fallbackReason).toBe(null);
+      expect(scope).toMatchObject({
+        changedFiles: [platformPrWorkflow],
+        unitTestsRequired: true,
+        dbTestsRequired: false,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each([false, true])("keeps paths, preview and E2E selected (first parent: %s)", (firstParent) => {
     const { resolved, full } = resolve(previewOnly, [], { firstParent });
     expect(full.dbTestsRequired).toBe(true);
@@ -426,3 +478,4 @@ describe("DB selection across workflow changes", () => {
 import { execFileSync as execGit, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
+import { pathToFileURL } from "node:url";
