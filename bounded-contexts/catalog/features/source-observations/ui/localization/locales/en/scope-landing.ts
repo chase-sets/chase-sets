@@ -7,7 +7,7 @@ export const catalogSourceObservationsScopeLandingEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeLanding.column.coverage": "Coverage",
   "catalog.features.sourceObservations.ui.scopeLanding.column.promotion": "Promotion",
   "catalog.features.sourceObservations.ui.scopeLanding.column.sync": "Sync",
-  "catalog.features.sourceObservations.ui.scopeLanding.coverage.editions": "{count} edition(s): {editions}",
+  "catalog.features.sourceObservations.ui.scopeLanding.coverage.editions": "Editions ({count}): {editions}",
   "catalog.features.sourceObservations.ui.scopeLanding.coverage.none": "No editions yet",
   "catalog.features.sourceObservations.ui.scopeLanding.promotion.unpublished": "Unpublished",
   "catalog.features.sourceObservations.ui.scopeLanding.promotion.live": "Live",

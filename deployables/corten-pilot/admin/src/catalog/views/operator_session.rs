@@ -66,7 +66,7 @@ pub fn OperatorSession<'a>(
             <div class={Actions}>
                 <form method="post" action={&page}>
                     <input type="hidden" name={f.intent} value={OperatorInput::PAIR}>
-                    <button type="submit" class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}>
+                    <button type="submit" class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}>
                         {t.os_pair_submit()}
                     </button>
                 </form>

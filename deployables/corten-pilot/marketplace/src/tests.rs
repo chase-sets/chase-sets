@@ -28300,7 +28300,10 @@ async fn back_from_registration_the_guest_sell_list_moves_into_the_account_and_i
     let (status, headers, html) = pilot.send(with_guest(get(back, None), Some("trader"), "anon_one")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Sell List saved to your account") && page.contains("1 Sell List line(s) moved"), "{page}");
+    assert!(
+        page.contains("Sell List saved to your account") && page.contains("Sell List lines moved to your account: 1."),
+        "{page}"
+    );
     let cookie = headers[header::SET_COOKIE].to_str().unwrap();
     assert!(cookie.starts_with("chase_sets_anonymous_sell_list=;") && cookie.contains("Max-Age=0"), "{cookie}");
     let calls = pilot.stand.calls.lock().unwrap().clone();

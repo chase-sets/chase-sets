@@ -8,7 +8,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    buttons::{outline, primary},
+    buttons::outline,
     callout::{Callout, CalloutApart},
     heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
@@ -254,7 +254,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                         words={&consent_words}
                     />
                 </div>
-                <button type="submit" class={primary()}>{t.csat_apply()}</button>
+                <button type="submit" class={outline()}>{t.csat_apply()}</button>
             </form>
             if screen.can_export && screen.dashboard.is_some() {
                 let e = ExportForm::FIELDS;
@@ -380,7 +380,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                             <a class={outline()} href={chosen.at(Some((cursor, "previous")))}>{t.csat_previous()}</a>
                         }
                         if let Some(cursor) = &data.queue.next_cursor {
-                            <a class={primary()} href={chosen.at(Some((cursor, "next")))}>{t.csat_next()}</a>
+                            <a class={outline()} href={chosen.at(Some((cursor, "next")))}>{t.csat_next()}</a>
                         }
                     </nav>
                 }

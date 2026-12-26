@@ -407,7 +407,7 @@ fn SchedulePanel<'a>(
                                 <button
                                     type="submit"
                                     class={Button {
-                                        variant: if s.paused { ButtonVariant::Primary } else { ButtonVariant::Secondary },
+                                        variant: ButtonVariant::Outline,
                                         size: ButtonSize::Sm,
                                     }}
                                     name={RefreshInput::FIELDS.command}
@@ -580,7 +580,7 @@ fn DraftModule<'a>(t: Cat, model: &'a Model, key: &'a str, context: &'a str, man
                     <div>
                         <button
                             type="submit"
-                            class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
                             disabled={!open}
                         >
                             {t.wb_profile_draft_submit()}
@@ -776,7 +776,11 @@ fn OperationPanel<'a>(t: Cat, p: Pilot, op: &'a Operation, key: &'a str, action:
                     <button
                         type="submit"
                         class={Button {
-                            variant: if op.operation == "retire" { ButtonVariant::Destructive } else { ButtonVariant::Primary },
+                            variant: match op.operation.as_str() {
+                                    "retire" => ButtonVariant::Destructive,
+                                    "activate" => ButtonVariant::Primary,
+                                    _ => ButtonVariant::Outline,
+                                },
                             size: ButtonSize::Md,
                         }}
                         disabled={!open}

@@ -580,7 +580,7 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScreen
                     >
                 </label>
                 <div class={Links}>
-                    <button type="submit" class={primary()}>{t.detail_webhook_save()}</button>
+                    <button type="submit" class={outline()}>{t.detail_webhook_save()}</button>
                     if current.is_some() {
                         <button type="submit" class={outline()} formaction={url::AgentWebhookDisable { id }} formnovalidate>
                             {t.detail_webhook_disable()}

@@ -91,7 +91,7 @@ export const settlementEnglishTranslations = {
   "settlement.features.payoutReadiness.ui.payoutReadinessPanel.provider.review.in.progress.description":
     "No action is needed right now. Refresh setup status after the provider finishes review, or contact support if this state does not change.",
   "settlement.features.payoutReadiness.ui.payoutReadinessPanel.requirement.group.count":
-    "{count} detail(s) need attention.",
+    "Details that need attention: {count}.",
   "settlement.features.payoutReadiness.ui.payoutReadinessPanel.requirement.group.needs.attention":
     "{group} needs attention",
   "settlement.features.payoutReadiness.ui.payoutReadinessPanel.review.account.identity.or.business":
@@ -176,7 +176,7 @@ export const settlementEnglishTranslations = {
   "settlement.features.payoutReadiness.ui.payoutSetupPage.ready": "Ready",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.request.payout": "Request payout",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.requirement.count": "{count} provider details available",
-  "settlement.features.payoutReadiness.ui.payoutSetupPage.requirement.group.count": "{count} detail(s) need attention",
+  "settlement.features.payoutReadiness.ui.payoutSetupPage.requirement.group.count": "Details that need attention: {count}",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.retry": "Retry",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.review.or.update.the.details":
     "Review or update payout details in the secure embedded provider form.",

@@ -227,7 +227,7 @@ it("deduplicates rendered references before the four-entry cap and counts SKU re
     "Product reference a:d",
     "Product reference a:e",
   ]);
-  expect(detail.payloadSummary).toBe("provider-product; 1 image URL(s); 6 external reference(s) summarized.");
+  expect(detail.payloadSummary).toBe("provider-product. Image URLs: 1. External references: 6.");
   expect(detail.commandPreview).toMatchObject({ disposition: "eligible", confirmationRequired: true });
 });
 

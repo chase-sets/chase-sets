@@ -163,7 +163,7 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                         <form method="post" action={&action}>
                             <input type="hidden" name={f.order_ids} value={screen.order_ids.join(",")}>
                             <input type="hidden" name={f.intent} value={ACCEPT_TERMS}>
-                            <button type="submit" class={primary()}>{t.terms_accept()}</button>
+                            <button type="submit" class={outline()}>{t.terms_accept()}</button>
                         </form>
                     }
                 </div>

@@ -8,7 +8,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    buttons::primary,
+    buttons::outline,
     heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue, StatValue},
     ui::{
@@ -173,7 +173,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                             }
                         </select>
                     </label>
-                    <button class={primary()} type="submit">{o.projections_apply_filters()}</button>
+                    <button class={outline()} type="submit">{o.projections_apply_filters()}</button>
                 </form>
                 <p class={Muted}>
                     {o.oe_window_range(crate::text::ops::OeWindowRange { from: &date(o, &s.from), to: &date(o, &s.to) }).to_string()}

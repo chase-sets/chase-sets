@@ -10,7 +10,7 @@ use corten::{
 };
 use platform::callout::Callout;
 use platform::{
-    buttons::{outline, primary},
+    buttons::{ghost, outline, primary},
     heading::{PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
@@ -583,9 +583,9 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                         </select>
                     </label>
                     <div class={Actions}>
-                        <button type="submit" class={primary()}>{t.gs_apply_filters()}</button>
+                        <button type="submit" class={outline()}>{t.gs_apply_filters()}</button>
                         if view.applied() {
-                            <a class={outline()} href={url::Shopping::default()}>{t.gs_clear_filters()}</a>
+                            <a class={ghost()} href={url::Shopping::default()}>{t.gs_clear_filters()}</a>
                         }
                     </div>
                 </form>

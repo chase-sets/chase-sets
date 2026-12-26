@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   checkChosenFill,
   checkFigureFace,
+  checkFilterSubmits,
   checkLocalBadges,
   checkLocalChips,
   checkLocalPhoneSummaries,
+  checkPluralMarks,
   checkQuietOpeners,
   checkSemanticPaintFiles,
   checkSharedHoverFill,
@@ -413,5 +415,40 @@ describe("Corten paint drift guard", () => {
         `${page}:2: ${role} is for a page that tells a story; use Elevated for the step a person acts on, or Process, Outlined, Tinted or Flush.`,
       ]);
     }
+  });
+
+  it("keeps the filled button for what a page is for, not for its filters", () => {
+    const page = "deployables/corten-pilot/admin/src/views/list_page.rs";
+    const form = (tag, tone, words) =>
+      `html! {\n<form ${tag} action={url::List { page: Some(1) }}>\n<button type="submit" class={${tone}}>{${words}}</button>\n</form>\n}`;
+    expect(
+      checkFilterSubmits({
+        [page]:
+          form('method="get"', "outline()", "t.apply_filters()") +
+          form('method="get"', "primary()", "t.lookup_find()") +
+          form('method="post"', "primary()", "t.apply_price()"),
+      }),
+    ).toEqual([]);
+    for (const refused of [
+      form('method="get"', "primary()", "t.apply_filters()"),
+      form('role="search" method="get"', "small::primary()", "t.search()"),
+      form(
+        'method="get"',
+        "Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }",
+        "t.apply()",
+      ),
+    ]) {
+      expect(checkFilterSubmits({ [page]: refused })).toEqual([
+        `${page}:3: draw a filter form's button as outline; the page's main action is the filled one.`,
+      ]);
+    }
+  });
+
+  it("refuses a plural the reader has to finish", () => {
+    const file = "deployables/corten-pilot/admin/locales/pilot.en.json";
+    expect(checkPluralMarks({ [file]: '{\n  "a": "Sources: {count}",\n  "b": "Open (soon)"\n}' })).toEqual([]);
+    expect(checkPluralMarks({ [file]: '{\n  "a": "{count} source(s)"\n}' })).toEqual([
+      `${file}:2: write "Results: {count}" or both plural forms instead of "result(s)".`,
+    ]);
   });
 });

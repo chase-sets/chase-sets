@@ -1107,7 +1107,7 @@ pub fn AliasReviewPart<'a>(
                                 <div class={Actions}>
                                     <button
                                         type="submit"
-                                        class={small::primary()}
+                                        class={small::outline()}
                                         name={f.intent}
                                         value="alias.accept"
                                         formnovalidate
@@ -1289,15 +1289,9 @@ pub fn CandidateView<'a>(
                             <form method="post" action={action} data-language-edition-command={intent.as_str()}>
                                 <input type="hidden" name={f.intent} value={intent.as_str()}>
                                 <input type="hidden" name={f.alias_hashes} value={&candidate.alias_hash}>
-                                if intent == "alias.accept" {
-                                    <button type="submit" class={small::primary()} disabled={!manage}>
-                                        {alias_label(t, intent)}
-                                    </button>
-                                } else {
-                                    <button type="submit" class={small::outline()} disabled={!manage}>
-                                        {alias_label(t, intent)}
-                                    </button>
-                                }
+                                <button type="submit" class={small::outline()} disabled={!manage}>
+                                    {alias_label(t, intent)}
+                                </button>
                             </form>
                         }
                         _ => {}

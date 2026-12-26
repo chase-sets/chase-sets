@@ -455,7 +455,7 @@ fn Scan<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: 
                             aria-describedby="packing-scan-note packing-scan-feedback"
                         >
                     </span>
-                    <button type="submit" class={primary()}>{t.packing_scan_confirm()}</button>
+                    <button type="submit" class={outline()}>{t.packing_scan_confirm()}</button>
                 </div>
             </WriteForm>
             <p

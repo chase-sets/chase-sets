@@ -320,6 +320,46 @@ export function checkQuietOpeners(sources) {
   return violations;
 }
 
+const formTag = new RegExp(String.raw`<form\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
+
+/**
+ * Narrowing a list is never what a page is for, so Apply beside its filters is outline. Filled, it
+ * outranks the create or the decision the page leads with.
+ */
+export function checkFilterSubmits(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (file.endsWith("/tests.rs")) continue;
+    for (const form of source.matchAll(formTag)) {
+      if (!/method="get"/.test(form[0])) continue;
+      const start = form.index + form[0].length;
+      const body = source.slice(start, source.indexOf("</form>", start));
+      for (const button of body.matchAll(openerTag)) {
+        if (button[1] !== "button" || !/\bprimary\(\)|ButtonVariant::Primary/.test(button[0])) continue;
+        const end = button.index + button[0].length;
+        const words = body.slice(end, body.indexOf("</button>", end));
+        if (!/role="search"/.test(form[0]) && !/apply|filter/i.test(words)) continue;
+        const line = source.slice(0, start + button.index).split("\n").length;
+        violations.push(`${file}:${line}: draw a filter form's button as outline; the page's main action is the filled one.`);
+      }
+    }
+  }
+  return violations;
+}
+
+/** "3 result(s)" asks the reader to finish the grammar. Put the count after a plural, or give the text both forms. */
+export function checkPluralMarks(catalogs) {
+  return Object.entries(catalogs).flatMap(([file, source]) =>
+    source
+      .split("\n")
+      .flatMap((text, index) =>
+        /[a-z]\((?:s|es)\)/.test(text)
+          ? [`${file}:${index + 1}: write "Results: {count}" or both plural forms instead of "result(s)".`]
+          : [],
+      ),
+  );
+}
+
 /** Counts the rules in which a page draws its own button. `.danger` alone also names warnings, so it does not count. */
 export function countLocalButtons(source) {
   const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -424,6 +464,18 @@ async function collectCortenViews(rootDir) {
   );
 }
 
+async function readCatalogs(rootDir) {
+  const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), {
+    extensions: new Set([".json"]),
+  });
+  return Object.fromEntries(
+    files
+      .map((filePath) => normalizeRelative(filePath, rootDir))
+      .filter((file) => /^deployables\/corten-pilot\/(?:admin|marketplace|public)\/locales\//.test(file))
+      .map((file) => [file, readFileSync(path.join(rootDir, file), "utf8")]),
+  );
+}
+
 export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const current = await collectCortenPaintCounts({ rootDir });
   const baseline = loadBaseline(rootDir);
@@ -448,6 +500,8 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
       language: readFileSync(path.join(rootDir, languagePath), "utf8"),
     }),
     ...checkQuietOpeners(views),
+    ...checkFilterSubmits(views),
+    ...checkPluralMarks(await readCatalogs(rootDir)),
     ...checkSharedHoverFill(readAppStyles(rootDir)),
     ...checkTouchHover({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalBadges(styles),

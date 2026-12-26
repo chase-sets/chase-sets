@@ -205,7 +205,7 @@ fn Approval<'a>(
             <Ask
                 id={&approve}
                 label={t.wa_approval_approve()}
-                opener={primary()}
+                opener={outline()}
                 danger={false}
                 title={t.wa_approval_approve_title()}
                 description={&description}

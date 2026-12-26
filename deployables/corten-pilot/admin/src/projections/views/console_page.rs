@@ -9,7 +9,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    buttons::{outline, primary},
+    buttons::{ghost, outline},
     heading::PartTitle,
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
@@ -136,7 +136,7 @@ pub fn ConsolePage<'a>(t: Ops, req: &'a Req, screen: &'a Screen, filters: &'a ur
         <div class={Actions}>
             if viewer.can(OPERATE) {
                 <form method="post" action={&refresh}>
-                    <button type="submit" class={primary()}>{t.projections_refresh()}</button>
+                    <button type="submit" class={outline()}>{t.projections_refresh()}</button>
                 </form>
             }
             <a class={outline()} href={&reference}>{t.projections_reference()}</a>
@@ -381,8 +381,8 @@ pub(crate) fn FiltersForm<'a>(t: Ops, console: &'a Snapshot, filters: &'a url::F
                 </select>
             </label>
             <div class={FilterActions}>
-                <button type="submit" class={primary()}>{t.projections_apply_filters()}</button>
-                <a class={outline()} href={&clear}>{t.projections_clear_filters()}</a>
+                <button type="submit" class={outline()}>{t.projections_apply_filters()}</button>
+                <a class={ghost()} href={&clear}>{t.projections_clear_filters()}</a>
             </div>
         </form>
         if !applied.is_empty() {

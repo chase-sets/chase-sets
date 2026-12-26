@@ -210,7 +210,7 @@ fn HeldSets<'a>(t: Cat, resolution: Option<&'a Resolution>) -> impl Render {
                     <span class={Hint}>{t.ssb_ui_held_set_file_description()}</span>
                 </label>
                 <div class={Buttons}>
-                    <button type="submit" class={primary()}>{t.ssb_ui_held_set_resolve()}</button>
+                    <button type="submit" class={outline()}>{t.ssb_ui_held_set_resolve()}</button>
                 </div>
             </form>
             if let Some(resolution) = resolution {
@@ -278,7 +278,7 @@ fn Resolved<'a>(t: Cat, resolution: &'a Resolution, action: &'a str) -> impl Ren
         if !resolution.resolved.is_empty() {
             <form class={Inline} method="post" action={action}>
                 <Carried input={&preview} />
-                <button type="submit" class={primary()} name={f.intent} value="preview">{t.ssb_ui_held_set_preview()}</button>
+                <button type="submit" class={outline()} name={f.intent} value="preview">{t.ssb_ui_held_set_preview()}</button>
                 <Labeled label={t.ssb_count_cap()} name={f.count_cap} value="0" kind="number" hint={None} />
                 <button type="submit" class={outline()} name={f.intent} value="count-quote">{t.ssb_count_quote()}</button>
             </form>

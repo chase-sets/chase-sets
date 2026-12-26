@@ -148,7 +148,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                         <input type="search" name={f.search} value={&screen.search} placeholder={t.home_search_placeholder()}>
                     </label>
                     <div class={Actions}>
-                        <button type="submit" class={small::primary()}>{t.home_search_action()}</button>
+                        <button type="submit" class={small::outline()}>{t.home_search_action()}</button>
                         if !screen.search.is_empty() {
                             <a class={Open} href={&home}>{t.home_search_clear()}</a>
                         }
@@ -263,7 +263,7 @@ fn ListFrame<'a, C: Render>(
                 </select>
             </label>
             <div class={Actions}>
-                <button type="submit" class={small::primary()}>{words.apply}</button>
+                <button type="submit" class={small::outline()}>{words.apply}</button>
                 <a class={Open} href={&clear}>{words.clear}</a>
             </div>
         </form>

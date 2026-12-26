@@ -334,7 +334,7 @@ fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, mana
                 <div class={Actions}>
                     <button
                         type="submit"
-                        class={small::primary()}
+                        class={small::outline()}
                         aria-describedby={&description}
                         form={ids::ATTENTION_OPEN}
                         name="item"

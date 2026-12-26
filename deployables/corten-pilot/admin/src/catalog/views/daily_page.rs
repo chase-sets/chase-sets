@@ -1346,7 +1346,7 @@ fn ScopeReviewModule<'a>(t: Cat, model: &'a Daily, context: &'a str, manage: boo
                     <input type="hidden" name={f.scope_record_id} value={scope}>
                     <button
                         type="submit"
-                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                         disabled={!open}
                     >
                         {t.wb_merge_bulk_promote_all()}
@@ -2076,7 +2076,7 @@ fn ReviewModule<'a>(
                             if offered {
                                 <button
                                     type="submit"
-                                    class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
+                                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                                     formaction={&promotion}
                                     name={PromotionInput::FIELDS.phase}
                                     value="preview-checked"
@@ -2192,7 +2192,7 @@ pub fn EvidenceSheet<'a>(t: Cat, p: Pilot, evidence: Option<&'a ObservationEvide
                         } else {
                             <button
                                 type="button"
-                                class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
+                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                                 disabled
                             >
                                 {t.wb_blocked()}
