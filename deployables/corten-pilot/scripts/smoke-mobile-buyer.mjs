@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import { looseFolds } from "./closed-folds.mjs";
+import { coveredStops } from "./covered-stops.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
@@ -1705,6 +1706,112 @@ async function foldedSummaries(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** Every page that keeps a bar on a phone's screen: tabbing down it, no bar covers the control with focus. */
+async function focusStaysInSight(js) {
+  const page = await open(js, "reduce", "light");
+  const main = page.locator("main");
+  const shipping = "/account/sales/shipments";
+  // A phone's screen with the browser's own bars on it.
+  const screens = [
+    [390, 664],
+    [320, 568],
+  ];
+  const opened = {
+    packing: () => capture(page, `packing-bar-${page.viewportSize().width}`, "light", js),
+    "pick list": async () => {
+      await main.getByRole("button", { name: "Start picking", exact: true }).tap();
+      await expect(main.locator("progress")).toBeVisible();
+      await main.locator('input[type="number"]').last().focus();
+      await capture(page, `pick-list-counting-${page.viewportSize().width}`, "light", js);
+    },
+    "buying labels": async () => {
+      await main.getByRole("button", { name: "Review labels", exact: true }).tap();
+      for (const title of ["Package weights", "Show each package and choose how it ships"]) {
+        const fold = main.locator("details").filter({ has: page.locator("summary").filter({ hasText: title }) });
+        if (!(await fold.evaluate((details) => details.open))) await fold.locator("summary").tap();
+        await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
+      }
+      await main.getByRole("button", { name: "Update total", exact: true }).first().focus();
+      await capture(page, `labels-weighing-${page.viewportSize().width}`, "light", js);
+    },
+    "adding stock": async () => {
+      await main.getByRole("searchbox").fill("time");
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("textbox", { name: /^Copies of / })).toHaveCount(49);
+    },
+    listings: async () => {
+      await main.locator('[name="listingIds"]').first().check();
+      await expect(main.getByRole("button", { name: "Clear selection", exact: true })).toBeVisible();
+    },
+    "your offers": async () => {
+      await main.getByLabel("Select your offer for Pikachu").check();
+      await expect(main.getByRole("button", { name: "Clear", exact: true })).toBeVisible();
+    },
+  };
+  const covered = [];
+  for (const [name, session, path, sizes = screens] of [
+    ["cart", "collector", "/account/cart"],
+    // The item's bar is held in view on a tall phone only.
+    [
+      "item",
+      "collector",
+      "/items/charizard?dimension.dim_form=chc_graded&dimension.dim_grade=chc_grade_7",
+      [[390, 844]],
+    ],
+    ["checkout", "payer", "/checkout/buy/session/chk_1"],
+    ["offer checkout", "payer", "/checkout/buy/session/chk_offer"],
+    ["payment", "payer", "/account/payments/pay_1"],
+    ["payment start", "payer", "/account/payments/new?orderIds=ord_pay"],
+    ["Sell List", "trader", "/account/sell-list"],
+    [
+      "seller checkout",
+      "trader",
+      "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7",
+    ],
+    ["offer match", "trader", "/account/offers/matches/off_ready"],
+    ["your offers", "trader", "/account/offers/submitted"],
+    ["listings", "lister", "/account/listings"],
+    ["packing", "shipper", shipping + "/shp_full/packing"],
+    ["pick list", "shipper", shipping + "/pick-list"],
+    ["buying labels", "shipper", shipping + "/postage"],
+    ["adding stock", "intake_two", "/account/inventory/add"],
+  ]) {
+    await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      await visit(page, path);
+      await opened[name]?.();
+      const found = await coveredStops(page);
+      assert(found.stops > 2, `${name} was tabbed through at ${width}: ${found.stops} controls`);
+      const last = found.covered.at(-1) ?? "";
+      assert(found.left, `${name} was tabbed to its end at ${width}: ${found.stops} controls. ${last}`);
+      covered.push(...found.covered.map((stop) => `${name} at ${width}: ${stop}`));
+    }
+  }
+  // The same two working pages with room beside their bars.
+  await page.context().addCookies([{ name: "chase_sets_session", value: "shipper", url: origin }]);
+  for (const [width, height] of [
+    [768, 1024],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, shipping + "/shp_full/packing");
+    await opened.packing();
+    await visit(page, shipping + "/pick-list");
+    await opened["pick list"]();
+  }
+  assert.deepEqual(covered, [], "a focused control is under a bar");
+
+  // A phone draws only the bar's button to continue. Enter in the form's field still sends the form.
+  await page.context().addCookies([{ name: "chase_sets_session", value: "eligible_rich", url: origin }]);
+  await page.setViewportSize({ width: 390, height: 664 });
+  await visit(page, "/account/payments/new?orderIds=ord_pay");
+  await expect(main.getByRole("button", { name: "Continue to payment", exact: true })).toHaveCount(1);
+  await main.getByLabel("Custom wallet amount").press("Enter");
+  await expect(page).toHaveURL(/\/account\/payments\/pay_new\b/);
+  await page.context().close();
+}
+
 /** A payment's status redraws its page. A summary the buyer had open stays open. */
 async function foldedSummaryOutlivesARedraw(theme) {
   const page = await open(true, "reduce", theme);
@@ -2277,6 +2384,8 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
 }
 
 try {
+  await focusStaysInSight(true);
+  await focusStaysInSight(false);
   await reviewsAndSignIn(true, "light");
   await reviewsAndSignIn(false, "dark");
   await reviewsAndSignIn(true, "dark", "active");
