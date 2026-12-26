@@ -122,7 +122,7 @@ const reviewedSiteContexts = {
   "scripts/file-incident.sh": "609a3340e0eccaf79f83906f2139768ec7cd6f8e5e46325966fda34150c33ac5",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
   "scripts/issue-form-labels.mjs": "685730538343e74f740e9a91d792adc0bf59597da76d723371afc6650066f7c9",
-  "scripts/label-registry.mjs": "360cfce61b3c98e79c1c20e867d22b8aa1a758a311866a4afd348dd1ed183248",
+  "scripts/label-registry.mjs": "46c313eb294da7b9b35da564bff14ec0a94987b53c8c15a6b297cdf265ddf23c",
   "scripts/lib/synthetic-account-invitations.mjs": "39497c2c3996892252430b8a4eafd95bb35a48cb7a172fc1247c06e7def35069",
   "scripts/marketplace-production-proof-topology-evidence.mjs":
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
