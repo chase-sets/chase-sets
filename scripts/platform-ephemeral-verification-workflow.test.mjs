@@ -162,7 +162,7 @@ describe("platform ephemeral verification workflow", () => {
     expect(release.indexOf("STOP_HELPER_HASH")).toBeLessThan(release.indexOf("git checkout --detach"));
     expect(release.indexOf("STOP_WORKFLOW_HASH")).toBeLessThan(release.indexOf("git checkout --detach"));
     expect(release.indexOf("git show")).toBeLessThan(release.indexOf("git checkout --detach"));
-    expect(steps.findIndex((candidate) => candidate.id === "runtime_secrets")).toBe(13);
+    expect(steps.findIndex((candidate) => candidate.id === "runtime_secrets")).toBe(12);
     const helper = readFileSync(path.join(repoRoot, "scripts/census-terminal-evidence.mjs"), "utf8");
     expect(helper).toContain("AbortSignal.timeout(20000)");
     expect(helper).toContain('redirect: "error"');

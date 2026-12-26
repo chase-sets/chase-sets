@@ -348,14 +348,14 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "ff80baafd010aa92427a152139007b6d900434bf5843860966c46bcf1b6d2012",
+  manifest: "6f1db84b0723e8b9d602fb1b894d482924e90b1624d378ea964fa72ee199646c",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "290396e19d199942d45a59bb3714ce926f17080e65a60c034364e22f29c77677",
     "src/bin/discovery-projections.rs": "6c5fbaf62027ddcf5fb5a0b60c4938f64f8e81eefd738c01e5b60bd6dcb4fdba",
-    "src/projections/config.rs": "03b6ff091d846afa99fb8c5f40156c16c1b53b87afbf843f16c59ebd4ee10087",
+    "src/projections/config.rs": "df32587485dedc3a57bfcb914d973a29bafa88d091657d2e2f02570abb773b2f",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "32326a9a256bb5facda55fccd932e8e5a8422a81e33bdd2f5afd54d3d1b8fcb5",
+    "src/projections/shared.rs": "7fe2f1b4f9cced2ae30879ef212a41ba5d35279d37b994c568a8b1bcec526eeb",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "9877aeed1a4765b0cdab17fac4e795c68181a589eaa9bf4d9980cd886f08b66f",
     // Every retention sweep, run by the one job that crosses contexts.
@@ -373,9 +373,9 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "9e8c533d92934f2ed1b4bde8e04362c13f6038dc3652e15762f066a57964482b",
+    "src/projections/tests.rs": "2d1e0d5122d07a6a5700df9568dd0504c88892f43cfdaf9d112b512b93c1d5f5",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
+    "src/bin/native-group-census.rs": "8f212a5f36a30175a4731c0b043cd0cf5a66bb53b61a6e805c31d25f94a5dc1d",
   },
 };
 const searchWriter = {

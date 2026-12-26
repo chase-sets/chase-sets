@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/commercial-terms/support/runtime-support/policy-document-runner",
+  "holds": "Binds Commercial Terms' schedules, agreements and shared policy documents to the shared runner and the shared document writer.",
+  "manifest": "ad9ac09db4d076fa41e1302af1097e4fe3fd018cfb9749284b12afa9f1513aac",
+  "consumers": {
+    "examples/commercial_terms_policy_document_runner_parity.rs": "14ec3cf319092ec1023cf1412db19a7220bb653002f49caecd44591f8116a7ea",
+    "src/lib.rs": "0e09009dff056232aa7c89a061dd7333db4da60771f126151ad6291dc8cd1f73",
+    "src/postgres.rs": "3c78426ad328d5d8346499f39e1b732b6139ad12d2f0992e073f76b7e4b74143",
+    "src/tests.rs": "bbb69860c602a24cffd50703f5e3fa075008c7967f79268bc713f60451c9cc42"
+  }
+}

@@ -1,5 +1,5 @@
 use crate::plan::{INSERT_HISTORY, REVISE_DOCUMENT, UPSERT_DOCUMENT, stringify};
-use crate::{Bind, CONTEXTS, EVENT_TYPES, PROJECTION, Refusal, plan};
+use crate::{Bind, CONTEXTS, EVENT_TYPES, PROJECTION, Refusal, plan, plan_document};
 use chase_sets_projection_runner::{Cascades, Fact};
 use serde_json::{Value, json};
 
@@ -275,6 +275,11 @@ fn refuses_what_the_incumbent_binds_differently_or_reads_elsewhere() {
     let mut foreign = fact(c, created());
     foreign.stream = "identity.account-1".into();
     assert_eq!(plan(&foreign).err(), Some(Refusal::WrongStream));
+    assert_eq!(
+        plan_document(&foreign),
+        plan(&fact(c, created())),
+        "a document is planned the same whatever its stream"
+    );
     assert!(
         plan(&fact("platform-policy.document.archived", created()))
             .unwrap()

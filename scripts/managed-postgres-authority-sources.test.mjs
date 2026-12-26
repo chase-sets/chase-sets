@@ -1132,9 +1132,19 @@ const stagingClusterLookups = new Map(
         "name:Stripe money smoke#20": "name:Stripe money smoke#19",
       },
     ],
-  ].map(([workflow, jobId, step, moved]) => [
+    ["platform-ephemeral-verification", "verify-release", "Configure verification Kubernetes context#10"],
+    // The release jobs still run Terraform, so only their lookup steps give credentials up.
+    [
+      "platform-production",
+      "reconcile-managed-postgres-ca-staging",
+      "Configure managed Postgres CA reconciliation Kubernetes context#7",
+      {},
+      true,
+    ],
+    ["platform-production", "deploy-staging", "Configure staging Kubernetes context#27", {}, true],
+  ].map(([workflow, jobId, step, moved, onlyLookup = false]) => [
     `.github/workflows/${workflow}.yml#${jobId}`,
-    { step: `name:${step}`, moved },
+    { step: `name:${step}`, moved, onlyLookup },
   ]),
 );
 const stagingClusterLookupKeeps = new Set([
@@ -1152,6 +1162,7 @@ const stagingClusterLookupKeeps = new Set([
   "name:Validate preview configuration#3",
   "name:Build and push platform image#9",
   "name:Apply preview Kubernetes runtime secrets#13",
+  "name:Apply verification Kubernetes runtime secrets#14",
   "uses:./.github/actions/export-managed-postgres-authority",
 ]);
 
@@ -1171,6 +1182,7 @@ function applyStagingClusterLookups(grants) {
     if (!["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].includes(record.secretName)) {
       return [moved];
     }
+    if (lookup.onlyLookup && record.stepAnchor !== lookup.step) return [moved];
     if (record.stepAnchor === lookup.step || record.stepAnchor.startsWith("uses:digitalocean/action-doctl@")) {
       const step = `${job}#${record.stepAnchor}`;
       if (record.secretName !== "DIGITALOCEAN_ACCESS_TOKEN" || granted.has(step)) return [];

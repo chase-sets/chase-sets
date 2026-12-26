@@ -9,8 +9,10 @@ Customer Feedback, Discovery, Identity, Marketplace, Ordering, Payments,
 Platform Operations, Public Presence and Settlement; each is a marker type
 whose settings are checked against that context's worker-graph contract.
 Commercial Terms is not one: its policy group also applies agreement and
-schedule facts. This crate has no worker selection, grant, readiness, wake or
-serving change.
+schedule facts, so it has
+[a runner of its own](../../../bounded-contexts/commercial-terms/support/runtime-support/policy-document-runner/README.md)
+that plans and writes its rows with this crate. This crate has no worker
+selection, grant, readiness, wake or serving change.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and the `platform-policy.document-` stream prefix filter, which it reads the
