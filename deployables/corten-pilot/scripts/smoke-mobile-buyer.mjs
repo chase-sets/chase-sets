@@ -2247,12 +2247,15 @@ async function accountPages(js, theme, forcedColors = "none") {
   const people = main.getByRole("region", { name: "People" }).getByRole("listitem");
   await expect(people).toHaveCount(2);
   await expect(people.first()).toContainText("An account needs at least one owner.");
+  await people.nth(1).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await people.nth(1).getByText("Change role", { exact: true }).tap();
   await expect(people.nth(1).getByLabel("Role")).toHaveValue("manager");
   await people.nth(1).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await capture(page, "account-team-role", theme, js);
   await asks("account-team-remove", people.nth(1).getByRole("button", { name: "Remove" }), "Remove Synthetic Manager?");
-  await main.getByText("Invite someone", { exact: true }).tap();
+  const inviting = main.getByText("Invite someone", { exact: true });
+  await inviting.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await inviting.tap();
   const invite = page.locator("#invite-form");
   await expect(invite.getByLabel("Role", { exact: true })).toHaveValue("viewer");
   await invite.getByLabel("Email").fill("bad@chasesets.test");
