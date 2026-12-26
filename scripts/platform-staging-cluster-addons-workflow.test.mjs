@@ -28,6 +28,9 @@ const authorityFile = ".github/authority/platform-staging-cluster-addons/apply-s
 const runbookFile = "docs/runbooks/doks-platform-operations.md";
 const read = (file) => readFileSync(path.join(repoRoot, file), "utf8");
 const source = read(workflowFile);
+const receiptsFile = "scripts/staging-addons-receipts.sh";
+const receiptsSource = read(receiptsFile);
+const receiptsCommand = (command) => `set -- ${command}\n${receiptsSource}`;
 
 const CONFIRM = "apply staging cluster addons";
 const CONFIRM_INGRESS = "apply staging ingress nginx";
@@ -73,8 +76,8 @@ const asList = (value) => (Array.isArray(value) ? value : value === undefined ? 
 
 function ingressEvidenceFixture(check) {
   const workflow = parseYaml(source);
-  const before = stepNamed(workflow, STEP.before).run;
-  const after = stepNamed(workflow, STEP.after).run;
+  const before = receiptsCommand("before");
+  const after = receiptsCommand("after");
   const apply = stepNamed(workflow, STEP.apply).run;
   const directory = mkdtempSync(path.join(tmpdir(), "staging-ingress-test-"));
   const helm = {
@@ -496,7 +499,7 @@ function assertStepLocalSecrets(raw) {
   expect(doctl?.with).toEqual({ no_auth: "true" });
 }
 
-function assertStagingOnlyContext(raw) {
+function assertStagingOnlyContext(raw, receipts = receiptsSource) {
   const workflow = parseYaml(raw);
   const context = stepNamed(workflow, STEP.context);
   expect(context.run.trim().split("\n").at(-1)).toBe('"$lookup/scripts/use-staging-cluster.sh"');
@@ -516,9 +519,9 @@ function assertStagingOnlyContext(raw) {
   expect(probe.if).toBe("inputs.ingress_restore == false");
   expect(probe.run).toContain('if [ -n "${DIGITALOCEAN_ACCESS_TOKEN:-}" ]; then');
   expect(probe.run).toContain('echo "DIGITALOCEAN_ACCESS_TOKEN presence count: ${token_presence_count}"');
-  for (const step of steps.filter((candidate) => candidate.run !== undefined)) {
-    expect(step.run).not.toMatch(/(?:echo|printf)[^\n]*\$\{?DIGITALOCEAN_ACCESS_TOKEN\}?"?\s*(?:$|[;|>])/m);
-    expect(step.run).not.toMatch(/\bset\s+-[a-z]*x/);
+  for (const shell of [...steps.map((step) => step.run ?? ""), receipts]) {
+    expect(shell).not.toMatch(/(?:echo|printf)[^\n]*\$\{?DIGITALOCEAN_ACCESS_TOKEN\}?"?\s*(?:$|[;|>])/m);
+    expect(shell).not.toMatch(/\bset\s+-[a-z]*x/);
   }
 
   expect(raw).not.toMatch(/environment:\s*["']?production/);
@@ -527,7 +530,7 @@ function assertStagingOnlyContext(raw) {
   expect(raw).not.toMatch(/chase-sets-production/);
 }
 
-function assertScopedApply(raw) {
+function assertScopedApply(raw, receipts = receiptsSource) {
   const workflow = parseYaml(raw);
   const apply = stepNamed(workflow, STEP.apply);
   expect(apply.id).toBe("apply");
@@ -552,13 +555,15 @@ function assertScopedApply(raw) {
     if (step.run === undefined) continue;
     if (step.run.includes("\n")) expect(step.run, `${step.name} is not fail-closed`).toMatch(/^set -euo pipefail$/m);
     if (step.name === STEP.apply) continue;
-    const body =
-      step.name === STEP.after
-        ? step.run.replace('import { pinned } from "./scripts/doks-cluster-addons.mjs";', "")
-        : step.run;
-    expect(body, `${step.name} invokes the planner`).not.toContain("doks-cluster-addons.mjs");
+    expect(step.run, `${step.name} invokes the planner`).not.toContain("doks-cluster-addons.mjs");
     expect(step.run, `${step.name} mutates the cluster`).not.toMatch(MUTATING_COMMAND);
   }
+  expect(receipts).toMatch(/^set -euo pipefail$/m);
+  expect(
+    receipts.replace('import { pinned } from "./scripts/doks-cluster-addons.mjs";', ""),
+    "the receipts invoke the planner",
+  ).not.toContain("doks-cluster-addons.mjs");
+  expect(receipts, "the receipts mutate the cluster").not.toMatch(MUTATING_COMMAND);
   const restoreDeps = stepNamed(workflow, STEP.restoreDeps);
   const restore = stepNamed(workflow, STEP.restore);
   expect(stepIndex(workflow, STEP.restoreDeps)).toBeGreaterThan(stepIndex(workflow, STEP.context));
@@ -573,7 +578,7 @@ function assertScopedApply(raw) {
   );
 }
 
-function assertBoundedEvidence(raw) {
+function assertBoundedEvidence(raw, receipts = receiptsSource) {
   const workflow = parseYaml(raw);
   const apply = workflow.jobs[APPLY_JOB];
   expect(apply.env.EVIDENCE_DIR).toBe("${{ github.workspace }}/artifacts/staging-cluster-addons");
@@ -595,41 +600,47 @@ function assertBoundedEvidence(raw) {
 
   const before = stepNamed(workflow, STEP.before);
   expect(before.if).toBe("inputs.ingress_restore == false");
-  expect(before.run).toContain('> "$EVIDENCE_DIR/helm-releases-before.json"');
-  expect(before.run).toContain('.name == "ingress-nginx"))');
-  expect(before.run).toContain(
+  // A full run can check out a release older than the script.
+  expect(before.run).toContain(`receipts="$RUNNER_TEMP/staging-addons-receipts"
+mkdir -p "$receipts"
+git archive "$GITHUB_SHA" ${receiptsFile} | tar -x -C "$receipts"
+"$receipts/${receiptsFile}" before`);
+  expect(receipts).toContain('record_releases "$EVIDENCE_DIR/helm-releases-before.json"');
+  expect(receipts).toContain('.name == "ingress-nginx"))');
+  expect(receipts).toContain(
     'select(length == 1) | .[0] | select(.status == "deployed") | {revision, chart, app_version}',
   );
-  expect(before.run).toContain('[.revision, .chart, .app_version] | join(",") == $expected');
-  expect(before.run).toContain("pnpm --filter chase-sets install --frozen-lockfile --ignore-scripts");
-  expect(before.run).toContain("jq -es -f ./scripts/staging-ingress-load-balancer-receipt.jq");
-  expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"');
-  expect(before.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"');
+  expect(receipts).toContain('[.revision, .chart, .app_version] | join(",") == $expected');
+  expect(receipts).toContain("pnpm --filter chase-sets install --frozen-lockfile --ignore-scripts");
+  expect(receipts).toContain('load_balancer_receipt > "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json"');
+  expect(receipts).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images-before.json"');
   const after = stepNamed(workflow, STEP.after);
   expect(after.id).toBe("after-apply");
   expect(after.if).toBe(
     "always() && inputs.ingress_restore == false && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')",
   );
-  expect(after.run).toContain('> "$EVIDENCE_DIR/helm-releases-after.json"');
+  expect(after.run).toBe(`"$RUNNER_TEMP/staging-addons-receipts/${receiptsFile}" after`);
   expect(after.env).toEqual({ APPLY_OUTCOME: "${{ steps.apply.outcome }}" });
-  expect(after.run).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ]; then');
-  expect(after.run).toContain('if [ "$APPLY_OUTCOME" = "success" ]; then');
-  expect(after.run).toContain('if [ "$APPLY_OUTCOME" = "failure" ]; then');
-  expect(after.run).toContain("jq -es --argjson allowDrift true -f ./scripts/staging-ingress-load-balancer-receipt.jq");
-  expect(after.run).toContain(
+  expect(receipts).toContain('record_releases "$EVIDENCE_DIR/helm-releases-after.json"');
+  expect(receipts).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ]; then');
+  expect(receipts).toContain('if [ "$APPLY_OUTCOME" = "success" ]; then');
+  expect(receipts).toContain('if [ "$APPLY_OUTCOME" = "failure" ]; then');
+  expect(receipts).toContain(
+    'load_balancer_receipt --argjson allowDrift true > "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"',
+  );
+  expect(receipts).toContain('jq -es "$@" -f ./scripts/staging-ingress-load-balancer-receipt.jq');
+  expect(receipts).toContain(
     'cmp -s "$EVIDENCE_DIR/ingress-nginx-load-balancer-before.json" "$EVIDENCE_DIR/ingress-nginx-load-balancer-after.json"',
   );
-  expect(after.run).toContain("rollout status deployment/ingress-nginx-controller");
-  expect(after.run).toContain("app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller");
-  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"');
-  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images.json"');
-  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-diagnostics.json"');
-  expect(after.run).toContain('> "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"');
-  expect(after.run).toContain("unchanged/verified-template-rollback/unchanged) readback=verified-template-rollback");
-  expect(after.run).toContain("unchanged/unchanged-baseline/unchanged) readback=unchanged-baseline");
-  for (const step of [before, after]) {
-    expect(step.run).toContain("{name, namespace, chart, app_version, revision, status}");
-  }
+  expect(receipts).toContain("rollout status deployment/ingress-nginx-controller");
+  expect(receipts).toContain("app.kubernetes.io/instance=ingress-nginx,app.kubernetes.io/component=controller");
+  expect(receipts).toContain('> "$EVIDENCE_DIR/ingress-nginx-kubernetes-version.json"');
+  expect(receipts).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-images.json"');
+  expect(receipts).toContain('> "$EVIDENCE_DIR/ingress-nginx-controller-diagnostics.json"');
+  expect(receipts).toContain('> "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"');
+  expect(receipts).toContain("unchanged/verified-template-rollback/unchanged) readback=verified-template-rollback");
+  expect(receipts).toContain("unchanged/unchanged-baseline/unchanged) readback=unchanged-baseline");
+  expect(receipts).toContain("{name, namespace, chart, app_version, revision, status}");
   expect(stepNamed(workflow, STEP.apply).run).toContain(
     'echo "PLANNER_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"',
   );
@@ -728,9 +739,8 @@ const assertions = {
   "bounded evidence": assertBoundedEvidence,
 };
 
-function runHelmInventoryStep(name, version, versionExit = 0) {
+function runHelmInventory(command, version, versionExit = 0) {
   const dir = mkdtempSync(path.join(tmpdir(), "staging-helm-inventory-"));
-  const run = stepNamed(parseYaml(source), name).run;
   const stubs = `
     EVIDENCE_DIR="$3"
     INGRESS_NGINX_ONLY=false
@@ -749,7 +759,8 @@ function runHelmInventoryStep(name, version, versionExit = 0) {
       if [[ "$1" == '-r' ]]; then
         IFS= read -r line < "$3"
       else
-        IFS= read -r line
+        # Like jq, prints nothing and succeeds when the input is empty.
+        IFS= read -r line || return 0
       fi
       printf '%s\\n' "$line"
     }
@@ -758,7 +769,7 @@ function runHelmInventoryStep(name, version, versionExit = 0) {
     const result = spawnSync(
       bashLauncher,
       ["--noprofile", "--norc", "-s", "--", version, String(versionExit), dir.replaceAll("\\", "/")],
-      { input: `${stubs}\n${run}`, cwd: repoRoot, encoding: "utf8", timeout: 30_000 },
+      { input: `${stubs}\n${receiptsCommand(command)}`, cwd: repoRoot, encoding: "utf8", timeout: 30_000 },
     );
     if (result.error) throw result.error;
     return { status: result.status, stdout: result.stdout.trim() };
@@ -1896,11 +1907,26 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     expect(scan.stdout + scan.stderr + scan.output).not.toContain(SYNTHETIC_SCAN_TOKEN);
   });
 
-  it.each([STEP.before, STEP.after])("collects every status with either Helm CLI in %s", (name) => {
-    expect(runHelmInventoryStep(name, "v3.19.0")).toEqual({ status: 0, stdout: "list -A --all --output json" });
-    expect(runHelmInventoryStep(name, "v4.2.3")).toEqual({ status: 0, stdout: "list -A --output json" });
-    expect(runHelmInventoryStep(name, "v5.0.0")).toEqual({ status: 1, stdout: "" });
-    expect(runHelmInventoryStep(name, "v4.2.3", 7)).toEqual({ status: 7, stdout: "" });
+  it.each(["before", "after"])("collects every status with either Helm CLI %s the apply", (command) => {
+    expect(runHelmInventory(command, "v3.19.0")).toEqual({ status: 0, stdout: "list -A --all --output json" });
+    expect(runHelmInventory(command, "v4.2.3")).toEqual({ status: 0, stdout: "list -A --output json" });
+    expect(runHelmInventory(command, "v5.0.0")).toEqual({ status: 1, stdout: "" });
+    expect(runHelmInventory(command, "v4.2.3", 7)).toEqual({ status: 7, stdout: "" });
+  });
+
+  it("refuses an unknown receipts command", () => {
+    const result = spawnSync(bashLauncher, [receiptsFile, "during"], { cwd: repoRoot, encoding: "utf8" });
+    expect(result).toMatchObject({
+      status: 64,
+      stdout: "",
+      stderr: "Usage: staging-addons-receipts.sh before|after\n",
+    });
+  });
+
+  // Actionlint runs ShellCheck on inline workflow steps only, so this script runs it here. Hosted runners have it.
+  it.skipIf(!process.env.CI && spawnSync("shellcheck", ["--version"]).status !== 0)("passes ShellCheck", () => {
+    const result = spawnSync("shellcheck", ["--shell=bash", receiptsFile], { cwd: repoRoot, encoding: "utf8" });
+    expect(result.status, result.stdout).toBe(0);
   });
 
   it("threads provider credentials step-locally under the shared credential guards", () => {
@@ -2084,6 +2110,24 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
       ],
       [
         "scoped apply",
+        "a mutation in the receipts",
+        (raw) => `${raw}helm upgrade --install extra ./chart\n`,
+        receiptsSource,
+      ],
+      [
+        "scoped apply",
+        "a planner invocation in the receipts",
+        (raw) => `${raw}${PLANNER} --environment staging\n`,
+        receiptsSource,
+      ],
+      [
+        "scoped apply",
+        "receipts that ignore a failed command",
+        (raw) => replaceOnce(raw, "set -euo pipefail", "set -u"),
+        receiptsSource,
+      ],
+      [
+        "scoped apply",
         "a masked failure",
         (raw) => mutate(raw, (wf) => (stepNamed(wf, STEP.apply)["continue-on-error"] = true)),
       ],
@@ -2117,17 +2161,21 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
       [
         "bounded evidence",
         "no after inventory",
-        (raw) => replaceOnce(raw, '> "$EVIDENCE_DIR/helm-releases-after.json"', "> /dev/null"),
+        (raw) =>
+          replaceOnce(raw, 'record_releases "$EVIDENCE_DIR/helm-releases-after.json"', "record_releases /dev/null"),
+        receiptsSource,
       ],
       [
         "bounded evidence",
         "an ingress baseline that ignores the approved revision",
         (raw) => replaceOnce(raw, "[.revision, .chart, .app_version]", "[.chart, .app_version]"),
+        receiptsSource,
       ],
       [
         "bounded evidence",
         "no failed ingress readback",
         (raw) => replaceOnce(raw, '> "$EVIDENCE_DIR/ingress-nginx-failed-apply-readback.json"', "> /dev/null"),
+        receiptsSource,
       ],
       [
         "bounded evidence",
@@ -2138,14 +2186,31 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
             "unchanged/verified-template-rollback/unchanged) readback=verified-template-rollback",
             "*) readback=verified-template-rollback",
           ),
+        receiptsSource,
       ],
-      ["bounded evidence", "no load balancer comparison", (raw) => replaceOnce(raw, "cmp -s", "test -e")],
+      [
+        "bounded evidence",
+        "no load balancer comparison",
+        (raw) => replaceOnce(raw, "cmp -s", "test -e"),
+        receiptsSource,
+      ],
+      [
+        "bounded evidence",
+        "a baseline that accepts a drifted load balancer",
+        (raw) => replaceOnce(raw, "load_balancer_receipt >", "load_balancer_receipt --argjson allowDrift true >"),
+        receiptsSource,
+      ],
+      [
+        "bounded evidence",
+        "receipts from the release checkout",
+        (raw) => replaceOnce(raw, `"$receipts/${receiptsFile}" before`, `./${receiptsFile} before`),
+      ],
     ];
 
-    it.each(cases)("%s rejects %s", (label, _description, change) => {
-      const mutated = change(source);
-      expect(mutated).not.toBe(source);
-      expect(() => assertions[label](mutated)).toThrow();
+    it.each(cases)("%s rejects %s", (label, _description, change, original = source) => {
+      const mutated = change(original);
+      expect(mutated).not.toBe(original);
+      expect(() => assertions[label](...(original === source ? [mutated] : [source, mutated]))).toThrow();
     });
   });
 });
