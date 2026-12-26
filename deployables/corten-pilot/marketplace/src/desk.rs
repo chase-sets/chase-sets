@@ -6,7 +6,9 @@
 //! sorts them), the listings' counts by status, and Ordering's open order count. A queue the API
 //! cannot answer is every source unavailable; a count that fails is its figure's "Unavailable".
 //! A seller who may see payouts also gets the wallet's balance and the next payout, from the reads
-//! the money page makes; for anyone else neither is read nor shown.
+//! the money page makes; for anyone else neither is read nor shown. A member who may see what sales
+//! earned also gets the last 30 days of it, from that page's own read. It adds up every order in the
+//! period, so the Desk waits only a moment for it.
 //! Marketplace's loader also reads the first 100 offer matches and the first 100 listings; it uses
 //! neither the offers nor the rows, so the pilot reads no offers and one listing (the counts are
 //! the account's, whatever the page).
@@ -18,6 +20,7 @@ use corten::{
     prelude::*,
 };
 use serde::Serialize;
+use std::time::Duration;
 
 use crate::{
     api::{
@@ -27,6 +30,7 @@ use crate::{
     app::{PAYOUTS_VIEW, Shared, sign_in},
     auth::DeskSeller,
     clock::Clock,
+    sale_earnings::{self, Recent},
     text::DeskMsg,
     views::{self, Layout},
 };
@@ -44,6 +48,9 @@ pub const SOURCES: [&str; 9] = [
     "dispute-response",
 ];
 
+/// How long the Desk waits for what sales earned.
+const EARNINGS_WAIT: Duration = Duration::from_secs(2);
+
 /// The figures: one the page could not read is `None`, its figure "Unavailable".
 #[derive(Clone, Debug, Default, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +59,16 @@ pub struct Kpis {
     pub open_orders_to_ship: Option<u64>,
     /// `None` when the seller may not see payouts: the page leaves the money out.
     pub money: Option<DeskMoney>,
+    /// `None` when the seller may not see it, or sold nothing on TCGplayer or eBay in the period.
+    pub earnings: Option<EarningsFigure>,
+}
+
+/// What the last 30 days of TCGplayer and eBay sales earned, when Channels could say in time.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum EarningsFigure {
+    Unavailable,
+    Known(Recent),
 }
 
 /// The seller's money at a glance.
@@ -86,6 +103,7 @@ impl PayoutFigure {
 pub struct DeskScreen {
     pub queue: AttentionQueue,
     pub kpis: Kpis,
+    pub may_view_earnings: bool,
 }
 
 /// The queue when the API could not answer it (marketplace's `unavailableQueue`).
@@ -120,15 +138,24 @@ pub(crate) async fn page(
         }
         Some(tokio::join!(caller.balances(), caller.payouts()))
     };
-    let (queue, listings, open, money) = tokio::join!(
+    let may_view_earnings = sale_earnings::may_view(&viewer);
+    let earnings = async {
+        if !may_view_earnings {
+            return None;
+        }
+        Some(tokio::time::timeout(EARNINGS_WAIT, sale_earnings::recent(&caller)).await)
+    };
+    let (queue, listings, open, money, earnings) = tokio::join!(
         caller.seller_attention_queue(),
         caller.seller_listing_page("limit=1&offset=0"),
         caller.open_order_count(),
         money,
+        earnings,
     );
     let (wallet, payouts) =
         money.as_ref().map_or((None, None), |(wallet, payouts)| (wallet.as_ref().err(), payouts.as_ref().err()));
-    let failed = [queue.as_ref().err(), listings.as_ref().err(), open.as_ref().err(), wallet, payouts];
+    let unearned = earnings.as_ref().and_then(|read| read.as_ref().ok()?.as_ref().err());
+    let failed = [queue.as_ref().err(), listings.as_ref().err(), open.as_ref().err(), wallet, payouts, unearned];
     if failed.into_iter().flatten().any(|error| error.status() == Some(StatusCode::UNAUTHORIZED)) {
         return sign_in(&req);
     }
@@ -140,8 +167,13 @@ pub(crate) async fn page(
         active_listings: listings.ok().map(|page| page.status_counts.active),
         open_orders_to_ship: open.ok(),
         money: money.map(|(wallet, payouts)| DeskMoney { wallet: wallet.ok(), next_payout: PayoutFigure::of(payouts.ok()) }),
+        earnings: earnings.and_then(|read| match read {
+            Ok(Ok(recent)) if recent.order_count == 0 => None,
+            Ok(Ok(recent)) => Some(EarningsFigure::Known(recent)),
+            Ok(Err(_)) | Err(_) => Some(EarningsFigure::Unavailable),
+        }),
     };
-    let screen = DeskScreen { queue, kpis };
+    let screen = DeskScreen { queue, kpis, may_view_earnings };
     let (req, shown) = (&req, &screen);
     let t: DeskMsg = req.t();
     let head = html! { <meta name="description" content={t.meta_description()}> };

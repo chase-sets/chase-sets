@@ -28,11 +28,12 @@ use crate::{
         AccountPayment, ApiError, ChannelCalls as _, InventorySyncHold, OrderDetail, OrderList, Orders as _, PaymentCalls as _,
         Side,
     },
-    app::{CHANNELS_VIEW, Config, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, VIEW as INVENTORY_VIEW, read_failed, sign_in, url},
+    app::{CHANNELS_VIEW, Config, ORDERS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{OrderBuyer, OrderSeller, Viewer},
     cart::AfterWrite,
     clock::Clock,
     email_verification::{self, Purpose},
+    sale_earnings,
     text::{OrdersMsg, Pilot},
     views::{self, Layout},
 };
@@ -265,8 +266,7 @@ async fn list(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap, 
         side,
         orders,
         may_view_history: side == Side::Seller && viewer.actor.can(CHANNELS_VIEW),
-        may_view_earnings: side == Side::Seller
-            && [CHANNELS_VIEW, INVENTORY_VIEW, PAYOUTS_VIEW].iter().all(|need| viewer.actor.can(need)),
+        may_view_earnings: side == Side::Seller && sale_earnings::may_view(viewer),
         sync_unavailable: holds.is_none(),
         sync_holds: holds.unwrap_or_default(),
     };
