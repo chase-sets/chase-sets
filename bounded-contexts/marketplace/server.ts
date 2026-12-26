@@ -27,9 +27,9 @@ export {
   bindInventoryDraftListingConsumer,
   type InventoryDraftListingConsumer,
 } from "./features/listings/api/inventory-draft-consumer";
+export type { MarketplaceCreateListingInput } from "./features/listings/api/contracts";
 export type {
   MarketplaceBulkListingPriceUpdateInput,
-  MarketplaceCreateListingInput,
   MarketplaceListingEvidenceCoverage,
 } from "./features/listings/ui/contracts";
 export {

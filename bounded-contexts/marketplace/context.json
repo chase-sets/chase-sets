@@ -1692,6 +1692,25 @@
       }
     },
     {
+      "id": "marketplace.listing-api-client-command-snapshots",
+      "owner": "marketplace",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-client:bounded-contexts/marketplace/client.ts:POST H0e05d2c4f83e#1"
+      ],
+      "visibleDestination": {
+        "description": "Checkout reads the created listing's id and fee quote from the command's own answer, and publishes that listing next."
+      },
+      "proof": {
+        "authoritativeResponse": "The client returns the API response body with non-enumerable command receipt metadata from attachResponseMetadata; the created listing is scoped to the command response and does not claim downstream projection freshness.",
+        "tests": [
+          "bounded-contexts/marketplace/support/request-support/api-client.test.ts",
+          "bounded-contexts/marketplace/features/listings/api/route.test.ts"
+        ]
+      }
+    },
+    {
       "id": "marketplace.listing-api-command-snapshots",
       "owner": "marketplace",
       "risk": "important",

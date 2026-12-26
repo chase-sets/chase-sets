@@ -2,7 +2,7 @@ import { hc } from "hono/client";
 import { honoClientResource } from "@chase-sets/http/hono-client";
 import { attachResponseMetadata } from "@chase-sets/http/responses";
 import type { buildMarketplaceApi } from "./api";
-import type { MarketplaceCreateListingInput, MarketplaceListingAttemptInput } from "./features/listings/ui/contracts";
+import type { MarketplaceCreateListingInput, MarketplaceListingAttemptInput } from "./features/listings/api/contracts";
 import { hashMarketplaceRequest } from "./features/mutation-recovery/api/attempt";
 import { recoverMarketplaceCommand, type RecoverableOfferCommand } from "./features/mutation-recovery/api/client";
 import {
@@ -61,19 +61,25 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
 /** The commands Checkout sends when a buyer's Offer or a seller's Sell List is confirmed. */
 export function createMarketplaceApiClient({ baseUrl, fetch }: MarketplaceApiClientOptions) {
   const client = honoClientResource(hc<MarketplaceApiApp>(baseUrl, { fetch }));
+  const apiUrl = baseUrl.replace(/\/+$/, "");
   const recoveredAcceptances = new Map<string, MarketplaceMutationRecoveryResult>();
   const lookupAttempt = async (attemptId: string, kind: RecoverableOfferCommand, target: string, requestHash: string) =>
     parseJsonResponse(
       await fetch(
-        `${baseUrl.replace(/\/+$/, "")}/mutation-attempts/${encodeURIComponent(attemptId)}?${new URLSearchParams({ kind, target, requestHash })}`,
+        `${apiUrl}/mutation-attempts/${encodeURIComponent(attemptId)}?${new URLSearchParams({ kind, target, requestHash })}`,
       ),
     );
 
   return {
+    /** Written out as a request so the mutation inventory keeps this command and its fingerprint. */
     async createListing(body: MarketplaceCreateListingInput) {
       marketplaceAttemptIdSchema.parse(body.idempotencyKey);
       return parseJsonResponse(
-        await client.account.listings.$post({ json: listingCommandInput("listing.create", { ...body }) }),
+        await fetch(`${apiUrl}/account/listings`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(listingCommandInput("listing.create", { ...body })),
+        }),
       );
     },
     async publishListing(
