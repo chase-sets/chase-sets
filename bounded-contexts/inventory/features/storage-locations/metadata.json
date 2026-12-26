@@ -49,30 +49,6 @@
       }
     }
   },
-  "mutationConsistency": {
-    "id": "inventory.storage-location-list-fresh-read",
-    "owner": "inventory",
-    "risk": "important",
-    "strategy": "fresh-read",
-    "surfaces": [
-      "post-form:bounded-contexts/inventory/features/storage-locations/ui/storage-location-page.tsx:H44ef8e2f59ba#1",
-      "post-form:bounded-contexts/inventory/features/storage-locations/ui/storage-location-page.tsx:H5134385a04e6#1",
-      "post-form:bounded-contexts/inventory/features/storage-locations/ui/storage-location-page.tsx:H80c8544a77bf#1"
-    ],
-    "visibleDestination": {
-      "routeId": "account-inventory-locations",
-      "apiContextName": "inventory",
-      "apiRoutePath": "/storage-locations",
-      "readModelTables": ["inventory_storage_locations"],
-      "transientRecovery": {
-        "kinds": "refreshable-catching-up",
-        "behavior": "Storage location create, update, and archive redirect with afterWrite to the locations list; the loader waits on the storage-location projection and shows bounded recovery copy during valid projection catch-up."
-      }
-    },
-    "proof": {
-      "tests": []
-    }
-  },
   "apiCommandSurfaces": [
     "api-route:bounded-contexts/inventory/features/storage-locations/api/route.ts:PATCH /:id",
     "api-route:bounded-contexts/inventory/features/storage-locations/api/route.ts:POST /"

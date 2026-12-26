@@ -126,7 +126,7 @@ Submit the `create-batch` intent with:
 - `sourceKey` = `tcgplayer-csv` (profile defined in
   `bounded-contexts/inventory/features/import-batches/domain/import-source-profiles.ts`);
 - `quantityMode` = `replace` (labeled "Replace stock" in
-  `bounded-contexts/inventory/features/import-batches/ui/import-batch-page.tsx`;
+  `deployables/corten-pilot/marketplace/locales/imports.en.json`;
   type `InventoryImportQuantityMode` in
   `bounded-contexts/inventory/features/import-batches/domain/import-source-adapters.ts`).
 

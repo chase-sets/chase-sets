@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  inventoryAdjustmentReasons,
+  inventoryProducerAdjustmentReasons,
+} from "@chase-sets/event-core/public-event-payloads";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "../../../../..");
 const source = (relativePath: string) => readFileSync(path.join(repositoryRoot, relativePath), "utf8");
@@ -41,19 +45,38 @@ const fingerprintCallers = [
   "bounded-contexts/inventory/features/inventory-items/api/runtime.ts",
 ] as const;
 
+const itemPage = "deployables/corten-pilot/marketplace/src/views/inventory_item_page.rs";
+
+/** The codes a label function of the item page names in words; any other code is shown as it came. */
+function namedCodes(functionName: string) {
+  const body = source(itemPage).split(`fn ${functionName}(`)[1]?.split("\n}")[0] ?? "";
+  return [...body.matchAll(/^\s*"([a-z-]+)" => /gm)].map(([, code]) => code);
+}
+
+/** The kinds of movement the ledger read can return. */
+function ledgerKinds() {
+  const union = source("bounded-contexts/inventory/features/inventory-items/read-model/queries.ts")
+    .split("export type InventoryItemLedgerKind =")[1]
+    ?.split(";")[0];
+  return [...(union ?? "").matchAll(/"([a-z-]+)"/g)].map(([, kind]) => kind);
+}
+
 describe("external channel sale caller and generated-surface inventory", () => {
-  it("retains all twelve direct adjustment-reason bearers and the transitive item-detail bearer", () => {
+  it("retains all twelve direct adjustment-reason bearers", () => {
     expect(directReasonBearers).toHaveLength(12);
     for (const file of directReasonBearers) {
       expect(source(file), file).toMatch(
         /Inventory(?:CallerSelectable)?AdjustmentReason|inventory(?:CallerSelectable)?AdjustmentReasons/,
       );
     }
-    const transitive = source("bounded-contexts/inventory/features/inventory-items/ui/inventory-item-detail-page.tsx");
-    expect(transitive).toContain('NonNullable<InventoryItemDetail["ledger"][number]["reason_code"]>');
-    expect(transitive).toContain(
-      "inventory.features.inventoryItems.ui.inventoryItemDetailPage.adjustment.reason.${reason}",
+  });
+
+  it("names every adjustment reason and ledger movement on the item page in words", () => {
+    expect(namedCodes("reason").sort()).toEqual(
+      [...inventoryAdjustmentReasons, ...inventoryProducerAdjustmentReasons].sort(),
     );
+    expect(ledgerKinds()).toContain("restock-decision");
+    expect(namedCodes("kind").sort()).toEqual(ledgerKinds().sort());
   });
 
   it("keeps all five downstream quantity consumers on inventory.item.adjusted", () => {

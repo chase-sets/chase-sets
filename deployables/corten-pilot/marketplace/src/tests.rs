@@ -728,7 +728,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // `payout_reader` may only see them; `busy_banker`, who may open sales too, has more
             // payouts than Settlement's summary reads; `paused_banker` is `banker` in the week after
             // a payout failed.
-            "banker" | "paused_banker" => actor(&["payouts.view", "payouts.request", "payouts.reconcile", "payouts.setup"]),
+            "banker" | "paused_banker" | "unready_banker" => {
+                actor(&["payouts.view", "payouts.request", "payouts.reconcile", "payouts.setup"])
+            }
             "busy_banker" => actor(&[
                 "payouts.view", "payouts.request", "payouts.reconcile", "payouts.setup", "orders.view", "listings.view",
             ]),
@@ -762,7 +764,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(id) = uri.path().strip_prefix(ATTEMPTS) {
         return match stand.applied.lock().unwrap().get(id) {
             Some((family, target)) => Json(json!({
-                "version": 1, "family": family, "targetId": target, "result": {}, "completedAt": "2026-10-24T00:00:00.000Z",
+                "version": 1, "family": family, "targetId": target, "completedAt": "2026-10-24T00:00:00.000Z",
+                "result": if family.starts_with("import-") { import_job("job_kept", "queued") } else { json!({}) },
             }))
             .into_response(),
             None => refusal(StatusCode::NOT_FOUND, "inventory_attempt_unavailable", "Inventory result is unavailable."),
@@ -5202,6 +5205,21 @@ async fn restock_and_write_off_record_the_decision_and_redirect_to_confirm_it() 
             json!({ "expectedVersion": 2, "outcome": "written-off", "damageNote": null }),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_restock_decision_nobody_can_confirm_keeps_the_pages_writes_off() {
+    let pilot = Pilot::new().await;
+    let attempt = new_attempt();
+    let lost = format!("{RESTOCK_SCREEN}?attempt={attempt}&family=restock-record&target=rstk_1");
+    for (at, state) in [(lost.clone(), "uncertain"), (format!("{lost}&user=usr_other"), "reauth")] {
+        let (_, _, body) = pilot.send(get_json(&at)).await;
+        let screen: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(screen["data"]["status"], json!({ "state": state, "attempt": attempt }), "{body}");
+        let (_, _, html) = pilot.send(get(&at, Some("seller"))).await;
+        assert!(html.contains("<fieldset") && html.contains("disabled"), "{state}: no second decision meanwhile: {html}");
+    }
+    assert!(pilot.writes().is_empty(), "checking sends nothing");
 }
 
 #[tokio::test]
@@ -14924,6 +14942,11 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             Json(json!({ "catalog_item_id": "cat_etb", "title": "Twilight Masquerade Elite Trainer Box", "subtitle": "Sealed", "status": "active", "product_schema": null }))
                 .into_response(),
         ),
+        // An item the catalog no longer offers.
+        ("GET", "/api/inventory/catalog-items/cat_retired") => Some(
+            Json(json!({ "catalog_item_id": "cat_retired", "title": "Withdrawn Promo", "subtitle": null, "status": "archived", "product_schema": null }))
+                .into_response(),
+        ),
         ("GET", "/api/inventory/catalog-items/cat_card") => {
             let option = |id: &str, label: &str| json!({ "optionId": id, "code": id, "label": label, "displayOrder": 0 });
             Some(
@@ -15140,6 +15163,38 @@ async fn the_catalog_search_finds_chooses_and_asks_for_each_option_that_applies(
     let (status, _, patch) = pilot.send(req).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!patch.contains("<html") && patch.contains("Twilight Masquerade Elite Trainer Box"), "{patch}");
+}
+
+#[tokio::test]
+async fn an_item_the_catalog_no_longer_offers_cannot_be_listed_or_stocked() {
+    let pilot = Pilot::new().await;
+    let says = "in the catalog right now. Choose another one.";
+    let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?catalogItemId=cat_retired"), Some("lister"))).await;
+    assert!(text(&html).contains(says), "{html}");
+    let fields = [
+        ("attempt", new_attempt()),
+        ("intent", "create-listing".to_owned()),
+        ("catalogItemId", "cat_retired".to_owned()),
+        ("priceAmount", "5.00".to_owned()),
+    ];
+    let fields: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!((text(&html).matches(says).count(), create_calls(&pilot)), (1, 0), "said once: {html}");
+    let alert = html.split_once(r#"role="alert">"#).expect("the refusal is announced").1.split_once("</p>").unwrap().0;
+    assert!(text(alert).contains(says), "the refusal at the top gives the reason: {html}");
+
+    let (_, _, html) = pilot.send(get("/account/inventory?choose=cat_retired", Some("seller"))).await;
+    assert!(text(&html).contains(says), "{html}");
+    let body = format!(
+        "inventoryMutationAttemptId={}&catalogItemId=cat_retired&storageLocationId=loc_main&totalQuantity=1",
+        new_attempt()
+    );
+    let (status, _, html) = pilot.send(post("/account/inventory", "seller", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!(text(&html).matches(says).count(), 1, "said once: {html}");
+    assert!(!text(&html).contains("Choose every product option"), "{html}");
+    assert!(pilot.writes().is_empty(), "nothing sent");
 }
 
 #[tokio::test]
@@ -18645,6 +18700,29 @@ async fn an_inventory_page_past_the_last_one_leads_back_and_a_started_addition_c
         let form = at(r#"data-surface-role="inventory-create""#);
         assert!(form < at(r#"data-surface-role="inventory-list""#), "{started}: {html}");
     }
+}
+
+#[tokio::test]
+async fn the_stock_picker_never_chooses_for_the_seller() {
+    let pilot = Pilot::new().await;
+    let suggested =
+        |pilot: &Pilot| pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.contains("/items/suggest")).count();
+    // One letter matches too much to be asked for.
+    pilot.send(get("/account/inventory?q=t&redraw=1", Some("seller"))).await;
+    assert_eq!(suggested(&pilot), 0, "one letter");
+    pilot.send(get("/account/inventory?q=tw&redraw=1", Some("seller"))).await;
+    assert_eq!(suggested(&pilot), 1, "two");
+    // A pasted id finds its item, for the seller to choose.
+    let (_, _, html) = pilot.send(get("/account/inventory?q=cat_card&redraw=1", Some("seller"))).await;
+    assert!(html.contains(r#"name="choose" value="cat_card""#), "{html}");
+    assert!(!html.contains(r#"name="catalogItemId" value="cat_card""#), "found, not chosen: {html}");
+    // An option the item no longer has is not swapped for another: the seller is told, and chooses.
+    let stale = "/account/inventory?catalogItemId=cat_card&option.dim_form=chc_gone&redraw=1";
+    let (_, _, html) = pilot.send(get(stale, Some("seller"))).await;
+    assert!(text(&html).contains("The saved product options no longer match this catalog item."), "{html}");
+    assert!(html.contains(r#"<option value="" selected>"#), "the option is asked for again: {html}");
+    let form = html.split(r#"data-surface-role="inventory-create""#).nth(1).expect("Add stock");
+    assert!(form.contains(r#"type="submit" disabled"#), "nothing to add until it is complete: {form}");
 }
 
 /// The address the stock list was last read from.
@@ -23809,9 +23887,9 @@ fn turnaround_fees(known: u64, not_reported: u64, not_allocated: u64, sale_to_li
 /// money returned, a purchase, and, pending, the adjustment `WADJ-1`; `WADJ-2` to `WADJ-4` are
 /// under review, not applied and reversed. A preview of 1.00 is refused below the
 /// minimum; Request a payout of 13.00 is refused for the policy's hold, and any other is `pyo_new`,
-/// at position 42.
+/// at position 42. `unready_banker` has not finished payout setup. `WADJ-5` took `WADJ-4` back.
 fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
-    if !matches!(session, "banker" | "paused_banker" | "payout_reader" | "busy_banker") {
+    if !matches!(session, "banker" | "paused_banker" | "unready_banker" | "payout_reader" | "busy_banker") {
         return None;
     }
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
@@ -23866,6 +23944,9 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
             }
             if !may {
                 reasons.push("payout-request-permission-required");
+            }
+            if session == "unready_banker" {
+                reasons.push("payout-setup-incomplete");
             }
             Json(json!({
                 "items": [
@@ -23925,12 +24006,14 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
         ("GET", path @ ("/api/settlement/wallet/adjustments/WADJ-1"
             | "/api/settlement/wallet/adjustments/WADJ-2"
             | "/api/settlement/wallet/adjustments/WADJ-3"
-            | "/api/settlement/wallet/adjustments/WADJ-4")) => Json(json!({
-            "status": match &path[path.len() - 1..] { "1" => "posted", "2" => "requested", "3" => "rejected", _ => "reversed" },
+            | "/api/settlement/wallet/adjustments/WADJ-4"
+            | "/api/settlement/wallet/adjustments/WADJ-5")) => Json(json!({
+            "status": match &path[path.len() - 1..] { "1" | "5" => "posted", "2" => "requested", "3" => "rejected", _ => "reversed" },
             "display_reference": &path[path.len() - 6..], "direction": "credit", "amount": "30.00", "currency_code": "usd",
             "reason_code": "goodwill-cash-credit", "requested_at": "2026-10-21T15:00:00.000Z", "posted_at": "2026-10-21T15:05:00.000Z",
             "available_balance_before": "0.00", "available_balance_after": "30.00", "reversed_at": null,
-            "reversal_of_display_reference": null, "reversed_by_display_reference": null,
+            "reversal_of_display_reference": path.ends_with("-5").then_some("WADJ-4"),
+            "reversed_by_display_reference": path.ends_with("-4").then_some("WADJ-5"),
         }))
         .into_response(),
         ("GET", path) if path.starts_with("/api/settlement/wallet/adjustments/") => {
@@ -24308,6 +24391,12 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
         "Settlement's reason: {shown}"
     );
 
+    // Setup that is not finished leads to it.
+    let (_, _, html) = pilot.send(get(MONEY, Some("unready_banker"))).await;
+    assert!(!html.contains(r#"value="preview-payout""#), "{html}");
+    let request = html.split("data-payout-request").nth(1).unwrap().split("</section>").next().unwrap();
+    assert!(request.contains(r#"href="/account/desk/settings""#) && request.contains("Finish payout setup"), "{request}");
+
     // In the week after a payout fails there is no form: the page says so once, with when it ends.
     let (status, _, html) = pilot.send(get(MONEY, Some("paused_banker"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -24476,9 +24565,17 @@ async fn a_wallet_adjustment_the_address_names_opens_its_breakdown() {
         let shown = text(&html);
         assert!(shown.contains(says) && !shown.contains("We corrected your balance."), "{reference}: {shown}");
     }
+    // One taken back and the one that took it back lead to each other.
+    for (reference, label, other) in [("WADJ-4", "Taken back by", "WADJ-5"), ("WADJ-5", "Takes back", "WADJ-4")] {
+        let page = format!("{MONEY}?drawer=wallet-adjustment&entity={reference}");
+        let (_, _, html) = pilot.send(get(&page, Some("banker"))).await;
+        assert!(text(&html).contains(&format!("{label} {other}")), "{reference}: {html}");
+        assert!(html.contains(&format!("drawer=wallet-adjustment&amp;entity={other}")), "{reference}: {html}");
+    }
     let (_, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-1"), Some("banker"))).await;
     let shown = text(&html);
     assert!(shown.contains("Amount +$30.00") && shown.contains("Balance after $30.00"), "{shown}");
+    assert!(!shown.contains("Takes back") && !shown.contains("Taken back by"), "{shown}");
     let (status, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-9"), Some("banker"))).await;
     assert_eq!(status, StatusCode::OK, "one the account has not is the page without it");
     assert!(!html.contains("Balance correction WADJ-9"), "{html}");
@@ -24561,6 +24658,14 @@ async fn a_payouts_page_shows_its_status_amounts_moments_and_timeline() {
     assert_eq!(words.matches("(done)").count(), 3, "every step done: {words}");
     assert!(!words.contains("Your note") && !words.contains("Reason:"), "no note, no failure: {words}");
     assert!(html.contains(r#"href="/account/desk/money""#), "Back to money: {html}");
+    // Stripe's references are for us: neither the page nor its data carries them.
+    let mut req = get("/account/desk/payouts/pyo_paid", Some("banker"));
+    req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
+    let (_, _, data) = pilot.send(req).await;
+    assert!(data.contains("pyo_paid"), "{data}");
+    for ours in ["tr_1", "po_1", "provider_failure_code"] {
+        assert!(!html.contains(ours) && !data.contains(ours), "{ours}: {data}");
+    }
 
     let (_, _, html) = pilot.send(get("/account/desk/payouts/pyo_failed", Some("banker"))).await;
     let words = text(&html);
@@ -28138,6 +28243,10 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                     "Import source was not accepted. Check the file and attempt identity.",
                 ));
             }
+            // Its answer never comes back.
+            if sent["csvText"].as_str().is_some_and(|t| t.contains("lost")) {
+                return Some(StatusCode::GATEWAY_TIMEOUT.into_response());
+            }
             (StatusCode::ACCEPTED, Json(import_job("job_run", "queued"))).into_response()
         }
         ("POST", fix) if fix.starts_with("/imb_1/rows/") && fix.ends_with("/resolve") => {
@@ -28192,6 +28301,10 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                     "validation_failed",
                     "Import batch has no accepted rows to commit.",
                 ));
+            }
+            // Its answer never comes back.
+            if commit == "/imb_big/commit" {
+                return Some(StatusCode::GATEWAY_TIMEOUT.into_response());
             }
             (StatusCode::ACCEPTED, Json(import_job("job_commit", "queued"))).into_response()
         }
@@ -28532,6 +28645,53 @@ async fn commit_sends_its_attempt_and_follows_the_job_on_the_batch() {
 }
 
 #[tokio::test]
+async fn an_import_whose_answer_was_lost_is_looked_up_and_never_sent_again() {
+    let pilot = Pilot::new().await;
+    let kept = |attempt: &str, family: &str, target: &str| {
+        pilot.stand.applied.lock().unwrap().insert(attempt.to_owned(), (family.to_owned(), target.to_owned()));
+    };
+    let upload = |attempt: &str| post_multipart(IMPORTS_SCREEN, "seller", &[("attempt", attempt), ("csvText", "sku\nlost")], &[]);
+    let commit =
+        |attempt: &str| post(&format!("{IMPORTS_SCREEN}/imb_big/commit"), "seller", &format!("attempt={attempt}"), false);
+
+    // Inventory took it: the page follows its job.
+    let attempt = new_attempt();
+    kept(&attempt, "import-create", "draft");
+    let (status, headers, html) = pilot.send(upload(&attempt)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    assert_eq!(headers["location"].to_str().unwrap(), "/account/inventory/imports?jobId=job_kept");
+    let attempt = new_attempt();
+    kept(&attempt, "import-commit", "imb_big");
+    let (status, headers, html) = pilot.send(commit(&attempt)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    assert_eq!(headers["location"].to_str().unwrap(), "/account/inventory/imports/imb_big?jobId=job_kept");
+
+    // Nothing kept, or another write's result: the seller is told to look first.
+    let attempt = new_attempt();
+    kept(&attempt, "import-commit", "imb_1");
+    for attempt in [new_attempt(), attempt] {
+        let (status, _, html) = pilot.send(upload(&attempt)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains("We couldn’t confirm your upload") && !shown.contains("Import failed"), "{shown}");
+        assert_eq!(html.matches(" autofocus").count(), 1, "the warning takes the focus: {html}");
+        assert!(shown.contains("Recent imports") && html.contains(r#"href="/account/inventory/imports" data-reload"#), "{html}");
+        assert!(html.contains("sku\nlost</textarea>"), "the pasted rows are kept: {html}");
+
+        let (status, _, html) = pilot.send(commit(&attempt)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains("We couldn’t confirm this import") && !shown.contains("Import failed"), "{shown}");
+        assert_eq!(html.matches(" autofocus").count(), 1, "the warning takes the focus: {html}");
+        assert!(html.contains(r#"href="/account/inventory/imports/imb_big" data-reload"#), "{html}");
+        let form =
+            html.split_once(r#"action="/account/inventory/imports/imb_big/commit""#).unwrap().1.split_once("</form>").unwrap().0;
+        assert!(form.contains("disabled"), "no second import until it is checked: {form}");
+    }
+    assert_eq!(import_calls(&pilot).iter().filter(|c| c.method == Method::POST).count(), 6, "each was sent once");
+}
+
+#[tokio::test]
 async fn the_csv_downloads_pass_on_the_apis_file_and_nothing_else() {
     let pilot = Pilot::new().await;
     for (page, name) in [
@@ -28716,6 +28876,25 @@ async fn the_resolution_drawer_finds_an_item_sends_the_fix_and_moves_to_the_next
         pilot.send(post(&format!("{IMPORTS_SCREEN}/imb_1/rows/row_4/resolve"), "seller", &body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers["location"].to_str().unwrap(), "/account/inventory/imports/imb_1");
+}
+
+#[tokio::test]
+async fn a_row_cannot_be_fixed_with_an_item_the_catalog_no_longer_offers() {
+    let pilot = Pilot::new().await;
+    let at = format!("{IMPORTS_SCREEN}/imb_1?resolveRowId=row_2");
+    let (_, _, html) = pilot.send(get(&format!("{at}&choose=cat_retired&storageLocationId=loc_main"), Some("seller"))).await;
+    assert!(html.contains(r#"/rows/row_2/resolve" disabled"#), "{html}");
+    let body = format!(
+        "catalogItemId=cat_retired&storageLocationId=loc_main&offset=0\
+         &expectedRowVersion={ROW_VERSION}&expectedRowFingerprint=fp_row_2&attempt={}",
+        new_attempt()
+    );
+    let (status, _, html) = pilot.send(post(&format!("{IMPORTS_SCREEN}/imb_1/rows/row_2/resolve"), "seller", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let shown = text(&html);
+    assert_eq!(shown.matches("in the catalog right now.").count(), 1, "said once: {shown}");
+    assert!(!shown.contains("Choose every product option"), "{shown}");
+    assert!(!import_calls(&pilot).iter().any(|c| c.path.ends_with("/resolve")), "not sent");
 }
 
 #[tokio::test]

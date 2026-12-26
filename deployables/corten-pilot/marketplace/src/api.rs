@@ -115,6 +115,10 @@ pub struct AttemptResult {
     pub version: u32,
     pub family: String,
     pub target_id: String,
+    /// What the write answered, in its family's shape: an import's upload and commit keep the job
+    /// they started.
+    #[serde(default)]
+    pub result: serde_json::Value,
 }
 
 /// A write the API accepted: the receipt the next read waits for.
@@ -4026,7 +4030,7 @@ pub trait ListingCreate {
     async fn preview_terms(&self, price: &str) -> Result<TermsPreview, ApiError>;
     async fn evidence_readiness(&self, item: &str, price: &str) -> Result<EvidenceReadiness, ApiError>;
     async fn suggest(&self, words: &str) -> Result<Vec<Suggestion>, ApiError>;
-    /// An active catalog item, or `None` (none by that id, or not active).
+    /// The catalog item by that id, or `None`. Its status says whether the catalog still offers it.
     async fn catalog_item(&self, id: &str) -> Result<Option<CatalogItem>, ApiError>;
     /// Claims a guest's draft for the signed-in account.
     async fn claim_draft(&self, guest: &str, intent: &str) -> Result<ClaimedDraft, ApiError>;
@@ -4079,7 +4083,7 @@ impl ListingCreate for Caller<'_> {
     async fn catalog_item(&self, id: &str) -> Result<Option<CatalogItem>, ApiError> {
         let path = format!("/api/inventory/catalog-items/{}", segment(id));
         match self.read::<CatalogItem>(&path, INVENTORY).await {
-            Ok(item) if item.catalog_item_id == id && item.status == "active" => Ok(Some(item)),
+            Ok(item) if item.catalog_item_id == id => Ok(Some(item)),
             Ok(_) => Ok(None),
             Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => Ok(None),
             Err(error) => Err(error),
@@ -8994,10 +8998,14 @@ pub struct Payout {
     pub completed_at: Option<String>,
     pub failed_at: Option<String>,
     pub failure_reason: Option<String>,
+    /// Stripe's codes and references are for us: a data client does not get them either.
+    #[serde(skip_serializing)]
     pub provider_failure_code: Option<String>,
+    #[serde(skip_serializing)]
     pub provider_payout_reference: Option<String>,
     /// What the seller wrote with the request.
     pub note: Option<String>,
+    #[serde(skip_serializing)]
     pub provider_transfer_reference: Option<String>,
     pub last_provider_event_at: Option<String>,
     pub last_reconciled_at: Option<String>,
@@ -9089,7 +9097,6 @@ pub struct PayoutReadiness {
     /// The provider's reason the account is disabled (Stripe's `requirements.disabled_reason`).
     pub disabled_reason: Option<String>,
     pub requirements_deadline: Option<String>,
-    pub provider_reference: Option<String>,
     /// `not-started`, `pending` or `complete`.
     pub onboarding_status: String,
     /// `inactive`, `pending` or `active`.
@@ -9218,6 +9225,10 @@ pub struct WalletAdjustment {
     pub reason_code: String,
     pub requested_at: String,
     pub available_balance_after: Option<String>,
+    /// The correction this one takes back.
+    pub reversal_of_display_reference: Option<String>,
+    /// The correction that took this one back.
+    pub reversed_by_display_reference: Option<String>,
 }
 
 /// The amount a payout preview is for: one of the policy's quick amounts, which Settlement

@@ -68,7 +68,7 @@ fn failure(reason: Option<&str>) -> Option<String> {
     Some(if coded { reason.replace(['-', '_'], " ") } else { reason.to_owned() })
 }
 
-/// An adjustment's status (`walletAdjustmentAccountStatusLabel` and its tone).
+/// An adjustment's status, in the seller's words, and its tone.
 fn adjustment_status(t: MoneyMsg, status: &str) -> (&'static str, BadgeTone) {
     match status {
         "requested" | "approved" => (t.adjustment_status_under_review(), BadgeTone::Warning),
@@ -88,7 +88,7 @@ fn correction_says(p: Pilot, status: &str) -> &'static str {
     }
 }
 
-/// An adjustment's reason, in the account-facing words (`walletAdjustmentCustomerReasonCategoryLabel`).
+/// An adjustment's reason, in the seller's words: Settlement's code names its string.
 fn reason(t: MoneyMsg, code: &str) -> String {
     let key = match code {
         "other-with-required-detail" => "reason.other".to_owned(),
@@ -749,6 +749,11 @@ fn EntryRow<'a>(t: MoneyMsg, p: Pilot, clock: Clock, entry: &'a WalletEntry, sal
 fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, clock: Clock, adjustment: &'a WalletAdjustment) -> impl Render {
     let (status, tone) = adjustment_status(t, &adjustment.status);
     let currency = adjustment.currency_code.as_str();
+    let given = |reference: &'a Option<String>| reference.as_deref().filter(|r| !r.is_empty());
+    let other = [
+        (p.money_correction_takes_back(), given(&adjustment.reversal_of_display_reference)),
+        (p.money_correction_taken_back_by(), given(&adjustment.reversed_by_display_reference)),
+    ];
     let close = refs();
     html! {
         <dialog
@@ -777,6 +782,16 @@ fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, clock: Clock, adjustment: &'a Wal
                     <dt>{p.money_correction_requested()}</dt>
                     <dd>{clock.day(&adjustment.requested_at)}</dd>
                 </div>
+                for (label, reference) in other {
+                    if let Some(reference) = reference {
+                        <div>
+                            <dt>{label}</dt>
+                            <dd class={Words}>
+                                <a href={url::Money { place: Place::adjustment(reference) }}>{reference}</a>
+                            </dd>
+                        </div>
+                    }
+                }
                 if let Some(after) = &adjustment.available_balance_after {
                     <div class={Total}>
                         <dt>{p.money_correction_after()}</dt>
@@ -802,7 +817,28 @@ fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, clock: Clock, adjustment: &'a Wal
 
 #[cfg(test)]
 mod tests {
-    use super::failure;
+    use super::*;
+
+    /// Every reason Settlement records an adjustment under (`WALLET_ADJUSTMENT_REASON_CODES`).
+    #[test]
+    fn every_adjustment_reason_has_its_own_words() {
+        let t = MoneyMsg::for_locale("en");
+        let codes = [
+            "transaction-correction",
+            "refund-correction",
+            "fee-correction",
+            "dispute-resolution",
+            "fraud-recovery",
+            "support-resolution",
+            "legal-obligation",
+            "goodwill-cash-credit",
+            "operational-error",
+        ];
+        for code in codes {
+            assert_ne!(reason(t, code), t.reason_other(), "{code}");
+        }
+        assert_eq!(reason(t, "other-with-required-detail"), t.reason_other());
+    }
 
     #[test]
     fn a_failure_reads_as_words_and_one_without_a_reason_says_nothing() {

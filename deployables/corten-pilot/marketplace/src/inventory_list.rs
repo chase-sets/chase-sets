@@ -205,7 +205,7 @@ impl CreateItem {
 
     /// The chosen catalog item, active, with every option it needs.
     pub fn ready(&self) -> Option<(&crate::api::CatalogItem, &crate::items::Picks)> {
-        self.catalog.ready().filter(|(item, _)| item.status == "active")
+        self.catalog.ready()
     }
 
     /// Whether the chosen product is Graded, so the form asks for its certification number.
@@ -545,6 +545,7 @@ pub(crate) async fn create(
     }
     match (&create.catalog, create.ready()) {
         (_, Some(_)) => {}
+        (chosen, None) if chosen.inactive() => errors.add(f.q, t.list_catalog_item_not_active()),
         (Catalog::Chosen { .. }, None) => errors.add(f.q, p.listing_new_choose_options()),
         _ => errors.add(f.q, t.list_choose_the_visible_catalog_item()),
     }

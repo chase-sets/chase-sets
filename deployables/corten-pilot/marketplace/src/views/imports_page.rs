@@ -1,4 +1,4 @@
-//! Inventory import, after Inventory's `import-batch-page.tsx`: the header with Inventory, Listings
+//! Inventory import: the header with Inventory, Listings
 //! and Pricing; what the last import said (its refusal, a batch still updating, a running or failed
 //! job) and which of the page's reads it is without (the storage locations, the recent imports),
 //! each with Check again. An open batch starts with its counts and review, not another upload.
@@ -216,6 +216,26 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                         } else {
                             <p class={Muted}>{error}</p>
                         }
+                    </div>
+                }
+                if screen.unconfirmed {
+                    <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
+                        if detail.is_some() {
+                            <p class={Strong}>{p.imports_commit_unconfirmed()}</p>
+                            <p class={Muted}>{p.imports_commit_unconfirmed_text()}</p>
+                        } else {
+                            <p class={Strong}>{p.imports_upload_unconfirmed()}</p>
+                            <p class={Muted}>{p.imports_upload_unconfirmed_text()}</p>
+                        }
+                        <p>
+                            <a
+                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                href={&screen.here}
+                                data-reload
+                            >
+                                {p.imports_check_again()}
+                            </a>
+                        </p>
                     </div>
                 }
                 if screen.pending {

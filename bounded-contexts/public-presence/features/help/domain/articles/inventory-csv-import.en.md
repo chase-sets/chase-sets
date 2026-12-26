@@ -18,11 +18,7 @@ promiseTable:
       ]
   - claim: Committing an import can create inventory items and draft listings while preserving rejected rows for review, and publication stays a separate listing action.
     issues: ["#4358"]
-    tests:
-      [
-        "bounded-contexts/inventory/features/import-batches/api/runtime.test.ts",
-        "bounded-contexts/inventory/features/import-batches/ui/import-batch-page.test.tsx",
-      ]
+    tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"]
 ---
 
 ## How importing works
