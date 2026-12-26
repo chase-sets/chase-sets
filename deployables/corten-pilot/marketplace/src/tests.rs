@@ -17195,7 +17195,10 @@ async fn a_setting_refused_is_the_list_again_with_the_words_by_its_field() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let page = text(&html);
     assert!(page.contains("Choose a reason for your time away."), "{page}");
-    assert!(page.contains("Choose what your time away covers.") && html.contains("away-form-scope-error"), "never assumed: {page}");
+    assert!(
+        page.contains("Choose what your time away covers.") && html.contains("away-form-scope-error"),
+        "never assumed: {page}"
+    );
     assert_eq!(page.matches("Choose what your time away covers.").count(), 1, "by the form that was sent alone: {page}");
     assert!(page.contains("Enter a date as YYYY-MM-DD."), "the end that is not a day: {page}");
     assert!(html.contains(r#"name="awayWindowStartsOn" value="2026-12-01""#), "the form as sent: {html}");
