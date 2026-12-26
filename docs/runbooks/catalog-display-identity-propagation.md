@@ -47,7 +47,7 @@ After the display identities, the same pass takes up to 50 items and then up to 
 
 ### Turn It On
 
-Turning it on publishes everything already queued, not only new changes. Titles and subtitles change for buyers and sellers, public item addresses change (old ones redirect), and Discovery, Google Shopping, Marketplace, Inventory, Pricing and Collections all process the new facts. Queued alias changes are published as well, and Discovery adds them to search.
+Turning it on publishes everything already queued, not only new changes. Titles and subtitles change for buyers and sellers, public item addresses change (old ones redirect), and Discovery, Google Shopping, Marketplace, Inventory, Pricing and Collections all process the new facts. Queued alias changes are published as well, and Discovery adds those of items to search.
 
 An item with no earlier resolved fact is always published, even when its words match the imported ones. The first run therefore publishes almost every item, at up to 3,000 an hour, so it can take days on a large catalog. **Tell Architecture before turning it on in any environment**, and agree on the time.
 

@@ -11,7 +11,7 @@ import {
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as catalogModule } from "../../../index";
-import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/index";
+import { createCatalogServices, type CatalogServices } from "../../../support/authoring-support/services";
 import { buildCatalogAliasCandidate, catalogAliasStreamId } from "../domain/domain";
 import {
   enqueueCatalogItemAliasRecomputeWork,
