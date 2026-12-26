@@ -22414,7 +22414,7 @@ async fn a_checkout_that_ordered_nothing_can_be_cancelled_and_lets_its_stock_go(
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"id="checkout-confirmation-result""#) && !html.contains("cancel-checkout"), "{html}");
     let (_, _, html) = pilot.send(get("/checkout/buy/session/chk_held", Some("unverified"))).await;
-    assert!(html.contains("Verify email") && !html.contains("cancel-checkout"), "{html}");
+    assert!(text(&html).contains("Verify your email to pay") && !html.contains("cancel-checkout"), "{html}");
     let (status, headers, html) = pilot.send(send("chk_held", "cancel-checkout")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(cancels(&pilot), 3);
