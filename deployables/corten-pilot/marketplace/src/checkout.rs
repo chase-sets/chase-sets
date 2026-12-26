@@ -1640,9 +1640,7 @@ pub(crate) async fn write(
                 {
                     back(Place::reviewed(started.or_else(|| latest(receipts)).as_ref(), &visible, true))
                 }
-                Err(error)
-                    if error.status() == Some(StatusCode::CONFLICT) && error.code() == Some("payment_start_pending") =>
-                {
+                Err(error) if error.status() == Some(StatusCode::CONFLICT) && error.code() == Some("payment_start_pending") => {
                     back(Place::reviewed(started.or_else(|| latest(receipts)).as_ref(), &visible, false))
                 }
                 // A seller no longer has enough stock, so nothing was ordered: the page again,
