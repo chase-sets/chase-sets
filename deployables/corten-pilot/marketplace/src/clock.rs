@@ -138,6 +138,12 @@ impl Clock {
         date.map_or_else(|| day.to_owned(), |date| self.words.date(date, DateStyle::Medium).to_string())
     }
 
+    /// The day a moment falls on, as a date field takes it (`2026-10-01`).
+    pub fn field_day(self, at: &str) -> Option<String> {
+        let at = Timestamp::try_from(parse_timestamp(at)?).ok()?;
+        Some(at.to_zoned(self.zone.cloned().unwrap_or(TimeZone::UTC)).date().to_string())
+    }
+
     /// The address of the page's live stream. Before the browser has said its zone, it carries the one
     /// this page is drawn in: the stream is asked for after, and would draw its parts in another.
     pub fn keep(self, href: String) -> String {

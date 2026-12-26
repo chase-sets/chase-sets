@@ -28,12 +28,13 @@ use platform::{
         icon::Icon,
         missing_picture::MissingPicture,
         motion::{Effect, Motion},
+        radio_group::{Radio, RadioGroup},
     },
 };
 
 use super::{product_options::options, product_picture, srcset_on_marketplace};
 use crate::{
-    api::{FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
+    api::{Availability, AwayScope, FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
     clock::Clock,
     seller_listings::{Filters, ListingsForm, ListingsScreen, Place, REASONS},
@@ -43,10 +44,10 @@ use crate::{
 
 corten::script::script!(pub mod handlers = "seller_listings_page.js");
 
-/// Turn listings off (or update the away settings).
+/// Start time away, or change it.
 #[derive(Id, Clone, Copy)]
 pub struct DisableFormId;
-/// Schedule an away window.
+/// Schedule time away.
 #[derive(Id, Clone, Copy)]
 pub struct AwayFormId;
 /// The order capacity.
@@ -186,9 +187,8 @@ pub fn SellerListingsPage<'a>(
     returning_to_settings: bool,
 ) -> impl Render {
     let filters = &screen.filters;
-    let available = screen.availability.available();
     let show_controls = returning_to_settings
-        || !available
+        || screen.availability.away().is_some()
         || screen.availability.away_window_starts_at.is_some()
         || !screen.sent.intent.is_empty()
         || screen.open_orders.is_none()
@@ -233,11 +233,11 @@ pub fn SellerListingsPage<'a>(
             <div class={Controls} data-time-away>
                 <Fold
                     title={t.list_time_away_and_order_capacity()}
-                    note={Some(if available {t.list_listings_available()} else {t.list_listings_unavailable()})}
+                    note={Some(away_note(p, &screen.availability))}
                     open={show_controls}
                 >
-                    <AvailabilityPart t={t} clock={clock} screen={screen} />
-                    <AwayWindowPart t={t} clock={clock} screen={screen} />
+                    <AvailabilityPart t={t} p={p} clock={clock} screen={screen} />
+                    <AwayWindowPart t={t} p={p} clock={clock} screen={screen} />
                     <CapacityPart t={t} screen={screen} />
                 </Fold>
             </div>
@@ -290,66 +290,142 @@ pub fn seller_listings_live_parts<'a>(
     }
 }
 
-/// Whether listings are on, and the form that turns them off (or updates the away settings) or
-/// on (`AvailabilitySection`).
+/// What the fold says before it is opened: what is hidden now, or that time away is scheduled.
+fn away_note(p: Pilot, availability: &Availability) -> &'static str {
+    match availability.away() {
+        Some(AwayScope::Both) => p.seller_listings_away_note_both(),
+        Some(AwayScope::Listings) => p.seller_listings_away_note_listings(),
+        Some(AwayScope::Offers) => p.seller_listings_away_note_offers(),
+        None if availability.away_window_starts_at.is_some() => p.seller_listings_away_note_scheduled(),
+        None => p.seller_listings_away_note_none(),
+    }
+}
+
+fn covers_label(p: Pilot, scope: AwayScope) -> &'static str {
+    match scope {
+        AwayScope::Both => p.seller_listings_away_covers_both(),
+        AwayScope::Listings => p.seller_listings_away_covers_listings(),
+        AwayScope::Offers => p.seller_listings_away_covers_offers(),
+    }
+}
+
+/// What a form's time away covers: as a refused form was sent, else `otherwise`.
+fn covers(screen: &ListingsScreen, intent: &str, otherwise: AwayScope) -> Option<AwayScope> {
+    if screen.sent.intent == intent { AwayScope::named(screen.sent.scope.trim()) } else { Some(otherwise) }
+}
+
+/// One side of time away: whether it is visible or hidden, what that means, why, and until when.
 #[component(css = SellerListingsPage)]
-fn AvailabilityPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
+fn AwaySide<'a>(away: bool, state: &'a str, about: &'a str, reason: Option<&'a str>, until: Option<&'a str>) -> impl Render {
+    html! {
+        <li class={Tight}>
+            <p class={Badges}>
+                <span
+                    class={Badge { tone: if away { BadgeTone::Warning } else { BadgeTone::Success }, emphasis: BadgeEmphasis::Soft }}
+                >
+                    {state}
+                </span>
+            </p>
+            <p class={Muted}>{about}</p>
+            if let Some(until) = until {
+                <p>{until}</p>
+            }
+            if let Some(reason) = reason {
+                <p class={Hint}>{reason}</p>
+            }
+        </li>
+    }
+}
+
+/// Whether the account's listings and its offers are visible, the button that ends time away, and
+/// the form that starts it or changes it (`AvailabilitySection`).
+#[component(css = SellerListingsPage)]
+fn AvailabilityPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
     let a = &screen.availability;
-    let available = a.available();
+    let away = a.away();
+    let (listings_away, offers_away) = (away.is_some_and(AwayScope::listings), away.is_some_and(AwayScope::offers));
     let f = ListingsForm::FIELDS;
     let e = screen.errors.within(DisableFormId);
     let intent = "disable-listing-availability";
-    let reason = sent(screen, intent, |s| &s.reason_category, a.disabled_reason_category.as_deref().unwrap_or_default());
-    let on = sent_day(screen, intent, |s| &s.available_again_on, a.available_again_on.as_deref().unwrap_or_default());
+    // The form starts as things are: what is away now, its reason and its return.
+    let covers = covers(screen, intent, away.unwrap_or(AwayScope::Both));
+    let offers_only = away == Some(AwayScope::Offers);
+    let reason = if offers_only { &a.offers_reason_category } else { &a.disabled_reason_category };
+    let reason = sent(screen, intent, |s| &s.reason_category, reason.as_deref().unwrap_or_default());
+    let back = |at: &Option<String>| at.as_deref().and_then(|at| clock.field_day(at));
+    let on = if offers_only {
+        back(&a.offers_available_again_at)
+    } else {
+        a.available_again_on.clone().or_else(|| back(&a.available_again_at))
+    };
+    let on = sent_day(screen, intent, |s| &s.available_again_on, &on.unwrap_or_default());
+    let why = |reason: &Option<String>| {
+        reason.as_deref().map(|reason| p.seller_listings_away_reason(reason_label(t, Some(reason))).to_string())
+    };
+    let listings_until = match (&a.available_again_at, &a.available_again_on) {
+        (Some(at), _) => p.seller_listings_away_listings_back(&clock.moment(at)).to_string(),
+        (None, Some(on)) => p.seller_listings_away_planned(&clock.calendar_day(on)).to_string(),
+        (None, None) => p.seller_listings_away_open().to_owned(),
+    };
+    let offers_until = match &a.offers_available_again_at {
+        Some(at) => p.seller_listings_away_offers_back(&clock.moment(at)).to_string(),
+        None => p.seller_listings_away_open().to_owned(),
+    };
+    let (listings_why, offers_why) = (why(&a.disabled_reason_category), why(&a.offers_reason_category));
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
-            <p class={Badges}>
-                <span
-                    class={Badge { tone: if available { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
-                >
-                    if available {
-                        {t.list_listings_available()}
-                    } else {
-                        {t.list_listings_unavailable()}
-                    }
-                </span>
-                <span class={Strong}>{t.list_account_wide_listing_control()}</span>
-            </p>
-            <p class={Muted}>
-                if available {
-                    {t.list_availability_available_description()}
+            <h3 class={Strong}>{p.seller_listings_away_title()}</h3>
+            <ul class={Sides}>
+                if listings_away {
+                    <AwaySide
+                        away={true}
+                        state={p.seller_listings_away_listings_off()}
+                        about={p.seller_listings_away_listings_off_about()}
+                        reason={listings_why.as_deref()}
+                        until={Some(listings_until.as_str())}
+                    />
                 } else {
-                    {t.list_availability_unavailable_description(crate::text::seller_listings_msg::ListAvailabilityUnavailableDescription { reason: reason_label(t, a.disabled_reason_category.as_deref()), date: &a.available_again_on.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |day| clock.calendar_day(day)) })}
+                    <AwaySide
+                        away={false}
+                        state={p.seller_listings_away_listings_on()}
+                        about={p.seller_listings_away_listings_on_about()}
+                        reason={None}
+                        until={None}
+                    />
                 }
-            </p>
-            if !available && a.available_again_at.is_some() {
-                <div class={Callout::INFO}>
-                    <p class={Strong}>{t.list_scheduled_restore_title()}</p>
-                    <p>
-                        {t.list_scheduled_restore_notice(&a.available_again_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at)))}
-                    </p>
-                </div>
+                if offers_away {
+                    <AwaySide
+                        away={true}
+                        state={p.seller_listings_away_offers_off()}
+                        about={p.seller_listings_away_offers_off_about()}
+                        reason={offers_why.as_deref()}
+                        until={Some(offers_until.as_str())}
+                    />
+                } else {
+                    <AwaySide
+                        away={false}
+                        state={p.seller_listings_away_offers_on()}
+                        about={p.seller_listings_away_offers_on_about()}
+                        reason={None}
+                        until={None}
+                    />
+                }
+            </ul>
+            if away.is_some() {
+                <form method="post" action={screen.action.clone()}>
+                    {SubmitKey::field(f.attempt)}
+                    <button
+                        class={primary()}
+                        type="submit"
+                        name={f.intent}
+                        value="enable-listing-availability"
+                        disabled={screen.blocked()}
+                    >
+                        {p.seller_listings_away_end()}
+                    </button>
+                </form>
             }
             <div class={Grid}>
-                if available {
-                    <div class={Callout::INFO}>
-                        <p class={Strong}>{t.list_impact_preview_title()}</p>
-                        <p>{t.list_impact_preview_description(screen.page.status_counts.active)}</p>
-                    </div>
-                } else {
-                    <form method="post" action={screen.action.clone()}>
-                        {SubmitKey::field(f.attempt)}
-                        <button
-                            class={primary()}
-                            type="submit"
-                            name={f.intent}
-                            value="enable-listing-availability"
-                            disabled={screen.blocked()}
-                        >
-                            {t.list_turn_on_listings()}
-                        </button>
-                    </form>
-                }
                 <form
                     id={DisableFormId}
                     class={Form}
@@ -358,13 +434,28 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a Listings
                 >
                     {SubmitKey::field(f.attempt)}
                     {screen.zone.field(f.zone)}
+                    <RadioGroup legend={p.seller_listings_away_covers()}>
+                        for scope in AwayScope::ALL {
+                            <Radio label={covers_label(p, scope)}>
+                                <input
+                                    type="radio"
+                                    name={f.scope}
+                                    value={scope.as_str()}
+                                    checked={covers == Some(scope)}
+                                    required
+                                    {..e.aria(f.scope)}
+                                >
+                            </Radio>
+                        }
+                        {e.message(f.scope)}
+                    </RadioGroup>
                     <div class={Grid}>
                         <label class={Field}>
                             <span class={Label}>{t.list_reason()}</span>
                             <ReasonSelect t={t} name={f.reason_category} chosen={&reason} />
                         </label>
                         <div class={Field}>
-                            <label class={Label} for="available-again-on">{t.list_available_again_on()}</label>
+                            <label class={Label} for="available-again-on">{p.seller_listings_away_back_on()}</label>
                             <input
                                 id="available-again-on"
                                 type="date"
@@ -377,6 +468,9 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a Listings
                         </div>
                     </div>
                     {e.message(f.reason_category)}
+                    if offers_away && !on.is_empty() {
+                        <p class={Hint}>{p.seller_listings_away_keep_date()}</p>
+                    }
                     <p class={Row}>
                         <button
                             class={outline()}
@@ -385,14 +479,24 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a Listings
                             value={intent}
                             disabled={screen.blocked()}
                         >
-                            if available {
-                                {t.list_turn_off_listings()}
+                            if away.is_some() {
+                                {p.seller_listings_away_save()}
                             } else {
-                                {t.list_update_away_settings()}
+                                {p.seller_listings_away_start()}
                             }
                         </button>
                     </p>
                 </form>
+                if away.is_none() {
+                    <div class={(Callout::INFO, Effects)}>
+                        <p class={Strong}>{p.seller_listings_away_effect()}</p>
+                        <ul>
+                            <li>{p.seller_listings_away_effect_listings()}</li>
+                            <li>{p.seller_listings_away_effect_offers()}</li>
+                            <li>{p.seller_listings_away_effect_orders()}</li>
+                        </ul>
+                    </div>
+                }
             </div>
         </div>
     }
@@ -411,30 +515,35 @@ fn ReasonSelect<'a>(t: SellerListingsMsg, name: FieldName<String>, chosen: &'a s
     }
 }
 
-/// The scheduled away window and Cancel, or the form that schedules one (`AwayWindowSection`).
+/// The time away that is scheduled and Cancel, or the form that schedules it (`AwayWindowSection`).
 #[component(css = SellerListingsPage)]
-fn AwayWindowPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
+fn AwayWindowPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
     let a = &screen.availability;
     let f = ListingsForm::FIELDS;
     let e = screen.errors.within(AwayFormId);
     let intent = "schedule-away-window";
+    let covers = covers(screen, intent, AwayScope::Both);
     let reason = sent(screen, intent, |s| &s.away_window_reason_category, "");
     let starts = sent_day(screen, intent, |s| &s.away_window_starts_on, "");
     let ends = sent_day(screen, intent, |s| &s.away_window_ends_on, "");
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
-            <h3 class={Strong}>{t.list_away_window()}</h3>
+            <h3 class={Strong}>{p.seller_listings_away_schedule_title()}</h3>
             if let Some(starts_at) = &a.away_window_starts_at {
-                <p class={Muted}>
-                    {t.list_away_window_scheduled_description(crate::text::seller_listings_msg::ListAwayWindowScheduledDescription { reason: reason_label(t, a.away_window_reason_category.as_deref()), start_date: &clock.moment(starts_at), end_date: &a.away_window_ends_at.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |at| clock.moment(at)) })}
-                </p>
                 <div class={Callout::INFO}>
-                    <p class={Strong}>{t.list_scheduled_restore_title()}</p>
+                    <p class={Strong}>{covers_label(p, a.away_window_scope)}</p>
                     <p>
                         if let Some(ends_at) = &a.away_window_ends_at {
-                            {t.list_scheduled_restore_notice_window(crate::text::seller_listings_msg::ListScheduledRestoreNoticeWindow { start_date: &clock.moment(starts_at), end_date: &clock.moment(ends_at) })}
+                            {p.seller_listings_away_from_until(crate::text::pilot::SellerListingsAwayFromUntil { start: &clock.moment(starts_at), end: &clock.moment(ends_at) })}
                         } else {
-                            {t.list_scheduled_restore_notice_window_indefinite(&clock.moment(starts_at))}
+                            {p.seller_listings_away_from(&clock.moment(starts_at))}
+                        }
+                    </p>
+                    <p>
+                        {p.seller_listings_away_reason(reason_label(t, a.away_window_reason_category.as_deref()))}
+                        if a.away_window_scope.listings() && a.away_window_ends_at.is_some() {
+                            {" "}
+                            {p.seller_listings_away_notify()}
                         }
                     </p>
                 </div>
@@ -447,10 +556,10 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsSc
                         value="cancel-away-window"
                         disabled={screen.blocked()}
                     >
-                        {t.list_cancel_away_window()}
+                        {p.seller_listings_away_cancel()}
                     </button>
                 </form>
-            } else if a.available() {
+            } else if a.away().is_none() {
                 <form
                     id={AwayFormId}
                     class={Form}
@@ -459,7 +568,22 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsSc
                 >
                     {SubmitKey::field(f.attempt)}
                     {screen.zone.field(f.zone)}
-                    <p class={Muted}>{t.list_away_window_description()}</p>
+                    <p class={Muted}>{p.seller_listings_away_schedule_about()}</p>
+                    <RadioGroup legend={p.seller_listings_away_covers()}>
+                        for scope in AwayScope::ALL {
+                            <Radio label={covers_label(p, scope)}>
+                                <input
+                                    type="radio"
+                                    name={f.scope}
+                                    value={scope.as_str()}
+                                    checked={covers == Some(scope)}
+                                    required
+                                    {..e.aria(f.scope)}
+                                >
+                            </Radio>
+                        }
+                        {e.message(f.scope)}
+                    </RadioGroup>
                     <div class={Grid3}>
                         <div class={Field}>
                             <label class={Label} for="away-reason">{t.list_reason()}</label>
@@ -490,7 +614,7 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsSc
                             {e.message(f.away_window_starts_on)}
                         </div>
                         <div class={Field}>
-                            <label class={Label} for="away-ends">{t.list_away_window_ends_on()}</label>
+                            <label class={Label} for="away-ends">{p.seller_listings_away_back_on()}</label>
                             <input
                                 id="away-ends"
                                 type="date"
@@ -510,17 +634,16 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsSc
                             value={intent}
                             disabled={screen.blocked()}
                         >
-                            {t.list_schedule_away_window()}
+                            {p.seller_listings_away_schedule()}
                         </button>
                     </p>
                 </form>
             } else {
-                <p class={Muted}>{t.list_away_window_unavailable_while_away()}</p>
+                <p class={Muted}>{p.seller_listings_away_busy()}</p>
             }
         </div>
     }
 }
-
 /// The order capacity, Ordering's count against it, and its form (`OrderCapacitySection`).
 #[component(css = SellerListingsPage)]
 fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Render {

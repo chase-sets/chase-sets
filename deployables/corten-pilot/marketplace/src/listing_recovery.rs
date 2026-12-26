@@ -152,12 +152,14 @@ pub fn command_fields(command: &ListingCommand) -> BTreeMap<&'static str, String
 /// A listing setting's fields as marketplace's forms name them, with the text the setting sends.
 pub fn setting_fields(setting: &SellerSetting) -> BTreeMap<&'static str, String> {
     match setting {
-        SellerSetting::Disable { reason, on, at } => BTreeMap::from([
+        SellerSetting::Disable { scope, reason, on, at } => BTreeMap::from([
+            ("scope", scope.as_str().to_owned()),
             ("reasonCategory", reason.clone()),
             ("availableAgainOn", on.clone()),
             ("availableAgainAt", at.clone()),
         ]),
-        SellerSetting::Schedule { reason, starts_at, ends_at } => BTreeMap::from([
+        SellerSetting::Schedule { scope, reason, starts_at, ends_at } => BTreeMap::from([
+            ("scope", scope.as_str().to_owned()),
             ("awayWindowReasonCategory", reason.clone()),
             ("awayWindowStartsAt", starts_at.clone()),
             ("awayWindowEndsAt", ends_at.clone()),

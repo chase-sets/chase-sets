@@ -1,5 +1,5 @@
 //! The seller's list of listings (marketplace's `account-listings` route, `/account/listings`):
-//! the account-wide time away and order capacity, the listings' counts and the seller's
+//! the account's time away and order capacity, the listings' counts and the seller's
 //! reliability, the listings a page at a time with the status and title filters, bulk Pause and
 //! Withdraw, and the fee lock report.
 //!
@@ -12,8 +12,9 @@
 //! back what came of it and says so above the rest (`listing_recovery`); if the rest cannot be
 //! read, it says only that (marketplace's `recoveryOnly`).
 //!
-//! Writes, each its own form posting an `intent` to the page with its `SubmitKey`: turn listings
-//! off or on, schedule or cancel an away window, set or remove the order capacity, and Pause or
+//! Writes, each its own form posting an `intent` to the page with its `SubmitKey`: start, change or
+//! end time away (for the listings, the offers the account has made as a buyer, or both), schedule
+//! it or cancel what is scheduled, set or remove the order capacity, and Pause or
 //! Withdraw the checked listings as one change. Each is prepared first and sent under the attempt
 //! Marketplace prepared it as, so a form sent again applies once; then the page follows with the
 //! write's receipt and the change on its address, saying what came of it (each listing of a bulk
@@ -38,7 +39,7 @@ use platform::{post_write::Surface, realtime::Tick, receipt::Receipt};
 
 use crate::{
     api::{
-        ApiError, Availability, Caller as Api, CommandError, FeeLockRow, ListingPage, ListingRecovery, ListingReference,
+        ApiError, Availability, AwayScope, Caller as Api, CommandError, FeeLockRow, ListingPage, ListingRecovery, ListingReference,
         OrderCapacity, PreferenceCalls as _, SellerListingList as _, SellerListings as _, SellerMetrics, SellerSetting, segment,
     },
     app::{Shared, read_failed, sign_in, url},
@@ -67,13 +68,17 @@ pub struct Place {
     pub limit: Option<String>,
     pub offset: Option<String>,
     pub after_write: Option<String>,
-    /// `disabled` or `enabled`: listings were turned off or on.
+    /// `disabled` or `enabled`: time away was started (or changed), with what it set below, or ended.
     pub availability_action: Option<String>,
+    pub reason_category: Option<String>,
+    pub available_again_at: Option<String>,
     /// The other settings' intent, with what it set below.
     pub settings_action: Option<String>,
     pub away_window_reason_category: Option<String>,
     pub away_window_starts_at: Option<String>,
     pub away_window_ends_at: Option<String>,
+    /// What the time away covers, started or scheduled.
+    pub away_scope: Option<String>,
     pub max_open_orders: Option<String>,
     /// A prepared change whose outcome the page says (`ListingReference`'s JSON).
     pub listing_recovery: Option<String>,
@@ -145,8 +150,10 @@ impl Filters {
 #[serde(rename_all = "camelCase", default)]
 pub struct ListingsForm {
     pub intent: String,
+    /// What the time away covers, for starting and for scheduling it.
+    pub scope: String,
     pub reason_category: String,
-    /// The date listings come back: a day where the seller is.
+    /// The date time away ends: a day where the seller is.
     pub available_again_on: Entry<Day>,
     pub away_window_reason_category: String,
     pub away_window_starts_on: Entry<Day>,
@@ -228,18 +235,46 @@ async fn reads(caller: &Api<'_>, query: &str) -> Result<Reads, ApiError> {
 /// The setting the address says was just written, over a read that does not have it yet
 /// (`applySettingsRecovery`, and `availabilityAction`'s status).
 fn overlay(place: &Place, reads: &mut Reads) {
+    let some = |value: &Option<String>| value.clone().filter(|v| !v.trim().is_empty());
+    let scope = place.away_scope.as_deref().and_then(AwayScope::named).unwrap_or_default();
+    let a = &mut reads.availability;
     match place.availability_action.as_deref() {
-        Some("disabled") => reads.availability.status = "unavailable".into(),
-        Some("enabled") => reads.availability.status = "available".into(),
+        Some("disabled") => {
+            let was = a.away();
+            let until = some(&place.available_again_at);
+            // With no date, one side alone keeps the return it had (`retainDeadline`).
+            let narrowed = scope == AwayScope::Offers || (scope == AwayScope::Listings && was.is_some_and(AwayScope::offers));
+            let keeps = |side: bool| until.is_none() && narrowed && side;
+            a.status = if scope.listings() { "unavailable" } else { "available" }.into();
+            if scope.listings() {
+                a.disabled_reason_category = some(&place.reason_category);
+                if !keeps(was.is_some_and(AwayScope::listings)) {
+                    a.available_again_on = None;
+                    a.available_again_at = until.clone();
+                }
+            }
+            a.offers_status = if scope.offers() { "unavailable" } else { "available" }.into();
+            if scope.offers() {
+                a.offers_reason_category = some(&place.reason_category);
+                if !keeps(was.is_some_and(AwayScope::offers)) {
+                    a.offers_available_again_at = until.clone();
+                }
+            }
+            // Going away now cancels what was scheduled.
+            a.away_window_starts_at = None;
+        }
+        Some("enabled") => {
+            a.status = "available".into();
+            a.offers_status = "available".into();
+        }
         _ => {}
     }
-    let some = |value: &Option<String>| value.clone().filter(|v| !v.trim().is_empty());
-    let a = &mut reads.availability;
     match place.settings_action.as_deref() {
         Some("schedule-away-window") if some(&place.away_window_starts_at).is_some() => {
             a.away_window_starts_at = some(&place.away_window_starts_at);
             a.away_window_ends_at = some(&place.away_window_ends_at);
             a.away_window_reason_category = some(&place.away_window_reason_category);
+            a.away_window_scope = scope;
         }
         Some("cancel-away-window") => {
             a.away_window_starts_at = None;
@@ -425,8 +460,16 @@ fn setting(form: &ListingsForm, t: SellerListingsMsg, p: Pilot) -> Result<Seller
         }
         text.to_owned()
     };
+    // What it covers is never assumed: offers going dark, or not, is the seller's to say.
+    let scope = |errors: &mut Errors| {
+        AwayScope::named(form.scope.trim()).unwrap_or_else(|| {
+            errors.add(f.scope, p.seller_listings_away_covers_required());
+            AwayScope::default()
+        })
+    };
     let setting = match form.intent.as_str() {
         "disable-listing-availability" => {
+            let scope = scope(&mut errors);
             let reason = reason(&form.reason_category, f.reason_category, &mut errors);
             let on = &form.available_again_on;
             let at = match on.is_blank() {
@@ -436,25 +479,31 @@ fn setting(form: &ListingsForm, t: SellerListingsMsg, p: Pilot) -> Result<Seller
                     String::new()
                 }),
             };
-            SellerSetting::Disable { reason, on: on.value().map(|day| day.to_string()).unwrap_or_default(), at }
+            SellerSetting::Disable { scope, reason, on: on.value().map(|day| day.to_string()).unwrap_or_default(), at }
         }
         "enable-listing-availability" => SellerSetting::Enable,
         "schedule-away-window" => {
+            let scope = scope(&mut errors);
             let reason = reason(&form.away_window_reason_category, f.away_window_reason_category, &mut errors);
             if reason.is_empty() {
-                errors.add(f.away_window_reason_category, t.error_away_window_reason_required());
+                errors.add(f.away_window_reason_category, p.seller_listings_away_reason_required());
             }
             let (starts_on, ends_on) = (&form.away_window_starts_on, &form.away_window_ends_on);
             let (starts_at, ends_at) = (start(starts_on), start(ends_on));
             if starts_on.is_blank() {
-                errors.add(f.away_window_starts_on, t.error_away_window_instant_required());
+                errors.add(f.away_window_starts_on, p.seller_listings_away_start_required());
             } else if starts_at.is_none() {
                 errors.add(f.away_window_starts_on, p.seller_listings_date());
             }
             if !ends_on.is_blank() && ends_at.is_none() {
                 errors.add(f.away_window_ends_on, p.seller_listings_date());
             }
-            SellerSetting::Schedule { reason, starts_at: starts_at.unwrap_or_default(), ends_at: ends_at.unwrap_or_default() }
+            SellerSetting::Schedule {
+                scope,
+                reason,
+                starts_at: starts_at.unwrap_or_default(),
+                ends_at: ends_at.unwrap_or_default(),
+            }
         }
         "cancel-away-window" => SellerSetting::CancelWindow,
         "set-order-capacity" => match form.max_open_orders.trim().parse::<u64>() {
@@ -505,10 +554,16 @@ fn applied(
     let p = &mut to.place;
     let action = |name: &str| Some(name.to_owned());
     match setting {
-        SellerSetting::Disable { .. } => p.availability_action = action("disabled"),
+        SellerSetting::Disable { scope, reason, at, .. } => {
+            p.availability_action = action("disabled");
+            p.away_scope = action(scope.as_str());
+            p.reason_category = Some(reason.clone()).filter(|r| !r.is_empty());
+            p.available_again_at = Some(at.clone()).filter(|a| !a.is_empty());
+        }
         SellerSetting::Enable => p.availability_action = action("enabled"),
-        SellerSetting::Schedule { reason, starts_at, ends_at } => {
+        SellerSetting::Schedule { scope, reason, starts_at, ends_at } => {
             p.settings_action = action("schedule-away-window");
+            p.away_scope = action(scope.as_str());
             p.away_window_reason_category = Some(reason.clone());
             p.away_window_starts_at = Some(starts_at.clone());
             p.away_window_ends_at = Some(ends_at.clone()).filter(|e| !e.is_empty());
@@ -523,13 +578,16 @@ fn applied(
     to
 }
 
-/// The listing API's refusal codes and marketplace's words for them (`listingErrorContract`).
-fn refusal(t: SellerListingsMsg, code: &str) -> Option<&str> {
+/// The listing API's refusal codes and marketplace's words for them (`listingErrorContract`). A time
+/// away it rejects has a day it cannot have, or overlaps one there is, so those words say that.
+fn refusal(t: SellerListingsMsg, p: Pilot, intent: &str, code: &str) -> Option<&'static str> {
     Some(match code {
         "listing_request_unknown_field" => t.error_unknown_field(),
         "listing_availability_reason_invalid" => t.error_availability_reason_invalid(),
-        "away_window_reason_required" => t.error_away_window_reason_required(),
-        "away_window_instant_required" => t.error_away_window_instant_required(),
+        "away_window_reason_required" => p.seller_listings_away_reason_required(),
+        "away_window_instant_required" => p.seller_listings_away_start_required(),
+        "listing_command_rejected" if intent == "disable-listing-availability" => p.seller_listings_away_return_refused(),
+        "listing_command_rejected" if intent == "schedule-away-window" => p.seller_listings_away_schedule_refused(),
         "order_capacity_invalid" => t.error_order_capacity_invalid(),
         "listing_request_id_invalid" => t.error_id_invalid(),
         "listing_not_found" => t.error_listing_not_found(),
@@ -549,7 +607,9 @@ fn refused_field(intent: &str, code: &str) -> Option<FieldName> {
     match code {
         "listing_availability_reason_invalid" if intent == "disable-listing-availability" => Some(f.reason_category.untyped()),
         "listing_availability_reason_invalid" | "away_window_reason_required" => Some(f.away_window_reason_category.untyped()),
-        "away_window_instant_required" => Some(f.away_window_starts_on.untyped()),
+        "listing_command_rejected" if intent == "disable-listing-availability" => Some(f.available_again_on.untyped()),
+        "listing_command_rejected" if intent != "schedule-away-window" => None,
+        "listing_command_rejected" | "away_window_instant_required" => Some(f.away_window_starts_on.untyped()),
         "order_capacity_invalid" => Some(f.max_open_orders.untyped()),
         _ => None,
     }
@@ -617,7 +677,7 @@ pub(crate) async fn write(
         _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
     };
     let message =
-        error.code().and_then(|code| refusal(t, code)).or(error.refusal()).unwrap_or(t.route_bulk_action_request_failed());
+        error.code().and_then(|code| refusal(t, p, &form.intent, code)).or(error.refusal()).unwrap_or(t.route_bulk_action_request_failed());
     let mut errors = Errors::new();
     match error.code().and_then(|code| refused_field(&form.intent, code)) {
         Some(field) => errors.add(field, message),
@@ -714,9 +774,12 @@ async fn send_batch(
         tracing::warn!("a bulk listing change's answer was lost: {error}");
         return req.redirect(&changed(place, reference, None));
     }
-    let t: SellerListingsMsg = req.t();
-    let message =
-        error.code().and_then(|code| refusal(t, code)).or(error.refusal()).unwrap_or(t.route_bulk_action_request_failed());
+    let (t, p): (SellerListingsMsg, Pilot) = (req.t(), req.t());
+    let message = error
+        .code()
+        .and_then(|code| refusal(t, p, "retry-listing-batch", code))
+        .or(error.refusal())
+        .unwrap_or(t.route_bulk_action_request_failed());
     let mut errors = Errors::new();
     errors.add_form(message);
     let naming = Place { listing_recovery: Some(listing_recovery::param(reference)), ..place.clone() };

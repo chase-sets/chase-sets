@@ -152,6 +152,24 @@
 .tight > p {
   margin: 0;
 }
+/* The listings' side of time away and the offers', beside each other where both fit. */
+.sides {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.effects {
+  align-content: start;
+}
+.effects ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
 .notes {
   display: grid;
   gap: var(--space-3);
