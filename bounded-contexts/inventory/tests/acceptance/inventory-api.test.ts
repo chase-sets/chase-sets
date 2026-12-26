@@ -583,7 +583,8 @@ describe("inventory api", () => {
         },
       ),
     ).rejects.toMatchObject({
-      code: "concurrency_conflict",
+      projectionFailureKind: "transient",
+      cause: { code: "concurrency_conflict" },
     });
 
     await expect(countStreamEvents(pools.inventory, holdStreamId)).resolves.toBe(0);
@@ -721,6 +722,106 @@ describe("inventory api", () => {
     await expect(
       countStreamEvents(pools.inventory, "inventory.reservation-rsv_checkout_conversion_atomic"),
     ).resolves.toBe(1);
+  });
+
+  it("reserves free stock for an order whose checkout hold has expired, was used, keeps other stock or never existed", async () => {
+    const location = await services.storageLocations.createStorageLocation(
+      {
+        accountId: "acc_inventory" as never,
+        name: "Ended checkout hold shelf",
+        shipFromCode: "CHI-ENDED",
+        shipFromAddress,
+      },
+      withInventoryMutationAttempt(inventoryContext, randomUUID()),
+    );
+    await drainContextProcesses({ subscriptionRunners });
+    const item = await services.items.createItem(
+      {
+        accountId: "acc_inventory" as never,
+        catalogItemId: catalogSeedIds.items.pikachuJungle,
+        selectedOptions: [
+          {
+            dimensionId: catalogSeedIds.dimensions.form.dimensionId,
+            optionId: catalogSeedIds.dimensions.form.optionIds.raw,
+          },
+          {
+            dimensionId: catalogSeedIds.dimensions.condition.dimensionId,
+            optionId: catalogSeedIds.dimensions.condition.optionIds.nearMint,
+          },
+        ],
+        storageLocationId: location.storageLocationId,
+        totalQuantity: 6,
+      },
+      withInventoryMutationAttempt(inventoryContext, randomUUID()),
+    );
+    for (const holdId of ["hld_checkout_ended", "hld_checkout_used", "hld_checkout_other"]) {
+      await services.holds.createHold(
+        {
+          holdId: holdId as never,
+          accountId: "acc_inventory" as never,
+          itemId: item.itemId,
+          quantity: holdId === "hld_checkout_other" ? 2 : 1,
+          reason: "Checkout reservation",
+          notes: null,
+          purpose: "checkout",
+          sourceRef: { checkoutSessionId: "chk_ended" as never, lineKey: holdId },
+          expiresAt: holdId === "hld_checkout_ended" ? "2026-07-07T00:00:00.000Z" : "2099-01-01T00:00:00.000Z",
+        },
+        withInventoryMutationAttempt(inventoryContext, randomUUID()),
+      );
+    }
+    await drainContextProcesses({ subscriptionRunners });
+    await services.holds.expireDueCheckoutHolds({ now: "2026-07-07T00:01:00.000Z", limit: 10 }, inventoryContext);
+
+    const reserve = async (name: string, holdId: string) => {
+      const reservationRequestId = `rsv_${name}`;
+      await reserveOrderInventoryRequest(services, {
+        orderId: `ord_${name}`,
+        request: {
+          reservationRequestId,
+          sellerAccountId: "acc_inventory",
+          inventoryItemId: item.itemId,
+          quantity: 1,
+          holdId,
+        },
+        context: inventoryContext,
+      });
+      const state = await services.reservations.getReservationState(reservationRequestId);
+      return { status: state.status, holdId: state.holdId, rejectionReason: state.rejectionReason };
+    };
+
+    await expect(reserve("expired_hold", "hld_checkout_ended")).resolves.toEqual({
+      status: "confirmed",
+      holdId: "hld_order_reservation_rsv_expired_hold",
+      rejectionReason: null,
+    });
+    await expect(reserve("first_use", "hld_checkout_used")).resolves.toEqual({
+      status: "confirmed",
+      holdId: "hld_checkout_used",
+      rejectionReason: null,
+    });
+    await expect(reserve("second_use", "hld_checkout_used")).resolves.toEqual({
+      status: "confirmed",
+      holdId: "hld_order_reservation_rsv_second_use",
+      rejectionReason: null,
+    });
+    // A hold for another quantity keeps its own stock beside the order's.
+    await expect(reserve("other_quantity", "hld_checkout_other")).resolves.toEqual({
+      status: "confirmed",
+      holdId: "hld_order_reservation_rsv_other_quantity",
+      rejectionReason: null,
+    });
+    // All six are held now, so nothing is left for an order whose hold was never placed.
+    await expect(reserve("missing_hold", "hld_checkout_missing")).resolves.toEqual({
+      status: "rejected",
+      holdId: null,
+      rejectionReason: "Holds cannot exceed the available quantity for an inventory item.",
+    });
+    await drainContextProcesses({ subscriptionRunners });
+    await expect(services.items.getItem(item.itemId, "acc_inventory")).resolves.toMatchObject({
+      held_quantity: 6,
+      available_quantity: 0,
+    });
   });
 
   it("expires abandoned checkout holds in one sweep and restores availability", async () => {
