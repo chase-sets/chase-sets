@@ -39,9 +39,6 @@
       "@chase-sets/auth/test-support": [
         "./bounded-contexts/auth/features/sessions/tests/listing-activation-test-support.ts"
       ],
-      "@chase-sets/auth/web": [
-        "./bounded-contexts/auth/web.ts"
-      ],
       "@chase-sets/authenticity": [
         "./bounded-contexts/authenticity/index.ts"
       ],
@@ -92,9 +89,6 @@
       ],
       "@chase-sets/catalog/test-support": [
         "./bounded-contexts/catalog/features/source-observations/tests/owner-predicate-test-support.ts"
-      ],
-      "@chase-sets/catalog/web": [
-        "./bounded-contexts/catalog/web.ts"
       ],
       "@chase-sets/channels": [
         "./bounded-contexts/channels/index.ts"

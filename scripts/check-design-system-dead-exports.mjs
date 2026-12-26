@@ -189,7 +189,23 @@ const retiredAdminWebZeroConsumerExports = [
 
 // The React pages the Corten apps replaced were these exports' last consumers. Each goes, or gets its own
 // reason, once those pages are gone (https://github.com/chase-sets/chase-sets/issues/13963).
-const retiredPageZeroConsumerExports = ["Icon", "MountPoint"].map((symbol) => ({
+const retiredPageZeroConsumerExports = [
+  "AdminResourceListPage",
+  "AdminShell",
+  "Icon",
+  "List",
+  "MountPoint",
+  "PaymentRecoveryPanel",
+  "RouterMotionBoundary",
+  "SellerBadge",
+  "StatusPill",
+  "ToastRegion",
+  "WorkbenchActionRow",
+  "WorkbenchDetailPanel",
+  "WorkbenchForm",
+  "WorkbenchStack",
+  "WorkbenchText",
+].map((symbol) => ({
   symbol,
   reason: "last consumers were React pages the Corten apps replaced; settled with the last of them (#13963)",
 }));

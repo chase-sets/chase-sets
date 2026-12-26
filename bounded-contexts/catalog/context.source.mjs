@@ -130,7 +130,7 @@ export const contextManifest = {
     "shell-support",
     "test-support",
   ],
-  publicExports: [".", "./client", "./context", "./server", "./test-support", "./web"],
+  publicExports: [".", "./client", "./context", "./server", "./test-support"],
   allowedContextDependencies: [],
   seedRequirements: [],
   hostPorts: [

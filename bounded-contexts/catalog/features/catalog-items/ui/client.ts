@@ -2,8 +2,10 @@ import type { HonoClientResource } from "@chase-sets/http/hono-client";
 import type { ListResponse } from "@chase-sets/http/responses";
 import type { commandSnapshotResponse } from "../../../support/authoring-support/api-command-response";
 import type { BulkLifecyclePreview, BulkLifecycleResult } from "../../../support/runtime-support/bulk-lifecycle";
-import type { CatalogAuthoringClientTransport } from "../../../support/shell-support/api/authoring-client-transport";
-import type { BulkLifecycleProgressOptions } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
+import type {
+  CatalogAuthoringClientTransport,
+  CatalogBulkActionProgressOptions,
+} from "../../../support/shell-support/api/authoring-client-transport";
 import type {
   BulkEditCatalogItemPreview,
   BulkEditCatalogItemResult,
@@ -102,7 +104,7 @@ export function createCatalogItemsClient({
     },
     async confirmBulkPublishCatalogItems<T = BulkPublishResult>(
       itemIds: readonly string[],
-      options: BulkLifecycleProgressOptions = {},
+      options: CatalogBulkActionProgressOptions = {},
     ): Promise<T> {
       const response = await items["bulk-publish"].confirm.$post({
         json: { itemIds },
@@ -142,7 +144,7 @@ export function createCatalogItemsClient({
     async confirmBulkCatalogItemLifecycle<T = BulkLifecycleResult>(
       action: string,
       selection: unknown,
-      options: BulkLifecycleProgressOptions = {},
+      options: CatalogBulkActionProgressOptions = {},
     ): Promise<T> {
       const response = await items["bulk-lifecycle"].confirm.$post({
         json: { action, selection },
@@ -163,7 +165,7 @@ export function createCatalogItemsClient({
     async confirmBulkCatalogItemEdit<T = BulkEditCatalogItemResult>(
       operation: unknown,
       selection: unknown,
-      options: BulkLifecycleProgressOptions = {},
+      options: CatalogBulkActionProgressOptions = {},
     ): Promise<T> {
       const response = await items["bulk-edit"].confirm.$post({
         json: { operation, selection },
@@ -180,7 +182,7 @@ export function createCatalogItemsClient({
     },
     async confirmBulkRemoveDrafts<T = BulkRemoveDraftResult>(
       selection: unknown,
-      options: BulkLifecycleProgressOptions = {},
+      options: CatalogBulkActionProgressOptions = {},
     ): Promise<T> {
       const response = await items["bulk-remove-drafts"].confirm.$post({
         json: { selection },

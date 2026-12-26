@@ -14083,11 +14083,6 @@
               "run": true,
               "if": "always()",
               "outputReferences": [
-                "needs.deploy-staging.outputs.account_cart_canary_completed_at",
-                "needs.deploy-staging.outputs.account_cart_canary_configured",
-                "needs.deploy-staging.outputs.account_cart_canary_promotion_decision",
-                "needs.deploy-staging.outputs.account_cart_canary_result",
-                "needs.deploy-staging.outputs.account_cart_canary_started_at",
                 "needs.deploy-staging.outputs.completed_at",
                 "needs.deploy-staging.outputs.started_at",
                 "needs.resolve-release.outputs.deployment_required",
@@ -14230,11 +14225,6 @@
           },
           "strategyKeys": [],
           "outputs": {
-            "account_cart_canary_completed_at": "${{ steps.account_cart_canary.outputs.completed_at }}",
-            "account_cart_canary_configured": "${{ steps.account_cart_canary.outputs.configured || 'false' }}",
-            "account_cart_canary_promotion_decision": "${{ steps.account_cart_canary.outputs.promotion_decision || 'skipped' }}",
-            "account_cart_canary_result": "${{ steps.account_cart_canary.outputs.result || 'skipped' }}",
-            "account_cart_canary_started_at": "${{ steps.account_cart_canary.outputs.started_at }}",
             "activated_at": "${{ steps.activate_release.outputs.activated_at }}",
             "active_image_digest": "${{ steps.activate_release.outputs.active_image_digest }}",
             "active_release_commit": "${{ steps.activate_release.outputs.active_release_commit }}",
@@ -14753,31 +14743,6 @@
                 "action": "actions/upload-artifact",
                 "name": "staging-buy-now-freshness-probes",
                 "path": "artifacts/release-health/staging-projection-convergence-gate.json\nartifacts/release-health/staging-representative-commerce-state\nartifacts/release-health/guest-buy-now-freshness-probe.json\nartifacts/release-health/account-buy-now-freshness-probe.json\n",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            },
-            {
-              "id": "account_cart_canary",
-              "name": "Staging account-cart freshness canary",
-              "uses": null,
-              "run": true,
-              "if": "env.SHOULD_DEPLOY != 'false'",
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload staging account-cart canary evidence",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "always() && env.SHOULD_DEPLOY != 'false' && steps.account_cart_canary.outputs.configured == 'true'",
-              "outputReferences": ["steps.account_cart_canary.outputs.configured"],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "staging-account-cart-freshness-canary",
-                "path": "artifacts/release-health/account-cart-consistency-probe.json",
                 "ifNoFilesFound": "error",
                 "runId": null
               }
@@ -15683,11 +15648,6 @@
               "run": true,
               "if": null,
               "outputReferences": [
-                "needs.deploy-staging.outputs.account_cart_canary_completed_at",
-                "needs.deploy-staging.outputs.account_cart_canary_configured",
-                "needs.deploy-staging.outputs.account_cart_canary_promotion_decision",
-                "needs.deploy-staging.outputs.account_cart_canary_result",
-                "needs.deploy-staging.outputs.account_cart_canary_started_at",
                 "needs.deploy-staging.outputs.active_image_digest",
                 "needs.deploy-staging.outputs.active_release_commit",
                 "needs.deploy-staging.outputs.applied",
