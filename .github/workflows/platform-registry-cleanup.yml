@@ -110,91 +110,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/release-health
-
-          node <<'NODE'
-          const { spawnSync } = require("node:child_process");
-          const fs = require("node:fs");
-
-          const repository = process.env.GITHUB_REPOSITORY;
-          const currentRunId = String(process.env.GITHUB_RUN_ID);
-          // Scan in release order to reduce gaps between stages.
-          const workflows = [
-            { workflow: "platform-pr.yml", event: "merge_group" },
-            { workflow: "platform-release-candidate.yml", event: "push" },
-            { workflow: "platform-production.yml" },
-            { workflow: "platform-staging-reset.yml" },
-          ];
-          const statuses = ["queued", "in_progress", "waiting", "requested", "pending"];
-          const blockers = [];
-
-          function ghApi(path) {
-            const result = spawnSync("gh", ["api", path], { encoding: "utf8" });
-            if (result.status !== 0) {
-              throw new Error(result.stderr || result.stdout || `gh api ${path} failed`);
-            }
-            return JSON.parse(result.stdout || "{}");
-          }
-
-          for (const { workflow, event } of workflows) {
-            for (const status of statuses) {
-              const query = new URLSearchParams({ status, per_page: "100" });
-              if (event) query.set("event", event);
-              const response = ghApi(`repos/${repository}/actions/workflows/${workflow}/runs?${query}`);
-              for (const run of response.workflow_runs ?? []) {
-                if (String(run.id) === currentRunId) {
-                  continue;
-                }
-                blockers.push({
-                  workflow,
-                  id: run.id,
-                  status: run.status,
-                  event: run.event,
-                  headSha: run.head_sha,
-                  url: run.html_url,
-                });
-              }
-            }
-          }
-
-          const outputPath = process.env.GITHUB_OUTPUT;
-          if (blockers.length === 0) {
-            fs.appendFileSync(outputPath, "deferred=false\n");
-            console.log("No queued or active platform release work found.");
-            process.exit(0);
-          }
-
-          const record = {
-            schemaVersion: "digitalocean-registry-cleanup/v1",
-            checkedAt: new Date().toISOString(),
-            mode: process.env.DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN === "true" ? "dry-run" : "apply",
-            requestedMode:
-              process.env.DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN === "true" ? "dry-run" : "apply",
-            repository: process.env.PLATFORM_IMAGE_REPOSITORY,
-            registry: process.env.DIGITALOCEAN_REGISTRY_NAME,
-            retentionDays: 7,
-            retainRecentShaTreeTags: 25,
-            protectedTags: [],
-            protectedDigests: [],
-            retainedRecentShaTreeTags: [],
-            selectedDeletionTags: [],
-            deletedTags: [],
-            failedTags: [],
-            garbageCollection: {
-              status: "skipped",
-              reason: "deploy-lane-active",
-            },
-            result: "deferred",
-            deployLaneBlockers: blockers,
-            errors: [],
-          };
-          fs.writeFileSync(
-            "artifacts/release-health/digitalocean-registry-cleanup.json",
-            `${JSON.stringify(record, null, 2)}\n`,
-          );
-          fs.appendFileSync(outputPath, "deferred=true\n");
-          console.log(`Deferring registry cleanup because ${blockers.length} platform release run(s) are queued or active.`);
-          NODE
+          node ./scripts/registry-cleanup-workflow.mjs check-deploy-lane artifacts/release-health/digitalocean-registry-cleanup.json \
+            --dry-run="${DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN}"
 
       - name: Cleanup registry tags
         if: steps.deploy_lane.outputs.deferred != 'true'
@@ -217,27 +134,8 @@ jobs:
         if: ${{ cancelled() }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/release-health
-          node - <<'NODE'
-          const fs = require("node:fs");
-          const path = "artifacts/release-health/digitalocean-registry-cleanup.json";
-          if (!fs.existsSync(path)) {
-            fs.writeFileSync(path, `${JSON.stringify({
-              schemaVersion: "digitalocean-registry-cleanup/v1",
-              checkedAt: new Date().toISOString(),
-              mode: process.env.DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN === "true" ? "dry-run" : "apply",
-              requestedMode: process.env.DIGITALOCEAN_REGISTRY_CLEANUP_REQUESTED_DRY_RUN === "true" ? "dry-run" : "apply",
-              repository: process.env.PLATFORM_IMAGE_REPOSITORY,
-              registry: process.env.DIGITALOCEAN_REGISTRY_NAME,
-              retentionDays: 7,
-              retainRecentShaTreeTags: 25,
-              protectedTags: [], protectedDigests: [], retainedRecentShaTreeTags: [], selectedDeletionTags: [],
-              deletedTags: [], failedTags: [],
-              garbageCollection: { status: "cancelled", reason: "workflow-cancelled", errors: [] },
-              result: "failure", errors: ["Registry cleanup workflow was cancelled before terminal GC observation."],
-            }, null, 2)}\n`);
-          }
-          NODE
+          node ./scripts/registry-cleanup-workflow.mjs record-cancelled artifacts/release-health/digitalocean-registry-cleanup.json \
+            --dry-run="${DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN}"
 
       - name: Validate canonical registry cleanup record
         if: ${{ always() }}
@@ -249,41 +147,7 @@ jobs:
         if: ${{ always() }}
         run: |
           set -euo pipefail
-          record="artifacts/release-health/digitalocean-registry-cleanup.json"
-          if [ ! -f "$record" ]; then
-            echo "No registry cleanup record was written." >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-
-          node - "$record" >> "$GITHUB_STEP_SUMMARY" <<'NODE'
-          const fs = require("node:fs");
-          const record = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-          console.log("## DigitalOcean Registry Cleanup");
-          console.log("");
-          console.log(`- Result: ${record.result}`);
-          console.log(`- Mode: ${record.mode}`);
-          console.log(`- Retained SHA/tree tags: ${record.retainedRecentShaTreeTags?.length ?? 0}/${record.retainRecentShaTreeTags ?? "unknown"}`);
-          console.log(`- Explicitly protected tags: ${record.protectedTags?.length ?? 0}`);
-          console.log(`- Explicitly protected digests: ${record.protectedDigests?.length ?? 0}`);
-          console.log(`- Cleanup candidates: ${record.selectedDeletionTags?.length ?? 0}`);
-          console.log(`- Deleted tags: ${record.deletedTags?.length ?? 0}`);
-          console.log(`- Failed deletes: ${record.failedTags?.length ?? 0}`);
-          console.log(`- Garbage collection: ${record.garbageCollection?.status ?? "unknown"}/${record.garbageCollection?.reason ?? "unknown"}`);
-          if (record.deployLaneBlockers?.length) {
-            console.log("");
-            console.log("### Deploy lane blockers");
-            for (const blocker of record.deployLaneBlockers) {
-              console.log(`- ${blocker.workflow} #${blocker.id}: ${blocker.status} (${blocker.url})`);
-            }
-          }
-          if (record.errors?.length) {
-            console.log("");
-            console.log("### Errors");
-            for (const error of record.errors) {
-              console.log(`- ${error}`);
-            }
-          }
-          NODE
+          node ./scripts/registry-cleanup-workflow.mjs summary artifacts/release-health/digitalocean-registry-cleanup.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload registry cleanup artifact
         if: ${{ always() }}
@@ -303,11 +167,12 @@ jobs:
           alert-status: failure
           alert-summary: Platform registry cleanup failed. See the cleanup summary and canonical artifact validation.
 
+      # A deferred or dry run cleaned nothing, so it must not close the alert of a failed cleanup.
       - name: Report registry cleanup recovery
-        if: ${{ success() }}
+        if: ${{ success() && steps.deploy_lane.outputs.deferred != 'true' && env.DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN == 'false' }}
         uses: ./.github/actions/report-scheduled-workflow-alert
         with:
           github-token: ${{ github.token }}
           workflow-name: Platform Registry Cleanup
           alert-status: success
-          alert-summary: Platform registry cleanup completed successfully or deferred because the deploy lane was active.
+          alert-summary: Platform registry cleanup completed successfully.

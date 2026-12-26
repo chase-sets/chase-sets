@@ -4,7 +4,7 @@ This glossary defines the canonical terminology for the Payments bounded context
 
 ## Guest Payment Claimability
 
-Payments' server-only `readGuestPaymentClaimability` reader supplies eligibility for a caller-authorized guest claim attempt. It reuses the request-scoped payment read and captured rule, preserving freshness metadata and propagating failures unchanged.
+A guest checkout's Payment can be saved to an account once it is **captured**. The guest claim page reads the Payment after the guest's latest write and offers the claim only then.
 
 ## Payment
 
@@ -202,7 +202,7 @@ A **Saved Checkout Instrument Attempt** is one caller's single request to set up
 Notes:
 
 - Payments records a private stream per account and attempt id: a closed `started` fact before any processor call or write, then a closed `completed` fact with the first receipt. The raw attempt id is never stored.
-- Repeating the same attempt replays: it returns the first receipt, or finishes a local write that needs no processor call, and never re-sends a processor write. Remove never detaches twice; a locally removed instrument completes with no detach or audit.
+- Repeating the same attempt replays: it returns the first receipt, or finishes a local write that needs no processor call, and never re-sends a processor write. Remove never detaches twice; a locally removed instrument completes with no detach or audit, and the account's list is published again.
 - The attempt's fingerprint covers kind, account, actor (Agent Grant or account), target instrument, effective setup UI mode and normalized return URL. Reusing an id with a different fingerprint is `attempt_conflict`; a history that cannot be confirmed, including a malformed one, is `attempt_unconfirmed`.
 - Only a response, an exact replay or one owner read resolves an attempt; connectivity alone proves nothing.
 

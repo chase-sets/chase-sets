@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BcApiModule, BcSeedOptions } from "@chase-sets/bounded-context-module";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, settleAggregateSnapshotSaves, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { Hono } from "hono";
 import { afterEach, vi } from "vitest";
 import {
@@ -301,6 +301,8 @@ export function createMultiContextTestPools<TContextName extends string>(
 }
 
 export async function resetMultiContextTestSchemas(pools: Readonly<Record<string, unknown>>): Promise<void> {
+  // Commands do not wait for their snapshot. One still being saved takes its locks in another order than the reset.
+  await settleAggregateSnapshotSaves();
   const poolsByDatabaseTarget = new Map<unknown, PgTransactionalPool>();
 
   for (const pool of Object.values(pools).filter(isPgTransactionalPool)) {
@@ -332,6 +334,7 @@ function resolvePgPoolDatabaseTarget(pool: PgTransactionalPool): unknown {
 }
 
 export async function closeMultiContextTestPools(pools: Readonly<Record<string, unknown>>): Promise<void> {
+  await settleAggregateSnapshotSaves();
   await Promise.all(
     Object.values(pools)
       .filter(isPgTransactionalPool)

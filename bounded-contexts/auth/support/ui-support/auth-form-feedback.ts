@@ -1,8 +1,29 @@
-import { normalizeFormErrors, type ValidationSummaryError } from "@chase-sets/design-system";
+import { normalizeFormErrors, type NormalizedFormErrors, type ValidationSummaryError } from "@chase-sets/design-system";
 import { useEffect, useId, useRef, useState, type FormEventHandler } from "react";
 import { useLocation, useNavigation, useSubmit } from "react-router";
-import type { AuthActionError, AuthActionIntent } from "../route-support/auth-action-errors";
-import type { AuthActionNotice } from "../route-support/auth-host";
+
+type AuthActionIntent =
+  | "password"
+  | "phone-code-request"
+  | "phone-code-consume"
+  | "magic-link-request"
+  | "magic-link-consume"
+  | "passkey-sign-in"
+  | "passkey-register"
+  | "invitation-accept"
+  | "account-selection";
+
+type AuthActionError = Readonly<{
+  error: string;
+  errors: NormalizedFormErrors<{ phone: string }>;
+  classification: "FIELD" | "FORM" | "INDETERMINATE";
+  intent: AuthActionIntent;
+}>;
+
+type AuthActionNotice =
+  | Readonly<{ status: "magic-link-sent"; tokenId: string; expiresAt: string; email?: string }>
+  | Readonly<{ status: "phone-code-sent"; tokenId: string; phone: string; expiresAt: string; displayName?: string }>
+  | Readonly<{ status: "passkey-recovery"; message: string }>;
 
 export type AuthFormFeedbackProps = Readonly<{
   actionError?: AuthActionError | null;

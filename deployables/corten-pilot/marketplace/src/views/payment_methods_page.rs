@@ -10,6 +10,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{ghost, outline, primary},
+    callout::Callout,
     section::Section,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -19,7 +20,7 @@ use platform::{
 };
 
 use super::{
-    account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, RecordActions, day, to_account},
+    account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, RecordActions, to_account},
     record_card::{RecordCard, RecordList},
     stripe_paper::StripePaper,
 };
@@ -27,6 +28,7 @@ use crate::{
     api::{PaymentMethod, SetupSession},
     app::url,
     auth::Viewer,
+    clock::Clock,
     payment_methods::{AttemptState, FormKey, MethodInput, MethodsScreen, Outcome, SetupResult, after_setup},
     text::{PaymentMethodsMsg, Pilot},
 };
@@ -63,7 +65,13 @@ fn said(t: PaymentMethodsMsg, p: Pilot, screen: &MethodsScreen, outcome: &Outcom
 
 /// The page.
 #[component(css)]
-pub fn PaymentMethodsPage<'a>(t: PaymentMethodsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a MethodsScreen) -> impl Render {
+pub fn PaymentMethodsPage<'a>(
+    t: PaymentMethodsMsg,
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    screen: &'a MethodsScreen,
+) -> impl Render {
     let none = screen.active().next().is_none();
     let adds = screen.may_manage && screen.setup.is_none();
     html! {
@@ -93,7 +101,7 @@ pub fn PaymentMethodsPage<'a>(t: PaymentMethodsMsg, p: Pilot, viewer: &'a Viewer
             }
             <RecordList id="payment-methods" title={p.payment_methods_list()} about={None}>
                 for method in screen.active() {
-                    <MethodCard p={p} screen={screen} method={method} />
+                    <MethodCard p={p} clock={clock} screen={screen} method={method} />
                 }
             </RecordList>
         }
@@ -121,7 +129,7 @@ fn LastChange<'a>(t: PaymentMethodsMsg, p: Pilot, screen: &'a MethodsScreen) -> 
         if let Some(outcome) = &screen.outcome {
             let (variant, words) = said(t, p, screen, outcome);
             <div class={Said} tabindex="-1" autofocus>
-                <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout { variant }} role={Callout::role(variant)}>
                     <strong>{words}</strong>
                     if let Some(asked) = asked {
                         <form method="post" action={url::PaymentMethods::default()}>
@@ -134,7 +142,7 @@ fn LastChange<'a>(t: PaymentMethodsMsg, p: Pilot, screen: &'a MethodsScreen) -> 
                             <button class={outline()} type="submit">{p.payment_methods_check_again()}</button>
                         </form>
                     }
-                </Alert>
+                </div>
             </div>
         }
         if let Some(failed) = screen.failed {
@@ -201,7 +209,7 @@ fn Change<'a>(screen: &'a MethodsScreen, form: &'a FormKey) -> impl Render {
 
 /// A payment method: what it is, since when, and what can be done with it.
 #[component(css = PaymentMethodsPage)]
-fn MethodCard<'a>(p: Pilot, screen: &'a MethodsScreen, method: &'a PaymentMethod) -> impl Render {
+fn MethodCard<'a>(p: Pilot, clock: Clock, screen: &'a MethodsScreen, method: &'a PaymentMethod) -> impl Render {
     let id = method.instrument_id.as_str();
     let name = method.display_label.as_str();
     let ready = method.readiness == "ready";
@@ -220,10 +228,10 @@ fn MethodCard<'a>(p: Pilot, screen: &'a MethodsScreen, method: &'a PaymentMethod
         <RecordCard name={name} retired={false} badges={badges}>
             <FactList>
                 <Fact name={p.payment_methods_kind()} value={category(p, &method.payment_method_category)} />
-                <Fact name={p.payment_methods_added_on()} value={&day(p, &method.created_at)} />
+                <Fact name={p.payment_methods_added_on()} value={&clock.recorded_day(&method.created_at)} />
             </FactList>
             if !ready {
-                <p>{p.payment_methods_unusable_about()}</p>
+                <p class={Unusable}>{p.payment_methods_unusable_about()}</p>
             }
             if screen.may_manage {
                 <RecordActions>
@@ -235,7 +243,7 @@ fn MethodCard<'a>(p: Pilot, screen: &'a MethodsScreen, method: &'a PaymentMethod
                             </button>
                         </form>
                     }
-                    <AskFirst id={&dialog} label={p.payment_methods_remove()} />
+                    <AskFirst id={&dialog} label={p.payment_methods_remove()} removes={true} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}
@@ -253,8 +261,8 @@ fn MethodCard<'a>(p: Pilot, screen: &'a MethodsScreen, method: &'a PaymentMethod
     }
 }
 
-/// Add's secure step (`StripeSetupCard`): Stripe's fields, mounted by the script with the setup's
-/// secret, and Save payment method (off until they are ready); a provider's own page is a link. Cancel
+/// Add's secure step: Stripe's fields, mounted by the script with the setup's secret, and Save
+/// payment method (off until they are ready); a provider's own page is a link. Cancel
 /// goes back to the page without saving anything.
 #[component(css = PaymentMethodsPage, js)]
 pub fn PaymentSetup<'a>(t: PaymentMethodsMsg, p: Pilot, setup: &'a SetupSession) -> impl Render {

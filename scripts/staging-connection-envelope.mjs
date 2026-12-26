@@ -24,6 +24,7 @@ import {
 import {
   loadNativeJobs,
   nativeJobFurtherContexts,
+  nativeJobKeepsContextsOpen,
   nativeJobRunsApart,
 } from "../deployables/platform-worker/src/native-jobs.ts";
 
@@ -133,23 +134,32 @@ export function deriveWorkerWakeListeners({ baseValues, environmentValues, regis
  * search and picker projections and a single-source shared group (a source, the
  * target and control), and for a multi-source shared group one per source plus the
  * target and control. A group that opens further contexts' databases opens one of
- * them at a time, so it counts one more. Groups are parsed as the worker parses them, so an unknown,
- * repeated or host-less group is refused rather than counted as three.
+ * them at a time, so it counts one more. A listed job that shares their admission does
+ * the same, which makes three, unless it keeps its contexts open: then its own, the
+ * control plane and each further one until the pass ends. Groups and jobs are parsed as
+ * the worker parses them, so an unknown, repeated or host-less one is refused rather than
+ * counted as three.
  */
-export function nativeHostPassSessions(groups, native) {
-  const names = loadNativeProjectionGroups(groups, native ? "native" : "off");
+export function nativeHostPassSessions(groups, native, jobs = "") {
+  const host = native ? "native" : "off";
+  const keeping = loadNativeJobs(jobs, host).filter(
+    (name) => nativeJobKeepsContextsOpen(name) && !nativeJobRunsApart(name),
+  );
   return Math.max(
     3,
-    ...names.map((name) => sharedGroupSources(name).length + 2 + (sharedGroupFurtherContexts(name).length ? 1 : 0)),
+    ...loadNativeProjectionGroups(groups, host).map(
+      (name) => sharedGroupSources(name).length + 2 + (sharedGroupFurtherContexts(name).length ? 1 : 0),
+    ),
+    ...keeping.map((name) => 2 + nativeJobFurtherContexts(name).length),
   );
 }
 
 /**
- * The direct sessions one admitted pass opens of a native job that runs apart (a
- * notification dispatcher, one that asks EasyPost, or a long one), or none when no job
- * listed is one: its own context, the control plane and each further context, all kept
- * until the pass ends. These jobs hold an admission of their own beside the host's,
- * so this adds to it. Jobs are parsed as the worker parses them.
+ * The direct sessions one admitted pass opens of a native job that runs apart (one that
+ * waits on a server outside our databases, a lane of durable work or any other long one),
+ * or none when no job listed is one: its own context, the control plane and each further
+ * context, all kept until the pass ends. These jobs hold an admission of their own beside
+ * the host's, so this adds to it. Jobs are parsed as the worker parses them.
  */
 export function nativeDispatchPassSessions(jobs, native) {
   const names = loadNativeJobs(jobs, native ? "native" : "off").filter(nativeJobRunsApart);
@@ -210,10 +220,13 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
   );
   const advisorySteps = advisory.jobs["staging-advisory-evidence"].steps;
   const awaitStep = advisorySteps.find((step) => step.name === "Await staging scenario-seed Job termination");
-  const awaitRun = String(awaitStep?.run ?? "");
+  // staging-scenario-seed-cleanup.test.mjs covers what the script does with the Job, its pods and the worker.
+  const seedCleanup = "scripts/staging-scenario-seed-cleanup.mjs";
+  const seedCleanupSource = readFileSync(resolve(repoRoot, seedCleanup), "utf8");
   const advisoryResumesWorkerBeforeRbacRemoval =
-    awaitRun.includes("scenario-seed-release") &&
-    awaitRun.indexOf("scenario-seed-release") < awaitRun.indexOf("kubectl delete rolebinding,role,serviceaccount");
+    seedCleanupSource.includes('"scenario-seed-release"') &&
+    seedCleanupSource.indexOf('"scenario-seed-release"') <
+      seedCleanupSource.indexOf('"rolebinding,role,serviceaccount"');
   const seedEnv = manifest.spec.template.spec.containers[0].env;
   const groupFor = (workflow, job) => workflow.jobs[job]?.concurrency?.group ?? workflow.concurrency?.group;
   const doesNotCancel = (workflow, job) =>
@@ -386,14 +399,8 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       advisorySteps.indexOf(awaitStep) === advisorySteps.indexOf(seedStep) + 1 &&
       String(awaitStep.if ?? "").includes("always()") &&
       String(awaitStep.if ?? "").includes("steps.scenario_seed.outcome != 'skipped'") &&
-      awaitRun.includes("app.kubernetes.io/component=scenario-seed") &&
-      awaitRun.includes("kubectl get job") &&
-      awaitRun.includes("kubectl get pods") &&
-      awaitRun.includes('[ -z "$active" ]') &&
-      awaitRun.includes("--cascade=foreground --wait=true") &&
-      advisoryResumesWorkerBeforeRbacRemoval &&
-      awaitRun.includes("chase-sets.com/scenario-seed-job=${job}") &&
-      awaitRun.includes("kubectl delete rolebinding,role,serviceaccount"),
+      String(awaitStep.run ?? "").includes(`node ${seedCleanup} "$GITHUB_WORKSPACE"`) &&
+      advisoryResumesWorkerBeforeRbacRemoval,
     bootstrapQuiescesWorkers:
       bootstrap.job?.quiesce?.enabled === true && bootstrap.job.quiesce.targetComponents?.includes("platform-worker"),
     bootstrapBeforeRollout: bootstrap.job?.hook?.events?.includes("pre-upgrade"),
@@ -566,14 +573,20 @@ export function enforceStagingConnectionEnvelope(input) {
     steady: input.productionDispatchersPerWorker * input.productionWorkerPods,
     rolling: 2 * input.productionDispatchersPerWorker * input.productionWorkerPods,
   };
-  // One admitted holder across the fleet: a host pass (three sessions, or a
-  // multi-source shared group's sources plus target and control) or a starting
-  // worker's direct Settlement bootstrap pool. Workers are quiesced in bootstrap
-  // and advisory phases. A listed job that runs apart adds a second holder.
-  const hostPass = nativeHostPassSessions(input.nativeProjectionGroups ?? "", input.nativeCategoryHost);
+  // One admitted holder across the fleet: a host pass (three sessions, a
+  // multi-source shared group's sources plus target and control, or the contexts a
+  // listed job keeps open plus control) or a starting worker's direct Settlement
+  // bootstrap pool. Workers are quiesced in bootstrap and advisory phases. A listed
+  // job that runs apart adds a second holder.
+  const hostPass = nativeHostPassSessions(
+    input.nativeProjectionGroups ?? "",
+    input.nativeCategoryHost,
+    input.nativeJobs ?? "",
+  );
   const productionHostPass = nativeHostPassSessions(
     input.productionNativeProjectionGroups ?? "",
     input.productionNativeCategoryHost,
+    input.productionNativeJobs ?? "",
   );
   const dispatchPass = nativeDispatchPassSessions(input.nativeJobs ?? "", input.nativeCategoryHost);
   const productionDispatchPass = nativeDispatchPassSessions(

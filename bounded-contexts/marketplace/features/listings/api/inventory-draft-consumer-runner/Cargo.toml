@@ -1,0 +1,23 @@
+[package]
+name = "chase-sets-marketplace-inventory-draft-consumer-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-marketplace-inventory-supply-runner/native-postgres",
+  "chase-sets-marketplace-listing-stock-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:tokio-postgres",
+]
+
+[dependencies]
+chase-sets-identity-account-state = { path = "../../../../../identity/features/accounts/domain/native-account-state" }
+chase-sets-inventory-draft-listing-message = { path = "../../../../../inventory/features/import-batches/domain/native-draft-listing-message" }
+chase-sets-marketplace-inventory-supply-runner = { path = "../../integrations/supply/inventory-supply-runner" }
+chase-sets-marketplace-listing-stock-runner = { path = "../../integrations/supply/listing-stock-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"], optional = true }

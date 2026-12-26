@@ -40,6 +40,7 @@ use crate::{
     api::{AlertChange, ApiError, Caller as Api, Feed, Notifications as _, Preference, ProductAlert},
     app::{Shared, read_failed, sign_in_at, url},
     auth::{Member, Viewer},
+    clock::Clock,
     text::{NotificationsMsg, Pilot},
     views::{self, Layout},
 };
@@ -326,6 +327,7 @@ fn failed(req: &Req, viewer: &Viewer, screen: Screen, error: ApiError) -> HtmlRe
 }
 
 fn render(req: &Req, viewer: &Viewer, screen: &Screen, notice: Option<&Notice>, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: NotificationsMsg = req.t();
     let p: Pilot = req.t();
     let again = matches!(screen, Screen::Settings(Some(Settings { alerts: Alerts::CatchingUp, .. }), _));
@@ -339,7 +341,7 @@ fn render(req: &Req, viewer: &Viewer, screen: &Screen, notice: Option<&Notice>, 
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.route_title()} head={head}>
-                <views::NotificationPage p={p} viewer={viewer} screen={screen} notice={notice} />
+                <views::NotificationPage p={p} clock={clock} viewer={viewer} screen={screen} notice={notice} />
             </Layout>
         },
     )
@@ -391,9 +393,10 @@ async fn refused(req: &Req, viewer: &Viewer, caller: &Api<'_>, form: Which, erro
 /// The feed after a write: with a script, the feed the API answered with, in place; without one,
 /// the feed's address.
 fn feed_after(req: &Req, feed: &Feed) -> HtmlResult {
+    let clock = Clock::of(req);
     if let Some(script) = req.action() {
         let p: Pilot = req.t();
-        return script.patch(html! { <views::FeedSection p={p} feed={feed} notice={None} /> });
+        return script.patch(html! { <views::FeedSection p={p} clock={clock} feed={feed} notice={None} /> });
     }
     req.redirect(&url::Notifications::default())
 }

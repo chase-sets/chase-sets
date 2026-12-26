@@ -112,6 +112,37 @@ describe("bulk draft removal runtime", () => {
   });
 });
 
+describe("bulk Catalog Item edit runtime", () => {
+  const edit = (h: ReturnType<typeof createBulkRemoveDraftsHarness>) =>
+    h.services.editBulk({ mode: "ids", ids: ["d1"] }, { action: "mergeTags", tags: ["added"] }, removalContext);
+
+  it("adds tags to those the item has when it is written, not those the job read", async () => {
+    const h = createBulkRemoveDraftsHarness([{ id: "d1" }]);
+    await h.seed();
+    await h.services.commandHandler({
+      streamId: "catalog.item-d1",
+      command: { type: "SetCatalogItemTags", tags: ["set since"] },
+      context: removalContext,
+    });
+
+    const result = await edit(h);
+
+    expect(result.candidates[0]).toMatchObject({ outcome: "succeeded", tags: ["added", "set since"] });
+    expect(h.streams.get("catalog.item-d1")!.at(-1)).toMatchObject({
+      eventType: "catalog.catalog-item.tags-set",
+      payload: { tags: ["added", "set since"] },
+    });
+  });
+
+  it("does not expose a non-domain append error", async () => {
+    const h = createBulkRemoveDraftsHarness([{ id: "d1" }]);
+    await h.seed();
+    h.failAppends(new Error("synthetic internal database failure"));
+
+    expect((await edit(h)).candidates[0]).toMatchObject({ outcome: "failed", reason: "Bulk edit failed." });
+  });
+});
+
 const context = {
   tenantId: "tnt_test" as never,
   audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_test" as never },

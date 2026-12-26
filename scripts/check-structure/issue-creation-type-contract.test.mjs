@@ -47,12 +47,9 @@ const reviewedSites = {
   ".github/workflows/platform-preview-cleanup.yml": 4,
   // Both calls read the literal main ref; the production workflow cannot create issues.
   ".github/workflows/platform-production-cluster-addons.yml": 2,
-  ".github/workflows/platform-production-marker-recovery-receipt.yml": 1,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
-  ".github/workflows/platform-production.yml": 3,
-  ".github/workflows/platform-registry-cleanup.yml": 1,
+  ".github/workflows/platform-production.yml": 2,
   ".github/workflows/platform-seed-packs-apply.yml": 2,
-  ".github/workflows/platform-staging-reset.yml": 1,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
   // Reads the production ref and the kept picture artifacts; its token cannot write.
   ".github/workflows/release-route-pictures.yml": 2,
@@ -72,6 +69,8 @@ const reviewedSites = {
   "scripts/project-status-sync.mjs": 1,
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs": 1,
   "scripts/provider-webhook-lifecycle.mjs": 3,
+  // Lists workflow runs only.
+  "scripts/registry-cleanup-workflow.mjs": 1,
   // Includes the read-only DbDurationCompletionBounds GraphQL POST.
   "scripts/release-health-db-duration-drift.mjs": 5,
   "scripts/release-health-delivery-health.mjs": 3,
@@ -79,8 +78,6 @@ const reviewedSites = {
   "scripts/release-health-merge-group-failure-signatures.mjs": 4,
   "scripts/release-lock-monitor.mjs": 2,
   "scripts/review-cadence-digest.mjs": 1,
-  "scripts/roadmap-authority-probe.mjs": 2,
-  "scripts/roadmap-status.mjs": 1,
   "scripts/staging-evidence-authority.mjs": 1,
   "scripts/staging-evidence-window.mjs": 3,
   "scripts/staging-projection-operations.mjs": 2,
@@ -95,27 +92,23 @@ const reviewedSiteContexts = {
     "5595752c7d1460851b2dbc0fb881dbd62538bb35e4e3508eba1f1220574e0c6c",
   ".github/workflows/platform-delivery-health.yml": "31189e010456a8a37a26f81304b5980e9f466d49ad313d691cf056310c74bf9c",
   ".github/workflows/platform-ephemeral-verification.yml":
-    "7f1144d23dcd3cf55046c2541219a6bfcfcca1cfa84d09814c496f710776c9a0",
+    "ef73a8d0bc0f8a9cc72bd2726fcd78c82440d797578b5a011641c28eac7982a8",
   ".github/workflows/platform-merge-gate-verification.yml":
     "6fa344fe648338f5869c1b251a63634c4abd5ce96f206df921e87364b267090d",
   ".github/workflows/platform-merge-qualification-observer.yml":
     "4cc464eb0efccd4db0ad4b72a8d927522c0ead34f51ac484052c1aaa53195307",
   ".github/workflows/platform-merge-qualification.yml":
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
-  ".github/workflows/platform-pr.yml": "9ce6c77f35a433aa655481a0a6c442b411428a6a772a822243c1ebc2facc98ed",
+  ".github/workflows/platform-pr.yml": "f450bb50711a09ea64eb9750d8564849b979dd874f2c684e869a82f74872a4a6",
   ".github/workflows/platform-preview-cleanup-worker.yml":
     "d1ed697cf2b9fdb7aba944f082da9944cbf0820a6b0b38052e3ad88d80a69cc8",
   ".github/workflows/platform-preview-cleanup.yml": "3c611eb68eb498a537e5b0cb057d661d019af1c4ab8cb003f213fcddb3913b76",
   ".github/workflows/platform-production-cluster-addons.yml":
     "75613c8838d7cdc0ec6d2326677e3740f3a88d38b01b98575a73e438a5fdf60e",
-  ".github/workflows/platform-production-marker-recovery-receipt.yml":
-    "1a3218a5b45409f579f8e3e419b97974ff3bd0f5427693d777faf11d5a254f03",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "e8c8db0eed7f72dcb661a9fc8545863eff4faa39346a53957b96164f57d821c4",
-  ".github/workflows/platform-production.yml": "d40d01011a7dbf17a393b5681a7d1edf783aaeb9d737da0851dc971846ec4762",
-  ".github/workflows/platform-registry-cleanup.yml": "c500979160961b98da3ecc8db439bba5370f5e3914f8ab784bebb2c88f562e71",
+  ".github/workflows/platform-production.yml": "4a22e39845ca6d248d7557fe43b55d4ca3055a97e695284a2e33e7479f252fe3",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
-  ".github/workflows/platform-staging-reset.yml": "faba2302a5172c8c9b901b226c759a64cc28c51f54fb9d429be81565e877d6fe",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
   ".github/workflows/release-route-pictures.yml": "6a20472415d9f6ff1ea6f291615cf00f8879b00cc53e2a745c39760a0c863c3f",
@@ -129,7 +122,7 @@ const reviewedSiteContexts = {
   "scripts/file-incident.sh": "609a3340e0eccaf79f83906f2139768ec7cd6f8e5e46325966fda34150c33ac5",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
   "scripts/issue-form-labels.mjs": "685730538343e74f740e9a91d792adc0bf59597da76d723371afc6650066f7c9",
-  "scripts/label-registry.mjs": "360cfce61b3c98e79c1c20e867d22b8aa1a758a311866a4afd348dd1ed183248",
+  "scripts/label-registry.mjs": "46c313eb294da7b9b35da564bff14ec0a94987b53c8c15a6b297cdf265ddf23c",
   "scripts/lib/synthetic-account-invitations.mjs": "39497c2c3996892252430b8a4eafd95bb35a48cb7a172fc1247c06e7def35069",
   "scripts/marketplace-production-proof-topology-evidence.mjs":
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
@@ -139,15 +132,14 @@ const reviewedSiteContexts = {
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
+  "scripts/registry-cleanup-workflow.mjs": "e2bb24b2f7104f538a37cdfad6e20e7888ecbfccb68e2f8eeb481ad5ba4ec167",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
-  "scripts/release-health-delivery-health.mjs": "eb804a3b550056ac2ddcb4dc981b4e49bfe02679488c697606964c2051b1f6a8",
+  "scripts/release-health-delivery-health.mjs": "de432bacabc40e3bc527ffb8e29fadaf528154d9a4cf8cae8fbf2500f7d4b9eb",
   "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
   "scripts/release-health-merge-group-failure-signatures.mjs":
     "914dc8a58f92785bf4a8aea33a29199ba66bc508a386caa968f3bbb50b7d9a14",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",
   "scripts/review-cadence-digest.mjs": "078900adf917f1134e1145d7c7a1be86c96733de48db09e2942a6df362ad345d",
-  "scripts/roadmap-authority-probe.mjs": "0788fe241a83e2fde60540d0d6727d95d3fcf9cf72cb125aba7083182844412c",
-  "scripts/roadmap-status.mjs": "39641ce5a8455bd4fe932b71f42f91781ee770faf818c9ef880a63f377bbbe37",
   "scripts/staging-evidence-authority.mjs": "21fac8a5bed15b704efe60f8c10326334354ab0376aee2906af0f72d70b3b20b",
   "scripts/staging-evidence-window.mjs": "7dce45794b45e8378c1b25e2f5165d061e0777f10fd7b3c11185e53d7a5df816",
   "scripts/staging-projection-operations.mjs": "ab2d69296083f225b19579adce4156c0155bbd77d8959222321fb77cc6074d74",
@@ -185,7 +177,7 @@ const sharedCallers = [
 const incidentScript = "scripts/file-incident.sh";
 const incidentSteps = [
   [".github/workflows/platform-production.yml", "Create or update advisory evidence incident"],
-  [".github/workflows/platform-production.yml", "Create, update, or resolve incident issue"],
+  [".github/workflows/platform-production.yml", "Create or update incident issue"],
   [".github/workflows/platform-production.yml", "Create or update rollback incident issue"],
   [".github/workflows/platform-staging-advisory-evidence.yml", "Create, update, or resolve advisory evidence incident"],
 ];
@@ -222,7 +214,6 @@ function shellProbe(path, name, type, { script = read(incidentScript), openIssue
         GITHUB_REPOSITORY: "synthetic/synthetic",
         RELEASE_COMMIT: "a".repeat(40),
         ADVISORY_RESULT: "failure",
-        DEPLOY_INCIDENT_ACTION: "create",
         ROOT_CAUSE_SIGNATURE: "synthetic",
         SYNTHETIC_RETURNED_TYPE: type?.is_enabled === true ? type.name : "",
         SYNTHETIC_OPEN_ISSUE: openIssue,

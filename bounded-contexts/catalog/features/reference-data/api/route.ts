@@ -102,7 +102,9 @@ export function referenceDataRoutes(
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.reference-types.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, referenceTypeListQueryFromRecord),
+      selection: await services.referenceTypeBulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, referenceTypeListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 
@@ -220,7 +222,9 @@ export function referenceDataRoutes(
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.reference-records.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, referenceRecordListQueryFromRecord),
+      selection: await services.referenceRecordBulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, referenceRecordListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 

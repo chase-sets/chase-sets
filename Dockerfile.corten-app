@@ -39,6 +39,7 @@ COPY --parents \
     bounded-contexts/discovery/features/search/read-model/suggestion-backend/ \
     bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json \
     infrastructure/event-core-postgres/native/ \
+    infrastructure/observability/native/ \
     /app/
 WORKDIR /app/deployables/corten-pilot
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

@@ -4,7 +4,7 @@
   "manifest": "78b727c652c117a03ed4a427fe39d2a5bf9a0f0e1048d070a75316ddbe474938",
   "consumers": {
     "examples/marketplace_managed_offer_request_runner_parity.rs": "3fce46cc59eeed68a325fc5090ee2f6248898ebc9378547b003fe1f14bab9e20",
-    "src/lib.rs": "c46b0352ceb1e45d056df1dc310674ac2146357e3b93be3d4ccd48336735035e",
+    "src/lib.rs": "1b216ea6db1bdb0f1c5421b083288a2e67f65160ee42df35fd60b113d5b3b4ef",
     "src/postgres.rs": "b5cd8fe71a6d4e235ba821a2e41c7b87c59584849e0631c0d88b52614f66ff51",
     "src/tests.rs": "0f715b4e436f47629e3b5987d749309742c0a8a3b78d9f78330148784188396c"
   }

@@ -1,7 +1,6 @@
 import type { HTMLAttributes, ReactNode } from "react";
-import { Icon } from "../../icons";
 import { cx } from "../../utils/cx";
-import { type BadgeTone, outlineToneClasses, softToneClasses, toneClasses, toneToIconTone } from "./shared";
+import { type BadgeTone, outlineToneClasses, softToneClasses, toneClasses } from "./shared";
 
 export type BadgeVariant = "soft" | "solid" | "outline";
 
@@ -17,6 +16,7 @@ export interface BadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, "class
   variant?: BadgeVariant;
 }
 
+/** Short status or category label beside a title or value; it is text, never a control. */
 export function Badge({ children, tone = "neutral", variant = "soft", ...rest }: BadgeProps) {
   return (
     <span
@@ -27,40 +27,6 @@ export function Badge({ children, tone = "neutral", variant = "soft", ...rest }:
       )}
     >
       {children}
-    </span>
-  );
-}
-
-export interface StatusPillProps extends BadgeProps {}
-
-export function StatusPill(props: StatusPillProps) {
-  return <Badge {...props} />;
-}
-
-export interface TagProps extends BadgeProps {
-  onRemove?: () => void;
-}
-
-export function Tag({ children, tone = "neutral", variant = "soft", onRemove, ...rest }: TagProps) {
-  return (
-    <span
-      {...rest}
-      className={cx(
-        "inline-flex items-center gap-2 rounded-tokenMd border px-3 py-1 text-xs font-semibold shadow-tokenSm",
-        variantToneClasses[variant][tone],
-      )}
-    >
-      <span>{children}</span>
-      {onRemove ? (
-        <button
-          type="button"
-          className="focus-ring rounded-tokenFull"
-          onClick={onRemove}
-          aria-label={`Remove ${typeof children === "string" ? children : "tag"}`}
-        >
-          <Icon name="close" size="sm" tone={toneToIconTone(tone)} />
-        </button>
-      ) : null}
     </span>
   );
 }

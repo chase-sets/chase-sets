@@ -1,3 +1,4 @@
+import { parseCookieHeader } from "@chase-sets/auth-context";
 import { createId } from "@chase-sets/primitives/typed-ids";
 
 export const COLLECTIONS_ANONYMOUS_SAVED_LIST_COOKIE_NAME = "chase_sets_anonymous_saved_lists";
@@ -17,19 +18,5 @@ export function appendAnonymousSavedListCookie(headers: Headers, anonymousOwnerI
   headers.append(
     "Set-Cookie",
     `${COLLECTIONS_ANONYMOUS_SAVED_LIST_COOKIE_NAME}=${encodeURIComponent(anonymousOwnerId)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${THIRTY_DAYS_SECONDS}${secure}`,
-  );
-}
-
-function parseCookieHeader(cookieHeader: string | null) {
-  if (!cookieHeader) return new Map<string, string>();
-  return new Map(
-    cookieHeader
-      .split(";")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const index = part.indexOf("=");
-        return index < 0 ? [part, ""] : [part.slice(0, index), decodeURIComponent(part.slice(index + 1))];
-      }),
   );
 }

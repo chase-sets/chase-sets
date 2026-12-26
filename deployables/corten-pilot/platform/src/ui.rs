@@ -48,6 +48,7 @@ pub mod status_dot;
 pub mod stepper;
 pub mod steps;
 pub mod switch;
+pub mod tab_strip;
 pub mod table;
 pub mod tabs;
 pub mod textarea;
@@ -100,6 +101,7 @@ pub const COMPONENTS: &[Component] = &[
     switch::Switch,
     table::Table,
     tabs::Tabs,
+    tab_strip::TabStrip,
     textarea::Textarea,
     toasts::Toasts,
     visually_hidden::VisuallyHidden,

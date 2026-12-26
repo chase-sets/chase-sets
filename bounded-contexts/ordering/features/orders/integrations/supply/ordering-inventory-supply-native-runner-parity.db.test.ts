@@ -45,6 +45,7 @@ const eventTypes = [
   "inventory.hold.extended",
   "inventory.hold.released",
   "inventory.hold.expired",
+  "inventory.hold.consumed",
 ];
 const roles = [
   "ordering_inventory_supply_source_reader",
@@ -438,7 +439,8 @@ it.skipIf(!config)(
         // claimed for hold hld_b before that hold arrives: the pending claim
         // is settled by the hold. itm_c's claim names hld_e, which is placed
         // for itm_b, so the claim stays pending. Holds are extended,
-        // converted, released and expired. An adjustment of a missing item
+        // converted, released and expired, and one ends as its unit ships and
+        // leaves itm_b's total. An adjustment of a missing item
         // and a release of a missing hold write nothing, and another type
         // passes by on its own stream.
         await created("itm_a");
@@ -460,6 +462,9 @@ it.skipIf(!config)(
         await holdFact("released", "hld_c", { releasedAt: "2026-12-02T10:00:00+02:00" });
         await placed("hld_d", "itm_b");
         await holdFact("expired", "hld_d", { expiredAt: "2026-12-02T12:00:00.000Z" });
+        await placed("hld_f", "itm_b");
+        await adjusted("itm_b", -1);
+        await holdFact("consumed", "hld_f", { consumedAt: "2026-12-02T13:00:00.000Z" });
         await adjusted("itm_missing", 3);
         await holdFact("released", "hld_missing", { releasedAt: "2026-12-02T10:00:00.000Z" });
         await created("itm_a", { totalQuantity: 9, productId: "prd_a2" });
@@ -470,7 +475,7 @@ it.skipIf(!config)(
         const a = await rows(native);
         expect(a.items.map((r) => [r.item_id, r.product_id, r.total_quantity, r.last_stream_version])).toEqual([
           ["itm_a", "prd_a2", 9, 7],
-          ["itm_b", "prd_itm_b", 4, 2],
+          ["itm_b", "prd_itm_b", 3, 3],
           ["itm_c", "prd_itm_c", 5, 1],
         ]);
         expect(a.holds.map((r) => [r.hold_id, r.item_id, r.status, r.last_stream_version])).toEqual([
@@ -479,6 +484,7 @@ it.skipIf(!config)(
           ["hld_c", "itm_a", "released", 2],
           ["hld_d", "itm_b", "expired", 2],
           ["hld_e", "itm_b", "active", 1],
+          ["hld_f", "itm_b", "consumed", 2],
         ]);
         expect(a.claims).toEqual([{ hold_id: "hld_e", item_id: "itm_c", item_stream_version: 2 }]);
         console.info("a: items, adjustments, claims before and after their holds, hold lifecycles and filters");
@@ -580,19 +586,19 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type filter passes over one fact.
-        "a=applied 23 22",
+        "a=applied 26 25",
         "b-incumbent=1",
-        "b-native=applied 25 1",
+        "b-native=applied 28 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":2}',
         "f-current=current",
-        "f-after=applied 25 0",
+        "f-after=applied 28 0",
         "g-steps=reset,completed",
-        "g-after=applied 25 0",
+        "g-after=applied 28 0",
         // Five rejections, the adjustment q1 defers, the facts before q3's and
         // q5's rejections and itm_a's adjustment.
-        "d=applied 34 9",
+        "d=applied 37 9",
         'd-blocked=[["inventory.hold-q4",0],["inventory.hold-q5",0],["inventory.item-q1",1],["inventory.item-q2",0],["inventory.item-q3",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",

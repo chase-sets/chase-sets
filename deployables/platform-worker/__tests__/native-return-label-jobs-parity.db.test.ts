@@ -274,11 +274,11 @@ const facts = (db: PgQueryable) =>
   all(
     db,
     `SELECT to_jsonb(e)-ARRAY['event_id','global_position','occurred_at','recorded_at','payload'] AS kept,
-        payload-ARRAY['voidedAt','expiredAt','readyAt'] AS payload,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,
+        payload-ARRAY['voidedAt','expiredAt','readyAt','failedAt'] AS payload,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,
         occurred_at=recorded_at AS one_time,recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent,
         tenant_id='tnt_test' OR (at ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
           AND at::timestamptz BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute') AS timed
-        FROM event_store_events e,LATERAL (SELECT COALESCE(payload->>'voidedAt',payload->>'expiredAt',payload->>'readyAt') AS at) t
+        FROM event_store_events e,LATERAL (SELECT COALESCE(payload->>'voidedAt',payload->>'expiredAt',payload->>'readyAt',payload->>'failedAt') AS at) t
         ORDER BY stream_id,stream_version`,
   );
 const heads = (db: PgQueryable) =>
@@ -287,15 +287,20 @@ const heads = (db: PgQueryable) =>
     `SELECT s.stream_id,s.current_version,s.updated_at=e.recorded_at AS moved_with_fact FROM event_store_streams s
         LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
   );
+/** What a failed void of a return's own label says in both runtimes. */
+const VOID_ERRORS = [
+  "The provider rejected the return label refund.",
+  "This return label was bought with another postage account, so its refund has to be requested there.",
+];
 // Every column of the operations but their times, and what a carrier's failure said, which only the incumbent keeps.
 const operations = (db: PgQueryable) =>
   all(
     db,
     `SELECT to_jsonb(o)-ARRAY['created_at','updated_at','completed_at','error_message'] AS kept,
         completed_at=updated_at AS completed,created_at<=updated_at AS moved,
-        CASE WHEN operation_kind='void-label' AND error_message<>'The provider rejected the return label refund.'
-          THEN 'unsaid' ELSE error_message END AS error
+        CASE WHEN operation_kind='void-label' AND error_message<>ALL($1::text[]) THEN 'unsaid' ELSE error_message END AS error
         FROM fulfillment_return_shipment_label_operations o ORDER BY operation_key`,
+    [VOID_ERRORS],
   );
 // The row count of every table: a job that wrote anywhere else would show.
 async function counts(db: PgQueryable) {
@@ -444,7 +449,12 @@ it.skipIf(!config)(
         },
       };
       /** A return whose parcel had to leave by then, with its label unless it says otherwise, and what happened to it. */
-      const returns = async (id: string, by: string, label = true, ...then: (keyof typeof commands)[]) => {
+      const returns = async (
+        id: string,
+        by: string,
+        label: boolean | "another account's" = true,
+        ...then: (keyof typeof commands)[]
+      ) => {
         for (const side of sides) {
           await command(side, id, {
             type: "RequestReturnShipment",
@@ -481,7 +491,7 @@ it.skipIf(!config)(
               labelProviderReference: "pl_" + id,
               labelDocumentUrl: "https://labels.test/1.pdf",
               postageProviderName: "easypost",
-              postageProviderMode: "test",
+              postageProviderMode: label === true ? "test" : "production",
               postageProviderShipmentId: "shp_" + id,
               postageProviderLabelId: "pl_" + id,
               postageAmountCents: 499,
@@ -508,14 +518,32 @@ it.skipIf(!config)(
           }
         }
       };
-      /** A label operation somebody left. */
-      const leaves = async (kind: "purchase" | "void", id: string, minutes: number, status = "pending") => {
+      /** A label operation somebody left, by default this account's from yesterday. */
+      const leaves = async (
+        kind: "purchase" | "void",
+        id: string,
+        minutes: number,
+        status = "pending",
+        more: Readonly<{ account?: readonly [string, string]; days?: number; label?: true; says?: string }> = {},
+      ) => {
         const operation = `return-shipment:rsh_${id}:${kind}-label`;
+        const label = more.label ? ["shp_" + id, "pl_" + id, "9400" + id] : [null, null, null];
         for (const { db } of sides)
           await db.query(
-            `INSERT INTO fulfillment_return_shipment_label_operations (operation_key,operation_kind,return_shipment_id,remedy_id,provider_name,provider_mode,idempotency_key,status,created_at,updated_at)
-              VALUES ($1,$2,$3,$4,'easypost','test',$1,$5,now()-interval '1 day',now()-$6*interval '1 minute')`,
-            [operation, kind + "-label", "rsh_" + id, "rmd_" + id, status, minutes],
+            `INSERT INTO fulfillment_return_shipment_label_operations (operation_key,operation_kind,return_shipment_id,remedy_id,provider_name,provider_mode,idempotency_key,status,created_at,updated_at,provider_shipment_id,provider_label_id,tracking_identifier,error_message)
+              VALUES ($1,$2,$3,$4,$7,$8,$1,$5,now()-$9*interval '1 day',now()-$6*interval '1 minute',$10,$11,$12,$13)`,
+            [
+              operation,
+              kind + "-label",
+              "rsh_" + id,
+              "rmd_" + id,
+              status,
+              minutes,
+              ...(more.account ?? ["easypost", "test"]),
+              more.days ?? 1,
+              ...label,
+              more.says ?? null,
+            ],
           );
       };
 
@@ -531,7 +559,8 @@ it.skipIf(!config)(
         expect(
           await all(
             native,
-            "SELECT DISTINCT error_message FROM fulfillment_return_shipment_label_operations WHERE operation_kind='void-label' AND error_message IS NOT NULL AND error_message NOT IN ('The return label void request failed.','The provider rejected the return label refund.')",
+            "SELECT DISTINCT error_message FROM fulfillment_return_shipment_label_operations WHERE operation_kind='void-label' AND error_message<>ALL($1::text[])",
+            [["The return label void request failed.", ...VOID_ERRORS]],
           ),
         ).toEqual([]);
       }
@@ -731,8 +760,11 @@ it.skipIf(!config)(
               postage_label: { label_url: "https://labels.test/1.png" },
             }),
           ),
+          // Neither return can use the label its purchase bought, so each is given back at once.
           ...purchase("labelled", sold("other")),
+          ...refunds("other"),
           ...purchase("over", sold("over")),
+          ...refunds("over"),
           ...purchase("unknown", sold("unknown")),
           ...purchase("nothing", unknown),
           ...purchase("listed", unknown),
@@ -858,8 +890,100 @@ it.skipIf(!config)(
         note("g-native-waits", await probe("sweep"));
         easypost.asked();
         await incumbent("sweep", theirs);
+        easypost.asked();
+        await news();
         await parity();
         console.info("g: handover and handback");
+
+        // Labels no return can use, by what the carrier says of the refund, and where the return has room to say so.
+        const far = "2099-06-10T00:00:00.000Z";
+        await returns("turned", far, false, "cancelled");
+        await returns("own", far);
+        await returns("mute", far, false, "cancelled");
+        await returns("tracked", far);
+        await returns("said", far, false);
+        const found = ["turned", "own", "mute", "tracked"];
+        for (const [i, id] of found.entries()) await leaves("purchase", id, 60 - i);
+        // A purchase that ends without a label keeps what stopped it.
+        await leaves("purchase", "said", 50, "pending", { says: "The postage provider answered HTTP 500." });
+        easypost.says({
+          ...purchase("turned", sold("turned")),
+          "GET shp_turned": [none("turned")],
+          "POST shp_turned/refund": [refund("turned", "rejected")],
+          ...purchase("own", sold("spare")),
+          "GET shp_spare": [refund("spare", "rejected")],
+          ...purchase("mute", sold("mute")),
+          "GET shp_mute": [{ hangsUp: true }],
+          // The return's own label, by its tracking code alone.
+          ...purchase("tracked", sold("twin", { tracking_code: "9400 TRACKED" })),
+          ...unsold("said"),
+        });
+        await again("h-unused", "reconciliation");
+        // A void is due again five minutes after it was asked for, and once a day while the carrier decides.
+        const untouched = async (id: string, hours: number) => {
+          for (const { db } of sides)
+            await db.query(
+              "UPDATE fulfillment_return_shipment_label_operations SET updated_at=now()-$2*interval '1 hour' WHERE operation_kind='orphan-label-void' AND return_shipment_id=$1",
+              ["rsh_" + id, hours],
+            );
+        };
+        await again("h-taken", "reconciliation");
+        await untouched("mute", 1);
+        easypost.says(refunds("mute"));
+        await again("h-asked", "reconciliation");
+        await untouched("mute", 23);
+        await again("h-same-day", "reconciliation");
+        await untouched("mute", 25);
+        easypost.says({ "GET shp_mute": [refund("mute", "submitted")] });
+        await again("h-next-day", "reconciliation");
+        await untouched("mute", 25);
+        easypost.says({ "GET shp_mute": [refund("mute", "refunded")] });
+        await again("h-refunded", "reconciliation");
+        await untouched("mute", 25);
+        await again("h-done", "reconciliation");
+        console.info("h: labels given back");
+
+        // Purchases another account made, and one of this account's that nobody can look up any more. They wait two
+        // days for that account.
+        const live = { account: ["easypost", "production"] } as const;
+        for (const id of ["away", "lost", "unseen"]) await returns(id, far, false);
+        await returns("kept", far);
+        await returns("theirs", far, false, "cancelled");
+        await leaves("purchase", "away", 60, "pending", live);
+        await leaves("purchase", "lost", 59, "pending", { ...live, days: 3 });
+        await leaves("purchase", "kept", 58, "pending", { ...live, days: 3 });
+        await leaves("purchase", "nobody", 57, "pending", { ...live, days: 3 });
+        await leaves("purchase", "theirs", 56, "provider-succeeded", { account: ["another", "test"], label: true });
+        await leaves("purchase", "unseen", 55, "provider-succeeded", { label: true });
+        easypost.says(unsold("unseen"));
+        await again("i-another", "reconciliation");
+        for (const { db } of sides)
+          await db.query(
+            "UPDATE fulfillment_return_shipment_label_operations SET created_at=now()-interval '3 days' WHERE operation_key=ANY($1)",
+            [["away", "unseen"].map(purchaseKey)],
+          );
+        await age(["away", "unseen"]);
+        await untouched("theirs", 47);
+        await again("i-two-days", "reconciliation");
+        // Then support is told of a label only that account can give back, whether its refund was asked for or not.
+        await returns("half", far, false, "cancelled");
+        await returns("spare", far);
+        for (const [i, id] of ["half", "spare"].entries())
+          for (const { db } of sides)
+            await db.query(
+              `INSERT INTO fulfillment_return_shipment_label_operations (operation_key,operation_kind,return_shipment_id,remedy_id,provider_name,provider_mode,idempotency_key,status,provider_shipment_id,provider_label_id,tracking_identifier,created_at,updated_at)
+                VALUES ($1,'orphan-label-void',$2,$3,'easypost','production',$1,'provider-succeeded','shp_far','pl_far','9400far',now()-interval '5 days',now()-$4*interval '1 hour')`,
+              [`return-shipment:rsh_${id}:void-unused-label:shp_far`, "rsh_" + id, "rmd_" + id, 51 - i],
+            );
+        await untouched("theirs", 52);
+        await again("i-given-up", "reconciliation");
+        await again("i-none", "reconciliation");
+        // A lapsed return whose own label another account bought stays open, and nobody is asked.
+        await returns("elsewhere", lapsed(1), "another account's");
+        await project();
+        await again("i-lapsed", "sweep");
+        await again("i-lapsed", "sweep");
+        console.info("i: another account");
       });
       // Every request named the account, and said nothing else.
       expect([...easypost.headers]).toEqual([`Basic ${Buffer.from(key + ":").toString("base64")} application/json`]);
@@ -873,14 +997,15 @@ it.skipIf(!config)(
 );
 
 // What the native job read as due, reached and settled, and why it could not settle each other one; what the
-// incumbent counted, with each return it could not settle; what each asked EasyPost; and the facts the native one recorded.
+// incumbent counted (the reconciliation: checked, attached, failed, voided and refused), with each return it could
+// not settle; what each asked EasyPost; and the facts the native one recorded.
 const RECEIPTS: string[] = [
   "a-contended=contended",
   "a-empty=ran 0 0 0 | 0 0 0 |  | ",
   "a-again=not due | not due |  | ",
   "a-shorter=not due",
   "a-contended=contended",
-  "a-empty=ran 0 0 0 | 0 0 0 |  | ",
+  "a-empty=ran 0 0 0 | 0 0 0 0 0 |  | ",
   "a-again=not due | not due |  | ",
   "a-shorter=not due",
   "b-not-yet=not due | not due |  | ",
@@ -893,15 +1018,15 @@ const RECEIPTS: string[] = [
   "c-in-custody=ran 0 0 0 | 0 0 0 |  | ",
   "c-noted=ran 1 1 1 | 1 0 0 noted | GET shp_noted, POST shp_noted/refund | noted+label-voided noted+expired",
   "c-noted-incumbent=1 1 0 | GET shp_noted",
-  "d-stale=ran 13 6 6 nothing:not-purchased astray:carrier-refused-404 unbought:not-purchased untracked:carrier-unreadable off:carrier-refused-503 cut:carrier-unreachable bare-label:carrier-unreadable | 13 6 2 astray untracked off cut bare-label | GET found, GET retried, GET labelled, GET over, GET unknown, GET nothing, GET /v2/shipments?page_size=100, GET listed, GET /v2/shipments?page_size=100, GET astray, GET /v2/shipments?page_size=100, GET unbought, GET untracked, GET off, GET cut, GET bare-label | found+label-ready retried+label-ready listed+label-ready",
+  "d-stale=ran 13 6 6 nothing:not-purchased astray:carrier-refused-404 unbought:not-purchased untracked:carrier-unreadable off:carrier-refused-503 cut:carrier-unreachable bare-label:carrier-unreadable | 13 4 2 2 0 astray untracked off cut bare-label | GET found, GET retried, GET labelled, GET shp_other, POST shp_other/refund, GET over, GET shp_over, POST shp_over/refund, GET unknown, GET nothing, GET /v2/shipments?page_size=100, GET listed, GET /v2/shipments?page_size=100, GET astray, GET /v2/shipments?page_size=100, GET unbought, GET untracked, GET off, GET cut, GET bare-label | found+label-ready retried+label-ready listed+label-ready",
   "d-put-back=ran 0 0 0 | 0",
-  "d-back=ran 5 5 5 | 5 5 0 | GET astray, GET untracked, GET off, GET cut, GET bare-label | astray+label-ready untracked+label-ready off+label-ready cut+label-ready bare-label+label-ready",
-  "d-young=ran 2 2 0 | 2 0 0 | GET late, GET never | ",
-  "d-old=ran 2 1 1 never:not-purchased | 2 1 1 | GET late, GET never | late+label-ready",
+  "d-back=ran 5 5 5 | 5 5 0 0 0 | GET astray, GET untracked, GET off, GET cut, GET bare-label | astray+label-ready untracked+label-ready off+label-ready cut+label-ready bare-label+label-ready",
+  "d-young=ran 2 2 0 | 2 0 0 0 0 | GET late, GET never | ",
+  "d-old=ran 2 1 1 never:not-purchased | 2 1 1 0 0 | GET late, GET never | late+label-ready",
   "e-unreadable=ran 1 0 0 odd:carrier-unreadable | GET shp_odd | ",
   "e-readable=ran 1 1 1 | 1 1 0 | GET shp_odd, POST shp_odd/refund | odd+label-voided odd+expired",
   "e-blank=ran 1 0 0 blank:record-refused | GET blank | ",
-  "e-tracked=ran 1 1 1 | 1 1 0 | GET blank | blank+label-ready",
+  "e-tracked=ran 1 1 1 | 1 1 0 0 0 | GET blank | blank+label-ready",
   "f-no-operations=database refused | failed | 0",
   "f-no-operations=database refused | failed | 0",
   "f-back=ran 1 1 1 | 1 1 0 | GET shp_last, POST shp_last/refund | last+label-voided last+expired",
@@ -909,4 +1034,17 @@ const RECEIPTS: string[] = [
   "g-incumbent-waits=not due",
   "g-incumbent=1 1 0",
   "g-native-waits=not due",
+  "h-unused=ran 5 2 1 own:unused-label-refund-refused mute:carrier-unreachable said:not-purchased | 5 1 1 0 2 own mute | GET turned, GET shp_turned, POST shp_turned/refund, GET own, GET shp_spare, GET mute, GET shp_mute, GET tracked, GET said | turned+label-purchase-failed",
+  "h-taken=ran 0 0 0 | 0 0 0 0 0 |  | ",
+  "h-asked=ran 1 1 1 | 1 0 0 1 0 | GET shp_mute, POST shp_mute/refund | ",
+  "h-same-day=ran 0 0 0 | 0 0 0 0 0 |  | ",
+  "h-next-day=ran 1 1 0 | 1 0 0 0 0 | GET shp_mute | ",
+  "h-refunded=ran 1 1 0 | 1 0 0 0 0 | GET shp_mute | ",
+  "h-done=ran 0 0 0 | 0 0 0 0 0 |  | ",
+  "i-another=ran 6 3 0 lost:label-purchase-unconfirmed kept:label-purchase-unconfirmed nobody:label-purchase-unconfirmed | 6 0 3 0 0 kept nobody | GET unseen | lost+label-purchase-failed",
+  "i-two-days=ran 2 0 0 away:label-purchase-unconfirmed unseen:label-purchase-unconfirmed | 2 0 2 0 0 | GET unseen | away+label-purchase-failed unseen+label-purchase-failed",
+  "i-given-up=ran 3 2 0 spare:unused-label-account-changed | 3 0 0 0 3 spare |  | theirs+label-purchase-failed half+label-purchase-failed",
+  "i-none=ran 0 0 0 | 0 0 0 0 0 |  | ",
+  "i-lapsed=ran 1 0 0 elsewhere:postage-account-changed | 1 0 0 elsewhere |  | ",
+  "i-lapsed=ran 1 0 0 elsewhere:postage-account-changed | 1 0 0 elsewhere |  | ",
 ];

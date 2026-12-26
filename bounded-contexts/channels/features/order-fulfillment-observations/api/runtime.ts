@@ -139,7 +139,17 @@ export function createFulfillmentObservationRuntime(deps: Dependencies) {
       const others = orders.filter((_, index) => kept[index] === undefined);
       const asked = others.length ? await deps.askShipTo(accountId, others) : [];
       const answers = new Map(others.map((order, index) => [order, asked[index] ?? null]));
-      return orders.map((order, index) => (kept[index] === undefined ? (answers.get(order) ?? null) : kept[index]!));
+      return orders.map((order, index) =>
+        kept[index] === undefined ? (answers.get(order) ?? null) : (kept[index]?.shipTo ?? null),
+      );
+    },
+    /**
+     * The address kept here for one TCGplayer order, and when its read was received: the address is
+     * deleted 90 days after that. Null for an order with no kept address, such as one that no longer
+     * waits to ship or one of a channel that keeps the address itself. No channel is asked.
+     */
+    async keptShippingAddress(accountId: string, order: Parameters<ReadShipTo>[1][number]) {
+      return (await readKeptShipTo(deps.db, accountId, [order]))[0] ?? null;
     },
     async interpretDueConnections() {
       const due = await deps.db.query<{ connection_id: string }>(

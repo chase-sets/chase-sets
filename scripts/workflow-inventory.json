@@ -67,21 +67,21 @@
     },
     {
       "file": ".github/workflows/backlog-roadmap-status.yml",
-      "name": "Backlog Roadmap Status",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "name": "Audit label registry",
+      "triggers": ["schedule"],
       "permissions": {
         "contents": "read"
       },
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "backlog-roadmap-status-${{ github.event_name }}-${{ github.ref }}"
+        "group": "label-registry-audit"
       },
       "jobs": [
         {
           "id": "audit-labels",
           "name": "Audit label registry",
           "needs": [],
-          "if": "github.event_name == 'schedule'",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 15,
@@ -119,87 +119,6 @@
               "if": null,
               "outputReferences": [],
               "artifact": null
-            }
-          ],
-          "secretReferences": []
-        },
-        {
-          "id": "probe-authority",
-          "name": "probe-authority",
-          "needs": [],
-          "if": "github.event_name == 'workflow_dispatch'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 15,
-          "environment": null,
-          "permissions": {
-            "actions": "read",
-            "contents": "read",
-            "pull-requests": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "probe-job",
-              "name": "Resolve exact probe-authority job",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Produce refined inventory authority probe",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": ["steps.probe-job.outputs.job_id"],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Validate refined inventory authority probe",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload refined inventory authority probe",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "roadmap-refined-inventory-authority-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
             }
           ],
           "secretReferences": []
@@ -2049,1246 +1968,6 @@
       "secretReferences": []
     },
     {
-      "file": ".github/workflows/discovery-alert-notification-decode-census.yml",
-      "name": "Discovery Alert Notification Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "discovery-alert-notification-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Marketplace Events For The Native Alert Notification Planner",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Marketplace events for the alert notification census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export marketplace database URL and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require marketplace database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "discovery-alert-notification-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/discovery-alert-notification-census/discovery-alert-notification-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read Marketplace events for the alert notification census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
-      "file": ".github/workflows/discovery-alert-page-decode-census.yml",
-      "name": "Discovery Alert Page Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "discovery-alert-page-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Discovery Events For The Native Alert Page Planner",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Discovery events for the alert-page census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export discovery database URL and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require discovery database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "discovery-alert-page-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/discovery-alert-page-census/discovery-alert-page-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read Discovery events for the alert-page census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
-      "file": ".github/workflows/discovery-category-decode-census.yml",
-      "name": "Discovery Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "discovery-decode-census-${{ inputs.projection }}-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Catalog Events For A Native Discovery Decoder",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == format('read Catalog events for the {0} census', inputs.projection) && contains(fromJSON('[\"category\",\"search\"]'), inputs.projection)",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export catalog database URL and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require catalog database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the category census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' && inputs.projection == 'category' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "discovery-category-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/discovery-category-census/discovery-category-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            },
-            {
-              "id": null,
-              "name": "Upload the search census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' && inputs.projection == 'search' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "discovery-search-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/discovery-search-census/discovery-search-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != format('read Catalog events for the {0} census', inputs.projection)",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
-      "file": ".github/workflows/discovery-feed-row-decode-census.yml",
-      "name": "Discovery Feed Row Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "discovery-feed-row-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Catalog Events And Listings For The Native Feed Row Runner",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Catalog events for the feed-row census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export catalog and discovery database URLs and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require catalog and discovery database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "discovery-feed-row-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/discovery-feed-row-census/discovery-feed-row-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read Catalog events for the feed-row census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
-      "file": ".github/workflows/discovery-item-detail-decode-census.yml",
-      "name": "Discovery Item Detail Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "discovery-item-detail-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Catalog Events For The Native Item Detail Decoder",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Catalog events for the item-detail census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export catalog and discovery database URLs and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require catalog and discovery database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "discovery-item-detail-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/discovery-item-detail-census/discovery-item-detail-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read Catalog events for the item-detail census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
-      "file": ".github/workflows/discovery-market-decode-census.yml",
-      "name": "Discovery Market Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "discovery-market-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Market Source Events For The Native Market Runner",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read market source events for the market census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export market source database URLs and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require market source database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "discovery-market-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/discovery-market-census/discovery-market-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read market source events for the market census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
-      "file": ".github/workflows/discovery-offer-standing-decode-census.yml",
-      "name": "Discovery Offer Standing Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "discovery-offer-standing-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Marketplace Events And Offers For The Native Offer Standing Runner",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Marketplace events for the offer-standing census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export marketplace and discovery database URLs and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require marketplace and discovery database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "discovery-offer-standing-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/discovery-offer-standing-census/discovery-offer-standing-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read Marketplace events for the offer-standing census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
-      "file": ".github/workflows/discovery-picker-decode-census.yml",
-      "name": "Discovery Picker Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "discovery-picker-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Collections Events For The Native Picker Decoder",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Collections events for the picker census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export collections database URL and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require collections database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "discovery-picker-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/discovery-picker-census/discovery-picker-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read Collections events for the picker census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
       "file": ".github/workflows/discovery-suggestion-image-publish.yml",
       "name": "Publish fixed Discovery suggestion image for staging",
       "triggers": ["workflow_dispatch"],
@@ -3647,159 +2326,6 @@
             }
           ],
           "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
-      "file": ".github/workflows/inventory-channel-allocation-decode-census.yml",
-      "name": "Inventory Channel Allocation Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "inventory-channel-allocation-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Inventory Events For The Native Channel Allocation Decoder",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Inventory events for the channel allocation census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export inventory database URL and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require inventory database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "inventory-channel-allocation-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/inventory-channel-allocation-census/inventory-channel-allocation-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read Inventory events for the channel allocation census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
         }
       ],
       "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
@@ -6941,15 +5467,6 @@
               "artifact": null
             },
             {
-              "id": "terraform",
-              "name": "Set up Terraform",
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
               "id": "doctl",
               "name": "Set up doctl",
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
@@ -8959,159 +7476,6 @@
       "secretReferences": []
     },
     {
-      "file": ".github/workflows/platform-policy-decode-census.yml",
-      "name": "Platform Policy Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "platform-policy-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Policy Document Events For The Native Policy Plan",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read policy events for the platform policy census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export policy context database URLs and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require policy context database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "platform-policy-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/platform-policy-census/platform-policy-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read policy events for the platform policy census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-    },
-    {
       "file": ".github/workflows/platform-postgres-convergence-preflight.yml",
       "name": "Platform Postgres Convergence Preflight",
       "triggers": ["workflow_dispatch"],
@@ -9768,7 +8132,7 @@
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 5,
+          "timeoutMinutes": 10,
           "environment": null,
           "permissions": null,
           "strategyKeys": [],
@@ -10446,7 +8810,7 @@
             },
             {
               "id": null,
-              "name": "Raise PostgreSQL lock table capacity for DB Profile",
+              "name": "Confirm PostgreSQL settings for DB Profile",
               "uses": null,
               "run": true,
               "if": null,
@@ -11095,15 +9459,6 @@
               "id": null,
               "name": null,
               "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
               "if": null,
               "outputReferences": [],
@@ -12795,15 +11150,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -12838,13 +11184,7 @@
               "artifact": null
             }
           ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "EASYPOST_API_KEY",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY",
-            "STRIPE_SECRET_KEY"
-          ]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "EASYPOST_API_KEY", "STRIPE_SECRET_KEY"]
         },
         {
           "id": "destroy-stale-verification",
@@ -12872,15 +11212,6 @@
               "id": null,
               "name": null,
               "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
               "if": null,
               "outputReferences": [],
@@ -12923,13 +11254,7 @@
               "artifact": null
             }
           ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "EASYPOST_API_KEY",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY",
-            "STRIPE_SECRET_KEY"
-          ]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "EASYPOST_API_KEY", "STRIPE_SECRET_KEY"]
         },
         {
           "id": "discover-preview-cleanup",
@@ -12975,15 +11300,6 @@
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": "github.event_name == 'schedule' || inputs.idle_draft_recheck",
               "outputReferences": [],
               "artifact": null
             },
@@ -13097,15 +11413,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -13147,7 +11454,7 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "discover-stale-verification",
@@ -13169,15 +11476,6 @@
               "id": null,
               "name": null,
               "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
               "if": null,
               "outputReferences": [],
@@ -13211,7 +11509,7 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "discover-stale-verification-webhooks",
@@ -13363,15 +11661,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -13449,7 +11738,7 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "validate-cleanup-ref",
@@ -13538,15 +11827,6 @@
             },
             {
               "id": null,
-              "name": "Set up Terraform",
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Set up doctl",
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
@@ -13589,10 +11869,10 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-preview-wildcard-tls.yml",
@@ -13665,15 +11945,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -13708,10 +11979,10 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-production-cluster-addons.yml",
@@ -13928,28 +12199,30 @@
     {
       "file": ".github/workflows/platform-production-marker-recovery-receipt.yml",
       "name": "Platform Production Marker Recovery Receipt",
-      "triggers": ["workflow_dispatch", "workflow_run"],
-      "permissions": {
-        "actions": "read",
-        "contents": "read"
-      },
+      "triggers": ["schedule", "workflow_dispatch", "workflow_run"],
+      "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "platform-production-marker-recovery-receipt-${{ github.event.workflow_run.id || inputs.source_run_id }}"
+        "group": "platform-production-marker-recovery-receipt-${{ github.event_name == 'workflow_dispatch' && inputs.source_run_id || github.event_name == 'workflow_run' && github.event.workflow_run.name != 'Platform Deploy' && github.event.workflow_run.event != 'merge_group' && format('ignored-{0}', github.run_id) || 'automatic' }}"
       },
       "jobs": [
         {
-          "id": "receipt",
-          "name": "Publish Production Marker Recovery Receipt",
+          "id": "find",
+          "name": "Find Deploys Without A Receipt",
           "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'",
+          "if": "github.event_name != 'workflow_run' || github.event.workflow_run.name == 'Platform Deploy' || github.event.workflow_run.event == 'merge_group'",
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 10,
+          "timeoutMinutes": 5,
           "environment": null,
-          "permissions": null,
+          "permissions": {
+            "actions": "read",
+            "contents": "read"
+          },
           "strategyKeys": [],
-          "outputs": null,
+          "outputs": {
+            "sources": "${{ steps.find.outputs.sources }}"
+          },
           "steps": [
             {
               "id": null,
@@ -13961,20 +12234,39 @@
               "artifact": null
             },
             {
-              "id": null,
-              "name": "Write workflow event for manual inspection",
+              "id": "find",
+              "name": "Find deploy attempts",
               "uses": null,
               "run": true,
-              "if": "github.event_name == 'workflow_dispatch'",
+              "if": null,
               "outputReferences": [],
               "artifact": null
-            },
+            }
+          ],
+          "secretReferences": []
+        },
+        {
+          "id": "receipt",
+          "name": "Publish Production Marker Recovery Receipt",
+          "needs": ["find"],
+          "if": "needs.find.outputs.sources != '[]'",
+          "uses": null,
+          "runsOn": "ubuntu-latest",
+          "timeoutMinutes": 10,
+          "environment": null,
+          "permissions": {
+            "actions": "read",
+            "contents": "read"
+          },
+          "strategyKeys": ["fail-fast", "matrix"],
+          "outputs": null,
+          "steps": [
             {
               "id": null,
-              "name": "Write workflow event",
-              "uses": null,
-              "run": true,
-              "if": "github.event_name == 'workflow_run'",
+              "name": null,
+              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+              "run": false,
+              "if": null,
               "outputReferences": [],
               "artifact": null
             },
@@ -13992,12 +12284,12 @@
               "name": "Upload receipt",
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
-              "if": "always()",
+              "if": null,
               "outputReferences": [],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
-                "name": "production-marker-recovery-${{ github.run_id }}-${{ github.run_attempt }}",
+                "name": "production-marker-recovery-${{ matrix.source.runId }}-${{ matrix.source.attempt }}",
                 "path": "artifacts/production-marker-recovery/receipt.json",
                 "ifNoFilesFound": "error",
                 "runId": null
@@ -14634,7 +12926,7 @@
       },
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}"
+        "group": "platform-registry-mutation"
       },
       "jobs": [
         {
@@ -14899,103 +13191,6 @@
           "secretReferences": []
         },
         {
-          "id": "decommission-live-plan",
-          "name": "App Platform Decommission Live Plans",
-          "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ github.ref_name == 'main' && 'production' || 'preview' }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Prepare Terraform provider cache",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Restore locked Terraform providers",
-              "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Plan retained diagnostic DNS state",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Plan retired staging and production applications",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize and upload decommission plans",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "app-platform-decommission-live-plans",
-                "path": "artifacts/decommission-live-plans/*.txt",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
           "id": "deploy-production",
           "name": "Deploy Production",
           "needs": ["deploy-staging", "resolve-release"],
@@ -15249,6 +13444,15 @@
               "artifact": null
             },
             {
+              "id": null,
+              "name": "Configure production marker recovery context",
+              "uses": "./.github/actions/production-marker-recovery-context",
+              "run": false,
+              "if": "env.SHOULD_DEPLOY != 'false'",
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
               "id": "production_restore_point",
               "name": "Create production database restore point",
               "uses": null,
@@ -15266,15 +13470,6 @@
             },
             {
               "id": null,
-              "name": "Configure production marker recovery context",
-              "uses": "./.github/actions/production-marker-recovery-context",
-              "run": false,
-              "if": "env.SHOULD_DEPLOY != 'false'",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Install Argo Rollouts kubectl plugin for production",
               "uses": null,
               "run": true,
@@ -15288,6 +13483,15 @@
               "uses": null,
               "run": true,
               "if": "env.SHOULD_DEPLOY != 'false'",
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Renew registry login for retry marker reconcile",
+              "uses": null,
+              "run": true,
+              "if": "env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'",
               "outputReferences": [],
               "artifact": null
             },
@@ -15701,11 +13905,6 @@
               "run": true,
               "if": "always()",
               "outputReferences": [
-                "needs.deploy-staging.outputs.account_cart_canary_completed_at",
-                "needs.deploy-staging.outputs.account_cart_canary_configured",
-                "needs.deploy-staging.outputs.account_cart_canary_promotion_decision",
-                "needs.deploy-staging.outputs.account_cart_canary_result",
-                "needs.deploy-staging.outputs.account_cart_canary_started_at",
                 "needs.deploy-staging.outputs.completed_at",
                 "needs.deploy-staging.outputs.started_at",
                 "needs.resolve-release.outputs.deployment_required",
@@ -15848,11 +14047,6 @@
           },
           "strategyKeys": [],
           "outputs": {
-            "account_cart_canary_completed_at": "${{ steps.account_cart_canary.outputs.completed_at }}",
-            "account_cart_canary_configured": "${{ steps.account_cart_canary.outputs.configured || 'false' }}",
-            "account_cart_canary_promotion_decision": "${{ steps.account_cart_canary.outputs.promotion_decision || 'skipped' }}",
-            "account_cart_canary_result": "${{ steps.account_cart_canary.outputs.result || 'skipped' }}",
-            "account_cart_canary_started_at": "${{ steps.account_cart_canary.outputs.started_at }}",
             "activated_at": "${{ steps.activate_release.outputs.activated_at }}",
             "active_image_digest": "${{ steps.activate_release.outputs.active_image_digest }}",
             "active_release_commit": "${{ steps.activate_release.outputs.active_release_commit }}",
@@ -16376,31 +14570,6 @@
               }
             },
             {
-              "id": "account_cart_canary",
-              "name": "Staging account-cart freshness canary",
-              "uses": null,
-              "run": true,
-              "if": "env.SHOULD_DEPLOY != 'false'",
-              "outputReferences": ["needs.resolve-release.outputs.release_commit"],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload staging account-cart canary evidence",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "always() && env.SHOULD_DEPLOY != 'false' && steps.account_cart_canary.outputs.configured == 'true'",
-              "outputReferences": ["steps.account_cart_canary.outputs.configured"],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "staging-account-cart-freshness-canary",
-                "path": "artifacts/release-health/account-cart-consistency-probe.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            },
-            {
               "id": null,
               "name": "Staging Stripe money smoke",
               "uses": null,
@@ -16657,7 +14826,7 @@
             "record-staging-release-health",
             "resolve-release"
           ],
-          "if": "always() && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == '' && (\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.resolve-release.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.deployment-contract-preflight.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.build-image.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.build-corten-pilot-images.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.check-corten-image-receipts.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.deploy-staging.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.deploy-production.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.record-staging-release-health.result) ||\n  (\n    needs.resolve-release.result == 'success' &&\n    needs.build-image.result == 'success' &&\n    needs.deploy-staging.result == 'success' &&\n    needs.deploy-production.result == 'skipped' &&\n    needs.deploy-staging.outputs.applied != 'true'\n  )\n)\n",
+          "if": "always() && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == '' && (\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.resolve-release.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.deployment-contract-preflight.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.build-image.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.build-corten-pilot-images.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.check-corten-image-receipts.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.deploy-staging.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.deploy-production.result) ||\n  contains(fromJSON('[\"failure\", \"cancelled\"]'), needs.record-staging-release-health.result) ||\n  (\n    needs.resolve-release.result == 'success' &&\n    needs.build-image.result == 'success' &&\n    needs.deploy-staging.result == 'success' &&\n    needs.deploy-production.result == 'skipped' &&\n    needs.deploy-staging.outputs.applied != 'true' &&\n    needs.deploy-staging.outputs.superseded != 'true'\n  )\n)\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 10,
@@ -16702,30 +14871,23 @@
                 "needs.deploy-production.outputs.root_cause_remediation",
                 "needs.deploy-production.outputs.root_cause_summary",
                 "needs.deploy-staging.outputs.affected_component",
-                "needs.deploy-staging.outputs.applied",
-                "needs.deploy-staging.outputs.deployed",
                 "needs.deploy-staging.outputs.root_cause_code",
                 "needs.deploy-staging.outputs.root_cause_phase",
                 "needs.deploy-staging.outputs.root_cause_provider_reason",
                 "needs.deploy-staging.outputs.root_cause_remediation",
                 "needs.deploy-staging.outputs.root_cause_summary",
-                "needs.deploy-staging.outputs.superseded",
-                "needs.deploy-staging.outputs.superseded_by_commit",
                 "needs.resolve-release.outputs.release_commit"
               ],
               "artifact": null
             },
             {
               "id": null,
-              "name": "Create, update, or resolve incident issue",
+              "name": "Create or update incident issue",
               "uses": null,
               "run": true,
               "if": null,
               "outputReferences": [
-                "needs.deploy-production.outputs.rollback_result",
-                "needs.deploy-staging.outputs.superseded_by_commit",
                 "needs.resolve-release.outputs.release_commit",
-                "steps.classify_deploy_outcome.outputs.action",
                 "steps.classify_deploy_outcome.outputs.affected_component",
                 "steps.classify_deploy_outcome.outputs.phase",
                 "steps.classify_deploy_outcome.outputs.provider_reason",
@@ -17123,7 +15285,7 @@
           "id": "reconcile-production-marker",
           "name": "Reconcile Production Marker Only",
           "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.decommission_plan_only != true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''",
+          "if": "github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 30,
@@ -17301,11 +15463,6 @@
               "run": true,
               "if": null,
               "outputReferences": [
-                "needs.deploy-staging.outputs.account_cart_canary_completed_at",
-                "needs.deploy-staging.outputs.account_cart_canary_configured",
-                "needs.deploy-staging.outputs.account_cart_canary_promotion_decision",
-                "needs.deploy-staging.outputs.account_cart_canary_result",
-                "needs.deploy-staging.outputs.account_cart_canary_started_at",
                 "needs.deploy-staging.outputs.active_image_digest",
                 "needs.deploy-staging.outputs.active_release_commit",
                 "needs.deploy-staging.outputs.applied",
@@ -17364,7 +15521,7 @@
           "id": "resolve-release",
           "name": "Resolve Release",
           "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' && (inputs.staging_recovery_only == true ||\n inputs.staging_recovery_image_digests != '' ||\n (inputs.decommission_plan_only != true && inputs.reconcile_marker_only != true))",
+          "if": "github.event_name == 'workflow_dispatch' && (inputs.staging_recovery_only == true ||\n inputs.staging_recovery_image_digests != '' ||\n inputs.reconcile_marker_only != true)",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 35,
@@ -17694,8 +15851,8 @@
               "name": "Report registry cleanup recovery",
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
-              "if": "${{ success() }}",
-              "outputReferences": [],
+              "if": "${{ success() && steps.deploy_lane.outputs.deferred != 'true' && env.DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN == 'false' }}",
+              "outputReferences": ["steps.deploy_lane.outputs.deferred"],
               "artifact": null
             }
           ],
@@ -18605,6 +16762,24 @@
               "artifact": null
             },
             {
+              "id": null,
+              "name": null,
+              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
               "id": "checkout_release",
               "name": "Check out applied staging release",
               "uses": null,
@@ -18642,15 +16817,6 @@
             },
             {
               "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform init staging platform",
               "uses": null,
               "run": true,
@@ -18660,7 +16826,7 @@
             },
             {
               "id": "advisory_preflight",
-              "name": "Configure staging Kubernetes context",
+              "name": "Wait for staging to admit advisory evidence",
               "uses": null,
               "run": true,
               "if": null,
@@ -18893,6 +17059,24 @@
             },
             {
               "id": null,
+              "name": null,
+              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
               "name": "Resolve release commit",
               "uses": null,
               "run": true,
@@ -18914,24 +17098,6 @@
               "name": null,
               "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Configure staging Kubernetes context",
-              "uses": null,
-              "run": true,
               "if": null,
               "outputReferences": [],
               "artifact": null
@@ -19072,15 +17238,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -19090,6 +17247,15 @@
             {
               "id": null,
               "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Record staging cluster identity",
               "uses": null,
               "run": true,
               "if": null,
@@ -19235,7 +17401,7 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "refuse-invalid-dispatch",
@@ -19263,7 +17429,7 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-staging-evidence-window-cleanup.yml",
@@ -19685,15 +17851,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -19762,10 +17919,10 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-staging-mixed-version-wake-drills.yml",
@@ -21079,15 +19236,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -21140,12 +19288,12 @@
               "artifact": null
             },
             {
-              "id": null,
+              "id": "rollback_ca",
               "name": "Verify rollback managed Postgres CA distribution",
               "uses": null,
               "run": true,
               "if": "steps.rollback_smoke.outcome == 'success'",
-              "outputReferences": ["steps.helm_revisions.outputs.target_ca_sha256"],
+              "outputReferences": [],
               "artifact": null
             },
             {
@@ -21170,12 +19318,12 @@
               "artifact": null
             },
             {
-              "id": null,
+              "id": "restored_ca",
               "name": "Verify restored managed Postgres CA distribution",
               "uses": null,
               "run": true,
-              "if": "steps.roll_forward_smoke.outcome == 'success'",
-              "outputReferences": ["steps.helm_revisions.outputs.original_ca_sha256"],
+              "if": "always() && steps.roll_forward_smoke.outcome == 'success'",
+              "outputReferences": ["steps.helm_revisions.outputs.original_revision"],
               "artifact": null
             },
             {
@@ -21189,7 +19337,7 @@
             },
             {
               "id": null,
-              "name": "Summarize staging rollback drill",
+              "name": "Record the staging rollback drill",
               "uses": null,
               "run": true,
               "if": "always()",
@@ -21217,15 +19365,6 @@
             },
             {
               "id": null,
-              "name": "Enforce staging rollback drill result",
-              "uses": null,
-              "run": true,
-              "if": "always()",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Report staging rollback drill failure",
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
@@ -21243,22 +19382,10 @@
               "artifact": null
             }
           ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "PLATFORM_ADMIN_EMAIL",
-            "PLATFORM_ADMIN_PASSWORD",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY"
-          ]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
         }
       ],
-      "secretReferences": [
-        "DIGITALOCEAN_ACCESS_TOKEN",
-        "PLATFORM_ADMIN_EMAIL",
-        "PLATFORM_ADMIN_PASSWORD",
-        "SPACES_ACCESS_ID",
-        "SPACES_SECRET_KEY"
-      ]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
     },
     {
       "file": ".github/workflows/platform-staging-route-matrix-evidence.yml",
@@ -21538,6 +19665,24 @@
             },
             {
               "id": null,
+              "name": null,
+              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
               "name": "Resolve release commit",
               "uses": null,
               "run": true,
@@ -21565,15 +19710,6 @@
             },
             {
               "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Export staging database URLs and TLS trust",
               "uses": "./.github/actions/export-managed-postgres-authority",
               "run": false,
@@ -21584,15 +19720,6 @@
             {
               "id": null,
               "name": "Resolve staging drill domains",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Configure staging Kubernetes context",
               "uses": null,
               "run": true,
               "if": null,
@@ -21940,11 +20067,11 @@
     {
       "file": ".github/workflows/release-route-pictures.yml",
       "name": "Release Route Pictures",
-      "triggers": ["workflow_dispatch", "workflow_run"],
+      "triggers": ["schedule", "workflow_dispatch"],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "release-route-pictures${{ github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy') && format('-{0}', github.run_id) || '' }}"
+        "group": "release-route-pictures"
       },
       "jobs": [
         {
@@ -22084,7 +20211,7 @@
           "id": "released",
           "name": "Find the Released Commit",
           "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy')",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-24.04",
           "timeoutMinutes": 5,
@@ -22354,159 +20481,6 @@
         }
       ],
       "secretReferences": []
-    },
-    {
-      "file": ".github/workflows/support-affected-line-decode-census.yml",
-      "name": "Support Affected Line Decode Census",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {},
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "support-affected-line-decode-census-${{ inputs.environment }}"
-      },
-      "jobs": [
-        {
-          "id": "census",
-          "name": "Census Ordering And Payments Events For The Native Affected Line Plan",
-          "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped' && inputs.confirm == 'read Ordering and Payments events for the affected-line census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ inputs.environment }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Build and test the census decoder",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Export ordering and payments database URLs and TLS trust",
-              "uses": "./.github/actions/export-managed-postgres-authority",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Require ordering and payments database authority",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "census",
-              "name": "Run the census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Remove managed Postgres CA",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize the census",
-              "uses": null,
-              "run": true,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload the census",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "${{ always() && steps.census.outcome != 'skipped' }}",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "support-affected-line-decode-census-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/support-affected-line-census/support-affected-line-decode-census.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
-        },
-        {
-          "id": "refuse-unconfirmed",
-          "name": "Refuse An Unconfirmed Census",
-          "needs": [],
-          "if": "inputs.confirm != 'read Ordering and Payments events for the affected-line census'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Refuse an unconfirmed census",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
     }
   ]
 }

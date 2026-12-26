@@ -120,11 +120,13 @@ CREATE TABLE IF NOT EXISTS catalog_item_display_identity_recompute_work (
   source_recorded_at timestamptz NULL,
   status text NOT NULL DEFAULT 'pending',
   attempts integer NOT NULL DEFAULT 0,
+  postponements integer NOT NULL DEFAULT 0,
   last_error text NULL,
   available_at timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  completed_at timestamptz NULL
+  completed_at timestamptz NULL,
+  last_completed_at timestamptz NULL
 );
 
 ALTER TABLE catalog_items
@@ -180,9 +182,11 @@ ALTER TABLE catalog_item_display_identity_recompute_work
   ADD COLUMN IF NOT EXISTS source_stream_id text NULL,
   ADD COLUMN IF NOT EXISTS source_recorded_at timestamptz NULL,
   ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS postponements integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS last_error text NULL,
   ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now(),
-  ADD COLUMN IF NOT EXISTS completed_at timestamptz NULL;
+  ADD COLUMN IF NOT EXISTS completed_at timestamptz NULL,
+  ADD COLUMN IF NOT EXISTS last_completed_at timestamptz NULL;
 
 CREATE INDEX IF NOT EXISTS catalog_admin_catalog_item_list_pages_status_idx
   ON catalog_admin_catalog_item_list_pages (status);
@@ -251,6 +255,17 @@ export const catalogCatalogItemSchemaMigrations: readonly BcSchemaMigration[] = 
   ADD COLUMN IF NOT EXISTS source_stream_version bigint NOT NULL DEFAULT 0`,
       `ALTER TABLE catalog_admin_catalog_item_detail_pages
   ADD COLUMN IF NOT EXISTS source_stream_version bigint NOT NULL DEFAULT 0`,
+    ],
+  },
+  {
+    migrationId: "20261225_catalog_display_identity_recompute_work_progress",
+    description:
+      "Count how often display-identity recompute work is postponed and keep when it was last finished; existing rows start at 0 and null.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      `ALTER TABLE catalog_item_display_identity_recompute_work
+  ADD COLUMN IF NOT EXISTS postponements integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS last_completed_at timestamptz NULL`,
     ],
   },
 ];

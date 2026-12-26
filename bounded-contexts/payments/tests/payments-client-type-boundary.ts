@@ -1,10 +1,6 @@
 import type { hc, InferResponseType } from "hono/client";
 import type { buildPaymentsApi } from "../api";
-import type {
-  PaymentsCheckoutRecoveryOptions,
-  PaymentsCheckoutStatus,
-  PaymentsPaymentDetail,
-} from "../features/payments/api/contracts";
+import type { PaymentsCheckoutStatus, PaymentsPaymentDetail } from "../features/payments/api/contracts";
 
 type PaymentsRouteClient = ReturnType<typeof hc<ReturnType<typeof buildPaymentsApi>>>;
 // `any`, `unknown`, and `never` (no reply with the asked status) would each pass the assignments below.
@@ -29,7 +25,6 @@ declare const previewStatus: InferResponseType<
   PaymentsRouteClient["account"]["checkout"]["preview-status"]["$get"],
   200
 >;
-declare const recoveryOptions: InferResponseType<PaymentsRouteClient["account"]["checkout"]["recovery"]["$get"], 200>;
 
 const concrete: readonly true[] = [
   true satisfies IsConcrete<typeof createdPayment>,
@@ -37,9 +32,7 @@ const concrete: readonly true[] = [
   true satisfies IsConcrete<typeof recoveredPayment>,
   true satisfies IsConcrete<typeof checkoutStatus>,
   true satisfies IsConcrete<typeof previewStatus>,
-  true satisfies IsConcrete<typeof recoveryOptions>,
 ];
 const decodedPayments: readonly PaymentsPaymentDetail[] = [createdPayment, accountPayment, recoveredPayment];
 const decodedStatuses: readonly PaymentsCheckoutStatus[] = [checkoutStatus, previewStatus];
-const decodedRecovery: PaymentsCheckoutRecoveryOptions = recoveryOptions;
-void [concrete, decodedPayments, decodedStatuses, decodedRecovery];
+void [concrete, decodedPayments, decodedStatuses];

@@ -76,6 +76,39 @@ export function createSettlementAccountLinkageCloserRunners({
   return runners;
 }
 
+const SUPPORT_HOLD_PROJECTION = "settlement-support-hold-projection";
+/** A projection that is only catching up is current again well before this many passes in a row. */
+const HELD_PASSES_BEFORE_WARNING = 3;
+
+/**
+ * Why seller funds must stay pending, or null when every recorded hold is known. The release reads the holds this
+ * projection writes, so an event it has not applied may be a hold the release cannot see.
+ */
+async function readSellerFundsHoldReason(
+  runtime: Pick<WorkerJobInput<unknown>["runtime"], "projectionGroups">,
+): Promise<string | null> {
+  const group = runtime.projectionGroups.find(
+    (candidate) => candidate.targetContextName === "settlement" && candidate.projectionName === SUPPORT_HOLD_PROJECTION,
+  );
+  const mounted = new Set(group?.subscriptionRunners.map((runner) => runner.sourceContextName));
+  if (!group || mounted.size === 0 || group.sourceContextNames.some((source) => !mounted.has(source))) {
+    return "not mounted in this worker";
+  }
+  if ((await group.refreshStatus()).revisionStale) return "waiting for a rebuild";
+  const reasons: string[] = [];
+  for (const runner of group.subscriptionRunners) {
+    const backlog = await runner.readBacklog?.();
+    if (!backlog || backlog.unappliedEventCount === null) {
+      reasons.push(`${runner.sourceContextName}: could not be read`);
+    } else if (backlog.blockedStreamCount > 0 || backlog.unappliedEventCount !== "0") {
+      reasons.push(
+        `${runner.sourceContextName}: ${backlog.blockedStreamCount} blocked stream(s), ${backlog.unappliedEventCount} event(s) not applied`,
+      );
+    }
+  }
+  return reasons.length > 0 ? reasons.join("; ") : null;
+}
+
 type CreateSettlementSellerFundsReleaseRunnersConfig = Readonly<{
   sellerFundsReleaseIntervalMs: number | null;
   workerId: string;
@@ -86,19 +119,32 @@ export function createSettlementSellerFundsReleaseRunners({
   config: input,
   controlPlane,
   logger,
+  runtime,
 }: Pick<
   WorkerJobInput<CreateSettlementSellerFundsReleaseRunnersConfig>,
-  "services" | "config" | "controlPlane" | "logger"
+  "services" | "config" | "controlPlane" | "logger" | "runtime"
 >): readonly WorkerRunner[] {
   const settlement = services.settlement as SettlementServices | undefined;
   const runners: WorkerRunner[] = [];
   if (settlement && input.sellerFundsReleaseIntervalMs) {
+    let heldPasses = 0;
     runners.push(
       createScheduledJobRunner(
         "settlement.seller-funds-release",
         input.sellerFundsReleaseIntervalMs,
         controlPlane,
         async () => {
+          const held = await readSellerFundsHoldReason(runtime);
+          if (held !== null) {
+            heldPasses += 1;
+            const level = heldPasses < HELD_PASSES_BEFORE_WARNING ? "info" : "warn";
+            logger[level]("Seller funds release held: the support hold projection is not current.", {
+              type: "settlement.funds-release",
+              result: { released: 0, skipped: 0, held },
+            });
+            return 0;
+          }
+          heldPasses = 0;
           const result = await settlement.wallets.releaseMaturePendingSaleCredits(
             {
               limit: 500,
@@ -234,13 +280,19 @@ export function createSettlementPayoutReconciliationRunners({
             },
             SYSTEM_CONTEXT,
           );
+          // A failure's message can quote the provider about a seller or a bank account. The log names each failed
+          // payout and a fixed code; the message stays in the stored run, where an operator reads it.
           logger.info("Payout reconciliation completed.", {
             type: "settlement.reconciliation",
-            result,
+            result: {
+              checked: result.checked,
+              reconciled: result.reconciled,
+              ignored: result.ignored,
+              skipped: result.skipped,
+              errors: result.errors.map((error) => ({ payoutId: error.payoutId, code: error.code ?? "unknown" })),
+            },
           });
-          return typeof result === "object" && result && "checked" in result
-            ? Number((result as { checked: unknown }).checked)
-            : 0;
+          return result.checked;
         },
       ),
     );

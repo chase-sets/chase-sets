@@ -75,6 +75,17 @@ describe("production restore-point cleanup", () => {
     expect(select([second], "2026-06-28T12:00:00Z")).toEqual(["db-second"]);
   });
 
+  it.each([null, "not a date"])("does not keep a second fork for a first one created at %s", (createdAt) => {
+    const candidates = selectRestorePointCleanupCandidates(
+      [
+        { id: "db-first", name: "cs-prod-rp-a-1-1", status: "online", createdAt },
+        { id: "db-second", name: "cs-prod-rp-a-1-1-r2", status: "online", createdAt: "2026-06-28T11:59:00Z" },
+      ],
+      { prefix: "cs-prod-rp-", cutoff: new Date("2026-06-28T12:00:00Z"), holdNames: [] },
+    );
+    expect(candidates.map((candidate) => candidate.id)).toEqual(["db-second"]);
+  });
+
   it("can select stale staging restore-drill forks as an explicit cleanup backstop", () => {
     const candidates = selectRestorePointCleanupCandidates(
       [

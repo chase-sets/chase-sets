@@ -1,0 +1,30 @@
+[package]
+name = "chase-sets-collections-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-catalog-product-selection = { path = "../../../../../catalog/support/request-support/product-selection" }
+chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+base64 = "0.22"
+http = "1"
+# localeCompare in the API's default locale, as Identity's user runner pins it.
+icu_collator = "=2.4.0"
+icu_locale_core = "2.4"
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.11"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

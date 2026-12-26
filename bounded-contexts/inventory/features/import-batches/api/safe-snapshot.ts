@@ -2,7 +2,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { inventoryMutationFingerprint } from "../../../support/runtime-support/mutation-intent";
 import { parseImportCsv, type ImportCsvRow } from "../domain/csv";
-import { checkEbayImportConflicts } from "../domain/ebay-import-conflicts";
+import { checkEbayImportConflicts, namesOneCard } from "../domain/ebay-import-conflicts";
 import {
   getInventoryImportSourceAdapter,
   hasTcgplayerLiveColumns,
@@ -33,6 +33,7 @@ const valueKeys = new Set([
   "sourcePriceAmount",
   "sourceQuantity",
   "storageLocation",
+  "namesOneCard",
 ]);
 const liveEvidenceKeys = new Set([
   "tcgplayerSku",
@@ -228,6 +229,9 @@ function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRo
       .filter(([key]) => isValueKey(key, live))
       .map(([key, text]) => [key, safeText(text)]),
   );
+  // The grader and certificate number are not kept, only that this row had both. A file can't say so itself.
+  if (namesOneCard(row)) values.namesOneCard = "true";
+  else delete values.namesOneCard;
   const externalReferences = row.externalReferences.map((reference) => ({
     providerKey: safeText(reference.providerKey),
     externalKey: safeText(reference.externalKey),

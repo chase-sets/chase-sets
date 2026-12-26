@@ -91,6 +91,10 @@ export function encodeTokenSet(value: unknown): Buffer {
   }
 }
 
+/**
+ * A stored credential this refuses counts as damaged, and its seller is asked to renew access. So every
+ * running release must read a new shape before any release writes it.
+ */
 export function decodeTokenSet(bytes: Uint8Array): ChannelOAuthTokenSet {
   try {
     if (bytes.length > 32768) throw new Error();

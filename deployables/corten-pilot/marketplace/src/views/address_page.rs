@@ -6,16 +6,16 @@
 use corten::{prelude::*, view::AttrValue};
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
-        alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         checkbox::Checkbox,
     },
 };
 
 use super::{
+    Fold,
     account_frame::{AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, outcome},
-    fold::Fold,
     form_fields::{FormBody, FormChoice, FormField, FormFields, FormGroup, FormRefusal, Kind},
     place_lines::{PlaceLines, UNITED_STATES, country_name, written},
     record_card::{RecordCard, RecordList},
@@ -208,7 +208,7 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                 }
                 if let Some(suggested) = &draft.suggested {
                     <div tabindex="-1" autofocus>
-                        <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                        <div class={Callout::WARNING} role="alert">
                             <strong>{t.manage_address_choice()}</strong>
                             <dl class={Choice}>
                                 <dt>{p.addresses_suggested()}</dt>
@@ -224,7 +224,7 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                                     {t.manage_keep_original()}
                                 </button>
                             </RecordActions>
-                        </Alert>
+                        </div>
                     </div>
                 } else {
                     <RecordActions>
@@ -266,8 +266,8 @@ fn AddressCard<'a>(
     html! {
         <RecordCard name={name} retired={false} badges={badge}>
             <PlaceLines lines={lines(p, address)} />
-            <RecordActions>
-                if !address.is_default {
+            if !address.is_default {
+                <RecordActions>
                     <form method="post" action={url::AddressDefault { id }}>
                         {SubmitKey::field(attempt)}
                         <button
@@ -278,9 +278,8 @@ fn AddressCard<'a>(
                             {t.page_set_default()}
                         </button>
                     </form>
-                }
-                <AskFirst id={&dialog} label={t.page_archive()} />
-            </RecordActions>
+                </RecordActions>
+            }
             <Fold title={t.page_update_address()} note={None} open={refused}>
                 <AddressForm
                     t={t}
@@ -292,6 +291,9 @@ fn AddressCard<'a>(
                     held={said.holds(AccountAction::Update, Some(id))}
                 />
             </Fold>
+            <RecordActions>
+                <AskFirst id={&dialog} label={t.page_archive()} removes={true} />
+            </RecordActions>
             <ConfirmDialog
                 p={p}
                 id={&dialog}

@@ -107,9 +107,9 @@ function createInProcessOutbox(enqueued: EnqueueAgentWebhookDeliveryInput[]): Ag
           lastError: null,
         }),
       ),
-    renewClaim: async () => true,
-    markDelivered: async () => undefined,
-    markFailed: async () => undefined,
+    beginAttempt: async () => 1,
+    markDelivered: async () => true,
+    markFailed: async () => true,
     listForClient: async () => [],
     listDeadLettered: async () => [],
   };

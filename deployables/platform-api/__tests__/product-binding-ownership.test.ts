@@ -76,6 +76,9 @@ const hostBindings = {
     ordering: ["createOrderingPolicyConsoleSource"],
     "platform-operations": ["readPolicyConsoleWritePort", "createPlatformOperationsPublicPolicySources"],
   },
+  "Operator view of orders held past their payment deadline": {
+    ordering: ["listOrdersPastPaymentDeadline"],
+  },
   "Support reference dispatch and redaction": {
     "platform-operations": ["createSupportReferenceLookupCrossContext"],
     ordering: ["lookupOrderBySupportReference", "lookupOrderBySupportId"],

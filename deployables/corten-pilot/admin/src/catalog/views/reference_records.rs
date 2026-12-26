@@ -7,7 +7,7 @@
 //! the active types and the records a relationship may name: the list and the page do not read
 //! those (up to 500 records each, as admin-web reads them) until the dialog is wanted.
 use corten::prelude::*;
-use platform::ui::table::TableLayout;
+use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
     ActionBar, Bar, Bulk, BulkRows, CatalogDialog, DetailPage, Draft, Empty, Filters, KeyValues, LifecycleForm, ListPage,
@@ -314,7 +314,7 @@ pub fn ref_record_page<'a>(
         (t.ref_record_description(), record.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(dash)),
         (t.ref_record_attributes(), attributes_summary(t, &record.attributes)),
         (t.ref_record_status(), record.status.clone()),
-        (t.ref_record_updated(), record.updated_at.clone()),
+        (t.ref_record_updated(), super::when(t, &record.updated_at)),
     ];
     let head = [t.ref_record_relationship(), t.ref_record_reference_record_id()];
     let list = url::RefRecords::default().href();
@@ -342,11 +342,15 @@ pub fn ref_record_page<'a>(
                 if record.relationships.is_empty() {
                     <Empty title={t.ref_record_no_relationships()} description="" />
                 } else {
-                    <Table label={t.ref_record_relationships()} head={&head} all={None} layout={TableLayout::Scroll}>
+                    <Table label={t.ref_record_relationships()} head={&head} all={None} layout={TableLayout::Stack}>
                         for relationship in &record.relationships {
                             <tr>
-                                <td>{&relationship.relationship_type}</td>
                                 <td>
+                                    <CellLabel>{t.ref_record_relationship()}</CellLabel>
+                                    {&relationship.relationship_type}
+                                </td>
+                                <td>
+                                    <CellLabel>{t.ref_record_reference_record_id()}</CellLabel>
                                     <a href={url::RefRecord { id: &relationship.reference_id, after_write: None, done: None }}>
                                         {relationship.reference.as_ref().map_or(relationship.reference_id.as_str(), |r| r.name.as_str())}
                                     </a>

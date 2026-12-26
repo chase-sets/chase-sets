@@ -62,35 +62,83 @@ describe("agent webhook outbox", () => {
     const outbox = createPostgresAgentWebhookOutbox({ db, now });
     const claimed = await outbox.claimPendingDeliveries({ limit: 10, claimOwnerId: "worker-1", claimTtlMs: 60_000 });
     expect(calls[0].sql).toContain("FOR UPDATE SKIP LOCKED");
+    // A claim reserves the delivery. The attempt is counted when its send starts.
+    expect(calls[0].sql).not.toMatch(/attempt_count\s*=\s*\S*attempt_count \+ 1/);
     expect(claimed).toHaveLength(1);
     expect(claimed[0]).toMatchObject({ deliveryId: "ocl_1:evt_1:ord_1", clientId: "ocl_1", attemptCount: 1 });
   });
 
-  it("marks a delivery sent", async () => {
-    const { db, calls } = fakeDb();
+  it("counts an attempt when its send starts, for the worker that still holds the claim", async () => {
+    const held = fakeDb([{ attempt_count: 3 }]);
+    await expect(
+      createPostgresAgentWebhookOutbox({ db: held.db, now }).beginAttempt({
+        deliveryId: "d1",
+        claimOwnerId: "worker-1",
+        claimTtlMs: 60_000,
+      }),
+    ).resolves.toBe(3);
+    expect(held.calls[0].sql).toContain("attempt_count = attempt_count + 1");
+    expect(held.calls[0].sql).toContain("claim_owner_id = $3");
+    expect(held.calls[0].sql).toContain("status = 'sending'");
+    expect(held.calls[0].sql).toContain("attempt_count < max_attempts");
+    expect(held.calls[0].values).toEqual(["2026-07-08T00:00:00.000Z", "d1", "worker-1", "2026-07-08T00:01:00.000Z"]);
+
+    const lost = fakeDb([]);
+    await expect(
+      createPostgresAgentWebhookOutbox({ db: lost.db, now }).beginAttempt({
+        deliveryId: "d1",
+        claimOwnerId: "worker-1",
+        claimTtlMs: 60_000,
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it("marks a delivery sent only under the claim that sent it", async () => {
+    const { db, calls } = fakeDb([{}]);
     const outbox = createPostgresAgentWebhookOutbox({ db, now });
-    await outbox.markDelivered({ deliveryId: "d1", responseStatus: 202 });
+    await expect(
+      outbox.markDelivered({ deliveryId: "d1", claimOwnerId: "worker-1", responseStatus: 202 }),
+    ).resolves.toBe(true);
     expect(calls[0].sql).toContain("SET status = 'sent'");
-    expect(calls[0].values).toEqual(["2026-07-08T00:00:00.000Z", 202, "d1"]);
+    expect(calls[0].sql).toContain("claim_owner_id = $4");
+    expect(calls[0].sql).toContain("status = 'sending'");
+    expect(calls[0].values).toEqual(["2026-07-08T00:00:00.000Z", 202, "d1", "worker-1"]);
+
+    const lost = fakeDb([]);
+    await expect(
+      createPostgresAgentWebhookOutbox({ db: lost.db, now }).markDelivered({
+        deliveryId: "d1",
+        claimOwnerId: "worker-1",
+        responseStatus: 202,
+      }),
+    ).resolves.toBe(false);
   });
 
   it("returns a failed delivery to pending when a retry time is supplied", async () => {
-    const { db, calls } = fakeDb();
+    const { db, calls } = fakeDb([{}]);
     const outbox = createPostgresAgentWebhookOutbox({ db, now });
-    await outbox.markFailed({
-      deliveryId: "d1",
-      error: "boom",
-      responseStatus: 500,
-      retryAt: "2026-07-08T00:05:00.000Z",
-    });
+    await expect(
+      outbox.markFailed({
+        deliveryId: "d1",
+        claimOwnerId: "worker-1",
+        error: "boom",
+        responseStatus: 500,
+        retryAt: "2026-07-08T00:05:00.000Z",
+      }),
+    ).resolves.toBe(true);
+    expect(calls[0].sql).toContain("claim_owner_id = $7");
+    expect(calls[0].sql).toContain("status = 'sending'");
     expect(calls[0].values[1]).toBe("pending");
     expect(calls[0].values[2]).toBe("2026-07-08T00:05:00.000Z");
+    expect(calls[0].values.slice(5)).toEqual(["d1", "worker-1"]);
   });
 
   it("dead-letters a failed delivery when no retry time is supplied", async () => {
     const { db, calls } = fakeDb();
     const outbox = createPostgresAgentWebhookOutbox({ db, now });
-    await outbox.markFailed({ deliveryId: "d1", error: "exhausted", retryAt: null });
+    await expect(
+      outbox.markFailed({ deliveryId: "d1", claimOwnerId: "worker-1", error: "exhausted", retryAt: null }),
+    ).resolves.toBe(false);
     expect(calls[0].values[1]).toBe("failed");
     expect(calls[0].values[2]).toBeNull();
   });

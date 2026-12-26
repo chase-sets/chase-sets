@@ -3,7 +3,7 @@
 The opt-in `native-postgres` feature runs one leased pass, one leased recovery
 step or an operator's blocked-stream retry of the
 `pricing-repricing-evaluation-reaction` group (target Pricing, revision 1): its
-Marketplace subscription (six listing facts, checkpoint
+Marketplace subscription (eight listing facts, checkpoint
 `pricing-repricing-evaluation-reaction:marketplace:v1`, manifest order 31) and its
 Pricing subscription (`pricing.market-price.estimated`, checkpoint `...:pricing:v1`,
 order 32), both under the group lease
@@ -18,9 +18,10 @@ session or serving change.
 Each fact applies in a transaction of its own and queues at most one durable
 `repricing-evaluation` job, `repricing-evaluation:<event id>`:
 
-- A listing that was created, repriced, capped, published, paused or withdrawn is
-  a competing ask that changed. A price the engine itself set is skipped, and so
-  is a listing Pricing does not know. The first signal takes the product's round:
+- A listing that was created, repriced, capped, published, paused, removed after
+  reports, removed by an operator or withdrawn is a competing ask that changed. A
+  price the engine itself set is skipped, and so is a listing Pricing does not
+  know. The first signal takes the product's round:
   no other ask queues an evaluation until the cooldown of the repricing policy in
   force passes, or while the product is frozen.
 - An estimate whose amount moved queues an evaluation whatever the cooldown. Only

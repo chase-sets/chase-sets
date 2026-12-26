@@ -61,10 +61,17 @@ describe("Voyage embedding provider", () => {
     });
     expect(fetchRequest).toHaveBeenCalledTimes(1);
     expect(sleep).not.toHaveBeenCalled();
-    await expect(provider.embed(["document"], "document")).rejects.toMatchObject({ kind: "rate-limit" });
-    expect(fetchRequest).toHaveBeenCalledTimes(5);
-    expect(sleep).toHaveBeenCalledTimes(3);
-    expect(sleep).toHaveBeenCalledWith(3_600_000, undefined);
+  });
+
+  it.each([429, 503])("hands a %i with a long Retry-After back to the caller without sleeping", async (status) => {
+    const fetchRequest = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status, headers: { "retry-after": "86400" } }));
+    const sleep = vi.fn();
+    const provider = createVoyageEmbeddingProvider({ apiKey: "fake-key", fetch: fetchRequest, sleep });
+    await expect(provider.embed(["document"], "document")).rejects.toMatchObject({ status, retryAfterMs: 86_400_000 });
+    expect(fetchRequest).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
   });
 
   it("does not fetch or retry a pre-aborted request", async () => {

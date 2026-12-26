@@ -851,6 +851,7 @@ describe("ordering order runtime: order creation and cancellation", () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
 
     const db = {
+      connect: async () => ({ query: db.query, release: () => {} }),
       query: vi.fn(async (sql: string) => {
         if (sql.includes("FROM ordering_order_pages")) {
           return {
@@ -1027,6 +1028,7 @@ describe("ordering order runtime: order creation and cancellation", () => {
   it("lets a buyer cancel a paid purchase before fulfillment packing starts", async () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const db = {
+      connect: async () => ({ query: db.query, release: () => {} }),
       query: vi.fn(async (sql: string) => {
         if (sql.includes("FROM ordering_order_pages")) {
           return {
@@ -1322,6 +1324,7 @@ describe("ordering order runtime: buyer cancellation across hold phases", () => 
   async function pendingPaymentOrders(phases: Record<string, Parameters<typeof purchaseRow>[1]>) {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const db = {
+      connect: async () => ({ query: db.query, release: () => {} }),
       query: vi.fn(async (sql: string, params?: readonly unknown[]) => {
         if (sql.includes("FROM ordering_order_pages")) {
           const orderId = String(params?.[0] ?? "");

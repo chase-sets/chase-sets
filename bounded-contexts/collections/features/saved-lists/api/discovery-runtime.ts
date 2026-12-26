@@ -13,6 +13,7 @@ import {
   type SavedListProductSelection,
 } from "../domain/contracts";
 import { listRecentSavedLists } from "../read-model/picker-queries";
+import { isSavedListLineInAnotherList } from "../read-model/queries";
 import {
   savedListCanonicalIdentifier,
   savedListCanonicalProduct,
@@ -193,6 +194,13 @@ export function createSavedListDiscoveryRuntime(
   ): Promise<SavedListAdditionResult> {
     const product = await validateProduct(input.product);
     const trackedQuantity = normalizeTrackedQuantity(input.trackedQuantity);
+    // A claim's line id is minted here; any other addition brings its own.
+    if (
+      !guestClaim &&
+      (await isSavedListLineInAnotherList(deps.db, { lineId: input.lineId, listId: input.destination.listId }))
+    ) {
+      throw new SavedListDiscoveryError("invalid-request", "Saved List line ID is already in use.");
+    }
     let listTitle: string;
     let createReceipt: SavedListCommandReceipt | undefined;
 

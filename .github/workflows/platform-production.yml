@@ -93,11 +93,6 @@ on:
         required: false
         default: ""
         type: string
-      decommission_plan_only:
-        description: Run exact live read-only staging and production App Platform decommission plans. Never applies.
-        required: false
-        default: false
-        type: boolean
       reconcile_marker_only:
         description: Repair only the retained production marker from exact source authority. Never deploys.
         required: false
@@ -120,194 +115,15 @@ permissions:
   checks: read
   pull-requests: read
 
+# Every dispatched release and recovery shares the registry-mutation lane: GitHub keeps
+# one running and one latest pending member, and never cancels the immutable active
+# release. Keep the group a plain constant. "Mark production release" accepts a waiting
+# run only when its definition names this group literally.
 concurrency:
-  # Dispatched automatic, manual, recovery, and emergency releases share the
-  # registry-mutation lane: GitHub keeps one running and one
-  # latest pending member, and never cancels the immutable active release. The
-  # read-only decommission plan has its own ref-scoped lane and cannot delay or join
-  # a registry/deployment mutation.
-  group: ${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}
+  group: platform-registry-mutation
   cancel-in-progress: false
 
 jobs:
-  decommission-live-plan:
-    name: App Platform Decommission Live Plans
-    if: github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
-    permissions:
-      contents: read
-    env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        with:
-          ref: ${{ inputs.release_ref || github.sha }}
-
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        with:
-          terraform_wrapper: false
-
-      - name: Prepare Terraform provider cache
-        run: |
-          mkdir -p "$RUNNER_TEMP/terraform-providers"
-          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
-
-      - name: Restore locked Terraform providers
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/terraform-providers
-          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('infrastructure/digitalocean/*/.terraform.lock.hcl') }}
-          restore-keys: |
-            terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-
-      - name: Plan retained diagnostic DNS state
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        run: |
-          set -euo pipefail
-          artifact_root="${GITHUB_WORKSPACE}/artifacts/decommission-live-plans"
-          mkdir -p "$artifact_root"
-
-          for environment in staging production; do
-            root="infrastructure/digitalocean/environment-dns"
-            state_key="environment-dns/${environment}.tfstate"
-            (
-              cd "$root"
-              ../../../scripts/terraform-init-with-retry.sh                 -reconfigure                 -backend-config=bucket=chase-sets-terraform-state                 -backend-config=key="$state_key"                 -backend-config=region=us-east-1                 -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}'                 -backend-config=skip_credentials_validation=true                 -backend-config=skip_metadata_api_check=true                 -backend-config=skip_region_validation=true                 -backend-config=skip_requesting_account_id=true                 -backend-config=use_path_style=true                 -backend-config=use_lockfile=true
-            )
-
-            state_file="${RUNNER_TEMP}/environment-dns-${environment}.tfstate"
-            plan_json="${RUNNER_TEMP}/${environment}-environment-dns-plan.json"
-            terraform -chdir="$root" state pull > "$state_file"
-            target="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and .name == "doks_ingress_shadow") | .instances[]?.attributes.value) // empty' "$state_file")"
-            project_id="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_project_resources") | .instances[]?.attributes.project) // empty' "$state_file")"
-            google_dkim="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and .name == "google_workspace_dkim") | .instances[]?.attributes.value) // empty' "$state_file")"
-            marketplace_enabled=false
-            if [ "$environment" = production ]; then
-              marketplace_enabled="$(jq -r 'any(.resources[]? | select(.type == "digitalocean_record" and .name == "doks_ingress_shadow") | .instances[]?; .index_key == "marketplace")' "$state_file")"
-            fi
-
-            TF_VAR_environment="$environment"             TF_VAR_environment_project_id="$project_id"             TF_VAR_doks_ingress_target="$target"             TF_VAR_google_workspace_dkim_txt_value="$google_dkim"             TF_VAR_production_marketplace_public_enabled="$marketplace_enabled"               terraform -chdir="$root" plan -lock=false -out="${environment}-environment-dns.tfplan"
-            terraform -chdir="$root" show -no-color "${environment}-environment-dns.tfplan"               > "$artifact_root/${environment}-environment-dns-plan.txt"
-            terraform -chdir="$root" show -json "${environment}-environment-dns.tfplan"               > "$plan_json"
-            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-environment-dns-delete-set.txt"
-            test ! -s "$artifact_root/${environment}-environment-dns-delete-set.txt"
-            rm -f "$state_file" "$plan_json" "$root/${environment}-environment-dns.tfplan"
-          done
-
-      - name: Plan retired staging and production applications
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          PRODUCTION_MARKETPLACE_PUBLIC_ENABLED: ${{ vars.PRODUCTION_MARKETPLACE_PUBLIC_ENABLED || 'false' }}
-        run: |
-          set -euo pipefail
-          artifact_root="${GITHUB_WORKSPACE}/artifacts/decommission-live-plans"
-          expected_delete='digitalocean_app.platform'
-          expected_fingerprint='sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29'
-
-          for environment in staging production; do
-            root="infrastructure/digitalocean/platform"
-            state_key="landing/${environment}.tfstate"
-            (
-              cd "$root"
-              ../../../scripts/terraform-init-with-retry.sh                 -reconfigure                 -backend-config=bucket=chase-sets-terraform-state                 -backend-config=key="$state_key"                 -backend-config=region=us-east-1                 -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}'                 -backend-config=skip_credentials_validation=true                 -backend-config=skip_metadata_api_check=true                 -backend-config=skip_region_validation=true                 -backend-config=skip_requesting_account_id=true                 -backend-config=use_path_style=true                 -backend-config=use_lockfile=true
-            )
-
-            state_file="${RUNNER_TEMP}/platform-${environment}.tfstate"
-            plan_json="${RUNNER_TEMP}/${environment}-platform-plan.json"
-            terraform -chdir="$root" state pull > "$state_file"
-            target="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and (.name == "app_serving" or .name == "doks_apex")) | .instances[]?.attributes.value) // empty' "$state_file")"
-            project_id="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_project_resources") | .instances[]?.attributes.project) // empty' "$state_file")"
-            alert_emails="$(jq -c '[.resources[]?.instances[]?.attributes | ((.alerts? // []) + (.notifications? // []))[]?.email[]?] | unique' "$state_file")"
-            marketplace_record_present=false
-            marketplace_served=false
-            marketplace_public=false
-            has_checkout_pool=false
-            runtime_profile=landing
-            if [ "$environment" = "production" ]; then
-              marketplace_record_present="$(jq -r 'any(.resources[]? | select(.type == "digitalocean_record" and .name == "app_serving") | .instances[]?; .index_key == "marketplace")' "$state_file")"
-              marketplace_public="${PRODUCTION_MARKETPLACE_PUBLIC_ENABLED:-false}"
-              has_checkout_pool="$(jq -r 'any(.resources[]? | select(.type == "digitalocean_database_connection_pool" and .name == "contexts") | .instances[]?; .index_key == "checkout")' "$state_file")"
-              if [ "$marketplace_public" = "true" ]; then
-                runtime_profile=public
-              elif [ "$has_checkout_pool" = "true" ]; then
-                runtime_profile=proof
-              fi
-              if [ "$marketplace_record_present" = "true" ] && [ "$marketplace_public" = "false" ]; then
-                marketplace_served=true
-              fi
-            fi
-            if [ -z "$target" ]; then
-              echo "${environment} platform state did not expose its live DOKS target." >&2
-              exit 1
-            fi
-
-            TF_VAR_environment="$environment"             TF_VAR_environment_project_id="$project_id"             TF_VAR_doks_ingress_target="$target"             TF_VAR_alert_emails="$alert_emails"             TF_VAR_production_runtime_profile="$runtime_profile"             TF_VAR_production_marketplace_served="$marketplace_served"             TF_VAR_production_marketplace_public_enabled="$marketplace_public"             TF_VAR_observability_otlp_headers=plan-only-placeholder               terraform -chdir="$root" plan -lock=false -out="${environment}-platform.tfplan"
-            terraform -chdir="$root" show -no-color "${environment}-platform.tfplan"               > "$artifact_root/${environment}-platform-plan.txt"
-            terraform -chdir="$root" show -json "${environment}-platform.tfplan"               > "$plan_json"
-            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-platform-delete-set.txt"
-            test "$(cat "$artifact_root/${environment}-platform-delete-set.txt")" = "$expected_delete"
-            node scripts/terraform-plan-inspection.mjs fingerprint-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-platform-fingerprint.txt"
-            test "$(cat "$artifact_root/${environment}-platform-fingerprint.txt")" = "$expected_fingerprint"
-            rm -f "$state_file" "$plan_json" "$root/${environment}-platform.tfplan"
-          done
-
-      - name: Summarize and upload decommission plans
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        run: |
-          {
-            echo '## App Platform decommission live plans'
-            echo
-            echo "- Production approval delete-set: \`digitalocean_app.platform\` (\`landing/production.tfstate\`)"
-            echo "- Production fingerprint: \`sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29\`"
-            echo "- Production plan also removes two inert \`terraform_data\` cutover markers, which the approval contract intentionally excludes:"
-            echo "  - \`terraform_data.production_app_platform_parking_preparation[0]\`"
-            echo "  - \`terraform_data.production_serving_dns_ttl_preparation[0]\`"
-            echo "- Staging delete-set: \`digitalocean_app.platform\` (\`landing/staging.tfstate\`)"
-            echo '- Retained diagnostic DNS delete-set: empty'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        with:
-          name: app-platform-decommission-live-plans
-          path: artifacts/decommission-live-plans/*.txt
-          if-no-files-found: error
-          retention-days: 30
-
   resolve-release:
     name: Resolve Release
     runs-on: ubuntu-latest
@@ -316,7 +132,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (inputs.staging_recovery_only == true ||
        inputs.staging_recovery_image_digests != '' ||
-       (inputs.decommission_plan_only != true && inputs.reconcile_marker_only != true))
+       inputs.reconcile_marker_only != true)
     permissions:
       actions: read
       checks: read
@@ -346,7 +162,7 @@ jobs:
           DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
           RELEASE_REF: ${{ inputs.release_ref }}
           FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
-          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.decommission_plan_only == true || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
+          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
         run: |
           set -euo pipefail
           if [[ "$STAGING_RECOVERY_ONLY" != true ||
@@ -433,36 +249,7 @@ jobs:
       - name: Validate release checks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          required_check="PR Required"
-          release_commit="${{ steps.release.outputs.release_commit }}"
-          deadline=$((SECONDS + 1800))
-
-          while true; do
-            completed_checks="$(gh api --paginate "repos/${{ github.repository }}/commits/${release_commit}/check-runs?per_page=100" \
-              --jq ".check_runs[] | select(.name == \"${required_check}\" and .status == \"completed\") | [.conclusion, .html_url] | @tsv")"
-            successful_check_url="$(printf '%s\n' "$completed_checks" | awk -F '\t' '$1 == "success" { print $2; exit }')"
-
-            if [ -n "$successful_check_url" ]; then
-              echo "Validated ${required_check}: ${successful_check_url}"
-              break
-            fi
-
-            failed_check_url="$(printf '%s\n' "$completed_checks" | awk -F '\t' '$1 != "success" { print $2; exit }')"
-            if [ -n "$failed_check_url" ]; then
-              echo "Release commit ${release_commit} has a completed non-success '${required_check}' check: ${failed_check_url}" >&2
-              exit 1
-            fi
-
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "Timed out waiting for '${required_check}' on ${release_commit}." >&2
-              exit 1
-            fi
-
-            echo "Waiting for '${required_check}' on ${release_commit}..."
-            sleep 30
-          done
+        run: node ./scripts/wait-for-release-checks.mjs --release-commit "${{ steps.release.outputs.release_commit }}"
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
@@ -528,7 +315,7 @@ jobs:
     name: Reconcile Production Marker Only
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.decommission_plan_only != true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
     environment: production
     concurrency:
       group: platform-deploy-production
@@ -569,7 +356,6 @@ jobs:
           RECOVERY_REASON: ${{ inputs.recovery_reason }}
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
           EMERGENCY_REFERENCE: ${{ inputs.emergency_reference }}
-          DECOMMISSION_PLAN_ONLY: ${{ inputs.decommission_plan_only == true && 'true' || 'false' }}
           MARKER_RECOVERY_REASON: ${{ inputs.reason }}
           CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
           CIRCUIT_REASON: ${{ inputs.circuit_reason }}
@@ -580,7 +366,7 @@ jobs:
           [ "$RELEASE_REF" = main ] || { echo "marker-only recovery requires release_ref=main" >&2; exit 1; }
           [ -z "$DISPATCH_RUN_ID" ] && [ -z "$DISPATCH_ATTEMPT" ] || { echo "marker-only recovery rejects ordinary dispatch provenance" >&2; exit 1; }
           [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] && [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = false ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
-          [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] && [ "$DECOMMISSION_PLAN_ONLY" = false ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
+          [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
           [ -z "$CIRCUIT_ISSUE_NUMBER" ] && [ -z "$CIRCUIT_REASON" ] || { echo "marker-only recovery rejects circuit inputs" >&2; exit 1; }
           [ -n "$MARKER_RECOVERY_REASON" ] || { echo "marker-only recovery requires an audited reason" >&2; exit 1; }
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -788,72 +574,19 @@ jobs:
         id: release_image
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/release-health
-          release_commit="${{ needs.resolve-release.outputs.release_commit }}"
-          registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]' || true)"
-          if [[ "$STAGING_RECOVERY_ONLY" = true && "$registry_name" != "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" ]]; then
-            echo "Staging-only recovery requires the existing release registry." >&2
-            exit 1
-          fi
-          if [ -z "$registry_name" ]; then
-            echo "DigitalOcean registry is absent; create-only fallback is not a registry image write and remains covered by the writer census."
-            doctl registry create "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" --region nyc3
-            registry_name="$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK"
-          fi
-
-          doctl registry login --expiry-seconds 3600 --read-only="$STAGING_RECOVERY_ONLY"
-          image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${release_commit}"
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
-            echo "Release image ${image} already exists; skipping rebuild."
-            echo "built=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
-            echo "Staging-only recovery cannot rebuild or promote a missing release image." >&2
-            exit 1
-          fi
-
-          release_tree="$(git rev-parse 'HEAD^{tree}')"
-          tree_image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:tree-${release_tree}"
-          if docker buildx imagetools inspect "$tree_image" >/dev/null 2>&1; then
-            tree_digest="$(docker buildx imagetools inspect "$tree_image" --format '{{.Manifest.Digest}}')"
-            node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
-              --registry="$registry_name" \
-              --out=artifacts/release-health/registry-gc-gate.json
-            docker buildx imagetools create --tag "$image" "$tree_image"
-            release_digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
-            if [ "$release_digest" != "$tree_digest" ]; then
-              echo "Promoted release image digest ${release_digest} did not match merge-queue tree image digest ${tree_digest}." >&2
-              exit 1
-            fi
-            echo "Promoted merge-queue validated image ${tree_image}@${tree_digest} to ${image}@${release_digest}; skipping rebuild and boot smoke."
-            echo "built=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Reuse the native host from the nearest earlier release: its image carries inline cache
-          # metadata, so this needs no cache storage. Without one, everything builds from cold.
-          cache_from=()
-          for commit in $(git rev-list --first-parent --skip=1 --max-count=12 HEAD); do
-            previous_image="${image%:*}:${commit}"
-            if docker buildx imagetools inspect "$previous_image" >/dev/null 2>&1; then
-              cache_from=(--cache-from "type=registry,ref=${previous_image}")
-              break
-            fi
-          done
-          echo "Build cache source: ${cache_from[*]:-none}"
-          docker buildx build \
-            --pull \
-            "${cache_from[@]}" \
-            --cache-to type=inline \
-            --load \
-            --tag "$image" \
-            .
-          echo "built=true" >> "$GITHUB_OUTPUT"
+          # A recovery can build a release older than this script, so it comes from the workflow's commit. The shallow
+          # checkout may lack that commit. When it has it, fetching again would cut the history the cache lookup needs.
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
+            || git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          builder="$RUNNER_TEMP/release-image"
+          mkdir -p "$builder"
+          git archive "$GITHUB_SHA" scripts/build-release-image.mjs | tar -x -C "$builder"
+          cd "$builder"
+          node scripts/build-release-image.mjs "$GITHUB_WORKSPACE"
 
       - name: Boot smoke release image
         if: steps.release_image.outputs.built == 'true'
@@ -1197,37 +930,9 @@ jobs:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Configure managed Postgres CA reconciliation Kubernetes context
-        working-directory: infrastructure/digitalocean/doks
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        run: |
-          set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config="key=doks/staging.tfstate" \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-          cluster_id="$(terraform output -raw cluster_id)"
-          if [ -z "$cluster_id" ]; then
-            echo "DOKS Terraform state omitted the managed Postgres CA reconciliation cluster identity." >&2
-            exit 1
-          fi
-          kubeconfig="${RUNNER_TEMP}/chase-sets-staging-ca-reconciliation.kubeconfig"
-          doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-          chmod 600 "$kubeconfig"
-          KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
+        run: ./scripts/use-staging-cluster.sh
 
       # This job can write the runtime Secret's CA, the KEDA CA ConfigMaps and the keda-operator Deployment.
       # Their resourceVersions before and after the writes show whether the run changed staging (a server-side
@@ -1246,9 +951,6 @@ jobs:
         id: managed_postgres_ca
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1415,9 +1117,6 @@ jobs:
       - name: Configure managed Postgres CA reconciliation Kubernetes context
         working-directory: infrastructure/digitalocean/doks
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1449,9 +1148,6 @@ jobs:
         id: managed_postgres_ca
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1547,17 +1243,6 @@ jobs:
       buy_now_probe_account_failure_reason: ${{ steps.buy_now_probes.outputs.account_failure_reason }}
       buy_now_probe_started_at: ${{ steps.buy_now_probes.outputs.started_at }}
       buy_now_probe_completed_at: ${{ steps.buy_now_probes.outputs.completed_at }}
-      # #2516: account-cart post-write consistency promoted alongside the Buy
-      # Now probes as a required migrated canary. Unlike Buy Now, the probe is
-      # a doc-backed observation (issue #1810) rather than a self-driving
-      # browser flow, so it blocks promotion only when an observation is
-      # configured; otherwise it reports an explicit coverage-gap warning
-      # instead of silently passing.
-      account_cart_canary_result: ${{ steps.account_cart_canary.outputs.result || 'skipped' }}
-      account_cart_canary_promotion_decision: ${{ steps.account_cart_canary.outputs.promotion_decision || 'skipped' }}
-      account_cart_canary_configured: ${{ steps.account_cart_canary.outputs.configured || 'false' }}
-      account_cart_canary_started_at: ${{ steps.account_cart_canary.outputs.started_at }}
-      account_cart_canary_completed_at: ${{ steps.account_cart_canary.outputs.completed_at }}
       advisory_dispatch_result: ${{ steps.dispatch_advisory_evidence.outcome || 'skipped' }}
     concurrency:
       group: platform-deploy-staging
@@ -1617,41 +1302,24 @@ jobs:
       ARGO_ROLLOUTS_ENABLED: ${{ vars.STAGING_ARGO_ROLLOUTS_ENABLED == 'true' && 'true' || 'false' }}
       BETA_WAVE_SIZE: ${{ vars.BETA_WAVE_SIZE || '100' }}
       BETA_WAVE_ROLLOUT_EXPOSURE_PERCENT: ${{ vars.BETA_WAVE_ROLLOUT_EXPOSURE_PERCENT || '10' }}
-      # The same checked-in approval gates an identical retired App Platform
-      # delete address and fingerprint in both long-lived environment states.
+      # The same checked-in approval gates destructive changes in both long-lived environment states.
       DESTRUCTIVE_CHANGE_ALLOW_FILE: .github/deployment/production-destructive-change-approved.md
       # DOKS ingress load balancer IPv4 for live serving and retained diagnostics.
       DOKS_INGRESS_TARGET: ${{ vars.DOKS_INGRESS_TARGET || '' }}
       TF_VAR_doks_ingress_target: ${{ vars.DOKS_INGRESS_TARGET || '' }}
     steps:
       - name: Record staging start
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging_started
         run: echo "started_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
 
       - name: Configure Git defaults
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: git config --global init.defaultBranch main
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         with:
           fetch-depth: 0
 
       - name: Check out release commit
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
           release_commit="${{ needs.resolve-release.outputs.release_commit }}"
@@ -1665,9 +1333,6 @@ jobs:
       - name: Validate staging configuration
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -1681,17 +1346,9 @@ jobs:
           node scripts/deployment-configuration.mjs --environment staging
 
       - uses: ./.github/actions/setup-pnpm-workspace
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
 
       - name: Install dependencies
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: pnpm install --frozen-lockfile
 
@@ -1700,9 +1357,6 @@ jobs:
         with:
           terraform_wrapper: false
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           NODE_OPTIONS: --no-deprecation
 
       - name: Prepare Terraform provider cache
@@ -1723,19 +1377,12 @@ jobs:
       - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           NODE_OPTIONS: --no-deprecation
         with:
           version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Package staged doctl binary
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
@@ -1746,10 +1393,6 @@ jobs:
           ./artifacts/deploy-tools/doctl/doctl version
 
       - name: Upload staged doctl binary
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -1762,9 +1405,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -1781,19 +1421,11 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Terraform format staging environment DNS
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         run: terraform fmt -check -recursive
 
       - name: Terraform validate staging environment DNS
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         run: terraform validate
@@ -1805,9 +1437,6 @@ jobs:
         id: activate_release
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ needs.build-image.outputs.platform_image_digest }}
           RECOVERY_PLATFORM_DIGEST: ${{ needs.resolve-release.outputs.recovery_platform_digest }}
@@ -1821,64 +1450,12 @@ jobs:
           AGENT_GRANT_REVOCATION_ACTIVATION: ${{ inputs.agent_grant_revocation_activation }}
         run: |
           set -euo pipefail
-          if ! [[ "$RELEASE_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Candidate ${RELEASE_COMMIT} has no immutable release image digest; refusing staging mutation." >&2
-            exit 1
-          fi
-          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
-            image_prefix="registry.digitalocean.com/chase-sets/chase-sets-corten"
-            if [[ "$RELEASE_IMAGE_DIGEST" != "$RECOVERY_PLATFORM_DIGEST" ||
-                  "$CORTEN_ADMIN_IMAGE" != "$image_prefix-admin:$RELEASE_COMMIT@$RECOVERY_ADMIN_DIGEST" ||
-                  "$CORTEN_MARKETPLACE_IMAGE" != "$image_prefix-marketplace:$RELEASE_COMMIT@$RECOVERY_MARKETPLACE_DIGEST" ||
-                  "$CORTEN_PUBLIC_IMAGE" != "$image_prefix-public:$RELEASE_COMMIT@$RECOVERY_PUBLIC_DIGEST" ]]; then
-              echo "Staging-only recovery requires all four prior immutable image identities before deployment." >&2
-              exit 1
-            fi
-          fi
-          for name in CORTEN_ADMIN_IMAGE CORTEN_MARKETPLACE_IMAGE CORTEN_PUBLIC_IMAGE; do
-            if ! [[ "${!name}" =~ @sha256:[0-9a-f]{64}$ ]]; then
-              echo "Candidate ${RELEASE_COMMIT} has no immutable ${name} reference; refusing staging mutation." >&2
-              exit 1
-            fi
-          done
-
-          latest_main="$RELEASE_COMMIT"
-          if [ "$AUTOMATIC_RELEASE" = "true" ]; then
-            git fetch origin main
-            latest_main="$(git rev-parse origin/main)"
-            if git merge-base --is-ancestor "$RELEASE_COMMIT" "$latest_main"; then
-              # Only pending runs coalesce. A running ancestor must make progress
-              # even when merges arrive faster than the build and staging setup.
-              echo "Candidate ${RELEASE_COMMIT} remains on main's lineage; continuing with latest pending ${latest_main}."
-            else
-              ancestry_status=$?
-              if [ "$ancestry_status" -ne 1 ]; then
-                echo "Cannot verify candidate ${RELEASE_COMMIT} against main; refusing staging mutation." >&2
-                exit "$ancestry_status"
-              fi
-              # A candidate removed from main cannot carry a requested activation.
-              if [ "$AGENT_GRANT_REVOCATION_ACTIVATION" != "none" ]; then
-                echo "revocation_activation_not_deployed" >&2
-                exit 1
-              fi
-              echo "Candidate ${RELEASE_COMMIT} is no longer on main's lineage; superseded by ${latest_main} before staging mutation."
-              {
-                echo "superseded=true"
-                echo "latest_main=${latest_main}"
-              } >> "$GITHUB_OUTPUT"
-              echo "SHOULD_DEPLOY=false" >> "$GITHUB_ENV"
-              exit 0
-            fi
-          fi
-
-          {
-            echo "superseded=false"
-            echo "latest_main=${latest_main}"
-            echo "active_release_commit=${RELEASE_COMMIT}"
-            echo "active_image_digest=${RELEASE_IMAGE_DIGEST}"
-            echo "activated_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          } >> "$GITHUB_OUTPUT"
-          echo "Activated immutable release ${RELEASE_COMMIT}@${RELEASE_IMAGE_DIGEST}."
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          activator="$RUNNER_TEMP/staging-release-activation"
+          mkdir -p "$activator"
+          git archive "$GITHUB_SHA" scripts/activate-staging-release.mjs | tar -x -C "$activator"
+          cd "$activator"
+          node scripts/activate-staging-release.mjs "$GITHUB_WORKSPACE"
 
       - name: Terraform apply staging environment DNS
         if: env.SHOULD_DEPLOY != 'false'
@@ -1909,9 +1486,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         id: image
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           ACTIVE_RELEASE_IMAGE: ${{ needs.build-image.outputs.platform_image }}
           ACTIVE_RELEASE_IMAGE_DIGEST: ${{ steps.activate_release.outputs.active_image_digest }}
         run: |
@@ -1936,9 +1510,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -1955,10 +1526,6 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Terraform format
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
@@ -1993,43 +1560,17 @@ jobs:
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/staging-tfplan.json --title="Staging Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
           node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/staging-tfplan.json
-          # A capacity change must be an isolated in-place increase, never a fresh cluster or a downgrade.
-          if ! jq -e '
-            [.resource_changes[] | select(.type == "digitalocean_database_cluster")] as $clusters |
-            .complete == true and .errored == false and ($clusters | length) == 1 and
-            ($clusters[0] | .address == "digitalocean_database_cluster.postgres[0]" and
-              .mode == "managed" and .previous_address == null and .deposed == null and
-              .change.importing == null and (.change.before.id | type == "string" and length > 0) and
-              .change.before.id == .change.after.id and
-              .change.before.name == "chase-sets-staging-postgres" and
-              .change.after.name == .change.before.name and .change.after.size == "db-s-6vcpu-16gb" and
-              .change.after.node_count == 1 and .change.after.region == "nyc3" and
-              .change.after.engine == "pg" and .change.after.version == "18" and
-              (.change.actions == ["no-op"] or .change.actions == ["update"])) and
-            ($clusters[0].change | if .actions == ["no-op"] then
-              .before == .after
-            else
-              .actions == ["update"] and
-              ((.before.size == "db-s-2vcpu-4gb" and .after.size == "db-s-6vcpu-16gb") or
-                (.before.size == "db-s-4vcpu-8gb" and .after.size == "db-s-6vcpu-16gb") or
-                (.before.size == "db-s-6vcpu-16gb" and .after.size == "db-s-6vcpu-16gb")) and
-              ((.after.storage_size_mib | tonumber) == 296960) and
-              ((.before.storage_size_mib | tonumber) <= (.after.storage_size_mib | tonumber)) and
-              (.before | del(.size, .storage_size_mib)) == (.after | del(.size, .storage_size_mib)) and
-              (.before.size != .after.size or .before.storage_size_mib != .after.storage_size_mib)
-            end) and
-            all(.resource_changes[]; .address == $clusters[0].address or
-              .change.actions == ["no-op"] or .change.actions == ["read"])' artifacts/terraform-plans/staging-tfplan.json >/dev/null; then
-            echo "Staging database plan is outside the reviewed capacity transition." >&2
-            exit 1
-          fi
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
+          cd ../../..
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          capacity_guard="$RUNNER_TEMP/staging-database-capacity"
+          mkdir -p "$capacity_guard"
+          git archive "$GITHUB_SHA" scripts/staging-database-capacity.mjs | tar -x -C "$capacity_guard"
+          cd "$capacity_guard"
+          node scripts/staging-database-capacity.mjs check-plan \
+            "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform/artifacts/terraform-plans/staging-tfplan.json"
 
       - name: Upload staging Terraform plan
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false' && steps.terraform_plan.outputs.plan_written == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -2055,53 +1596,11 @@ jobs:
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
           # Do not give Helm credit for the configured connection budget until the provider confirms it.
           cluster_id="$(terraform output -raw postgres_cluster_id)"
-          capacity_reason="ok"
-          if [[ ! "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
-            capacity_reason="terraform-output"
-          elif ! jq -e --arg id "$cluster_id" 'any(.resource_changes[];
-            .address == "digitalocean_database_cluster.postgres[0]" and .change.before.id == $id)' \
-            artifacts/terraform-plans/staging-tfplan.json >/dev/null; then
-            capacity_reason="terraform-plan"
-          else
-            provider_json="$(mktemp)"
-            trap 'rm -f "$provider_json"' EXIT
-            capacity_attempt=0
-            while :; do
-              : >"$provider_json"
-              if ! doctl databases get "$cluster_id" --output json >"$provider_json"; then
-                capacity_reason="provider-read"
-              elif ! capacity_reason="$(jq -r --arg id "$cluster_id" '
-                    if type != "array" then "provider-shape"
-                    elif length != 1 then "provider-count"
-                    else .[0] |
-                      if .id != $id then "id"
-                      elif .name != "chase-sets-staging-postgres" then "name"
-                      elif .region != "nyc3" then "region"
-                      elif .engine != "pg" then "engine"
-                      elif .version != "18" then "version"
-                      elif .size != "db-s-6vcpu-16gb" then "size"
-                      elif .num_nodes != 1 then "nodes"
-                      elif .status != "online" then "status"
-                      elif (.storage_size_mib | type) != "number" or .storage_size_mib < 296960 then "storage"
-                      else "ok"
-                      end
-                    end' "$provider_json")"; then
-                capacity_reason="provider-shape"
-              fi
-              if [[ "$capacity_reason" == "ok" || ( "$capacity_reason" != "status" && "$capacity_reason" != "storage" ) || "$capacity_attempt" -ge 9 ]]; then
-                break
-              fi
-              capacity_attempt=$((capacity_attempt + 1))
-              echo "Staging database capacity is settling; retrying provider check (attempt $((capacity_attempt + 1))/10)." >&2
-              sleep 15
-            done
-            rm -f "$provider_json"
-            trap - EXIT
-          fi
-          if [[ "$capacity_reason" != "ok" ]]; then
-            echo "Staging database capacity is not verified (reason=${capacity_reason}); refusing application deployment." >&2
-            exit 1
-          fi
+          # "Terraform plan" took this script from the workflow's commit.
+          cd ../../..
+          cd "$RUNNER_TEMP/staging-database-capacity"
+          node scripts/staging-database-capacity.mjs verify-live \
+            "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform/artifacts/terraform-plans/staging-tfplan.json" "$cluster_id"
 
       - name: Store staging Terraform errored state
         if: (failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'
@@ -2119,96 +1618,15 @@ jobs:
 
       - name: Configure staging Kubernetes context
         if: env.SHOULD_DEPLOY != 'false'
-        working-directory: infrastructure/digitalocean/doks
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-
-          kubeconfig="${RUNNER_TEMP}/chase-sets-staging.kubeconfig"
-          terraform output -raw kubeconfig > "$kubeconfig" || true
-          chmod 600 "$kubeconfig"
-
-          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
-            echo "Terraform DOKS kubeconfig output did not contain a usable current-context; refreshing from DigitalOcean cluster identity." >&2
-            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
-            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
-            if [ -z "$cluster_id" ] && [ -z "$cluster_name" ]; then
-              cluster_address="$(
-                terraform state list \
-                  | awk '/(^|\.)digitalocean_kubernetes_cluster\./ { print; exit }'
-              )"
-              if [ -n "$cluster_address" ]; then
-                echo "Using staging DOKS cluster Terraform state address ${cluster_address}." >&2
-                cluster_state="$(terraform state show -no-color "$cluster_address")"
-                cluster_id="$(
-                  printf '%s\n' "$cluster_state" \
-                    | awk -F '=' '
-                        {
-                          key=$1
-                          gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                          if (key == "id") {
-                            value=$2
-                            gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)
-                            print value
-                            exit
-                          }
-                        }
-                      '
-                )"
-                cluster_name="$(
-                  printf '%s\n' "$cluster_state" \
-                    | awk -F '=' '
-                        {
-                          key=$1
-                          gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                          if (key == "name") {
-                            value=$2
-                            gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)
-                            print value
-                            exit
-                          }
-                        }
-                      '
-                )"
-              fi
-            fi
-            if [ -n "$cluster_id" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-            elif [ -n "$cluster_name" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
-            else
-              echo "DOKS Terraform state does not expose cluster_id or cluster_name; cannot configure staging Kubernetes context." >&2
-              exit 1
-            fi
-            chmod 600 "$kubeconfig"
-          fi
-
-          current_context="$(KUBECONFIG="$kubeconfig" kubectl config current-context 2>/dev/null || true)"
-          if [ -z "$current_context" ]; then
-            echo "Staging Kubernetes kubeconfig is present but has no current context after Terraform and DigitalOcean refresh attempts." >&2
-            KUBECONFIG="$kubeconfig" kubectl config get-contexts || true
-            exit 1
-          fi
-
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
-          echo "Configured staging Kubernetes context: ${current_context}"
+          # Staging recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          lookup="$RUNNER_TEMP/staging-cluster-lookup"
+          mkdir -p "$lookup"
+          git archive "$GITHUB_SHA" scripts/use-staging-cluster.sh | tar -x -C "$lookup"
+          "$lookup/scripts/use-staging-cluster.sh"
 
       - name: Apply staging ingress-nginx forwarded-header policy
         if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
@@ -2230,10 +1648,6 @@ jobs:
         run: node ./scripts/preview-wildcard-certificate.mjs converge
 
       - name: Install Argo Rollouts kubectl plugin for staging
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -2247,10 +1661,6 @@ jobs:
           "$binary" version >/dev/null 2>&1 || "$binary" --help >/dev/null
 
       - name: Install Argo Rollouts controller and CRDs for staging
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -2278,9 +1688,6 @@ jobs:
       - name: Export staging Kubernetes database URLs
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DEPLOYMENT_ENVIRONMENT: staging
@@ -2305,7 +1712,6 @@ jobs:
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
@@ -2349,9 +1755,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2404,9 +1807,6 @@ jobs:
         id: staging_kubernetes_deploy
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           PLATFORM_IMAGE_REF: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
@@ -2423,107 +1823,31 @@ jobs:
             --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
             --status-out artifacts/agent-grant-revocation/staging/prepare-status.json
 
-          catalog_asset_public_base_url="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_public_base_url)"
-          catalog_asset_s3_bucket="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_bucket)"
-          catalog_asset_s3_endpoint="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_endpoint)"
-          catalog_asset_s3_region="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_region)"
-          if [ -z "$catalog_asset_public_base_url" ] || [ -z "$catalog_asset_s3_bucket" ] || [ -z "$catalog_asset_s3_endpoint" ] || [ -z "$catalog_asset_s3_region" ]; then
-            echo "Staging catalog asset runtime env outputs are required before Kubernetes deploy." >&2
-            exit 1
-          fi
-
-          # Per-domain base URLs come from Terraform's environment-domain
-          # outputs. The DOKS Helm chart bakes these as ""
-          # (see envValueDefaults in render-platform-helm-values.mjs), so without
-          # threading them the DOKS public app falls back to the hardcoded
-          # production canonical origin (https://chasesets.com) on staging.
-          landing_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -raw landing_domain)"
-          marketplace_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -json marketplace_domains | jq -r 'first(.[]) // empty')"
-          if [ -z "$landing_domain" ]; then
-            echo "Staging landing domain output is required before Kubernetes deploy." >&2
-            exit 1
-          fi
-
-          # Optional provider endpoint/origin overrides are only passed when set:
-          # the deploy script fails closed on empty --runtime-env values, and the
-          # Helm chart env defaults carry the canonical posture when a repository
-          # variable is unset (mirrors platform-pr.yml).
-          optional_runtime_env=()
-          add_optional_runtime_env() {
-            if [ -n "$2" ]; then
-              optional_runtime_env+=(--runtime-env "$1=$2")
-            fi
-          }
-          add_optional_runtime_env "CHASE_SETS_MARKETPLACE_ORIGIN" "${marketplace_domain:+https://${marketplace_domain}}"
-          add_optional_runtime_env "SES_AWS_REGION" "${TF_VAR_ses_aws_region:-}"
-          add_optional_runtime_env "SES_FROM_EMAIL" "${TF_VAR_ses_from_email:-}"
-          add_optional_runtime_env "SES_CONFIGURATION_SET_NAME" "${TF_VAR_ses_configuration_set_name:-}"
-          add_optional_runtime_env "STRIPE_API_BASE_URL" "${TF_VAR_stripe_api_base_url:-}"
-          add_optional_runtime_env "EASYPOST_API_BASE_URL" "${TF_VAR_easypost_api_base_url:-}"
-
-          admin_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -raw admin_domain)"
-          test -n "$admin_domain"
-          ingress_nodes="$(kubectl -n ingress-nginx get pods -l app.kubernetes.io/component=controller -o json \
-            | jq -ce '[.items[] | select(.status.phase == "Running") | .spec.nodeName] | unique | select(length > 0)')"
-          ingress_pod_cidrs="$(kubectl get nodes -o json | jq -er --argjson nodes "$ingress_nodes" \
-            '.items as $items | [
-              $nodes[] as $name
-              | ($items | map(select(.metadata.name == $name)) | first)
-              | (.spec.podCIDRs // [] | map(select(type == "string" and length > 0))) as $cidrs
-              | .metadata.annotations["network.cilium.io/ipv4-pod-cidr"] as $cilium_cidr
-              | if ($cidrs | length) > 0 then $cidrs[]
-                elif ($cilium_cidr | type == "string" and length > 0) then $cilium_cidr
-                else error("Missing pod CIDR for ingress node: \($name)")
-                end
-            ] | unique | select(length > 0) | join(",")')"
-
-          # admin-corten serves admin.staging, so with no admin image the deploy script fails.
-          corten_image_args=()
-          if [ -n "$CORTEN_ADMIN_IMAGE" ]; then
-            corten_image_args+=(--corten-admin-image "$CORTEN_ADMIN_IMAGE")
-          else
-            echo "::warning title=Corten admin pilot::No Corten admin image was built for this release."
-          fi
-          # The same for the marketplace: marketplace-corten serves marketplace.staging, so with no image the
-          # deploy script fails.
-          if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then
-            corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")
-          else
-            echo "::warning title=Corten marketplace pilot::No Corten marketplace image was built for this release."
-          fi
-          # The same for the public app: public-corten serves www.staging, so with no image the deploy script fails.
-          if [ -n "${CORTEN_PUBLIC_IMAGE:-}" ]; then
-            corten_image_args+=(--corten-public-image "$CORTEN_PUBLIC_IMAGE")
-          else
-            echo "::warning title=Corten public pilot::No Corten public image was built for this release."
-          fi
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          runtime_env_reader="$RUNNER_TEMP/staging-runtime-env"
+          mkdir -p "$runtime_env_reader"
+          git archive "$GITHUB_SHA" scripts/staging-runtime-env.mjs | tar -x -C "$runtime_env_reader"
+          cd "$runtime_env_reader"
+          node scripts/staging-runtime-env.mjs "$GITHUB_WORKSPACE" > options
+          mapfile -d '' -t runtime_env < options
 
           # Keep the deploy-critical pre-upgrade hook aligned with production:
           # only schemas and the two long-lived bootstrap profiles belong there.
           # Scenario data is reconciled after this rollout by a separate Job,
           # while the worker fleet is available to drain projections.
+          cd "$GITHUB_WORKSPACE"
           pnpm run platform:kubernetes-deployment -- deploy \
             --image "$PLATFORM_IMAGE_REF" \
-            "${corten_image_args[@]}" \
+            --corten-admin-image "$CORTEN_ADMIN_IMAGE" \
+            --corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE" \
+            --corten-public-image "$CORTEN_PUBLIC_IMAGE" \
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --image-pull-secret chase-sets \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=staging" \
-            --runtime-env "ADMIN_WEB_ORIGIN=https://${admin_domain}" \
-            --runtime-env "PROXIES=${ingress_pod_cidrs}" \
-            --runtime-env "OBSERVABILITY_ENABLED=${TF_VAR_observability_enabled:-true}" \
             --runtime-env "CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}" \
             --runtime-env "CHASE_SETS_RUNTIME_PROFILE=public" \
             --runtime-env "PLATFORM_DATA_PROFILES=critical-bootstrap,catalog-integration-bootstrap" \
-            --runtime-env "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS=${TF_VAR_admin_google_workspace_hosted_domains:-}" \
-            --runtime-env "CHASE_SETS_PUBLIC_ORIGIN=https://${landing_domain}" \
-            --runtime-env "NOTIFICATION_EMAIL_PROVIDER=${TF_VAR_notification_email_provider:-noop}" \
-            --runtime-env "STRIPE_CONNECT_ACCOUNTS_API=${TF_VAR_stripe_connect_accounts_api:-v2}" \
-            --runtime-env "EASYPOST_MODE=${TF_VAR_easypost_mode:-test}" \
-            --runtime-env "CATALOG_ASSET_PUBLIC_BASE_URL=${catalog_asset_public_base_url}" \
-            --runtime-env "CATALOG_ASSET_S3_BUCKET=${catalog_asset_s3_bucket}" \
-            --runtime-env "CATALOG_ASSET_S3_ENDPOINT=${catalog_asset_s3_endpoint}" \
-            --runtime-env "CATALOG_ASSET_S3_REGION=${catalog_asset_s3_region}" \
-            "${optional_runtime_env[@]}" \
+            "${runtime_env[@]}" \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release "$CHASE_SETS_HELM_RELEASE" \
             --rollouts-enabled "$ARGO_ROLLOUTS_ENABLED" \
@@ -2531,10 +1855,6 @@ jobs:
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
       - name: Capture staging Kubernetes deploy diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
@@ -2545,10 +1865,6 @@ jobs:
             --out artifacts/release-health/staging-kubernetes-deploy-diagnostics.json || true
 
       - name: Upload staging Kubernetes deploy diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -2559,68 +1875,23 @@ jobs:
 
       - name: Wait for staging ingress URLs
         if: env.SHOULD_DEPLOY != 'false'
-        working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
-          landing_domain="$(terraform output -raw landing_domain)"
-          admin_domain="$(terraform output -raw admin_domain)"
-          mapfile -t marketplace_domains < <(terraform output -json marketplace_domains | jq -r '.[]')
-          mapfile -t staging_root_marketplace_domains < <(terraform output -json staging_root_marketplace_domains | jq -r '.[]')
-          if [ -z "$landing_domain" ] || [ -z "$admin_domain" ] || [ "${#marketplace_domains[@]}" -eq 0 ] || [ "${#staging_root_marketplace_domains[@]}" -eq 0 ]; then
-            echo "Required staging domains were not present in Terraform outputs." >&2
-            exit 1
-          fi
-
-          # Probe every host DOKS serves (landing, both admins,
-          # marketplace, staging-root — matching buildDoksIngressHosts() in
-          # scripts/render-platform-helm-values.mjs). The legacy
-          # landing-/marketplace-/admin-staging redirect hostnames were
-          # retired outright (#5568): their DNS ALIAS records and App
-          # Platform redirect plumbing are deleted, not rewired to DOKS.
-          ingress_urls=(
-            "https://${landing_domain}/health/ready"
-            "https://${admin_domain}/health/ready"
-            "https://admin-corten.staging.chasesets.com/health/ready"
-            "https://marketplace-corten.staging.chasesets.com/health/ready"
-            "https://public-corten.staging.chasesets.com/health/ready"
-          )
-          for hostname in "${marketplace_domains[@]}" "${staging_root_marketplace_domains[@]}"; do
-            ingress_urls+=("https://${hostname}/health/ready")
-          done
-
-          ingress_args=()
-          for url in "${ingress_urls[@]}"; do
-            ingress_args+=(--url "$url")
-          done
-
-          cd ../../..
-          # Bounded transient readiness budget (60 x 30s) for genuinely-warming
-          # backends, but fail fast on a deterministic ingress topology defect
-          # (#5498): once a ready ingress returns a stable 404 on the same URL
-          # for --topology-streak consecutive probes past the --warmup-grace-ms
-          # window, stop and hold the promotion with an actionable diagnostic
-          # instead of burning the full ~30-minute budget.
-          node ./scripts/platform-ingress-wait.mjs \
-            --attempts 60 \
-            --delay-ms 30000 \
-            --topology-streak 4 \
-            --warmup-grace-ms 60000 \
-            "${ingress_args[@]}"
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          checker="$RUNNER_TEMP/staging-live-hosts"
+          mkdir -p "$checker"
+          git archive "$GITHUB_SHA" scripts/staging-live-hosts.mjs | tar -x -C "$checker"
+          cd "$checker"
+          node scripts/staging-live-hosts.mjs wait "$GITHUB_WORKSPACE"
 
       - name: Dispatch advisory staging evidence
         id: dispatch_advisory_evidence
         if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
         continue-on-error: true
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           PLATFORM_IMAGE: ${{ steps.image.outputs.image }}
@@ -2638,11 +1909,7 @@ jobs:
       - name: Smoke check
         timeout-minutes: 12
         if: env.SHOULD_DEPLOY != 'false'
-        working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           TF_VAR_google_social_login_client_id: ${{ secrets.GOOGLE_SOCIAL_LOGIN_CLIENT_ID || '' }}
@@ -2665,65 +1932,11 @@ jobs:
           SMOKE_FETCH_TIMEOUT_MS: "15000"
         run: |
           set -euo pipefail
-          echo "Smoking the live staging hosts served by DOKS; admin-corten serves admin, marketplace-corten serves marketplace and public-corten serves www."
-          landing_domain="$(terraform output -raw landing_domain)"
-          admin_domain="$(terraform output -raw admin_domain)"
-          catalog_asset_public_base_url="$(terraform output -raw catalog_asset_public_base_url)"
-          marketplace_domain="$(terraform output -json marketplace_domains | jq -r '.[0] // empty')"
-          staging_root_marketplace_domain="$(terraform output -json staging_root_marketplace_domains | jq -r '.[0] // empty')"
-          if [ -z "$landing_domain" ] || [ -z "$admin_domain" ] || [ -z "$catalog_asset_public_base_url" ] || [ -z "$marketplace_domain" ] || [ -z "$staging_root_marketplace_domain" ]; then
-            echo "Required staging smoke domains were not present in Terraform outputs." >&2
-            exit 1
-          fi
-
-          if [ -n "$TF_VAR_google_social_login_client_id" ] &&
-            [ -n "$TF_VAR_google_social_login_client_secret" ] &&
-            [ -n "$TF_VAR_facebook_social_login_client_id" ] &&
-            [ -n "$TF_VAR_facebook_social_login_client_secret" ]; then
-            export SMOKE_REQUIRE_SOCIAL_LOGIN=true
-          else
-            export SMOKE_REQUIRE_SOCIAL_LOGIN=false
-          fi
-
-          cd ../../..
-          export MARKETPLACE_ROOT_WEB_URL="https://${staging_root_marketplace_domain}"
-          node ./scripts/platform-ingress-wait.mjs \
-            --attempts 1 \
-            --expect-status 200 \
-            --url "https://admin-corten.staging.chasesets.com/health/ready"
-          node ./scripts/platform-ingress-wait.mjs \
-            --attempts 1 \
-            --expect-status 200 \
-            --url "https://marketplace-corten.staging.chasesets.com/health/ready"
-          node ./scripts/platform-ingress-wait.mjs \
-            --attempts 1 \
-            --expect-status 200 \
-            --url "https://public-corten.staging.chasesets.com/health/ready"
-          pnpm run smoke:platform -- \
-            "https://${landing_domain}" \
-            "https://${admin_domain}" \
-            "https://${marketplace_domain}"
-          catalog_asset_root_status=""
-          for attempt in $(seq 1 12); do
-            catalog_asset_root_status="$(curl --silent --show-error --location --head --output /dev/null --write-out '%{http_code}' \
-              "${catalog_asset_public_base_url}/" || true)"
-            echo "Catalog asset CDN root status ${catalog_asset_root_status} on attempt ${attempt}."
-            if [ "$catalog_asset_root_status" = "403" ]; then
-              break
-            fi
-            sleep 10
-          done
-          if [ "$catalog_asset_root_status" != "403" ]; then
-            echo "Catalog asset CDN root must stay protected; expected 403, got ${catalog_asset_root_status:-none}." >&2
-            exit 1
-          fi
-          echo "Catalog asset CDN root returned expected protected status 403."
+          # The ingress wait above extracted this script.
+          cd "$RUNNER_TEMP/staging-live-hosts"
+          node scripts/staging-live-hosts.mjs smoke "$GITHUB_WORKSPACE"
 
       - name: Resolve Playwright Chromium version
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging-playwright-chromium
         if: env.SHOULD_DEPLOY != 'false'
         run: |
@@ -2736,10 +1949,6 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright Chromium for staging critical flows
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging-playwright-chromium-cache
         if: env.SHOULD_DEPLOY != 'false'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
@@ -2786,9 +1995,6 @@ jobs:
           KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig
           EXPECTED_RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           EXPECTED_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -2804,94 +2010,20 @@ jobs:
         run: |
           set -euo pipefail
           cd ../../..
-          evidence_dir=artifacts/release-health/staging-representative-commerce-state
-          evidence_path="$evidence_dir/representative-commerce-state.json"
-          binding_path="$evidence_dir/release-binding.json"
-          remote_evidence_path=/tmp/representative-commerce-state.json
-          mkdir -p "$evidence_dir"
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          seeder="$RUNNER_TEMP/staging-commerce-seed"
+          mkdir -p "$seeder"
+          git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x -C "$seeder"
+          cd "$seeder"
+          node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"
 
-          if [ -z "${KUBECONFIG:-}" ] || [ ! -s "$KUBECONFIG" ]; then
-            echo "Representative commerce state requires the staging Kubernetes credential configured by this job." >&2
-            exit 1
-          fi
-          if ! [[ "$EXPECTED_RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Representative commerce state requires the exact 40-character deployed release commit." >&2
-            exit 1
-          fi
-          if ! [[ "$EXPECTED_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Representative commerce state requires the exact deployed image digest." >&2
-            exit 1
-          fi
-
-          pod_record="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            -l app.kubernetes.io/component=platform-api -o json \
-            | jq -cer --arg image_digest "$EXPECTED_IMAGE_DIGEST" '
-                [
-                  .items[]
-                  | select(.status.phase == "Running")
-                  | . as $pod
-                  | [
-                      .status.containerStatuses[]?
-                      | select(.name == "platform-api" and .ready == true and (.imageID | endswith($image_digest)))
-                    ] as $containers
-                  | select(($containers | length) == 1)
-                  | { podName: $pod.metadata.name, imageID: $containers[0].imageID }
-                ]
-                | sort_by(.podName)
-                | first // error("no ready platform-api pod runs the exact deployed image digest")
-              ')"
-          pod="$(jq -er '.podName' <<<"$pod_record")"
-          image_id="$(jq -er '.imageID' <<<"$pod_record")"
-
-          kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --container platform-api "$pod" -- \
-            rm -f "$remote_evidence_path"
-          kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --container platform-api "$pod" -- \
-            env DEPLOYMENT_ENVIRONMENT=staging \
-              REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS="$REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS" \
-              REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce' \
-              REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_OUT="$remote_evidence_path" \
-              pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production
-          kubectl cp --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --container platform-api \
-            "$pod:$remote_evidence_path" "$evidence_path"
-
-          test -s "$evidence_path"
-          jq -e '
-            .schemaVersion == "representative-commerce-state.evidence/v2"
-            and .type == "representative-commerce-state.complete"
-            and .environmentName == "staging"
-            and (.checkedAt | type == "string" and length > 0)
-            and .dataProfiles == [
-              "critical-bootstrap",
-              "catalog-integration-bootstrap",
-              "representative-commerce-state"
-            ]
-          ' "$evidence_path" >/dev/null
-          evidence_sha256="$(sha256sum "$evidence_path" | awk '{print $1}')"
-          jq -n \
-            --arg releaseCommit "$EXPECTED_RELEASE_COMMIT" \
-            --arg imageDigest "$EXPECTED_IMAGE_DIGEST" \
-            --arg podName "$pod" \
-            --arg imageID "$image_id" \
-            --arg evidenceSha256 "$evidence_sha256" \
-            '{
-              schemaVersion: "staging-representative-commerce-state-release-binding/v1",
-              environment: "staging",
-              releaseCommit: $releaseCommit,
-              imageDigest: $imageDigest,
-              podName: $podName,
-              imageID: $imageID,
-              evidenceSha256: $evidenceSha256
-            }' > "$binding_path"
-          echo "Representative commerce state completed in ${pod} for ${EXPECTED_RELEASE_COMMIT}@${EXPECTED_IMAGE_DIGEST}."
-
-          cd infrastructure/digitalocean/platform
+          cd "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform"
           admin_domain="$(terraform output -raw admin_domain)"
           if [ -z "$admin_domain" ]; then
             echo "Required staging admin domain was not present in Terraform outputs." >&2
             exit 1
           fi
           cd ../../..
-          gate_out=artifacts/release-health/staging-projection-convergence-gate.json
           # Bounded convergence gate (issue #4709): every deploy rolls the fleet, so the
           # Buy Now freshness probes race post-rollout projection replay. Wait for the
           # staging projection-status surface to report the Buy Now route's exact durable
@@ -2900,7 +2032,6 @@ jobs:
           # session event are valid lag elsewhere but do not gate checkout.session-projection.
           # This never blocks promotion on its own; the probe step that follows still fails
           # loudly on steady-state SLO breaches.
-          set +e
           pnpm run guest-buy-now:freshness-probe -- \
             --convergence-gate \
             --environment staging \
@@ -2908,34 +2039,14 @@ jobs:
             --convergence-budget-ms "${PROJECTION_CONVERGENCE_BUDGET_MS}" \
             --convergence-poll-interval-ms "${PROJECTION_CONVERGENCE_POLL_INTERVAL_MS}" \
             --convergence-projection-names "${PROJECTION_CONVERGENCE_PROJECTION_NAMES}" \
-            --out "$gate_out"
-          gate_exit=$?
-          set -e
-          converged="$(jq -r 'if .gate.converged == null then "unknown" else (.gate.converged | tostring) end' "$gate_out" 2>/dev/null || echo unknown)"
-          converged_after_ms="$(jq -r '.gate.convergedAfterMs // "did not converge"' "$gate_out" 2>/dev/null || echo unknown)"
-          lagging="$(jq -r '(.gate.final.laggingGroups // []) | join(", ")' "$gate_out" 2>/dev/null || echo "")"
-          {
-            echo "## Staging projection convergence gate"
-            echo ""
-            echo "| Converged | Converged after (ms) | Budget (ms) | Lagging groups |"
-            echo "| --- | --- | --- | --- |"
-            echo "| ${converged} | ${converged_after_ms} | ${PROJECTION_CONVERGENCE_BUDGET_MS} | ${lagging:-none} |"
-            echo ""
-            echo "Bounded pre-probe gate (issue #4709): waits for staging projections to catch up after the fleet rollout before the Buy Now freshness probes run. Timing gate only; does not block promotion."
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$gate_exit" -ne 0 ]; then
-            echo "Staging projection convergence gate failed to run (exit ${gate_exit})." >&2
-            exit 1
-          fi
+            --summary-title "Staging projection convergence gate" \
+            --out artifacts/release-health/staging-projection-convergence-gate.json
 
       - name: Staging Buy Now freshness probes
         id: buy_now_probes
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           GUEST_BUY_NOW_PROBE_ITEM_PATH: ${{ vars.STAGING_GUEST_BUY_NOW_CANARY_ITEM_PATH || '' }}
@@ -2952,115 +2063,18 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-chromium
         run: |
           set -euo pipefail
-          admin_domain="$(terraform output -raw admin_domain)"
-          marketplace_domain="$(terraform output -json marketplace_domains | jq -r '.[0] // empty')"
-          if [ -z "$admin_domain" ] || [ -z "$marketplace_domain" ]; then
-            echo "Required staging admin or marketplace domain was not present in Terraform outputs." >&2
-            exit 1
-          fi
-          started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          ADMIN_DOMAIN="$(terraform output -raw admin_domain)"
+          MARKETPLACE_DOMAIN="$(terraform output -json marketplace_domains | jq -r '.[0] // empty')"
+          export ADMIN_DOMAIN MARKETPLACE_DOMAIN
           cd ../../..
-          guest_out=artifacts/release-health/guest-buy-now-freshness-probe.json
-          account_out=artifacts/release-health/account-buy-now-freshness-probe.json
-          common_args=(
-            --environment staging
-            --base-url "https://${marketplace_domain}"
-            --admin-base-url "https://${admin_domain}"
-            --search-query "${GUEST_BUY_NOW_PROBE_SEARCH_QUERY}"
-            --fixture-key "${GUEST_BUY_NOW_PROBE_FIXTURE_KEY}"
-            --timeout-ms "${GUEST_BUY_NOW_PROBE_TIMEOUT_MS}"
-            --ready-slo-ms "${GUEST_BUY_NOW_PROBE_READY_SLO_MS}"
-            --attempts "${GUEST_BUY_NOW_PROBE_ATTEMPTS}"
-            --wake-runtime-ready-budget-ms "${GUEST_BUY_NOW_PROBE_WAKE_RUNTIME_READY_BUDGET_MS}"
-            --wake-runtime-ready-poll-interval-ms "${GUEST_BUY_NOW_PROBE_WAKE_RUNTIME_READY_POLL_INTERVAL_MS}"
-          )
-          if [ -n "${GUEST_BUY_NOW_PROBE_ITEM_PATH}" ]; then
-            common_args+=(--item-path "${GUEST_BUY_NOW_PROBE_ITEM_PATH}")
-          fi
-
-          set +e
-          pnpm run guest-buy-now:freshness-probe -- \
-            "${common_args[@]}" \
-            --flow guest \
-            --guest-email "guest-buy-now-probe+${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}@chasesets.test" \
-            --diagnostic-correlation-id "github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-guest" \
-            --out "$guest_out"
-          guest_exit=$?
-          pnpm run guest-buy-now:freshness-probe -- \
-            "${common_args[@]}" \
-            --flow account \
-            --diagnostic-correlation-id "github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-account" \
-            --out "$account_out"
-          account_exit=$?
-          set -e
-
-          completed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          read_field() {
-            local file="$1" field="$2" fallback="$3"
-            if [ -f "$file" ]; then
-              jq -r ".${field} // \"${fallback}\"" "$file"
-            else
-              echo "$fallback"
-            fi
-          }
-          guest_final_state="$(read_field "$guest_out" finalState unknown)"
-          guest_promotion_decision="$(read_field "$guest_out" promotionDecision abort)"
-          guest_failure_reason="$(read_field "$guest_out" failureReason unknown)"
-          guest_ready_latency_ms="$(read_field "$guest_out" readyLatencyMs unknown)"
-          account_final_state="$(read_field "$account_out" finalState unknown)"
-          account_promotion_decision="$(read_field "$account_out" promotionDecision abort)"
-          account_failure_reason="$(read_field "$account_out" failureReason unknown)"
-          account_ready_latency_ms="$(read_field "$account_out" readyLatencyMs unknown)"
-
-          result=success
-          promotion_decision=promote
-          if [ "$guest_exit" -ne 0 ] || [ "$account_exit" -ne 0 ]; then
-            result=failure
-            promotion_decision=abort
-          elif [ "$guest_promotion_decision" = "warn" ] || [ "$account_promotion_decision" = "warn" ]; then
-            promotion_decision=warn
-          fi
-
-          {
-            echo "started_at=${started_at}"
-            echo "completed_at=${completed_at}"
-            echo "result=${result}"
-            echo "promotion_decision=${promotion_decision}"
-            echo "guest_final_state=${guest_final_state}"
-            echo "guest_promotion_decision=${guest_promotion_decision}"
-            echo "guest_failure_reason=${guest_failure_reason}"
-            echo "guest_ready_latency_ms=${guest_ready_latency_ms}"
-            echo "account_final_state=${account_final_state}"
-            echo "account_promotion_decision=${account_promotion_decision}"
-            echo "account_failure_reason=${account_failure_reason}"
-            echo "account_ready_latency_ms=${account_ready_latency_ms}"
-          } >> "$GITHUB_OUTPUT"
-
-          {
-            echo "## Staging Buy Now freshness probes"
-            echo ""
-            echo "| Flow | Final state | Promotion decision | Failure reason | Ready latency (ms) | Correlation id |"
-            echo "| --- | --- | --- | --- | --- | --- |"
-            echo "| guest | ${guest_final_state} | ${guest_promotion_decision} | ${guest_failure_reason} | ${guest_ready_latency_ms} | github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-guest |"
-            echo "| account | ${account_final_state} | ${account_promotion_decision} | ${account_failure_reason} | ${account_ready_latency_ms} | github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-account |"
-            echo ""
-            echo "Interpretation: docs/runbooks/guest-buy-now-freshness-probe.md. Each probe artifact records wake-runtime preflight status; join server-side wake segments by correlation id via the projection wake dashboard and /api/platform/projections/wake-status."
-            if [ "$promotion_decision" = "warn" ]; then
-              echo ""
-              echo "WARNING: ready SLO exceeded with a user-safe final state. Recorded as a release-health warning; promotion was not blocked (slo-mode=warn, ratified single-write SLO per docs/architecture/push-wake-slo-load-proof.md)."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [ "$result" != "success" ]; then
-            echo "Staging Buy Now freshness probes aborted promotion (guest exit ${guest_exit}, account exit ${account_exit})." >&2
-            exit 1
-          fi
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          prober="$RUNNER_TEMP/staging-buy-now-probes"
+          mkdir -p "$prober"
+          git archive "$GITHUB_SHA" scripts/staging-buy-now-probes.mjs | tar -x -C "$prober"
+          cd "$prober"
+          node scripts/staging-buy-now-probes.mjs "$GITHUB_WORKSPACE"
 
       - name: Upload staging blocking probe release-health evidence
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -3070,10 +2084,6 @@ jobs:
             artifacts/release-health/account-buy-now-freshness-probe.json
 
       - name: Upload staging Buy Now probe evidence
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false' && (steps.projection_convergence_gate.conclusion != 'skipped' || steps.buy_now_probes.conclusion != 'skipped')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -3086,109 +2096,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # #2516: promotes account-cart-post-write-consistency from a
-      # route-matrix/UAT-only signal to a required migrated canary that gates
-      # staging promotion the same way the Buy Now probes do. The probe is a
-      # doc-backed observation (docs/runbooks/account-cart-consistency-probe.md):
-      # it cannot yet drive its own account-cart mutation, so it blocks
-      # promotion only when a redacted observation is configured for the run.
-      # When unconfigured it exits 0 but records an explicit warning so the
-      # coverage gap stays visible in the release-health gate instead of
-      # reading as a silent pass.
-      - name: Staging account-cart freshness canary
-        id: account_cart_canary
-        if: env.SHOULD_DEPLOY != 'false'
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          ACCOUNT_CART_CANARY_OBSERVATION_JSON: ${{ vars.STAGING_ACCOUNT_CART_CANARY_OBSERVATION_JSON || '' }}
-        run: |
-          set -euo pipefail
-          started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          echo "started_at=${started_at}" >> "$GITHUB_OUTPUT"
-          out=artifacts/release-health/account-cart-consistency-probe.json
-          mkdir -p "$(dirname "$out")"
-
-          if [ -z "${ACCOUNT_CART_CANARY_OBSERVATION_JSON:-}" ]; then
-            completed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-            {
-              echo "completed_at=${completed_at}"
-              echo "result=skipped"
-              echo "configured=false"
-              echo "promotion_decision=not-configured"
-            } >> "$GITHUB_OUTPUT"
-            {
-              echo "## Staging account-cart freshness canary"
-              echo ""
-              echo "::warning::Account-cart post-write consistency observation is not configured (STAGING_ACCOUNT_CART_CANARY_OBSERVATION_JSON); this required migrated canary is a documented coverage gap, not a passing signal. See docs/runbooks/account-cart-consistency-probe.md."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          observation_file="${RUNNER_TEMP}/account-cart-canary-observation.json"
-          printf '%s\n' "${ACCOUNT_CART_CANARY_OBSERVATION_JSON}" > "${observation_file}"
-
-          set +e
-          pnpm run ops account-cart:consistency-probe -- \
-            --environment staging \
-            --release-commit "${{ needs.resolve-release.outputs.release_commit }}" \
-            --evidence-reference "github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-account-cart-canary" \
-            --observation-file "${observation_file}" \
-            --out "$out"
-          probe_exit=$?
-          set -e
-          rm -f "${observation_file}"
-
-          completed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          promotion_decision="$(jq -r '.promotionDecision // "abort"' "$out" 2>/dev/null || echo abort)"
-          result=success
-          if [ "$probe_exit" -ne 0 ]; then
-            result=failure
-          fi
-
-          {
-            echo "completed_at=${completed_at}"
-            echo "result=${result}"
-            echo "configured=true"
-            echo "promotion_decision=${promotion_decision}"
-          } >> "$GITHUB_OUTPUT"
-
-          {
-            echo "## Staging account-cart freshness canary"
-            echo ""
-            echo "| Result | Promotion decision |"
-            echo "| --- | --- |"
-            echo "| ${result} | ${promotion_decision} |"
-            echo ""
-            echo "Interpretation: docs/runbooks/account-cart-consistency-probe.md."
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [ "$result" != "success" ]; then
-            echo "Staging account-cart freshness canary aborted promotion (exit ${probe_exit})." >&2
-            exit 1
-          fi
-
-      - name: Upload staging account-cart canary evidence
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: always() && env.SHOULD_DEPLOY != 'false' && steps.account_cart_canary.outputs.configured == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: staging-account-cart-freshness-canary
-          path: artifacts/release-health/account-cart-consistency-probe.json
-          if-no-files-found: error
-          retention-days: 30
-
       - name: Staging Stripe money smoke
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           SMOKE_REGISTER_SELLER: "true"
@@ -3224,10 +2135,6 @@ jobs:
             pnpm run stripe:money-smoke -- --edge-check --seller-flow
 
       - name: Promote staging Argo Rollouts
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -3238,10 +2145,6 @@ jobs:
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"
 
       - name: Abort staging Argo Rollouts
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           pnpm run platform:kubernetes-deployment -- abort \
@@ -3299,9 +2202,6 @@ jobs:
 
       - name: Classify staging deployment failure
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DEPLOY_ROOT_CAUSE_PHASE: ${{ steps.agent_grant_revocation_activation.outcome == 'failure' && 'agent-grant-revocation-activation' || steps.staging_postgres_writability.outcome == 'failure' && 'staging-database-writability' || 'staging-deploy' }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         id: staging_failure_classification
@@ -3319,16 +2219,11 @@ jobs:
             --diagnostics artifacts/release-health/staging-projection-convergence-gate.json \
             --diagnostics artifacts/release-health/guest-buy-now-freshness-probe.json \
             --diagnostics artifacts/release-health/account-buy-now-freshness-probe.json \
-            --diagnostics artifacts/release-health/account-cart-consistency-probe.json \
             --out artifacts/release-health/staging-deploy-root-cause.json \
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --format github-output >> "$GITHUB_OUTPUT"
 
       - name: Upload staging deployment root cause
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -3338,10 +2233,6 @@ jobs:
           retention-days: 30
 
       - name: Mark staging applied
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging_applied
         if: env.SHOULD_DEPLOY != 'false'
         run: |
@@ -3349,10 +2240,6 @@ jobs:
           echo "applied=true" >> "$GITHUB_OUTPUT"
 
       - name: Record staging completion
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: staging_completed
         if: env.SHOULD_DEPLOY != 'false'
         run: echo "completed_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
@@ -3471,11 +2358,6 @@ jobs:
           CANARY_COHORT_SUBJECT_TYPE: operator
           CANARY_COHORT_SIZE: "0"
           CANARY_PROMOTION_DECISION: ${{ needs.deploy-staging.outputs.buy_now_probe_promotion_decision || 'skipped' }}
-          ACCOUNT_CART_CANARY_RESULT: ${{ needs.deploy-staging.outputs.account_cart_canary_result || 'skipped' }}
-          ACCOUNT_CART_CANARY_STARTED_AT: ${{ needs.deploy-staging.outputs.account_cart_canary_started_at }}
-          ACCOUNT_CART_CANARY_COMPLETED_AT: ${{ needs.deploy-staging.outputs.account_cart_canary_completed_at }}
-          ACCOUNT_CART_CANARY_PROMOTION_DECISION: ${{ needs.deploy-staging.outputs.account_cart_canary_promotion_decision || 'skipped' }}
-          ACCOUNT_CART_CANARY_CONFIGURED: ${{ needs.deploy-staging.outputs.account_cart_canary_configured || 'false' }}
           STAGING_SUPERSEDED: ${{ needs.deploy-staging.outputs.superseded || 'false' }}
           STAGING_SUPERSEDED_BY_COMMIT: ${{ needs.deploy-staging.outputs.superseded_by_commit }}
           ACTIVE_RELEASE_COMMIT: ${{ needs.deploy-staging.outputs.active_release_commit }}
@@ -3492,62 +2374,15 @@ jobs:
           RECOVERY_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.emergency_release == true && 'fix-forward' || 'none' }}
           RECOVERY_REFERENCE: ${{ github.event_name == 'workflow_dispatch' && inputs.emergency_reference || '' }}
           ROLLBACK_READINESS_RESULT: skipped
+          RELEASE_ATTEMPT_WORKFLOW_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          staging_result="${STAGING_JOB_RESULT:-unknown}"
-          attempt_reason="staging-${staging_result}"
-          if [ "${STAGING_APPLIED:-}" = "true" ]; then
-            staging_result="success"
-            attempt_reason="staging-applied"
-          elif [ "$staging_result" = "success" ]; then
-            staging_result="skipped"
-            attempt_reason="staging-not-applied"
-          fi
-
-          attempt_result="$staging_result"
-          attempt_phase="staging"
-          superseded_by_commit=""
-          if [ "${STAGING_SUPERSEDED:-}" = "true" ]; then
-            attempt_result="skipped"
-            attempt_phase="queue"
-            attempt_reason="candidate-superseded-not-on-main-before-staging-mutation"
-            superseded_by_commit="${STAGING_SUPERSEDED_BY_COMMIT:-}"
-            RELEASE_STATE_TRANSITIONS="$(jq -cn \
-              --arg commit "$RELEASE_COMMIT" \
-              --arg pending "$superseded_by_commit" \
-              --arg mode "$RELEASE_STATE_MODE" \
-              '[
-                {type:"pending", commit:$pending, mode:"automatic"},
-                {type:"superseded", commit:$commit, supersededByCommit:$pending, mode:$mode}
-              ]')"
-          elif [ -n "${ACTIVE_RELEASE_COMMIT:-}" ]; then
-            RELEASE_STATE_TRANSITIONS="$(jq -cn \
-              --arg commit "$ACTIVE_RELEASE_COMMIT" \
-              --arg digest "$ACTIVE_IMAGE_DIGEST" \
-              --arg mode "$RELEASE_STATE_MODE" \
-              '[
-                {type:"active", commit:$commit, imageDigest:$digest, mode:$mode},
-                {type:"failed", commit:$commit, imageDigest:$digest, mode:$mode}
-              ]')"
-          else
-            RELEASE_STATE_TRANSITIONS="$(jq -cn \
-              --arg commit "$RELEASE_COMMIT" \
-              --arg mode "$RELEASE_STATE_MODE" \
-              '[{type:"candidate", commit:$commit, mode:$mode}, {type:"failed", commit:$commit, mode:$mode}]')"
-          fi
-          export RELEASE_STATE_TRANSITIONS
-
-          export STAGING_RESULT="$staging_result"
-          if [ "${CANARY_RESULT:-skipped}" = "skipped" ]; then
-            export CANARY_SKIPPED_REASON="$attempt_reason"
-          fi
-          export RELEASE_ATTEMPT_RESULT="$attempt_result"
-          export RELEASE_ATTEMPT_PHASE="$attempt_phase"
-          export RELEASE_ATTEMPT_REASON="$attempt_reason"
-          export RELEASE_ATTEMPT_SUPERSEDED_BY_COMMIT="$superseded_by_commit"
-          export RELEASE_ATTEMPT_WORKFLOW_URL="https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}"
-
-          node ./scripts/release-health.mjs
+          # The release can be older than this script, so it comes from the workflow's commit.
+          recorder="$RUNNER_TEMP/staging-release-attempt"
+          mkdir -p "$recorder"
+          git archive "$GITHUB_SHA" scripts/staging-release-attempt.mjs | tar -x -C "$recorder"
+          cd "$recorder"
+          node scripts/staging-release-attempt.mjs "$GITHUB_WORKSPACE"
 
       - name: Upload staging release health summary
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -3733,25 +2568,13 @@ jobs:
       PRODUCTION_MARKER_RETRY_ATTEMPT: ${{ github.run_attempt != '1' && 'true' || 'false' }}
     steps:
       - name: Configure Git defaults
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: git config --global init.defaultBranch main
 
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         with:
           fetch-depth: 0
 
       - name: Check out release commit
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
           release_commit="${{ needs.resolve-release.outputs.release_commit }}"
@@ -3763,10 +2586,6 @@ jobs:
           fi
 
       - name: Record production start
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: production_started
         if: env.SHOULD_DEPLOY != 'false'
         run: echo "started_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
@@ -3775,9 +2594,6 @@ jobs:
         id: release_lock
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           RELEASE_ENVIRONMENT: production
@@ -3795,9 +2611,6 @@ jobs:
           CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE":') }}
           CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE":') }}
           CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE_PRESENT: ${{ contains(toJSON(vars), '"CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE":') }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -3812,17 +2625,9 @@ jobs:
           node scripts/deployment-configuration.mjs --environment production --release "$GITHUB_WORKSPACE"
 
       - uses: ./.github/actions/setup-pnpm-workspace
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
 
       - name: Install dependencies
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         run: pnpm install --frozen-lockfile
 
@@ -3831,9 +2636,6 @@ jobs:
         with:
           terraform_wrapper: false
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           NODE_OPTIONS: --no-deprecation
 
       - name: Prepare Terraform provider cache
@@ -3852,10 +2654,6 @@ jobs:
             terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
 
       - name: Download staged doctl binary
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -3865,9 +2663,6 @@ jobs:
       - name: Install staged doctl binary
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
@@ -3877,10 +2672,6 @@ jobs:
           "$RUNNER_TEMP/doctl" auth init --access-token "$DIGITALOCEAN_ACCESS_TOKEN"
 
       - name: Verify promoted platform runtime image
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         id: image
         run: |
@@ -3917,9 +2708,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -3936,10 +2724,6 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Validate production environment DNS
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/environment-dns
         run: |
@@ -3986,9 +2770,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -4005,10 +2786,6 @@ jobs:
             -backend-config=use_lockfile=true
 
       - name: Terraform format
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         run: terraform fmt -check -recursive
@@ -4038,10 +2815,6 @@ jobs:
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload production Terraform plan
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false' && steps.terraform_plan.outputs.plan_written == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -4056,9 +2829,6 @@ jobs:
         # deploys sweep their own expired forks before creating a new one.
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES: ${{ vars.PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES || '' }}
         run: |
@@ -4069,14 +2839,20 @@ jobs:
             --out artifacts/release-health/pre-deploy-restore-point-cleanup.json \
             --apply
 
+      # Configured before the restore point, whose state key includes the live Helm revision.
+      - name: Configure production marker recovery context
+        if: env.SHOULD_DEPLOY != 'false'
+        uses: ./.github/actions/production-marker-recovery-context
+        with:
+          digitalocean-token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          spaces-access-id: ${{ secrets.SPACES_ACCESS_ID }}
+          spaces-secret-key: ${{ secrets.SPACES_SECRET_KEY }}
+
       - name: Create production database restore point
         if: env.SHOULD_DEPLOY != 'false'
         id: production_restore_point
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_MODE: ${{ steps.release_lock.outputs.release_mode || 'normal' }}
           EMERGENCY_RELEASE_REFERENCE: ${{ steps.release_lock.outputs.emergency_reference || '' }}
@@ -4087,70 +2863,33 @@ jobs:
           PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: ${{ vars.PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY || '' }}
         run: |
           set -euo pipefail
-          pre_migrate_state_key="${PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY:-}"
-          if [ -z "$pre_migrate_state_key" ]; then
-            git fetch origin production || true
-            production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
-            if [ -n "$production_marker_commit" ]; then
-              pre_migrate_state_key="production-marker:${production_marker_commit}"
-              echo "Using production marker commit as restore-point pre-migrate state key."
-            fi
-          fi
-          if [ -z "$pre_migrate_state_key" ] && [ "$PRODUCTION_DB_RESTORE_POINT_BYPASS" != "true" ] && [ "$PRODUCTION_DB_RESTORE_POINT_SKIP" != "true" ]; then
-            echo "Production marker did not resolve; refusing to continue without a pre-migrate restore-point state key." >&2
-            exit 1
-          fi
-
-          source_cluster_id="$(terraform output -raw postgres_cluster_id 2>/dev/null || true)"
-          if [ -z "$source_cluster_id" ]; then
-            database_cluster_address="$(
-              terraform state list 2>/dev/null \
-                | awk '/(^|\.)digitalocean_database_cluster\./ { print; exit }' \
-                || true
-            )"
-            if [ -n "$database_cluster_address" ]; then
-              echo "Using production database cluster Terraform state address ${database_cluster_address}."
-              source_cluster_id="$(
-                terraform state show -no-color "$database_cluster_address" 2>/dev/null \
-                  | awk -F '=' '{ key = $1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", key); if (key == "id") { value = $2; gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value); print value; exit } }' \
-                  || true
-              )"
-            fi
-          fi
-          if [ -z "$source_cluster_id" ] && [ -f tfplan ]; then
-            source_cluster_id="$(
-              node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan 2>/dev/null \
-                || true
-            )"
-            if [ -n "$source_cluster_id" ]; then
-              echo "Using production database cluster id from Terraform plan."
-            fi
-          fi
-          if [ -z "$source_cluster_id" ] && [ "$PRODUCTION_DB_RESTORE_POINT_BYPASS" != "true" ] && [ "$PRODUCTION_DB_RESTORE_POINT_SKIP" != "true" ]; then
-            echo "Production Terraform state did not expose postgres_cluster_id; refusing to continue without a pre-migrate restore point." >&2
-            exit 1
-          fi
+          # The script refuses the release when the cluster is unknown, or when there is neither a marker nor a fixed key.
+          git fetch origin production || true
+          production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
+          # This step gets no Terraform state credentials. The saved plan names the cluster without them.
+          source_cluster_id="$(node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan 2>/dev/null || true)"
+          [ -n "$source_cluster_id" ] || echo "::warning::The saved plan did not name the production database cluster."
 
           cd ../../..
+          # The release can be older than the options below, so the script comes from the workflow's commit.
+          restore_point_tool="$RUNNER_TEMP/production-db-restore-point"
+          mkdir -p "$restore_point_tool"
+          git archive "$GITHUB_SHA" \
+            scripts/production-db-restore-point.mjs \
+            scripts/production-db-restore-point-cleanup.mjs \
+            scripts/lib/cli-options.mjs \
+            scripts/lib/output-file.mjs \
+            | tar -x -C "$restore_point_tool"
+          cd "$restore_point_tool"
           node ./scripts/production-db-restore-point.mjs \
             --source-cluster-id "$source_cluster_id" \
-            --pre-migrate-state-key "$pre_migrate_state_key" \
-            --out artifacts/release-health/production-db-restore-point.json \
+            --production-marker-commit "$production_marker_commit" \
+            --helm-release "$CHASE_SETS_HELM_RELEASE" \
+            --helm-namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --out "$GITHUB_WORKSPACE/artifacts/release-health/production-db-restore-point.json" \
             --github-output "$GITHUB_OUTPUT"
 
-      - name: Configure production marker recovery context
-        if: env.SHOULD_DEPLOY != 'false'
-        uses: ./.github/actions/production-marker-recovery-context
-        with:
-          digitalocean-token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          spaces-access-id: ${{ secrets.SPACES_ACCESS_ID }}
-          spaces-secret-key: ${{ secrets.SPACES_SECRET_KEY }}
-
       - name: Install Argo Rollouts kubectl plugin for production
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -4166,9 +2905,6 @@ jobs:
       - name: Install production DOKS ingress and certificate add-ons
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
@@ -4195,6 +2931,13 @@ jobs:
             kubectl -n keda rollout status deployment/keda-operator --timeout=300s
           fi
 
+      # Support step: the restore-point wait can outlast the one-hour registry login that reconcile reads with. If this
+      # login fails, the earlier one still applies, and reconcile refuses if that has expired.
+      - name: Renew registry login for retry marker reconcile
+        if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'
+        continue-on-error: true
+        run: doctl registry login --expiry-seconds 3600
+
       # Support step: a failed mint leaves reconcile without push authority, which the marker refuses before any
       # push, so the capture step stays the attempt's only failure for later retry admission.
       - name: Mint retry marker push token
@@ -4214,9 +2957,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         id: rollback_target
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           REGISTRY_GC_GATE_OUT: artifacts/release-health/registry-gc-gate.json
           GITHUB_TOKEN: ${{ github.token }}
@@ -4346,9 +3086,6 @@ jobs:
       - name: Export production Kubernetes database URLs
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DEPLOYMENT_ENVIRONMENT: production
@@ -4380,7 +3117,6 @@ jobs:
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
           EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
           EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
@@ -4424,9 +3160,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -4439,9 +3172,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         id: rollback_readiness
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           ROLLBACK_READINESS_OUT: artifacts/release-health/production-rollback-readiness.json
           RECOVERY_MODE: rollback
           ROLLBACK_TARGET_COMMIT: ${{ steps.rollback_target.outputs.last_known_good_commit }}
@@ -4463,9 +3193,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         env:
           PRODUCTION_RUNTIME_SECRET_REVISION: ${{ github.run_id }}-${{ github.run_attempt }}
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           PLATFORM_IMAGE_REF: ${{ steps.image.outputs.image }}@${{ steps.image.outputs.digest }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
@@ -4619,10 +3346,6 @@ jobs:
             "${admission_retry_args[@]}"
 
       - name: Capture production Kubernetes deploy diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
@@ -4633,10 +3356,6 @@ jobs:
             --out artifacts/release-health/production-kubernetes-deploy-diagnostics.json || true
 
       - name: Upload production Kubernetes deploy diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always() && env.SHOULD_DEPLOY != 'false'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -4647,9 +3366,6 @@ jobs:
 
       - name: Verify production DOKS live hosts and certificate
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_DOKS_INGRESS_TARGET != ''
@@ -4688,9 +3404,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -4777,9 +3490,6 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/export-managed-postgres-authority
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -4798,9 +3508,6 @@ jobs:
         id: readiness_gate
         if: env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           READINESS_GATE_SOURCE_CONTEXTS: ${{ vars.PRODUCTION_READINESS_GATE_SOURCE_CONTEXTS || 'checkout,public-presence' }}
           READINESS_GATE_BUDGET_MS: ${{ vars.PRODUCTION_READINESS_GATE_BUDGET_MS || '300000' }}
         run: |
@@ -4824,9 +3531,6 @@ jobs:
       - name: Remove managed Postgres CA
         if: always() && env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           MANAGED_POSTGRES_CA_PATH: ${{ runner.temp }}/digitalocean-managed-postgres-ca.pem
         run: rm -f -- "$MANAGED_POSTGRES_CA_PATH"
 
@@ -4835,9 +3539,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}
@@ -4897,9 +3598,6 @@ jobs:
         if: env.SHOULD_DEPLOY != 'false'
         working-directory: infrastructure/digitalocean/platform
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
@@ -4924,10 +3622,6 @@ jobs:
           echo "Stage 1 production canary verified ${#canary_urls[@]} synthetic/operator-safe endpoints."
 
       - name: Promote production Argo Rollouts
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           set -euo pipefail
@@ -4964,10 +3658,6 @@ jobs:
           retention-days: 30
 
       - name: Abort production Argo Rollouts
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false' && env.ARGO_ROLLOUTS_ENABLED == 'true'
         run: |
           node ./scripts/agent-grant-revocation-release.mjs check-rollback \
@@ -4979,10 +3669,6 @@ jobs:
             --rollouts-enabled true || true
 
       - name: Capture post-cutover production Kubernetes diagnostics
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: failure() && env.SHOULD_DEPLOY != 'false'
         run: |
           set -euo pipefail
@@ -4993,10 +3679,6 @@ jobs:
             --out artifacts/release-health/production-kubernetes-deploy-diagnostics.json || true
 
       - name: Roll back production Kubernetes release
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         id: production_rollback
         if: failure() && env.SHOULD_DEPLOY != 'false' && steps.rollback_readiness.outputs.result == 'success'
         run: |
@@ -5096,11 +3778,8 @@ jobs:
 
       - name: Mark production release
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           REGISTRY_GC_GATE_OUT: artifacts/release-health/registry-gc-gate.json
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           PRODUCTION_MARKER_PUSH_TOKEN: ${{ steps.production_marker_push_token.outputs.token }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
@@ -5116,9 +3795,6 @@ jobs:
       - name: Write promoted release handoff
         if: steps.production_marker.outputs.marker_updated == 'true'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           RELEASE_IMAGE: ${{ steps.image.outputs.image }}
           RELEASE_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
@@ -5138,10 +3814,6 @@ jobs:
             --promoted-at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
 
       - name: Upload promoted release handoff
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: steps.production_marker.outputs.marker_updated == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -5193,9 +3865,6 @@ jobs:
         id: release_state
         if: always()
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_COMMIT: ${{ needs.deploy-staging.outputs.active_release_commit }}
           RELEASE_IMAGE_DIGEST: ${{ needs.deploy-staging.outputs.active_image_digest }}
           RELEASE_STATE_MODE: ${{ inputs.dispatch_source }}
@@ -5206,56 +3875,17 @@ jobs:
           ROLLBACK_OBSERVED_DIGEST: ${{ steps.production_rollback.outputs.rollback_observed_digest || '' }}
         run: |
           set -euo pipefail
-          if [ "$PRODUCTION_ROLLBACK_RESULT" = "success" ]; then
-            terminal="rolled-back"
-            terminal_commit="$ROLLBACK_TARGET_COMMIT"
-            terminal_digest="$ROLLBACK_OBSERVED_DIGEST"
-          elif [ "$PRODUCTION_MARKER_UPDATED" = "true" ]; then
-            terminal="promoted"
-            terminal_commit="$RELEASE_COMMIT"
-            terminal_digest="$RELEASE_IMAGE_DIGEST"
-          else
-            terminal="failed"
-            terminal_commit="$RELEASE_COMMIT"
-            terminal_digest="$RELEASE_IMAGE_DIGEST"
-          fi
-
-          pending_commit=""
-          coalesced_count=0
-          if [ "$AUTOMATIC_RELEASE" = "true" ]; then
-            git fetch origin main
-            latest_main="$(git rev-parse origin/main)"
-            if [ "$latest_main" != "$RELEASE_COMMIT" ]; then
-              pending_commit="$latest_main"
-              coalesced_count="$(git rev-list --count "${RELEASE_COMMIT}..${latest_main}")"
-            fi
-          fi
-
-          transitions="$(jq -cn \
-            --arg commit "$RELEASE_COMMIT" \
-            --arg digest "$RELEASE_IMAGE_DIGEST" \
-            --arg mode "$RELEASE_STATE_MODE" \
-            --arg terminal "$terminal" \
-            --arg terminalCommit "$terminal_commit" \
-            --arg terminalDigest "$terminal_digest" \
-            --arg pending "$pending_commit" \
-            --argjson count "$coalesced_count" \
-            '[{type:"active", commit:$commit, imageDigest:$digest, mode:$mode}]
-              + (if $pending == "" then [] else [
-                  {type:"pending", commit:$pending, mode:"automatic"},
-                  {type:"coalesced", commit:$pending, count:$count}
-                ] end)
-              + [{type:$terminal, commit:$terminalCommit, imageDigest:$terminalDigest, mode:$mode}]')"
-          echo "transitions=${transitions}" >> "$GITHUB_OUTPUT"
-          echo "Terminal release outcome: ${terminal}; pending latest: ${pending_commit:-none}; coalesced commits: ${coalesced_count}."
+          # The release can be older than this script, so it comes from the workflow's commit.
+          outcome="$RUNNER_TEMP/production-release-outcome"
+          mkdir -p "$outcome"
+          git archive "$GITHUB_SHA" scripts/production-release-outcome.mjs | tar -x -C "$outcome"
+          cd "$outcome"
+          node scripts/production-release-outcome.mjs "$GITHUB_WORKSPACE"
 
       - name: Resolve release health metadata
         id: release_health_metadata
         if: always()
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           SOURCE_WORKFLOW_CREATED_AT: ${{ needs.resolve-release.outputs.dispatch_created_at }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -5270,9 +3900,6 @@ jobs:
         id: ci_metadata
         if: always()
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ ! -f ./scripts/release-health-metadata.mjs ]; then
@@ -5284,9 +3911,6 @@ jobs:
 
       - name: Classify production deployment failure
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           DEPLOY_ROOT_CAUSE_PHASE: ${{ steps.agent_grant_revocation_activation.outcome == 'failure' && 'agent-grant-revocation-activation' || 'production-deploy' }}
           RELEASE_IMAGE: ${{ steps.image.outputs.image }}
         if: failure()
@@ -5318,9 +3942,6 @@ jobs:
       - name: Write release health summary
         if: always()
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
           RELEASE_HEALTH_OUT: artifacts/release-health/production-release.json
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
@@ -5352,11 +3973,6 @@ jobs:
           CANARY_COHORT_SUBJECT_TYPE: operator
           CANARY_COHORT_SIZE: "0"
           CANARY_PROMOTION_DECISION: ${{ steps.stage1_canary.outcome == 'success' && 'promote' || steps.stage1_canary.outcome == 'failure' && 'abort' || 'skipped' }}
-          ACCOUNT_CART_CANARY_RESULT: ${{ needs.deploy-staging.outputs.account_cart_canary_result || 'skipped' }}
-          ACCOUNT_CART_CANARY_STARTED_AT: ${{ needs.deploy-staging.outputs.account_cart_canary_started_at }}
-          ACCOUNT_CART_CANARY_COMPLETED_AT: ${{ needs.deploy-staging.outputs.account_cart_canary_completed_at }}
-          ACCOUNT_CART_CANARY_PROMOTION_DECISION: ${{ needs.deploy-staging.outputs.account_cart_canary_promotion_decision || 'skipped' }}
-          ACCOUNT_CART_CANARY_CONFIGURED: ${{ needs.deploy-staging.outputs.account_cart_canary_configured || 'false' }}
           PRODUCTION_READINESS_GATE_OUTCOME: ${{ steps.readiness_gate.outputs.outcome || 'not-run' }}
           PRODUCTION_RESULT: ${{ job.status }}
           PRODUCTION_STARTED_AT: ${{ steps.production_started.outputs.started_at }}
@@ -5403,10 +4019,6 @@ jobs:
         run: node ./scripts/release-health.mjs
 
       - name: Upload release health summary
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -5492,7 +4104,8 @@ jobs:
           needs.build-image.result == 'success' &&
           needs.deploy-staging.result == 'success' &&
           needs.deploy-production.result == 'skipped' &&
-          needs.deploy-staging.outputs.applied != 'true'
+          needs.deploy-staging.outputs.applied != 'true' &&
+          needs.deploy-staging.outputs.superseded != 'true'
         )
       )
     permissions:
@@ -5515,8 +4128,6 @@ jobs:
           CORTEN_GC_REFUSAL: ${{ needs.build-corten-pilot-images.outputs.corten_admin_gc_refusal || needs.build-corten-pilot-images.outputs.corten_marketplace_gc_refusal || needs.build-corten-pilot-images.outputs.corten_public_gc_refusal }}
           DEPLOY_STAGING_RESULT: ${{ needs.deploy-staging.result }}
           DEPLOY_PRODUCTION_RESULT: ${{ needs.deploy-production.result }}
-          RECORD_STAGING_HEALTH_RESULT: ${{ needs.record-staging-release-health.result }}
-          RESOLVE_RELEASE_RESULT: ${{ needs.resolve-release.result }}
           STAGING_ROOT_CAUSE_CODE: ${{ needs.deploy-staging.outputs.root_cause_code || 'unknown' }}
           PRODUCTION_ROOT_CAUSE_CODE: ${{ needs.deploy-production.outputs.root_cause_code || 'unknown' }}
           ROOT_CAUSE_SUMMARY: ${{ needs.build-image.result == 'failure' && needs.build-image.outputs.root_cause_summary || needs.deploy-staging.result == 'failure' && needs.deploy-staging.outputs.root_cause_summary || needs.deploy-production.outputs.root_cause_summary }}
@@ -5524,11 +4135,6 @@ jobs:
           ROOT_CAUSE_PHASE: ${{ needs.build-image.result == 'failure' && needs.build-image.outputs.root_cause_phase || needs.deploy-staging.result == 'failure' && needs.deploy-staging.outputs.root_cause_phase || needs.deploy-production.outputs.root_cause_phase }}
           ROOT_CAUSE_REMEDIATION: ${{ needs.build-image.result == 'failure' && needs.build-image.outputs.root_cause_remediation || needs.deploy-staging.result == 'failure' && needs.deploy-staging.outputs.root_cause_remediation || needs.deploy-production.outputs.root_cause_remediation }}
           ROOT_CAUSE_PROVIDER_REASON: ${{ needs.build-image.result == 'failure' && needs.build-image.outputs.root_cause_provider_reason || needs.deploy-staging.result == 'failure' && needs.deploy-staging.outputs.root_cause_provider_reason || needs.deploy-production.outputs.root_cause_provider_reason }}
-          STAGING_APPLIED: ${{ needs.deploy-staging.outputs.applied || '' }}
-          STAGING_DEPLOYED: ${{ needs.deploy-staging.outputs.deployed || '' }}
-          STAGING_SUPERSEDED: ${{ needs.deploy-staging.outputs.superseded || 'false' }}
-          PRODUCTION_SUPERSEDED: "false"
-          SUPERSEDED_BY_COMMIT: ${{ needs.deploy-staging.outputs.superseded_by_commit || '' }}
         run: |
           set -euo pipefail
           jobs_path="${RUNNER_TEMP}/deploy-jobs.jsonl"
@@ -5543,12 +4149,11 @@ jobs:
             --jobs "$jobs_path" \
             --format github-output >> "$GITHUB_OUTPUT"
 
-      - name: Create, update, or resolve incident issue
+      - name: Create or update incident issue
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit || inputs.release_ref || 'unresolved' }}
-          DEPLOY_INCIDENT_ACTION: ${{ steps.classify_deploy_outcome.outputs.action }}
           PLATFORM_DEPLOY_INCIDENT_REASON: ${{ steps.classify_deploy_outcome.outputs.root_cause_code }}
           ROOT_CAUSE_SUMMARY: ${{ steps.classify_deploy_outcome.outputs.root_cause_summary }}
           AFFECTED_COMPONENT: ${{ steps.classify_deploy_outcome.outputs.affected_component }}
@@ -5556,59 +4161,9 @@ jobs:
           ROOT_CAUSE_REMEDIATION: ${{ steps.classify_deploy_outcome.outputs.remediation }}
           ROOT_CAUSE_PROVIDER_REASON: ${{ steps.classify_deploy_outcome.outputs.provider_reason }}
           ROOT_CAUSE_SIGNATURE: ${{ steps.classify_deploy_outcome.outputs.root_cause_signature }}
-          DEPLOYMENT_CONTRACT_PREFLIGHT_RESULT: ${{ needs.deployment-contract-preflight.result }}
-          SUPERSEDED_BY_COMMIT: ${{ needs.deploy-staging.outputs.superseded_by_commit || '' }}
-          RESOLVE_RELEASE_RESULT: ${{ needs.resolve-release.result }}
-          BUILD_IMAGE_RESULT: ${{ needs.build-image.result }}
-          DEPLOY_STAGING_RESULT: ${{ needs.deploy-staging.result }}
-          DEPLOY_PRODUCTION_RESULT: ${{ needs.deploy-production.result }}
-          ROLLBACK_RESULT: ${{ needs.deploy-production.outputs.rollback_result || 'not-attempted' }}
-          RECORD_STAGING_HEALTH_RESULT: ${{ needs.record-staging-release-health.result }}
           ARTIFACTS_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts?attempt=${{ github.run_attempt }}
         run: |
           set -euo pipefail
-
-          if [ "${DEPLOY_INCIDENT_ACTION}" = "close" ]; then
-            close_comment="$(node ./scripts/platform-deploy-incident.mjs --command build-comment)"
-            open_incidents="$(
-              gh issue list \
-                --repo "${GITHUB_REPOSITORY}" \
-                --state open \
-                --search "\"Incident: Platform Deploy\" in:title" \
-                --limit 200 \
-                --json number,title,body \
-                --jq '.[] | @base64'
-            )"
-
-            if [ -z "${open_incidents}" ]; then
-              echo "No open superseded deploy incidents to close."
-              exit 0
-            fi
-
-            while IFS= read -r encoded_issue; do
-              if [ -z "${encoded_issue}" ]; then
-                continue
-              fi
-              issue_json="$(printf '%s' "${encoded_issue}" | base64 --decode)"
-              issue_number="$(jq -r '.number' <<< "${issue_json}")"
-              issue_title="$(jq -r '.title' <<< "${issue_json}")"
-              issue_body="$(jq -r '.body // ""' <<< "${issue_json}")"
-              issue_action="$(node ./scripts/platform-deploy-incident.mjs \
-                --command classify-issue \
-                --format plain \
-                --title "${issue_title}" \
-                --body "${issue_body}")"
-              if [ "${issue_action}" != "close" ]; then
-                continue
-              fi
-
-              gh issue close "${issue_number}" \
-                --repo "${GITHUB_REPOSITORY}" \
-                --comment "${close_comment}"
-              echo "Closed superseded no-op deploy incident #${issue_number}: ${issue_title}"
-            done <<< "${open_incidents}"
-            exit 0
-          fi
 
           title="Incident: Platform Deploy ${PLATFORM_DEPLOY_INCIDENT_REASON} [${ROOT_CAUSE_SIGNATURE}]"
           body="$(node ./scripts/platform-deploy-incident.mjs --command build-incident-body)"

@@ -1,0 +1,15 @@
+{
+  "dir": "bounded-contexts/pricing/features/recommendations/api/recommendation-jobs-runner",
+  "holds": "Runs Pricing's recommendation jobs on the shared runner's lane: it reads what a seller's listings and stock could sell for or which recommendations the seller chose, appends their proposals, marks and dismissals, and saves the jobs, their units and their progress in the same transactions. Listings are priced and drafted through Marketplace's listing commands.",
+  "manifest": "7c6bd429bdf9ce746ac34b4572b86bc23400df12e34477bf03cc9226a574bf75",
+  "consumers": {
+    "examples/pricing_recommendation_jobs_runner_parity.rs": "90c468998bdc967a2b17ba534b4c0236a7bb70ff4037775db6a6f17fb438e574",
+    "src/apply.rs": "f03a370df234086d6e92f1848b7c12e2446d890de1c92189d18dba4c4b55d126",
+    "src/lib.rs": "47c109f5a23240e7903c3b4ba5caf3385b723d3d7c7ea96933df81fc2f83b664",
+    "src/postgres.rs": "3e78dba48efa2be8288d75eb4e498033b147b25912e9bcfbde0cc764fe5c6317",
+    "src/postgres/apply.rs": "d082c495e97c3fdcce5082ee7b82ad4b67fbce0768397f2440e58b5c71f903b1",
+    "src/recommendation.rs": "4d0ad7babec3e4f9dbfab9f9cab8dbdcc42b88ddb3984c95e7dc0bcca1d222d0",
+    "src/refresh.rs": "77b900cd8f81b06cde8defa70de7c87d00dc2c244d3e845e13a45d6cf2c772d1",
+    "src/tests.rs": "87c70e65d7d8debe109803fe70885a2d977b5d81d210108ad109abb888d4c59c"
+  }
+}

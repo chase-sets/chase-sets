@@ -463,9 +463,12 @@ pub mod url {
 
         /// The account's parts on each change to it (`<corten-live>`); `id` is the account's id,
         /// which names its realtime topic and which the account's read takes as well as its slug.
+        /// The query is the page the parts are drawn on.
         #[route("/accounts/{id}/live", get = crate::accounts::live)]
         pub struct AccountLive<'a> {
             pub id: &'a str,
+            #[route(query)]
+            pub query: crate::accounts::AccountLiveQuery,
         }
 
         /// Report a review, from the page with its role and page.
@@ -794,9 +797,8 @@ pub mod url {
         }
     }
 
-    /// The account's notification center (Notifications' `routes/account-notifications.tsx`): the
-    /// feed, the delivery settings and the account's Product alerts. Every handler takes a `Member`
-    /// (`accounts.view`).
+    /// The account's notification center: the feed, the delivery settings and the account's Product
+    /// alerts. Every handler takes a `Member` (`accounts.view`).
     #[corten::routes(state = crate::app::Shared, area = Notifications, caller = crate::auth::Member)]
     pub mod notifications {
         /// The feed, or the settings (`view=settings`, at `section`), read after the write whose
@@ -1761,7 +1763,7 @@ pub mod url {
 
         /// What the seller's sales earned after fees, postage and cost.
         #[derive(Clone, Debug, Default)]
-        #[route("/account/sales/earnings", get = crate::sale_earnings::page)]
+        #[route("/account/sales/earnings", get = crate::sale_earnings::page, post = crate::sale_earnings::save)]
         pub struct SaleEarnings {
             #[route(query)]
             pub place: crate::sale_earnings::Place,
@@ -2170,9 +2172,9 @@ const NETWORK_ONLY: [&str; 10] = [
     "/orders",
 ];
 
-/// marketplace-web's web app manifest (`routes/manifest.ts`), and its service worker as Corten's
-/// (`corten::pwa`): pages from the network, the offline page when there is none, and the static
-/// files from the cache. The description is in English, as marketplace's is.
+/// The web app manifest, and the service worker as Corten's (`corten::pwa`): pages from the
+/// network, the offline page when there is none, and the static files from the cache. The
+/// description is in English.
 fn pwa() -> corten::pwa::Pwa {
     use corten::{
         i18n::Messages as _,

@@ -537,7 +537,7 @@ describe("preview wildcard certificate CLI", () => {
       expect(step.run ?? "").not.toMatch(/doctl\s+auth\b|--access-token|\s-t\s/);
     }
     // Every later doctl use authenticates from DIGITALOCEAN_ACCESS_TOKEN env.
-    const doctlRuns = steps.filter((step) => /\bdoctl\s/.test(step.run ?? ""));
+    const doctlRuns = steps.filter((step) => /\bdoctl\s|use-staging-cluster\.sh/.test(step.run ?? ""));
     expect(doctlRuns.map((step) => step.name)).toEqual(["Configure staging Kubernetes context"]);
     for (const step of doctlRuns) {
       expect(step.env.DIGITALOCEAN_ACCESS_TOKEN).toBe("${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");

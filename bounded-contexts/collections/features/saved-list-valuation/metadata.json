@@ -1,9 +1,6 @@
 {
   "slice": "saved-list-valuation",
-  "localeCatalogs": [
-    "bounded-contexts/collections/features/saved-list-valuation/api/localization/locales/en.ts",
-    "bounded-contexts/collections/features/saved-list-valuation/ui/localization/locales/en.ts"
-  ],
+  "localeCatalogs": ["bounded-contexts/collections/features/saved-list-valuation/api/localization/locales/en.ts"],
   "eventSubscriptions": [
     {
       "sourceContextName": "collections",

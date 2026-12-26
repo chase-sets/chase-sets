@@ -49,7 +49,9 @@ export function categoryRoutes(services: CategoryServices, authoringBulkJobs: Ca
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.categories.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, categoryListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, categoryListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 

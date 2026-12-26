@@ -95,17 +95,22 @@ export function createEbayOAuthProvider(
   };
 }
 
-export async function revokeCurrentGrant(provider: EbayOAuthProvider | null, refreshToken: string | null) {
-  if (!provider || !refreshToken) return "unconfirmed" as const;
+/** Asks for the revocation, at most three times in 10 seconds. Returns the last HTTP status, or null without one. */
+export async function sendRevocation(provider: EbayOAuthProvider, refreshToken: string): Promise<number | null> {
   const signal = AbortSignal.timeout(10000);
+  let status: number | null = null;
   for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
     try {
-      const status = await provider.revoke(refreshToken, signal);
-      if (status !== 429 && status < 500) break;
+      status = await provider.revoke(refreshToken, signal);
     } catch {
-      break;
+      return null;
     }
+    if (status !== 429 && status < 500) break;
   }
+  return status;
+}
+export async function revokeCurrentGrant(provider: EbayOAuthProvider | null, refreshToken: string | null) {
+  if (provider && refreshToken) await sendRevocation(provider, refreshToken);
   // S1's HTTP 200 did not disable refresh; no captured response proves remote revocation.
   return "unconfirmed" as const;
 }

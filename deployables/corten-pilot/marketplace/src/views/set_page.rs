@@ -1,9 +1,11 @@
-//! A set's page, after discovery's `routes/set.tsx`: the game, the set's name and what is known
-//! of it (its card count, cataloged items, code and release date), and its cataloged items as
-//! cards, with a link to all of them in search when the API sent only the first; or, with none
-//! yet, an empty state that offers the marketplace.
+//! A set's page: the game, the set's name and what is known of it (its card count, cataloged items,
+//! code and release date), and its cataloged items as cards, with a link to all of them in search
+//! when the API sent only the first; or, with none yet, an empty state that offers the marketplace.
 use corten::prelude::*;
-use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
+use platform::{
+    buttons::{outline, primary},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
 
 use super::search_page::ItemCards;
 use crate::{
@@ -32,13 +34,13 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
                 <div class={Empty}>
                     <h2 class={EmptyTitle}>{t.set_no_cards_yet()}</h2>
                     <p class={Muted}>{t.set_this_set_does_not_have_any_cataloged_cards_yet()}</p>
-                    <a class={Primary} href={&browse}>{t.set_browse_marketplace()}</a>
+                    <a class={primary()} href={&browse}>{t.set_browse_marketplace()}</a>
                 </div>
             } else {
                 <ItemCards t={t} items={&set.items} action={t.set_view_card()} from={None} />
                 if more {
                     <p class={More}>
-                        <a class={Secondary} href={&browse_all(set)}>{t.set_browse_all_cards_in_this_set(set.item_count)}</a>
+                        <a class={outline()} href={&browse_all(set)}>{t.set_browse_all_cards_in_this_set(set.item_count)}</a>
                     </p>
                 }
             }

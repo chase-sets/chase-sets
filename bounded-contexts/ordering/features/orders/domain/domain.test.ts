@@ -463,6 +463,33 @@ describe("ordering order domain", () => {
     });
   });
 
+  it("keeps the hold Inventory confirmed when it is not the checkout hold the order asked for", () => {
+    const command = createOrderCommand("cart-checkout");
+    const created = decideOrderingOrder(initialOrderingOrderState, {
+      ...command,
+      reservationRequests: command.reservationRequests.map((request) => ({ ...request, holdId: "hld_checkout_1" })),
+    }).reduce(evolveOrderingOrder, initialOrderingOrderState);
+    const holdId = "hld_order_reservation_rsv_1";
+
+    const confirmed = decideOrderingOrder(created, {
+      type: "RecordReservationConfirmed",
+      reservationRequestId: "rsv_1",
+      holdId,
+      confirmedAt: "2026-03-31T00:00:00.000Z",
+    }).reduce(evolveOrderingOrder, created);
+
+    expect(created.reservationRequests).toMatchObject([{ holdId: "hld_checkout_1", status: "pending" }]);
+    expect(confirmed.status).toBe("pending-payment");
+    expect(confirmed.reservationRequests).toMatchObject([{ holdId, status: "confirmed" }]);
+    expect(
+      decideOrderingOrder(confirmed, {
+        type: "CancelOrder",
+        cancelledAt: "2026-04-01T00:00:00.000Z",
+        reason: "buyer-cancelled",
+      }),
+    ).toMatchObject([{ data: { reservationRequests: [{ holdId, status: "confirmed" }] } }]);
+  });
+
   it("rejects a reservation confirmation for an unknown request", () => {
     const createdState = decideOrderingOrder(initialOrderingOrderState, createOrderCommand("cart-checkout")).reduce(
       evolveOrderingOrder,

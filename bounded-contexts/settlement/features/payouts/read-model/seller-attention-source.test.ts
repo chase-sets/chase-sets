@@ -103,7 +103,7 @@ describe("createBlockedPayoutAttentionSourceFromReadModel", () => {
     expect(query).toHaveBeenCalledWith(expect.stringContaining("account_id = $1"), ["acct-1"]);
     expect(items[0]?.summary.params).toEqual({
       reference: "PO-1",
-      reason: "identity verification required",
+      reason: "The bank or Stripe didn't complete the payout.",
     });
     expect(warn).not.toHaveBeenCalled();
   });
@@ -147,8 +147,8 @@ describe("createBlockedPayoutAttentionSourceFromReadModel", () => {
     const items = await createBlockedPayoutAttentionSourceFromReadModel(readModel as never).load(CONTEXT);
 
     expect(items.map((item) => [item.id, item.summary.params])).toEqual([
-      ["settlement-blocked-payout:code-and-message", { reference: "PYO-CM", reason: "Payout failed" }],
-      ["settlement-blocked-payout:code-only", { reference: "PYO-C", reason: "Payout failed" }],
+      ["settlement-blocked-payout:code-and-message", { reference: "PYO-CM", reason: "The bank account is closed." }],
+      ["settlement-blocked-payout:code-only", { reference: "PYO-C", reason: "The bank account is closed." }],
       ["settlement-blocked-payout:no-detail", { reference: "PYO-N", reason: "Payout failed" }],
     ]);
   });
@@ -320,7 +320,7 @@ describe("selectBlockedPayoutAttentionRows", () => {
         code: "payout-blocked",
         params: {
           reference: "PYO-FAILED",
-          reason: "A payout failed recently. You can't request another for a week after one fails.",
+          reason: "The bank or Stripe didn't complete the payout.",
         },
       },
     });
@@ -328,14 +328,14 @@ describe("selectBlockedPayoutAttentionRows", () => {
 
   it.each([
     [
-      "a coded failure_reason",
+      "a provider code beside another reason",
       {
         status: "failed",
         failure_reason: "identity-verification-required",
         provider_failure_code: "account_closed",
         provider_failure_message: CLOSED_MESSAGE,
       },
-      "identity verification required",
+      "The bank account is closed.",
     ],
     [
       "a provider code and message",
@@ -345,7 +345,7 @@ describe("selectBlockedPayoutAttentionRows", () => {
         provider_failure_code: "account_closed",
         provider_failure_message: CLOSED_MESSAGE,
       },
-      "Payout failed",
+      "The bank account is closed.",
     ],
     [
       "a provider code only",
@@ -355,12 +355,12 @@ describe("selectBlockedPayoutAttentionRows", () => {
         provider_failure_code: "account_closed",
         provider_failure_message: null,
       },
-      "Payout failed",
+      "The bank account is closed.",
     ],
     [
       "a provider message only",
       { status: "failed", failure_reason: null, provider_failure_code: null, provider_failure_message: CLOSED_MESSAGE },
-      "Payout failed",
+      "The bank or Stripe didn't complete the payout.",
     ],
     [
       "no failure detail",

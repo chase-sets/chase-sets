@@ -8,26 +8,6 @@
   justify-content: flex-end;
   gap: var(--space-2);
 }
-.small {
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}
-.danger {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-@media (hover: hover) {
-  .danger:hover:not(:disabled) {
-    background: var(--color-danger-hover);
-  }
-}
 .note {
   margin: 0 0 var(--space-3);
   color: var(--color-text-secondary);
@@ -63,19 +43,6 @@
 .changes:empty {
   display: none;
 }
-.pending {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-  margin-block-end: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-  font-weight: 600;
-}
 .value {
   display: none;
   gap: var(--space-1);
@@ -97,12 +64,5 @@ form:has(option[value="mergeTags"]:checked) .tags {
 @media not (--wide) {
   .view {
     min-height: 2.75rem;
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
   }
 }

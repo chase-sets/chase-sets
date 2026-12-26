@@ -31,6 +31,7 @@ describe("channel-publication-port-scope-fence", () => {
       "manual-sync",
       "reconciliation",
       "sale-earnings",
+      "account-closure",
     ]);
     expect(manifest.hostPorts).toEqual([
       {
@@ -66,6 +67,11 @@ describe("channel-publication-port-scope-fence", () => {
         portName: "connectorOAuth",
         providedBy: "platform-api",
         purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
+      },
+      {
+        portName: "connectorPairingRevocation",
+        providedBy: "platform-worker",
+        purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
       },
       {
         portName: "marketplaceChannelInboundClamp",
@@ -125,6 +131,12 @@ describe("channel-publication-port-scope-fence", () => {
         providedBy: "fulfillment",
         purpose:
           "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
+      },
+      {
+        portName: "readChaseSetsSales",
+        providedBy: "platform-api",
+        purpose:
+          "Read a seller's own Chase Sets orders for sale earnings from Ordering, Settlement and Inventory; absent, earnings cover connected channels only.",
       },
     ]);
     expect(manifest.allowedSupportDirectories).toEqual(["request-support", "runtime-support", "seed-support"]);

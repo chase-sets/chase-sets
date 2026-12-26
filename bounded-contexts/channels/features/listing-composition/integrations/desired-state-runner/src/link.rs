@@ -14,7 +14,7 @@ const ENDED: &str = "channels.channel-listing.existing-ended";
 const MANAGED: &str = "channels.channel-listing.existing-managed";
 pub const DESIRED: &str = "channels.channel-listing.desired-state-changed";
 pub const BLOCKED: &str = "channels.channel-listing.publication-blocked";
-const RECORDED: &str = "channels.channel-listing.publication-recorded";
+pub const RECORDED: &str = "channels.channel-listing.publication-recorded";
 pub const DELIST: &str = "delist";
 const INTENTS: [&str; 3] = ["publish", "update", DELIST];
 
@@ -97,6 +97,25 @@ impl Desired {
             quantity,
         })
     }
+
+    /// The currency of the price it names.
+    pub fn currency(&self) -> &str {
+        &self.price.currency
+    }
+
+    /// That price, in minor units.
+    pub fn amount(&self) -> i64 {
+        self.price.amount
+    }
+
+    /// How many the channel should offer.
+    pub fn offered(&self) -> i64 {
+        if self.intent == DELIST {
+            0
+        } else {
+            self.quantity
+        }
+    }
 }
 
 /// The draft's price and quantity.
@@ -171,7 +190,55 @@ pub struct Pushed {
     pub quantity: Option<i64>,
 }
 
-/// `ChannelListingAggregateState`, without what only an outcome's report reads.
+/// What an operation was sent for and what came of it, as its lane reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    pub operation: String,
+    pub channel_listing: String,
+    /// The desired state it was sent for.
+    pub sequence: i64,
+    pub revision: i64,
+    pub hash: String,
+    pub outcome: Value,
+}
+
+impl Report {
+    /// The operation's binding.
+    fn basis(&self) -> (&str, i64, i64, &str) {
+        let Self {
+            channel_listing,
+            sequence,
+            revision,
+            hash,
+            ..
+        } = self;
+        (channel_listing, *sequence, *revision, hash)
+    }
+
+    /// `reportKey`, which leaves the Channel Listing out. The incumbent compares
+    /// the outcome as text, so one whose members are stored in another order is
+    /// not the same there.
+    fn same(&self, other: &Self) -> bool {
+        let key = |report: &Self| (report.sequence, report.revision);
+        key(self) == key(other)
+            && self.operation == other.operation
+            && self.hash == other.hash
+            && self.outcome == other.outcome
+    }
+}
+
+/// What a link does with a report.
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    /// It is not for what the link shows.
+    Refused,
+    /// The link has it already, or it changes nothing.
+    Unchanged,
+    /// The event that records it, and whether the listing is composed again.
+    Records { event: Value, recompose: bool },
+}
+
+/// `ChannelListingAggregateState`, without its failure and drift.
 #[derive(Debug, Default, PartialEq)]
 pub struct Link {
     /// Its connection, Channel Listing and listing, None until it exists.
@@ -185,6 +252,10 @@ pub struct Link {
     pub state: State,
     reasons: Vec<&'static str>,
     desired: Vec<Desired>,
+    /// The outcomes recorded, oldest first.
+    reports: Vec<Report>,
+    /// The version at which it last stopped managing a listing the seller had.
+    ended: i64,
     /// The stream's version.
     pub version: i64,
 }
@@ -194,18 +265,19 @@ impl Link {
     pub fn load(history: &[Fact]) -> Result<Self, Stop> {
         let mut link = Self::default();
         for event in history {
-            link.evolve(event)?;
-            link.version += 1;
+            link.evolve(&event.kind, &event.payload)?;
         }
         Ok(link)
     }
 
-    fn evolve(&mut self, event: &Fact) -> Result<(), Stop> {
-        let data = record(Some(&event.payload))?;
-        match event.kind.as_str() {
-            ENDED | MANAGED => self.existing(data, event.kind == MANAGED),
+    /// The link after one more event.
+    pub fn evolve(&mut self, kind: &str, payload: &Value) -> Result<(), Stop> {
+        self.version += 1;
+        let data = record(Some(payload))?;
+        match kind {
+            ENDED | MANAGED => self.existing(data, kind == MANAGED),
             DESIRED => {
-                let desired = Desired::read(&event.payload)?;
+                let desired = Desired::read(payload)?;
                 self.ids = Some([
                     desired.connection.clone(),
                     desired.channel_listing.clone(),
@@ -277,6 +349,7 @@ impl Link {
             self.provider_revision = None;
             self.last = None;
             self.pushed = Pushed::default();
+            self.ended = self.version;
         }
         self.block(State::Blocked, vec!["provider-scope-not-current"]);
         Ok(())
@@ -295,16 +368,20 @@ impl Link {
             "adoption",
         ];
         closed(data, &keys)?;
-        for key in ["connectionId", "channelListingId", "operationId"] {
-            text(data, key, TEXT)?;
-        }
-        let sequence = count(data, "reportedDesiredStateSequence")?;
-        count(data, "reportedListingRevision")?;
-        digest(data, "reportedDesiredStateHash")?;
-        let outcome = record(data.get("outcome"))?;
-        let external = published(outcome)?;
+        text(data, "connectionId", TEXT)?;
+        let report = Report {
+            operation: text(data, "operationId", TEXT)?.into(),
+            channel_listing: text(data, "channelListingId", TEXT)?.into(),
+            sequence: count(data, "reportedDesiredStateSequence")?,
+            revision: count(data, "reportedListingRevision")?,
+            hash: digest(data, "reportedDesiredStateHash")?.into(),
+            outcome: data["outcome"].clone(),
+        };
+        let sequence = report.sequence;
+        let external = published(record(Some(&report.outcome))?)?;
         let adoptions = ["none", "identity-adopted", "identity-and-state-applied"];
         let adopted = member(data, "adoption", &adoptions)? == "identity-adopted";
+        self.reports.push(report);
         let Some([listing, offer, revision]) = external else {
             self.block(State::Failed, Vec::new());
             return Ok(());
@@ -360,6 +437,95 @@ impl Link {
             bounded(&price.currency, 3)?;
         }
         Ok(())
+    }
+
+    /// `linkExistingChannelListing`: has the link manage the listing the seller
+    /// already had on a channel without separate offers, or none, and returns
+    /// the events that say so. `ids` are as `decide` has them and `item` is the
+    /// Inventory Item.
+    pub fn manage(
+        &mut self,
+        [connection, channel_listing, listing]: [&str; 3],
+        item: &str,
+        wanted: Option<&str>,
+    ) -> Result<Vec<(&'static str, Value)>, Stop> {
+        if self.external_listing.as_deref() == wanted {
+            return Ok(Vec::new());
+        }
+        let row = |external: &str| {
+            json!({
+                "connectionId": connection,
+                "channelListingId": channel_listing,
+                "listingId": listing,
+                "inventoryItemId": item,
+                "externalListingId": external,
+                "externalOfferId": null,
+            })
+        };
+        let ended = self.external_listing.as_deref().map(|e| (ENDED, row(e)));
+        let managed = wanted.map(|external| (MANAGED, row(external)));
+        let events: Vec<_> = ended.into_iter().chain(managed).collect();
+        for (kind, payload) in &events {
+            self.evolve(kind, payload)?;
+        }
+        Ok(events)
+    }
+
+    /// `decideChannelListingPublicationOutcome`: what the link makes of a report
+    /// about its connection's operation.
+    pub fn outcome(&self, connection: &str, report: &Report) -> Result<Verdict, Stop> {
+        let external = published(record(Some(&report.outcome))?)?;
+        let Some([linked, channel_listing, _]) = &self.ids else {
+            return Ok(Verdict::Refused);
+        };
+        let asked = |desired: &Desired| {
+            let basis = (desired.sequence, desired.revision, desired.hash.as_str());
+            basis == (report.sequence, report.revision, report.hash.as_str())
+        };
+        // An operation is for one desired state, whatever it reports.
+        let mut latest = self.reports.iter().rev();
+        let bound = latest.find(|earlier| earlier.operation == report.operation);
+        if linked != connection
+            || *channel_listing != report.channel_listing
+            || !self.desired.iter().any(asked)
+            || bound.is_some_and(|bound| bound.basis() != report.basis())
+        {
+            return Ok(Verdict::Refused);
+        }
+        // Sent for a listing the link no longer manages, it must not bring that
+        // listing back.
+        if self.reports.iter().any(|said| said.same(report)) || report.sequence <= self.ended {
+            return Ok(Verdict::Unchanged);
+        }
+        let other = |own: &Option<String>, named: &Option<String>| {
+            own.is_some() && named.is_some() && own != named
+        };
+        if let Some([listing, offer, _]) = &external
+            && (other(&self.external_listing, listing) || other(&self.external_offer, offer))
+        {
+            return Ok(Verdict::Refused);
+        }
+        let current = self.last_sequence == Some(report.sequence);
+        let adoption = match (external.is_some(), current) {
+            (true, true) => "identity-and-state-applied",
+            (true, false) => "identity-adopted",
+            (false, true) => "none",
+            (false, false) => return Ok(Verdict::Unchanged),
+        };
+        let event = json!({
+            "connectionId": connection,
+            "channelListingId": report.channel_listing,
+            "operationId": report.operation,
+            "reportedDesiredStateSequence": report.sequence,
+            "reportedListingRevision": report.revision,
+            "reportedDesiredStateHash": report.hash,
+            "outcome": report.outcome,
+            "adoption": adoption,
+        });
+        Ok(Verdict::Records {
+            event,
+            recompose: external.is_some(),
+        })
     }
 
     /// `decideChannelListingComposition`: the event that records what was

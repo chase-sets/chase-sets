@@ -4,7 +4,7 @@ This glossary defines the canonical terminology for the Inventory bounded contex
 
 ## Acquisition Occurrence
 
-An **Acquisition Occurrence** is Inventory-owned evidence of when a positive quantity actually entered a seller's stock and capital cycle. It is either a timezone-bearing seller/import-supplied occurrence or explicitly unknown. Event recording, upload, import commit, and item creation times never substitute for an unknown acquisition occurrence.
+An **Acquisition Occurrence** is Inventory-owned evidence of when a positive quantity actually entered a seller's stock and capital cycle. It is either a timezone-bearing seller/import-supplied occurrence or explicitly unknown. Event recording, upload, import commit, and item creation times never substitute for an unknown acquisition occurrence. New stock refuses an occurrence before 1900, on a date that does not exist, or in the future. Recorded events keep the occurrence they carry.
 
 ## Inventory Mutation Attempt
 
@@ -114,6 +114,7 @@ Notes:
 
 - Order and manual holds do not expire automatically.
 - Checkout holds use expiry so abandoned payment-step reservations can leave the held state without manual action.
+- A worker job ends lapsed checkout holds of every seller once a minute. A checkout that asks a seller for stock ends that seller's lapsed holds first.
 
 ## Expired Hold
 

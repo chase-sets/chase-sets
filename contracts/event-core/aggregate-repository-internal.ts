@@ -23,6 +23,8 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
     assertPositiveInteger(snapshots.schemaVersion, "snapshots.schemaVersion");
     assertPositiveInteger(snapshots.everyNEvents, "snapshots.everyNEvents");
   }
+  /** Until a save lands, every command on its stream finds the interval due; they must not queue up behind it. */
+  const savingStreamIds = new Set<string>();
 
   return {
     load: async (streamId) => {
@@ -49,6 +51,7 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
         version,
         events: domainEvents,
         storedEvents,
+        ...(snapshots ? { snapshotVersion: snapshotBase?.streamVersion ?? 0 } : {}),
       };
     },
 
@@ -86,23 +89,38 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
           scheduleSnapshot: (
             input: Parameters<NonNullable<AggregateRepository<State, Event>["scheduleSnapshot"]>>[0],
           ) => {
-            if (!crossesSnapshotThreshold(input.priorVersion, input.version, snapshots.everyNEvents)) {
-              return;
-            }
+            const { loaded, storedEvents } = input;
+            // Otherwise `state` is not the stream at that version: it folded a replayed event twice, or missed
+            // events another writer appended after the load.
+            const directlyFollowLoad = storedEvents.every(
+              (event, index) => event.streamVersion === loaded.version + 1 + index,
+            );
+            if (storedEvents.length === 0 || !directlyFollowLoad) return;
+            const streamVersion = loaded.version + storedEvents.length;
+            if (streamVersion - (loaded.snapshotVersion ?? 0) < snapshots.everyNEvents) return;
 
-            void snapshots.store
-              .save({
-                streamId: input.streamId,
-                streamVersion: input.version,
-                schemaVersion: snapshots.schemaVersion,
-                state: input.state,
-              })
-              .catch((error: unknown) => {
-                snapshots.onSnapshotWriteFailed?.(error, {
+            const saveUnlessSaving = async (save: () => Promise<void>) => {
+              if (savingStreamIds.has(input.streamId)) return;
+              savingStreamIds.add(input.streamId);
+              try {
+                await save();
+              } catch (error) {
+                snapshots.onSnapshotWriteFailed?.(error, { streamId: input.streamId, streamVersion });
+              } finally {
+                savingStreamIds.delete(input.streamId);
+              }
+            };
+            void saveUnlessSaving(() =>
+              snapshots.store.save(
+                {
                   streamId: input.streamId,
-                  streamVersion: input.version,
-                });
-              });
+                  streamVersion,
+                  schemaVersion: snapshots.schemaVersion,
+                  state: input.state,
+                },
+                saveUnlessSaving,
+              ),
+            );
           },
         }
       : {}),
@@ -130,14 +148,6 @@ async function loadSnapshotBase<State>(
   } catch {
     return null;
   }
-}
-
-/** True when `version` crossed a multiple of `everyNEvents` that `priorVersion` had not yet reached. */
-function crossesSnapshotThreshold(priorVersion: number, version: number, everyNEvents: number): boolean {
-  if (everyNEvents <= 0 || version <= priorVersion) {
-    return false;
-  }
-  return Math.floor(version / everyNEvents) > Math.floor(priorVersion / everyNEvents);
 }
 
 function assertPositiveInteger(value: number, label: string): void {

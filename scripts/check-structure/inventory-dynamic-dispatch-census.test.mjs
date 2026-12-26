@@ -131,7 +131,7 @@ const repairControls = [
   ["F1-K2", "export function route(svc: H) { const k = method as keyof H; return svc[k]; }", "FAMILY_DYNAMIC_KEY"],
   [
     "F1-K6",
-    'export function route(c: ReturnType<typeof createInventoryApiClient>) { return c[method as "createHold"]; }',
+    'export function route(c: ReturnType<typeof createInventoryApiClient>) { return c[method as "createCheckoutReservation"]; }',
     "FAMILY_DYNAMIC_KEY",
   ],
   [
@@ -1014,8 +1014,13 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // Counting a set into inventory reads the account's items, cards and locations and records stock through
     // Inventory's own commands (eight retained callers).
     // Its cost preview, in the API and as an MCP tool, adds two retained readers.
+    // Both ways to import a row share one function that creates or adjusts its stock (four retained callers became two).
+    // Deleting the React inventory pages nothing served removed three retained callers.
+    // Deleting the React channel pages removed their reader of a seller's storage locations (retained reader).
+    // Inventory's client keeps only the three calls Checkout makes: thirteen other methods left it, and its storage
+    // locations client went with its three (sixteen retained callers).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      142, 129, 13,
+      120, 107, 13,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);

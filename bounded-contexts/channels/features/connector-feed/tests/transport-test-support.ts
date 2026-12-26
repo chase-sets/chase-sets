@@ -14,7 +14,7 @@ import {
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as authModule } from "@chase-sets/auth";
-import { createConnectorOAuthService } from "@chase-sets/auth/server";
+import { createConnectorOAuthService, createMountedConnectorPairingRevocation } from "@chase-sets/auth/server";
 import { CHANNEL_CONNECTOR_SCOPE_FAMILY, resolveRolePermissions } from "@chase-sets/auth-context";
 import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { module as channelsModule } from "../../../index";
@@ -126,12 +126,19 @@ export function transportDatabase(
   }
   // A one-connection client pool stands in for a size-1 PgBouncer transaction pool: a second checkout while the
   // first connection is held can only wait, so a path that nests checkouts fails on the acquisition timeout.
-  function singleConnectionServices() {
+  // The worker's host can only end pairings; it holds no connector service.
+  function singleConnectionServices(host: "api" | "worker" = "api") {
     const pool = createPgPool(channelsUrl, { max: 1, connectionTimeoutMillis: 3_000 });
     singleConnectionPools.push(pool);
     return {
       pool,
-      services: channelsModule.createServices(pool, { ...ports, ...hostPorts, connectorOAuth: oauth }),
+      services: channelsModule.createServices(pool, {
+        ...ports,
+        ...hostPorts,
+        ...(host === "api"
+          ? { connectorOAuth: oauth }
+          : { connectorPairingRevocation: createMountedConnectorPairingRevocation(() => auth) }),
+      }),
     };
   }
   async function projectConnection(connectionId = target.connectionId) {
