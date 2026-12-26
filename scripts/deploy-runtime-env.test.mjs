@@ -76,6 +76,7 @@ const own = {
 };
 const environments = Object.keys(own);
 
+const image = (repository) => `registry.digitalocean.com/synthetic/${repository}@sha256:${"d".repeat(64)}`;
 const pod = (nodeName, phase = "Running") => ({ status: { phase }, spec: { nodeName } });
 const cilium = (cidr) => ({ "network.cilium.io/ipv4-pod-cidr": cidr });
 const node = (name, spec = {}, annotations = {}) => ({ metadata: { name, annotations }, spec });
@@ -256,10 +257,10 @@ describe.skipIf(process.platform === "win32").each(environments)("Deploy %s Kube
           STUB_COMMIT: resolve("."),
           STUB_CALLS: calls,
           STUB_NODE: process.execPath,
-          PLATFORM_IMAGE_REF: "registry.example/platform@sha256:synthetic",
-          CORTEN_ADMIN_IMAGE: "registry.example/admin@sha256:synthetic",
-          CORTEN_MARKETPLACE_IMAGE: "registry.example/marketplace@sha256:synthetic",
-          CORTEN_PUBLIC_IMAGE: "registry.example/public@sha256:synthetic",
+          PLATFORM_IMAGE_REF: image("chase-sets-platform"),
+          CORTEN_ADMIN_IMAGE: image("chase-sets-corten-admin"),
+          CORTEN_MARKETPLACE_IMAGE: image("chase-sets-corten-marketplace"),
+          CORTEN_PUBLIC_IMAGE: image("chase-sets-corten-public"),
           RELEASE_COMMIT: "a".repeat(40),
           RELEASE_IMAGE_DIGEST: "sha256:synthetic",
           CHASE_SETS_KUBERNETES_NAMESPACE: "synthetic-namespace",
@@ -289,10 +290,10 @@ describe.skipIf(process.platform === "win32").each(environments)("Deploy %s Kube
     const options = parseArgs(calls.slice(8), {});
     expect(options).toMatchObject({
       command: "deploy",
-      image: "registry.example/platform@sha256:synthetic",
-      cortenAdminImage: "registry.example/admin@sha256:synthetic",
-      cortenMarketplaceImage: "registry.example/marketplace@sha256:synthetic",
-      cortenPublicImage: "registry.example/public@sha256:synthetic",
+      image: image("chase-sets-platform"),
+      cortenAdminImage: image("chase-sets-corten-admin"),
+      cortenMarketplaceImage: image("chase-sets-corten-marketplace"),
+      cortenPublicImage: image("chase-sets-corten-public"),
       namespace: "synthetic-namespace",
       release: "synthetic-release",
       timeout: "15m",
