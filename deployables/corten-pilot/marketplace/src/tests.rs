@@ -698,7 +698,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // The Seller Desk's repricing: `pricer` may change policies, `price_reader` may only
             // read them (and its halt is engaged).
             // `pricer_unplaced` is one whose categories Pricing could not read the games of.
-            "pricer" | "pricer_empty" | "pricer_unplaced" => actor(&["pricing.view", "pricing.manage"]),
+            "pricer" | "pricer_empty" | "pricer_failed" | "pricer_unplaced" => actor(&["pricing.view", "pricing.manage"]),
             "price_reader" => actor(&["pricing.view"]),
             // The channel screens: `channeler` may connect and change connections, `channel_reader`
             // may only see them.
@@ -20047,8 +20047,14 @@ fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, bo
         ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
             Json(json!({ "items": [], "total": 0 })).into_response()
         }
-        ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
-            Json(json!({ "items": [], "total": 0 })).into_response()
+        // One that failed, and one whose item left the catalog.
+        ("GET", "/api/marketplace/account/recommendations") if session == "pricer_failed" => {
+            let mut failed = row("rec_6", "Gengar", "failed", "active-listing-price-update", "competition");
+            failed["last_error"] = json!("The listing was withdrawn.");
+            let mut gone = row("rec_7", "", "proposed", "active-listing-price-update", "competition");
+            gone["catalog_item_title"] = json!(null);
+            gone["catalog_item_status"] = json!("archived");
+            Json(json!({ "items": [failed, gone], "total": 2 })).into_response()
         }
         ("GET", "/api/marketplace/account/recommendations") => {
             let mut items = vec![
@@ -20149,6 +20155,23 @@ async fn recommendations_are_for_a_seller_with_pricing_view_and_their_actions_ne
     assert!(html.contains("Charizard") && !html.contains("refresh-recommendations") && !html.contains("recommendationId"));
     let (status, _, _) = pilot.send(post(RECS_SCREEN, "price_reader", "intent=refresh-recommendations", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_failed_recommendation_says_why_and_one_out_of_the_catalog_says_so() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(RECS_SCREEN, Some("pricer_failed"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let row = |id: &str| {
+        let row = &html[html.find(&format!(r#"data-recommendation="{id}""#)).unwrap()..];
+        text(&row[..row.find("</tr>").unwrap()])
+    };
+    let failed = row("rec_6");
+    assert!(failed.contains("Failed") && failed.contains("The listing was withdrawn."), "{failed}");
+    assert!(!failed.contains("Not in the catalog right now"), "{failed}");
+    let gone = row("rec_7");
+    assert!(gone.contains("Not in the catalog right now") && gone.contains("Listing name unavailable"), "{gone}");
+    assert!(!gone.contains("Failed") && !html.contains("ci_rec_7"), "{html}");
 }
 
 #[tokio::test]

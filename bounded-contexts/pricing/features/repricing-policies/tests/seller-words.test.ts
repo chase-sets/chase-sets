@@ -1,7 +1,7 @@
 import { hasTranslation } from "@chase-sets/localization";
 import { describe, expect, it } from "vitest";
 import { repricingActivityFilters } from "../../repricing-engine/api/activity";
-import type { RepricingClampTrace } from "../../repricing-engine/domain/evaluate";
+import type { RepricingAnchorTrace, RepricingClampTrace } from "../../repricing-engine/domain/evaluate";
 import type { RepricingEvaluationSkipReason, RepricingPolicyListingTrace } from "../../repricing-engine/domain/fact";
 import { pricingGoalDefinitions } from "../domain/domain";
 
@@ -41,6 +41,16 @@ const clamps = {
   evidenceFloor: true,
 } as const satisfies Record<keyof RepricingClampTrace, true>;
 
+// A new starting price also goes into `anchor` in the marketplace's `views/repricing_page.rs`,
+// which says "None" for one it does not know.
+const startingPrices = {
+  "market-estimate": ["stratum.marketEstimate", "stratum.marketEstimateNoManualListings"],
+  "hard-ask": ["stratum.lowestManualListing", "stratum.manualListingPercentile"],
+  "any-ask": ["stratum.lowestAnyListing", "stratum.lowestAnyListingBandFloor"],
+  "last-sold": ["stratum.lastSold"],
+  "curve-objective": ["anchor.goalSolved"],
+} as const satisfies Record<RepricingAnchorTrace["stratum"], readonly string[]>;
+
 const ownFilters = ["changed", "paused-for-missing-input", "floor-binding", "spiral-breaker"];
 
 const camel = (code: string) => code.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
@@ -58,6 +68,10 @@ describe("the words a seller reads for Pricing's codes", () => {
   it("exist for every activity filter: each skip reason and the filters of their own", () => {
     expect(repricingActivityFilters).toEqual([ownFilters[0], ...Object.keys(skipReasons), ...ownFilters.slice(1)]);
     expect(withoutWords("repricingPolicies.ui.activity.filterName", ownFilters.map(camel))).toEqual([]);
+  });
+
+  it("exist for every starting price a listing can be priced from", () => {
+    expect(withoutWords("repricingPolicies.ui.activity", Object.values(startingPrices).flat())).toEqual([]);
   });
 
   it("exist for every registered goal, on a policy and in Pricing Health", () => {

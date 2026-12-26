@@ -1274,7 +1274,7 @@ fn condition(t: RepricingMsg, p: Pilot, condition: &RepricingCondition, categori
     }
 }
 
-/// A pricing goal in words (`repricingGoalLabel`); one the pilot does not know is its id.
+/// A pricing goal in words; one the pilot does not know gets a general name, never its id.
 pub(super) fn goal(t: RepricingMsg, id: &str, parameters: &std::collections::BTreeMap<String, f64>) -> String {
     let at = |key: &str| parameters.get(key).map(|n| num(*n)).unwrap_or_default();
     match id {

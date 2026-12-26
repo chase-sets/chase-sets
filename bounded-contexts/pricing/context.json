@@ -893,7 +893,7 @@
         ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "The Seller Desk repricing list loader forwards the policy command receipt to the policy list read only; a valid fresh-write projection freshness timeout shows a refreshable catching-up banner in place of the policy table, so a deleted policy never lingers in the list from stale membership. The page reloads itself with the same receipt at most ten times, 250 ms apart, and the refresh link stays available once that budget is spent. Halt, budget and dry-run reads never carry the receipt."
+          "behavior": "The Seller Desk repricing list forwards the policy command receipt to the policy list read only; a valid fresh-write projection freshness timeout shows a refreshable catching-up banner in place of the policy table, so a deleted policy never lingers in the list from stale membership. The page reads itself again with the same receipt two seconds after each such answer. Halt, budget and dry-run reads never carry the receipt."
         }
       },
       "proof": {
@@ -934,7 +934,7 @@
         ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "The Seller Desk policy detail loader treats valid fresh-write not-found and projection freshness timeout responses as a refreshable catching-up page that reloads itself with the same receipt at most ten times, 250 ms apart, before leaving the refresh link to the seller; without a valid, unexpired receipt a missing policy stays an ordinary not-found and authorization failures propagate unchanged."
+          "behavior": "The Seller Desk policy detail treats valid fresh-write not-found and projection freshness timeout responses as a refreshable catching-up page that reads itself again with the same receipt after two seconds; without a valid, unexpired receipt a missing policy stays an ordinary not-found and authorization failures propagate unchanged."
         }
       },
       "proof": {
@@ -1045,7 +1045,7 @@
         "description": "Refresh, apply, and dismiss responses return the durable job public snapshot that owns queued/running/completed state for the submitted recommendation write."
       },
       "proof": {
-        "authoritativeResponse": "enqueueRecommendationJob persists and returns the durable job public snapshot; the account route reloads that snapshot by jobId before rendering post-write recommendation controls.",
+        "authoritativeResponse": "enqueueRecommendationJob persists and returns the durable job public snapshot; the recommendations page reads that snapshot by jobId before it draws its controls after a write.",
         "tests": [
           "bounded-contexts/pricing/features/recommendations/api/route.test.ts"
         ]
@@ -1295,7 +1295,7 @@
     },
     "recommendations": {
       "classification": "slice",
-      "purpose": "Own recommendations feature behavior, read models, and UI contracts for the pricing context.",
+      "purpose": "Own recommendations feature behavior and read models for the pricing context.",
       "expectedConsumers": [
         "Internal pricing module composition"
       ]
@@ -1352,7 +1352,7 @@
     },
     "public-market-pages": {
       "classification": "slice",
-      "purpose": "Own the public, unauthenticated, SEO-indexable market price-history page per catalog item: the public-safe read composition over the catalog item identity and the market-rollups query API, its API routes, and its UI.",
+      "purpose": "Own the public, unauthenticated, SEO-indexable market price history per catalog item: the public-safe read composition over the catalog item identity and the market-rollups query API, and its API routes.",
       "expectedConsumers": [
         "Internal pricing module composition",
         "public-web"

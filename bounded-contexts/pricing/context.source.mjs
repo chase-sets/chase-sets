@@ -667,7 +667,7 @@ export const contextManifest = {
         transientRecovery: {
           kinds: "refreshable-catching-up",
           behavior:
-            "The Seller Desk repricing list loader forwards the policy command receipt to the policy list read only; a valid fresh-write projection freshness timeout shows a refreshable catching-up banner in place of the policy table, so a deleted policy never lingers in the list from stale membership. The page reloads itself with the same receipt at most ten times, 250 ms apart, and the refresh link stays available once that budget is spent. Halt, budget and dry-run reads never carry the receipt.",
+            "The Seller Desk repricing list forwards the policy command receipt to the policy list read only; a valid fresh-write projection freshness timeout shows a refreshable catching-up banner in place of the policy table, so a deleted policy never lingers in the list from stale membership. The page reads itself again with the same receipt two seconds after each such answer. Halt, budget and dry-run reads never carry the receipt.",
         },
       },
       proof: {
@@ -698,7 +698,7 @@ export const contextManifest = {
         transientRecovery: {
           kinds: "refreshable-catching-up",
           behavior:
-            "The Seller Desk policy detail loader treats valid fresh-write not-found and projection freshness timeout responses as a refreshable catching-up page that reloads itself with the same receipt at most ten times, 250 ms apart, before leaving the refresh link to the seller; without a valid, unexpired receipt a missing policy stays an ordinary not-found and authorization failures propagate unchanged.",
+            "The Seller Desk policy detail treats valid fresh-write not-found and projection freshness timeout responses as a refreshable catching-up page that reads itself again with the same receipt after two seconds; without a valid, unexpired receipt a missing policy stays an ordinary not-found and authorization failures propagate unchanged.",
         },
       },
       proof: {
@@ -814,7 +814,7 @@ export const contextManifest = {
       },
       proof: {
         authoritativeResponse:
-          "enqueueRecommendationJob persists and returns the durable job public snapshot; the account route reloads that snapshot by jobId before rendering post-write recommendation controls.",
+          "enqueueRecommendationJob persists and returns the durable job public snapshot; the recommendations page reads that snapshot by jobId before it draws its controls after a write.",
         tests: ["bounded-contexts/pricing/features/recommendations/api/route.test.ts"],
       },
     },
@@ -1003,7 +1003,7 @@ export const contextManifest = {
     },
     recommendations: {
       classification: "slice",
-      purpose: "Own recommendations feature behavior, read models, and UI contracts for the pricing context.",
+      purpose: "Own recommendations feature behavior and read models for the pricing context.",
       expectedConsumers: ["Internal pricing module composition"],
     },
     "price-signals": {
