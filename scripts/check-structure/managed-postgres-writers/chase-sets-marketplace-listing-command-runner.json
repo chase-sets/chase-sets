@@ -1,14 +1,17 @@
 {
   "dir": "bounded-contexts/marketplace/features/listings/api/listing-command-runner",
-  "holds": "Decides and writes one listing command of another context's job in one Marketplace transaction under that job's claim: a listing's price with the attempt that gave it, or a draft listing with its item's registry, fee lock and evidence requirements. The job is first shown the listing as it is. A command sent before is answered with what it did.",
+  "holds": "Decides and writes one listing command of another context's job in one Marketplace transaction under that job's claim: a listing's price with the attempt that gave it, its pause, its return to sale with its item's registry and evidence requirements, or a draft listing with those and its fee lock. The job is first shown the listing as it is, or names the version it decided from. A command sent before is answered with what it did.",
   "manifest": "e2ec43a750f6325ddcf16c99727a737213e0b35696173a1d0287c790f4d7756c",
   "consumers": {
     "src/address.rs": "21ccf8ad5bd5be7711dd6ee4b4e5d7eb1fe7dcbe7fa34ae550675c49386aefa0",
-    "src/attempt.rs": "29b73d5f3f55d77351decb3469aa4d1ff6c357dad74c0a576ceb1983a6162f64",
+    "src/attempt.rs": "73815a3dcf78c505b50d2f3caaf9206096cb649a1b52f960247713e3972079c6",
     "src/create.rs": "49eb6a5ba3e0c6af961997b9227000483d6a7ec2d4fc285d3e2ff868fe9dab32",
-    "src/lib.rs": "96ef48550eadd87282106000811107513b013338f3c4ff633138c4a2d718524f",
-    "src/postgres.rs": "401286f90749684bf5010cf846615445c76cc83cdc29f3cb82af5c3cf04df001",
-    "src/price.rs": "ed5058721dc9f50aea1600bf0389bb1adffbcdff50d8d89bb266810fc389c633",
-    "src/tests.rs": "3176d5df9405117144b327fa4099a105e92e9e3c560fdb5eca45979d5671bfa6"
+    "src/engine.rs": "29dbfd35b918f483bf2d50a6a2141789219953034ab18e14a76aea4a8e0cb5bf",
+    "src/lib.rs": "6cb350018092a8e375adb72cd6209c8b0dd3c9533070628163796683d6543fd0",
+    "src/postgres.rs": "74f3ada7fad65a14e0fdc7c4d633d9704a544427ef6d847f32d8f9e08fd8503e",
+    "src/postgres/engine.rs": "028627f55c1328402dd8eeae3e0a6dff7c5bbd3e149abb9c1bc9f8a0631f5a0e",
+    "src/price.rs": "2f9ae92dc7b9ba3052f823393747d3a67b486515614ff06319efcbb27ed57c42",
+    "src/tests.rs": "6f696ecbdd6b848c700f34fdd8415e66f4969967bb1daac4a26f0e8baf63d747",
+    "src/tests/engine.rs": "b924b690466383fc1fe0a5f17b4f5948c2c0aa6ec5b14183dea4db525ccfb95c"
   }
 }

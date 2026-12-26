@@ -20,7 +20,7 @@ pub(crate) fn try_cents(text: &str) -> Option<i128> {
 }
 
 /// `moneyToCents`.
-pub(crate) fn cents(text: &str) -> Result<i128> {
+pub fn cents(text: &str) -> Result<i128> {
     parse(text, false).ok_or_else(|| {
         Refusal::thrown("Money amount must be a non-negative decimal at or below 9999999999.99.")
     })
@@ -74,7 +74,7 @@ pub(crate) fn in_range(cents: i128) -> Result<i128> {
 }
 
 /// `centsToMoneyAmount`.
-pub(crate) fn amount(cents: i128) -> Result<String> {
+pub fn amount(cents: i128) -> Result<String> {
     in_range(cents).map(|cents| format!("{}.{:02}", cents / 100, cents % 100))
 }
 

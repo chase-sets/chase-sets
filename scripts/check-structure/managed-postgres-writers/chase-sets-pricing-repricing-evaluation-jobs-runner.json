@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/pricing/features/repricing-engine/api/evaluation-jobs-runner",
+  "holds": "Runs Pricing's repricing evaluation jobs on the shared runner's lane: it reads a product's round, plans each policy's prices and pauses, reserves the daily change budget, and appends the evaluations with the job, its progress and the product lease in the same transactions. Prices, pauses and publishes go through Marketplace's listing commands.",
+  "manifest": "0584c61fbb05911504cab69b378b46cba42ecd3ddada2bd220fc10ed6277b442",
+  "consumers": {
+    "examples/pricing_repricing_evaluation_jobs_runner_parity.rs": "b97370f13dfd1ce167e86f30659558445c5e4b71ed371aa9f81095cbd6ccc33e",
+    "src/lib.rs": "6acea05afb65f46ad0293c8549f36c8b5f4a30bd03d074195a67a8045541c9b5",
+    "src/policy.rs": "4a5f05e7d9cf38c67811aacf52619985f5e5da2dad9bffe3cfcf64fb5e73cbf0",
+    "src/postgres.rs": "5e637bf2479e3da16e46d9699c4ffe5ae55a3abd67fe8fb1dd8239a877367bcf",
+    "src/postgres/tables.rs": "e0102efc6f8323e7890bd29abebd3764cdde104e36c7322a56ba477365c4ed3e",
+    "src/round.rs": "d0c8c160c9f0a070736bb3f700d1b796290154ccc41f56310ddb6517894b43cf",
+    "src/tests.rs": "158161b6173e218b72209d4180f498eedbf86be3e29999c5d7222be99230b603"
+  }
+}
