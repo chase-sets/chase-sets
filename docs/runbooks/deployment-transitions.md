@@ -126,6 +126,33 @@ Offer Pause, Resume and Withdraw use this admission:
 `CHASE_SETS_OFFER_LIFECYCLE_OPEN` is the switch, refusals return `503
 offer_lifecycle_closed` and log `offer_lifecycle_closed_refusal`.
 
+## Offline Sales And Rollback
+
+An offline sale saves its claim on the submission key, the stock change and the
+result in one transaction, so a second submission of the same sale waits for
+the first to finish. Processes older than `4d7405dfa4` mistake that wait for
+owning the key and record the sale again.
+
+Once a release with this transaction has run in an environment:
+
+1. Do not roll the API or worker back past `4d7405dfa4`. A target is allowed
+   when `git merge-base --is-ancestor 4d7405dfa4 <commit>` exits zero. Rolling
+   back to `4d7405dfa4` itself never records one submission twice, including while
+   both releases run. It does answer `400` or `409` again where this release answers
+   `503 offline_sale_unconfirmed`, and a seller's form takes a new key after either:
+   a sale pressed again after "already being processed" or a version conflict can
+   then be recorded twice.
+2. If an older release is unavoidable, go in two steps. Roll back to
+   `4d7405dfa4`, wait until every newer API and worker pod is gone, terminating
+   pods included, and only then roll back further. If that intermediate release
+   cannot run, stop every newer API and worker pod before the older release
+   starts, and accept the downtime.
+3. Return the same way: deploy `4d7405dfa4` everywhere before any release with
+   this transaction.
+
+If the two did run side by side, look for two `inventory.item.adjusted` events
+with the same `requestIdempotencyKey` before correcting any stock.
+
 ## External Providers
 
 Any provider call that can succeed outside the database transaction must have a
