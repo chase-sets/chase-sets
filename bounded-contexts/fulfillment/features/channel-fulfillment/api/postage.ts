@@ -1275,11 +1275,14 @@ export function createChannelPostage(deps: Deps) {
     const position = new Map(recordIds.map((id, index) => [id, index]));
     const at = (unit: (typeof units)[number]) => position.get(unit.members[0]!.record.channelFulfillmentRecordId)!;
     units.sort((left, right) => at(left) - at(right));
-    // Quoting creates a provider shipment. Outside test mode nothing here may reach the provider, so
-    // nothing is quoted and the review only says why it cannot buy.
+    const source = await funding.source(access.accountId);
+    // A live label is real money, so it is sold only where that is turned on and only from the
+    // seller's wallet. Quoting creates a provider shipment, so otherwise the provider is not asked
+    // and the review only says why it cannot buy.
     const live = provider.providerMode !== "test";
+    const refused = !live ? null : !provider.liveShipments ? "test-only" : source.kind !== "wallet" ? "funding" : null;
     const keys = units.map(({ plan }) => shipmentInputs(plan.request));
-    const known = live
+    const known = refused
       ? new Map<string, number | null>()
       : await rates(
           postageBatchId(access.accountId, attempt),
@@ -1288,9 +1291,8 @@ export function createChannelPostage(deps: Deps) {
           new Map(units.map(({ plan }, index) => [keys[index]!, plan.request])),
           quote,
         );
-    const source = await funding.source(access.accountId);
     const quotedCount = keys.filter((key) => known.has(key)).length;
-    if (!live && quotedCount < units.length) {
+    if (!refused && quotedCount < units.length) {
       const quoting: PostagePreview = {
         attempt,
         digest: postageDigest([], "quoting"),
@@ -1313,7 +1315,7 @@ export function createChannelPostage(deps: Deps) {
     }
     const frozen: FrozenBatchPackage[] = [];
     const offered: Offer[] = [];
-    if (!live)
+    if (!refused)
       units.forEach((unit, index) => {
         const { members, plan, weighed, chosen } = unit;
         const amountCents = known.get(keys[index]!);
@@ -1372,13 +1374,13 @@ export function createChannelPostage(deps: Deps) {
     // The confirmation pays for exactly this prefix of the packages, in their order.
     const coveredCount = source.kind === "wallet" ? covered : frozen.length;
     const blocker =
-      provider.providerMode !== "test"
+      refused === "test-only"
         ? {
             code: "test-only" as const,
             reason: t("fulfillment.features.channelFulfillment.postage.liveUnavailable"),
             nextAction: t("fulfillment.features.channelFulfillment.postage.liveUnavailableAction"),
           }
-        : source.kind === "unavailable"
+        : refused === "funding" || source.kind === "unavailable"
           ? {
               code: "funding-unavailable" as const,
               reason: t("fulfillment.features.channelFulfillment.postage.fundingUnavailable"),
@@ -1616,10 +1618,10 @@ export function createChannelPostage(deps: Deps) {
   }
 
   /**
-   * Charges a bought label's hold and closes its purchase. Labels bought here are test labels: they
-   * stay on the purchase ledger and the batch, never on the order's record, so a test label never
-   * stands in for a real one. It answers whether the charge found no hold left to end, and whether
-   * this request closed the purchase: a claim that lapsed first leaves that to the next one.
+   * Charges a bought label's hold and closes its purchase. A label stays on the purchase ledger,
+   * with the mode it was bought in, and the batch, never on the order's record, so a test label
+   * never stands in for a real one. It answers whether the charge found no hold left to end, and
+   * whether this request closed the purchase: a claim that lapsed first leaves that to the next one.
    */
   async function finalize(
     claim: ClaimedPostageOperation | PostageOperationAuthority,
