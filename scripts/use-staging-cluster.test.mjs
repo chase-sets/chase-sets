@@ -58,7 +58,7 @@ describe.skipIf(process.platform === "win32")("use-staging-cluster.sh", () => {
 });
 
 const reachesCluster =
-  /\bkubectl\b|\bhelm (?:status|history|get)\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate|staging-bootstrap-hook-drill)\.mjs|staging-evidence-window\.mjs (?!inputs)/;
+  /\bkubectl\b|\bhelm (?:status|history|get)\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate|staging-bootstrap-hook-drill|staging-rollback-drill)\.mjs|staging-evidence-window\.mjs (?!inputs)/;
 
 // A job already on another release takes the script from the commit its workflow runs at.
 const extractsWorkflowScript = `git archive "$GITHUB_SHA" scripts/use-staging-cluster.sh | tar -x -C "$lookup"

@@ -67,21 +67,21 @@
     },
     {
       "file": ".github/workflows/backlog-roadmap-status.yml",
-      "name": "Backlog Roadmap Status",
-      "triggers": ["schedule", "workflow_dispatch"],
+      "name": "Audit label registry",
+      "triggers": ["schedule"],
       "permissions": {
         "contents": "read"
       },
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "backlog-roadmap-status-${{ github.event_name }}-${{ github.ref }}"
+        "group": "label-registry-audit"
       },
       "jobs": [
         {
           "id": "audit-labels",
           "name": "Audit label registry",
           "needs": [],
-          "if": "github.event_name == 'schedule'",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 15,
@@ -119,87 +119,6 @@
               "if": null,
               "outputReferences": [],
               "artifact": null
-            }
-          ],
-          "secretReferences": []
-        },
-        {
-          "id": "probe-authority",
-          "name": "probe-authority",
-          "needs": [],
-          "if": "github.event_name == 'workflow_dispatch'",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 15,
-          "environment": null,
-          "permissions": {
-            "actions": "read",
-            "contents": "read",
-            "pull-requests": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "probe-job",
-              "name": "Resolve exact probe-authority job",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Produce refined inventory authority probe",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": ["steps.probe-job.outputs.job_id"],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Validate refined inventory authority probe",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload refined inventory authority probe",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "roadmap-refined-inventory-authority-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/roadmap-refined-inventory-authority/roadmap-refined-inventory-authority-probe.json",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
             }
           ],
           "secretReferences": []
@@ -19473,12 +19392,12 @@
               "artifact": null
             },
             {
-              "id": null,
+              "id": "rollback_ca",
               "name": "Verify rollback managed Postgres CA distribution",
               "uses": null,
               "run": true,
               "if": "steps.rollback_smoke.outcome == 'success'",
-              "outputReferences": ["steps.helm_revisions.outputs.target_ca_sha256"],
+              "outputReferences": [],
               "artifact": null
             },
             {
@@ -19503,12 +19422,12 @@
               "artifact": null
             },
             {
-              "id": null,
+              "id": "restored_ca",
               "name": "Verify restored managed Postgres CA distribution",
               "uses": null,
               "run": true,
-              "if": "steps.roll_forward_smoke.outcome == 'success'",
-              "outputReferences": ["steps.helm_revisions.outputs.original_ca_sha256"],
+              "if": "always() && steps.roll_forward_smoke.outcome == 'success'",
+              "outputReferences": ["steps.helm_revisions.outputs.original_revision"],
               "artifact": null
             },
             {
@@ -19522,7 +19441,7 @@
             },
             {
               "id": null,
-              "name": "Summarize staging rollback drill",
+              "name": "Record the staging rollback drill",
               "uses": null,
               "run": true,
               "if": "always()",
@@ -19547,15 +19466,6 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
-            },
-            {
-              "id": null,
-              "name": "Enforce staging rollback drill result",
-              "uses": null,
-              "run": true,
-              "if": "always()",
-              "outputReferences": [],
-              "artifact": null
             },
             {
               "id": null,
