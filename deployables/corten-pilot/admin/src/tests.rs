@@ -6123,7 +6123,7 @@ async fn the_unmapped_scope_inbox_lists_what_waits_and_filters_by_domain() {
         html.contains("Paldean Fates") && html.contains("New canonical record") && html.contains("2 pending (1 high-confidence)")
     );
     assert!(html.contains(r#"href="/catalog/scope-coverage/scp_paf""#), "Review opens its coverage: {html}");
-    assert!(html.contains(r#"data-label="Pending proposals""#), "a row is a card on a phone: {html}");
+    assert!(html.contains(r#"aria-hidden="true">Pending proposals</span>"#), "a row is a card on a phone: {html}");
 
     let (status, _, html) = pilot.send(get("/catalog/scope-coverage?product_domain=magic", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -6852,7 +6852,7 @@ async fn accesss_home_shows_each_attention_kind_and_searches_accounts() {
     assert!(!html.contains("localhost:7752/access/accounts"), "nothing opens admin-web's workspace: {html}");
     assert!(html.contains("39 accounts found") && html.contains(r#"value="acme""#), "{html}");
     let section = pilot.stylesheet(&html, "sections/access").await.unwrap();
-    assert!(section.contains(".access-page__table") && !section.contains(".list-page__"), "{section}");
+    assert!(section.contains(".access-page__filters") && !section.contains(".list-page__"), "{section}");
 
     let mut req = get("/access", Some("access-staff"));
     req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
