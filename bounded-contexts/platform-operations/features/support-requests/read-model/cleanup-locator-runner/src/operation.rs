@@ -1,7 +1,7 @@
 //! The Support attachment operation as its event history replays it: a port of
 //! `replayAttachmentOperation` (`domain/attachment-operation.ts`), kept to what
-//! the cleanup locator reads. One event the incumbent's `evolve` refuses makes
-//! the whole history invalid.
+//! the cleanup locator and the evidence cleanup read. One event the incumbent's
+//! `evolve` refuses makes the whole history invalid.
 use chase_sets_projection_runner::{Fact, js, time};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -41,7 +41,7 @@ pub enum Stop {
     Time,
 }
 
-fn check(holds: bool) -> Result<(), Stop> {
+pub fn check(holds: bool) -> Result<(), Stop> {
     if holds { Ok(()) } else { Err(Stop::Invalid) }
 }
 
@@ -65,10 +65,22 @@ enum Outcome {
     Failed,
 }
 
+/// Whose files an operation holds. No other operation can hold the same ones:
+/// where each is stored derives from all four.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Owner {
+    pub tenant: String,
+    pub account: String,
+    pub request: String,
+    pub operation: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Item {
     /// `createSupportEvidenceAttachmentReference` of the item.
     reference: String,
+    /// `attachmentStorageKey` of the item (`api/attachments.ts`).
+    key: String,
     stored: bool,
     /// Its put attempts; the first is attempt 1.
     attempts: Vec<Outcome>,
@@ -76,8 +88,21 @@ struct Item {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Manifest {
-    fingerprint: String,
+    pub owner: Owner,
+    pub fingerprint: String,
     items: Vec<Item>,
+}
+
+impl Manifest {
+    /// `attachmentManifestReferences`: what a case's evidence calls the files.
+    pub fn references(&self) -> impl Iterator<Item = &str> {
+        self.items.iter().map(|item| item.reference.as_str())
+    }
+
+    /// Where the files are stored.
+    pub fn storage_keys(&self) -> Vec<String> {
+        self.items.iter().map(|item| item.key.clone()).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +112,7 @@ pub struct Operation {
     /// The evidence of the open reference claim.
     evidence: Option<String>,
     /// How many cleanup claims were made: also the open claim's attempt.
-    cleanup_attempts: u32,
+    pub cleanup_attempts: u32,
 }
 
 impl Operation {
@@ -110,6 +135,14 @@ impl Operation {
     pub fn has_unsettled_put(&self) -> bool {
         self.any_attempt(|outcome| outcome == Outcome::Unsettled)
     }
+
+    /// The operation after one more event. A writer that appends only what this
+    /// accepts never leaves a history the replay refuses.
+    pub fn then(&self, kind: &str, data: &Value) -> Result<Self, Stop> {
+        let mut next = self.clone();
+        evolve(&mut next, kind, data)?;
+        Ok(next)
+    }
 }
 
 /// `replayAttachmentOperation`
@@ -122,19 +155,19 @@ pub fn replay(history: &[Fact]) -> Result<Operation, Stop> {
 }
 
 /// The incumbent's `object`: a JSON object with exactly these keys.
-fn object<'a>(value: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, Stop> {
+pub fn object<'a>(value: &'a Value, keys: &[&str]) -> Result<&'a Map<String, Value>, Stop> {
     let record = value.as_object().ok_or(Stop::Invalid)?;
     check(record.len() == keys.len() && keys.iter().all(|key| record.contains_key(*key)))?;
     Ok(record)
 }
 
 /// A member of an object `object` has checked.
-fn text<'a>(record: &'a Map<String, Value>, key: &str) -> Result<&'a str, Stop> {
+pub fn text<'a>(record: &'a Map<String, Value>, key: &str) -> Result<&'a str, Stop> {
     record.get(key).and_then(Value::as_str).ok_or(Stop::Invalid)
 }
 
 /// The member as a JavaScript number, where `1.0` is `1`.
-fn number(record: &Map<String, Value>, key: &str) -> Result<f64, Stop> {
+pub fn number(record: &Map<String, Value>, key: &str) -> Result<f64, Stop> {
     record.get(key).and_then(Value::as_f64).ok_or(Stop::Invalid)
 }
 
@@ -251,23 +284,22 @@ fn manifest(value: &Value) -> Result<Manifest, Stop> {
             "manifestFingerprint",
         ],
     )?;
-    let owner = object(
+    let ids = object(
         &record["owner"],
         &["tenantId", "accountId", "supportRequestId", "operationId"],
     )?;
-    let mut owned = Vec::new();
-    for (key, prefix) in [
-        ("tenantId", "tnt_"),
-        ("accountId", "acc_"),
-        ("supportRequestId", "sup_"),
-    ] {
-        let id = text(owner, key)?;
+    let id = |key: &str, prefix: &str| {
+        let id = text(ids, key)?;
         check(id.starts_with(prefix) && safe_id(id))?;
-        owned.push(id);
-    }
-    let operation = text(owner, "operationId")?;
-    check(operation_id(operation))?;
-    owned.push(operation);
+        Ok(id.to_owned())
+    };
+    let owner = Owner {
+        tenant: id("tenantId", "tnt_")?,
+        account: id("accountId", "acc_")?,
+        request: id("supportRequestId", "sup_")?,
+        operation: id("operationId", "sao_")?,
+    };
+    check(operation_id(&owner.operation))?;
 
     let encoder = object(
         &record["encoderFingerprint"],
@@ -297,14 +329,21 @@ fn manifest(value: &Value) -> Result<Manifest, Stop> {
         check(sha256_text(sha256))?;
         let extension = extension(text(image, "contentType")?).ok_or(Stop::Invalid)?;
         integer(number(image, "byteSize")?, 1, MAX_BYTES)?;
+        let Owner {
+            tenant,
+            account,
+            request,
+            operation,
+        } = &owner;
         let tuple = format!(
-            "support-evidence-attachment-id/v1\n{}\n{index}\n{sha256}",
-            owned.join("\n")
+            "support-evidence-attachment-id/v1\n{tenant}\n{account}\n{request}\n{operation}\n{index}\n{sha256}"
         );
         let id = format!("sea_{}", base32(&digest(&tuple)));
         check(number(image, "index")? == index as f64 && text(image, "attachmentId")? == id)?;
         items.push(Item {
             reference: format!("support-attachment:v1:{id}:{sha256}:{extension}"),
+            // The incumbent cleans a request id for its path. One that is safe is clean.
+            key: format!("support-evidence/{request}/{id}/{sha256}.{extension}"),
             stored: false,
             attempts: Vec::new(),
         });
@@ -318,7 +357,11 @@ fn manifest(value: &Value) -> Result<Manifest, Stop> {
     });
     let fingerprint = hex(&digest(&canonical_json(&authority)));
     check(text(record, "manifestFingerprint")? == fingerprint)?;
-    Ok(Manifest { fingerprint, items })
+    Ok(Manifest {
+        owner,
+        fingerprint,
+        items,
+    })
 }
 
 /// `isoInstant` and the incumbent's `toISOString` round trip: a real UTC
@@ -350,8 +393,13 @@ fn iso_instant(text: &str) -> bool {
         && part(17, 19) <= 59
 }
 
+/// A cleanup binding's revision: `Number.isInteger`, from 1 to 2147483647.
+pub fn revision(record: &Map<String, Value>, key: &str) -> Result<u32, Stop> {
+    integer(number(record, key)?, 1, i32::MAX as u32)
+}
+
 /// `/^[a-z0-9-]{1,64}$/`
-fn binding_id(text: &str) -> bool {
+pub fn binding_id(text: &str) -> bool {
     (1..=64).contains(&text.len())
         && text
             .bytes()
@@ -376,7 +424,7 @@ fn evolve(operation: &mut Operation, kind: &str, data: &Value) -> Result<(), Sto
             check(status == Stored && !operation.any_attempt(|o| o != Outcome::Completed))?;
             let evidence = text(data, "evidenceId")?;
             check(safe_id(evidence))?;
-            let references: Vec<&str> = stored.items.iter().map(|i| i.reference.as_str()).collect();
+            let references: Vec<&str> = stored.references().collect();
             check(data["attachments"] == json!(references))?;
             match time::parse(text(data, "submittedAt")?) {
                 time::Parsed::Ms(_) => {}
@@ -438,7 +486,7 @@ fn evolve(operation: &mut Operation, kind: &str, data: &Value) -> Result<(), Sto
                     && binding_id(text(data, "bindingId")?)
                     && iso_instant(text(data, "claimedAt")?),
             )?;
-            integer(number(data, "bindingRevision")?, 1, i32::MAX as u32)?;
+            revision(data, "bindingRevision")?;
             operation.cleanup_attempts = attempt;
             operation.status = CleanupClaimed;
             return Ok(());

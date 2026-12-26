@@ -210,6 +210,11 @@
   background: var(--color-surface);
   box-shadow: var(--shadow-md);
 }
+/* While the keyboard is on the offer's own links it stays below them, so it covers no focused control. */
+.header:has(:focus-visible) ~ .section > .bar,
+.section:has(:focus-visible:not(.bar *)) > .bar {
+  position: static;
+}
 .total {
   display: flex;
   flex-wrap: wrap;

@@ -236,7 +236,8 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                         </span>
                     </label>
                 }
-                <button type="submit" class={(primary(), Wide)}>{t.continue_to_payment()}</button>
+                // A phone has the bar's button, so this one is drawn from 48rem only.
+                <button type="submit" class={(primary(), Wide, InCard)}>{t.continue_to_payment()}</button>
             </form>
         </section>
     }

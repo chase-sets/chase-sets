@@ -2899,6 +2899,13 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         if let Some(i) = jobs::SES.iter().position(|name| *name == s) {
             return Some(ACCOUNT[i].into());
         }
+        let evidence = jobs::EVIDENCE_BINDING.iter().chain(&jobs::EVIDENCE_BUCKET);
+        if let Some((_, value)) = evidence
+            .zip(BINDING.iter().chain(&BUCKET))
+            .find(|(name, _)| **name == s)
+        {
+            return Some((*value).into());
+        }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
         let mut contexts = jobs::JOBS
@@ -2943,6 +2950,21 @@ const EMBEDS: [&str; 7] = [
 /// The settings `jobs::GOOGLE_SHOPPING` names, in its order.
 const QUEUES: [&str; 4] = ["dry-run", "100", "25", "200"];
 
+/// The settings `jobs::EVIDENCE_BINDING` and `jobs::EVIDENCE_BUCKET` name, in their order.
+const BINDING: [&str; 4] = [
+    r#"{"version":1,"environment":"test","deploymentInstance":"[\"support-deployment-instance/v1\",\"fixture\",\"host\"]","bindingId":"fixture-binding","revision":1,"active":true}"#,
+    "test",
+    r#"["support-deployment-instance/v1","fixture","host"]"#,
+    "0123456789abcdef0123456789abcdef01234567",
+];
+const BUCKET: [&str; 5] = [
+    "fixture-evidence",
+    "us-east-1",
+    "fixture-key",
+    "fixture-secret",
+    "off",
+];
+
 /// The settings `jobs::MERCHANT` names, in its order.
 const MERCHANT: [&str; 6] = ["123456", "7890", "US", "en", "US", "FIXTURE_CREDENTIAL"];
 
@@ -2976,6 +2998,8 @@ fn job_socket(index: usize) -> String {
 
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
+    use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
+    use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
     use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
     use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
@@ -3003,6 +3027,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_projection_runner::postgres::{job::Job, lane::Lane};
     use chase_sets_settlement_liability_runner::postgres as liability;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
+    use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
     assert!(jobs::registry_valid());
     assert_eq!(
@@ -3104,6 +3129,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "platform-operations.seller-compliance-cohort-sweep.run"
             ),
             (
+                evidence::EvidenceCleanup::SCHEDULE.name,
+                "support-evidence-operation-cleanup.run"
+            ),
+            (
                 return_labels::DeadlineSweep::SCHEDULE.name,
                 "fulfillment.return-shipment-deadline-sweep.run"
             ),
@@ -3182,6 +3211,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 work_signals::WorkSignals::SCHEDULE.name,
                 "work-signals.cleanup.run"
+            ),
+            (
+                revocations::RevocationRecovery::SCHEDULE.name,
+                "auth.agent-grant-revocation-recovery.run"
+            ),
+            (
+                webhooks::WebhookDispatch::SCHEDULE.name,
+                "auth.agent-webhook-dispatcher.run"
             ),
             (
                 dispatchers::Auth::SCHEDULE.name,
@@ -3268,10 +3305,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
 
     // Its appends notify the relay only as decided, once for the context.
     assert!(on.commit_wakes().is_empty());
-    let notifying = job_config(&[(wakes, Some("on"))]).unwrap();
+    let named = Some("marketplace");
+    let notifying = job_config(&[(wakes, named)]).unwrap();
     assert_eq!(notifying.commit_wakes(), ["marketplace"]);
     let other = jobs::variable(jobs::JOBS[1].name(), "WAKES");
-    let both = job_config(&[(wakes, Some("on")), (&other, Some("on"))]).unwrap();
+    let both = job_config(&[(wakes, named), (&other, named)]).unwrap();
     assert_eq!(both.commit_wakes(), ["marketplace"]);
 
     // None of its settings leaves it off; some of them, or a bad one, is refused.
@@ -3298,6 +3336,32 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     assert!(job_config(&KEYS.map(|key| (key, None))).is_none());
     for key in KEYS {
         assert!(job_config(&[(key, None)]).is_none(), "{key}");
+    }
+}
+
+/// It may append to its further contexts too. The worker names each whose appends notify the
+/// relay.
+#[test]
+fn a_job_notifies_the_relay_for_each_of_its_contexts_that_is_named() {
+    let wakes = jobs::variable("auth.agent-grant-revocation-recovery", "WAKES");
+    let woken = |named: &str| Some(job_config(&[(&wakes, Some(named))])?.commit_wakes());
+    assert_eq!(
+        woken("identity,payments").unwrap(),
+        ["identity", "payments"]
+    );
+    assert_eq!(woken("payments").unwrap(), ["payments"]);
+    assert!(woken("off").unwrap().is_empty());
+    for bad in [
+        "",
+        "on",
+        "payments,",
+        "payments, identity",
+        "payments,payments",
+        "payments,off",
+        "payments,ordering",
+        "control",
+    ] {
+        assert!(woken(bad).is_none(), "{bad}");
     }
 }
 
@@ -3736,6 +3800,60 @@ fn only_a_job_that_sends_notifications_comes_with_how_it_sends_email() {
     assert_eq!(alone.jobs.len(), jobs::JOBS.len() - 10);
     assert!(job_config(&[off.clone(), without(Some("noop"))].concat()).is_none());
     assert!(job_config(&off).is_none());
+}
+
+#[test]
+fn only_the_job_that_deletes_evidence_comes_with_what_allows_it_and_the_bucket() {
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::DELETING));
+    assert!(job_config(&[]).unwrap().evidence.is_some());
+    let settings = || jobs::EVIDENCE_BINDING.iter().chain(&jobs::EVIDENCE_BUCKET);
+    for name in settings() {
+        for bad in [None, Some(""), Some("not this")] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+    // It is for this deployment, and it is active.
+    for (from, to) in [
+        (r#""environment":"test""#, r#""environment":"staging""#),
+        ("host", "another"),
+        ("true", "false"),
+    ] {
+        let declared = BINDING[0].replace(from, to);
+        assert_ne!(declared, BINDING[0]);
+        assert!(
+            job_config(&[(jobs::EVIDENCE_BINDING[0], Some(&declared))]).is_none(),
+            "{declared}"
+        );
+    }
+    let in_path = job_config(&[(jobs::EVIDENCE_BUCKET[4], Some("on"))]);
+    assert!(in_path.unwrap().evidence.is_some());
+    let endpoint = |text| job_config(&[(jobs::EVIDENCE_ENDPOINT, Some(text))]);
+    assert!(endpoint("https://objects.example.test").is_some());
+    for bad in [
+        "",
+        "http://objects.example.test",
+        "https://objects.example.test/evidence",
+    ] {
+        assert!(endpoint(bad).is_none(), "{bad}");
+    }
+
+    // None of it comes without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::DELETING, s));
+    let without: Vec<_> = off
+        .iter()
+        .map(String::as_str)
+        .chain(settings().copied())
+        .map(|name| (name, None))
+        .collect();
+    let alone = job_config(&without).unwrap();
+    assert!(alone.evidence.is_none());
+    assert_eq!(alone.jobs.len(), jobs::JOBS.len() - 1);
+    for name in settings().chain([&jobs::EVIDENCE_ENDPOINT]) {
+        let mut edits = without.clone();
+        edits.retain(|(edited, _)| edited != name);
+        edits.push((name, Some("https://objects.example.test")));
+        assert!(job_config(&edits).is_none(), "{name}");
+    }
 }
 
 /// The retention job binds every context it deletes from. It is refused without

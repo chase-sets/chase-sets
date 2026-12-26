@@ -53,8 +53,7 @@ describe("platform preview cleanup namespace teardown guard", () => {
     const workflow = readFileSync(workerPath, "utf8");
     const contextStep = extractStep(workflow, "Configure preview Kubernetes context");
 
-    expect(contextStep).toContain("doks/staging.tfstate");
-    expect(contextStep).toContain("KUBECONFIG=");
+    expect(contextStep).toContain("run: ./scripts/use-staging-cluster.sh");
 
     const contextIndex = workflow.indexOf("- name: Configure preview Kubernetes context");
     const deleteIndex = workflow.indexOf("- name: Delete preview Kubernetes namespace");
