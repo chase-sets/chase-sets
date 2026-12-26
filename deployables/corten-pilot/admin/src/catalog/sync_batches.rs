@@ -531,7 +531,7 @@ impl Screen {
 }
 
 /// A request to the batch API, with the browser's `Origin` and `Sec-Fetch-Site`, which the count
-/// commands check (admin-web's `createCatalogRequestApiClient` sends both).
+/// commands check.
 fn request(caller: &Caller<'_>, headers: &HeaderMap, method: Method, rest: &str) -> reqwest::RequestBuilder {
     let mut req = caller.request(method, &format!("{PATH}{rest}"), CATALOG);
     for name in [header::ORIGIN.as_str(), "sec-fetch-site"] {

@@ -71,9 +71,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /commands",
-        "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /propose",
-        "api-client:bounded-contexts/catalog/features/provider-scope-mapping/ui/client.ts:POST Hdcd26315160c#1",
-        "api-client:bounded-contexts/catalog/features/provider-scope-mapping/ui/client.ts:POST H257d20a0ffe1#1"
+        "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /propose"
       ],
       "visibleDestination": {
         "routeId": "scope-coverage-detail",

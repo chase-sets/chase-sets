@@ -121,7 +121,6 @@ export const contextManifest = {
   ],
   allowedSupportDirectories: [
     "authoring-support",
-    "client-support",
     "projection-support",
     "realtime-support",
     "request-support",
@@ -253,19 +252,6 @@ export const contextManifest = {
         "source-observations",
       ],
     },
-    "client-support": {
-      classification: "support",
-      purpose: "Provide reusable client-support assets shared by catalog-owned features and composition seams.",
-      expectedConsumers: [
-        "blueprints",
-        "catalog-items",
-        "categories",
-        "components",
-        "dimensions",
-        "display-templates",
-        "source-observations",
-      ],
-    },
     "projection-support": {
       classification: "support",
       purpose: "Provide reusable projection-support assets shared by catalog-owned features and composition seams.",
@@ -300,8 +286,8 @@ export const contextManifest = {
     "request-support": {
       classification: "support",
       purpose:
-        "Provide reusable request parsing and context-local API client assets shared by catalog-owned features and composition seams.",
-      expectedConsumers: ["dimensions", "product-contents", "scope-sync-batches"],
+        "Provide reusable request parsing and product selection shared by catalog-owned features and composition seams.",
+      expectedConsumers: ["product-contents", "scope-sync-batches"],
       crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {
@@ -331,24 +317,7 @@ export const contextManifest = {
     "shell-support": {
       classification: "support",
       purpose: "Provide reusable shell-support assets shared by catalog-owned features and admin shell composition.",
-      expectedConsumers: [
-        "alias-equivalence",
-        "attention-queue",
-        "blueprints",
-        "catalog-items",
-        "categories",
-        "components",
-        "dimensions",
-        "display-templates",
-        "fields",
-        "product-contents",
-        "provider-scope-discovery",
-        "provider-scope-mapping",
-        "reference-data",
-        "scope-registry",
-        "scope-sync-batches",
-        "source-observations",
-      ],
+      expectedConsumers: ["blueprints", "catalog-items", "categories", "components", "fields", "source-observations"],
     },
     "test-support": {
       classification: "support",

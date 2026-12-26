@@ -173,7 +173,6 @@
   ],
   "allowedSupportDirectories": [
     "authoring-support",
-    "client-support",
     "projection-support",
     "realtime-support",
     "request-support",
@@ -1560,19 +1559,6 @@
         "source-observations"
       ]
     },
-    "client-support": {
-      "classification": "support",
-      "purpose": "Provide reusable client-support assets shared by catalog-owned features and composition seams.",
-      "expectedConsumers": [
-        "blueprints",
-        "catalog-items",
-        "categories",
-        "components",
-        "dimensions",
-        "display-templates",
-        "source-observations"
-      ]
-    },
     "projection-support": {
       "classification": "support",
       "purpose": "Provide reusable projection-support assets shared by catalog-owned features and composition seams.",
@@ -1605,9 +1591,8 @@
     },
     "request-support": {
       "classification": "support",
-      "purpose": "Provide reusable request parsing and context-local API client assets shared by catalog-owned features and composition seams.",
+      "purpose": "Provide reusable request parsing and product selection shared by catalog-owned features and composition seams.",
       "expectedConsumers": [
-        "dimensions",
         "product-contents",
         "scope-sync-batches"
       ],
@@ -1641,21 +1626,11 @@
       "classification": "support",
       "purpose": "Provide reusable shell-support assets shared by catalog-owned features and admin shell composition.",
       "expectedConsumers": [
-        "alias-equivalence",
-        "attention-queue",
         "blueprints",
         "catalog-items",
         "categories",
         "components",
-        "dimensions",
-        "display-templates",
         "fields",
-        "product-contents",
-        "provider-scope-discovery",
-        "provider-scope-mapping",
-        "reference-data",
-        "scope-registry",
-        "scope-sync-batches",
         "source-observations"
       ]
     },
@@ -1731,7 +1706,7 @@
         "freshnessDependencyReason": "Publication readiness reads catalog_item_display_identities, which the admin Catalog Item projector persists but does not own as a truncated table, so the route names that projection group directly.",
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "The Catalog Item detail loader forwards a valid afterWrite receipt only through createCatalogRequestApiClient. Any loader failure, including a valid fresh-write projection_freshness_timeout, renders the page without initial data, and the page re-reads the item through the browser client with its loading state and refresh control. Browser reads carry no receipt, so the command snapshot stays the authoritative post-write view."
+          "behavior": "After a write the admin redirects to the item's page with the write's receipt in the address, and the page's read sends that receipt. A projection_freshness_timeout answers 503, and reloading the page repeats the same read while the receipt is valid."
         }
       },
       "proof": {
@@ -1773,7 +1748,7 @@
         ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "The Catalog Items list loader forwards a valid afterWrite receipt only through createCatalogRequestApiClient. A valid fresh-write projection_freshness_timeout reaches the route error boundary, and reloading the page repeats the same bounded read while the receipt is valid. Filter branches wait on the detail page and Blueprint tables they read; browser list refreshes carry no receipt."
+          "behavior": "After a write the admin redirects to the list with the write's receipt in the address, and the list's read sends that receipt. A projection_freshness_timeout answers 503, and reloading the page repeats the same bounded read while the receipt is valid. Filter branches wait on the detail page and Blueprint tables they read."
         }
       },
       "proof": {
@@ -1922,8 +1897,7 @@
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /confirm",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/cancel",
         "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/resume",
-        "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/units/:scopeRecordId/retry",
-        "api-client:bounded-contexts/catalog/features/scope-sync-batches/ui/client.ts:POST H4cc2b36d8742#1"
+        "api-route:bounded-contexts/catalog/features/scope-sync-batches/api/route.ts:POST /:batchId/units/:scopeRecordId/retry"
       ],
       "visibleDestination": {
         "routeId": "scope-sync-batches",
@@ -1969,9 +1943,7 @@
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/pause",
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/resume",
-        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/run",
-        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hf75161b3140f#1",
-        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hc9bd09455201#1"
+        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/run"
       ],
       "visibleDestination": {
         "description": "Provider refresh schedule pause/resume return the updated schedule row and run-now returns the per-provider run result; the providers surface then reloads the schedule read directly from the same catalog_provider_refresh_schedule table the command mutated, so no projection lag exists on the visible destination."
@@ -2157,9 +2129,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:DELETE /containers/:id",
-        "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:PUT /containers/:id",
-        "api-client:bounded-contexts/catalog/features/product-contents/ui/client.ts:DELETE He2d347a8a2ea#1",
-        "api-client:bounded-contexts/catalog/features/product-contents/ui/client.ts:PUT H9456904a8afa#1"
+        "api-route:bounded-contexts/catalog/features/product-contents/api/route.ts:PUT /containers/:id"
       ],
       "visibleDestination": {
         "routeId": "catalog-items-detail",
@@ -2253,53 +2223,12 @@
       }
     },
     {
-      "id": "catalog.shell-source-observation-workbench-correction",
-      "owner": "catalog",
-      "risk": "important",
-      "strategy": "realtime-correction",
-      "surfaces": [
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:PATCH H18b1dec8f36c#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H0be18cbb16a4#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H17cd86e76cd7#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H2ccae70b986c#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H4713b23308ae#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H49906495e168#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H8d43e99581ed#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H5f1753bd561a#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H6646e478f939#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H6c60f0691cb7#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST Hdf30fbd63c8d#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST H785a9293c67b#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H876c5e305fd2#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST Hefce8946403d#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H8ca59b7e95dc#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST H8fb4eb8e717e#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST He563b1cdce47#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST H4b4ff50a2014#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/workbench.ts:POST Hd82bcf180987#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST He3dad3268adf#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/integration.ts:POST Hfc8f3ecbaae5#1",
-        "api-client:bounded-contexts/catalog/features/source-observations/ui/client-support/review.ts:POST Hfd5a82933793#1"
-      ],
-      "visibleDestination": {
-        "routeId": "integrations",
-        "description": "The Catalog shell client feeds Source Observation workbench actions from scoped API snapshots and uses durable job event streams to correct projection-backed job progress after writes."
-      },
-      "proof": {
-        "fallback": "The client parses initial command-owned job/profile/review/preview snapshots, reconnects durable job streams with last-event-id, retries transient 429/503 stream overloads, and treats sync.required.snapshot as the authoritative durable job snapshot when a stream cannot replay all events. Non-stream workbench commands return the same scoped API snapshot directly.",
-        "tests": [
-          "bounded-contexts/catalog/support/shell-support/api/client.test.ts"
-        ]
-      }
-    },
-    {
       "id": "catalog.alias-review-command-snapshots",
       "owner": "catalog",
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-route:bounded-contexts/catalog/features/alias-equivalence/api/route.ts:POST /commands",
-        "api-client:bounded-contexts/catalog/features/alias-equivalence/ui/client.ts:POST H70c7da49db00#1"
+        "api-route:bounded-contexts/catalog/features/alias-equivalence/api/route.ts:POST /commands"
       ],
       "visibleDestination": {
         "routeId": "integrations",
@@ -2318,8 +2247,7 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-route:bounded-contexts/catalog/features/attention-queue/api/route.ts:POST /commands",
-        "api-client:bounded-contexts/catalog/features/attention-queue/ui/client.ts:POST H739d2b8d9de5#1"
+        "api-route:bounded-contexts/catalog/features/attention-queue/api/route.ts:POST /commands"
       ],
       "visibleDestination": {
         "routeId": "integrations",
@@ -2339,9 +2267,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /commands",
-        "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /propose",
-        "api-client:bounded-contexts/catalog/features/provider-scope-mapping/ui/client.ts:POST Hdcd26315160c#1",
-        "api-client:bounded-contexts/catalog/features/provider-scope-mapping/ui/client.ts:POST H257d20a0ffe1#1"
+        "api-route:bounded-contexts/catalog/features/provider-scope-mapping/api/route.ts:POST /propose"
       ],
       "visibleDestination": {
         "routeId": "scope-coverage-detail",
