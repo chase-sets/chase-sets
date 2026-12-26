@@ -305,10 +305,15 @@ without a wait, and the pass goes on to other accounts.
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
 is on or off. Payments shows it to operators beside any refund creation the processor refuses for
 that payment, and keeps that creation's reservation while the other refund is live, because its
-money went to the card and was never taken off the lot. No command edits a lot, so the operator
-posts a debit Wallet Adjustment for the refunded amount. It comes from available balance, so the
-account can show a negative balance, with payouts blocked, until earnings cover it. The refused
-creation stays held unless the processor fails the other refund.
+money went to the card and was never taken off the lot. No command edits a lot. With no creation
+held, the operator posts a debit Wallet Adjustment for the refunded amount. It comes from available
+balance, so the account can show a negative balance, with payouts blocked, until earnings cover it.
+With a creation held, its reservation already keeps its own amount back, so the adjustment covers
+only the part of the outside refund above that amount. The refused creation stays held unless the
+processor fails the other refund, and the account cannot use what is set aside although part of it
+is owed to it. [#14116 Let an operator settle an outside refund that keeps a refused card refund on hold](https://github.com/chase-sets/chase-sets/issues/14116)
+adds the action that settles both. It must be released before the setting is turned on in
+production.
 
 ### Turning it off again
 
