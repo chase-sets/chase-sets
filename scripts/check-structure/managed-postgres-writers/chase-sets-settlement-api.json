@@ -1,22 +1,26 @@
 {
   "dir": "bounded-contexts/settlement/features/payouts/api/settlement-api",
   "holds": "The native Settlement routes read wallets, payouts, payout setup, review holds and wallet adjustments.",
-  "manifest": "5a91ea1b088c7e0cbae49923b2430851596a1e6c6f25cfca38905fdd0192b8a8",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "manifest": "063279fe41016849e4e8f02a5fff3ca63240ba579e3a3f6fe6e64ac394737cdf",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner"
+  ],
   "consumers": {
     "src/adjustments.rs": "a73c52ef7c6abdb26b58114d052f7a5fb0c51cc25a0e3a17d09e13a922cbcb68",
     "src/holds.rs": "d58edd1fdcec96710ff8a2d7cf7c66a3f76ad1596d32a8766ddb06ea0bf83509",
-    "src/incumbent_tests.rs": "cbbe362c9a10548a7d14e0cef845ab5e7ff7999a80e1e18f5e1c880cf97332b7",
+    "src/incumbent_tests.rs": "e44574ec5abb0a38720e3318eff671b1faad620c11b7339b4ce0fff73379f832",
     "src/lib.rs": "1e45002435de3b6c40a6bd594c5333d46a733527e744729c5323637a5cfe470e",
     "src/money.rs": "5f390e501515f4cd27757364ae833eaf9178eb75616384f33fafeb646d758b82",
     "src/operations.rs": "e0fa86eca9c2383962e6dd6d790e14abcd47434aa511010d6c476c0eb60f0c82",
     "src/page.rs": "b222bb5f15fd7d7655c0f5edc81caa3615379d1f07f5f09b99fdfa6688e369c7",
-    "src/payouts.rs": "56a4f4378b8f0ceaf0cba3448929830cbe38eefc31559d5aed12546a3559bcc5",
+    "src/payouts.rs": "d3681357992b9c5aede1910cb1700de637760e6bd8ed610d384c091ec345f153",
     "src/readiness.rs": "2bdc0ed351cb8ca29028733a893f638d0b7c2968f531a38d0de0dec05b5bfb7a",
     "src/reconciliation.rs": "8288412fd1071d58ee386395c6ef7ba616919891773c3d7e48ae005c1764611a",
-    "src/routes.rs": "3879ce54e4d0009dd5a0ce790fb07ef3e39ba099f54d38ba76c4bc5fe9900184",
+    "src/routes.rs": "06ab206da8dfe58ed236e7e3db6bb220f3ac6cd940e79bd7146e4391a3a1cecb",
     "src/seller.rs": "6302a67600aec2bdc3c5f0f93a8143f9bcbc6eff75059d82e0b43019217c722a",
-    "src/status.rs": "f69d7758e77cd0c821cb53a9bb94f710aca948b53178ec40173fc40e5f916de8",
-    "src/wallet.rs": "b61948670aa59aa004cc8dd8b4b2b4c29dfea7d71397d7392b4c510e4f76c4d0"
+    "src/status.rs": "6f24a07ef307ab275112e72fb99958678eaabe5e351beb20c67c5be5380f1c32",
+    "src/wallet.rs": "852f46a30cc3525f6ebebc42bd90188e9722ca7c5f5c86443e777567227a7837"
   }
 }
