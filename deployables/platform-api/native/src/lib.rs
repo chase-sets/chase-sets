@@ -23,6 +23,7 @@ use relay::Relay;
 pub static CONTEXTS: &[&Context] = &[
     &chase_sets_collections_api::CONTEXT,
     &chase_sets_notifications_api::CONTEXT,
+    &chase_sets_settlement_api::CONTEXT,
 ];
 
 /// The app with the relay outside everything else it does.
