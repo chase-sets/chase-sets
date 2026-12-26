@@ -71,7 +71,66 @@ describe("source observation runtime: bulk review jobs", () => {
     ]);
   });
 
-  it("characterizes reconciliation when no requested deferral units were retained", async () => {
+  it("fails the units of a job that has no event context, one by one, and ends the job", async () => {
+    const harness = createBulkReviewJobHarness(2);
+    (harness.job as { event_context: unknown }).event_context = null;
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+    );
+
+    for (const claimOwnerId of ["worker-1", "worker-2"]) {
+      await expect(services.processNextBulkReviewJob({ claimOwnerId, claimTtlMs: 120_000 })).resolves.toBe(1);
+    }
+
+    expect(harness.job.status).toBe("completed");
+    expect(harness.job.progress).toMatchObject({ phase: "completed", completed: 2, total: 2 });
+    expect(harness.job.result).toMatchObject({ requested: 2, rejected: 0, failed: 2 });
+    expect(harness.job.result?.outcomes).toEqual([
+      expect.objectContaining({ status: "failed", reason: "Source Observation bulk job is missing claim context." }),
+      expect.objectContaining({ status: "failed", reason: "Source Observation bulk job is missing claim context." }),
+    ]);
+    expect(harness.appendedEvents).toEqual([]);
+  });
+
+  it("leaves a job whose units may still be on their way", async () => {
+    const harness = createBulkReviewJobHarness(0, {
+      action: "reject",
+      progressTotal: 3,
+      createdAt: new Date().toISOString(),
+    });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+    );
+
+    await expect(services.processNextBulkReviewJob({ claimOwnerId: "worker-idle", claimTtlMs: 10_000 })).resolves.toBe(
+      0,
+    );
+
+    expect(harness.job.status).toBe("queued");
+    expect(harness.job.progress).toMatchObject({ phase: "queued", total: 3, completed: 0 });
+  });
+
+  it("completes a job whose selection was empty", async () => {
+    const harness = createBulkReviewJobHarness(0, { createdAt: new Date().toISOString() });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+    );
+
+    await expect(services.processNextBulkReviewJob({ claimOwnerId: "worker-idle", claimTtlMs: 10_000 })).resolves.toBe(
+      1,
+    );
+
+    expect(harness.job.status).toBe("completed");
+    expect(harness.job.progress).toMatchObject({ phase: "completed", total: 0, completed: 0 });
+  });
+
+  it("fails a job none of whose units were written", async () => {
     const harness = createBulkReviewJobHarness(0, { action: "defer", progressTotal: 2 });
     harness.job.payload.observationIds.push("obs_one", "obs_two");
     const services = createSourceObservationRuntime(
@@ -87,13 +146,37 @@ describe("source observation runtime: bulk review jobs", () => {
       }),
     ).resolves.toBe(1);
 
-    // The stored requested IDs survive, but nothing was deferred. This is an
-    // incumbent readback, not a safe retry or a cutover acceptance condition.
+    // Nothing was deferred, so the job must not read as done.
     expect(harness.job.payload.observationIds).toEqual(["obs_one", "obs_two"]);
-    expect(harness.job.status).toBe("completed");
-    expect(harness.job.progress).toMatchObject({ phase: "completed", total: 0, completed: 0 });
-    expect(harness.job.result).toMatchObject({ requested: 0, deferred: 0, outcomes: [] });
+    expect(harness.job.status).toBe("failed");
+    expect(harness.job.error_message).toBe("Source Observation bulk job is missing enumerated work units.");
+    expect(harness.job.progress).toMatchObject({ phase: "failed", total: 2, completed: 0 });
+    expect(harness.job.result).toBeNull();
     expect(harness.appendedEvents).toEqual([]);
+  });
+
+  it("completes an old job that has outcomes and no units", async () => {
+    const harness = createBulkReviewJobHarness(0, {
+      status: "running",
+      progressTotal: 2,
+      carriedOutcomes: [
+        { observationId: "obs_carried_1", status: "rejected" },
+        { observationId: "obs_carried_2", status: "rejected" },
+      ],
+    });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+    );
+
+    await expect(services.processNextBulkReviewJob({ claimOwnerId: "worker-idle", claimTtlMs: 10_000 })).resolves.toBe(
+      1,
+    );
+
+    expect(harness.job.status).toBe("completed");
+    expect(harness.job.error_message).toBeNull();
+    expect(harness.job.result).toMatchObject({ requested: 2, rejected: 2, failed: 0 });
   });
 
   it("reconciles terminal bulk review jobs whose stale parent total is no longer reachable", async () => {

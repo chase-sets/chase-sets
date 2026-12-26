@@ -21,6 +21,10 @@ use tokio_postgres::Row;
 /// to, so one whose mappings were not recorded counts as new again.
 const BATCH: usize = 25;
 
+/// How often a batch is written in all when the database could not take it, as after a
+/// deadlock with an operator extension's post.
+const ATTEMPTS: usize = 3;
+
 /// `upsertProviderScopeObservations` of several options of one target. Returns the ids
 /// of those that are new or changed.
 pub(super) const STORE: &str = "WITH listed AS (
@@ -100,13 +104,12 @@ pub(super) const PROPOSALS: &str = "SELECT scope_record_id, scope_kind, name, of
          OR ($3::boolean AND language_editions = '[]'::jsonb))
      ORDER BY first_proposed_at DESC, proposal_id ASC
      LIMIT 2000";
-/// `proposeCanonicalScopeRecord`. Each has a time of its own, though a batch of them
-/// commits together.
+/// `proposeCanonicalScopeRecord`. Those of a batch share its time.
 pub(super) const PROPOSE: &str = "INSERT INTO catalog_scope_record_proposals (
        proposal_id, scope_record_id, product_domain, scope_kind, name, normalized_name,
        official_set_code, release_date, language_editions, parent_external_ids,
        review_status, evidence, first_proposed_at, updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::date, $9::text::jsonb, $10::text::jsonb, 'proposed', $11::text::jsonb, statement_timestamp(), statement_timestamp())
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::date, $9::text::jsonb, $10::text::jsonb, 'proposed', $11::text::jsonb, now(), now())
      ON CONFLICT (proposal_id) DO UPDATE SET
        evidence = CASE
          WHEN catalog_scope_record_proposals.review_status = 'proposed'
@@ -114,7 +117,7 @@ pub(super) const PROPOSE: &str = "INSERT INTO catalog_scope_record_proposals (
          ELSE catalog_scope_record_proposals.evidence
        END,
        updated_at = CASE
-         WHEN catalog_scope_record_proposals.review_status = 'proposed' THEN statement_timestamp()
+         WHEN catalog_scope_record_proposals.review_status = 'proposed' THEN now()
          ELSE catalog_scope_record_proposals.updated_at
        END
      RETURNING scope_record_id, scope_kind, name, official_set_code,
@@ -131,32 +134,54 @@ const LAST: &str =
        LIMIT 1
      ) AS last";
 
-/// Keeps every list, a batch of options at a time. Returns how many it kept.
-pub async fn keep(steps: &mut Steps<'_>, pass: &Pass, listings: &[Listing]) -> Result<i32, Stop> {
-    let mut kept = 0;
-    for listing in listings {
-        let target = &listing.target;
-        // Read once for a target, when its first new or changed option comes.
-        let mut matcher = None;
-        for batch in listing.observations.chunks(BATCH) {
-            if steps.elapsed() >= KEEPING {
-                return Err(Stop::OutOfTime);
-            }
-            steps
-                .on(CATALOG, async |handler: &mut Handler<'_>| {
-                    let changed = store(handler, pass, batch).await?;
-                    let changed: Vec<_> = batch
-                        .iter()
-                        .filter(|observation| changed.contains(&observation.external_id))
-                        .collect();
-                    let candidates = matched(handler, pass, target, &changed, &mut matcher).await?;
-                    map(handler, &candidates).await
-                })
-                .await?;
-            kept += i32::try_from(batch.len()).map_err(|_| Error::State)?;
+/// Keeps every list, a batch of options at a time, and counts in `kept` what it kept.
+pub async fn keep(
+    steps: &mut Steps<'_>,
+    pass: &Pass,
+    listings: &[Listing],
+    kept: &mut i32,
+) -> Result<(), Stop> {
+    for Listing {
+        target,
+        observations,
+    } in listings
+    {
+        for batch in observations.chunks(BATCH) {
+            keep_batch(steps, pass, target, batch).await?;
+            *kept += i32::try_from(batch.len()).map_err(|_| Error::State)?;
         }
     }
-    Ok(kept)
+    Ok(())
+}
+
+/// Keeps a batch, again if the database did not take it, which then kept nothing of it.
+async fn keep_batch(
+    steps: &mut Steps<'_>,
+    pass: &Pass,
+    target: &Target,
+    batch: &[Observation],
+) -> Result<(), Stop> {
+    let mut attempt = 1;
+    loop {
+        if steps.elapsed() >= KEEPING {
+            return Err(Stop::OutOfTime);
+        }
+        let written = steps
+            .on(CATALOG, async |handler: &mut Handler<'_>| {
+                let changed = store(handler, pass, batch).await?;
+                let changed: Vec<_> = batch
+                    .iter()
+                    .filter(|observation| changed.contains(&observation.external_id))
+                    .collect();
+                let candidates = matched(handler, pass, target, &changed).await?;
+                map(handler, &candidates).await
+            })
+            .await;
+        match written {
+            Err(Error::Database) if attempt < ATTEMPTS => attempt += 1,
+            written => return written.map_err(Stop::from),
+        }
+    }
 }
 
 async fn store(
@@ -200,21 +225,17 @@ async fn store(
 /// The mappings to propose for the options that are new or changed
 /// (`matchScopeObservationsToScopeRecords`). One that matches nothing has a scope record
 /// proposed for it.
-async fn matched<'a>(
+async fn matched(
     handler: &Handler<'_>,
     pass: &Pass,
-    target: &'a Target,
+    target: &Target,
     changed: &[&Observation],
-    matcher: &mut Option<Matcher<'a>>,
 ) -> Result<Vec<Candidate>, Error> {
     // No scope record stands for a language.
     if changed.is_empty() || target.scope.kind(target.domain) == Kind::Language {
         return Ok(Vec::new());
     }
-    let matcher = match matcher {
-        Some(matcher) => matcher,
-        None => matcher.insert(competitors(handler, target).await?),
-    };
+    let mut matcher = competitors(handler, target).await?;
     let mut candidates = Vec::new();
     for observation in changed {
         match matcher.candidates(observation) {

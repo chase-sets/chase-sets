@@ -123,6 +123,7 @@ function harness(audit?: McpAuditSink) {
         blocked_count: 0,
         candidates: [{ id: categoryId, label: row.name, status: "draft", outcome: "ready", reason: null }],
       }),
+      resolveSelection: vi.fn<CategoryServices["bulkLifecycle"]["resolveSelection"]>(),
       execute: vi.fn<CategoryServices["bulkLifecycle"]["execute"]>(),
     },
     projectors: [],

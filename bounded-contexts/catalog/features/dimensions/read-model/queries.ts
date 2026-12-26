@@ -6,6 +6,7 @@ import {
   type PgQueryable,
 } from "@chase-sets/event-core-postgres";
 import type { BulkLifecycleRow } from "../../../support/runtime-support/bulk-lifecycle";
+import { catalogFilteredIdsSql } from "../../../support/runtime-support/filtered-ids";
 import { catalogIsoUtcListSql } from "../../../support/runtime-support/iso-utc-timestamp";
 
 export type DimensionRow = Readonly<{
@@ -38,10 +39,7 @@ export type DimensionListParams = ListParams &
     valueKind?: string;
   }>;
 
-export async function listDimensions(
-  db: PgQueryable,
-  params: DimensionListParams = {},
-): Promise<ListResult<DimensionRow>> {
+function dimensionListQuery(params: DimensionListParams) {
   const extraConditions: string[] = [];
   const extraValues: unknown[] = [];
 
@@ -50,14 +48,14 @@ export async function listDimensions(
     extraValues.push(params.valueKind);
   }
 
-  const query = buildFilteredQuery(
-    "catalog_dimensions",
-    params,
-    ["key", "name"],
-    "key ASC",
-    extraConditions,
-    extraValues,
-  );
+  return buildFilteredQuery("catalog_dimensions", params, ["key", "name"], "key ASC", extraConditions, extraValues);
+}
+
+export async function listDimensions(
+  db: PgQueryable,
+  params: DimensionListParams = {},
+): Promise<ListResult<DimensionRow>> {
+  const query = dimensionListQuery(params);
   return executeListQuery<DimensionRow>(
     db,
     query.countSql,
@@ -68,8 +66,12 @@ export async function listDimensions(
 }
 
 export async function listDimensionIds(db: PgQueryable, params: DimensionListParams = {}): Promise<string[]> {
-  const result = await listDimensions(db, { ...params, limit: undefined, offset: undefined });
-  return result.items.map((row) => row.dimension_id);
+  const query = dimensionListQuery(params);
+  const result = await db.query<Pick<DimensionRow, "dimension_id">>(
+    catalogFilteredIdsSql(query.listSql, "dimension_id"),
+    query.countValues,
+  );
+  return result.rows.map((row) => row.dimension_id);
 }
 
 export async function listDimensionBulkRows(
