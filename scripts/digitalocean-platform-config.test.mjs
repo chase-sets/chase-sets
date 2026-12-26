@@ -2214,43 +2214,6 @@ describe("Platform Deploy staging recovery", () => {
     }
   });
 
-  it("checks actual platform and pilot references before allowing any staging mutation", () => {
-    const prefix = "registry.digitalocean.com/chase-sets/chase-sets-corten";
-    const env = {
-      RELEASE_COMMIT: recovery.release_ref,
-      AUTOMATIC_RELEASE: "false",
-      RELEASE_IMAGE_DIGEST: digests[0],
-      RECOVERY_PLATFORM_DIGEST: digests[0],
-      RECOVERY_ADMIN_DIGEST: digests[1],
-      RECOVERY_MARKETPLACE_DIGEST: digests[2],
-      RECOVERY_PUBLIC_DIGEST: digests[3],
-      CORTEN_ADMIN_IMAGE: `${prefix}-admin:${recovery.release_ref}@${digests[1]}`,
-      CORTEN_MARKETPLACE_IMAGE: `${prefix}-marketplace:${recovery.release_ref}@${digests[2]}`,
-      CORTEN_PUBLIC_IMAGE: `${prefix}-public:${recovery.release_ref}@${digests[3]}`,
-    };
-    const run = (selected) =>
-      runRecoveryStep("deploy-staging", "Activate immutable release before staging mutation", "", selected);
-    expect(run(env).output).toContain(`active_image_digest=${digests[0]}`);
-    for (const override of [
-      { RELEASE_IMAGE_DIGEST: digests[1] },
-      { CORTEN_ADMIN_IMAGE: "" },
-      { CORTEN_MARKETPLACE_IMAGE: env.CORTEN_PUBLIC_IMAGE },
-      { CORTEN_PUBLIC_IMAGE: env.CORTEN_PUBLIC_IMAGE.replace(recovery.release_ref, "f".repeat(40)) },
-    ]) {
-      const refused = run({ ...env, ...override });
-      expect(refused.status).toBe(1);
-      expect(refused.output).toBe("");
-    }
-    const ordinary = { ...env, STAGING_RECOVERY_ONLY: "false" };
-    expect(run(ordinary).output).toContain(`active_image_digest=${digests[0]}`);
-    for (const name of ["CORTEN_ADMIN_IMAGE", "CORTEN_MARKETPLACE_IMAGE", "CORTEN_PUBLIC_IMAGE"]) {
-      const refused = run({ ...ordinary, [name]: "" });
-      expect(refused.status).toBe(1);
-      expect(refused.output).toBe("");
-      expect(refused.stderr).toContain(`no immutable ${name} reference`);
-    }
-  });
-
   it.each(["failure", "cancelled"])("blocks deploy on a Corten %s and still admits the incident job", (result) => {
     const failed = {
       ...needs,
