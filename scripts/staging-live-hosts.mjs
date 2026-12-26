@@ -35,8 +35,8 @@ async function requireProtectedCdnRoot(baseUrl, { fetchImpl, sleep, log }) {
     try {
       const response = await fetchImpl(`${baseUrl}/`, { method: "HEAD", signal: AbortSignal.timeout(CDN_TIMEOUT_MS) });
       status = response.status;
-    } catch {
-      status = "none";
+    } catch (error) {
+      status = `none (${error.cause?.code ?? error.name})`;
     }
     log(`Catalog asset CDN root status ${status} on attempt ${attempt}.`);
     if (status === 403) return;

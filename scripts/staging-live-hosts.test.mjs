@@ -41,10 +41,12 @@ async function check(
       started.push({ command: [command, ...args], env: commandEnv });
       return { exit: exits[command] ?? 0 };
     },
-    fetchImpl: async (url, { method }) => {
+    fetchImpl: async (url, { method, signal }) => {
+      expect(signal).toBeInstanceOf(AbortSignal);
       requests.push([method, url]);
       const status = cdn[Math.min(requests.length, cdn.length) - 1];
-      if (status === "error") throw new Error("synthetic network failure");
+      if (status === "error") throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } });
+      if (status === "timeout") throw new DOMException("synthetic", "TimeoutError");
       return { status };
     },
     sleep: async (ms) => sleeps.push(ms),
@@ -149,25 +151,27 @@ describe("staging live hosts", () => {
   });
 
   it("retries the CDN root until it refuses the request", async () => {
-    const result = await check("smoke", { cdn: ["error", 200, 403] });
+    const result = await check("smoke", { cdn: ["error", "timeout", 200, 403] });
 
     expect(result.error).toBeNull();
-    expect(result.sleeps).toEqual([10_000, 10_000]);
+    expect(result.sleeps).toEqual([10_000, 10_000, 10_000]);
     expect(result.lines).toEqual([
-      "Catalog asset CDN root status none on attempt 1.",
-      "Catalog asset CDN root status 200 on attempt 2.",
-      "Catalog asset CDN root status 403 on attempt 3.",
+      "Catalog asset CDN root status none (ENOTFOUND) on attempt 1.",
+      "Catalog asset CDN root status none (TimeoutError) on attempt 2.",
+      "Catalog asset CDN root status 200 on attempt 3.",
+      "Catalog asset CDN root status 403 on attempt 4.",
     ]);
   });
 
   it.each([
     [200, "200"],
-    ["error", "none"],
+    ["error", "none (ENOTFOUND)"],
   ])("stops the release when the CDN root keeps answering %s", async (status, shown) => {
     const result = await check("smoke", { cdn: [status] });
 
     expect(result.error).toBe(`Catalog asset CDN root must stay protected; expected 403, got ${shown}.`);
     expect(result.requests).toHaveLength(12);
+    expect(result.sleeps).toHaveLength(11);
   });
 
   it.each([
