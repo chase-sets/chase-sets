@@ -47,6 +47,9 @@ infrastructure/**/target
 !bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner/**/*.rs
 !bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner/**/Cargo.toml
 !bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner/**/Cargo.lock
+!bounded-contexts/auth/support/ucp-support/agent-webhooks/order-webhook-runner/**/*.rs
+!bounded-contexts/auth/support/ucp-support/agent-webhooks/order-webhook-runner/**/Cargo.toml
+!bounded-contexts/auth/support/ucp-support/agent-webhooks/order-webhook-runner/**/Cargo.lock
 !bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/*.rs
 !bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/Cargo.toml
 !bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/Cargo.lock
@@ -203,6 +206,9 @@ infrastructure/**/target
 !bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/*.rs
 !bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/Cargo.toml
 !bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/Cargo.lock
+!bounded-contexts/commercial-terms/support/runtime-support/policy-document-runner/**/*.rs
+!bounded-contexts/commercial-terms/support/runtime-support/policy-document-runner/**/Cargo.toml
+!bounded-contexts/commercial-terms/support/runtime-support/policy-document-runner/**/Cargo.lock
 !bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner/**/*.rs
 !bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner/**/Cargo.toml
 !bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner/**/Cargo.lock
@@ -431,6 +437,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/offer-payment-authorization/integrations/payments/payment-instrument-runner/**/*.rs
+!bounded-contexts/marketplace/features/offer-payment-authorization/integrations/payments/payment-instrument-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/offer-payment-authorization/integrations/payments/payment-instrument-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/*.rs
 !bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/Cargo.lock
@@ -622,6 +631,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner/**/*.rs
 !bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner/**/Cargo.lock
+!bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner/**/*.rs
+!bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner/**/Cargo.toml
+!bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner/**/*.rs
 !bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner/**/Cargo.lock
@@ -756,6 +768,7 @@ bounded-contexts/auth/support/auth-support/identity-invitation-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-membership-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-user-runner/**/target
 bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner/**/target
+bounded-contexts/auth/support/ucp-support/agent-webhooks/order-webhook-runner/**/target
 bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner/**/target
 bounded-contexts/catalog/features/alias-equivalence/read-model/alias-runner/**/target
 bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner/**/target
@@ -808,6 +821,7 @@ bounded-contexts/collections/features/saved-lists/read-model/saved-list-runner/*
 bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner/**/target
 bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-runner/**/target
 bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner/**/target
+bounded-contexts/commercial-terms/support/runtime-support/policy-document-runner/**/target
 bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner/**/target
 bounded-contexts/customer-feedback/features/cases/integrations/case-reaction-runner/**/target
 bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner/**/target
@@ -884,6 +898,7 @@ bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-
 bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-runner/**/target
 bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/target
+bounded-contexts/marketplace/features/offer-payment-authorization/integrations/payments/payment-instrument-runner/**/target
 bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/target
 bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/target
 bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner/**/target
@@ -947,6 +962,7 @@ bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-ru
 bounded-contexts/pricing/features/market-rollups/read-model/market-rollups-runner/**/target
 bounded-contexts/pricing/features/market-trades/integrations/source/market-trades-runner/**/target
 bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner/**/target
+bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/inventory-input-runner/**/target

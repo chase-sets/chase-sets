@@ -173,7 +173,7 @@ type SellerShipmentActionInput = Readonly<{
   shipmentId: string;
   sellerAccountId: string;
   packageCount?: number;
-  serviceLevel?: string;
+  serviceLevel?: string | null;
   sender?: PostageAddress | null;
   recipient?: PostageAddress | null;
   overrideReason?: string | null;
@@ -219,7 +219,7 @@ async function runSellerShipmentAction(
       {
         shipmentId: input.shipmentId,
         sellerAccountId: input.sellerAccountId,
-        serviceLevel: input.serviceLevel ?? "USPS_GROUND_ADVANTAGE",
+        serviceLevel: input.serviceLevel,
         sender: input.sender,
         recipient: input.recipient,
         overrideReason: input.overrideReason,
@@ -356,7 +356,7 @@ export function createFulfillmentShipmentMcpHandlers(
         action: "buy-label",
         shipmentId: readMcpTypedIdArgument(args, "shipmentId", "shp"),
         sellerAccountId: scopedActor.accountId,
-        serviceLevel: readMcpStringArgument(args, "serviceLevel") ?? "USPS_GROUND_ADVANTAGE",
+        serviceLevel: readMcpStringArgument(args, "serviceLevel"),
         sender: readAddress(args.sender, "sender"),
         recipient: readAddress(args.recipient, "recipient"),
         overrideReason: readMcpStringArgument(args, "overrideReason"),
@@ -405,7 +405,7 @@ export function createFulfillmentShipmentMcpHandlers(
           shipmentId: readMcpTypedIdArgument(args, "shipmentId", "shp"),
           sellerAccountId: scopedActor.accountId,
           packageCount: readOptionalPositiveInteger(args, "packageCount", 1),
-          serviceLevel: readMcpStringArgument(args, "serviceLevel") ?? "USPS_GROUND_ADVANTAGE",
+          serviceLevel: readMcpStringArgument(args, "serviceLevel"),
           sender: readAddress(args.sender, "sender"),
           recipient: readAddress(args.recipient, "recipient"),
           overrideReason: readMcpStringArgument(args, "overrideReason"),
