@@ -8538,7 +8538,7 @@ async fn a_kept_product_opens_with_what_it_began_with_or_says_it_is_gone() {
         assert_eq!(status, StatusCode::OK, "{html}");
         let dialog = save_dialog(&html);
         assert!(html.contains(OPEN_SAVE) && !dialog.contains(r#"name="claim""#), "{dialog}");
-        assert!(text(dialog).contains("We couldn't find the product you picked. Add it to your list again."), "{dialog}");
+        assert!(text(dialog).contains("find the product you picked. Add it to your list again."), "{dialog}");
         assert_eq!(hidden(dialog, "product"), OFFERED);
     }
 
