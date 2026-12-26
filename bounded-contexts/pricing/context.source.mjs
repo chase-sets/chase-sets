@@ -158,7 +158,7 @@ export const contextManifest = {
     "forecast-ledger",
     "pricing-health",
   ],
-  allowedSupportDirectories: ["request-support", "route-support", "runtime-support"],
+  allowedSupportDirectories: ["request-support", "runtime-support"],
   publicExports: [".", "./context", "./server", "./test-support", "./integration/link-intents"],
   allowedContextDependencies: [
     "@chase-sets/channels",
@@ -671,10 +671,7 @@ export const contextManifest = {
         },
       },
       proof: {
-        tests: [
-          "bounded-contexts/pricing/features/repricing-policies/ui/policy-editor-drawer.test.tsx",
-          "bounded-contexts/pricing/features/repricing-policies/api/route.test.ts",
-        ],
+        tests: ["bounded-contexts/pricing/features/repricing-policies/api/route.test.ts"],
       },
     },
     {
@@ -822,26 +819,6 @@ export const contextManifest = {
       },
     },
     bulkRepriceIngestion.mutationConsistencyEntry,
-    {
-      id: "pricing.account-repricing-job-correction",
-      owner: "pricing",
-      risk: "important",
-      strategy: "snapshot-return",
-      surfaces: [
-        "post-form:bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.tsx:H2df726441e2a#2",
-      ],
-      visibleDestination: {
-        routeId: "account-repricing",
-        description:
-          "The account repricing page renders the active durable job snapshot, pauses recommendation controls while it is queued or running, and the SSE terminal path reloads the recommendation list.",
-      },
-      proof: {
-        authoritativeResponse:
-          "The route action redirects with jobId, the loader fetches the durable job snapshot, and the list page disables refresh/apply/dismiss controls until terminal status triggers a page refetch.",
-        tests: ["bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.test.tsx"],
-      },
-    },
     {
       id: "pricing.economics-resolution-observation",
       owner: "pricing",
@@ -1085,12 +1062,6 @@ export const contextManifest = {
         "repricing-policies",
       ],
       crossCuttingRuntimeComposition: true,
-    },
-    "route-support": {
-      classification: "support",
-      purpose:
-        "Provide the bulk-reprice-ingestion slice's route loader/action modules (m113 #4328) so the route module itself stays a thin re-export.",
-      expectedConsumers: ["routes"],
     },
     routes: {
       classification: "routes",

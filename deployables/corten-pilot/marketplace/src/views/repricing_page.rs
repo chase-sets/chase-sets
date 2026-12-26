@@ -1285,7 +1285,8 @@ pub(super) fn goal(t: RepricingMsg, id: &str, parameters: &std::collections::BTr
         "cash-target" => t
             .goal_cash_target(crate::text::repricing_msg::GoalCashTarget { amount: &at("amount"), days: &at("days") })
             .to_string(),
-        other => other.to_owned(),
+        // A goal Pricing added since: a seller never reads its id.
+        _ => t.health_goals_label_generic().to_owned(),
     }
 }
 

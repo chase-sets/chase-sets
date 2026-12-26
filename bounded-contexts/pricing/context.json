@@ -239,7 +239,6 @@
   ],
   "allowedSupportDirectories": [
     "request-support",
-    "route-support",
     "runtime-support"
   ],
   "publicExports": [
@@ -899,7 +898,6 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/pricing/features/repricing-policies/ui/policy-editor-drawer.test.tsx",
           "bounded-contexts/pricing/features/repricing-policies/api/route.test.ts"
         ]
       }
@@ -1060,9 +1058,7 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/pricing/features/bulk-reprice-ingestion/api/route.ts:POST /",
-        "api-route:bounded-contexts/pricing/features/bulk-reprice-ingestion/api/route.ts:POST /jobs/:jobId/cancel",
-        "post-form:bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/bulk-reprice-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/pricing/features/bulk-reprice-ingestion/ui/bulk-reprice-page.tsx:H5572ea7ef0df#1"
+        "api-route:bounded-contexts/pricing/features/bulk-reprice-ingestion/api/route.ts:POST /jobs/:jobId/cancel"
       ],
       "visibleDestination": {
         "routeId": "account-bulk-reprice",
@@ -1073,26 +1069,6 @@
         "tests": [
           "bounded-contexts/pricing/features/bulk-reprice-ingestion/tests/bulk-reprice-ingestion.db.test.ts",
           "deployables/corten-pilot/marketplace/src/tests.rs"
-        ]
-      }
-    },
-    {
-      "id": "pricing.account-repricing-job-correction",
-      "owner": "pricing",
-      "risk": "important",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "post-form:bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.tsx:H2df726441e2a#2"
-      ],
-      "visibleDestination": {
-        "routeId": "account-repricing",
-        "description": "The account repricing page renders the active durable job snapshot, pauses recommendation controls while it is queued or running, and the SSE terminal path reloads the recommendation list."
-      },
-      "proof": {
-        "authoritativeResponse": "The route action redirects with jobId, the loader fetches the durable job snapshot, and the list page disables refresh/apply/dismiss controls until terminal status triggers a page refetch.",
-        "tests": [
-          "bounded-contexts/pricing/features/recommendations/ui/recommendation-list-page.test.tsx"
         ]
       }
     },
@@ -1425,13 +1401,6 @@
         "repricing-policies"
       ],
       "crossCuttingRuntimeComposition": true
-    },
-    "route-support": {
-      "classification": "support",
-      "purpose": "Provide the bulk-reprice-ingestion slice's route loader/action modules (m113 #4328) so the route module itself stays a thin re-export.",
-      "expectedConsumers": [
-        "routes"
-      ]
     },
     "routes": {
       "classification": "routes",

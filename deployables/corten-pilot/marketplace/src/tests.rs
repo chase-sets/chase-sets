@@ -19638,6 +19638,48 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("GET", "/pol_4") => Json(repricing_preset_stand()).into_response(),
         ("GET", "/pol_5") => Json(repricing_suggested_stand()).into_response(),
         ("GET", "/pol_6") => Json(repricing_category_stand()).into_response(),
+        ("GET", "/pol_7") => {
+            let mut policy = repricing_policy_stand();
+            policy["policyId"] = json!("pol_7");
+            policy["rules"][1]["directive"]["anchorChain"][0]["goalId"] = json!("next-gen");
+            Json(policy).into_response()
+        }
+        // A row for each way a price can start, and for the outcomes and limits no other row has.
+        ("GET", "/pol_7/activity") => {
+            let ask = json!([{ "source": "lowest-competing-ask", "state": "absent" }]);
+            let starts = [
+                ("lowest-competing-ask", "hard-ask", json!([]), json!([])),
+                ("comp-percentile", "hard-ask", json!([]), json!([])),
+                ("lowest-competing-ask", "any-ask", json!([]), json!([])),
+                ("lowest-competing-ask", "any-ask", json!([]), json!(["band-binding"])),
+                ("market-estimate", "market-estimate", ask, json!([])),
+                ("last-sold", "last-sold", json!([]), json!([])),
+                ("curve-objective", "curve-objective", json!([]), json!([])),
+            ];
+            let rows: Vec<Value> = starts
+                .into_iter()
+                .enumerate()
+                .map(|(at, (source, stratum, exhausted, flags))| {
+                    let (outcome, skip) = match at {
+                        0 => ("pause-requested", Value::Null),
+                        1 => ("skipped", json!("hopeless-forecast-hold")),
+                        _ => ("changed", Value::Null),
+                    };
+                    let id = format!("lst_{at}");
+                    json!({
+                        "listingId": id, "listing": { "status": "unavailable" }, "evaluationId": format!("ev_{id}"),
+                        "policyId": "pol_7", "productKey": { "catalogItemId": "ci_1", "productId": "p_1" },
+                        "evaluatedAt": "2026-10-29T08:00:00.000Z",
+                        "trace": { "listingId": id, "ruleIndex": 1, "outcome": outcome, "skipReason": skip,
+                                   "anchor": { "source": source, "stratum": stratum }, "exhaustedAnchors": exhausted,
+                                   "flags": flags, "clamps": { "evidenceFloor": at == 0 }, "targetPriceAmount": "9.80",
+                                   "currentPriceAmount": "10.00" },
+                        "floorBindingSince": null, "frozenUntil": null, "affectedListingCount": 0,
+                    })
+                })
+                .collect();
+            Json(json!({ "rows": rows, "next": null, "filterCounts": { "changed": 5 } })).into_response()
+        }
         ("GET", "/pol_2") if waits_for(headers).as_deref() == Some("43") => refusal(StatusCode::NOT_FOUND, "not_found", "Not yet."),
         ("GET", "/pol_1/activity") => {
             let query = uri.query().unwrap_or_default();
@@ -20562,6 +20604,32 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, _) = pilot.send(get("/account/desk/repricing/pol_9", Some("pricer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Pricing answers with codes for the goal, the starting price and the outcome. The page says each in words.
+#[tokio::test]
+async fn a_policys_goal_and_activity_are_words_and_never_pricings_codes() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/desk/repricing/pol_7", Some("pricer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html).replace("&#39;", "'");
+    for expected in [
+        "Pricing goal: Market-evidence pricing goal",
+        "Lowest listing priced by hand",
+        "A percentile of listings priced by hand",
+        "Lowest listing, raised to your limit",
+        "Market estimate, as no listings are priced by hand",
+        "Last sold price",
+        "Priced from your pricing goal",
+        "Pause requested",
+        "Price kept: a sale looks unlikely soon",
+        "Raised to the market limit",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    for code in ["next-gen", "hard-ask", "any-ask", "band-binding", "curve-objective", "hopeless", "pause-requested"] {
+        assert!(!words.contains(code), "{code}: {words}");
+    }
 }
 
 /// A row is about a listing, so it says what the listing sells and opens it, and never its id.

@@ -1,6 +1,3 @@
-// @vitest-environment jsdom
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { cleanup, render, screen } from "@testing-library/react";
 import { createRoutesStub } from "react-router";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -29,7 +26,6 @@ import {
   comparisonTestServices,
   createComparisonPolicy,
 } from "./goal-comparison-db-fixture";
-import { PricingHealthPage } from "../ui/page";
 import { pricingApi } from "../../../support/request-support/api-client";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
