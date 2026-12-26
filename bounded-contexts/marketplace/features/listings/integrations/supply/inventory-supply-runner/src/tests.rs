@@ -224,6 +224,16 @@ fn shipped_units_reconcile_when_their_hold_ends() {
     let shipped = planned("inventory.item.adjusted", shipped);
     assert_eq!(shipped.first.values, some(&["inv_1", "-2", AT, "7"]));
     assert_eq!(shipped.then, Then::Nothing);
+    for reason in [
+        json!(null),
+        json!(5),
+        json!(["sale-consumed"]),
+        json!("count"),
+    ] {
+        let other = json!({ "itemId": "inv_1", "quantityDelta": -2, "reasonCode": reason });
+        let other = planned("inventory.item.adjusted", other);
+        assert_eq!(other.then, Then::Reconcile(Some("inv_1".into())));
+    }
 }
 
 #[test]
