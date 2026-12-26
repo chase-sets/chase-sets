@@ -8,8 +8,11 @@ use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
 use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
+use chase_sets_channels_drift_runner::postgres as channel_drift;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
 use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
+use chase_sets_channels_tcgplayer_order_runner::postgres as tcgplayer_orders;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
 use chase_sets_discovery_google_shopping_sync_runner::postgres::{
@@ -130,6 +133,9 @@ jobs! {
     "job:discovery.google-shopping-incremental-sync-jobs.lane-1" => google_lanes::run_incremental_sync, IncrementalSync;
     "job:discovery.google-shopping-diagnostics-jobs.lane-1" => google_lanes::run_diagnostics_refresh, DiagnosticsRefresh;
     "channels-order-fulfillment-observations" => order_observations::run_order_observations, OrderObservations;
+    "channels-tcgplayer-orders" => tcgplayer_orders::run_tcgplayer_orders, TcgplayerOrders, FURTHER;
+    "channels-live-export-snapshots" => live_exports::run_live_export_snapshots, LiveExportSnapshots, FURTHER;
+    "channels-drift-reconciliation" => channel_drift::run_drift_reconciliation, DriftReconciliation;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;

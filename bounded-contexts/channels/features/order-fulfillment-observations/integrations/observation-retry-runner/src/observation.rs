@@ -358,7 +358,7 @@ pub fn instant(text: &str) -> Result<Option<i64>, Stop> {
 }
 
 /// `RFC_3339_WITH_ZONE`: its numbers, its fraction with the point, its zone.
-fn rfc3339(text: &str) -> Option<([i64; 6], &str, &str)> {
+pub fn rfc3339(text: &str) -> Option<([i64; 6], &str, &str)> {
     let head = text.get(..19)?.as_bytes();
     let mut civil = [0; 6];
     for (slot, (from, len)) in

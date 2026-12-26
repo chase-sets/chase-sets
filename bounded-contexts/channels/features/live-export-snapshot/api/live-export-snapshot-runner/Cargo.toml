@@ -1,0 +1,42 @@
+[package]
+name = "chase-sets-channels-live-export-snapshot-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-desired-state-runner/native-postgres",
+  "chase-sets-channels-observation-retry-runner/native-postgres",
+  "chase-sets-inventory-channel-sku-read-port/native-postgres",
+  "chase-sets-inventory-live-export-checker/native-postgres",
+  "chase-sets-marketplace-inbound-clamp-releaser/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chrono",
+  "dep:tokio",
+  "dep:tokio-postgres",
+  "dep:url",
+]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# What a connector sent in one kind, page by page.
+chase-sets-channels-observation-retry-runner = { path = "../../../order-fulfillment-observations/integrations/observation-retry-runner" }
+# Has a listing manage the one the seller already had, and records what came of a change.
+chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner" }
+# Opens and reads what Inventory knows of each SKU.
+chase-sets-inventory-channel-sku-read-port = { path = "../../../../../inventory/features/channel-sku-links/api/channel-sku-read-port" }
+# Queues Inventory's own check of an export.
+chase-sets-inventory-live-export-checker = { path = "../../../../../inventory/features/import-batches/api/live-export-checker" }
+# Puts back on sale what an ended manual sync still holds paused.
+chase-sets-marketplace-inbound-clamp-releaser = { path = "../../../../../marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1", "with-chrono-0_4"] }
+tokio = { version = "1", features = ["rt", "macros"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "channels_live_export_snapshots_parity"
+required-features = ["native-postgres"]

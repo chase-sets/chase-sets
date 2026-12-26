@@ -342,7 +342,7 @@ export async function getPaymentById(db: PgQueryable, paymentId: string): Promis
 
 /**
  * Payments of the order that were captured or that the processor could still capture, a declined one included.
- * `includeEnded` adds the cancelled ones and the ones whose creation was rejected.
+ * `includeEnded` adds the cancelled ones, the ones whose creation was rejected and a declined one without a page yet.
  */
 export async function listPaymentIdsForOrderDeadline(
   db: PgQueryable,
@@ -353,7 +353,8 @@ export async function listPaymentIdsForOrderDeadline(
   const result = await db.query<{ payment_id: string }>(
     `SELECT payment_id
      FROM payments_payment_creation_reservations
-     WHERE status = 'active' AND buyer_account_id = $2 AND order_ids ? $1
+     WHERE (status = 'active' OR ($4::boolean AND status = 'failed'))
+       AND buyer_account_id = $2 AND order_ids ? $1
      UNION
      SELECT payment.payment_id
      FROM payments_payment_orders AS link
@@ -538,11 +539,12 @@ export async function getActivePaymentByOrderSet(
   return row ? mapPaymentRow(row) : null;
 }
 
+/** `includeRecordedEnded` adds a reservation that has ended if its payment was recorded. */
 export async function getActivePaymentCreationReservationBySource(
   db: PgQueryable,
   sourceContext: string,
   sourceReferenceId: string,
-  includeRecordedFailures = false,
+  includeRecordedEnded = false,
 ): Promise<PaymentCreationReservationRow | null> {
   const result = await db.query<PaymentCreationReservationRawRow>(
     `SELECT
@@ -558,14 +560,14 @@ export async function getActivePaymentCreationReservationBySource(
      FROM payments_payment_creation_reservations
      WHERE source_context = $1
        AND source_reference_id = $2
-       AND (status = 'active' OR ($3 AND status = 'failed' AND EXISTS (
+       AND (status = 'active' OR ($3 AND EXISTS (
          SELECT 1 FROM payments_provider_operations AS operation
          WHERE operation.operation_key = 'payment:' || payments_payment_creation_reservations.payment_id || ':create'
            AND operation.creation_protocol = 'record-before-send'
        )))
      ORDER BY created_at ASC, payment_id ASC
      LIMIT 1`,
-    [sourceContext, sourceReferenceId, includeRecordedFailures],
+    [sourceContext, sourceReferenceId, includeRecordedEnded],
   );
 
   const row = result.rows[0];

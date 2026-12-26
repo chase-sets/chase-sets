@@ -1,0 +1,38 @@
+# Inventory channel SKU read port
+
+What Channels' live export job tells and asks Inventory about a seller's channel
+SKUs. It is a library: the job calls it in a pass of its own, on the shared runner's
+`Steps`. It has no lease, checkpoint, schedule or entry point.
+
+- `postgres::note` is `noteListedSkus`. It opens a link for each SKU an export
+  lists that is new, or that the export says something else of, 5,000 at a time. Each
+  part locks the SKUs' fences first, in SKU order, so it waits for a stock commit of
+  the same SKUs and such a commit waits for it. An export older than one already
+  noted opens nothing. Then it opens the foils again that were held out until Catalog
+  had their Item. The caller says how far into its pass another part may begin, and
+  notes an export again that has more.
+- `postgres::decided` is `readDecidedChannelSkuProducts`: which product each settled
+  SKU is, or that the seller ignored it.
+
+## Grants
+
+The parity spec of the job that calls it grants exactly these, on Inventory:
+
+- SELECT, INSERT and UPDATE on `inventory_channel_sku_links`,
+  `inventory_channel_sku_fences` and `inventory_channel_sku_listing_marks`.
+- SELECT on `inventory_catalog_items` and
+  `inventory_catalog_external_catalog_item_references`.
+
+## Differences from the incumbent
+
+- The foils are read and opened again in one transaction. The incumbent reads them
+  outside one.
+- The caller names each SKU once. The incumbent takes one that is named twice with the
+  same evidence; Channels never sends it that.
+
+## Evidence
+
+The unit tests compare the digests with the incumbent's for the same text, and pin its
+statements, its names for a foil and the functions that are translated here. Against a
+database it is proven through its caller, by
+`live-export-snapshots-native-runner-parity.db.test.ts` in Channels.

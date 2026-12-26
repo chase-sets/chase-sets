@@ -166,14 +166,15 @@ fn stopped(stop: Stop) -> Error {
     }
 }
 
-/// `createMarketplaceSystemContext`: the fact's own tenant, audit and trace are
-/// left behind.
+/// `createMarketplaceSystemContext`: Marketplace's own user acts under the
+/// tenant every listing of a seller is stored under. The fact's own tenant, audit
+/// and trace are left behind.
 pub fn system(account: &str) -> Context {
     Context {
         audit: Audit {
             performed_by_user_id: "usr_marketplace_system".into(),
             for_account_id: account.into(),
-            tenant_id: "tnt_marketplace_system".into(),
+            tenant_id: "tnt_identity".into(),
         },
         trace_id: None,
         span_id: None,
@@ -364,15 +365,68 @@ async fn recovery(handler: &Handler<'_>, held: &Held) -> Result<Recovers, Error>
     if listing::away(&seller).map_err(stopped)? {
         return Ok(Recovers::Waits("seller-away"));
     }
+    let now = now()?;
+    let Some(evidence) = evidence(handler, listing, history, price, &now).await? else {
+        return Ok(Recovers::Waits("publication-unavailable"));
+    };
+    if !evidence.ready {
+        return Ok(Recovers::Waits("evidence-incomplete"));
+    }
+    if !listing.certified() {
+        return Ok(Recovers::Waits("publication-unavailable"));
+    }
+    Ok(Recovers::Publish([
+        refreshed(evidence.requirements),
+        published(listing, &now),
+    ]))
+}
+
+/// What the policy in force asks of a listing, and whether its photos and its
+/// seller satisfy it.
+pub struct Evidence {
+    /// `ListingEvidenceRequirementSnapshot`.
+    pub requirements: Value,
+    pub ready: bool,
+}
+
+/// `RefreshListingEvidenceRequirements`.
+pub fn refreshed(requirements: Value) -> Decided {
+    Decided {
+        kind: REFRESHED,
+        payload: json!({ "evidenceRequirements": requirements }),
+    }
+}
+
+/// `PublishListing` at `now`.
+pub fn published(listing: &Listing, now: &str) -> Decided {
+    Decided {
+        kind: PUBLISHED,
+        payload: json!({
+            "listingId": listing.id,
+            "sellerAccountId": listing.account,
+            "publishedAt": now,
+        }),
+    }
+}
+
+/// `resolveEvidenceRequirementsForListing` and `evaluateListingReadiness` at
+/// `now`, for the listing `history` was folded into. `None` where the incumbent
+/// throws because it cannot tell what the listing needs.
+pub async fn evidence(
+    handler: &Handler<'_>,
+    listing: &Listing,
+    history: &[Fact],
+    price: &str,
+    now: &str,
+) -> Result<Option<Evidence>, Error> {
     let named = |id: &Option<String>| id.clone().filter(|id| !id.is_empty());
     let (Some(catalog_item), Some(product)) =
         (named(&listing.catalog_item), named(&listing.product))
     else {
-        return Ok(Recovers::Waits("publication-unavailable"));
+        return Ok(None);
     };
 
-    let now = now()?;
-    let Parsed::Ms(at) = time::parse(&now) else {
+    let Parsed::Ms(at) = time::parse(now) else {
         return Err(Error::State);
     };
     let catalog = read(handler, CATALOG, &catalog_item).await?;
@@ -401,31 +455,16 @@ async fn recovery(handler: &Handler<'_>, held: &Held) -> Result<Recovers, Error>
         reviews,
         badges: &badges,
     };
-    let snapshot = policy.snapshot(&document, &facts, &now).map_err(stopped)?;
+    let snapshot = policy.snapshot(&document, &facts, now).map_err(stopped)?;
     let Some(snapshot) = snapshot else {
-        return Ok(Recovers::Waits("publication-unavailable"));
+        return Ok(None);
     };
     let photos = readiness::photos(history).map_err(stopped)?;
-    if !readiness::ready(&snapshot.requirements, &photos, reviews, &badges, at).map_err(stopped)? {
-        return Ok(Recovers::Waits("evidence-incomplete"));
-    }
-    if !listing.certified() {
-        return Ok(Recovers::Waits("publication-unavailable"));
-    }
-    Ok(Recovers::Publish([
-        Decided {
-            kind: REFRESHED,
-            payload: json!({ "evidenceRequirements": snapshot.stored }),
-        },
-        Decided {
-            kind: PUBLISHED,
-            payload: json!({
-                "listingId": listing.id,
-                "sellerAccountId": listing.account,
-                "publishedAt": now,
-            }),
-        },
-    ]))
+    let ready = readiness::ready(&snapshot.requirements, &photos, reviews, &badges, at);
+    Ok(Some(Evidence {
+        requirements: snapshot.stored,
+        ready: ready.map_err(stopped)?,
+    }))
 }
 
 /// `resolvePolicy` at `at`, in milliseconds: the first active document whose
