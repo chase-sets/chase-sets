@@ -877,8 +877,7 @@
       "source": {
         "routeIds": ["search", "category", "item-detail"],
         "actions": ["Commit Saved List addition and reopen picker"],
-        "command": "Collections Saved List create-and-add or add command",
-        "helperUses": []
+        "command": "Collections Saved List create-and-add or add command"
       },
       "destination": {
         "routeIds": ["search", "category", "item-detail"],
@@ -1279,7 +1278,7 @@
     "client-support": {
       "classification": "support",
       "purpose": "Provide reusable client-support assets shared by discovery-owned features and composition seams.",
-      "expectedConsumers": ["browse", "google-shopping-operations", "item-detail", "search"]
+      "expectedConsumers": ["google-shopping-operations", "item-detail", "search"]
     },
     "item-support": {
       "classification": "support",
