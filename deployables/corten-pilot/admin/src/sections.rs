@@ -1,9 +1,8 @@
-//! admin-web's home and section homes. The home (`routes/index.tsx`) lists the sections the
-//! staff member may open, and sends someone with exactly one straight to it. Each section home
-//! (`routes/{commerce,growth,support,platform}-home.tsx`, `createAdminSectionHomeLoader`) sends
-//! them to the first page of the section's nav they may see, and answers 403 when they may see
-//! none. Access's home is a page of its own (`crate::access`), and Catalog's opens on the
-//! dimensions (`crate::catalog`).
+//! The admin's home and section homes. The home lists the sections the staff member may open, and
+//! sends someone with exactly one straight to it. Each section home (Commerce, Growth, Support and
+//! Platform) sends them to the first page of the section's nav they may see, and answers 403 when
+//! they may see none. Access's home is a page of its own (`crate::access`), and Catalog's opens on
+//! the dimensions (`crate::catalog`).
 //!
 //! | Route | Answers | Needs |
 //! |---|---|---|

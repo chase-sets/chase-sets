@@ -179,8 +179,8 @@ pub async fn call_written<T: DeserializeOwned>(
     sent(caller, caller.request(Http::POST, path, AUTH), client, body).await
 }
 
-/// An auth call only a host may make (the guest checkout's claim, `createInternalAuthRequestApiClient`):
-/// the same call with the platform's internal capability.
+/// An auth call only a host may make (the guest checkout's claim): the same call with the
+/// platform's internal capability.
 pub async fn call_internal<T: DeserializeOwned>(
     caller: &Caller<'_>,
     client: Option<ClientIp>,
@@ -190,9 +190,8 @@ pub async fn call_internal<T: DeserializeOwned>(
     sent(caller, caller.request_internal(Http::POST, path, AUTH), client, body).await
 }
 
-/// An auth read only a host may make (a guest checkout's own contact,
-/// `createInternalAuthRequestApiClient`'s `GET`): the read with the platform's internal capability
-/// and the browser's address, which Auth's per-address limiter counts.
+/// An auth read only a host may make (a guest checkout's own contact): the read with the platform's
+/// internal capability and the browser's address, which Auth's per-address limiter counts.
 pub async fn read_internal<T: DeserializeOwned>(
     caller: &Caller<'_>,
     client: Option<ClientIp>,

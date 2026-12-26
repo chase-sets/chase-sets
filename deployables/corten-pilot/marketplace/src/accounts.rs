@@ -1,7 +1,6 @@
-//! An account's public page (discovery's `routes/public-account.tsx`), to anyone:
-//! `/accounts/{slug}`, the account's standing, its feedback as a seller and as a buyer, a page of
-//! its reviews (by role), and a page of its active listings. Report review is the one form, and only an
-//! account may send it.
+//! An account's public page, to anyone: `/accounts/{slug}`, the account's standing, its feedback as
+//! a seller and as a buyer, a page of its reviews (by role), and a page of its active listings.
+//! Report review is the one form, and only an account may send it.
 //!
 //! | Form | Posts to | Then |
 //! |---|---|---|

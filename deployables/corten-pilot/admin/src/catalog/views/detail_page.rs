@@ -67,7 +67,7 @@ pub fn Part<'a, C: Render>(title: &'a str, description: &'a str, children: C) ->
     }
 }
 
-/// A status change the record's status allows (`Transition` in lifecycle-controls.tsx).
+/// A status change the record's status allows.
 #[derive(Clone, Copy)]
 pub struct Transition {
     pub action: &'static str,

@@ -4251,8 +4251,8 @@ const CENTER: &str = "/api/notifications/center";
 const PREFERENCES: &str = "/api/notifications/preferences";
 const PRODUCT_ALERTS: &str = "/api/marketplace/account/product-alerts";
 
-/// The notification center's calls (`notifications/client.ts`), and the account's Product alerts,
-/// which Discovery owns (its `/account/product-alerts` routes).
+/// The notification center's calls, and the account's Product alerts, which Discovery owns (its
+/// `/account/product-alerts` routes).
 pub trait Notifications {
     /// The newest 25 web notifications, read ones too, as marketplace's loader reads them.
     async fn feed(&self) -> Result<Feed, ApiError>;
@@ -5007,10 +5007,9 @@ pub struct LabelAddress {
 }
 
 impl LabelPurchase {
-    /// The body marketplace's route sends (`account-sale-shipment.tsx`): every address field as a
-    /// string (an empty country is `US`), the reason as typed (empty too), and each size as `Number()` reads
-    /// it, an empty one as the form's default (7, 5, 1 and 4) and one that is not a number as
-    /// `null`.
+    /// The body Fulfillment's API takes: every address field as a string (an empty country is
+    /// `US`), the reason as typed (empty too), and each size as `Number()` reads it, an empty one
+    /// as the form's default (7, 5, 1 and 4) and one that is not a number as `null`.
     pub fn body(&self) -> serde_json::Value {
         use serde_json::{Value, json};
         let mut body = serde_json::Map::new();

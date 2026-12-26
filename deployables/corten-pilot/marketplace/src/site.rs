@@ -1,11 +1,11 @@
-//! marketplace-web's host files (`app/routes.ts`): `robots.txt`, the sitemap index and its pages
-//! (`sitemap.ts`, `sitemap-entity.ts`: the static pages, then Discovery's public pages of each kind
-//! in pages of 5,000), the favicon at both addresses (`favicon-svg.ts`, `favicon.ts`, the design
-//! system's `chaseSetsLogoSvg`, compiled in from `favicon.svg`, which scripts/export.mjs writes),
-//! marketplace's fallback pictures under `/fake-cdn/assets/` (committed in `fake-cdn/assets`, as
-//! marketplace-web's `public/fake-cdn/assets`), Chrome's devtools probe, and the offline page the service worker
-//! keeps (`offline.tsx`). The web app manifest and the service worker are Corten's (`App::pwa`,
-//! see `app::pwa`); `/health/live` and `/health/ready` are Corten's own.
+//! The site's own files: `robots.txt`, the sitemap index and its pages (the static pages, then
+//! Discovery's public pages of each kind in pages of 5,000), the favicon at both addresses (the
+//! design system's `chaseSetsLogoSvg`, compiled in from `favicon.svg`, which scripts/export.mjs
+//! writes), marketplace's fallback pictures under `/fake-cdn/assets/` (committed in
+//! `fake-cdn/assets`, as marketplace-web's `public/fake-cdn/assets`), Chrome's devtools probe, and
+//! the offline page the service worker keeps (`offline.tsx`). The web app manifest and the service
+//! worker are Corten's (`App::pwa`, see `app::pwa`); `/health/live` and `/health/ready` are
+//! Corten's own.
 //!
 //! Each is the same for everyone (`Public`): the handlers read no session, and call the API with
 //! none, for marketplace's own host.

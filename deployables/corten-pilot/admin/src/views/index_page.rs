@@ -1,6 +1,6 @@
-//! admin-web's home (`routes/index.tsx`): the sections the staff member may open, each a card with
-//! Open, or that they may open none. `crate::sections::index` sends someone with one section
-//! straight to it, as admin-web's loader does, so this page lists two or more, or none.
+//! The admin's home: the sections the staff member may open, each a card with Open, or that they
+//! may open none. `crate::sections::index` sends someone with one section straight to it, so this
+//! page lists two or more, or none.
 //!
 //! The home is at `/`, which no area can be (an area's prefix starts every path under it), so its
 //! stylesheet is the app's, on every page, as Corten's styles guide says of a home page. It is its

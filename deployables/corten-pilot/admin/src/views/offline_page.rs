@@ -1,7 +1,6 @@
-//! admin-web's offline page (`routes/offline.tsx`, a narrow `Page` with an `EmptyState`): that
-//! admin is offline, why, and Try again. The service worker answers a navigation it cannot make
-//! with this page under the address asked for, so Try again is a link to that address (`href=""`):
-//! it loads it again with or without a script, where admin-web's button calls `location.reload()`.
+//! The admin's offline page: that admin is offline, why, and Try again. The service worker answers
+//! a navigation it cannot make with this page under the address asked for, so Try again is a link
+//! to that address (`href=""`): it loads it again with or without a script.
 use corten::prelude::*;
 
 use crate::text::SiteMsg;

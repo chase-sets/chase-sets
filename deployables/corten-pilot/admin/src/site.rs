@@ -1,8 +1,8 @@
-//! admin-web's host files (`app/routes.ts`): the favicon at both addresses (`favicon-svg.ts`,
-//! `favicon.ts`, the design system's `chaseSetsLogoSvg`, compiled in from `favicon.svg`, which
-//! scripts/export.mjs writes) and the offline page the service worker keeps (`offline.tsx`). The
-//! web app manifest and the service worker are Corten's (`App::pwa`, see `pwa`); `/health/live` and
-//! `/health/ready` are Corten's own. Each is the same for everyone (`Public`): it reads no session.
+//! The site's own files: the favicon at both addresses (the design system's `chaseSetsLogoSvg`,
+//! compiled in from `favicon.svg`, which scripts/export.mjs writes) and the offline page the
+//! service worker keeps. The web app manifest and the service worker are Corten's (`App::pwa`, see
+//! `pwa`); `/health/live` and `/health/ready` are Corten's own. Each is the same for everyone
+//! (`Public`): it reads no session.
 //!
 //! | Route | Answers |
 //! |---|---|
@@ -74,9 +74,9 @@ pub mod offline_page {
     pub struct Offline;
 }
 
-/// admin-web's web app manifest (`routes/manifest.ts`), and its service worker as Corten's
-/// (`corten::pwa`): pages from the network, the offline page when there is none, and the static
-/// files from the cache. The description is in English, as admin-web's is.
+/// The web app manifest, and the service worker as Corten's (`corten::pwa`): pages from the
+/// network, the offline page when there is none, and the static files from the cache. The
+/// description is in English.
 pub fn pwa() -> corten::pwa::Pwa {
     use corten::{
         i18n::Messages as _,

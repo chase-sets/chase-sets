@@ -17,12 +17,9 @@
 //! `claimProductAlertIntent` or `claimSavedListIntent`, which the page finishes (`watching::claim`,
 //! `saving::returned`).
 //!
-//! Marketplace reads the same parameters (`readInitialSelectedOptions`, `readExplicitMarketSelectionId`)
-//! and keeps later choices in React state; the pilot reads every choice from the address. The
-//! rules that turn the address into a selection are marketplace's page model
-//! (`use-item-detail-page-model.tsx`, `item-detail-market.ts`, `product-resolution.ts`), which
-//! the scope decision on chase-sets/chase-sets#10558 (item-detail Listings and Offers in canonical
-//! order) leaves in the web layer as presentation.
+//! Every choice is read from the address. The rules that turn the address into a selection are kept
+//! here: the scope decision on chase-sets/chase-sets#10558 (item-detail Listings and Offers in
+//! canonical order) left them out of the API, as presentation.
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -1031,10 +1028,10 @@ pub(crate) async fn selected_evidence(caller: &Caller<'_>, item: &mut Item, addr
     }
 }
 
-/// The Sales tab's market history (`market-history-loader.ts`), when it is the tab shown: the
-/// product's market stats, then for each currency it has sold in, its sale prices over the
-/// address's range. Marketplace's panel fetches it after the page loads; the pilot reads it with
-/// the page, so the tab works without a script. Any read failing is the tab's error.
+/// The Sales tab's market history, when it is the tab shown: the product's market stats, then for
+/// each currency it has sold in, its sale prices over the address's range. Marketplace's panel
+/// fetches it after the page loads; the pilot reads it with the page, so the tab works without a
+/// script. Any read failing is the tab's error.
 async fn market_history(caller: &Caller<'_>, item: &Item, address: &Address) -> Option<History> {
     if address.book() != Book::Sales {
         return None;
