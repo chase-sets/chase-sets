@@ -60,6 +60,7 @@ jobs:
 
       # The applied release can be older than this script, so the lookup runs before that release is checked out.
       - name: Configure staging Kubernetes context
+        timeout-minutes: 2
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: ./scripts/use-staging-cluster.sh

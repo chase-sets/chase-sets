@@ -2059,8 +2059,6 @@ jobs:
       - terraform-staging-plan
       - terraform-production-plan
     env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
       TF_VAR_environment: preview
       TF_VAR_preview_identifier: pr-${{ github.event.pull_request.number }}
       TF_VAR_platform_image_repository: chase-sets-platform
