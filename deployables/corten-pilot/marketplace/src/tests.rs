@@ -22765,10 +22765,17 @@ async fn orders_waiting_for_payment_show_their_address_and_shipping_and_offer_no
         let (_, _, html) = pilot.send(load(at)).await;
         let field = |name: &str| format!("{name}={}", hidden(&html, name));
         let form = |more: &str| {
-            let kept =
-                ["shippingAddressId", "shippingName", "shippingLine1", "shippingCity", "shippingState", "shippingPostalCode"]
-                    .map(field)
-                    .join("&");
+            let kept = [
+                "shippingEmail",
+                "shippingAddressId",
+                "shippingName",
+                "shippingLine1",
+                "shippingCity",
+                "shippingState",
+                "shippingPostalCode",
+            ]
+            .map(field)
+            .join("&");
             checkout_body(&format!("{kept}&shippingOption=expedited&{more}"))
         };
         for intent in ["refresh-checkout-preview", "confirm-checkout"] {
