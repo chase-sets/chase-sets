@@ -711,6 +711,7 @@ describe("managed Postgres Rust client recognition", () => {
   const hostDurableJobs = hostDir + "/src/projections/durable_jobs.rs";
   const hostDispatchers = hostDir + "/src/projections/dispatchers.rs";
   const hostDurableJobsExample = hostDir + "/examples/durable_job_retention_runner_parity.rs";
+  const hostImportBatches = hostDir + "/src/projections/import_batches.rs";
   const hostWorkSignals = hostDir + "/src/projections/work_signals.rs";
   const hostWorkSignalsExample = hostDir + "/examples/work_signal_cleanup_runner_parity.rs";
   // The host library that compiles the registry for both binaries.
@@ -732,6 +733,7 @@ describe("managed Postgres Rust client recognition", () => {
     hostRetentionExample,
     hostDurableJobs,
     hostDispatchers,
+    hostImportBatches,
     hostDurableJobsExample,
     hostWorkSignals,
     hostWorkSignalsExample,

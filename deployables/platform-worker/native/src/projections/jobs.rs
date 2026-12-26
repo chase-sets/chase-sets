@@ -2,7 +2,7 @@
 //! own. A job is off unless the worker configures its socket together with its
 //! interval, which of its contexts' appends notify the wake relay, and the binding of
 //! every context it reads and writes.
-use crate::{dispatchers, durable_jobs, retention, work_signals};
+use crate::{dispatchers, durable_jobs, import_batches, retention, work_signals};
 use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
 use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
 use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
@@ -145,6 +145,7 @@ jobs! {
     "channels-ebay-orders" => ebay_orders::run_orders, Orders, FURTHER;
     "job:channels.outbound-operations.lane-1" => channel_outbound::run_outbound_operations, OutboundOperations, FURTHER;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
+    "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;

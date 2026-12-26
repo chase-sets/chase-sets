@@ -1,5 +1,7 @@
 use super::*;
-use chase_sets_platform_worker::{dispatchers, durable_jobs, retention, work_signals};
+use chase_sets_platform_worker::{
+    dispatchers, durable_jobs, import_batches, retention, work_signals,
+};
 use chase_sets_projection_runner::postgres::sweeps::{CONTROL, Failed};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -3374,6 +3376,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
                 "inventory.channel-sku-rematch.run"
+            ),
+            (
+                import_batches::ImportBatches::SCHEDULE.name,
+                "job:inventory.import-batch-jobs.lane-1.run"
             ),
             (
                 provider_scopes::ScopeRefresh::SCHEDULE.name,

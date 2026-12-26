@@ -1,0 +1,30 @@
+{
+  "dir": "bounded-contexts/inventory/features/import-batches/api/import-batch-jobs-runner",
+  "holds": "The Inventory import jobs runner holds the statements that cut an import job into its units, store what a row of a seller's file comes to, read the stock it is weighed against, refuse the rows that cannot change it, count its batch and compare a finished Live export with the stock a cutover counted. It appends what a committed row does to an item, with the row's receipts, claim and draft listing message, and binds the lane to the shared runner.",
+  "manifest": "5cbe8d6d1cd805328c4d0b30a87177fd09d1077b5b916124551a17ee69dea457",
+  "consumers": {
+    "examples/inventory_import_batch_jobs_parity.rs": "575491278546a1859f9a629f0975311becfa3c348f0b66aaef543392a5e0e382",
+    "src/commit.rs": "dd26c3c3486e2d0ac37d97841afc1f15246572191557555e5288756f21a79ead",
+    "src/cutover.rs": "cddcb856c82f9b67bfab9c7ee218db407068d0b9858d5effa9ecf7260b23cff9",
+    "src/gate.rs": "791ca67973504a72c24854d4a56552ea4ae3b2cd2364d83535aa2027b67d000c",
+    "src/input.rs": "ed8da5b1f69614ba40c73ee6e5e53d0e666e397c4077c6ae4fa807b45e0adb8c",
+    "src/lib.rs": "e550cc0430a61e7b8b78da279b44cc1eeb2f7ed0be3d7048e4fc7baafde5c847",
+    "src/matching.rs": "8821451cf104e017389758e52d4db0d88eb2590c3b3bd67383e764162b3fd95d",
+    "src/plan.rs": "99a3c62838c3026015f7c7b8a97b81ba1d238fe151018032ae8b1596f095742f",
+    "src/postgres.rs": "dc1768c5a93c48cd3c53dea262cc752c1ecde8cbc19ba1e44ffb0b5b60c878a9",
+    "src/postgres/batch.rs": "853293b6e6d517549042b30112ef7e28c00e0ec1a83da601c35ca74106ab2f6d",
+    "src/postgres/commit.rs": "356b856a1aeb43410fd410775709e500509d45fc5093f2893590f29cdca58dc3",
+    "src/postgres/create.rs": "5ef45143fbb8d04aff64a9834fd54fef987eb97fd7f6b79117c032b789c931b1",
+    "src/postgres/cutover.rs": "cc64ca73224df9171f5812c99b02ec8907d202fa853c332b1a828d8d05bddfe5",
+    "src/postgres/records.rs": "d53dbfa87ca112063ce51248403c41ba9b76bbdbdebd9e6f48ea8d5b51ddd4e2",
+    "src/postgres/source.rs": "45e95baa3c4a0d67b906838253335b720a57daa9469fde6e39ad54e6da7d35dc",
+    "src/postgres/stock.rs": "894f9c15bd2c7dacf6446631c7c568758a213486d39a44cc8d97cc01b76b750c",
+    "src/selection.rs": "e6d0183af80b71ee67c6bf4b352b5e5fe877507bfac5ba0bdd287cefb4747e42",
+    "src/snapshot.rs": "ed72f6cef5f577799d12c9b0e71cfecbf46a838e5989cf795c408975ebacd185",
+    "src/tests.rs": "e56ba4c73230066903cde01b836f588f1b82e34490198ddaec5bc8f66d49b7b9",
+    "src/tests/commits.rs": "c51a03ca58606c8dc6415fa7195c87f0b06033d43e4b21c50ce2597c2cc82ce8",
+    "src/tests/plans.rs": "dd3b6b87b680582ba67f7192cf0a1740971b5a41c3f1e7ae6dce704864b6a2ef",
+    "src/tests/rows.rs": "764a0adfd9ff8f7dfb0021f495e73c1c14a6e92ef0bcddfdbd7018adbeb5f669",
+    "src/validation.rs": "0cb4d2c577b155057f930663d477dfc9f9422f3b371e900fe8f8054ae07aed63"
+  }
+}

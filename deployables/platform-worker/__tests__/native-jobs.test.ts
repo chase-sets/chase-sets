@@ -79,6 +79,7 @@ const DIGEST = "customer-feedback.attention-digest";
 const LIABILITY = "settlement.liability-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
 const REMATCH = "inventory.channel-sku-rematch";
+const IMPORTS = "job:inventory.import-batch-jobs.lane-1";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
 const SUPPORT = "fulfillment.support-return-labels";
@@ -1089,6 +1090,8 @@ describe("native scheduled jobs", () => {
       ...EBAY_JOBS,
       // Up to 50 of a seller's cards a pass.
       REMATCH,
+      // As many rows of a seller's file as fit in its seconds.
+      IMPORTS,
       // Asks up to seven providers for their whole lists.
       SCOPES,
       // Up to a minute of an operator's queued changes.
@@ -1291,6 +1294,28 @@ describe("native scheduled jobs", () => {
     // The proof keeps a copy, since a bounded context imports nothing of a deployable.
     const proof = readFileSync(new URL("bulk-authoring-jobs-native-runner-parity.db.test.ts", support), "utf8");
     const asked = /const PENDING =([^;]*);/u.exec(proof)![1]!;
+    expect([...asked.matchAll(/"([^"]*)"/gu)].map((match) => match[1]).join("")).toBe(pendingSql);
+  });
+
+  it("asks for import work of every kind the TypeScript lane claims, in the question its parity proof asks", () => {
+    const imports = new URL("../../../bounded-contexts/inventory/features/import-batches/", import.meta.url);
+    const read = (path: string) => readFileSync(new URL(path, imports), "utf8");
+    const own = read("domain/job-kinds.ts");
+    const makes = /const INVENTORY_IMPORT_CREATE_JOB_KINDS = \[([^\]]*)\]/u.exec(own)![1]!;
+    const stocks = /const INVENTORY_IMPORT_COMMIT_JOB_KIND = ("[^"]+")/u.exec(own)![1]!;
+    const kinds = [...(makes + stocks).matchAll(/"([^"]+)"/gu)].map((match) => `'${match[1]}'`);
+    expect(kinds).toHaveLength(4);
+    const { pendingSql } = NATIVE_JOBS[IMPORTS];
+    expect(pendingSql).toContain(`FROM inventory_import_batch_jobs WHERE job_kind IN (${kinds.join(", ")}) AND `);
+    expect(pendingSql.split(`job.job_kind IN (${kinds.join(", ")}) AND `)).toHaveLength(3);
+    // And for a draft listing exactly when its delivery would claim one.
+    const delivery = read("api/draft-listing-delivery-runner/src/postgres.rs").replace(/\s+/gu, " ");
+    const [, due] = /SELECT message_id (FROM inventory_import_draft_listing_outbox WHERE .+?) ORDER BY/u.exec(
+      delivery,
+    )!;
+    expect(pendingSql).toContain(` OR EXISTS (SELECT 1 ${due}) OR `);
+    // The proof keeps a copy, since a bounded context imports nothing of a deployable.
+    const asked = /const PENDING =([^;]*);/u.exec(read("api/import-batch-jobs-native-parity-test-harness.ts"))![1]!;
     expect([...asked.matchAll(/"([^"]*)"/gu)].map((match) => match[1]).join("")).toBe(pendingSql);
   });
 

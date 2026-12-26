@@ -1,0 +1,515 @@
+//! One message accepted in one transaction of Marketplace's database.
+use crate::{
+    Authority, Message, Refused,
+    draft::{self, Described, Found},
+    receipt::{self, Source, Stored},
+};
+use chase_sets_marketplace_inventory_supply_runner::{
+    Statement, listing,
+    postgres::{CREATED, Offered, Required, column, read, required, run},
+    truthy,
+};
+use chase_sets_marketplace_listing_stock_runner::{
+    postgres::{TERMS, terms},
+    terms::Account,
+};
+pub use chase_sets_projection_runner::postgres::Error;
+use chase_sets_projection_runner::{
+    js,
+    postgres::{
+        Audit, Handler,
+        append::{Attempt, Context, Decided, now},
+        predicate::named,
+        steps::Steps,
+    },
+    time::{self, Parsed},
+};
+use serde_json::{Value, json};
+use std::cell::Cell;
+use tokio_postgres::{Row, types::ToSql};
+
+/// The context the draft and its receipt are written in.
+pub const TARGET: &str = "marketplace";
+/// The context asked for a seller Commercial Terms does not know yet.
+pub const IDENTITY: &str = "identity";
+/// Every other context a message is accepted with, which the host must name.
+pub const READS: [&str; 2] = [TERMS, IDENTITY];
+
+pub(crate) const MIGRATION: &str = "20261019_marketplace_inventory_draft_receipts_v1";
+pub(crate) const READY: &str = "SELECT EXISTS (SELECT 1 FROM bounded_context_schema_migrations WHERE migration_id = $1)
+       AND EXISTS (SELECT 1 FROM pg_trigger AS receipt_trigger
+         JOIN pg_class AS receipt ON receipt.oid = receipt_trigger.tgrelid
+         WHERE receipt_trigger.tgrelid = 'marketplace_inventory_draft_receipts'::regclass
+           AND receipt_trigger.tgname = 'marketplace_inventory_draft_receipts_immutable'
+           AND receipt_trigger.tgenabled = 'O' AND NOT receipt_trigger.tgisinternal AND receipt.relpersistence = 'p') AS ready";
+pub(crate) const MESSAGE_LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+/// `loadReceipt`, with the time in the whole milliseconds a JavaScript date holds.
+const RECEIPT: &str = "SELECT tenant_id, account_id, performed_by_user_id, listing_id, intent_hash, receipt,
+       CASE WHEN isfinite(accepted_at) THEN floor(extract(epoch FROM accepted_at) * 1000)::bigint END
+     FROM marketplace_inventory_draft_receipts WHERE message_id = $1";
+pub(crate) const KEEP: &str = "INSERT INTO marketplace_inventory_draft_receipts
+           (message_id, tenant_id, account_id, performed_by_user_id, listing_id, intent_hash, receipt, accepted_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)";
+
+// What `lockOwnerStreamInvalidationsInTransaction` and an append of nothing do.
+const BOUND: &str =
+    "SELECT set_config('statement_timeout', '5s', true), set_config('lock_timeout', '5s', true)";
+const OWNER_LOCK: &str =
+    "SELECT pg_advisory_xact_lock(hashtextextended('owner_stream:' || $1::text, 0))";
+const ENSURE_HEAD: &str = "INSERT INTO event_store_streams (stream_id, current_version, updated_at) VALUES ($1, 0, $2::text::timestamptz) ON CONFLICT (stream_id) DO NOTHING";
+const LOCK_HEAD: &str =
+    "SELECT current_version FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
+const DRAFT: &str =
+    "SELECT event_type, tenant_id, for_account_id, performed_by_user_id, stream_version, payload
+     FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 2";
+
+pub(crate) const LOCATION: &str = "INSERT INTO marketplace_supply_locations (
+         storage_location_id,
+         account_id,
+         name,
+         ship_from_code,
+         ship_from_address,
+         is_archived,
+         updated_at
+       ) VALUES ($1, $2, $3, $4, $5, false, now())
+       ON CONFLICT (storage_location_id) DO UPDATE SET
+         name = EXCLUDED.name,
+         ship_from_code = EXCLUDED.ship_from_code,
+         ship_from_address = EXCLUDED.ship_from_address,
+         is_archived = false,
+         updated_at = EXCLUDED.updated_at
+       WHERE marketplace_supply_locations.account_id = EXCLUDED.account_id
+       RETURNING storage_location_id";
+pub(crate) const ITEM: &str = "INSERT INTO marketplace_supply_items (
+         item_id,
+         account_id,
+         catalog_catalog_item_id,
+         product_id,
+         selected_options,
+         graded_card,
+         storage_location_id,
+         total_quantity,
+         acquisition_cost_amount,
+         acquisition_cost_currency_code,
+         last_stream_version,
+         updated_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, now())
+       ON CONFLICT (item_id) DO UPDATE SET
+         catalog_catalog_item_id = EXCLUDED.catalog_catalog_item_id,
+         product_id = EXCLUDED.product_id,
+         selected_options = EXCLUDED.selected_options,
+         graded_card = EXCLUDED.graded_card,
+         storage_location_id = EXCLUDED.storage_location_id,
+         total_quantity = EXCLUDED.total_quantity,
+         acquisition_cost_amount = EXCLUDED.acquisition_cost_amount,
+         acquisition_cost_currency_code = EXCLUDED.acquisition_cost_currency_code,
+         updated_at = EXCLUDED.updated_at
+       WHERE marketplace_supply_items.account_id = EXCLUDED.account_id
+       RETURNING item_id";
+/// The part of `getInventoryItemSupply` the message does not say itself. The
+/// last two columns are `supplyProductColumnsSql`.
+pub(crate) const DESCRIBED: &str = "SELECT
+       catalog_item.language_code AS item_language_code,
+       catalog_item.title AS item_title,
+       catalog_item.subtitle AS item_subtitle,
+       (
+        CASE
+          WHEN catalog_item.product_schema IS NULL THEN NULL
+          ELSE (
+            SELECT string_agg(part, ' | ' ORDER BY ordinality)
+            FROM (
+              SELECT
+                ordinality,
+                COALESCE(dimension->>'dimensionName', dimension->>'dimensionId') || ': ' ||
+                COALESCE(
+                  option->'labels'->0->>'value',
+                  option->>'code',
+                  selection->>'optionId'
+                ) AS part
+              FROM jsonb_array_elements(item.selected_options) WITH ORDINALITY AS selected(selection, ordinality)
+              LEFT JOIN LATERAL (
+                SELECT dimension
+                FROM jsonb_array_elements(COALESCE(catalog_item.product_schema->'dimensions', '[]'::jsonb)) AS dimension
+                WHERE dimension->>'dimensionId' = selection->>'dimensionId'
+              ) matched_dimension ON TRUE
+              LEFT JOIN LATERAL (
+                SELECT option
+                FROM jsonb_array_elements(COALESCE(matched_dimension.dimension->'allowedOptions', '[]'::jsonb)) AS option
+                WHERE option->>'optionId' = selection->>'optionId'
+              ) matched_choice ON TRUE
+            ) parts
+          )
+        END
+      ) AS product_summary,
+      (
+        SELECT measure
+        FROM jsonb_array_elements(COALESCE(catalog_item.product_measure_snapshots, '[]'::jsonb)) AS measure
+        WHERE measure->>'productId' = item.product_id
+        LIMIT 1
+      ) AS product_measure_snapshot
+     FROM marketplace_supply_items AS item
+     LEFT JOIN marketplace_catalog_items AS catalog_item
+       ON catalog_item.catalog_item_id = item.catalog_catalog_item_id
+     WHERE item.item_id = $1";
+/// An account's history, as Identity's own repository loads it.
+const HISTORY: &str = "SELECT event_type, payload FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version";
+
+/// Why a transaction is given up.
+enum Fault {
+    Refused(Refused),
+    Failed(Error),
+}
+
+impl From<Refused> for Fault {
+    fn from(refused: Refused) -> Self {
+        Self::Refused(refused)
+    }
+}
+
+impl From<Error> for Fault {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// `accept`: the receipt of the message `input`, delivered for `authority`, which
+/// is the one it was given before if it was accepted already.
+///
+/// `recorded` is the card Inventory recorded for the item, null for one without,
+/// and `None` for an item Inventory does not have for that account.
+///
+/// Only a lost lease or an unconfirmed end of a transaction on the job's own
+/// context is an error, and ends the pass. Where Marketplace's own commit is not
+/// confirmed the message is refused as failed: the next delivery finds the
+/// receipt, or accepts it then. So is one whose listing a repricing request still
+/// has reserved once that request was asked to end.
+pub async fn accept(
+    steps: &mut Steps<'_>,
+    input: &Value,
+    authority: &Authority,
+    recorded: Option<&Value>,
+) -> Result<Result<Value, Refused>, Error> {
+    let Some(message) = Message::read(input, authority) else {
+        return Ok(Err(Refused::Conflict));
+    };
+    let refused = Cell::new(Refused::Failed);
+    let accepted = steps
+        .on_settling(TARGET, TARGET, async |handler| {
+            refused.set(Refused::Failed);
+            match receive(handler, &message, recorded).await {
+                Ok(receipt) => Ok(receipt),
+                Err(Fault::Failed(error)) => Err(error),
+                Err(Fault::Refused(why)) => {
+                    refused.set(why);
+                    // Any error rolls the transaction back.
+                    Err(Error::Handler)
+                }
+            }
+        })
+        .await;
+    match accepted {
+        Ok(receipt) => Ok(Ok(receipt)),
+        Err(error @ (Error::Lease | Error::Drain)) => Err(error),
+        Err(_) => Ok(Err(refused.get())),
+    }
+}
+
+async fn receive(
+    handler: &mut Handler<'_>,
+    message: &Message,
+    recorded: Option<&Value>,
+) -> Result<Value, Fault> {
+    let ready = read(handler, READY, MIGRATION).await?;
+    if !column::<bool>(ready.first().ok_or(Error::State)?, 0)? {
+        return Err(Refused::NotReady.into());
+    }
+    // Two deliveries of one message take turns, and the second replays.
+    let lock = format!("inventory-draft:{}", message.listing);
+    read(handler, MESSAGE_LOCK, &lock).await?;
+    if let Some(row) = read(handler, RECEIPT, message.id()).await?.first() {
+        let given = receipt::replay(message, &stored(row)?);
+        return Ok(given.ok_or(Refused::Conflict)?);
+    }
+
+    // The predicate before either head, as the incumbent takes them.
+    rows(handler, BOUND, &[]).await?;
+    let predicate = named("repricing-listing", &[&message.listing]);
+    read(handler, OWNER_LOCK, &predicate).await?;
+    let capacity = listing::capacity_stream(&message.snapshot.inventory_item_id);
+    let capacity = capacity.map_err(|_| Refused::Failed)?;
+    let stream = format!("{}{}", listing::STREAM, message.listing);
+    head(handler, &capacity).await?;
+    let version = head(handler, &stream).await?;
+
+    let (fingerprint, source) = match inspect(handler, message, &stream, version).await? {
+        Some(fingerprint) => (fingerprint, Source::LegacyDraft),
+        None => {
+            let fingerprint = create(handler, message, recorded, &capacity, &stream).await?;
+            (fingerprint, Source::Message)
+        }
+    };
+    let at = now()?;
+    let given = receipt::build(message, &fingerprint, &at, source).ok_or(Refused::Failed)?;
+    keep(handler, message, &given, at).await?;
+    Ok(given)
+}
+
+async fn rows(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    params: &[&(dyn ToSql + Sync)],
+) -> Result<Vec<Row>, Error> {
+    let statement = handler.prepare(sql).await?;
+    handler.query(&statement, params).await
+}
+
+fn authority(row: &Row, from: usize) -> Result<Authority, Error> {
+    Ok(Authority {
+        tenant_id: column(row, from)?,
+        account_id: column(row, from + 1)?,
+        performed_by_user_id: column(row, from + 2)?,
+    })
+}
+
+fn stored(row: &Row) -> Result<Stored, Error> {
+    Ok(Stored {
+        authority: authority(row, 0)?,
+        listing: column(row, 3)?,
+        intent: column(row, 4)?,
+        receipt: column(row, 5)?,
+        accepted: column(row, 6)?,
+    })
+}
+
+/// The version of a stream whose head stays locked until the transaction ends.
+async fn head(handler: &Handler<'_>, stream: &str) -> Result<i64, Error> {
+    rows(handler, ENSURE_HEAD, &[&stream, &now()?]).await?;
+    let head = read(handler, LOCK_HEAD, stream).await?;
+    column(head.first().ok_or(Error::State)?, 0)
+}
+
+/// `inspectDraft` of what is there before the message: `None` for nothing, or
+/// the fee fingerprint of an untouched draft.
+async fn inspect(
+    handler: &Handler<'_>,
+    message: &Message,
+    stream: &str,
+    version: i64,
+) -> Result<Option<String>, Fault> {
+    let events = read(handler, DRAFT, stream).await?;
+    let event = match events.as_slice() {
+        [] if version == 0 => return Ok(None),
+        [event] if version == 1 => event,
+        _ => return Err(Refused::Conflict.into()),
+    };
+    let found = Found {
+        kind: column(event, 0)?,
+        authority: authority(event, 1)?,
+        version: column(event, 4)?,
+        payload: column(event, 5)?,
+    };
+    let fingerprint = draft::untouched(message, &found);
+    Ok(Some(fingerprint.ok_or(Refused::Conflict)?))
+}
+
+/// `createBatchDraftListingFromInventorySnapshot`: the draft's fee fingerprint.
+/// The steps keep the incumbent's order, which decides what is refused first.
+async fn create(
+    handler: &mut Handler<'_>,
+    message: &Message,
+    recorded: Option<&Value>,
+    capacity: &str,
+    stream: &str,
+) -> Result<String, Fault> {
+    let snapshot = &message.snapshot;
+    let account = &message.authority.account_id;
+    let recorded = recorded.ok_or(Refused::Failed)?;
+    supply(handler, message, recorded).await?;
+    let described = describe(handler, &snapshot.inventory_item_id).await?;
+    if !matches!(described.measure, Value::Object(_) | Value::Array(_)) {
+        return Err(Refused::Rejected.into());
+    }
+
+    let resolved = now()?;
+    let terms = terms(handler, account, &resolved).await?;
+    let seller = match &terms.account {
+        Some(seller) => seller.clone(),
+        None => identified(handler, account).await?,
+    };
+    let (units, price) = (snapshot.quantity_cap, &snapshot.price_amount);
+    let lock = terms.tranche(units, price, &seller, &resolved);
+    let lock = lock.map_err(|_| Refused::Failed)?;
+    let fingerprint = lock["feeQuoteFingerprint"].as_str().ok_or(Error::State)?;
+    let fingerprint = fingerprint.to_owned();
+
+    let evaluated = now()?;
+    let Parsed::Ms(at) = time::parse(&evaluated) else {
+        return Err(Error::State.into());
+    };
+    let options: Vec<_> = snapshot
+        .selected_options
+        .iter()
+        .map(|option| (&*option.dimension_id, &*option.option_id))
+        .collect();
+    let offered = Offered {
+        account,
+        catalog_item: &snapshot.catalog_item_id,
+        product: &snapshot.product_id,
+        options: Some(&options),
+        graded: matches!(recorded, Value::Object(_) | Value::Array(_)),
+        price,
+    };
+    let Required {
+        snapshot: asked, ..
+    } = required(handler, &offered, &evaluated, at).await?;
+    let asked = asked.ok_or(Refused::Failed)?;
+
+    let (version, unregistered) = registry(handler, message, capacity).await?;
+    let graded = draft::graded(recorded)?;
+    let faithful = draft::faithful(recorded, &graded);
+    let payload = draft::created(message, &described, graded, &lock, &asked.stored);
+    let context = Context {
+        audit: Audit {
+            performed_by_user_id: message.authority.performed_by_user_id.clone(),
+            for_account_id: account.clone(),
+            tenant_id: message.authority.tenant_id.clone(),
+        },
+        trace_id: None,
+        span_id: None,
+        parent_span_id: None,
+        trace_state: None,
+    };
+    if !unregistered.is_empty() {
+        let registered = Decided {
+            kind: listing::REGISTERED,
+            payload: json!({
+                "inventoryItemId": snapshot.inventory_item_id,
+                "listingIds": unregistered,
+            }),
+        };
+        handler
+            .append(&context, capacity, version, &[registered])
+            .await?;
+    }
+    let (prefix, metadata) = draft::attempt(message);
+    let attempt = Attempt { prefix, metadata };
+    let kind = draft::CREATED;
+    handler
+        .append_attempt(&context, stream, 0, &attempt, &[Decided { kind, payload }])
+        .await?;
+    // The incumbent finds this by reading its own draft back.
+    if !faithful {
+        return Err(Refused::Conflict.into());
+    }
+    Ok(fingerprint)
+}
+
+/// `upsertBatchInventorySnapshot`: the item and its location as the message has
+/// them, unless either row is another account's.
+async fn supply(handler: &Handler<'_>, message: &Message, recorded: &Value) -> Result<(), Fault> {
+    let snapshot = &message.snapshot;
+    let account = Some(message.authority.account_id.clone());
+    let location = Statement {
+        sql: LOCATION,
+        values: vec![
+            Some(snapshot.storage_location_id.clone()),
+            account.clone(),
+            Some(snapshot.storage_location_name.clone()),
+            Some(snapshot.ship_from_code.clone()),
+            Some(js::stringify(&snapshot.ship_from_address)),
+        ],
+    };
+    let item = Statement {
+        sql: ITEM,
+        values: vec![
+            Some(snapshot.inventory_item_id.clone()),
+            account,
+            Some(snapshot.catalog_item_id.clone()),
+            Some(snapshot.product_id.clone()),
+            Some(js::stringify(message.options())),
+            truthy(recorded).then(|| js::stringify(recorded)),
+            Some(snapshot.storage_location_id.clone()),
+            Some(snapshot.total_quantity.to_string()),
+            snapshot.acquisition_cost_amount.clone(),
+            // The message is amount-only, so its cost denomination stays unknown.
+            None,
+        ],
+    };
+    for statement in [location, item] {
+        if run(handler, &statement).await?.is_empty() {
+            return Err(Refused::Failed.into());
+        }
+    }
+    Ok(())
+}
+
+/// What Marketplace's copy of the Catalog says of an item it has.
+pub async fn describe(handler: &Handler<'_>, item: &str) -> Result<Described, Error> {
+    let rows = read(handler, DESCRIBED, item).await?;
+    let row = rows.first().ok_or(Error::State)?;
+    Ok(Described {
+        language: column(row, 0)?,
+        title: column(row, 1)?,
+        subtitle: column(row, 2)?,
+        summary: column(row, 3)?,
+        measure: column::<Option<Value>>(row, 4)?.unwrap_or_default(),
+    })
+}
+
+/// The seller as Identity has it.
+async fn identified(handler: &Handler<'_>, account: &str) -> Result<Account, Fault> {
+    let stream = format!("identity.account-{account}");
+    let history = handler
+        .read_context(IDENTITY, async |identity| {
+            let rows = identity.rows(HISTORY, &[&stream]).await?;
+            let event =
+                |row: &Row| Ok::<(String, Value), Error>((column(row, 0)?, column(row, 1)?));
+            rows.iter().map(event).collect::<Result<Vec<_>, _>>()
+        })
+        .await?;
+    Ok(draft::seller(&history)?.ok_or(Refused::Failed)?)
+}
+
+/// The version of the item's registry and the listings it has to be told of,
+/// this one among them.
+async fn registry(
+    handler: &Handler<'_>,
+    message: &Message,
+    capacity: &str,
+) -> Result<(i64, Vec<String>), Fault> {
+    let item = &message.snapshot.inventory_item_id;
+    let history = handler.target_stream(capacity).await?;
+    let known = listing::registry(&history, item).map_err(|_| Refused::Failed)?;
+    let mut ids = vec![message.listing.clone()];
+    if known.is_empty() {
+        for row in &read(handler, CREATED, item).await? {
+            ids.push(column(row, 0)?);
+        }
+    }
+    let mut ids = listing::listings(ids).map_err(|_| Refused::Failed)?;
+    ids.retain(|id| !known.contains(id));
+    Ok((history.last().map_or(0, |event| event.version), ids))
+}
+
+async fn keep(
+    handler: &Handler<'_>,
+    message: &Message,
+    given: &Value,
+    at: String,
+) -> Result<(), Error> {
+    let authority = &message.authority;
+    let statement = Statement {
+        sql: KEEP,
+        values: vec![
+            Some(message.id().to_owned()),
+            Some(authority.tenant_id.clone()),
+            Some(authority.account_id.clone()),
+            Some(authority.performed_by_user_id.clone()),
+            Some(message.listing.clone()),
+            Some(message.intent.clone()),
+            Some(js::stringify(given)),
+            Some(at),
+        ],
+    };
+    run(handler, &statement).await.map(drop)
+}

@@ -130,17 +130,17 @@ impl Projection for OrderReservations {
     }
 }
 
-/// The context a receipt and what it covers are written with: the source
-/// event's, for the seller.
-struct Scope {
-    context: Context,
+/// The context a receipt and what it covers are written with: the one its command
+/// was asked in, for the seller.
+pub struct Scope {
+    pub context: Context,
     /// The account the source event is for.
     requesting: String,
 }
 
 impl Scope {
     /// `withInventoryMutationTargetAccount` and `assertInventoryMutationAuthority`.
-    fn new(source: &Context, seller: &str) -> Result<Self, Error> {
+    pub fn new(source: &Context, seller: &str) -> Result<Self, Error> {
         let mut context = source.clone();
         let audit = &mut context.audit;
         if [&audit.tenant_id, &audit.performed_by_user_id]
@@ -159,7 +159,7 @@ impl Scope {
 
     /// The start of an attempt: what a completed one returned, or none once
     /// this one is accepted. A receipt of another command refuses it.
-    async fn begin(
+    pub async fn begin(
         &self,
         handler: &Handler<'_>,
         attempt: &Attempt,
@@ -221,7 +221,7 @@ impl Scope {
     }
 
     /// The end of an accepted attempt.
-    async fn complete(
+    pub async fn complete(
         &self,
         handler: &Handler<'_>,
         attempt: &Attempt,
