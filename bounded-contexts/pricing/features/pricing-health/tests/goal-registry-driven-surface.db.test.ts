@@ -1,6 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   closeMultiContextTestPools,
@@ -10,7 +8,6 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
-import { GoalPicker } from "../ui/goal-comparison";
 import type { PricingGoalDefinition } from "../../repricing-policies/domain/goals/registry";
 import { dryRunContext, seedDryRunListings } from "../../repricing-engine/tests/dry-run-fixture";
 import {
@@ -92,11 +89,6 @@ describeDb("Pricing Health real-composition registry surface", () => {
       selectable: false,
       reason: "shadow-grade-missing",
     });
-    const html = renderToStaticMarkup(createElement(GoalPicker, { goals: data!.goals! }));
-    expect(html).toContain("Price at the 65th market percentile");
-    expect(html).not.toContain("Market-evidence pricing goal");
-    expect(html).not.toContain("fixed-percentile@1");
-
     const runs = await services.health.compare(comparisonAccountId, comparisonPolicyId, dryRunContext);
     expect(runs).toHaveLength(data!.goals!.length);
     const fixed = runs!.find((run) => run.goalId === "fixed-percentile")!;

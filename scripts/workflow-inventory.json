@@ -17423,15 +17423,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -17441,6 +17432,15 @@
             {
               "id": null,
               "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Record staging cluster identity",
               "uses": null,
               "run": true,
               "if": null,
@@ -17586,7 +17586,7 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "refuse-invalid-dispatch",
@@ -17614,7 +17614,7 @@
           "secretReferences": []
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-staging-evidence-window-cleanup.yml",

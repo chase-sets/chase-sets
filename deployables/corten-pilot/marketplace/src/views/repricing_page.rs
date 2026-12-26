@@ -1281,7 +1281,7 @@ fn condition(t: RepricingMsg, p: Pilot, condition: &RepricingCondition, categori
     }
 }
 
-/// A pricing goal in words (`repricingGoalLabel`); one the pilot does not know is its id.
+/// A pricing goal in words; one the pilot does not know gets a general name, never its id.
 pub(super) fn goal(t: RepricingMsg, id: &str, parameters: &std::collections::BTreeMap<String, f64>) -> String {
     let at = |key: &str| parameters.get(key).map(|n| num(*n)).unwrap_or_default();
     match id {
@@ -1292,7 +1292,8 @@ pub(super) fn goal(t: RepricingMsg, id: &str, parameters: &std::collections::BTr
         "cash-target" => t
             .goal_cash_target(crate::text::repricing_msg::GoalCashTarget { amount: &at("amount"), days: &at("days") })
             .to_string(),
-        other => other.to_owned(),
+        // A goal Pricing added since: a seller never reads its id.
+        _ => t.health_goals_label_generic().to_owned(),
     }
 }
 

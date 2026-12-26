@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNoopCommercialTermsResolver, type CommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -13,8 +12,6 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import { createEconomicsServices } from "../../economics/api/services";
-import { formatDateTime, formatMoney } from "@chase-sets/localization";
-import { renderToStaticMarkup } from "react-dom/server";
 import { dryRunContext, seedDryRunListings } from "../../repricing-engine/tests/dry-run-fixture";
 import {
   comparisonAccountId,
@@ -23,8 +20,6 @@ import {
   comparisonTestServices,
   createComparisonPolicy,
 } from "./goal-comparison-db-fixture";
-import { GoalPicker } from "../ui/goal-comparison";
-import { healthNumber, healthPercent, localizedEconomicsReason, localizedEconomicsSource } from "../ui/copy";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required.");
@@ -72,7 +67,7 @@ describeDb("Pricing Health goal parameter and Economics provenance", () => {
   });
   afterAll(async () => closeMultiContextTestPools(pools));
 
-  it("renders registry controls and resolved Economics provenance, then carries a non-default parameter into compare", async () => {
+  it("offers every registry parameter with resolved Economics provenance, then carries a non-default parameter into compare", async () => {
     const eventStore = createPostgresEventStore({ pool: pools.pricing });
     const policies = createPolicyRuntime({ eventStore, db: pools.pricing });
     const economics = createEconomicsServices({
@@ -88,30 +83,26 @@ describeDb("Pricing Health goal parameter and Economics provenance", () => {
     const data = await services.health.getHealth(comparisonAccountId, comparisonPolicyId, comparisonNow);
     expect(resolve).toHaveBeenCalledTimes(1);
     expect(data?.goals?.some((goal) => goal.requiresEconomics && goal.economics !== null)).toBe(true);
-    const html = renderToStaticMarkup(<GoalPicker goals={data!.goals!} />);
     for (const goal of data!.goals!)
-      for (const parameter of Object.keys(goal.parameterSchema))
-        expect(html).toContain(`name="goal.${goal.goalId}.${goal.goalVersion}.${parameter}"`);
+      expect(Object.keys(goal.parameters).sort(), goal.goalId).toEqual(Object.keys(goal.parameterSchema).sort());
     const request = resolve.mock.calls[0]![0];
     const resolution = await economics.resolve(request);
     expect(resolution.kind).toBe("resolved");
     if (resolution.kind === "resolved") {
-      for (const [name, fact] of Object.entries(resolution.economics.facts)) {
-        const value =
-          fact.effectiveValue === null
-            ? "Unavailable"
-            : typeof fact.effectiveValue === "object" && "amount" in fact.effectiveValue
-              ? formatMoney(fact.effectiveValue.amount, fact.effectiveValue.currency)
-              : name.endsWith("Bps")
-                ? healthPercent(Number(fact.effectiveValue) / 10_000)
-                : name === "dailyReturnHurdle"
-                  ? healthPercent(Number(fact.effectiveValue))
-                  : healthNumber(Number(fact.effectiveValue));
-        const expectedRow = `${value} · ${localizedEconomicsSource(fact.source.kind)}${
-          fact.source.kind === "policy-default" ? ` · ${localizedEconomicsReason(fact.source.reason)}` : ""
-        }${fact.override ? " · Overridden" : ""} · ${formatDateTime(fact.observedAt)}`;
-        expect(html).toContain(expectedRow);
-      }
+      const facts = Object.fromEntries(
+        Object.entries(resolution.economics.facts).map(([name, fact]) => [
+          name,
+          {
+            effectiveValue: fact.effectiveValue,
+            observedAt: fact.observedAt,
+            source: fact.source.kind,
+            sourceReason: "reason" in fact.source ? fact.source.reason : null,
+            override: fact.override,
+          },
+        ]),
+      );
+      for (const goal of data!.goals!.filter((candidate) => candidate.requiresEconomics))
+        expect(goal.economics, goal.goalId).toMatchObject({ availability: "resolved", reason: null, facts });
     }
     const edited = data!.goals!.map((goal) => ({
       goalId: goal.goalId,

@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  ALIAS_RESOLVER_VERSION,
-  resolveAndPersistCatalogItemAliases,
-  resolveCatalogItemAliases,
-  resolveReferenceRecordAliases,
-} from "./resolved-aliases";
+import { ALIAS_RESOLVER_VERSION, resolveAliases, storeResolvedAliases } from "./resolved-aliases";
 
 function publishableCatalogItemAliasRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -35,17 +30,9 @@ function publishableCatalogItemAliasRow(overrides: Record<string, unknown> = {})
   };
 }
 
-function resolverDb(options: {
-  publishableRows?: Record<string, unknown>[];
-  fanOut?: number;
-  existingHashes?: Map<string, string>;
-  persistedFacts?: Array<{ table: string; params: readonly unknown[] }>;
-}) {
-  const existingHashes = options.existingHashes ?? new Map<string, string>();
-  const persistedFacts = options.persistedFacts ?? [];
-
+function resolverDb(options: { publishableRows?: Record<string, unknown>[]; fanOut?: number }) {
   return {
-    async query<T>(sql: string, params?: readonly unknown[]): Promise<{ rows: T[] }> {
+    async query<T>(sql: string): Promise<{ rows: T[] }> {
       if (sql.includes("COUNT(DISTINCT catalog_item_id)")) {
         return { rows: [{ count: String(options.fanOut ?? 1) }] as T[] };
       }
@@ -54,22 +41,6 @@ function resolverDb(options: {
       }
       if (sql.includes("FROM catalog_reference_record_aliases") && sql.includes("review_status = ANY")) {
         return { rows: (options.publishableRows ?? []) as T[] };
-      }
-      if (sql.includes("SELECT alias_language_code, resolved_alias_hash")) {
-        const targetId = params?.[0] as string;
-        const rows = [...existingHashes.entries()].map(([languageCode, hash]) => ({
-          alias_language_code: languageCode,
-          resolved_alias_hash: hash,
-        }));
-        return { rows: (targetId ? rows : []) as T[] };
-      }
-      if (sql.includes("INSERT INTO catalog_item_resolved_aliases")) {
-        persistedFacts.push({ table: "catalog_item_resolved_aliases", params: params ?? [] });
-        return { rows: [] };
-      }
-      if (sql.includes("INSERT INTO catalog_reference_record_resolved_aliases")) {
-        persistedFacts.push({ table: "catalog_reference_record_resolved_aliases", params: params ?? [] });
-        return { rows: [] };
       }
       return { rows: [] };
     },
@@ -92,7 +63,7 @@ describe("resolved alias facts", () => {
       fanOut: 1,
     });
 
-    const resolved = await resolveCatalogItemAliases(db, "cat_1", "en");
+    const resolved = await resolveAliases(db, "catalog-item", "cat_1", []);
 
     expect(resolved.map((fact) => fact.aliasLanguageCode).sort()).toEqual(["fr", "ja"]);
     const fr = resolved.find((fact) => fact.aliasLanguageCode === "fr");
@@ -103,7 +74,7 @@ describe("resolved alias facts", () => {
     expect(fr?.resolvedAliasHash).toMatch(/^[0-9a-f]{64}$/);
 
     // The fact hash is stable across re-resolution of identical evidence.
-    const again = await resolveCatalogItemAliases(db, "cat_1", "en");
+    const again = await resolveAliases(db, "catalog-item", "cat_1", []);
     expect(again.find((fact) => fact.aliasLanguageCode === "fr")?.resolvedAliasHash).toBe(fr?.resolvedAliasHash);
   });
 
@@ -121,51 +92,62 @@ describe("resolved alias facts", () => {
       fanOut: 7,
     });
 
-    const resolved = await resolveCatalogItemAliases(db, "cat_1", "en");
+    const resolved = await resolveAliases(db, "catalog-item", "cat_1", []);
     expect(resolved[0]?.aliases[0]?.broad).toBe(true);
   });
 
-  it("represents removal as an empty resolved fact when no publishable aliases remain", async () => {
-    const db = resolverDb({ publishableRows: [] });
+  it("retracts a published language that has no publishable alias left, and only that one", async () => {
+    const published = await resolveAliases(
+      resolverDb({ publishableRows: [publishableCatalogItemAliasRow({ alias_language_code: "ja" })] }),
+      "catalog-item",
+      "cat_1",
+      [],
+    );
 
-    const resolved = await resolveCatalogItemAliases(db, "cat_1", "en");
+    const resolved = await resolveAliases(
+      resolverDb({ publishableRows: [publishableCatalogItemAliasRow()] }),
+      "catalog-item",
+      "cat_1",
+      ["fr", "ja"],
+    );
 
-    expect(resolved).toHaveLength(1);
-    expect(resolved[0]?.aliasLanguageCode).toBe("en");
-    expect(resolved[0]?.aliases).toEqual([]);
-    // Empty fact still carries a hash so it differs from a prior non-empty fact.
-    expect(resolved[0]?.resolvedAliasHash).toMatch(/^[0-9a-f]{64}$/);
-  });
-
-  it("reports changed=true on first resolution and changed=false when the hash is unchanged", async () => {
-    const first = resolverDb({ publishableRows: [publishableCatalogItemAliasRow()] });
-    const firstResults = await resolveAndPersistCatalogItemAliases(first, "cat_1", "en", "2026-06-16T00:00:00.000Z");
-    expect(firstResults[0]?.changed).toBe(true);
-    const hash = firstResults[0]?.resolved.resolvedAliasHash as string;
-
-    const second = resolverDb({
-      publishableRows: [publishableCatalogItemAliasRow()],
-      existingHashes: new Map([["fr", hash]]),
-    });
-    const secondResults = await resolveAndPersistCatalogItemAliases(second, "cat_1", "en", "2026-06-16T01:00:00.000Z");
-    expect(secondResults[0]?.changed).toBe(false);
-  });
-
-  it("persists the resolved fact as JSON keyed by target and language", async () => {
-    const persistedFacts: Array<{ table: string; params: readonly unknown[] }> = [];
-    const db = resolverDb({ publishableRows: [publishableCatalogItemAliasRow()], persistedFacts });
-
-    await resolveAndPersistCatalogItemAliases(db, "cat_1", "en", "2026-06-16T00:00:00.000Z");
-
-    expect(persistedFacts).toHaveLength(1);
-    expect(persistedFacts[0]?.table).toBe("catalog_item_resolved_aliases");
-    expect(persistedFacts[0]?.params[0]).toBe("cat_1");
-    expect(persistedFacts[0]?.params[1]).toBe("fr");
-    expect(JSON.parse(persistedFacts[0]?.params[2] as string)).toEqual([
-      expect.objectContaining({ aliasHash: "hash-fr-1" }),
+    expect(resolved.map((fact) => [fact.aliasLanguageCode, fact.aliases.length])).toEqual([
+      ["fr", 1],
+      ["ja", 0],
     ]);
+    // The empty fact carries its own hash, so it differs from the published one.
+    expect(resolved[1]?.resolvedAliasHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(resolved[1]?.resolvedAliasHash).not.toBe(published[0]?.resolvedAliasHash);
   });
 
+  it("resolves to nothing when no alias is publishable and none was published", async () => {
+    await expect(resolveAliases(resolverDb({}), "catalog-item", "cat_1", [])).resolves.toEqual([]);
+  });
+
+  it("stores each fact as JSON keyed by target and language, and drops the other languages", async () => {
+    const calls: Array<{ sql: string; params: readonly unknown[] }> = [];
+    const facts = await resolveAliases(
+      resolverDb({ publishableRows: [publishableCatalogItemAliasRow()] }),
+      "catalog-item",
+      "cat_1",
+      [],
+    );
+    const db = {
+      async query(sql: string, params?: readonly unknown[]) {
+        calls.push({ sql, params: params ?? [] });
+        return { rows: [] };
+      },
+    };
+
+    await storeResolvedAliases(db, "catalog-item", "cat_1", facts, "2026-06-16T00:00:00.000Z");
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.sql).toContain("DELETE FROM catalog_item_resolved_aliases");
+    expect(calls[0]?.params).toEqual(["cat_1", ["fr"]]);
+    expect(calls[1]?.sql).toContain("INSERT INTO catalog_item_resolved_aliases");
+    expect(calls[1]?.params.slice(0, 2)).toEqual(["cat_1", "fr"]);
+    expect(JSON.parse(calls[1]?.params[2] as string)).toEqual([expect.objectContaining({ aliasHash: "hash-fr-1" })]);
+  });
   it("resolves reference-record set-equivalent aliases into a fact", async () => {
     const db = resolverDb({
       publishableRows: [
@@ -179,9 +161,9 @@ describe("resolved alias facts", () => {
       ],
     });
 
-    const resolved = await resolveReferenceRecordAliases(db, "ref_1", "en");
+    const resolved = await resolveAliases(db, "reference-record", "ref_1", []);
     expect(resolved).toHaveLength(1);
-    expect(resolved[0]?.referenceRecordId).toBe("ref_1");
+    expect(resolved[0]?.targetId).toBe("ref_1");
     expect(resolved[0]?.aliases[0]?.aliasType).toBe("set-equivalent");
   });
 });

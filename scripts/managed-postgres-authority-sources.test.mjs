@@ -593,33 +593,21 @@ const credentialHealthDelta = [
     purpose: "credential-rotation",
   })),
 ];
-// #10045 delta: the staging cluster add-on dispatch's state-read context step and its step-local DigitalOcean token.
+// #10045 delta: the staging cluster add-on dispatch's step-local DigitalOcean token.
 const stagingClusterAddonsWorkflow = ".github/workflows/platform-staging-cluster-addons.yml";
 const stagingClusterAddonsJob = "apply-staging-cluster-addons";
 const stagingClusterAddonsDelta = [
-  ...[
-    ["DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
-    ["SPACES_ACCESS_ID", "spaces-evidence"],
-    ["SPACES_SECRET_KEY", "spaces-evidence"],
-  ].map(([secretName, purpose]) => ({
-    file: stagingClusterAddonsWorkflow,
-    jobId: stagingClusterAddonsJob,
-    stepAnchor: "name:Configure staging Kubernetes context#7",
-    secretName,
-    purpose,
-  })),
-  ...[
-    "name:Probe DigitalOcean token presence#10",
-    "name:Apply staging cluster add-ons#11",
-    "name:Scan evidence for the DigitalOcean token#15",
-  ].map((stepAnchor) => ({
-    file: stagingClusterAddonsWorkflow,
-    jobId: stagingClusterAddonsJob,
-    stepAnchor,
-    secretName: "DIGITALOCEAN_ACCESS_TOKEN",
-    purpose: "digitalocean-ops",
-  })),
-];
+  "name:Configure staging Kubernetes context#6",
+  "name:Probe DigitalOcean token presence#10",
+  "name:Apply staging cluster add-ons#11",
+  "name:Scan evidence for the DigitalOcean token#15",
+].map((stepAnchor) => ({
+  file: stagingClusterAddonsWorkflow,
+  jobId: stagingClusterAddonsJob,
+  stepAnchor,
+  secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+  purpose: "digitalocean-ops",
+}));
 // #9800 reviewed delta: the protected Collections anonymous-owner redaction runner's database boundary grants.
 const collectionsAnonymousOwnerRedactionDelta = [
   "DIGITALOCEAN_ACCESS_TOKEN",

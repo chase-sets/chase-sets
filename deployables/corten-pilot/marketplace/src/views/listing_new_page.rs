@@ -193,14 +193,15 @@ fn PhotosPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch 
     }
 }
 
-/// A refusal and the recovery steps. The form error supplies its own alert.
+/// A refusal and the recovery steps. The form error supplies its own alert, and takes the focus as
+/// no field does.
 #[component(css = NewListingPage)]
 fn FormRefusalPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
     let draft = screen.draft_saved.as_deref().map(|id| crate::seller_listing::at(id, None, None).href());
     html! {
         <div id={ListingFormRefusalId} class={FormRefusal}>
             if !screen.errors.is_empty() {
-                <div class={Callout::DANGER} tabindex="-1">
+                <div class={Callout::DANGER} tabindex="-1" autofocus={screen.errors.form().is_some()}>
                     <p class={Strong}>
                         {if draft.is_some() { p.listing_new_draft_title() } else { p.listing_new_check_title() }}
                     </p>
@@ -434,8 +435,8 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a Ne
                         {p.listing_new_change_item()}
                     </button>
                 </div>
-                // A refused listing says this at the top of the form.
-                if screen.catalog.inactive() && screen.errors.is_empty() {
+                // Not twice: a listing refused for this says it at the top of the form.
+                if screen.catalog.inactive() && screen.errors.form() != Some(m.list_catalog_item_not_active()) {
                     <div class={Callout::WARNING}><p>{m.list_catalog_item_not_active()}</p></div>
                 }
                 if *reset {

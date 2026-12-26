@@ -812,7 +812,7 @@ export const pricingEnglishTranslations = {
     "Waiting for prices to stay available before it goes back on sale",
   "pricing.features.repricingPolicies.ui.activity.skip.repauseCooldown":
     "Back on sale recently, so not paused again yet",
-  "pricing.features.repricingPolicies.ui.activity.skip.commandError": "Price update failed",
+  "pricing.features.repricingPolicies.ui.activity.skip.commandError": "We couldn't confirm the change",
   "pricing.features.repricingPolicies.ui.activity.filterName.changed": "Changed",
   "pricing.features.repricingPolicies.ui.activity.filterName.pausedForMissingInput": "Paused with no starting price",
   "pricing.features.repricingPolicies.ui.activity.filterName.floorBinding": "Held at your floor",

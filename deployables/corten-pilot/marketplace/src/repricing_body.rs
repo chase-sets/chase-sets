@@ -1,7 +1,7 @@
 //! A repricing policy's body as the editor writes it: marketplace's `PolicyEditorBody` (the dry
 //! run's body with the policy's name), the authoring intent that lets a preset or a Pricing Goal
 //! open in its simple controls again (`domain/authoring-intent.ts`), and what the structured and
-//! advanced editors' controls do to it (`policy-controls-fields.tsx`, `policy-editor-drawer.tsx`).
+//! advanced editors' controls do to it.
 //!
 //! The body stays Pricing's JSON rather than a type of the pilot's, so whatever the editor does not
 //! draw goes back as it was read. The editor's post carries the body it drew (`body`) and the

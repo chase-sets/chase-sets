@@ -2,7 +2,7 @@
 
 This feature is the removable m113 bulk-reprice on-ramp. It owns CSV and
 JSON ingestion, durable-job orchestration, local identity/eligibility
-resolution, per-row outcomes, results CSV generation, the upload UI, and
+resolution, per-row outcomes, results CSV generation, the English words, and
 every feature-specific policy dial. Marketplace's authoritative append path
 alone decides whether a requested price is unchanged; Pricing's projection
 may be stale and is never authoritative for that outcome.

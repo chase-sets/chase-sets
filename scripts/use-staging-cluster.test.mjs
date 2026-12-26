@@ -119,6 +119,7 @@ describe("staging cluster lookup in workflows", () => {
       "platform-production#deploy-staging (keeps Terraform, after checking out a release)",
       "platform-staging-advisory-evidence#staging-advisory-evidence (keeps Terraform, then checks out a release)",
       "platform-staging-bootstrap-hook-drill#staging-bootstrap-hook-drill (keeps Terraform, then checks out a release)",
+      "platform-staging-cluster-addons#apply-staging-cluster-addons (after checking out a release)",
       "platform-staging-evidence-window-cleanup#evidence-window-cleanup (keeps Terraform)",
       "platform-staging-evidence-window#staging-evidence-window (keeps Terraform)",
       "platform-staging-helm-recovery#staging-helm-recovery",
