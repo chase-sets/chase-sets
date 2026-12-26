@@ -157,7 +157,8 @@ fn optional_contexts() -> Option<Vec<&'static str>> {
 
 /// Each registered group is well formed and named apart from the others and
 /// from the dedicated services, and names each further context it opens once and
-/// none its runner already holds a session on.
+/// none its runner already holds a session on. The handlers of a multi-source
+/// group may also read one of its sources, over a session of their own.
 fn registry_valid() -> bool {
     GROUPS.iter().enumerate().all(|(i, group)| {
         shared::valid_name(group.name)
@@ -174,9 +175,7 @@ fn registry_valid() -> bool {
             && group.valid()
             && group.reads.iter().enumerate().all(|(i, context)| {
                 *context != "discovery"
-                    && group.members.iter().all(|member| {
-                        ![member.replay.source, member.replay.target].contains(context)
-                    })
+                    && group.members.iter().all(|m| m.replay.target != *context)
                     && !group.reads[..i].contains(context)
             })
             && GROUPS.iter().all(|other| other.name != group.name)

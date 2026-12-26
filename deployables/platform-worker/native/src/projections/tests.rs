@@ -939,6 +939,13 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_support_request_email_runner::REPLAY.subscription,
             chase_sets_support_request_email_runner::STREAM_PREFIXES,
         ),
+        // The Commercial Terms policy document group reads the policy kinds that
+        // context decides, each by its own prefix.
+        (
+            "policy-terms",
+            chase_sets_commercial_terms_policy_document_runner::REPLAY.subscription,
+            &chase_sets_commercial_terms_policy_document_runner::STREAM_PREFIXES,
+        ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, subscription, "{name}");
@@ -1411,6 +1418,18 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&notices::PRICING, notices::PRICING_ORDER),
         ])
     );
+    // The agent order webhook group and the seller market evidence group each
+    // register their runner's own subscriptions.
+    use chase_sets_auth_agent_order_webhook_runner as webhooks;
+    use chase_sets_pricing_seller_market_evidence_runner as captures;
+    assert_eq!(
+        members("order-webhook"),
+        expect(&webhooks::REPLAYS.each_ref().map(|(r, order)| (r, *order)))
+    );
+    assert_eq!(
+        members("seller-evidence"),
+        expect(&captures::REPLAYS.each_ref().map(|(r, order)| (r, *order)))
+    );
     // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
@@ -1632,7 +1651,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "offer-accept",
             "offer-work",
             "collision-case",
-            "measure-publish"
+            "measure-publish",
+            "instrument-check"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1704,6 +1724,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_identity_profile_redaction_runner as profiles;
     use chase_sets_marketplace_listing_moderation_runner as listings;
     use chase_sets_marketplace_managed_offer_request_runner as offers;
+    use chase_sets_marketplace_payment_instrument_runner as instruments;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
     use chase_sets_ordering_offer_acceptance_runner as accepted;
@@ -1787,6 +1808,12 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &collisions::REPLAY,
         ),
         ("measure-publish", "CATALOG", "catalog", &measures::REPLAY),
+        (
+            "instrument-check",
+            "MARKETPLACE",
+            "marketplace",
+            &instruments::CHECK_REPLAY,
+        ),
     ] {
         let owner = target.to_ascii_uppercase().replace('-', "_");
         let contexts = &[source, owner.as_str()][..];
@@ -1841,6 +1868,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_inventory_order_reservation_runner as reservations;
     use chase_sets_marketplace_collections_pause_runner as pauses;
     use chase_sets_marketplace_inventory_supply_runner as supply;
+    use chase_sets_marketplace_payment_instrument_runner as instruments;
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_coverage_command_runner as coverage;
     use chase_sets_settlement_fulfillment_source_runner as postage;
@@ -1981,6 +2009,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &payments::REPLAY,
             &[][..],
             &["PAYMENTS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "buyer-instrument",
+            &instruments::MIRROR_REPLAY,
+            &[][..],
+            &["PAYMENTS", "MARKETPLACE"][..],
             "",
         ),
     ];
@@ -2273,7 +2308,14 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
         .filter(|g| !g.reads.is_empty())
         .map(|g| (g.name, g.reads))
         .collect();
-    assert_eq!(reading, [("listing-stock", &["commercial-terms"][..])]);
+    assert_eq!(
+        reading,
+        [
+            ("listing-stock", &["commercial-terms"][..]),
+            ("order-webhook", &["ordering", "identity"][..]),
+            ("seller-evidence", &["channels"][..])
+        ]
+    );
     assert!(<stock::postgres::Stock as Projection>::REACTION);
     assert!(<stock::postgres::Listings as Projection>::REACTION);
     assert_eq!(
@@ -2318,6 +2360,90 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
          inventory=inventory_db.inventory.inventory_role@localhost:5433 \
          marketplace=marketplace_db.marketplace.marketplace_role@localhost:5433 \
          commercial-terms=commercial_terms_db.commercial_terms.commercial_terms_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+}
+
+/// A multi-source group that appends nothing names the contexts its handlers
+/// read. One that is a member's source is kept for their session, and bound and
+/// attested once, as that source.
+#[test]
+fn a_multi_source_group_attests_once_a_source_its_handlers_read() {
+    use chase_sets_auth_agent_order_webhook_runner as webhooks;
+    use chase_sets_pricing_seller_market_evidence_runner as evidence;
+    // Each with its contexts in the order it attests them.
+    for (name, contexts, reads) in [
+        (
+            "order-webhook",
+            &["ORDERING", "FULFILLMENT", "PAYMENTS", "AUTH", "IDENTITY"][..],
+            webhooks::READS,
+        ),
+        (
+            "seller-evidence",
+            &["CHANNELS", "IDENTITY", "PRICING"][..],
+            evidence::READS,
+        ),
+    ] {
+        let group = shared::MULTI_GROUPS
+            .iter()
+            .find(|g| g.name == name)
+            .unwrap();
+        assert!(!group.appends() && !group.indexing, "{name}");
+        assert_eq!(group.reads, reads, "{name}");
+        let source = |context: &&str| group.members.iter().any(|m| m.replay.source == *context);
+        assert!(reads.iter().any(source), "{name}");
+        let on = signalling_config(name, contexts, None).unwrap();
+        assert!(on.commit_wakes().is_empty(), "{name}");
+        assert!(signalling_config(name, contexts, Some("on")).is_none());
+        for context in contexts {
+            let without: Vec<&str> = contexts.iter().copied().filter(|c| c != context).collect();
+            assert!(
+                signalling_config(name, &without, None).is_none(),
+                "{name} without {context}"
+            );
+        }
+        let further = on.further().unwrap();
+        let kept: Vec<_> = further.iter().map(|(c, bound)| (*c, bound.role)).collect();
+        let roles: Vec<_> = reads.iter().map(|c| format!("{c}_role")).collect();
+        let named = reads.iter().copied().zip(roles.iter().map(String::as_str));
+        assert_eq!(kept, named.collect::<Vec<_>>());
+        let attested: String = contexts
+            .iter()
+            .map(|c| c.to_ascii_lowercase())
+            .map(|c| format!("{c}={c}_db.{c}.{c}_role@localhost:5433 "))
+            .collect();
+        assert_eq!(
+            on.multi_binding(group).unwrap(),
+            attested + "control=control_db.control.control_role@localhost:5433"
+        );
+    }
+    // The worker's test pins the same line.
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|g| g.name == "order-webhook")
+        .unwrap();
+    let contexts = &["ORDERING", "FULFILLMENT", "PAYMENTS", "AUTH", "IDENTITY"][..];
+    let on = signalling_config(group.name, contexts, None).unwrap();
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(
+        group_fingerprint("build-1", group.members, group.reaction, None, &binding).unwrap(),
+        "fingerprint v1 build=build-1 target=auth \
+         projection=auth-agent-order-webhook-projection@1 \
+         lease=projection-group:auth.auth-agent-order-webhook-projection \
+         source=ordering subscription=auth.agent-order-webhook-projection@1 \
+         checkpoint=auth-agent-order-webhook-projection:ordering:v1 order=40 \
+         events=ordering.order.cancelled,ordering.order.created \
+         source=fulfillment subscription=auth.agent-order-webhook-projection@1 \
+         checkpoint=auth-agent-order-webhook-projection:fulfillment:v1 order=50 \
+         events=fulfillment.shipment.delivered,fulfillment.shipment.dispatched \
+         source=payments subscription=auth.agent-order-webhook-projection@1 \
+         checkpoint=auth-agent-order-webhook-projection:payments:v1 order=60 \
+         events=payments.refund-issued \
+         ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+         fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 \
+         payments=payments_db.payments.payments_role@localhost:5433 \
+         auth=auth_db.auth.auth_role@localhost:5433 \
+         identity=identity_db.identity.identity_role@localhost:5433 \
          control=control_db.control.control_role@localhost:5433\n"
     );
 }
