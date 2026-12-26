@@ -300,6 +300,28 @@ describe("settlement payout setup routes", () => {
     );
   });
 
+  it("starts setup without the actor's email when Identity cannot be read", async () => {
+    const createPayoutSetupSession = vi.fn(async () => ({
+      providerReference: "acct_test",
+      clientSecret: "provider_session_secret",
+      expiresAt: "2026-06-01T15:00:00.000Z",
+      components: ["payout-setup"],
+    }));
+    const fetch = vi.fn(async () => Response.json({ error: "unavailable" }, { status: 503 }));
+    globalThis.fetch = fetch as typeof globalThis.fetch;
+    const app = createApp({ createPayoutSetupSession }, ["payouts.setup"]);
+
+    const response = await app.request("http://localhost/payout-setup/embedded-session", {
+      method: "POST",
+      body: JSON.stringify({}),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(201);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(createPayoutSetupSession).toHaveBeenCalledWith(expect.objectContaining({ contactEmail: null }), context);
+  });
+
   it("returns payout setup progress for payout viewers", async () => {
     const getPayoutSetupProgress = vi.fn(async () => ({
       account_id: "acc_seller",

@@ -1,26 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "@chase-sets/typescript-compiler-api";
-import { createIdentityApiClient } from "./client";
 
-function buildClient() {
-  const requests: Request[] = [];
-  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request = new Request(input, init);
-    requests.push(request);
-    return Response.json({ id: "acc_1", version: 2, status: "active" });
-  });
-  return {
-    client: createIdentityApiClient({ baseUrl: "https://identity.test/api/identity", fetch }),
-    requests,
-  };
-}
-
-describe("Identity API account enforcement client", () => {
+describe("User Preferences writers", () => {
   it("identity-preference-write-caller-inventory", async () => {
     const root = fileURLToPath(new URL("../../../../../", import.meta.url));
     const enumerate = (root: string) =>
@@ -40,14 +26,13 @@ describe("Identity API account enforcement client", () => {
       "bounded-contexts/identity/features/preferences/api/route.ts:writeUserPreferences",
       "bounded-contexts/identity/features/preferences/api/runtime.ts:SetUserPreferences",
       "bounded-contexts/identity/features/preferences/api/runtime.ts:SetUserPreferences",
-      "bounded-contexts/identity/support/shell-support/api/client.ts:Hono PUT",
-      // The marketplace-web and admin-web shell callers left with those deployables; the Corten marketplace only
-      // reads Identity preferences, so it adds no writer.
+      // No TypeScript calls the route: the Corten apps save a choice from Rust
+      // (deployables/corten-pilot/platform/src/session/preferences.rs), which this inventory does not read.
     ].sort();
     const inspect = (input: Map<string, string>) => {
       const found: string[] = [];
       for (const [file, source] of input) {
-        if (!/preferences|UserPreferences|createIdentityApiClient/.test(source)) continue;
+        if (!/preferences|UserPreferences|buildIdentityApi/.test(source)) continue;
         const tree = ts.createSourceFile(
           file,
           source,
@@ -71,8 +56,8 @@ describe("Identity API account enforcement client", () => {
           if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
             if (
               ts.isCallExpression(node.initializer) &&
-              (name(node.initializer.expression) === "createIdentityApiClient" ||
-                (name(node.initializer.expression) === "honoClientResource" && source.includes("buildIdentityApi")))
+              ["honoClientResource", "hc"].includes(name(node.initializer.expression) ?? "") &&
+              source.includes("buildIdentityApi")
             )
               clients.add(node.name.text);
             if (ts.isStringLiteral(node.initializer) && node.initializer.text === "preferences")
@@ -161,8 +146,8 @@ describe("Identity API account enforcement client", () => {
       "services.preferences.writeUserPreferences({})",
       'const command = { type: "SetUserPreferences", userId: "usr_fixture" }',
       'const key = "preferences"; client[key].$put({})',
-      "const identity = createIdentityApiClient(); const { preferences: writer } = identity; writer.$put({})",
-      "const identity = createIdentityApiClient(); identity[method]({})",
+      "const identity = hc<ReturnType<typeof buildIdentityApi>>(url); const { preferences: writer } = identity; writer.$put({})",
+      "const identity = honoClientResource(hc<ReturnType<typeof buildIdentityApi>>(url)); identity[method]({})",
     ])
       expect(control(source), source).not.toEqual(classified);
     expect(control("client.preferences.$get({})")).toEqual(classified);
@@ -242,43 +227,5 @@ describe("Identity API account enforcement client", () => {
       // mkdtemp's exact child is the only recursive removal target.
       rmSync(fixtureRoot, { recursive: true, force: true });
     }
-  });
-  it("preference-write-client-interruption-matrix", async () => {
-    const { client, requests } = buildClient();
-    await client.updateUserPreferences({ colorMode: "dark" });
-    await client.updateUserPreferences({ colorMode: "light" });
-    const keys = requests.map((request) => request.headers.get("Idempotency-Key"));
-    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
-    expect(keys[1]).not.toBe(keys[0]);
-    await expect(requests[0].json()).resolves.toEqual({ colorMode: "dark" });
-  });
-  it("keeps the one-argument lifecycle calls as literal empty JSON objects", async () => {
-    const { client, requests } = buildClient();
-
-    await client.suspendAccount("acc_1");
-    await client.reactivateAccount("acc_1");
-    await client.closeAccount("acc_1");
-
-    expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
-      "/api/identity/accounts/acc_1/suspend",
-      "/api/identity/accounts/acc_1/reactivate",
-      "/api/identity/accounts/acc_1/close",
-    ]);
-    await expect(Promise.all(requests.map((request) => request.clone().json()))).resolves.toEqual([{}, {}, {}]);
-  });
-
-  it("forwards a supplied structured lifecycle body unchanged", async () => {
-    const { client, requests } = buildClient();
-    const body = {
-      reason: "policy-violation" as const,
-      reference: {
-        kind: "support-request" as const,
-        supportRequestId: "sup_01ARYZ6S41TSV4RRFFQ69G5FAV" as const,
-      },
-    };
-
-    await client.suspendAccount("acc_1", body);
-
-    await expect(requests[0]?.json()).resolves.toEqual(body);
   });
 });
