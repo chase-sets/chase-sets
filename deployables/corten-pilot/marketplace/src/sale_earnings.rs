@@ -19,7 +19,7 @@ use corten::{
 };
 use platform::{
     fold::Fold,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, PageTitle, PartTitle},
     numeric_value::NumericValue,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
@@ -368,8 +368,8 @@ pub fn EarningsPage<'a>(
     .collect();
     html! {
         <section class={Page}>
-            <a href={url::Sales::default()}>{t.earnings_back()}</a>
             <header class={Intro}>
+                <BackLink href={&url::Sales::default().href()} label={t.earnings_back()} />
                 <h1 class={PageTitle {}}>{t.earnings_title()}</h1>
                 <p class={Muted}>{t.earnings_intro()}</p>
             </header>

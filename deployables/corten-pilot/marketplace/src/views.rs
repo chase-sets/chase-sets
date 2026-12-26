@@ -7,7 +7,7 @@ use corten::{
 };
 use corten_ui::{Toast, Toaster};
 use platform::{
-    section::{PageHeader, Section},
+    section::{BackHeader, PageHeader, Section},
     surface::Surface,
     theme,
     ui::{
@@ -71,7 +71,6 @@ mod order_page;
 mod order_review_page;
 mod packing_page;
 mod packing_slips_page;
-mod page_actions;
 mod pager;
 mod payment_methods_page;
 mod payment_page;
@@ -163,7 +162,6 @@ pub use order_page::{OrderList, OrderPage};
 pub use order_review_page::OrderReviewPage;
 pub use packing_page::{PackingLineId, PackingPage, PackingParts, ShipmentPending};
 pub use packing_slips_page::PackingSlipsPage;
-pub use page_actions::PageActions;
 pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{NoticeNext, PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
@@ -253,7 +251,6 @@ pub const COMPONENTS: &[Component] = &[
 /// makes Record sale's dialog modal.
 pub const INVENTORY: &[Component] = &[
     EmptyState,
-    PageActions,
     Recovery,
     handlers::COMPONENT,
     Fold,
@@ -903,12 +900,12 @@ pub fn page<'a>(
         })
         .collect();
     html! {
-        <PageHeader
-            eyebrow={t.page_seller()}
+        <BackHeader
+            href={&url::Inventory::default().href()}
+            back={t.page_back_to_inventory()}
             title={t.page_storage_locations()}
             description={t.page_map_seller_defined_storage_areas_to()}
         />
-        <PageActions label={t.page_back_to_inventory()} />
         <Recovery
             t={t}
             viewer={viewer}
@@ -997,8 +994,12 @@ pub fn restock_page<'a>(
         })
         .collect();
     html! {
-        <PageHeader eyebrow={t.queue_seller()} title={t.queue_title()} description={t.queue_description()} />
-        <PageActions label={t.queue_back_to_inventory()} />
+        <BackHeader
+            href={&url::Inventory::default().href()}
+            back={t.queue_back_to_inventory()}
+            title={t.queue_title()}
+            description={t.queue_description()}
+        />
         <Recovery
             t={m}
             viewer={viewer}

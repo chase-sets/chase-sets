@@ -3,8 +3,8 @@
 //! question asked before something is taken away, and the words for a role, a way to sign in and a moment.
 use corten::{prelude::*, view::AttrValue};
 use platform::{
-    buttons::{destructive, ghost, outline},
-    section::PageHeader,
+    buttons::{destructive, ghost},
+    section::{BackHeader, PageHeader},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
@@ -19,16 +19,15 @@ use crate::{
     text::{AccountHomeMsg, AddressesMsg, ConsentsMsg, Pilot, SecurityMsg, TeamMsg},
 };
 
-/// The page's title and what it is for, with the way `back` beside it.
+/// The page's title and what it is for, under the way `back` or, without one, the account's name for
+/// its pages.
 #[component(css)]
 pub fn AccountHeader<'a>(p: Pilot, title: &'a str, description: &'a str, back: Option<(String, &'a str)>) -> impl Render {
     html! {
-        <div class={Header}>
-            <PageHeader eyebrow={p.account_pages_eyebrow()} title={title} description={description} />
-            if let Some((href, label)) = &back {
-                <a class={outline()} href={href}>{*label}</a>
-            }
-        </div>
+        match &back {
+            Some((href, label)) => <BackHeader href={href} back={label} title={title} description={description} />,
+            None => <PageHeader eyebrow={p.account_pages_eyebrow()} title={title} description={description} />,
+        }
     }
 }
 

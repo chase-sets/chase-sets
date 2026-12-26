@@ -4,12 +4,8 @@
 use corten::{i18n::Currency, prelude::*};
 use platform::{
     callout::Callout,
-    glyphs,
-    heading::{PageTitle, PartTitle, SubTitle},
-    ui::{
-        button::{Button, ButtonSize, ButtonVariant},
-        icon::Icon,
-    },
+    heading::{BackLink, PageTitle, PartTitle, SubTitle},
+    ui::button::{Button, ButtonSize, ButtonVariant},
 };
 
 use super::provider_word;
@@ -34,10 +30,10 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen
     html! {
         <section id={ListingDifferencesId} class={(Page, screen.noticed.then_some(Noticed))}>
             <header class={Intro}>
-                <a class={Back} href={url::ChannelConnection { id: &screen.id, place: Default::default() }}>
-                    <Icon glyph={glyphs::CHEVRON_LEFT} />
-                    {p.listing_differences_back(channel)}
-                </a>
+                <BackLink
+                    href={&url::ChannelConnection { id: &screen.id, place: Default::default() }.href()}
+                    label={&p.listing_differences_back(channel).to_string()}
+                />
                 <h1 class={PageTitle {}}>{p.listing_differences_title(channel)}</h1>
                 if let Some(at) = &compared {
                     <p class={Muted}>

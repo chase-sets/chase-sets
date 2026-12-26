@@ -203,8 +203,8 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
     let f = &screen.filters;
     let q = crate::support::requests::url::Queue::FIELDS;
     let here = url::Requests { queue: f.at(None, None), notice: url::Notice::default() };
-    let pages = (screen.queue.total.div_ceil(u64::from(f.limit))).max(1);
-    let page = u64::from(f.offset / f.limit) + 1;
+    let pages = u32::try_from(screen.queue.total.div_ceil(u64::from(f.limit))).unwrap_or(u32::MAX).max(1);
+    let page = f.offset / f.limit + 1;
     let previous = (f.offset > 0).then(|| {
         url::Requests { queue: f.at(None, Some(f.offset.saturating_sub(f.limit))), notice: url::Notice::default() }.href()
     });

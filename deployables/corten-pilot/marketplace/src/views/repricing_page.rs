@@ -15,7 +15,7 @@ use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
-    heading::{Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
+    heading::{BackLink, Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -1447,11 +1447,8 @@ fn price(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&str>) -> Str
 pub fn RepricingPolicyCatchingUp(t: RepricingMsg, refresh: String) -> impl Render {
     html! {
         <header class={(HeadStack {}, Header)}>
-            <p class={Eyebrow {}}>{t.detail_eyebrow()}</p>
+            <BackLink href={&url::Repricing::default().href()} label={t.detail_back()} />
             <h1 class={PageTitle {}}>{t.shared_catching_up_title()}</h1>
-            <nav class={Row}>
-                <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
-            </nav>
         </header>
         <div class={Callout::INFO} role="status" data-repricing-catching-up="true">
             <p class={Strong}>{t.shared_catching_up_title()}</p>
@@ -1515,16 +1512,15 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
     ];
     html! {
         <header class={(HeadStack {}, Header)}>
-            <p class={Eyebrow {}}>{t.detail_eyebrow()}</p>
+            <BackLink href={&url::Repricing::default().href()} label={t.detail_back()} />
             <h1 class={PageTitle {}}>{name}</h1>
             <p class={Row}>
                 <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
                     {label}
                 </span>
             </p>
-            <nav class={Row} aria-label={p.repricing_policy_actions()}>
-                <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
-                if screen.manage && deletable {
+            if screen.manage && deletable {
+                <nav class={Row} aria-label={p.repricing_policy_actions()}>
                     <a class={outline()} href={&edit}>{t.editor_revise()}</a>
                     if let Some((value, words)) = change {
                         <form class={Inline} method="post" action={&here}>
@@ -1535,9 +1531,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                     <button type="button" class={outline()} command="show-modal" commandfor={DeleteDialogId}>
                         {t.detail_delete()}
                     </button>
-                }
-            </nav>
-            if screen.manage && deletable {
+                </nav>
                 <dialog
                     id={DeleteDialogId}
                     class={Dialog}

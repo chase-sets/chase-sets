@@ -16,7 +16,7 @@ use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
     glyphs,
-    heading::{LeadTitle, PageTitle, PartTitle},
+    heading::{BackLink, LeadTitle, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
     theme::gap_1,
@@ -487,7 +487,7 @@ pub fn OrderPage<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a OrderScre
     };
     html! {
         <div class={Page}>
-            <p><a class={Back} href={&href}>{back}</a></p>
+            <BackLink href={&href} label={back} />
             if let Some(order) = &screen.order {
                 <OrderView t={t} p={p} clock={clock} facts={Known::of(screen, order)} notice={screen.notice.as_deref()} />
             } else {

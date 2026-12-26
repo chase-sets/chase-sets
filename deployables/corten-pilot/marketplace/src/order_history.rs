@@ -18,7 +18,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -202,8 +202,10 @@ pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Op
     let f = HistoryFile::FIELDS;
     html! {
         <section id={HistoryId} class={Page}>
-            <a href={url::Sales::default()}>{t.history_back()}</a>
-            <h1 class={PageTitle {}}>{t.history_title()}</h1>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::Sales::default().href()} label={t.history_back()} />
+                <h1 class={PageTitle {}}>{t.history_title()}</h1>
+            </header>
             <div class={Panel}>
                 <div role="status">
                     match progress.status.as_str() {

@@ -24,7 +24,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::{Callout, CalloutBeside},
-    heading::{Eyebrow, PageTitle, PartTitle, SubTitle},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle, SubTitle},
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
     ui::{
@@ -142,12 +142,12 @@ pub fn PackingPage<'a>(
             <PackingView t={t} p={p} clock={clock} viewer={viewer} id={id} screen={screen} s={s} back={&back} />
         } else {
             <div class={Page}>
-                <platform::section::PageHeader
-                    eyebrow={t.packing_seller()}
+                <platform::section::BackHeader
+                    href={&back}
+                    back={t.packing_back()}
                     title={t.pack_route_update_pending_title()}
                     description={t.pack_route_update_pending_description()}
                 />
-                <p class={Actions}><a class={outline()} href={&back}>{t.packing_back()}</a></p>
                 <div class={Callout::INFO} role="status">
                     <p class={Strong}>{t.pack_route_update_pending_title()}</p>
                     <p class={Muted}>{t.pack_route_update_pending_description()}</p>
@@ -213,13 +213,10 @@ fn PackingView<'a>(
     let shipment = url::SaleShipment { id, place: Default::default() }.href();
     html! {
         <div class={Page}>
-            <header class={Heading}>
-                <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                    <p class={Eyebrow {}}>{t.packing_seller()}</p>
-                    <h1 class={PageTitle {}}>{t.packing_title()}</h1>
-                    <p class={Muted}>{&description}</p>
-                </div>
-                <p class={Actions}><a class={outline()} href={back}>{t.packing_back()}</a></p>
+            <header class={HeadStack {}}>
+                <BackLink href={back} label={t.packing_back()} />
+                <h1 class={PageTitle {}}>{t.packing_title()}</h1>
+                <p class={Muted}>{&description}</p>
             </header>
             <KitSteps label={t.packing_title()} layout={StepsLayout::Row} steps={&steps} />
             <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
@@ -726,12 +723,12 @@ pub fn ShipmentPending(t: ShipmentsMsg) -> impl Render {
     let back = url::SaleShipments::default().href();
     html! {
         <div class={Page}>
-            <platform::section::PageHeader
-                eyebrow={t.packing_seller()}
+            <platform::section::BackHeader
+                href={&back}
+                back={t.packing_back()}
                 title={t.pack_route_update_pending_title()}
                 description={t.pack_route_update_pending_description()}
             />
-            <p class={Actions}><a class={outline()} href={&back}>{t.packing_back()}</a></p>
         </div>
     }
 }

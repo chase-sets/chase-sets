@@ -3,7 +3,7 @@
 use corten::{i18n::Decimal, prelude::*, style::Class};
 use platform::{
     callout::Callout,
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
 };
 
@@ -150,11 +150,10 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
         <div class={Page}>
             <header class={HeadRow {}}>
                 <div class={HeadStack {}}>
-                    <p class={Eyebrow {}}>{t.eyebrow()}</p>
+                    <BackLink href={&url::Desk.href()} label={t.back()} />
                     <h1 class={PageTitle {}}>{t.title()}</h1>
                     <p class={Muted}>{t.description()}</p>
                 </div>
-                <a href={url::Desk}>{t.back()}</a>
             </header>
             <section class={Section} aria-labelledby="turnaround-publication">
                 <h2 id="turnaround-publication" class={PartTitle {}}>{t.timing_title()}</h2>

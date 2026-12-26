@@ -11,6 +11,8 @@
 //! these instead of a font of its own; `scripts/check-corten-paint-drift.mjs` counts the ones left.
 use corten::prelude::*;
 
+use crate::{glyphs, ui::icon::Icon};
+
 /// What the page is: its one `<h1>`.
 #[component(css)]
 pub fn PageTitle() -> impl ClassList {
@@ -49,7 +51,19 @@ pub fn Eyebrow() -> impl ClassList {
     Eyebrow
 }
 
-/// A page's head: its eyebrow, its title and what the page is for, one under the other.
+/// The way back to the page above this one, as the first line of its `HeadStack`. It takes the
+/// `Eyebrow`'s place: a head has one line above its title. `label` names where it goes.
+#[component(css = PageTitle)]
+pub fn BackLink<'a>(href: &'a str, label: &'a str) -> impl Render {
+    html! {
+        <a class={BackLink} href={href}>
+            <Icon glyph={glyphs::CHEVRON_LEFT} />
+            {label}
+        </a>
+    }
+}
+
+/// A page's head: its eyebrow or its way back, its title and what the page is for, one under the other.
 #[component(css = PageTitle)]
 pub fn HeadStack() -> impl ClassList {
     HeadStack

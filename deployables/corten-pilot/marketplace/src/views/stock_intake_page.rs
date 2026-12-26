@@ -6,7 +6,7 @@ use corten::prelude::*;
 use platform::{
     callout::Callout,
     glyphs,
-    heading::PageTitle,
+    heading::{BackLink, PageTitle},
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
         icon::Icon,
@@ -60,10 +60,7 @@ pub fn StockIntakePage<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Patch {
     html! {
         <section id={StockIntakeId} class={Page}>
             <header class={Intro}>
-                <a class={Back} href={url::Inventory::default()}>
-                    <Icon glyph={glyphs::CHEVRON_LEFT} />
-                    {p.stock_intake_back()}
-                </a>
+                <BackLink href={&url::Inventory::default().href()} label={p.stock_intake_back()} />
                 <h1 class={PageTitle {}}>{p.stock_intake_title()}</h1>
                 <p class={Muted}>{p.stock_intake_hint()}</p>
             </header>

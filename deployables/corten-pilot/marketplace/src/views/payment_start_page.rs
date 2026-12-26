@@ -10,7 +10,7 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -65,11 +65,10 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
         <div class={Page}>
             <header class={HeadRow {}}>
                 <div class={HeadStack {}}>
-                    <p class={Eyebrow {}}>{t.secure_checkout()}</p>
+                    <BackLink href={&url::Purchases::default().href()} label={t.back_to_purchases()} />
                     <h1 class={PageTitle {}}>{t.start_payment()}</h1>
                     <p class={Muted}>{t.review_the_purchases_created_by_checkout()}</p>
                 </div>
-                <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>
             <PhoneSummary title={t.total_due()} note={None} amount={&total_due}>
                 <Summary t={t} screen={screen} />
@@ -374,10 +373,9 @@ pub fn PaymentStartMissing(t: PaymentStartMsg) -> impl Render {
         <div class={Page}>
             <header class={HeadRow {}}>
                 <div class={HeadStack {}}>
-                    <p class={Eyebrow {}}>{t.secure_checkout()}</p>
+                    <BackLink href={&url::Purchases::default().href()} label={t.back_to_purchases()} />
                     <h1 class={PageTitle {}}>{t.purchase_not_found()}</h1>
                 </div>
-                <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>
             <div class={Callout::WARNING} role="status">
                 <p>{t.purchase_not_found_description()}</p>

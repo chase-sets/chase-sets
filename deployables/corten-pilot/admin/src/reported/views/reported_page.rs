@@ -290,13 +290,17 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
         let title = t.reported_detail_title(crate::text::ops::ReportedDetailTitle { target_type: &kind, target_id: &item.target_id }).to_string();
         let owner = item.target_owner_account_id.clone().unwrap_or_else(|| t.reported_not_set().to_owned());
         let last = item.last_action.as_deref().map(|a| t.reported_last_action(crate::text::ops::ReportedLastAction { action: action(t, a).1, timestamp: &when(t, item.last_action_at.as_deref()) }).to_string());
-        <crate::views::PageHeader eyebrow={t.reported_eyebrow()} title={&title} description={t.reported_detail_description()} />
-        <div class={Links}>
-            <a class={outline()} href={url::Reported::default()}>{t.reported_back()}</a>
-            if let Some(href) = &screen.marketplace_href {
+        <platform::section::BackHeader
+            href={&url::Reported::default().href()}
+            back={t.reported_back()}
+            title={&title}
+            description={t.reported_detail_description()}
+        />
+        if let Some(href) = &screen.marketplace_href {
+            <div class={Links}>
                 <a class={outline()} href={href} target="_blank" rel="noreferrer">{t.reported_open_marketplace_target()}</a>
-            }
-        </div>
+            </div>
+        }
         if let Some(refusal) = &screen.refusal {
             <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
@@ -597,10 +601,12 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
     html! {
         let title = t.risk_detail_title(&kind).to_string();
         let last = alert.last_action.as_deref().map(|a| t.risk_last_action(crate::text::ops::RiskLastAction { action: &risk_action(t, a), timestamp: &risk_when(t, alert.last_action_at.as_deref()) }).to_string());
-        <crate::views::PageHeader eyebrow={t.risk_eyebrow()} title={&title} description={t.risk_detail_description()} />
-        <div class={Links}>
-            <a class={outline()} href={risk_url::Risks::default()}>{t.risk_back()}</a>
-        </div>
+        <platform::section::BackHeader
+            href={&risk_url::Risks::default().href()}
+            back={t.risk_back()}
+            title={&title}
+            description={t.risk_detail_description()}
+        />
         if let Some(refusal) = &screen.refusal {
             <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }

@@ -51,6 +51,32 @@
   text-transform: uppercase;
   overflow-wrap: anywhere;
 }
+/* As tall as any control; the space that adds above and below its words is taken back. */
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: var(--control-height);
+  margin-block: calc(-1 * var(--space-2));
+  margin-inline-start: calc(-1 * var(--space-1));
+  color: var(--color-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.back-link svg {
+  width: 1rem;
+  height: 1rem;
+}
+@media (hover: hover) {
+  .back-link:hover {
+    text-decoration: underline;
+  }
+}
 .head-stack {
   display: grid;
   gap: var(--space-1);

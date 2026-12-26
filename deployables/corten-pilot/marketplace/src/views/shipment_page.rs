@@ -21,7 +21,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
-    heading::{LeadTitle, PageTitle, PartTitle, SubTitle},
+    heading::{BackLink, HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -301,8 +301,8 @@ pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, clock: Clock, viewer: &'a Vie
         .collect();
     html! {
         <div class={Page}>
-            <header class={Heading}>
-                <p><a class={Back} href={&back}>{t.detail_back()}</a></p>
+            <header class={HeadStack {}}>
+                <BackLink href={&back} label={t.detail_back()} />
                 <h1 class={PageTitle {}}>{&title}</h1>
                 <p class={Muted}>{&description}</p>
             </header>

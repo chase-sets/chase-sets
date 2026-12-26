@@ -15,7 +15,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
-    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue, StatValue},
     surface::{Elevation, Surface},
     ui::{
@@ -255,9 +255,9 @@ pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'
     html! {
         <div class={Page}>
             <header class={HeadStack {}}>
+                <BackLink href={&url::Repricing::default().href()} label={t.health_back()} />
                 <h1 class={PageTitle {}}>{t.pricing_health()}</h1>
                 <p class={Muted}>{p.health_intro()}</p>
-                <p><a href={url::Repricing::default()}>{t.health_back()}</a></p>
             </header>
             <Outcome w={w} screen={screen} />
             match &screen.data {

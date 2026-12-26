@@ -109,6 +109,10 @@ a card, which is the box already. Its rows stack under their own headings on a p
   never repeats the title, the title, and one short line on what the page is for, in a `HeadStack`.
   Its actions sit beside it in a `HeadRow` and drop below it on a phone. A work page's head has no
   icon, picture or box of its own.
+- A page opened from another starts its head with the way back: a `BackLink` that names the page above
+  it ("Back to listings"), in the eyebrow's place. It is never one of the page's action buttons, and it
+  is not repeated at the end of the page. A step inside a flow keeps its own Back button beside the
+  button that goes on.
 - Keep catalog identity exact: game, set, printed number, condition, and grading data stay
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the

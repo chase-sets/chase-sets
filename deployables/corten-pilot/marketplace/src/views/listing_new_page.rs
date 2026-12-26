@@ -13,7 +13,7 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
 };
 
 use super::{Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
@@ -96,11 +96,10 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &
     html! {
         <header class={(HeadRow {}, Header)}>
             <div class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.page_seller()}</p>
+                <BackLink href={&back} label={t.page_back_to_listings()} />
                 <h1 class={PageTitle {}}>{t.page_create_listing()}</h1>
                 <p class={Muted}>{t.page_choose_a_product_price_and_quantity()} " " {t.page_list_without_managing_inventory()}</p>
             </div>
-            <a class={outline()} href={&back}>{t.page_back_to_listings()}</a>
         </header>
         <form
             id={ListingFormId}

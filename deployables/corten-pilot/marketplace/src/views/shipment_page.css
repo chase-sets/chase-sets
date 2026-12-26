@@ -26,14 +26,6 @@
 .heading {
   gap: var(--space-2);
 }
-.back {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  color: var(--color-primary);
-  font-size: 0.875rem;
-  font-weight: 600;
-}
 .muted {
   color: var(--color-text-secondary);
   font-size: 0.875rem;

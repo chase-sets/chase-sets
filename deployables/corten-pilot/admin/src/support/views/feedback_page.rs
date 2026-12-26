@@ -281,9 +281,13 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
     let follow_up = if entry.follow_up_consent { t.fb_yes() } else { t.fb_no() };
     html! {
         let title = t.fb_detail_title(&entry.feedback_id).to_string();
-        <crate::views::PageHeader eyebrow={t.fb_eyebrow()} title={&title} description={t.fb_detail_description()} />
+        <platform::section::BackHeader
+            href={&url::Feedback::default().href()}
+            back={t.fb_back()}
+            title={&title}
+            description={t.fb_detail_description()}
+        />
         <div class={Links}>
-            <a class={outline()} href={url::Feedback::default()}>{t.fb_back()}</a>
             if screen.can_manage && entry.status == "new" {
                 <form method="post" action={&here}>
                     <button type="submit" class={primary()} name={f.intent} value="review">{t.fb_mark_reviewed()}</button>

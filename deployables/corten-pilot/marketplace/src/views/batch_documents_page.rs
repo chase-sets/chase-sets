@@ -27,7 +27,7 @@ use corten_ui::PrintButton;
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
 };
 
 use super::{Fold, channels_page::provider_word, pick_page::card_details};
@@ -145,8 +145,10 @@ pub fn BatchDocumentsPage<'a>(
     html! {
         <div class={Page}>
             <div class={Screen}>
-                <a href={url::Postage{batch:Some(&documents.attempt)}}>{t.postage_docs_back()}</a>
-                <h1 class={PageTitle {}}>{t.postage_docs_title()}</h1>
+                <header class={HeadStack {}}>
+                    <BackLink href={&url::Postage{batch:Some(&documents.attempt)}.href()} label={t.postage_docs_back()} />
+                    <h1 class={PageTitle {}}>{t.postage_docs_title()}</h1>
+                </header>
                 if let Some(notice) = notice { <ShipNotice t={t} documents={documents} notice={notice} /> }
                 <p role="status">{status}</p>
                 if shipped > 0 {

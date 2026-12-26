@@ -1,7 +1,7 @@
 use crate::ui::card::{CardPanel, CardSize, CardSurface};
 use crate::{
     callout::Callout,
-    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadStack, PageTitle, PartTitle},
 };
 use corten::prelude::*;
 
@@ -28,6 +28,21 @@ pub fn PageHeader<'a>(eyebrow: &'a str, title: &'a str, description: &'a str) ->
             }
             <h1 class={PageTitle {}}>{title}</h1>
             <p class={Description}>{description}</p>
+        </header>
+    }
+}
+
+/// The same head for a page with a way back, which stands where the eyebrow would. An empty
+/// description is left out.
+#[component(css = Section)]
+pub fn BackHeader<'a>(href: &'a str, back: &'a str, title: &'a str, description: &'a str) -> impl Render {
+    html! {
+        <header class={(HeadStack {}, Header)}>
+            <BackLink href={href} label={back} />
+            <h1 class={PageTitle {}}>{title}</h1>
+            if !description.is_empty() {
+                <p class={Description}>{description}</p>
+            }
         </header>
     }
 }

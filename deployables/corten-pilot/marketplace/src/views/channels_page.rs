@@ -14,7 +14,7 @@ use corten::{
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
@@ -240,14 +240,13 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
     html! {
         <div class={Page}>
             <header class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.connections_eyebrow()}</p>
+                <BackLink href={&url::Channels::default().href()} label={t.connections_back()} />
                 <h1 class={PageTitle {}}>{provider_word(t, &connection.provider_key)}</h1>
                 <p class={Muted}>{t.connections_connection_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={publication_href(&connection.connection_id)}>
                         {t.publication_manage()}
                     </a>
-                    <a class={outline()} href={url::Channels::default()}>{t.connections_back()}</a>
                 </nav>
             </header>
             if let Some(error) = &screen.error {
@@ -1253,6 +1252,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
     html! {
         <div class={Page}>
             <header class={HeadStack {}}>
+                <BackLink href={&url::Channels::default().href()} label={t.ebay_back()} />
                 <h1 class={PageTitle {}}>{if live.is_some() { t.ebay_title_connected() } else { t.ebay_title() }}</h1>
                 if live.is_none() { <p class={Muted}>{t.ebay_description()}</p> }
                 if screen.test_account {
@@ -1299,16 +1299,13 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
                         <EbayConsentCard t={t} screen={screen} here={&here} />
                     }
                 }
-                <div class={Row}>
-                    if let Some(id) = live {
-                        <form class={Inline} method="post" action={&here}>
-                            <input type="hidden" name={f.intent} value="disconnect">
-                            <input type="hidden" name={f.connection_id} value={id}>
-                            <button type="submit" class={outline()}>{t.ebay_disconnect()}</button>
-                        </form>
-                    }
-                    <a class={outline()} href={url::Channels::default()}>{t.ebay_back()}</a>
-                </div>
+                if let Some(id) = live {
+                    <form class={Inline} method="post" action={&here}>
+                        <input type="hidden" name={f.intent} value="disconnect">
+                        <input type="hidden" name={f.connection_id} value={id}>
+                        <button type="submit" class={outline()}>{t.ebay_disconnect()}</button>
+                    </form>
+                }
             </section>
         </div>
     }
@@ -1575,9 +1572,6 @@ pub fn EbayMatchesPage<'a>(
                     </button>
                 </form>
             }
-            <p class={Row}>
-                <a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{t.ebay_matches_back()}</a>
-            </p>
         </section>
     }
 }
@@ -2093,14 +2087,11 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
     html! {
         <div class={Page}>
             <header class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.publication_eyebrow()}</p>
+                <BackLink href={&url::ChannelPublications.href()} label={t.publication_back()} />
                 <h1 class={PageTitle {}}>{title}</h1>
                 if screen.detail.as_ref().is_some_and(|d| d.connection.sync_available && !d.connection.sync_waits()) {
                     <p class={Muted}>{t.publication_connection_description()}</p>
                 }
-                <p class={Row}>
-                    <a class={outline()} href={url::ChannelPublications}>{t.publication_back()}</a>
-                </p>
             </header>
             <div role="status" aria-live="polite">
                 match &screen.said {

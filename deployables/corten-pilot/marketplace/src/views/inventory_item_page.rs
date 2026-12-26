@@ -229,9 +229,6 @@ pub fn InventoryItemPage<'a>(
                         {t.list_create_listing()}
                     </a>
                 }
-                <a class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} href={url::Inventory::default()}>
-                    {t.item_back_to_inventory()}
-                </a>
             </p>
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&here} />

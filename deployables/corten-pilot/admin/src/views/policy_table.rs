@@ -126,9 +126,9 @@ pub fn Pagination<'a>(p: Pilot, screen: &'a Screen) -> impl Render {
         policy: None,
         after_write: None,
     };
-    let previous = (page > 1).then(|| at(page - 1).href());
-    let next = (page < pages).then(|| at(page + 1).href());
     html! {
+        let previous = (page > 1).then(|| at(page - 1).href());
+        let next = (page < pages).then(|| at(page + 1).href());
         <Pager p={p} page={page} pages={pages} previous={previous.as_deref()} next={next.as_deref()} />
     }
 }

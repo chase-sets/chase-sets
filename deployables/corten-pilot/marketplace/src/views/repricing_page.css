@@ -47,9 +47,6 @@
   align-items: end;
   gap: var(--space-3);
 }
-.header > nav {
-  margin-block-start: var(--space-2);
-}
 .row {
   display: flex;
   flex-wrap: wrap;

@@ -15,7 +15,7 @@ use platform::ui::{
 };
 use platform::{
     callout::Callout,
-    heading::{HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
 };
 
 use crate::{
@@ -134,22 +134,18 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a Setu
     html! {
         <header class={(HeadRow {}, Header)}>
             <div class={HeadStack {}}>
+                <BackLink href={&url::Money::default().href()} label={p.payout_account_back()} />
                 <h1 class={PageTitle {}}>{p.payout_account_title()}</h1>
                 <p class={Muted}>{p.payout_account_description()}</p>
             </div>
-            <p class={Row}>
-                if screen.has_provider {
-                    <a
-                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
-                        href={url::PayoutSetup { place: Place::of(other, screen.return_to.clone()) }}
-                    >
-                        {other_words}
-                    </a>
-                }
-                <a class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }} href={url::Money::default()}>
-                    {p.payout_account_back()}
+            if screen.has_provider {
+                <a
+                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                    href={url::PayoutSetup { place: Place::of(other, screen.return_to.clone()) }}
+                >
+                    {other_words}
                 </a>
-            </p>
+            }
         </header>
         <div class={Page}>
             if let Some(error) = &screen.error {

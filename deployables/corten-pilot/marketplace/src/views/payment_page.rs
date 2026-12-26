@@ -31,7 +31,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     money::cents,
     numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
@@ -165,15 +165,16 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
         <div id={PaymentContentId} class={Page} data-payment={&payment.payment_id} data-status={&payment.status}>
             <header class={HeadRow {}}>
                 <div class={HeadStack {}}>
-                    <p class={Eyebrow {}}>{t.secure_checkout()}</p>
+                    if screen.guest {
+                        <p class={Eyebrow {}}>{t.secure_checkout()}</p>
+                    } else {
+                        <BackLink href={&url::Purchases::default().href()} label={t.back_to_purchases()} />
+                    }
                     <h1 class={PageTitle {}}>{title}</h1>
                     if let Some(says) = says {
                         <p>{says}</p>
                     }
                 </div>
-                if !screen.guest {
-                    <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
-                }
             </header>
             <PhoneSummary title={t.payment_summary()} note={None} amount={&total}>
                 <Summary t={t} payment={payment} />
@@ -569,12 +570,13 @@ pub fn PaymentNotice(t: PaymentMsg, p: Pilot, title: &'static str, says: &'stati
         <div class={Page}>
             <header class={HeadRow {}}>
                 <div class={HeadStack {}}>
-                    <p class={Eyebrow {}}>{t.secure_checkout()}</p>
+                    if next == NoticeNext::Purchases {
+                        <BackLink href={&url::Purchases::default().href()} label={t.back_to_purchases()} />
+                    } else {
+                        <p class={Eyebrow {}}>{t.secure_checkout()}</p>
+                    }
                     <h1 class={PageTitle {}}>{title}</h1>
                 </div>
-                if next == NoticeNext::Purchases {
-                    <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
-                }
             </header>
             <div class={Callout::INFO} role="status">
                 <p>{says}</p>

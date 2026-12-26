@@ -263,6 +263,32 @@ export function checkLocalEyebrows(sources) {
   return violations;
 }
 
+// Checkout's way back can also let go of the stock it holds, so there it is a button.
+const ownWayBack = new Set(["deployables/corten-pilot/marketplace/src/views/checkout_page.rs"]);
+
+/** The way back is the first line of a page's head and looks the same on every page. */
+export function checkWayBack(styles, views) {
+  const violations = [];
+  for (const [file, source] of Object.entries(styles)) {
+    if (!badgeApps.some((app) => file.startsWith(app))) continue;
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/\.back(?:-link)?(?![\w-])/g)) {
+      const line = rules.slice(0, rule.index).split("\n").length;
+      violations.push(`${file}:${line}: draw the way back with platform::heading::BackLink instead of a page's own rule.`);
+    }
+  }
+  for (const [file, source] of Object.entries(views)) {
+    if (ownWayBack.has(file)) continue;
+    for (const head of source.matchAll(/<header\b[\s\S]*?<\/header>/g)) {
+      for (const link of head[0].matchAll(/<a\b[^>]*>\s*\{[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b/g)) {
+        const line = source.slice(0, head.index + link.index).split("\n").length;
+        violations.push(`${file}:${line}: put the way back first in the head with platform::heading::BackLink.`);
+      }
+    }
+  }
+  return violations;
+}
+
 /** The selectors of a rule: a comma inside `:is(...)` does not end one. */
 function selectorsOf(prelude) {
   const selectors = [""];
@@ -555,6 +581,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkLocalTables(styles),
     ...checkLocalChips(styles),
     ...checkLocalEyebrows(styles),
+    ...checkWayBack(styles, views),
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalPhoneSummaries(styles),

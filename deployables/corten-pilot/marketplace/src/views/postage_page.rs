@@ -24,7 +24,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
@@ -100,11 +100,13 @@ pub fn trim_ounces(value: f64) -> String {
 pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, can: Abilities) -> impl Patch {
     html! {
         <section id={PostagePageId} class={Page}>
-            <div class={Tools}>
-                <a href={url::SaleShipments::default()}>{t.postage_back()}</a>
-                <a href={url::PostageSettings{saved:None}}>{t.postage_settings_title()}</a>
-            </div>
-            <h1 class={PageTitle {}}>{t.postage_title()}</h1>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <BackLink href={&url::SaleShipments::default().href()} label={t.postage_back()} />
+                    <h1 class={PageTitle {}}>{t.postage_title()}</h1>
+                </div>
+                <a class={outline()} href={url::PostageSettings{saved:None}}>{t.postage_settings_title()}</a>
+            </header>
             match screen {
                 Screen::Choose(choice,can_buy) => { <Choose t={t} input={input} choice={choice} can_buy={*can_buy} /> }
                 Screen::Review(preview,notice) => {

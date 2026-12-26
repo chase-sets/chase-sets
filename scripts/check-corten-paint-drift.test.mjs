@@ -16,6 +16,7 @@ import {
   checkStorySurfaces,
   checkSurfaceRoles,
   checkTouchHover,
+  checkWayBack,
   collectLocalButtonCounts,
   collectLocalHeadingCounts,
   collectLocalNoticeCounts,
@@ -189,6 +190,26 @@ describe("Corten paint drift guard", () => {
     ]);
     expect(checkLocalEyebrows(file("public/src/views/home_page"))).toEqual([]);
     expect(checkLocalEyebrows(file("platform/src/page_title"))).toEqual([]);
+  });
+
+  it("holds the way back to one shared link at the top of a page's head", () => {
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    const head = (link) => `<header class={HeadStack {}}>\n  ${link}\n  <h1 class={PageTitle {}}>{t.title()}</h1>\n</header>`;
+    const button = "<a class={outline()} href={url::Money::default()}>{p.money_back()}</a>";
+    expect(
+      checkWayBack(
+        { [`${views}order_page.css`]: ".backdrop {\n  inset: 0;\n}", "deployables/corten-pilot/platform/src/page_title.css": ".back-link {}" },
+        {
+          [`${views}money_page.rs`]: head("<BackLink href={&url::Money::default().href()} label={p.money_back()} />"),
+          [`${views}wizard_page.rs`]: `<form>${button}</form>`,
+          [`${views}checkout_page.rs`]: head(button),
+        },
+      ),
+    ).toEqual([]);
+    expect(checkWayBack({ [`${views}order_page.css`]: "\n.back {\n  color: blue;\n}" }, { [`${views}money_page.rs`]: head(button) })).toEqual([
+      `${views}order_page.css:2: draw the way back with platform::heading::BackLink instead of a page's own rule.`,
+      `${views}money_page.rs:2: put the way back first in the head with platform::heading::BackLink.`,
+    ]);
   });
 
   it("holds the marketplace's statuses and tags to the kit's badge", () => {

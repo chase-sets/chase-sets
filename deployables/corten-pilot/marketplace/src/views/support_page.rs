@@ -14,7 +14,7 @@ use corten_ui::RequiredWhen;
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::NumericValue,
     ui::badge::{Badge, BadgeEmphasis},
 };
@@ -169,11 +169,10 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
     html! {
         <header class={(HeadRow {}, Header)}>
             <div class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.page_eyebrow()}</p>
+                <BackLink href={&url::SupportList::default().href()} label={t.page_back()} />
                 <h1 class={PageTitle {}}>{&request.flow.title}</h1>
                 <p class={Muted}>{reference}</p>
             </div>
-            <a class={outline()} href={url::SupportList::default()}>{t.page_back()}</a>
         </header>
         <div class={Notices} role="status" aria-live="polite">
             if let Some(error) = &said.error {

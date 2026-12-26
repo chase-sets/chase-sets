@@ -8,7 +8,7 @@
 //! phone; from 40rem the city, state, postal code and country two across.
 use corten::{form::Within, prelude::*};
 use platform::{
-    heading::{HeadStack, PageTitle},
+    heading::{BackLink, HeadStack, PageTitle},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         button::{Button, ButtonSize, ButtonVariant},
@@ -50,10 +50,10 @@ pub fn ShippingSetupPage<'a>(t: ShippingSetupMsg, screen: &'a Screen) -> impl Re
     let preferences = [(PREPAID, t.label_prepaid()), (LATER, t.label_later())];
     html! {
         <header class={(HeadStack {}, Header)}>
+            <BackLink href={url::SellList::PATH} label={t.back()} />
             <h1 class={PageTitle {}}>{t.title()}</h1>
             <p class={Muted}>{t.description()}</p>
         </header>
-        <p class={Actions}><a class={secondary} href={url::SellList::PATH}>{t.back()}</a></p>
         if let Some(error) = &screen.error {
             <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}><p>{error}</p></Alert>
         }

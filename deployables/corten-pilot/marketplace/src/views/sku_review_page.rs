@@ -5,13 +5,11 @@
 use corten::prelude::*;
 use platform::{
     callout::Callout,
-    glyphs,
-    heading::{PageTitle, PartTitle, SubTitle},
+    heading::{BackLink, PageTitle, PartTitle, SubTitle},
     ink_foil::{Density, FoilPanel},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
-        icon::Icon,
         motion::{Effect, Motion},
     },
 };
@@ -61,10 +59,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
         <section id={SkuReviewId} class={Page}>
             <header class={Heading}>
                 <div class={Intro}>
-                    <a class={Back} href={url::Inventory::default()}>
-                        <Icon glyph={glyphs::CHEVRON_LEFT} />
-                        {t.sku_review_back()}
-                    </a>
+                    <BackLink href={&url::Inventory::default().href()} label={t.sku_review_back()} />
                     <h1 class={PageTitle {}}>{t.sku_review_title()}</h1>
                     <p class={Muted}>
                         {status(t, &review.status)}

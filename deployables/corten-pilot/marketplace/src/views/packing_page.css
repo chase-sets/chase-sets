@@ -21,13 +21,6 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.heading {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: start;
-  justify-content: space-between;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;

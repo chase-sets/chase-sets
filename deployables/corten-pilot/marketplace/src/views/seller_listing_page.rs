@@ -17,7 +17,7 @@ use corten::{
 };
 use platform::{
     buttons::{destructive, outline, primary},
-    heading::{HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -163,6 +163,7 @@ pub fn SellerListingPage<'a>(
     html! {
         <header class={(HeadRow {}, Header)}>
             <div class={HeadStack {}}>
+                <BackLink href={&url::SellerListings::default().href()} label={t.page_back_to_listings()} />
                 <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &l.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
@@ -176,7 +177,6 @@ pub fn SellerListingPage<'a>(
                     }
                 </p>
             </div>
-            <a class={outline()} href={url::SellerListings::default()}>{t.page_back_to_listings()}</a>
         </header>
         <Said t={t} p={p} r={r} id={id} screen={screen} />
         <div class={Columns}>

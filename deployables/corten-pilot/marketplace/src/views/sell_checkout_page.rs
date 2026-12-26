@@ -19,7 +19,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     callout::{Callout, CalloutApart},
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -290,7 +290,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
     html! {
         <header class={(HeadRow {}, Header)}>
             <div class={HeadStack {}}>
-                <p class={Eyebrow {}}>{w.eyebrow}</p>
+                <BackLink href={back} label={w.back_to_sell_list} />
                 <h1 class={PageTitle {}}>{w.title}</h1>
                 // A confirm not known to have finished may already have sold something, so neither this
                 // nor the summary says that nothing is sold yet.
@@ -298,10 +298,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                     <p class={Muted}>{w.description}</p>
                 }
             </div>
-            <p class={Row}>
-                <a class={outline()} href={back}>{w.back_to_sell_list}</a>
-                <a class={outline()} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
-            </p>
+            <a class={outline()} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
         </header>
         if let Some(attempt) = &screen.attempt {
             <AttemptBanner s={s} p={p} screen={screen} attempt={attempt} />
