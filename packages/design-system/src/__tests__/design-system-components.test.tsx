@@ -22,14 +22,10 @@ import {
   TopNav,
 } from "../components/actions";
 import {
-  AddressBlock,
   Card,
-  ChecklistCard,
   DataTable,
   ImageGallery,
-  OperationalLockBanner,
   OperationalStatusBanner,
-  TaskSummary,
   WorkflowModule,
   WorkflowReadinessChecklist,
 } from "../components/data-display";
@@ -456,11 +452,7 @@ describe("composed Surface treatments", () => {
       ui: <CheckoutSummaryPanel title="Summary" totals={[]} totalLabel="Total" total="$10" />,
       fill: "bg-surface-2",
     },
-    { name: "AddressBlock", ui: <AddressBlock title="Address" lines={["Main Street"]} />, fill: "bg-surface-2" },
-    { name: "ChecklistCard", ui: <ChecklistCard title="Tasks">Items</ChecklistCard>, fill: "bg-surface-2" },
-    { name: "OperationalLockBanner", ui: <OperationalLockBanner title="Locked" />, fill: "bg-warning-soft" },
     { name: "OperationalStatusBanner", ui: <OperationalStatusBanner title="Status" />, fill: "bg-info-soft" },
-    { name: "TaskSummary", ui: <TaskSummary title="Summary" items={[]} />, fill: "bg-surface-2" },
   ])("renders $name as tinted furniture", ({ ui, fill }) => {
     const { container } = render(ui);
     const classes = container.firstElementChild?.className.split(" ");

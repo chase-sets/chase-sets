@@ -4,7 +4,6 @@ export * from "./components/checkout";
 export * from "./components/data-display";
 export * from "./components/feedback";
 export * from "./components/forms";
-export * from "./components/print";
 export * from "./hooks";
 export * from "./icons";
 export * from "./motion/config";

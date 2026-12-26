@@ -11430,6 +11430,11 @@ fn fulfillment(method: &Method, uri: &Uri) -> Option<Response> {
         "shp_gone" => return Some(refusal(StatusCode::NOT_FOUND, "shipment_not_found", "Shipment not found.")),
         "shp_down" => return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
         "shp_done" => shipment("shp_done", "delivered", Some("1ZDONE")),
+        "shp_undated" => {
+            let mut detail = shipment("shp_undated", "delivered", Some("1ZDONE"));
+            detail["delivered_at"] = Value::Null;
+            detail
+        }
         _ => return Some(refusal(StatusCode::NOT_FOUND, "shipment_not_found", "Shipment not found.")),
     };
     if seller {
@@ -11560,6 +11565,7 @@ async fn the_packing_slips_print_each_shipment_named_once_in_the_format_chosen()
         "{shown}"
     );
     assert!(shown.contains("Packing slips do not include prices or payment details."), "{shown}");
+    assert!(!shown.contains('$'), "the postage each shipment carries is not on its slip: {shown}");
     // A slip without its addresses has no Ship from, and its Ship to is empty, as marketplace's.
     assert_eq!(shown.matches("Ship from").count(), 1, "{shown}");
     assert_eq!(html.matches("data-packing-slip-page").count(), 2, "{html}");
@@ -11652,6 +11658,12 @@ async fn a_buyers_shipment_says_where_it_is_and_only_what_helps_them_receive_it(
     }
     assert!(shown.contains("Packing (done) Shipping (done) Delivery (done)"), "{shown}");
     assert!(!html.contains("tools.usps.com"), "only a USPS number has a page to follow: {html}");
+    // One whose arrival was never dated says so without inventing a time.
+    for page in ["/account/shipments/shp_undated", "/account/sales/shipments/shp_undated"] {
+        let (status, _, html) = pilot.send(get(page, Some("shipper"))).await;
+        assert_eq!(status, StatusCode::OK, "{page}: {html}");
+        assert!(text(&html).contains("Delivered It arrived. "), "{page}: {}", text(&html));
+    }
 }
 
 #[tokio::test]
