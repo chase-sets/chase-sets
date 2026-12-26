@@ -225,6 +225,7 @@ dependencies = [
  "corten-run",
  "hyper-util",
  "opentelemetry",
+ "rustix",
  "serde_json",
  "tokio",
  "tower",
