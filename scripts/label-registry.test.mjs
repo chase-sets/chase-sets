@@ -426,14 +426,18 @@ describe("scheduled enforcing audit boundary", () => {
   const auditIndex = steps.findIndex((step) => step.name === "Audit canonical label registry");
   const auditStep = steps[auditIndex];
 
-  it("runs the audit without write access or a preceding roadmap mutation", () => {
+  it("runs only the audit, on a schedule and without write access", () => {
+    expect(workflow.on).toEqual({ schedule: [{ cron: "0 13 * * *" }] });
+    expect(Object.keys(workflow.jobs)).toEqual(["audit-labels"]);
+    expect(workflow.permissions).toEqual({ contents: "read" });
     expect(audit.permissions).toEqual({ contents: "read", issues: "read" });
     expect(steps.filter((step) => step.run)).toEqual([auditStep]);
     expect(auditStep.run.trim()).toBe("node ./scripts/label-registry.mjs");
     expect(auditStep["continue-on-error"]).toBeUndefined();
     expect(auditStep.if).toBeUndefined();
     expect(auditStep.run).not.toMatch(/(?:\|\|\s*true|set\s+\+e|(?:^|\n)\s*exit\s+0\s*$)/m);
-    expect(audit.if).toBe("github.event_name == 'schedule'");
+    expect(auditStep.env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
+    expect(audit.if).toBeUndefined();
     expect(audit["continue-on-error"]).toBeUndefined();
   });
 
