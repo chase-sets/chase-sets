@@ -1553,6 +1553,36 @@ async function saleEarnings(width, theme, js) {
   await page.getByRole("link", { name: "Last 7 days", exact: true }).click();
   await expect(main.getByText("No TCGplayer or eBay sales in the last 7 days.", { exact: true })).toBeVisible();
   if (width === 390) await capture(page, "earnings-empty", theme, js);
+
+  // What a stamped letter costs: asked where the sales wait for it, then folded under what it counts.
+  const cost = main.getByRole("textbox", { name: "Cost of one stamped letter, in US dollars", exact: true });
+  await context.addCookies([{ name: "chase_sets_session", value: "stamp_new", url: origin }]);
+  await visit(page, "/account/sales/earnings?days=90");
+  await cost.fill("12");
+  await main.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(main.getByText("Enter an amount from $0.01 to $10.00, like 0.78.", { exact: true })).toBeVisible();
+  await expect(cost).toHaveValue("12");
+  await expect(cost).toBeFocused();
+  await expect(cost).toBeInViewport();
+  await page.waitForLoadState();
+  if (js) await audit(page, main, theme);
+  await capture(page, "earnings-stamp-refused", theme, js);
+  await cost.fill("0.78");
+  await main.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL("/account/sales/earnings?days=90&saved=1");
+  await context.addCookies([{ name: "chase_sets_session", value: "stamp_set", url: origin }]);
+  await visit(page, "/account/sales/earnings?days=90&saved=1");
+  await expect(main.getByText("Saved.", { exact: true })).toBeInViewport();
+  await expect(
+    main.getByText("1 sale in this period counts $0.78 for a stamped letter.", { exact: true }),
+  ).toBeVisible();
+  await expect(cost).toBeHidden();
+  const change = main.getByText("Change the cost", { exact: true });
+  await change.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await change.click();
+  await expect(cost).toHaveValue("0.78");
+  if (js) await audit(page, main, theme);
+  await capture(page, "earnings-stamp", theme, js);
   await context.close();
 }
 

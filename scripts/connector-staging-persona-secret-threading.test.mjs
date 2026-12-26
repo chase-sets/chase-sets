@@ -29,6 +29,7 @@ describe("connector staging persona verifier threading", () => {
     expect(
       JSON.stringify(stagingSteps.find((step) => step.name === "Deploy staging Kubernetes release")),
     ).not.toContain(verifier);
+    expect(read("scripts/staging-runtime-env.mjs")).not.toContain(verifier);
     expect(workflow).toContain(`${verifier}: \${{ secrets.${verifier} || '' }}`);
     for (const [job, value] of Object.entries(jobs))
       if (job !== "deploy-staging") expect(JSON.stringify(value)).not.toContain(verifier);

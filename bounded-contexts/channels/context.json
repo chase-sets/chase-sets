@@ -1033,6 +1033,20 @@
       }
     },
     {
+      "id": "channels.stamped-letter-cost",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/channels/features/sale-earnings/api/route.ts:PUT /stamp-cost"],
+      "visibleDestination": {
+        "description": "The earnings page the seller saved from counts their shipped letters at the new cost, past ones too."
+      },
+      "proof": {
+        "authoritativeResponse": "The cost is appended to the account's own stream before the answer, and the earnings read takes it from that stream, not from a projection. Saving the same cost again writes nothing.",
+        "tests": ["bounded-contexts/channels/features/sale-earnings/tests/sale-earnings.test.ts"]
+      }
+    },
+    {
       "id": "channels.ebay-legacy-listing-move",
       "owner": "channels",
       "risk": "critical",
@@ -1378,7 +1392,7 @@
     },
     "sale-earnings": {
       "classification": "slice",
-      "purpose": "The sale-earnings slice reads what each imported channel sale earned after refunds, fees, postage and stock cost, and says which part of a sale is still unknown. It writes nothing.",
+      "purpose": "The sale-earnings slice reads what each imported channel sale earned after refunds, fees, postage and stock cost, and says which part of a sale is still unknown. It writes one thing: what the seller says a stamped letter costs them.",
       "expectedConsumers": ["Channels account routes and the seller earnings page"]
     },
     "ebay-publication": {

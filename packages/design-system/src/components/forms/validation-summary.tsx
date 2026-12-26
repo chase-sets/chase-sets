@@ -41,6 +41,10 @@ function focusValidationTarget(fieldId: string): boolean {
   return document.activeElement === focusableTarget;
 }
 
+/**
+ * List of what is wrong with a form, each entry linking to its field when it has one; it is announced when it
+ * appears and never takes focus by itself.
+ */
 export function ValidationSummary({
   ref,
   id,

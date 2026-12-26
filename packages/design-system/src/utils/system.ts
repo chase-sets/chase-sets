@@ -609,10 +609,12 @@ function resolveResponsiveSpaceClass(prefix: ResponsiveSpacePrefix, value?: Resp
   return resolveResponsiveClass(value, responsiveSpaceClasses[prefix]);
 }
 
+/** Class for a text alignment. */
 export function resolveTextAlignClass(value?: TextAlignValue): string {
   return value ? textAlignClasses[value] : "";
 }
 
+/** Looks up the class for a value, or for the value at each breakpoint, in a table of classes. */
 export function resolveResponsiveClass<T extends string | number>(
   value: ResponsiveValue<T> | undefined,
   classes: BreakpointClassMap<T>,
@@ -638,18 +640,22 @@ export function resolveResponsiveClass<T extends string | number>(
   return output.join(" ");
 }
 
+/** Class for the direction of a flex container, for each breakpoint. */
 export function resolveDirectionClass(value?: ResponsiveValue<DirectionValue>): string {
   return resolveResponsiveClass(value, directionClasses);
 }
 
+/** Class that aligns flex or grid items on the cross axis, for each breakpoint. */
 export function resolveAlignClass(value?: ResponsiveValue<AlignValue>): string {
   return resolveResponsiveClass(value, alignClasses);
 }
 
+/** Class that distributes flex or grid items on the main axis, for each breakpoint. */
 export function resolveJustifyClass(value?: ResponsiveValue<JustifyValue>): string {
   return resolveResponsiveClass(value, justifyClasses);
 }
 
+/** Class for a grid's column count, for each breakpoint. */
 export function resolveColumnsClass(value?: ResponsiveValue<ColumnCount>): string {
   return resolveResponsiveClass(value, columnsClasses);
 }
@@ -673,6 +679,8 @@ const truncateOffClasses: Record<BreakpointKey, string> = {
 };
 
 /**
+ * Class that cuts text to one line with an ellipsis, for each breakpoint.
+ *
  * Unlike the other responsive resolvers, truncation is binary per breakpoint
  * (on/off) rather than a value lookup, so it needs its own resolver: turning
  * truncation off at a breakpoint requires explicitly undoing all three
@@ -700,6 +708,7 @@ export function resolveTruncateClass(value?: ResponsiveValue<boolean>): string {
   return output.join(" ");
 }
 
+/** Classes for the padding, gap and text alignment props the layout primitives share. */
 export function resolveSystemProps(props: SystemProps): string {
   return cx(
     resolveResponsiveSpaceClass("p", props.padding),

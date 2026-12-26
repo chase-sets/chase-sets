@@ -1697,6 +1697,7 @@ function executeStep(step, env = {}) {
     node() { trace node "$@"; [[ -z "\${FAIL_ON:-}" || "$*" != *"$FAIL_ON"* ]] || { echo revocation_membership_changed >&2; return 1; }; }
     pnpm() { trace pnpm "$@"; }
     git() { trace git "$@"; }
+    tar() { cat >/dev/null; }
     terraform() { printf 'synthetic\\n'; }
     kubectl() {
       trace kubectl "$@"
@@ -1735,6 +1736,9 @@ function executeStep(step, env = {}) {
         GITHUB_OUTPUT: join(directory, "output"),
         GITHUB_ENV: join(directory, "env"),
         GITHUB_STEP_SUMMARY: join(directory, "summary"),
+        GITHUB_SHA: "a".repeat(40),
+        GITHUB_WORKSPACE: directory,
+        RUNNER_TEMP: directory,
         TRACE: join(directory, "trace"),
         ...env,
       },

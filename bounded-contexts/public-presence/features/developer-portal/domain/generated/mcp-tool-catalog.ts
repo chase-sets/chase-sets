@@ -84,6 +84,8 @@ export const mcpToolCatalog = [
         "cost",
         "earned",
         "estimated",
+        "stampCost",
+        "stampCount",
         "items",
         "next",
         "previous",
@@ -152,7 +154,8 @@ export const mcpToolCatalog = [
         },
         postage: {
           type: "string",
-          description: "Postage bought for the complete sales, in US dollars.",
+          description:
+            "Postage for the complete sales, in US dollars: labels bought in Chase Sets, and stamped letters at stampCost.",
         },
         cost: {
           type: "string",
@@ -164,7 +167,17 @@ export const mcpToolCatalog = [
         },
         estimated: {
           type: "boolean",
-          description: "True when a total includes an estimated cost or a refund whose fees may change.",
+          description:
+            "True when a total includes an estimated cost, a stamped letter at stampCost, or a refund whose fees may change.",
+        },
+        stampCost: {
+          type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+          description: "What the seller says one stamped letter costs, in US dollars, or null when they have not said.",
+        },
+        stampCount: {
+          type: "integer",
+          description:
+            "Shipped sales in the period with no label bought in Chase Sets that fit in one letter. They count at stampCost, and lack postage while it is null.",
         },
         items: {
           type: "array",
@@ -182,6 +195,7 @@ export const mcpToolCatalog = [
               "refund",
               "fees",
               "postage",
+              "stamped",
               "cost",
               "earned",
               "missing",
@@ -221,7 +235,11 @@ export const mcpToolCatalog = [
               },
               postage: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
-                description: "Postage bought, in US dollars.",
+                description: "What postage cost, in US dollars.",
+              },
+              stamped: {
+                type: "boolean",
+                description: "True when the postage is stampCost, the seller's own figure, not a label's price.",
               },
               cost: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
@@ -243,7 +261,7 @@ export const mcpToolCatalog = [
               },
               estimated: {
                 type: "boolean",
-                description: "True when the cost is an estimate or the sale has a refund.",
+                description: "True when the cost or postage is an estimate or the sale has a refund.",
               },
               uncostedItemId: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,

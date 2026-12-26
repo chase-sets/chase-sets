@@ -24,6 +24,10 @@ const defaultNoticeIcons: Record<CheckoutPrimitiveTone, IconName> = {
   danger: "warning",
 };
 
+/**
+ * Tinted message about the state of a cart or checkout; it is not a live region, so wrap it in one
+ * when it appears after an action.
+ */
 export function CheckoutStateNotice({
   tone = "info",
   title,
@@ -60,6 +64,7 @@ export interface CheckoutReadinessPromptProps extends CheckoutStateNoticeProps {
   secondaryAction?: ReactNode;
 }
 
+/** Checkout notice that also lists the facts to check and offers a main and a secondary action. */
 export function CheckoutReadinessPrompt({
   facts = [],
   action,
@@ -114,6 +119,7 @@ export interface CheckoutConfirmationPanelProps extends Omit<
   tone?: CheckoutPrimitiveTone;
 }
 
+/** Outcome of a finished checkout step, with its references, total, next steps and where to go from here. */
 export function CheckoutConfirmationPanel({
   title,
   description,

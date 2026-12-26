@@ -30,6 +30,7 @@ export interface ProductCardProps extends Omit<HTMLAttributes<HTMLDivElement>, "
   children?: ReactNode;
 }
 
+/** Product tile that is a link, a button or a plain card, depending on whether it has `href` or `onSelect`. */
 export function ProductCard({
   title,
   subtitle,
@@ -178,6 +179,7 @@ export interface MarketplaceProductCardProps {
   metadataTags?: ReactNode[];
 }
 
+/** Product search result with its picture, market status, price and tags. */
 export function MarketplaceProductCard({
   href,
   title,

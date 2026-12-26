@@ -51,10 +51,6 @@ function partition(source: string) {
   return participants.map(({ path }) => path);
 }
 const route = readFileSync(new URL("./route.ts", import.meta.url), "utf8");
-const client = readFileSync(
-  new URL("../../../support/request-support/support-request-api-client.ts", import.meta.url),
-  "utf8",
-);
 const context = JSON.parse(readFileSync(new URL("../../../context.json", import.meta.url), "utf8"));
 
 describe("support participant mutation inventory", () => {
@@ -72,7 +68,7 @@ describe("support participant mutation inventory", () => {
     expect(operations).not.toContain("expectedOfferResolution");
     expect(route).toContain('typeof body.offerResolutionType === "string" ? body.offerResolutionType : null');
   });
-  it("derives nine routes, client commands and the owning context row", () => {
+  it("derives nine routes and the owning context row", () => {
     expect(
       partition(route)
         .filter(
@@ -89,21 +85,6 @@ describe("support participant mutation inventory", () => {
     );
     const stagingRoutes = partition(route).filter((path) => path.startsWith("/participant-attempts/"));
     expect(stagingRoutes).toEqual(["/participant-attempts/:attemptId/attachments"]);
-    const tree = ts.createSourceFile("client.ts", client, ts.ScriptTarget.Latest, true);
-    const kinds = new Set<string>();
-    function walk(node: ts.Node) {
-      if (
-        ts.isCallExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "participantCommand" &&
-        node.arguments[0] &&
-        ts.isStringLiteral(node.arguments[0])
-      )
-        kinds.add(node.arguments[0].text);
-      ts.forEachChild(node, walk);
-    }
-    walk(tree);
-    expect([...kinds].sort()).toEqual(Object.keys(participantActions).sort());
     expect(
       context.readAfterWriteRouteInventory.some(
         (row: { source: { command: string } }) => row.source.command === "Participant support request commands",

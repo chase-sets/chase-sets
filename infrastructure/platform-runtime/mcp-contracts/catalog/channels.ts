@@ -43,10 +43,21 @@ const saleEarningsOutputSchema = objectSchema(
     ),
     refund: stringProperty("Refunds on the complete sales, in US dollars."),
     fees: stringProperty("Fees TCGplayer and eBay reported on the complete sales, in US dollars."),
-    postage: stringProperty("Postage bought for the complete sales, in US dollars."),
+    postage: stringProperty(
+      "Postage for the complete sales, in US dollars: labels bought in Chase Sets, and stamped letters at stampCost.",
+    ),
     cost: stringProperty("What the cards of the complete sales cost, in US dollars."),
     earned: stringProperty("What the complete sales earned after all of these, in US dollars. It can be negative."),
-    estimated: booleanProperty("True when a total includes an estimated cost or a refund whose fees may change."),
+    estimated: booleanProperty(
+      "True when a total includes an estimated cost, a stamped letter at stampCost, or a refund whose fees may change.",
+    ),
+    stampCost: nullableProperty({
+      type: "string",
+      description: "What the seller says one stamped letter costs, in US dollars, or null when they have not said.",
+    }),
+    stampCount: integerProperty(
+      "Shipped sales in the period with no label bought in Chase Sets that fit in one letter. They count at stampCost, and lack postage while it is null.",
+    ),
     items: arrayProperty("One page of the period's sales, newest first.", {
       type: "object",
       description: "What one sale earned. An amount is null when it is not known, never zero.",
@@ -60,6 +71,7 @@ const saleEarningsOutputSchema = objectSchema(
         "refund",
         "fees",
         "postage",
+        "stamped",
         "cost",
         "earned",
         "missing",
@@ -81,14 +93,15 @@ const saleEarningsOutputSchema = objectSchema(
           type: "string",
           description: "The fees TCGplayer or eBay reported on the order, in US dollars.",
         }),
-        postage: nullableProperty({ type: "string", description: "Postage bought, in US dollars." }),
+        postage: nullableProperty({ type: "string", description: "What postage cost, in US dollars." }),
+        stamped: booleanProperty("True when the postage is stampCost, the seller's own figure, not a label's price."),
         cost: nullableProperty({ type: "string", description: "What the cards cost, in US dollars." }),
         earned: nullableProperty({
           type: "string",
           description: "What is left after every part that is known, in US dollars. Not final while a part is missing.",
         }),
         missing: arrayProperty("The parts that are not known.", stringProperty("Part.", earningsParts)),
-        estimated: booleanProperty("True when the cost is an estimate or the sale has a refund."),
+        estimated: booleanProperty("True when the cost or postage is an estimate or the sale has a refund."),
         uncostedItemId: nullableProperty({
           type: "string",
           description: "An inventory item whose cost the seller can still record.",
@@ -112,6 +125,8 @@ const saleEarningsOutputSchema = objectSchema(
     "cost",
     "earned",
     "estimated",
+    "stampCost",
+    "stampCount",
     "items",
     "next",
     "previous",

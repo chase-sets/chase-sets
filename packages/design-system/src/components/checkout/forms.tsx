@@ -8,6 +8,7 @@ export interface CheckoutFormSectionProps extends Omit<HTMLAttributes<HTMLElemen
   children: ReactNode;
 }
 
+/** Titled part of a checkout form, with an optional description and badge above its fields. */
 export function CheckoutFormSection({ title, description, badge, children, ...rest }: CheckoutFormSectionProps) {
   return (
     <Stack {...rest} element="section" gap={3}>

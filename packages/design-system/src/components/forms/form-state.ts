@@ -28,6 +28,7 @@ function isNormalizedFormErrors<TValues extends FormValues>(
   return "fieldErrors" in errors || "formErrors" in errors;
 }
 
+/** Turns the error shapes a form action can return into lists of field errors and form errors. */
 export function normalizeFormErrors<TValues extends FormValues>(
   errors: FormValidationResult<TValues>,
 ): NormalizedFormErrors<TValues> {
@@ -58,6 +59,7 @@ export function normalizeFormErrors<TValues extends FormValues>(
   return { fieldErrors, formErrors };
 }
 
+/** The first error message for a field, or nothing when it has none. */
 export function firstFieldError<TValues extends FormValues>(
   errors: NormalizedFormErrors<TValues>,
   name: keyof TValues,

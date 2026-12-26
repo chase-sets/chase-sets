@@ -641,6 +641,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "first_sale" => actor(&["orders.view", "listings.view"]),
             "first_sale_channels" => actor(&["orders.view", "listings.view", "channels.view"]),
             "earner" => actor(&["orders.view", "listings.view", "channels.view", "inventory.view", "payouts.view"]),
+            // Who may also say what a stamped letter costs: not said yet, said, or saving gets no answer.
+            "stamp_new" | "stamp_set" | "stamp_dark" => actor(&[
+                "orders.view", "orders.manage", "listings.view", "channels.view", "channels.manage", "inventory.view", "payouts.view",
+            ]),
             "history_seller" => actor(&["orders.view","orders.manage","listings.view","channels.view","channels.manage"]),
             "sync_hold" | "sync_clear" | "sync_down" | "sync_slow" | "no_channel" | "orders_down" => {
                 actor(&["orders.view", "listings.view", "channels.view"])
@@ -965,6 +969,13 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if uri.path() == "/api/channels/sale-earnings" && method == Method::GET {
         return sale_earnings_api(session, uri.query().unwrap_or_default());
+    }
+    if uri.path() == "/api/channels/sale-earnings/stamp-cost" && method == Method::PUT {
+        if session == "stamp_dark" {
+            return refusal(StatusCode::BAD_GATEWAY, "upstream", "upstream");
+        }
+        let amount = serde_json::from_str::<Value>(&body).unwrap()["amount"].clone();
+        return Json(json!({ "stampCost": amount })).into_response();
     }
     if uri.path() == "/api/channels/order-history" && method == Method::POST {
         assert_eq!(headers["content-type"], "text/csv");
@@ -12168,9 +12179,13 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
 
 /// The earnings read. One page of a period with a complete, a losing, a waiting and an unknown sale.
 fn sale_earnings_api(session: &str, query: &str) -> Response {
-    if session != "earner" {
-        return refusal(StatusCode::FORBIDDEN, "authorization_forbidden", "authorization_forbidden");
-    }
+    // What a stamped letter costs, and how many sales it fits. An API from before it names neither.
+    let (stamp_cost, stamp_count) = match session {
+        "earner" => (Value::Null, Value::Null),
+        "stamp_new" | "stamp_dark" => (Value::Null, json!(41)),
+        "stamp_set" => (json!("0.78"), json!(1)),
+        _ => return refusal(StatusCode::FORBIDDEN, "authorization_forbidden", "authorization_forbidden"),
+    };
     let none = json!({"total":0,"fees":0,"postage":0,"cost":0});
     let days = if query.contains("days=7&") { 7 } else { 30 };
     if days == 7 {
@@ -12186,7 +12201,7 @@ fn sale_earnings_api(session: &str, query: &str) -> Response {
         }
         sale
     };
-    Json(json!({"days":90,"limited":false,"orderCount":44,"completeCount":2,"missing":{"total":1,"refund":1,"fees":0,"postage":41,"cost":1},
+    let mut page = json!({"days":90,"limited":false,"orderCount":44,"completeCount":2,"missing":{"total":1,"refund":1,"fees":0,"postage":41,"cost":1},
         "gross":"43.00","refund":"21.50","fees":"5.60","postage":"10.02","cost":"14.00","earned":"-8.12","estimated":true,
         "items":[
             sale(Some("tcgplayer"), "SHOP-1", json!("6.69"), json!([]), false),
@@ -12194,8 +12209,12 @@ fn sale_earnings_api(session: &str, query: &str) -> Response {
             // An API from before eBay sales names no channel, and a later one may name another.
             sale(None, "SHOP-3", json!("18.70"), json!(["postage","cost"]), false),
             sale(Some("later"), "NEW-4", json!(null), json!(["total","refund","postage"]), false),
-        ],"next":40,"previous":0}))
-    .into_response()
+        ],"next":40,"previous":0});
+    if !stamp_count.is_null() {
+        page["stampCost"] = stamp_cost;
+        page["stampCount"] = stamp_count;
+    }
+    Json(page).into_response()
 }
 
 #[tokio::test]
@@ -12212,7 +12231,7 @@ async fn what_sales_earned_leads_with_the_total_and_names_every_missing_part() {
         "42 sales are left out",
         "1 has no order total we can use",
         "1 is missing refund details",
-        "41 have no label bought here",
+        "41 are missing their postage cost",
         "1 has a card whose cost isn&#39;t known here",
         "Order SHOP-1 TCGplayer, Dec 12, 2026, items: 2 Earned $6.69",
         "Order 11-22222-33333 eBay, Dec 12, 2026, items: 2 Lost $14.81 Estimate",
@@ -12236,6 +12255,58 @@ async fn what_sales_earned_leads_with_the_total_and_names_every_missing_part() {
     let (status, _, _) = pilot.send(get("/account/sales/earnings?days=31", Some("earner"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/sale-earnings?days=30&offset=0"));
+}
+
+#[tokio::test]
+async fn a_seller_says_what_a_stamped_letter_costs_where_the_sales_wait_for_it() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/earnings?days=90&offset=20";
+    let (_, _, page) = pilot.send(get(uri, Some("stamp_new"))).await;
+    let copy = text(&page);
+    assert!(copy.contains("41 shipped sales have no label from here and could have gone out with a stamp."), "{copy}");
+    assert!(page.contains(r#"action="/account/sales/earnings?days=90&amp;offset=20""#) && page.contains(r#"name="amount""#));
+    assert!(!copy.contains("Change the cost") && !copy.contains("Saved."), "{copy}");
+
+    // Said once, it leads with what it counts and folds the form.
+    let (_, _, page) = pilot.send(get("/account/sales/earnings?days=90&saved=1", Some("stamp_set"))).await;
+    let copy = text(&page);
+    assert!(copy.contains("Saved. 1 sale in this period counts $0.78 for a stamped letter."), "{copy}");
+    assert!(copy.contains("Change the cost") && copy.contains("changes past sales here too"), "{copy}");
+    assert!(page.contains(r#"value="0.78""#) && !page.contains("<details open"), "{page}");
+    assert!(page.contains(r#"<div tabindex="-1" autofocus>"#), "what was saved is brought into view: {page}");
+
+    // Someone who may only look sees no form, and saving is refused before anything is sent.
+    let (_, _, page) = pilot.send(get(uri, Some("earner"))).await;
+    assert!(!page.contains(r#"name="amount""#) && !text(&page).contains("Stamped letters"), "{page}");
+    assert_eq!(pilot.send(post(uri, "earner", "amount=0.78", false)).await.0, StatusCode::FORBIDDEN);
+
+    let saves = |pilot: &Pilot| {
+        let calls = pilot.stand.calls.lock().unwrap();
+        let puts = calls.iter().filter(|call| call.method == Method::PUT);
+        puts.map(|call| (call.path.clone(), serde_json::from_str::<Value>(&call.body).unwrap())).collect::<Vec<_>>()
+    };
+    for (typed, back) in [("0.78", uri), ("%240.8", "/account/sales/earnings"), ("+", "/account/sales/earnings?days=7")] {
+        let (status, headers, html) = pilot.send(post(back, "stamp_new", &format!("amount={typed}"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.starts_with(back) && to.ends_with("saved=1"), "{to}");
+    }
+    let path = "/api/channels/sale-earnings/stamp-cost".to_owned();
+    let sent: Vec<_> = [json!("0.78"), json!("0.80"), Value::Null].map(|amount| (path.clone(), json!({"amount":amount}))).into();
+    assert_eq!(saves(&pilot), sent);
+
+    for wrong in ["0", "10.01", "-1", "0.785", "stamp"] {
+        let (status, _, page) = pilot.send(post(uri, "stamp_set", &format!("amount={wrong}"), false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+        assert!(text(&page).contains("Enter an amount from $0.01 to $10.00, like 0.78."), "{wrong}: {page}");
+        assert!(page.contains(&format!(r#"value="{wrong}" autofocus"#)), "the field is brought into view: {page}");
+    }
+    assert_eq!(saves(&pilot), sent, "nothing malformed or unauthorized is sent");
+
+    let (status, _, page) = pilot.send(post(uri, "stamp_dark", "amount=0.78", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&page).contains("We couldn&#39;t confirm that this was saved. Save again to be sure."), "{page}");
+    assert!(page.contains(r#"value="0.78""#) && !text(&page).contains("Saved."), "{page}");
 }
 
 #[tokio::test]

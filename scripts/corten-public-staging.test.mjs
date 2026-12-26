@@ -226,9 +226,7 @@ describe("Corten public staging, first slice", () => {
     expect(JSON.stringify(workflow.jobs["build-image"])).not.toContain("corten");
     const deploy = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
     expect(deploy.env.CORTEN_PUBLIC_IMAGE).toBe("${{ needs.build-corten-pilot-images.outputs.corten_public_image }}");
-    expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_PUBLIC_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-public-image "$CORTEN_PUBLIC_IMAGE")\nelse\n',
-    );
+    expect(deploy.run).toContain('  --corten-public-image "$CORTEN_PUBLIC_IMAGE" \\\n');
     // Production takes only the image Deploy Staging deployed (corten-public-production.test.mjs), never the build's.
     expect(JSON.stringify(workflow.jobs["deploy-production"])).not.toContain("build-corten-pilot-images");
   });
