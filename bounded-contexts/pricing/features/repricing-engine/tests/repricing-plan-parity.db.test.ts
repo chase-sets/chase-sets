@@ -12,7 +12,6 @@ import * as roundPlanner from "../domain/round";
 import { createRepricingEngineRuntime, type RepricingMarketplaceGateway } from "../api/runtime";
 import { dryRunBody, dryRunContext, seedDryRunListings } from "./dry-run-fixture";
 import { economicsNeverResolved } from "./round-capture-fixture";
-import { interceptedPool } from "./intercepted-pool";
 import { registerShadowGoals, shadowGoal } from "./shadow-goal-fixture";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -32,9 +31,27 @@ type MatrixRow = {
   clamp?: "floor" | "ceiling" | "maxMove";
   exhausted?: RepricingPolicyListingTrace["exhaustedAnchors"];
   ruleIndex?: number;
-  lastSold?: "native-undenominated" | "supplied-denominated-snapshot";
+  sales?: readonly Sale[];
   curve?: boolean;
 };
+type Sale = Readonly<{ amount: string; soldAt: string; currency: string | null; seller: string; buyer: string }>;
+const sale = (amount: string, daysAgo: number, overrides: Partial<Sale> = {}): Sale => ({
+  amount,
+  soldAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+  currency: "USD",
+  seller: "acc_sale",
+  buyer: `acc_buyer_${daysAgo}`,
+  ...overrides,
+});
+const lastSold = (amount: string, sales: readonly Sale[]) => ({
+  source: "last-sold" as const,
+  amount,
+  stratum: "last-sold" as const,
+  contributingListingCount: 0,
+  sales: sales.map(({ amount: price, soldAt }) => ({ amount: price, soldAt })),
+});
+const lastSoldRule = { anchorChain: [{ source: "last-sold" as const }] };
+const usualSales = [sale("14.00", 1), sale("90.00", 2), sale("13.00", 3)];
 const market = (amount: string) => ({
   source: "market-estimate" as const,
   amount,
@@ -137,24 +154,43 @@ const matrix: MatrixRow[] = [
   },
   {
     name: "last sold absent",
-    directive: { anchorChain: [{ source: "last-sold" }] },
+    directive: lastSoldRule,
     target: "15.00",
     exhausted: [{ source: "last-sold", state: "absent" }],
   },
   {
-    name: "native last-sold remains undenominated",
-    lastSold: "native-undenominated",
-    directive: { anchorChain: [{ source: "last-sold" }] },
+    name: "last sold uses the middle of the three newest sales",
+    sales: [...usualSales, sale("1.00", 4)],
+    directive: lastSoldRule,
+    target: "14.00",
+    anchor: lastSold("14.00", usualSales),
+  },
+  {
+    name: "last sold passes over the seller's own trades and a buyer's earlier ones",
+    sales: [
+      sale("70.00", 0.1, { seller: "acc_7910" }),
+      sale("71.00", 0.2, { buyer: "acc_7910" }),
+      ...usualSales,
+      sale("72.00", 1.5, { buyer: usualSales[0]!.buyer }),
+    ],
+    directive: lastSoldRule,
+    target: "14.00",
+    anchor: lastSold("14.00", usualSales),
+  },
+  {
+    name: "last sold needs three sales inside its window",
+    sales: [...usualSales.slice(1), sale("14.00", 31)],
+    directive: lastSoldRule,
+    target: "15.00",
+    exhausted: [{ source: "last-sold", state: "absent", reason: "too-few-sales" }],
+  },
+  {
+    name: "last sold never counts a sale without a currency",
+    sales: [sale("14.00", 1, { currency: null }), ...usualSales.slice(1)],
+    directive: lastSoldRule,
     target: null,
     skip: "currency-input-incomplete-or-mismatched",
     exhausted: [{ source: "last-sold", state: "currency-incomplete" }],
-  },
-  {
-    name: "last-sold stratum with an explicitly supplied denominated snapshot",
-    lastSold: "supplied-denominated-snapshot",
-    directive: { anchorChain: [{ source: "last-sold" }] },
-    target: "14.00",
-    anchor: { source: "last-sold", amount: "14.00", stratum: "last-sold", contributingListingCount: 0 },
   },
   { name: "ordered default rule", estimate: "12.00", target: "12.00", anchor: market("12.00"), ruleIndex: 1 },
   {
@@ -269,28 +305,24 @@ describeDb("independent repricing plan parity through preview/live/dry-run", () 
     const eventStore = createPostgresEventStore({ pool });
     const append = vi.spyOn(eventStore, "appendToStream");
     const appendInTransaction = vi.spyOn(eventStore, "appendToStreamInTransaction");
-    if (row.lastSold)
+    for (const [index, entry] of (row.sales ?? []).entries())
       await pool.query(
         `INSERT INTO pricing_market_trades
        (order_id, line_id, seller_account_id, buyer_account_id, catalog_catalog_item_id, product_id,
-        unit_price_amount, quantity, sale_channel, sold_at, updated_at)
-       VALUES ('ord_7910', 'line_1', 'acc_sale', 'acc_buyer', $1, $2, 14, 1, 'listing', now(), now())`,
-        [product.catalogItemId, product.productId],
+        unit_price_amount, currency_code, quantity, sale_channel, sold_at, updated_at)
+       VALUES ($1, 'line_1', $2, $3, $4, $5, $6, $7, 1, 'listing', $8, now())`,
+        [
+          `ord_7910_${index}`,
+          entry.seller,
+          entry.buyer,
+          product.catalogItemId,
+          product.productId,
+          entry.amount,
+          entry.currency,
+          entry.soldAt,
+        ],
       );
-    const db = interceptedPool(pool, async (sql, _values, next) => {
-      const result = await next();
-      if (row.lastSold !== "supplied-denominated-snapshot" || !sql.includes("NULL::text AS currency_code"))
-        return result;
-      return {
-        ...result,
-        rows: result.rows.map((item) =>
-          item !== null && typeof item === "object" && "currency_code" in item
-            ? { ...item, currency_code: "USD" }
-            : item,
-        ),
-      };
-    });
-    const services = createRepricingEngineRuntime({ economics: economicsNeverResolved, db, eventStore });
+    const services = createRepricingEngineRuntime({ economics: economicsNeverResolved, db: pool, eventStore });
     const spy = vi.spyOn(roundPlanner, "planRepricingRound");
     const preview = (await services.previewProductRound(product)).find(
       (item) => item.listingId === "lst_7910_00000001",
@@ -400,5 +432,6 @@ describeDb("independent repricing plan parity through preview/live/dry-run", () 
       expect(data?.payload.listings).toEqual([expect.objectContaining({ skipReason: "domain-no-op" })]);
     }
     expect(JSON.stringify(dry)).not.toMatch(/lst_competitor|pricingMode/);
+    expect(JSON.stringify([dry, live])).not.toMatch(/acc_sale|acc_buyer|ord_7910/);
   });
 });

@@ -30,6 +30,18 @@ The clearance windows and the high-value threshold come from the
 or from the launch values without one. A document that does not decode ends the
 pass. It never falls back to the launch values.
 
+The funds release first asks where `settlement-support-hold-projection` stands,
+because it reads the holds that projection writes. While the group waits for a
+rebuild, or any of its three sources has a blocked stream, an event the
+projection reads and has not come to, or cannot be read, the pass releases
+nothing for any seller. Its `due` then counts the reasons, one for each source at
+most, with `ran` and `acted` at 0. From the third such pass in a row it also
+names them as failed items, `support-holds.<source>` with `blocked-streams`,
+`events-unapplied` or `source-unreadable`, or `support-holds` with
+`rebuild-due`. The host counts those passes, so its restart starts the count
+again. It reads the events of Payments and Platform Operations read-only, over
+the endpoints the host names (`FURTHER`).
+
 The linkage closer takes the clusters in the order of their signal and key,
 behind the cursor its last full pass left, and starts again from the first once
 a pass finds fewer than 500. It gives a new cluster a random hash, which is all
@@ -40,6 +52,16 @@ that does not decode leaves the launch policy.
 
 ## Differences from the incumbent
 
+- The incumbent logs its reasons with the numbers of blocked streams and waiting
+  events, on every pass. A pass here names each source and what is wrong, and
+  only from the third pass in a row, where the incumbent's log becomes a warning.
+- The incumbent also waits when its worker does not mount the projection. This
+  crate reads the stored checkpoints instead, whichever runtime applies the
+  group, so a projection nothing runs shows as events not applied once there are
+  any.
+- A read of Settlement's own database that fails while asking ends the pass. The
+  incumbent releases nothing either, but for its own events it counts such a
+  pass as held.
 - The funds release writes no `settlement_work_claims` rows and does not read
   the incumbent's. The job's lease and the stream's version keep an entry from
   being released twice. An entry another worker has claimed waits for the
@@ -79,6 +101,8 @@ the incumbent's own services on separate schemas of one disposable database and
 compares the stored events, the stream heads, the row count of every table, the
 schedule rows, and the linkage clusters and cursor. Each side makes its own
 cluster hashes, so a linkage stream is compared by its cluster's signal and key.
+Both sides read the same events of Payments and Platform Operations, and the
+fixture stores where the support hold projection stands on each.
 
 Before cutover:
 
@@ -87,6 +111,8 @@ Before cutover:
   inside the window would move the release by an hour.
 - Time the matured entries statement on the target. No index covers pending
   entries, so it reads the whole ledger, and a statement may take 15 seconds.
+- Confirm that the native roles of Payments and Platform Operations may read
+  `event_store_events` there. A role that may not holds every release.
 - Time the linkage closer's statement on the target too. It groups every active
   payment instrument and address on every pass. A listing that takes half
   the pass leaves no time for a cluster, so no pass would get anywhere.
@@ -99,6 +125,10 @@ The target role needs SELECT on `settlement_ledger_entry_pages`,
 SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
 `event_store_streams` and `settlement_account_linkage_clusters`, SELECT,
 INSERT, UPDATE and DELETE on `settlement_account_linkage_closer_cursors`, and
-USAGE on the sequence of the events' position. The control role needs
+USAGE on the sequence of the events' position. For the funds release it also
+needs SELECT on `event_projection_group_revisions`,
+`event_subscription_checkpoints`, `event_projection_recovery_markers` and
+`event_projection_blocked_streams`, and the roles of Payments and Platform
+Operations need SELECT on their `event_store_events`. The control role needs
 SELECT, INSERT and UPDATE on `platform_scheduled_runners` beside the lease
 grants every group needs.

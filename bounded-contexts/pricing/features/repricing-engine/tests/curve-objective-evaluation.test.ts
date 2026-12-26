@@ -442,7 +442,7 @@ describe("curve-objective anchor states", () => {
       listings: [listing],
       competingAsks: [],
       marketEstimate: { amount: "10.00", currencyCode: "USD", freshUntil },
-      lastSold: null,
+      recentSales: [],
       demandCurve: null,
     };
     const requiresEconomics = () =>
