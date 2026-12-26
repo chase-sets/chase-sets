@@ -17,4 +17,4 @@ To roll back, revert the change on `main` and let the revert release. Platform D
 These refusals change nothing in production, and production keeps serving the last release, but they hold every later production release until someone acts.
 
 1. "corten-marketplace-image is required on production": Deploy Staging deployed no Corten marketplace image for this release, because the image was not built. Recover by fixing the Corten marketplace image build and deploying again.
-2. "PROXIES is required on production": the ingress pod CIDRs could not be read, and the Corten marketplace would take every request as coming from the ingress. Recover by fixing the ingress pod CIDR discovery in the deploy step and deploying again.
+2. "PROXIES is required on production": the ingress pod CIDRs could not be read, and the Corten marketplace would take every request as coming from the ingress. The rest of the message names what `scripts/deploy-runtime-env.mjs` could not read. Recover by fixing that and deploying again.

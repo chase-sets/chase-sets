@@ -963,6 +963,17 @@ function applyRestorePointKeyStepMoves(record) {
   return { ...record, stepAnchor: `${named[1]}${position + 1}` };
 }
 
+// The production deploy checks its rollback target right before the restore point. The new step reads Helm and the
+// registry like the later capture, so it gets the same grant, and every later named step moves down one.
+const rollbackTargetCheckInsertion = { file: workflowPath, jobId: "deploy-production", position: 25 };
+const rollbackTargetCheckDelta = {
+  file: workflowPath,
+  jobId: "deploy-production",
+  stepAnchor: "name:Check production rollback target#25",
+  secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+  purpose: "terraform-infra",
+};
+
 // The account-cart canary and its evidence upload leave the staging deploy with their grants. Later named steps move up
 // two positions and later uploads one occurrence.
 function removeAccountCartCanary(grants) {
@@ -2012,7 +2023,9 @@ describe("managed Postgres authority source generator", () => {
         .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
         .map(moveReviewedPreviewCleanupAnchors)
         .map(applyRestorePointKeyStepMoves),
-    );
+    )
+      .map((record) => applyStepInsertions(record, [rollbackTargetCheckInsertion]))
+      .concat(rollbackTargetCheckDelta);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
     expect(generated.grants.filter(isCatalogKeyring)).toEqual([]);
