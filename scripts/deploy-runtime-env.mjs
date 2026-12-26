@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Prints the --runtime-env options of a staging deploy that come from Terraform, the cluster or repository variables,
-// each ended by a NUL so that Bash can read them back unchanged. It imports only Node built-ins because Platform
-// Deploy extracts this one file from the workflow's commit; the Terraform root it reads is the deployed release's.
+// Prints the --runtime-env options of a staging or production deploy that come from Terraform, the cluster or
+// repository variables, each ended by a NUL so that Bash can read them back unchanged. It imports only Node built-ins
+// because Platform Deploy extracts this one file from the workflow's commit; the Terraform root it reads is the
+// deployed release's.
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -37,8 +38,21 @@ export function ingressPodCidrs(controllerPods, nodes) {
   return [...new Set(cidrs)].sort().join(",");
 }
 
-export function stagingRuntimeEnv(env, { root, run = runCommand } = {}) {
-  if (!root) throw new Error("Usage: staging-runtime-env.mjs <workspace of the deployed release>");
+// Repository variables only production's deploy reads.
+const productionVariables = [
+  "PRODUCTION_WALLET_FUNDING_REFERENCE",
+  "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST",
+  "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE",
+  "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE",
+  "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE",
+  "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE",
+  "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE",
+];
+
+export function deployRuntimeEnv(environment, env, { root, run = runCommand } = {}) {
+  if (!["staging", "production"].includes(environment) || !root) {
+    throw new Error("Usage: deploy-runtime-env.mjs <staging|production> <workspace of the deployed release>");
+  }
   const read = (label, command, args) => {
     const { exit, stdout } = run(command, args, { cwd: root, env });
     if (exit !== 0) throw new Error(`Could not read ${label} (exit ${exit}).`);
@@ -53,16 +67,25 @@ export function stagingRuntimeEnv(env, { root, run = runCommand } = {}) {
     ]);
   const requiredOutput = (name) => {
     const value = output(name);
-    if (!isText(value)) throw new Error(`The Terraform output ${name} is required before the staging deploy.`);
+    if (!isText(value)) throw new Error(`The Terraform output ${name} is required before the ${environment} deploy.`);
     return value;
   };
 
+  // The runbooks for the public hosts name this refusal and its recovery.
+  const proxies = () => {
+    try {
+      const controllerPods = read("the ingress controller pods", "kubectl", [
+        ...["-n", "ingress-nginx", "get", "pods"],
+        ...["-l", "app.kubernetes.io/component=controller", "-o", "json"],
+      ]);
+      return ingressPodCidrs(controllerPods, read("the cluster nodes", "kubectl", ["get", "nodes", "-o", "json"]));
+    } catch (error) {
+      throw new Error(
+        `PROXIES is required on ${environment}: the ingress pod CIDRs could not be read. ${error.message}`,
+      );
+    }
+  };
   const marketplace = output("marketplace_domains")?.[0];
-  const controllerPods = read("the ingress controller pods", "kubectl", [
-    ...["-n", "ingress-nginx", "get", "pods"],
-    ...["-l", "app.kubernetes.io/component=controller", "-o", "json"],
-  ]);
-  const nodes = read("the cluster nodes", "kubectl", ["get", "nodes", "-o", "json"]);
 
   // The deploy script refuses an empty value, so an optional one is left out and the chart's own default applies.
   const optional = {
@@ -72,12 +95,19 @@ export function stagingRuntimeEnv(env, { root, run = runCommand } = {}) {
     SES_CONFIGURATION_SET_NAME: env.TF_VAR_ses_configuration_set_name,
     STRIPE_API_BASE_URL: env.TF_VAR_stripe_api_base_url,
     EASYPOST_API_BASE_URL: env.TF_VAR_easypost_api_base_url,
+    ...(environment === "production" && Object.fromEntries(productionVariables.map((name) => [name, env[name]]))),
   };
   return {
-    ADMIN_WEB_ORIGIN: `https://${requiredOutput("admin_domain")}`,
+    ...(environment === "staging"
+      ? { ADMIN_WEB_ORIGIN: `https://${requiredOutput("admin_domain")}` }
+      : {
+          CHASE_SETS_RUNTIME_PROFILE: env.TF_VAR_production_runtime_profile || "landing",
+          TAX_PROVIDER_BACKED_QUOTES_REQUIRED: env.TF_VAR_tax_provider_backed_quotes_required || "false",
+          PRODUCTION_WALLET_FUNDING_APPROVED: env.PRODUCTION_WALLET_FUNDING_APPROVED || "false",
+        }),
     // The chart leaves this empty, and an app without it uses production's public address.
     CHASE_SETS_PUBLIC_ORIGIN: `https://${requiredOutput("landing_domain")}`,
-    PROXIES: ingressPodCidrs(controllerPods, nodes),
+    PROXIES: proxies(),
     OBSERVABILITY_ENABLED: env.TF_VAR_observability_enabled || "true",
     ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: env.TF_VAR_admin_google_workspace_hosted_domains ?? "",
     NOTIFICATION_EMAIL_PROVIDER: env.TF_VAR_notification_email_provider || "noop",
@@ -93,7 +123,7 @@ export function stagingRuntimeEnv(env, { root, run = runCommand } = {}) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   try {
-    const values = stagingRuntimeEnv(process.env, { root: process.argv[2] });
+    const values = deployRuntimeEnv(process.argv[2], process.env, { root: process.argv[3] });
     process.stdout.write(
       Object.entries(values)
         .map(([name, value]) => `--runtime-env\0${name}=${value}\0`)

@@ -179,6 +179,7 @@ mod tests {
                 },
                 waits: Waits::None,
             }],
+            relayed: &[],
             projections: &[],
         },
         reads: &["catalog"],

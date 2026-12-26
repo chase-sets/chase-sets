@@ -94,6 +94,7 @@ pub static CONTEXT: Context = Context {
             for_account(Method::POST, APPLY, None, Waits::None),
             for_account(Method::POST, RESERVE, None, Waits::None),
         ],
+        relayed: &[],
         projections: &[
             // The context's own handler set comes before its subscriptions.
             Projection {
