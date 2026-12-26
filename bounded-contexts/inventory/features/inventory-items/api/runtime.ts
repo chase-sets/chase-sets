@@ -429,6 +429,7 @@ export function createInventoryItemRuntime(
             itemId: params.itemId,
             accountId: params.accountId as AccountId,
             context,
+            itemAggregate: await loadItemStock(repository, params.itemId),
           });
           const result = await commandHandler({
             streamId: `inventory.item-${params.itemId}`,
@@ -480,10 +481,7 @@ export function createInventoryItemRuntime(
     },
     listItems: (params) => listInventoryItems(deps.db, params),
     readCurrentTotal: async ({ accountId, itemId }) => {
-      const { state } = await repository.load(`inventory.item-${itemId}`).catch((error: unknown) => {
-        const unreadable = error instanceof EventStreamInvalidHistoryError || error instanceof InventoryDomainError;
-        throw unreadable ? new StockHistoryUnreadableError() : error;
-      });
+      const { state } = await loadItemStock(repository, itemId);
       if (state.id !== itemId || state.accountId !== accountId) throw new StockHistoryUnreadableError();
       return state.totalQuantity;
     },
@@ -727,6 +725,16 @@ export function createInventoryItemRuntime(
   };
 }
 
+/** The item as its own events say it is. Events that can't be read are told apart from a read that failed. */
+async function loadItemStock(repository: InventoryItemRepository, itemId: string) {
+  try {
+    return await repository.load(`inventory.item-${itemId}`);
+  } catch (error) {
+    const unreadable = error instanceof EventStreamInvalidHistoryError || error instanceof InventoryDomainError;
+    throw unreadable ? new StockHistoryUnreadableError() : error;
+  }
+}
+
 async function appendAuthoritativeNegativeAdjustment(
   input: Readonly<{
     deps: InventoryRuntimeDeps;
@@ -746,7 +754,7 @@ async function appendAuthoritativeNegativeAdjustment(
   }>,
 ): Promise<number> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const aggregate = await input.repository.load(`inventory.item-${input.params.itemId}`);
+    const aggregate = await loadItemStock(input.repository, input.params.itemId);
     const stock = await loadAuthoritativeInventoryStockSnapshot({
       db: input.deps.db,
       eventStore: input.deps.eventStore,

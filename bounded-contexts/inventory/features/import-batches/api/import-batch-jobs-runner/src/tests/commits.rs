@@ -74,7 +74,7 @@ fn the_rules_are_the_incumbent_text() {
             ITEMS,
             "    readCurrentTotal: async (",
             "\n    },\n",
-            0xbe18_7d4c_5777_9c2d,
+            0x5ae0_0392_70fb_e3a4,
         ),
         (
             RUNTIME,
@@ -164,13 +164,19 @@ fn the_rules_are_the_incumbent_text() {
             ITEMS,
             "    createItem: async (params, context) => {",
             "    listItems: (params) =>",
-            0xa846_8a64_f382_9f66,
+            0xccad_05a6_62f6_008e,
+        ),
+        (
+            ITEMS,
+            "async function loadItemStock(",
+            "\n}\n",
+            0x7f25_0b69_c473_ca47,
         ),
         (
             ITEMS,
             "async function appendAuthoritativeNegativeAdjustment(",
             "",
-            0x374e_f147_5938_02ff,
+            0x0cd6_dfcd_40b0_a8a4,
         ),
         (
             ITEM,
