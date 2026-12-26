@@ -5,11 +5,12 @@
 //! `dialog::modalClosedBy` makes it modal and sends Escape to that link. Each case and remedy action
 //! is its own form, so none needs a script; the remedy lifecycle, Other actions and the full case
 //! context are `<details>`.
-use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{destructive, outline, primary},
+    callout::{Callout, CalloutApart},
     theme::gap_1,
     ui::{
+        badge::BadgeTone,
         chip::{Chip, Chips},
         stack::{Gap, StackStart},
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -29,7 +30,7 @@ use crate::{
         RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
-    views::toned_by_name,
+    views::{toned, toned_by_name},
 };
 
 /// The sheet's title, which names it.

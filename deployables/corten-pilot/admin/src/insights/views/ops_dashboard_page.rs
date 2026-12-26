@@ -84,9 +84,8 @@ fn granularity_label(o: Ops, granularity: &str) -> &'static str {
 }
 
 #[component(css = OpsDashboardPage)]
-fn Figure<'a, V: Into<MoneyDisplay>>(label: &'a str, value: V) -> impl Render {
-    let value = value.into();
-    html! { <Stat label={label} value={html! { <StatValue value={&value} /> }} note="" tone={StatTone::Neutral} /> }
+fn Figure<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
+    html! { <Stat label={label} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css = OpsDashboardPage)]
@@ -180,12 +179,12 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                 </p>
             </section>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
-                <Figure label={o.od_gmv()} value={usd(o, &s.summary.gmv_amount)} />
-                <Figure label={o.od_trade_count()} value={n(s.summary.trade_count)} />
-                <Figure label={o.od_order_count()} value={n(s.summary.order_count)} />
-                <Figure label={o.od_active_buyers()} value={n(s.summary.active_buyer_count)} />
-                <Figure label={o.od_active_sellers()} value={n(s.summary.active_seller_count)} />
-                <Figure label={o.od_verified_trade_count()} value={n(s.summary.verified_trade_count)} />
+                <Figure label={o.od_gmv()} value={usd(o, &s.summary.gmv_amount).into()} />
+                <Figure label={o.od_trade_count()} value={n(s.summary.trade_count).into()} />
+                <Figure label={o.od_order_count()} value={n(s.summary.order_count).into()} />
+                <Figure label={o.od_active_buyers()} value={n(s.summary.active_buyer_count).into()} />
+                <Figure label={o.od_active_sellers()} value={n(s.summary.active_seller_count).into()} />
+                <Figure label={o.od_verified_trade_count()} value={n(s.summary.verified_trade_count).into()} />
             </dl>
             <section class={Card} aria-labelledby="od-trend">
                 <h2 class={Heading} id="od-trend">{o.od_trend()}</h2>
@@ -202,7 +201,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                         label={o.od_median_spread()}
                         value={s.liquidity.median_spread_amount.as_deref().map_or_else(na, |a| usd(o, a).into())}
                     />
-                    <Figure label={o.od_spread_sample_count()} value={n(s.liquidity.spread_sample_count)} />
+                    <Figure label={o.od_spread_sample_count()} value={n(s.liquidity.spread_sample_count).into()} />
                 </dl>
                 <p class={Muted}>{o.od_time_to_sale_unavailable()}</p>
             </section>

@@ -20,9 +20,8 @@ use crate::{
 };
 
 #[component(css = OfferEconomicsPage)]
-fn Figure<'a, V: Into<MoneyDisplay>>(label: &'a str, value: V) -> impl Render {
-    let value = value.into();
-    html! { <Stat label={label} value={html! { <StatValue value={&value} /> }} note="" tone={StatTone::Neutral} /> }
+fn Figure<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
+    html! { <Stat label={label} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css)]
@@ -56,12 +55,12 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
                 </p>
             </section>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
-                <Figure label={o.oe_listings_created()} value={n(s.listings_created_count)} />
-                <Figure label={o.oe_locked_seller_account_count()} value={n(s.locked_seller_account_count)} />
-                <Figure label={o.oe_locked_gmv()} value={usd(o, &s.locked_gmv_amount)} />
+                <Figure label={o.oe_listings_created()} value={n(s.listings_created_count).into()} />
+                <Figure label={o.oe_locked_seller_account_count()} value={n(s.locked_seller_account_count).into()} />
+                <Figure label={o.oe_locked_gmv()} value={usd(o, &s.locked_gmv_amount).into()} />
                 <Figure label={o.oe_locked_gmv_share()} value={share} />
-                <Figure label={o.oe_foregone_fee_estimate()} value={usd(o, &s.foregone_fee_estimate_amount)} />
-                <Figure label={o.oe_platform_gmv()} value={usd(o, &s.platform_gmv_amount)} />
+                <Figure label={o.oe_foregone_fee_estimate()} value={usd(o, &s.foregone_fee_estimate_amount).into()} />
+                <Figure label={o.oe_platform_gmv()} value={usd(o, &s.platform_gmv_amount).into()} />
             </dl>
             <section class={Card} aria-labelledby="oe-schedule">
                 <h2 class={Heading} id="oe-schedule">{o.oe_standard_schedule()}</h2>
@@ -123,11 +122,14 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
                 if reserve.available {
                     <p><span class={toned(BadgeTone::Success)}>{o.oe_protection_reserve_available()}</span></p>
                     <dl class={KitStats { surface: StatsSurface::Cards }}>
-                        <Figure label={o.oe_protection_reserve_contribution()} value={usd(o, &reserve.contribution_amount)} />
-                        <Figure label={o.oe_protection_reserve_allowance()} value={usd(o, &reserve.allowance_amount)} />
-                        <Figure label={o.oe_protection_reserve_overage()} value={usd(o, &reserve.overage_amount)} />
-                        <Figure label={o.oe_protection_reserve_reversals()} value={usd(o, &reserve.reversal_amount)} />
-                        <Figure label={o.oe_protection_reserve_covered_orders()} value={n(reserve.covered_order_count)} />
+                        <Figure
+                            label={o.oe_protection_reserve_contribution()}
+                            value={usd(o, &reserve.contribution_amount).into()}
+                        />
+                        <Figure label={o.oe_protection_reserve_allowance()} value={usd(o, &reserve.allowance_amount).into()} />
+                        <Figure label={o.oe_protection_reserve_overage()} value={usd(o, &reserve.overage_amount).into()} />
+                        <Figure label={o.oe_protection_reserve_reversals()} value={usd(o, &reserve.reversal_amount).into()} />
+                        <Figure label={o.oe_protection_reserve_covered_orders()} value={n(reserve.covered_order_count).into()} />
                     </dl>
                 } else {
                     <p><span class={toned(BadgeTone::Neutral)}>{o.oe_protection_reserve_pending()}</span></p>

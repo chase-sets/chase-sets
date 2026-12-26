@@ -153,7 +153,7 @@ fn Choice<'a>(
 
 #[component(css = CsatPage)]
 fn Rate<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
-    html! { <Stat label={label} value={html! { <StatValue value={&value} /> }} note="" tone={StatTone::Neutral} /> }
+    html! { <Stat label={label} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css)]

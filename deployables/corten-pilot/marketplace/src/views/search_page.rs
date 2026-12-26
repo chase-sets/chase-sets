@@ -210,35 +210,35 @@ fn filter_label(t: SearchMsg, facets: &[Facet], filter: &Filter) -> String {
 }
 
 /// Something asked of the search: its words and the address without it.
-struct Asked {
+struct Narrowing {
     label: String,
     href: String,
     /// It narrows the results, unlike the words typed and the sort.
     narrows: bool,
 }
 
-fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Asked> {
+fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Narrowing> {
     let terms = &screen.terms;
     let place = screen.place();
     let without = |edit: &dyn Fn(&mut Terms)| place.href(&terms.change(|next| edit(next)));
     let mut chips = Vec::new();
     if !terms.q.trim().is_empty() {
         let label = t.page_search_filter_label(&terms.q).to_string();
-        chips.push(Asked { label, href: without(&|n| n.q.clear()), narrows: false });
+        chips.push(Narrowing { label, href: without(&|n| n.q.clear()), narrows: false });
     }
     if !screen.category.is_empty() {
         let href = category_href("", &terms.change(|_| {}));
         let label = t.page_category_filter_label(&screen.category_label(t)).to_string();
-        chips.push(Asked { label, href, narrows: true });
+        chips.push(Narrowing { label, href, narrows: true });
     }
     if !terms.language.is_empty() {
         let label = language(t, &terms.language);
         let label = t.page_language_filter_label(&label).to_string();
-        chips.push(Asked { label, href: without(&|n| n.language.clear()), narrows: true });
+        chips.push(Narrowing { label, href: without(&|n| n.language.clear()), narrows: true });
     }
     if terms.activity != Activity::Any {
         let label = activities(t).iter().find(|(a, _)| *a == terms.activity).map_or("", |(_, l)| l);
-        chips.push(Asked {
+        chips.push(Narrowing {
             label: t.page_market_activity_filter_label(label).to_string(),
             href: without(&|n| n.activity = Activity::Any),
             narrows: true,
@@ -247,23 +247,23 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Asked> {
     if !terms.price_min.is_empty() {
         let price = money(t, &terms.price_min, "USD");
         let label = t.page_minimum_price_filter_label(&price).to_string();
-        chips.push(Asked { label, href: without(&|n| n.price_min.clear()), narrows: true });
+        chips.push(Narrowing { label, href: without(&|n| n.price_min.clear()), narrows: true });
     }
     if !terms.price_max.is_empty() {
         let price = money(t, &terms.price_max, "USD");
         let label = t.page_maximum_price_filter_label(&price).to_string();
-        chips.push(Asked { label, href: without(&|n| n.price_max.clear()), narrows: true });
+        chips.push(Narrowing { label, href: without(&|n| n.price_max.clear()), narrows: true });
     }
     if terms.in_stock {
-        chips.push(Asked { label: t.page_in_stock().to_owned(), href: without(&|n| n.in_stock = false), narrows: true });
+        chips.push(Narrowing { label: t.page_in_stock().to_owned(), href: without(&|n| n.in_stock = false), narrows: true });
     }
     if !terms.tag.is_empty() {
         let label = t.page_tag_filter_label(&terms.tag).to_string();
-        chips.push(Asked { label, href: without(&|n| n.tag.clear()), narrows: true });
+        chips.push(Narrowing { label, href: without(&|n| n.tag.clear()), narrows: true });
     }
     if terms.sort != RELEVANCE {
         let label = sorts(t).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
-        chips.push(Asked {
+        chips.push(Narrowing {
             label: t.page_sort_filter_label(&label).to_string(),
             href: without(&|n| n.sort = RELEVANCE.to_owned()),
             narrows: false,
@@ -271,7 +271,7 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Asked> {
     }
     for filter in &terms.filters {
         let href = without(&|n| n.filters.retain(|f| f != filter));
-        chips.push(Asked { label: filter_label(t, facets, filter), href, narrows: true });
+        chips.push(Narrowing { label: filter_label(t, facets, filter), href, narrows: true });
     }
     chips
 }
