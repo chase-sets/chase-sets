@@ -18,7 +18,7 @@ use crate::{
         url::{self, ListQuery},
     },
     text::{Acc, Pilot},
-    views::{small, toned},
+    views::{Pager, small, toned},
 };
 use platform::{
     heading::{PageTitle, PartTitle},
@@ -129,7 +129,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                                         <Cell label={t.home_attention_type()}>{row.kind}</Cell>
                                         <Cell label={t.home_account()}>{&row.account}</Cell>
                                         <Cell label={t.home_details()}>{&row.detail}</Cell>
-                                        <td><a class={Open} href={&row.href}>{t.home_review()}</a></td>
+                                        <td><a class={small::outline()} href={&row.href}>{t.home_review()}</a></td>
                                     </tr>
                                 }
                             </tbody>
@@ -150,7 +150,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                     <div class={Actions}>
                         <button type="submit" class={small::outline()}>{t.home_search_action()}</button>
                         if !screen.search.is_empty() {
-                            <a class={Open} href={&home}>{t.home_search_clear()}</a>
+                            <a class={small::outline()} href={&home}>{t.home_search_clear()}</a>
                         }
                     </div>
                 </form>
@@ -191,7 +191,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                                                 }
                                             </Cell>
                                             <td>
-                                                <a class={Open} href={hub(&account.account_id, Tab::Overview)}>
+                                                <a class={small::outline()} href={hub(&account.account_id, Tab::Overview)}>
                                                     {t.home_open_account()}
                                                 </a>
                                             </td>
@@ -264,7 +264,7 @@ fn ListFrame<'a, C: Render>(
             </label>
             <div class={Actions}>
                 <button type="submit" class={small::outline()}>{words.apply}</button>
-                <a class={Open} href={&clear}>{words.clear}</a>
+                <a class={small::outline()} href={&clear}>{words.clear}</a>
             </div>
         </form>
         if filtered {
@@ -278,7 +278,7 @@ fn ListFrame<'a, C: Render>(
                 if let Some(account) = &read.account {
                     <li class={toned(BadgeTone::Neutral)}>{p.access_account_chip(account)}</li>
                 }
-                <li><a class={Open} href={&clear}>{words.clear}</a></li>
+                <li><a class={small::outline()} href={&clear}>{words.clear}</a></li>
             </ul>
         }
         <section class={Part}>
@@ -302,13 +302,7 @@ fn ListFrame<'a, C: Render>(
                     </KitTable>
                 </div>
             }
-            if previous.is_some() || next.is_some() {
-                <nav class={Pages} aria-label={p.pages_label()}>
-                    if let Some(href) = &previous { <a class={Open} href={href} rel="prev">{p.pages_previous()}</a> }
-                    <span>{p.pages_current(crate::text::pilot::PagesCurrent { page, pages })}</span>
-                    if let Some(href) = &next { <a class={Open} href={href} rel="next">{p.pages_next()}</a> }
-                </nav>
-            }
+            <Pager p={p} page={page} pages={pages} previous={previous.as_deref()} next={next.as_deref()} />
         </section>
     }
 }
@@ -316,7 +310,7 @@ fn ListFrame<'a, C: Render>(
 /// A row's View: the record's page (its account's workspace).
 #[component(css = AccessPage)]
 fn View<'a>(p: Pilot, href: &'a str) -> impl Render {
-    html! { <td><a class={Open} href={href}>{p.access_view()}</a></td> }
+    html! { <td><a class={small::outline()} href={href}>{p.access_view()}</a></td> }
 }
 
 /// A cell named by its column's heading, which a phone shows beside its value (the kit `Table`'s

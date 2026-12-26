@@ -18,6 +18,7 @@ use platform::{
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
+        visually_hidden::VisuallyHidden,
     },
 };
 
@@ -470,7 +471,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
-                            <caption>{t.ri_queue_caption()}</caption>
+                            <caption class={VisuallyHidden {}}>{t.ri_queue_caption()}</caption>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.ri_return_shipment()}</th>
@@ -516,7 +517,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
-                            <caption>{t.ri_unidentified_caption()}</caption>
+                            <caption class={VisuallyHidden {}}>{t.ri_unidentified_caption()}</caption>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.ri_custody_identifier()}</th>

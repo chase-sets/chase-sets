@@ -8,6 +8,7 @@ use corten::{
 use platform::{
     buttons::outline,
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, StatValue},
     search::{SearchBox, SearchGlyph},
     ui::{
         badge::BadgeTone,
@@ -17,8 +18,8 @@ use platform::{
 };
 
 use crate::{
-    growth::waitlist::{INTERESTS, ROLES, WaitlistScreen, url},
-    text::Gro,
+    growth::waitlist::{INTERESTS, ROLES, WaitlistScreen, Wave, url},
+    text::{Gro, gro::AdminWaveFillValue},
     views::toned,
 };
 
@@ -48,9 +49,15 @@ pub fn interest(t: Gro, value: &str) -> String {
     }
 }
 
+/// Two counts and their words are a sentence, not a figure.
+fn admitted(t: Gro, wave: &Wave) -> MoneyDisplay {
+    let counts = AdminWaveFillValue { admitted_count: wave.admitted_count, capacity: wave.capacity };
+    MoneyDisplay::Fallback(t.admin_wave_fill_value(counts).to_string())
+}
+
 #[component(css = WaitlistPage)]
-fn Figure<'a>(label: &'a str, value: String) -> impl Render {
-    html! { <Stat label={label} value={value.as_str()} note="" tone={StatTone::Neutral} /> }
+fn Figure<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
+    html! { <Stat label={label} value={html! { <StatValue value={&value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css)]
@@ -75,10 +82,10 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                 </div>
             </header>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
-                <Figure label={t.admin_total()} value={t.number(m.total_count).to_string()} />
-                <Figure label={t.role_buy()} value={t.number(m.buy_count).to_string()} />
-                <Figure label={t.role_sell()} value={t.number(m.sell_count).to_string()} />
-                <Figure label={t.role_both()} value={t.number(m.both_count).to_string()} />
+                <Figure label={t.admin_total()} value={t.number(m.total_count).to_string().into()} />
+                <Figure label={t.role_buy()} value={t.number(m.buy_count).to_string().into()} />
+                <Figure label={t.role_sell()} value={t.number(m.sell_count).to_string().into()} />
+                <Figure label={t.role_both()} value={t.number(m.both_count).to_string().into()} />
             </dl>
             <section class={Card} aria-labelledby="wl-waves">
                 <div>
@@ -89,7 +96,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                     for wave in &m.wave_fill {
                         <Figure
                             label={&t.admin_wave_fill_wave(wave.wave_number).to_string()}
-                            value={t.admin_wave_fill_value(crate::text::gro::AdminWaveFillValue { admitted_count: wave.admitted_count, capacity: wave.capacity }).to_string()}
+                            value={admitted(t, wave)}
                         />
                     }
                 </dl>

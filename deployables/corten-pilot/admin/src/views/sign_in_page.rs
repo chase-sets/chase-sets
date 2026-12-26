@@ -233,6 +233,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                 <div class={Callout::DANGER} role="alert"><p>{error}</p></div>
             }
             for membership in memberships {
+                let named = format!("account-{}", membership.account_id);
                 <form
                     class={(Card, Form)}
                     method="post"
@@ -240,10 +241,10 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                 >
                     <input type="hidden" name={f.account_id} value={&membership.account_id}>
                     <div class={Tight}>
-                        <h2 class={PartTitle {}}>{&membership.account_name}</h2>
+                        <h2 class={PartTitle {}} id={&named}>{&membership.account_name}</h2>
                         <p class={Muted}>{t.select_role(&membership.role_label)}</p>
                     </div>
-                    <button type="submit" class={outline()}>{t.select_continue()}</button>
+                    <button type="submit" class={outline()} aria-describedby={&named}>{t.select_continue()}</button>
                 </form>
             }
         </div>

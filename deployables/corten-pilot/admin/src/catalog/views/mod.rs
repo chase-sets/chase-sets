@@ -47,6 +47,7 @@ mod status_pill;
 mod sync_batches;
 mod validation;
 
+pub use crate::views::Pager;
 pub use attention_panel::{AttentionBanner, AttentionPanel, AttentionSheet, park_form};
 pub use blueprints::{
     BlueprintForms, DimensionRulesDialog, FieldRulesDialog, OrderDialog, Set, SetRules, blueprint_actions, blueprint_list,
@@ -81,8 +82,8 @@ pub use item_page::{
 };
 pub use job_status_filter::JobStatusFilter;
 pub use list_page::{
-    BlueprintRow, CategoryRow, ComponentRow, DimensionRow, Empty, FieldRow, Filters, ListPage, MoreFilters, Pager, Pick,
-    RefRecordRow, RefTypeRow, Search, Table, TemplateRow, TextFilter,
+    BlueprintRow, CategoryRow, ComponentRow, DimensionRow, Empty, FieldRow, Filters, ListPage, MoreFilters, Pick, RefRecordRow,
+    RefTypeRow, Search, Table, TemplateRow, TextFilter,
 };
 pub use observation_page::{ObservationPage, ReviewForm, observation_page};
 pub use operator_session::OperatorSession;
@@ -671,7 +672,6 @@ pub fn dimension_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -728,7 +728,6 @@ pub fn field_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}

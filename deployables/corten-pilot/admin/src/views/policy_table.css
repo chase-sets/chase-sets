@@ -13,24 +13,6 @@
   color: var(--color-text-secondary);
   font-size: 0.8125rem;
 }
-.open {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  font-weight: 600;
-  text-decoration: none;
-}
-@media (hover: hover) {
-  .open:hover {
-    border-color: var(--color-primary);
-    color: var(--color-primary);
-  }
-}
 .empty {
   display: grid;
   gap: var(--space-1);
@@ -46,18 +28,4 @@
 .empty-title {
   font-weight: 600;
   color: var(--color-text);
-}
-.pages {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: center;
-  margin-block: var(--space-5);
-}
-
-/* Stacked at phone width, a row's Open is a 44px touch target, as admin-web's card action is. */
-@media not (--wide) {
-  .open {
-    min-height: 2.75rem;
-  }
 }

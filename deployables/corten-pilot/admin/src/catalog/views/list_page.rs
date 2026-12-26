@@ -158,7 +158,7 @@ pub fn DimensionRow<'a>(t: Cat, row: &'a Dimension, select: Option<Pilot>) -> im
                 <StatusPill status={&row.status} toned={false} />
             </td>
             <td>
-                <a class={View} href={url::Dimension { id: &row.dimension_id, after_write: None, done: None }}>
+                <a class={small::outline()} href={url::Dimension { id: &row.dimension_id, after_write: None, done: None }}>
                     {t.list_view()}
                 </a>
             </td>
@@ -196,7 +196,7 @@ pub fn CategoryRow<'a>(t: Cat, row: &'a Category, select: Option<Pilot>) -> impl
                 <StatusPill status={&row.status} toned={false} />
             </td>
             <td>
-                <a class={View} href={categories::Category { id: &row.category_id, after_write: None, done: None }}>
+                <a class={small::outline()} href={categories::Category { id: &row.category_id, after_write: None, done: None }}>
                     {t.list_view()}
                 </a>
             </td>
@@ -225,7 +225,7 @@ pub fn ComponentRow<'a>(t: Cat, row: &'a Component, select: Option<Pilot>) -> im
                 <StatusPill status={&row.status} toned={false} />
             </td>
             <td>
-                <a class={View} href={components::Component { id: &row.component_id, after_write: None, done: None }}>
+                <a class={small::outline()} href={components::Component { id: &row.component_id, after_write: None, done: None }}>
                     {t.list_view()}
                 </a>
             </td>
@@ -259,7 +259,10 @@ pub fn RefTypeRow<'a>(t: Cat, row: &'a ReferenceType, select: Option<Pilot>) -> 
                 <StatusPill status={&row.status} toned={false} />
             </td>
             <td>
-                <a class={View} href={ref_types::RefType { id: &row.reference_type_id, after_write: None, done: None }}>
+                <a
+                    class={small::outline()}
+                    href={ref_types::RefType { id: &row.reference_type_id, after_write: None, done: None }}
+                >
                     {t.list_view()}
                 </a>
             </td>
@@ -293,7 +296,10 @@ pub fn RefRecordRow<'a>(t: Cat, row: &'a ReferenceRecord, select: Option<Pilot>)
                 <StatusPill status={&row.status} toned={false} />
             </td>
             <td>
-                <a class={View} href={ref_records::RefRecord { id: &row.reference_record_id, after_write: None, done: None }}>
+                <a
+                    class={small::outline()}
+                    href={ref_records::RefRecord { id: &row.reference_record_id, after_write: None, done: None }}
+                >
                     {t.list_view()}
                 </a>
             </td>
@@ -332,7 +338,10 @@ pub fn TemplateRow<'a>(t: Cat, row: &'a DisplayTemplate) -> impl Render {
                 <StatusPill status={&row.status} toned={false} />
             </td>
             <td>
-                <a class={View} href={templates::Template { id: &row.display_template_id, after_write: None, done: None }}>
+                <a
+                    class={small::outline()}
+                    href={templates::Template { id: &row.display_template_id, after_write: None, done: None }}
+                >
                     {t.list_view()}
                 </a>
             </td>
@@ -361,7 +370,7 @@ pub fn BlueprintRow<'a>(t: Cat, row: &'a Blueprint, select: Option<Pilot>) -> im
                 <StatusPill status={&row.status} toned={false} />
             </td>
             <td>
-                <a class={View} href={blueprints::Blueprint { id: &row.blueprint_id, after_write: None, done: None }}>
+                <a class={small::outline()} href={blueprints::Blueprint { id: &row.blueprint_id, after_write: None, done: None }}>
                     {t.list_view()}
                 </a>
             </td>
@@ -394,7 +403,9 @@ pub fn FieldRow<'a>(t: Cat, row: &'a Field, select: Option<Pilot>) -> impl Rende
                 <StatusPill status={&row.status} toned={false} />
             </td>
             <td>
-                <a class={View} href={url::Field { id: &row.field_id, after_write: None, done: None }}>{t.list_view()}</a>
+                <a class={small::outline()} href={url::Field { id: &row.field_id, after_write: None, done: None }}>
+                    {t.list_view()}
+                </a>
             </td>
         </tr>
     }
@@ -408,23 +419,5 @@ pub fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
             <p class={EmptyTitle}>{title}</p>
             <p>{description}</p>
         </div>
-    }
-}
-
-/// Previous and next pages, when the list has more than one.
-#[component(css = ListPage)]
-pub fn Pager<'a>(t: Cat, p: Pilot, page: u32, pages: u32, previous: Option<&'a str>, next: Option<&'a str>) -> impl Render {
-    html! {
-        if pages > 1 {
-            <nav class={Pages} aria-label={p.pages_label()}>
-                if let Some(href) = previous {
-                    <a class={View} href={href} rel="prev">{t.list_previous()}</a>
-                }
-                <span>{p.pages_current(crate::text::pilot::PagesCurrent { page, pages })}</span>
-                if let Some(href) = next {
-                    <a class={View} href={href} rel="next">{t.list_next()}</a>
-                }
-            </nav>
-        }
     }
 }

@@ -31,7 +31,7 @@ use crate::{
         RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
-    views::{toned, toned_by_name},
+    views::{Pager, toned, toned_by_name},
 };
 
 /// The sheet's title, which names it.
@@ -205,10 +205,11 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
     let here = url::Requests { queue: f.at(None, None), notice: url::Notice::default() };
     let pages = (screen.queue.total.div_ceil(u64::from(f.limit))).max(1);
     let page = u64::from(f.offset / f.limit) + 1;
-    let previous = (f.offset > 0)
-        .then(|| url::Requests { queue: f.at(None, Some(f.offset.saturating_sub(f.limit))), notice: url::Notice::default() });
+    let previous = (f.offset > 0).then(|| {
+        url::Requests { queue: f.at(None, Some(f.offset.saturating_sub(f.limit))), notice: url::Notice::default() }.href()
+    });
     let next = (u64::from(f.offset) + u64::from(f.limit) < screen.queue.total)
-        .then(|| url::Requests { queue: f.at(None, Some(f.offset + f.limit)), notice: url::Notice::default() });
+        .then(|| url::Requests { queue: f.at(None, Some(f.offset + f.limit)), notice: url::Notice::default() }.href());
     let flow_title = |flow: &str| screen.flows.iter().find(|x| x.flow_type == flow).map_or(flow.to_owned(), |x| x.title.clone());
     let mut chips: Vec<String> = Vec::new();
     if !f.search.is_empty() {
@@ -362,13 +363,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                     </KitTable>
                 </div>
             }
-            if previous.is_some() || next.is_some() {
-                <nav class={Pages} aria-label={p.pages_label()}>
-                    if let Some(href) = &previous { <a class={Open} href={href} rel="prev">{p.pages_previous()}</a> }
-                    <span>{p.pages_current(crate::text::pilot::PagesCurrent { page, pages })}</span>
-                    if let Some(href) = &next { <a class={Open} href={href} rel="next">{p.pages_next()}</a> }
-                </nav>
-            }
+            <Pager p={p} page={page} pages={pages} previous={previous.as_deref()} next={next.as_deref()} />
         </section>
         if let Some(detail) = &screen.selected {
             <RequestSheet t={t} p={p} screen={screen} detail={detail} now={now} title={&flow_title(&detail.row.flow_type)} />

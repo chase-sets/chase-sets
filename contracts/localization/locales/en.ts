@@ -13251,7 +13251,7 @@ export const englishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.offers": "Structured offers",
   "support.features.supportRequests.ui.supportOperationsPage.open": "Open",
   "support.features.supportRequests.ui.supportOperationsPage.order": "Order",
-  "support.features.supportRequests.ui.supportOperationsPage.order.marketplaceLinkUnavailable": "Marketplace link unavailable — set CHASE_SETS_MARKETPLACE_ORIGIN",
+  "support.features.supportRequests.ui.supportOperationsPage.order.marketplaceLinkUnavailable": "Marketplace link unavailable",
   "support.features.supportRequests.ui.supportOperationsPage.order.viewPurchase": "View purchase (buyer)",
   "support.features.supportRequests.ui.supportOperationsPage.order.viewSale": "View sale (seller)",
   "support.features.supportRequests.ui.supportOperationsPage.otherActions": "Other actions",

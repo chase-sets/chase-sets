@@ -31,6 +31,7 @@ mod index_page;
 mod lifecycle;
 mod live_status;
 mod offline_page;
+mod pager;
 mod policy_fields;
 mod policy_sheet;
 mod policy_table;
@@ -44,6 +45,7 @@ pub use index_page::{HomeSection, IndexPage};
 pub use lifecycle::{ActivateForm, CloneForm, Lifecycle, RetireForm};
 pub use live_status::{LiveStatus, LiveWords};
 pub use offline_page::OfflinePage;
+pub use pager::Pager;
 pub use platform::section::{Banner, PageHeader, Section};
 pub use policy_fields::{CreateForm, FlagsNoLongerOffered, PolicyFields, ReviseForm};
 pub use policy_sheet::{PolicySheet, PreviewResult};
@@ -74,6 +76,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::nav_bar::NavBar,
     platform::ui::table::Table,
     TableSheet,
+    pager::Pager,
     platform::ui::stats::Stats,
     platform::ui::stack::Stack,
     platform::ui::visually_hidden::VisuallyHidden,

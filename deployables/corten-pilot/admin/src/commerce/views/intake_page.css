@@ -117,11 +117,6 @@
   margin: var(--space-1) 0 0;
   overflow-wrap: anywhere;
 }
-.table caption {
-  padding: var(--space-3) var(--space-4) 0;
-  text-align: start;
-  color: var(--color-text-secondary);
-}
 .table td {
   min-inline-size: 7rem;
 }

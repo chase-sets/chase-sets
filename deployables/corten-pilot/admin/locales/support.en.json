@@ -204,7 +204,7 @@
   "ops.order": "Order",
   "ops.order.view_purchase": "View purchase (buyer)",
   "ops.order.view_sale": "View sale (seller)",
-  "ops.order.marketplace_link_unavailable": "Marketplace link unavailable — set CHASE_SETS_MARKETPLACE_ORIGIN",
+  "ops.order.marketplace_link_unavailable": "Marketplace link unavailable",
   "ops.accounts": "Accounts",
   "ops.status": "Status",
   "ops.priority": "Priority",
