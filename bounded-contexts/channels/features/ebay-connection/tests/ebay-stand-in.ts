@@ -112,7 +112,7 @@ export async function startEbayStandIn<Key extends string>(...routes: readonly E
     base,
     /** `fetch` for whoever knows eBay by its own addresses. All of them are the stand-in's, and nothing else is reached. */
     fetch: (async (input, init) => {
-      const path = /^https:\/\/(?:api|apiz)\.(?:sandbox\.)?ebay\.com(\/.*)$/u.exec(String(input))?.[1];
+      const path = /^https:\/\/(?:api|apiz|graphqlapi)\.(?:sandbox\.)?ebay\.com(\/.*)$/u.exec(String(input))?.[1];
       if (path) return send(base + path, init);
       unknown.push(String(input));
       throw new Error("unexpected request");

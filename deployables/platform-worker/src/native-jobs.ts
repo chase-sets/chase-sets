@@ -1,5 +1,6 @@
 import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module";
 import {
+  ebayListingChecksWaitingSql,
   outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
   parseEbayOAuthConfiguration,
@@ -424,6 +425,18 @@ export const NATIVE_JOBS = Object.freeze({
     furtherContextNames: Object.freeze(["inventory"] as const),
     intervalMs: 1_000,
     pendingSql: outboundWorkWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: compares what a seller has on eBay with their stock here, moves the listings they chose to where eBay
+  // lets us change them, and lists what they asked for. It makes and moves listings on eBay.
+  "job:channels.ebay-listing-checks.lane-1": Object.freeze({
+    targetContextName: "channels",
+    // Whether the seller is switching over.
+    furtherContextNames: Object.freeze(["inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: ebayListingChecksWaitingSql,
     long: true,
     asksOutside: true,
     usesEbay: true,

@@ -11,6 +11,7 @@ use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_drift_runner::postgres as channel_drift;
 use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
 use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
+use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
 use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
@@ -146,6 +147,7 @@ jobs! {
     "channels.ebay-account-deletion-consumer" => ebay_deletions::run_deletion_consumer, DeletionConsumer, FURTHER;
     "channels-ebay-orders" => ebay_orders::run_orders, Orders, FURTHER;
     "job:channels.outbound-operations.lane-1" => channel_outbound::run_outbound_operations, OutboundOperations, FURTHER;
+    "job:channels.ebay-listing-checks.lane-1" => ebay_listings::run_listing_checks, ListingChecks, FURTHER;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
@@ -257,6 +259,7 @@ pub const SELLING: &[&str] = &[
     "channels.ebay-account-deletion-consumer",
     "channels-ebay-orders",
     "job:channels.outbound-operations.lane-1",
+    "job:channels.ebay-listing-checks.lane-1",
 ];
 /// `sandbox` or `production`, or `off` for a worker without an application.
 pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";

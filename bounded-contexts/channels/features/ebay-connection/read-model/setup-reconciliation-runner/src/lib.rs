@@ -145,7 +145,14 @@ pub struct Selection {
     /// One policy of each of eBay's three kinds, by its kind.
     pub policies: BTreeMap<String, Chosen>,
     /// The eBay location of each storage location. Two may share one.
-    pub locations: Vec<Chosen>,
+    pub locations: Vec<Pair>,
+}
+
+/// A storage location and the eBay location its stock is sold from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pair {
+    pub storage: String,
+    pub location: Chosen,
 }
 
 /// One thing a seller chose, and the fingerprint of what eBay said of it then.
@@ -198,8 +205,12 @@ impl Selection {
                 ],
             )?;
             let location = chosen(pair, "merchantLocationKey")?;
-            pairs.insert((id(pair, "storageLocationId")?, location.id.clone()));
-            locations.push(location);
+            let storage = id(pair, "storageLocationId")?;
+            pairs.insert((storage, location.id.clone()));
+            locations.push(Pair {
+                storage: storage.to_owned(),
+                location,
+            });
         }
         let valid = listed.len() == 3
             && policies.len() == 3

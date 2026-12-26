@@ -5,7 +5,8 @@ use chase_sets_channels_ebay::{Answered, component, error_ids};
 use chase_sets_projection_runner::js;
 use serde_json::Value;
 
-const INVENTORY: &str = "/sell/inventory/v1";
+/// Where eBay's Inventory API is.
+pub const INVENTORY: &str = "/sell/inventory/v1";
 /// Where a price, a quantity or both are changed.
 pub const CHANGE: &str = "/sell/inventory/v1/bulk_update_price_quantity";
 // eBay's own numbers for "that offer is not there" and "something went wrong on our side".
@@ -92,7 +93,8 @@ impl Offer {
     }
 }
 
-fn text(value: &Value) -> Option<String> {
+/// A text that says something.
+pub fn text(value: &Value) -> Option<String> {
     let text = value.as_str().filter(|text| !text.is_empty());
     text.map(str::to_owned)
 }
@@ -164,7 +166,7 @@ impl Change {
 }
 
 /// `(amountMinor / 100).toFixed(2)`.
-fn amount(minor: i64) -> String {
+pub fn amount(minor: i64) -> String {
     js::to_fixed_2(minor as f64 / 100.0)
 }
 

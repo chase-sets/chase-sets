@@ -620,6 +620,7 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("channels.ebay-credential-refresh", true)).toBe(2);
     // Channels, control and Inventory.
     expect(nativeDispatchPassSessions("job:channels.outbound-operations.lane-1", true)).toBe(3);
+    expect(nativeDispatchPassSessions("job:channels.ebay-listing-checks.lane-1", true)).toBe(3);
     // The recovery shares the projections' admission.
     expect(nativeDispatchPassSessions("auth.agent-grant-revocation-recovery", true)).toBe(0);
     // These only queue work for Google, so they pass under the host's own admission.

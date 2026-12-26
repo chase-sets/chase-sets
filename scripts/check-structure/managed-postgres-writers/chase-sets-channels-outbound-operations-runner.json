@@ -17,7 +17,7 @@
     "src/lib.rs": "319a88aa2d665324359db2d154c8158e8215f0e6ad9da2097bf523e98db5f18e",
     "src/live_export.rs": "c8eb023ebbdbff4f61daf5706ffd63b19376732db93b296ed2243090b88e2de7",
     "src/live_export_tests.rs": "c0d756bd9db4b8fc483bc900031614fb4e915b3f555c67fc7ee3a4fc0b4ae237",
-    "src/offer.rs": "506a0aa3c5a74b573c88c0b78d1ed127bbfa0fc4b79662e709ab1384328ecab0",
+    "src/offer.rs": "81d0be964deac32be53c0e5e1a1d9eb81f47651057332053ec7ffee294b759a8",
     "src/pass_tests.rs": "11842e23600368c5115771ebb7258b1b78a3c30b55566de3e50870cf6703e135",
     "src/postgres.rs": "d182d3491b770728e436d45a88237020508fb78272fff1ea4f8c070248faf412",
     "src/postgres/bound.rs": "4d75cecd49dbf400b35fc87214337a7b04d1239290698ab1e9fbd3f84b938c4b",

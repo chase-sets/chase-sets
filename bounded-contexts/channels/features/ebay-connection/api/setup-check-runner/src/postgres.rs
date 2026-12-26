@@ -9,7 +9,7 @@ use chase_sets_channels_ebay::{
     read_connection,
 };
 use chase_sets_channels_ebay_setup_runner::{
-    Chosen, Selection, connection_stream, selection_stream,
+    Chosen, Pair, Selection, connection_stream, selection_stream,
 };
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
@@ -163,22 +163,26 @@ pub async fn run_setup_check(
 }
 
 /// What a seller chose for a Connection that has not ended.
-struct Setup {
-    generation: i64,
+pub struct Setup {
+    /// Which of the seller's choices it is.
+    pub generation: i64,
+    /// How many events the Connection's stream holds.
+    pub version: i64,
+    pub paused: bool,
     context: Context,
 }
 
 /// The seller's setup as it is now, whose Connection stays locked (`lockCurrentSetup`).
 /// None for a Connection that has ended or is not the account's own, and for one whose
 /// seller has not chosen.
-async fn setup(handler: &Handler<'_>, admission: &Admission) -> Result<Option<Setup>, Error> {
-    let stream = connection_stream(&admission.connection);
-    handler.rows(LOCK_STREAM, &[&stream]).await?;
+pub async fn setup(handler: &Handler<'_>, account: &str, id: &str) -> Result<Option<Setup>, Error> {
+    let stream = connection_stream(id);
+    let version = version(handler, LOCK_STREAM, &stream).await?;
     let history = handler.target_stream(&stream).await?;
     if history.is_empty() {
         return Ok(None);
     }
-    let connection = read_connection(&history, &admission.connection).ok_or(Error::Handler)?;
+    let connection = read_connection(&history, id).ok_or(Error::Handler)?;
     let opened = handler.rows(OPENED_FOR, &[&stream]).await?;
     let opened = opened.first().ok_or(Error::State)?;
     let text = |at: usize| opened.try_get::<_, String>(at).map_err(|_| Error::State);
@@ -189,14 +193,16 @@ async fn setup(handler: &Handler<'_>, admission: &Admission) -> Result<Option<Se
     };
     if connection.provider != PROVIDER
         || !matches!(connection.status, Status::Active | Status::Paused)
-        || connection.account != admission.account
+        || connection.account != account
         || connection.account != audit.for_account_id
     {
         return Ok(None);
     }
-    let generation = version(handler, VERSION, &selection_stream(&admission.connection)).await?;
+    let generation = self::version(handler, VERSION, &selection_stream(id)).await?;
     Ok((generation > 0).then_some(Setup {
         generation,
+        version,
+        paused: connection.status == Status::Paused,
         context: Context {
             audit,
             trace_id: None,
@@ -205,6 +211,18 @@ async fn setup(handler: &Handler<'_>, admission: &Admission) -> Result<Option<Se
             trace_state: None,
         },
     }))
+}
+
+/// What the seller chose, as it stands beside their Connection (`readSetupSelection`).
+pub async fn selection(
+    handler: &Handler<'_>,
+    account: &str,
+    connection: &str,
+) -> Result<Option<Selection>, Error> {
+    let rows = handler.rows(SELECTION, &[&connection, &account]).await?;
+    let selection = rows.first().map(|row| row.try_get::<_, Value>(0));
+    let selection = selection.transpose().map_err(|_| Error::State)?;
+    Ok(selection.and_then(|selection| Selection::read(&selection)))
 }
 
 /// How many events a stream holds.
@@ -244,14 +262,14 @@ struct Claim {
 
 /// Claims the attempt that is due, or the one a lost worker left (`schedule.claim`).
 async fn take(handler: &mut Handler<'_>, admission: &Admission) -> Result<Option<Claim>, Error> {
-    let Some(setup) = setup(handler, admission).await? else {
-        return Ok(None);
-    };
     let Admission {
         connection,
         account,
         ..
     } = admission;
+    let Some(setup) = setup(handler, account, connection).await? else {
+        return Ok(None);
+    };
     let generation = &setup.generation;
     let rows = handler
         .rows(CYCLE, &[connection, account, generation])
@@ -352,7 +370,7 @@ impl Reading<'_, '_> {
             }
         }
         let mut absent: Vec<&str> = Vec::new();
-        for location in &chosen.locations {
+        for Pair { location, .. } in &chosen.locations {
             same &= has(&locations.listed, location);
             let key = location.id.as_str();
             if !locations.listed.contains_key(key) && !absent.contains(&key) {
@@ -431,7 +449,7 @@ async fn ready(
         return Err(Stop::Unknown);
     };
     let now = clock()?;
-    let setup = setup(handler, admission).await?;
+    let setup = setup(handler, account, connection).await?;
     let standing = handler
         .rows(
             STANDS,
@@ -447,11 +465,8 @@ async fn ready(
     if setup.is_none_or(|setup| setup.generation != check.setup) || standing.is_empty() {
         return Err(Stop::Overtaken);
     }
-    let rows = handler.rows(SELECTION, &[connection, account]).await?;
-    let selection = rows.first().map(|row| row.try_get::<_, Value>(0));
-    let selection = selection.transpose().map_err(|_| Error::State)?;
-    let chosen = selection
-        .and_then(|selection| Selection::read(&selection))
+    let chosen = selection(handler, account, connection)
+        .await?
         .filter(|chosen| chosen.connection == *connection && chosen.generation == check.setup)
         .ok_or(Stop::Unknown)?;
     let (_, revision) = in_force(handler).await?;
@@ -478,7 +493,7 @@ async fn record(
         account,
         ..
     } = admission;
-    let Some(setup) = setup(handler, admission).await? else {
+    let Some(setup) = setup(handler, account, connection).await? else {
         return Ok(false);
     };
     let (now, revision) = in_force(handler).await?;
