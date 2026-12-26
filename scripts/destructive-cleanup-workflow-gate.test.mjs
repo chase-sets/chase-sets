@@ -698,7 +698,7 @@ function releaseWorkflowQuery(workflow, status) {
 
 const defaultReleaseBlocker = { workflow: "platform-production.yml", status: "queued", event: "push" };
 
-function writeSpawnPreload(directory, blocker) {
+function writeSpawnPreload(directory, blocker, answer) {
   const preloadPath = join(directory, "spawn-preload.cjs");
   const blockingPath = blocker ? releaseWorkflowQuery(blocker.workflow, blocker.status) : null;
   writeFileSync(
@@ -708,11 +708,13 @@ const fs = require("node:fs");
 fs.writeFileSync(process.env.TEST_PRELOAD_IDENTITY, JSON.stringify({ filename: __filename, resolved: require.resolve(__filename) }));
 const allowedPaths = new Set(${JSON.stringify(expectedDeferredChildCalls().map(({ args }) => args[1]))});
 const blocker = ${JSON.stringify(blocker)};
+const answer = ${JSON.stringify(answer ?? null)};
 childProcess.spawnSync = (command, args) => {
   if (command !== "gh" || args?.length !== 2 || args[0] !== "api" || !allowedPaths.has(args[1])) {
     throw new Error(\`Unexpected child invocation: \${JSON.stringify({ command, args })}\`);
   }
   fs.appendFileSync(process.env.TEST_CHILD_SENTINEL, JSON.stringify({ command, args }) + "\\n");
+  if (answer) return answer;
   const workflowRuns = args[1] === ${JSON.stringify(blockingPath)}
     ? [{ id: 612701, status: blocker.status, event: blocker.event, head_sha: "synthetic-head", html_url: "https://example.invalid/synthetic-blocker" }]
     : [];
@@ -758,7 +760,7 @@ fs.writeFileSync(process.env.TEST_BARRIER_RESULT, JSON.stringify({ status: resul
 
 function executeDeferredRecord(
   mutate,
-  { requested, resolved, preload = true, restoreAmbientPath = false, blocker = defaultReleaseBlocker } = {},
+  { requested, resolved, preload = true, restoreAmbientPath = false, blocker = defaultReleaseBlocker, answer } = {},
 ) {
   const directory = temporaryDirectory("registry-deferred-record");
   const { environment, emptyPath } = strictDeferredEnvironment(directory, requested, resolved);
@@ -766,7 +768,7 @@ function executeDeferredRecord(
   if (environment.PATH !== emptyPath) throw new Error("Deferred-record execution refused a non-isolated PATH.");
 
   proveNativeChildBarrier(directory, environment);
-  const preloadPath = writeSpawnPreload(directory, blocker);
+  const preloadPath = writeSpawnPreload(directory, blocker, answer);
   const command = [copyRegistryScripts(directory, mutate), ...registryStepArguments("Check deploy lane", resolved)];
   const result = spawnSync(process.execPath, preload ? ["-r", preloadPath, ...command] : command, {
     cwd: directory,
@@ -775,7 +777,7 @@ function executeDeferredRecord(
     windowsHide: true,
   });
   const recordPath = join(directory, registryRecordPath);
-  if (!preload) return { result, recordPath, environment, preloadPath };
+  if (!preload || answer) return { result, recordPath, environment, preloadPath };
 
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
@@ -1017,6 +1019,25 @@ describe("registry cleanup requested and resolved authorities", () => {
     expect(idle.publications).toEqual([["deferred", "false"]]);
     expect(idle.record).toBeNull();
     expect(idle.childCalls).toEqual(expectedDeferredChildCalls());
+  });
+
+  it("never calls the deploy lane clear when GitHub does not list the runs", () => {
+    for (const answer of [
+      { status: 1, stdout: '{"workflow_runs":[]}', stderr: "synthetic HTTP 502" },
+      { status: 0, stdout: "", stderr: "" },
+      { status: 0, stdout: "{}", stderr: "" },
+      { status: 0, stdout: "null", stderr: "" },
+      { status: 0, stdout: '{"workflow_runs":null}', stderr: "" },
+    ]) {
+      const { result, recordPath, environment } = executeDeferredRecord(undefined, {
+        requested: "false",
+        resolved: "false",
+        answer,
+      });
+      expect(result.status, JSON.stringify(answer)).toBe(1);
+      expect(existsSync(environment.GITHUB_OUTPUT)).toBe(false);
+      expect(existsSync(recordPath)).toBe(false);
+    }
   });
 
   it("records a cancelled cleanup once and never replaces the record of one that finished", () => {

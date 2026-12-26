@@ -24,7 +24,7 @@ function readGitHub(path) {
   if (result.status !== 0) {
     throw new Error(result.stderr || result.stdout || `gh api ${path} failed`);
   }
-  return JSON.parse(result.stdout || "{}");
+  return JSON.parse(result.stdout);
 }
 
 function findReleaseRuns({ repository, currentRunId }) {
@@ -34,7 +34,11 @@ function findReleaseRuns({ repository, currentRunId }) {
       const query = new URLSearchParams({ status, per_page: "100" });
       if (event) query.set("event", event);
       const response = readGitHub(`repos/${repository}/actions/workflows/${workflow}/runs?${query}`);
-      for (const run of response.workflow_runs ?? []) {
+      // An answer without a list is not an empty lane: a cleanup would then run beside a release.
+      if (!Array.isArray(response?.workflow_runs)) {
+        throw new Error(`GitHub did not list the ${status} runs of ${workflow}.`);
+      }
+      for (const run of response.workflow_runs) {
         if (String(run.id) === currentRunId) continue;
         runs.push({
           workflow,
