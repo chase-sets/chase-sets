@@ -886,7 +886,7 @@ fn CardEntry<'a>(pm: PaymentMsg, card: &'a DeferredCard) -> impl Render {
                 <div
                     ref={fields}
                     class={ProviderFields}
-                    on:connect={js::mount(target, parts, scope, card, pm.the_secure_processor_could_not_complete(), signal)}
+                    on:connect={js::mount(target, parts, scope, card, pm.stripe_could_not_load(), pm.the_secure_processor_could_not_complete(), signal)}
                 ></div>
             </div>
             <noscript><p class={Muted}>{pm.stripe_can_only_load_in_the()}</p></noscript>

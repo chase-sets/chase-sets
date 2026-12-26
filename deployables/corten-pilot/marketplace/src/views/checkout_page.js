@@ -117,17 +117,18 @@ function payNow(scope, off) {
 
 /**
  * When the card's place joins the page: load Stripe, mount its fields for the quoted amount with
- * the buyer's details, and turn Pay now on; a failure, or no answer within the deadline, says
- * Stripe could not complete it and Pay now stays off. Leaving the page unmounts them.
+ * the buyer's details, and turn Pay now on; a failure, or no answer within the deadline, says the
+ * form did not load and Pay now stays off. Leaving the page unmounts them.
  *
  * @param {HTMLDivElement} target
  * @param {Parts} parts
  * @param {HTMLElement} scope
  * @param {DeferredCard} card
+ * @param {string} couldNotLoad
  * @param {string} couldNotComplete
  * @param {AbortSignal} signal
  */
-export async function mount(target, parts, scope, card, couldNotComplete, signal) {
+export async function mount(target, parts, scope, card, couldNotLoad, couldNotComplete, signal) {
   const state = kept();
   unmount(state);
   state.parts = parts;
@@ -139,7 +140,7 @@ export async function mount(target, parts, scope, card, couldNotComplete, signal
   const deadline = setTimeout(() => {
     late = true;
     unmount(state);
-    failToLoad(parts, couldNotComplete);
+    failToLoad(parts, couldNotLoad);
   }, DEADLINE_MS);
   signal.addEventListener("abort", () => {
     clearTimeout(deadline);
@@ -167,7 +168,7 @@ export async function mount(target, parts, scope, card, couldNotComplete, signal
       if (abandoned()) return;
       clearTimeout(deadline);
       unmount(state);
-      failToLoad(parts, couldNotComplete);
+      failToLoad(parts, couldNotLoad);
     });
     element.on("ready", () => {
       if (abandoned() || state.element !== element) return;
@@ -181,7 +182,7 @@ export async function mount(target, parts, scope, card, couldNotComplete, signal
   } catch {
     clearTimeout(deadline);
     unmount(state);
-    if (!abandoned()) failToLoad(parts, couldNotComplete);
+    if (!abandoned()) failToLoad(parts, couldNotLoad);
   }
 }
 

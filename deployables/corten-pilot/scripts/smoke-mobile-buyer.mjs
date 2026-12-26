@@ -1773,6 +1773,11 @@ async function checkoutSavedCards(js, theme) {
   await page.getByRole("checkbox", { name: /^Save this payment method/ }).check();
   await expect(pay).toBeVisible();
   await expect(page.locator("[data-checkout-stale]")).toBeHidden();
+  // Stripe is out of reach here: the page says its form did not load, not that a payment failed, and
+  // leaves no empty box where the fields would be.
+  await expect(page.locator(".stripe-paper__paper")).toBeHidden();
+  const why = js ? /^The payment form did not load\./ : /^Entering payment details needs JavaScript\./;
+  await expect(main.getByText(why)).toBeVisible();
   await saved.scrollIntoViewIfNeeded();
   await capture(page, "checkout-saved-cards", theme, js);
 
