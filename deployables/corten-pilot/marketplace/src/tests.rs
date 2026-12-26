@@ -735,7 +735,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A buyer at checkout who may see the wallet and saved addresses and save a card; the
             // `terms_` buyers accept the Terms of Service as `terms_api` says.
             // The `withheld_`, `eligible_`, `held_` and `wallet_` buyers hold the wallets `wallet_of` says.
-            "payer" | "terms_accepted" | "terms_late" | "terms_inactive" | "terms_unconfirmed" | "terms_elsewhere"
+            "payer" | "card_keeper" | "terms_accepted" | "terms_late" | "terms_inactive" | "terms_unconfirmed" | "terms_elsewhere"
             | "terms_broken" | "terms_stuck" | "withheld_small" | "withheld_ten" | "withheld_rich" | "eligible_rich" | "held_rich" | "wallet_empty"
             | "wallet_unread" | "wallet_garbled" | "wallet_frozen" => actor(&["accounts.view", "payouts.view", "orders.view", "orders.manage"]),
             // Saved payment methods: `card_reader` may only see them, `card_none` has none.
@@ -1587,7 +1587,20 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
         });
     }
     if path == "/api/marketplace/account/checkout-payment-affordances" {
-        return Some(Json(json!({ "items": [] })).into_response());
+        // `card_keeper` saved two cards, and no bank account.
+        let saved = |id: &str, label: &str, default: bool| {
+            json!({
+                "instrument_id": id, "payment_method_category": "card", "display_label": label, "readiness": "ready",
+                "confirmation_experience": "off-session-token", "is_default": default,
+            })
+        };
+        let cookie = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()).unwrap_or_default();
+        let items = if cookie.contains("chase_sets_session=card_keeper") {
+            vec![saved("ins_visa", "Visa ending in 4242", true), saved("ins_amex", "Amex ending in 0005", false)]
+        } else {
+            Vec::new()
+        };
+        return Some(Json(json!({ "items": items })).into_response());
     }
     if let Some(id) = path.strip_prefix("/api/marketplace/account/checkout/payment-start/") {
         let lost = stand.kept.lock().unwrap().contains_key(&format!("confirm:{id}"));
@@ -23154,6 +23167,59 @@ async fn pay_now_with_a_saved_card_that_needs_no_secure_step_lands_on_checkout_r
     assert!(to.starts_with("/checkout/buy/session/chk_1/confirmation?afterWrite="), "{to}");
     assert!(to.contains("15"), "Pay now's receipt: {to}");
     assert_eq!(checkout_writes(&pilot).last().map(|(p, _)| p.as_str()), Some("confirm"));
+}
+
+/// A buyer with saved cards pays with the one it picks, a new one or a bank account
+/// (chase-sets/chase-sets#14083): Update totals and Pay now both keep the choice.
+#[tokio::test]
+async fn a_buyer_with_saved_cards_pays_with_the_one_it_picks_a_new_one_or_a_bank_account() {
+    let pilot = Pilot::new().await;
+    let open = |query: &str| get(&format!("{CHECKOUT_SCREEN}?edit=payment{query}"), Some("card_keeper"));
+    let picked = |html: &str, value: &str| html.contains(&format!(r#"<option value="{value}" selected>"#));
+    let (status, _, html) = pilot.send(open("")).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(picked(&html, "ins_visa") && !picked(&html, "ins_amex") && !picked(&html, "__new"), "the default: {html}");
+    assert!(text(&html).contains("Use a new card"), "{html}");
+    assert!(!html.contains("card-entry-part"), "a saved card needs no card entry: {html}");
+
+    // Update totals comes back with the choice the form sent.
+    for (method, instrument, address) in [
+        ("card", "ins_amex", "paymentMethodCategory=card&savedCheckoutInstrumentId=ins_amex"),
+        ("card", "__new", "paymentMethodCategory=card&savedCheckoutInstrumentId=__new"),
+        // The saved card the form still named when the buyer picked another method.
+        ("bank-account", "ins_visa", "paymentMethodCategory=bank-account&savedCheckoutInstrumentId=ins_visa"),
+    ] {
+        let sent = format!(
+            "intent=refresh-checkout-preview&previewPaymentMethodCategory={method}&savedCheckoutInstrumentId={instrument}"
+        );
+        let (status, headers, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &checkout_body(&sent), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.contains(address), "{to}");
+    }
+
+    // The other saved card: its row, and the form sends it.
+    let chosen = "paymentMethodCategory=card&savedCheckoutInstrumentId=ins_amex";
+    let (_, _, html) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?{chosen}"), Some("card_keeper"))).await;
+    assert_eq!(hidden(&html, "savedCheckoutInstrumentId"), "ins_amex", "{html}");
+    assert!(text(&html).contains("Payment Amex ending in 0005"), "{html}");
+    assert!(html.contains(&format!("{}&amp;edit=payment", chosen.replace('&', "&amp;"))), "Edit keeps it: {html}");
+
+    // A new card: the card entry, and the choice to save it.
+    let (_, _, html) = pilot.send(open("&paymentMethodCategory=card&savedCheckoutInstrumentId=__new")).await;
+    assert!(picked(&html, "__new") && !picked(&html, "ins_visa"), "{html}");
+    assert!(html.contains("card-entry-part") && html.contains(r#"name="savePaymentMethodForFuture""#), "{html}");
+    let body = checkout_body(&format!("intent=confirm-checkout&savedCheckoutInstrumentId=__new&{CARD_TOKEN}"));
+    let (status, _, html) = pilot.send(post(CHECKOUT_SCREEN, "card_keeper", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let writes = checkout_writes(&pilot);
+    let (_, sent) = writes.iter().rfind(|(p, _)| p == "confirm").unwrap();
+    assert!(sent["savedCheckoutInstrumentId"].is_null() && sent["confirmationTokenId"].is_string(), "{sent}");
+
+    // A bank account, with none saved: it is not swapped for the saved card.
+    let (_, _, html) = pilot.send(open("&paymentMethodCategory=bank-account&savedCheckoutInstrumentId=ins_visa")).await;
+    assert!(picked(&html, "bank-account"), "{html}");
+    assert!(html.contains(r#"value="fq_bank-account""#) && !html.contains("Visa ending in 4242"), "{html}");
 }
 
 #[tokio::test]
