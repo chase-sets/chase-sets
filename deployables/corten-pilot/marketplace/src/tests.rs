@@ -3454,6 +3454,8 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
             }))
             .into_response(),
             ("ivt_old", _) => Json(json!({ "status": "expired" })).into_response(),
+            ("ivt_ended", _) => Json(json!({ "status": "revoked" })).into_response(),
+            ("ivt_used", _) => Json(json!({ "status": "accepted" })).into_response(),
             _ => Json(json!({ "status": "unavailable" })).into_response(),
         },
         "/api/auth/invitations/accept" => match (text("password").as_str(), text("webauthnResponse").as_str()) {
@@ -10978,6 +10980,40 @@ async fn the_sign_in_says_it_verifies_the_email_to_pay_for_a_purchase() {
     assert!(shown.contains("brings you back to your purchase"), "{shown}");
     let (_, _, html) = pilot.send(get("/sign-in?returnTo=%2Faccount%2Fpurchases%3FverifyEmail%3Dpay-purchase", None)).await;
     assert!(!text(&html).contains("Verify your email to pay"), "the purchases: {html}");
+}
+
+#[tokio::test]
+async fn the_sign_in_says_a_saved_sell_list_or_listing_draft_is_waiting() {
+    let pilot = Pilot::new().await;
+    let (sell_list, draft) = ("Your Sell List is saved", "Your listing draft is saved");
+    for (back, says, about) in [
+        (
+            "%2Faccount%2Fsell-list%3FregistrationReturn%3Dseller-checkout",
+            sell_list,
+            "Sign in or create an account to finish selling, so we can pay you and set up shipping.",
+        ),
+        (
+            "%2Faccount%2Flistings%2Fnew%3FclaimListingIntent%3Dldi_1",
+            draft,
+            "Sign in or create an account to finish it and put it on sale.",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/sign-in?returnTo={back}"), None)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(says) && shown.contains(about), "{back}: {shown}");
+    }
+    // Nothing was saved on the way to these.
+    for back in [
+        "%2Faccount%2Fsell-list",
+        "%2Faccount%2Flistings%2Fnew",
+        "%2Faccount%2Flistings%3FclaimListingIntent%3Dldi_1",
+        "%2Fsearch%3FregistrationReturn%3Dseller-checkout",
+    ] {
+        let (_, _, html) = pilot.send(get(&format!("/sign-in?returnTo={back}"), None)).await;
+        let shown = text(&html);
+        assert!(!shown.contains(sell_list) && !shown.contains(draft), "{back}: {shown}");
+    }
 }
 
 #[tokio::test]
@@ -22054,6 +22090,12 @@ async fn the_status_part_waits_while_the_status_holds_and_redraws_the_page_once_
     let (_, _, html) =
         pilot.send(status_part("/account/payments/pay_1/status?since=pending-confirmation&until=1", "payer")).await;
     assert!(html.contains(r#"id="payment-watch""#) && !html.contains("data-corten-read-again"), "{html}");
+    // The provider made the payment the page was still waiting for: Stripe's step comes with it.
+    let (status, _, html) = pilot
+        .send(status_part(&format!("/account/payments/pay_1/status?since=provider-pending&until={until}"), "payer"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"id="payment-content""#) && html.contains("data-payment-entry"), "{html}");
     // The provider captured it: the page's content, with no secure step and no watch.
     let (status, _, html) = pilot
         .send(status_part(&format!("/account/payments/pay_paid/status?since=pending-confirmation&until={until}"), "payer"))
@@ -23082,6 +23124,7 @@ async fn an_invitation_says_who_sent_it_and_offers_a_passkey_or_a_password() {
 
     for (at, says) in [
         ("/invite/ivt_old?token=good", "This invitation has expired"),
+        ("/invite/ivt_ended?token=good", "This invitation was cancelled"),
         ("/invite/ivt_1?token=wrong", "This invitation isn&#39;t available"),
         ("/invite/ivt_1", "This invitation isn&#39;t available"),
     ] {
@@ -23091,6 +23134,14 @@ async fn an_invitation_says_who_sent_it_and_offers_a_passkey_or_a_password() {
         assert!(page.contains(says) && page.contains("Ask the person who invited you to send a new one."), "{at}: {page}");
         assert!(!html.contains(r#"type="password""#), "{at}: {html}");
     }
+    // One already accepted needs no new one, only the sign-in.
+    let (status, _, html) = pilot.send(get("/invite/ivt_used?token=good", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("This invitation was already used"), "{page}");
+    assert!(page.contains("If you&#39;ve joined, sign in to use the account."), "{page}");
+    assert!(!page.contains("send a new one") && !html.contains(r#"type="password""#), "{html}");
+    assert!(main_of(&html).contains(r#"href="/sign-in""#), "{html}");
 }
 
 #[tokio::test]

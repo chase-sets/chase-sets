@@ -61,7 +61,7 @@ use crate::{
     views::{self, Layout, NoticeNext},
 };
 
-/// How long the page watches a payment that waits for the buyer, as marketplace's does.
+/// How long the page watches a payment that waits for the buyer or for the provider to make it.
 const WATCH_FOR: Duration = Duration::from_secs(5 * 60);
 /// How often the status part is read again.
 const WATCH_EVERY: Duration = Duration::from_secs(2);

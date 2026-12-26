@@ -1,5 +1,4 @@
-//! The connected agents pages (Auth's `AgentGrantListPage`, `AgentGrantDetailPage` and
-//! `AgentConsentPage`). The list: the title with the way back to the account, how to connect an
+//! The connected agents pages. The list: the title with the way back to the account, how to connect an
 //! assistant (the connector URL with Copy, Learn more and each assistant's steps; folded once one is
 //! connected, so the ones connected are not a screen down), then one card per grant (its name and
 //! status, scope count, spend and when it was connected) linking to its page. A grant's page: the

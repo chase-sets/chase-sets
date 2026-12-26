@@ -187,8 +187,7 @@
     "./client",
     "./context",
     "./server",
-    "./test-support",
-    "./web"
+    "./test-support"
   ],
   "allowedContextDependencies": [],
   "seedRequirements": [],

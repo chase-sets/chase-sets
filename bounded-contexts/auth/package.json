@@ -19,7 +19,6 @@
     "./host-config": "./support/route-support/host-config.ts",
     "./seed-support/*": "./support/seed-support/*.ts",
     "./server": "./server.ts",
-    "./web": "./web.ts",
     "./test-support": "./features/sessions/tests/listing-activation-test-support.ts"
   },
   "types": "./index.ts",

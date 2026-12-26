@@ -337,8 +337,8 @@ fn Head<'a>(t: Cat, p: Pilot, model: &'a Model, key: &'a str) -> impl Render {
     }
 }
 
-/// The source-option refresh schedule (`ProviderRefreshSchedulePanel`): its cadence, its last and
-/// next run, and Pause or Resume and Run now for a manager.
+/// The source-option refresh schedule: its cadence, its last and next run, and Pause or Resume
+/// and Run now for a manager.
 #[component(css = ProviderPage)]
 fn SchedulePanel<'a>(
     t: Cat,

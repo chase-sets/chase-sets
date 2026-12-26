@@ -1,12 +1,14 @@
 import type { HonoClientResource } from "@chase-sets/http/hono-client";
 import type { CommandResponse, ListResponse } from "@chase-sets/http/responses";
-import type { CatalogAuthoringClientTransport } from "../../../support/shell-support/api/authoring-client-transport";
+import type {
+  CatalogAuthoringClientTransport,
+  CatalogBulkActionProgressOptions,
+} from "../../../support/shell-support/api/authoring-client-transport";
 import type {
   BulkLifecyclePreview,
   BulkLifecycleResult,
   BulkSelection,
 } from "../../../support/runtime-support/bulk-lifecycle";
-import type { BulkLifecycleProgressOptions } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
 import type { ReviseReferenceRecordCommand, ReviseReferenceTypeCommand } from "../domain/domain";
 import type { ReferenceRecord, ReferenceRelationship, ReferenceType } from "./contracts";
 
@@ -96,7 +98,7 @@ export function createReferenceDataClient({
     async confirmBulkReferenceTypeLifecycle<T = BulkLifecycleResult>(
       action: string,
       selection: BulkSelection<unknown>,
-      options: BulkLifecycleProgressOptions = {},
+      options: CatalogBulkActionProgressOptions = {},
     ): Promise<T> {
       const response = await referenceTypes["bulk-lifecycle"].confirm.$post({
         json: { action, selection },
@@ -169,7 +171,7 @@ export function createReferenceDataClient({
     async confirmBulkReferenceRecordLifecycle<T = BulkLifecycleResult>(
       action: string,
       selection: BulkSelection<unknown>,
-      options: BulkLifecycleProgressOptions = {},
+      options: CatalogBulkActionProgressOptions = {},
     ): Promise<T> {
       const response = await referenceRecords["bulk-lifecycle"].confirm.$post({
         json: { action, selection },
