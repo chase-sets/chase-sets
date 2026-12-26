@@ -405,6 +405,7 @@ export const marketplaceListingCallerPartition = new Map([
   ["bounded-contexts/marketplace/features/listings/tests/sold-out-import.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/unlisted-stock/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/marketplace/features/unlisted-stock/tests/unlisted-stock.db.test.ts", "typed-owner-fixture"],
+  ["bounded-contexts/marketplace/support/request-support/api-client.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/support/runtime-support/seed.ts", "authoritative-stream"],
   ["bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/pricing/features/bulk-reprice-ingestion/api/wave-outcomes.ts", "caller-identity"],

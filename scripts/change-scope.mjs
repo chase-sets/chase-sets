@@ -1133,26 +1133,36 @@ function readChangeSet(base, head, options) {
   return { changedFiles, comparisonBase: mergeBase };
 }
 
-function checkPlatformPrChange(comparisonBase, head, options, changedFiles, check) {
+/**
+ * Reads both versions of the workflow, or returns undefined when it was not simply modified. The hosted
+ * checkout downloads old file contents on demand. A failed download throws, so that Change Scope fails:
+ * carrying on would leave out unit tests, and the full scope has no changed-file list for the guards.
+ */
+function readPlatformPrChange(comparisonBase, head, options, changedFiles) {
+  if (!changedFiles.includes(platformPrWorkflow)) return undefined;
   const exec = options.execFileSync ?? execFileSync;
-  const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
+  const git = (...args) =>
+    exec("git", args, { cwd: options.cwd ?? repoRoot, encoding: "utf8", maxBuffer: 1024 * 1024 });
+  const diffRef = `${comparisonBase}...${head}`;
+  // Refuse a narrower selection if Git quoted or split any path.
+  const names = git("diff", "--no-renames", "--name-only", "-z", diffRef);
+  if (names !== `${changedFiles.join("\0")}\0`) return undefined;
+  const status = git("diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow).trim();
+  if (status !== `M\t${platformPrWorkflow}`) return undefined;
+  return {
+    before: git("show", `${comparisonBase}:${platformPrWorkflow}`),
+    after: git("show", `${head}:${platformPrWorkflow}`),
+    readSetupAction: () => {
+      const before = git("show", `${comparisonBase}:${setupPnpmAction}`);
+      return before === git("show", `${head}:${setupPnpmAction}`) ? before : undefined;
+    },
+  };
+}
+
+function checkPlatformPrChange(change, check) {
+  if (!change) return false;
   try {
-    const diffRef = `${comparisonBase}...${head}`;
-    // Refuse a narrower selection if Git quoted or split any path.
-    const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
-    if (names !== `${changedFiles.join("\0")}\0`) return false;
-    const status = exec(
-      "git",
-      ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
-      gitOptions,
-    ).trim();
-    if (status !== `M\t${platformPrWorkflow}`) return false;
-    const readBlob = (ref, file) => exec("git", ["show", `${ref}:${file}`], { ...gitOptions, maxBuffer: 1024 * 1024 });
-    const readSetupAction = () => {
-      const before = readBlob(comparisonBase, setupPnpmAction);
-      return before === readBlob(head, setupPnpmAction) ? before : undefined;
-    };
-    return check(readBlob(comparisonBase, platformPrWorkflow), readBlob(head, platformPrWorkflow), { readSetupAction });
+    return check(change.before, change.after, { readSetupAction: change.readSetupAction });
   } catch {
     return false;
   }
@@ -1233,16 +1243,14 @@ export function resolveChangeScope(base, head, options = {}) {
       fallbackReason: reason,
     };
   }
+  const platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
   // Selected browser steps run in their own jobs. Let the remaining paths
   // select cluster, Compose or neither, without changing any other gate.
   if (
     inventoryComplete &&
-    changedFiles.includes(platformPrWorkflow) &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
-      onlySelectedBrowserStepsChanged(before, after, scope),
-    )
+    checkPlatformPrChange(platformPrChange, (before, after) => onlySelectedBrowserStepsChanged(before, after, scope))
   ) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
     const other = classifyChanges({ ...input, changedFiles: otherFiles });
@@ -1269,7 +1277,7 @@ export function resolveChangeScope(base, head, options = {}) {
     inventoryComplete &&
     hasDbCapability("@chase-sets/discovery") &&
     hasDbCapability("@chase-sets/app-platform-api") &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, platformPrChangeDoesNotAffectDb)
+    checkPlatformPrChange(platformPrChange, platformPrChangeDoesNotAffectDb)
   ) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.
