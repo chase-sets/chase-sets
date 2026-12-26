@@ -1035,6 +1035,38 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     }
   });
 
+  it("SYNTHETIC exact staging cluster identity of a full add-on run is the context alone, without a namespace read", () => {
+    const { run } = stepNamed(parseYaml(source), STEP.identity);
+    const prefix = `
+      set -euo pipefail
+      GITHUB_ENV="$1"
+      INGRESS_NGINX_ONLY=false
+      kubectl() {
+        case "$*" in
+          "config current-context") echo do-nyc3-chase-sets-staging ;;
+          *) echo "unexpected kubectl $*" >&2; return 9 ;;
+        esac
+      }
+    `;
+    const directory = mkdtempSync(path.join(tmpdir(), "staging-addons-context-"));
+    const envPath = path.join(directory, "env.txt");
+    try {
+      const result = spawnSync(bashLauncher, ["--noprofile", "--norc", "-s", "--", envPath.replaceAll("\\", "/")], {
+        input: prefix + run,
+        cwd: repoRoot,
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(readFileSync(envPath, "utf8").trim()).toBe("KUBE_CONTEXT=do-nyc3-chase-sets-staging");
+    } finally {
+      rmSync(envPath, { force: true });
+      rmdirSync(directory);
+    }
+  });
+
   it("SYNTHETIC exact apply shell forwards its run marker and keeps a nonzero planner outcome", () =>
     ingressEvidenceFixture(({ apply, run }) => {
       const result = run(`node() { printf '%s\n' "$@"; return 27; }\n${apply}`);
