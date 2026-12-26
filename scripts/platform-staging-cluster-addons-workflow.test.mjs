@@ -30,7 +30,7 @@ const read = (file) => readFileSync(path.join(repoRoot, file), "utf8");
 const source = read(workflowFile);
 const receiptsFile = "scripts/staging-addons-receipts.sh";
 const receiptsSource = read(receiptsFile);
-const receiptsCommand = (command) => `set -- ${command} .\n${receiptsSource}`;
+const receiptsCommand = (command) => `set -- ${command} '${repoRoot.replaceAll("\\", "/")}'\n${receiptsSource}`;
 
 const CONFIRM = "apply staging cluster addons";
 const CONFIRM_INGRESS = "apply staging ingress nginx";
@@ -302,7 +302,8 @@ kubectl() {
     const attemptedManifest = overrides.ATTEMPT_MANIFEST_FIXTURE ?? stringifyYaml(manifest("applied"));
     return spawnSync(bashLauncher, ["--noprofile", "--norc", "-s"], {
       input: `${fakeCommands}\n${body}`,
-      cwd: repoRoot,
+      // The receipts must change to the release checkout themselves.
+      cwd: body === before || body === after ? directory : repoRoot,
       encoding: "utf8",
       env: {
         PATH: process.env.PATH,
