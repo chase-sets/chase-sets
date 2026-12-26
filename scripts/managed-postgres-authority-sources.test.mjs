@@ -1115,11 +1115,156 @@ const idleTerraformTokenSteps = [
   ["deploy-staging", "name:Apply staging Kubernetes runtime secrets#33"],
   ["deploy-production", "name:Apply production Kubernetes runtime secrets#35"],
 ];
+// The same rule for the operator workflows. Their steps file the token and the Spaces pair under different purposes.
+const terraformProviderSecrets = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"];
+const idleOperatorCredentialSteps = [
+  [
+    "platform-staging-reset",
+    "reset-staging",
+    "digitalocean-ops",
+    terraformProviderSecrets.slice(0, 1),
+    [
+      "name:Check out release commit#6",
+      "name:Configure Git defaults#2",
+      "name:Confirm destructive reset#1",
+      "name:Gate staging refresh provider and set-matrix preflight#8",
+      "name:Install dependencies#11",
+      "name:Re-check staging refresh overlap before destroy#21",
+      "name:Resolve release commit#4",
+      "name:Validate release checks#5",
+      "name:Validate staging configuration#7",
+      "name:Verify staging catalog asset CDN#29",
+      "uses:./.github/actions/setup-pnpm-workspace",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+    ],
+  ],
+  [
+    "platform-staging-reset",
+    "reset-staging",
+    "spaces-evidence",
+    terraformProviderSecrets.slice(1),
+    [
+      "name:Check out release commit#6",
+      "name:Configure Git defaults#2",
+      "name:Confirm destructive reset#1",
+      "name:Gate staging refresh provider and set-matrix preflight#8",
+      "name:Install dependencies#11",
+      "name:Re-check staging refresh overlap before destroy#21",
+      "name:Resolve release commit#4",
+      "name:Validate release checks#5",
+      "name:Validate staging configuration#7",
+      "name:Verify staging catalog asset CDN#29",
+      "uses:./.github/actions/setup-pnpm-workspace",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+    ],
+  ],
+  [
+    "platform-staging-reset",
+    "reset-staging",
+    "spaces-evidence",
+    terraformProviderSecrets,
+    ["uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"],
+  ],
+  [
+    "platform-staging-reset",
+    "reset-staging",
+    "terraform-infra",
+    terraformProviderSecrets,
+    [
+      "name:Terraform format catalog assets#24",
+      "name:Terraform format staging environment DNS#15",
+      "name:Terraform format#18",
+      "name:Terraform init catalog assets#23",
+      "name:Terraform init staging environment DNS#14",
+      "name:Terraform init#17",
+      "name:Terraform validate staging environment DNS#16",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+    ],
+  ],
+  [
+    "platform-doks-foundation",
+    "apply",
+    "terraform-infra",
+    terraformProviderSecrets.slice(0, 1),
+    [
+      "name:Preflight DOKS version change#8",
+      "name:Summarize DOKS foundation#14",
+      "name:Terraform format DOKS#7",
+      "name:Terraform init DOKS state#6",
+      "name:Terraform validate DOKS#9",
+      "name:Validate DOKS apply configuration#5",
+      "name:Verify DOKS cluster and nodes#13",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+    ],
+  ],
+  [
+    "platform-catalog-assets-apply",
+    "catalog-assets",
+    "terraform-infra",
+    terraformProviderSecrets,
+    [
+      "name:Confirm catalog-assets operation#1",
+      "name:Summarize catalog-assets operation#12",
+      "name:Terraform format catalog assets#5",
+      "name:Terraform init catalog assets#4",
+      "name:Terraform validate catalog assets#6",
+      "name:Verify bucket root privacy#10",
+      "name:Verify CDN object delivery#11",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+    ],
+  ],
+  [
+    "platform-catalog-assets-state-repair",
+    "repair-cdn-state",
+    "terraform-infra",
+    terraformProviderSecrets,
+    [
+      "name:Confirm catalog-assets CDN state repair#1",
+      "name:Summarize catalog-assets CDN state repair#10",
+      "name:Terraform format catalog assets#6",
+      "name:Terraform init catalog assets#5",
+      "name:Terraform validate catalog assets#7",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+    ],
+  ],
+  [
+    "platform-preview-cleanup-worker",
+    "destroy-preview",
+    "terraform-infra",
+    terraformProviderSecrets,
+    ["name:Retire empty preview Terraform state#14"],
+  ],
+  [
+    "platform-preview-cleanup-worker",
+    "destroy-preview",
+    "digitalocean-ops",
+    terraformProviderSecrets.slice(0, 1),
+    ["name:Delete preview DNS records#9"],
+  ],
+  [
+    "platform-preview-cleanup-worker",
+    "destroy-preview",
+    "spaces-evidence",
+    terraformProviderSecrets.slice(1),
+    ["name:Delete preview DNS records#9"],
+  ],
+];
 function removeIdleTerraformCredentials(grants) {
-  const secrets = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"];
   const removals = [
     ...idleTerraformCredentialSteps.flatMap(([jobId, purpose, stepAnchors]) =>
-      stepAnchors.flatMap((stepAnchor) => secrets.map((secretName) => ({ jobId, stepAnchor, secretName, purpose }))),
+      stepAnchors.flatMap((stepAnchor) =>
+        terraformProviderSecrets.map((secretName) => ({ jobId, stepAnchor, secretName, purpose })),
+      ),
     ),
     ...idleTerraformTokenSteps.map(([jobId, stepAnchor]) => ({
       jobId,
@@ -1127,6 +1272,17 @@ function removeIdleTerraformCredentials(grants) {
       secretName: "DIGITALOCEAN_ACCESS_TOKEN",
       purpose: "terraform-infra",
     })),
+    ...idleOperatorCredentialSteps.flatMap(([workflow, jobId, purpose, secretNames, stepAnchors]) =>
+      stepAnchors.flatMap((stepAnchor) =>
+        secretNames.map((secretName) => ({
+          file: `.github/workflows/${workflow}.yml`,
+          jobId,
+          stepAnchor,
+          secretName,
+          purpose,
+        })),
+      ),
+    ),
   ];
   const current = [...grants];
   for (const record of removals) {
