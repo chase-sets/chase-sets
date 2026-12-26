@@ -3170,13 +3170,14 @@ jobs:
           node scripts/deploy-runtime-env.mjs production "$GITHUB_WORKSPACE" > options
           mapfile -d '' -t runtime_env < options
 
-          # The Corten images are the ones Deploy Staging deployed and smoked. The script refuses an empty one.
+          # The Corten images are the ones Deploy Staging deployed and smoked. An empty one is left out, so that the
+          # script refuses with its recovery.
           cd "$GITHUB_WORKSPACE"
           pnpm run platform:kubernetes-deployment -- deploy \
             --image "$PLATFORM_IMAGE_REF" \
-            --corten-admin-image "$CORTEN_ADMIN_IMAGE" \
-            --corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE" \
-            --corten-public-image "$CORTEN_PUBLIC_IMAGE" \
+            ${CORTEN_ADMIN_IMAGE:+--corten-admin-image "$CORTEN_ADMIN_IMAGE"} \
+            ${CORTEN_MARKETPLACE_IMAGE:+--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE"} \
+            ${CORTEN_PUBLIC_IMAGE:+--corten-public-image "$CORTEN_PUBLIC_IMAGE"} \
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --image-pull-secret chase-sets \
             --observability-exporter-endpoint "${TF_VAR_observability_otlp_endpoint:-https://otel.chasesets.com}" \

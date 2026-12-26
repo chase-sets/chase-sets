@@ -70,12 +70,21 @@ export function deployRuntimeEnv(environment, env, { root, run = runCommand } = 
     return value;
   };
 
+  // The runbooks for the public hosts name this refusal and its recovery.
+  const proxies = () => {
+    try {
+      const controllerPods = read("the ingress controller pods", "kubectl", [
+        ...["-n", "ingress-nginx", "get", "pods"],
+        ...["-l", "app.kubernetes.io/component=controller", "-o", "json"],
+      ]);
+      return ingressPodCidrs(controllerPods, read("the cluster nodes", "kubectl", ["get", "nodes", "-o", "json"]));
+    } catch (error) {
+      throw new Error(
+        `PROXIES is required on ${environment}: the ingress pod CIDRs could not be read. ${error.message}`,
+      );
+    }
+  };
   const marketplace = output("marketplace_domains")?.[0];
-  const controllerPods = read("the ingress controller pods", "kubectl", [
-    ...["-n", "ingress-nginx", "get", "pods"],
-    ...["-l", "app.kubernetes.io/component=controller", "-o", "json"],
-  ]);
-  const nodes = read("the cluster nodes", "kubectl", ["get", "nodes", "-o", "json"]);
 
   // The deploy script refuses an empty value, so an optional one is left out and the chart's own default applies.
   const optional = {
@@ -97,7 +106,7 @@ export function deployRuntimeEnv(environment, env, { root, run = runCommand } = 
         }),
     // The chart leaves this empty, and an app without it uses production's public address.
     CHASE_SETS_PUBLIC_ORIGIN: `https://${requiredOutput("landing_domain")}`,
-    PROXIES: ingressPodCidrs(controllerPods, nodes),
+    PROXIES: proxies(),
     OBSERVABILITY_ENABLED: env.TF_VAR_observability_enabled || "true",
     ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: env.TF_VAR_admin_google_workspace_hosted_domains ?? "",
     NOTIFICATION_EMAIL_PROVIDER: env.TF_VAR_notification_email_provider || "noop",

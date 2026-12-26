@@ -66,7 +66,7 @@ describe("Corten admin staging deployment", () => {
       // Then for giving Terraform's provider credentials only to steps that plan or apply.
       // Then for naming how the release ended through one tested script.
       // Then for checking its rollback target before the restore point, through the same tested script as the capture.
-      "deploy-production": "98a4f7f22714f573af83e0e5ff2da99b405afe9a2467a3654a0fbac6d3aafb85",
+      "deploy-production": "69ae96ba6c00d9084ae4fc9f2f4b8020f5c6dfb2c86d8556b84323055c9f1057",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.

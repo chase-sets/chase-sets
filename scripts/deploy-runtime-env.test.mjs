@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { parseArgs } from "./platform-kubernetes-deployment.mjs";
+import { buildHelmUpgradeArgs, parseArgs } from "./platform-kubernetes-deployment.mjs";
 import { deployRuntimeEnv, ingressPodCidrs } from "./deploy-runtime-env.mjs";
 
 const { jobs } = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
@@ -82,7 +82,7 @@ const node = (name, spec = {}, annotations = {}) => ({ metadata: { name, annotat
 const pods = { items: [pod("ingress-1")] };
 const nodes = { items: [node("ingress-1", { podCIDRs: ["192.0.2.0/25"] })] };
 
-function read(environment, env, { values = outputs, exits = {}, root = "/release" } = {}) {
+function read(environment, env, { values = outputs, controllers = pods, exits = {}, root = "/release" } = {}) {
   const run = (command, args, options) => {
     expect(options).toEqual({ cwd: root, env });
     if (command === "terraform") {
@@ -92,12 +92,14 @@ function read(environment, env, { values = outputs, exits = {}, root = "/release
     const query = [command, ...args].join(" ");
     if (query === "kubectl get nodes -o json") return { exit: exits.nodes ?? 0, stdout: JSON.stringify(nodes) };
     expect(query).toBe("kubectl -n ingress-nginx get pods -l app.kubernetes.io/component=controller -o json");
-    return { exit: exits.pods ?? 0, stdout: JSON.stringify(pods) };
+    return { exit: exits.pods ?? 0, stdout: JSON.stringify(controllers) };
   };
   return deployRuntimeEnv(environment, env, { root, run });
 }
 
 describe.each(environments)("%s runtime env", (environment) => {
+  const unreadable = `PROXIES is required on ${environment}: the ingress pod CIDRs could not be read.`;
+
   it("collects the release's Terraform outputs, the ingress networks and the repository variables", () => {
     expect(read(environment, variables)).toEqual({
       ...required,
@@ -146,10 +148,16 @@ describe.each(environments)("%s runtime env", (environment) => {
 
   it.each([
     ["terraform", 1, "Could not read the Terraform output marketplace_domains (exit 1)."],
-    ["pods", 1, "Could not read the ingress controller pods (exit 1)."],
-    ["nodes", "ENOBUFS", "Could not read the cluster nodes (exit ENOBUFS)."],
+    ["pods", 1, `${unreadable} Could not read the ingress controller pods (exit 1).`],
+    ["nodes", "ENOBUFS", `${unreadable} Could not read the cluster nodes (exit ENOBUFS).`],
   ])("refuses when %s cannot be read", (source, exit, message) => {
     expect(() => read(environment, variables, { exits: { [source]: exit } })).toThrow(message);
+  });
+
+  it("refuses without a network for the ingress", () => {
+    expect(() => read(environment, variables, { controllers: { items: [] } })).toThrow(
+      `${unreadable} No ingress controller pod is running.`,
+    );
   });
 
   it("refuses to run without the workspace", () => {
@@ -337,15 +345,17 @@ describe.skipIf(process.platform === "win32").each(environments)("Deploy %s Kube
     });
   });
 
+  // Production leaves an empty image out, because the deploy script's own refusal then says how to recover.
   it.each([
-    ["CORTEN_ADMIN_IMAGE", "--corten-admin-image is required."],
-    ["CORTEN_MARKETPLACE_IMAGE", "--corten-marketplace-image is required."],
-    ["CORTEN_PUBLIC_IMAGE", "--corten-public-image is required."],
+    ["CORTEN_ADMIN_IMAGE", "corten-admin-image is required"],
+    ["CORTEN_MARKETPLACE_IMAGE", "corten-marketplace-image is required"],
+    ["CORTEN_PUBLIC_IMAGE", "corten-public-image is required"],
     ["TF_VAR_admin_google_workspace_hosted_domains", "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS is required."],
   ])("lets the deploy script refuse an empty %s", (name, message) => {
     const { status, stderr, calls } = deploy({ [name]: "" });
 
     expect(status, stderr).toBe(0);
-    expect(() => parseArgs(calls.slice(8), {})).toThrow(message);
+    const args = calls.slice(calls.indexOf("platform:kubernetes-deployment") + 1);
+    expect(() => buildHelmUpgradeArgs(parseArgs(args, {}))).toThrow(message);
   });
 });

@@ -241,7 +241,7 @@ describe("Deploy Production wiring for the Corten admin", () => {
     );
     expect(deploy.env.CORTEN_ADMIN_IMAGE).toBe("${{ needs.deploy-staging.outputs.corten_admin_image }}");
     // deploy-runtime-env.test.mjs runs this step: the script it calls sets PROXIES or stops the release.
-    expect(deploy.run).toContain('--corten-admin-image "$CORTEN_ADMIN_IMAGE"');
+    expect(deploy.run).toContain('${CORTEN_ADMIN_IMAGE:+--corten-admin-image "$CORTEN_ADMIN_IMAGE"} \\\n');
   });
 
   it("smokes admin.chasesets.com with the authenticated admin smoke", () => {
