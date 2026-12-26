@@ -61,8 +61,9 @@ carries the listing's own version; Pricing's stored version lags behind changes 
 accepted offers. A listing that did change gets a version it has moved past, so Marketplace refuses the command and the
 listing is recorded as `manual-edit-conflict`, unless it already has the target price or an earlier run of the same
 round already made the write. A listing that cannot be read gets Pricing's stored version. The same version guards
-putting a listing back on sale, so a round never replaces or lifts a pause the seller made while it ran. One listing's
-conflict does not end the round for the others.
+putting a listing back on sale, so a round never replaces or lifts a pause the seller made while it ran. A pause that
+fails for another reason is recorded as `command-error` and logged, and a later round tries again. Neither ends the round
+for the product's other listings.
 
 Candidate Repricing Dry Runs use the same `planRepricingRound` as preview and live execution.
 The page loader captures listings, competing asks, estimates, and recent sales in four set-based queries,
