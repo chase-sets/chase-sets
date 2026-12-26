@@ -227,6 +227,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::missing_picture::MissingPicture,
     Button,
     Badge,
+    platform::ui::chip::Chip,
     platform::ui::card::Card,
     platform::ui::alert::Alert,
     platform::callout::Callout,

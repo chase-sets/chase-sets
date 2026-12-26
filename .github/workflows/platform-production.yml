@@ -3486,19 +3486,24 @@ jobs:
       - name: Roll back production Kubernetes release
         id: production_rollback
         if: failure() && env.SHOULD_DEPLOY != 'false' && steps.rollback_readiness.outputs.result == 'success'
+        env:
+          ROLLBACK_TARGET_COMMIT: ${{ steps.rollback_target.outputs.last_known_good_commit }}
+          ROLLBACK_RELEASE_TAG: ${{ steps.rollback_target.outputs.rollback_release_tag }}
+          ROLLBACK_COMPONENTS: ${{ steps.rollback_target.outputs.rollback_components }}
+          ROLLBACK_REFERENCE: github-${{ github.run_id }}-${{ github.run_attempt }}-automated-production-rollback
         run: |
           set -euo pipefail
           node ./scripts/agent-grant-revocation-release.mjs check-rollback \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --commit "${{ steps.rollback_target.outputs.last_known_good_commit }}"
+            --commit "$ROLLBACK_TARGET_COMMIT"
 
-          started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          echo "started_at=${started_at}" >> "$GITHUB_OUTPUT"
-          rollback_record="artifacts/release-health/production-rollback.json"
-          rollback_reference="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-automated-production-rollback"
-          rollback_target_commit="${{ steps.rollback_target.outputs.last_known_good_commit }}"
-          mkdir -p "$(dirname "$rollback_record")"
-          set +e
+          # Written first, so that the release record names the restored release even when the report below fails.
+          {
+            echo "rollback_reference=$ROLLBACK_REFERENCE"
+            echo "rollback_target_commit=$ROLLBACK_TARGET_COMMIT"
+          } >> "$GITHUB_OUTPUT"
+          mkdir -p artifacts/release-health
+          rollback_exit=0
           pnpm run platform:kubernetes-deployment -- rollback \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release "$CHASE_SETS_HELM_RELEASE" \
@@ -3507,64 +3512,16 @@ jobs:
             --rollouts-enabled "$ARGO_ROLLOUTS_ENABLED" \
             --runtime-env DEPLOYMENT_ENVIRONMENT=production \
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT" \
-            --out "$rollback_record" \
-            --github-output "$GITHUB_OUTPUT"
-          rollback_command_exit=$?
-          set -e
-          if [ ! -f "$rollback_record" ]; then
-            node - "$rollback_record" "$rollback_command_exit" <<'NODE'
-          const { writeFileSync } = require("node:fs");
-          const [outputPath, exitCode] = process.argv.slice(2);
-          writeFileSync(outputPath, `${JSON.stringify({
-            schemaVersion: "platform-kubernetes-deployment/v1",
-            action: "rollback",
-            release: process.env.CHASE_SETS_HELM_RELEASE,
-            namespace: process.env.CHASE_SETS_KUBERNETES_NAMESPACE,
-            result: "failure",
-            reason: `rollback command exited with code ${exitCode}`,
-          }, null, 2)}\n`);
-          NODE
-          fi
-          completed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          rollback_result="$(jq -r '.result // "unknown"' "$rollback_record")"
-          rollback_reason="$(jq -r '.reason // empty' "$rollback_record")"
-          rollback_source_revision="$(jq -r '.rollbackIdentity.sourceRevision // empty' "$rollback_record")"
-          rollback_resulting_revision="$(jq -r '.rollbackIdentity.resultingRevision // empty' "$rollback_record")"
-          rollback_observed_tag="$(jq -r '.rollbackIdentity.observedTag // empty' "$rollback_record")"
-          rollback_observed_digest="$(jq -r '.rollbackIdentity.observedDigest // empty' "$rollback_record")"
-          {
-            echo "completed_at=${completed_at}"
-            echo "result=${rollback_result}"
-            echo "rollback_reference=${rollback_reference}"
-            echo "rollback_target_commit=${rollback_target_commit}"
-          } >> "$GITHUB_OUTPUT"
-          if [ "$rollback_result" = "success" ]; then
-            {
-              echo "## Automated production rollback"
-              echo
-              echo "A post-cutover production verification step failed. Helm restored the captured successful production revision and every application workload matched its image identity."
-              echo
-              echo "- Target commit: ${{ steps.rollback_target.outputs.last_known_good_commit }}"
-              echo "- Source Helm revision: ${rollback_source_revision}"
-              echo "- Resulting Helm revision: ${rollback_resulting_revision}"
-              echo "- Release tag: ${{ steps.rollback_target.outputs.rollback_release_tag }}"
-              echo "- Observed image tag: ${rollback_observed_tag}"
-              echo "- Observed image digest: ${rollback_observed_digest}"
-              echo "- Workloads: ${{ steps.rollback_target.outputs.rollback_components }}"
-              echo "- Reference: ${rollback_reference}"
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            {
-              echo "## Automated production rollback failed"
-              echo
-              echo "A production verification step failed and the automated Helm rollback did not restore the target revision."
-              echo
-              echo "- Result: ${rollback_result}"
-              echo "- Reason: ${rollback_reason:-unknown}"
-              echo "- Target commit: ${rollback_target_commit}"
-              echo "- Reference: ${rollback_reference}"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+            --out "artifacts/release-health/production-rollback.json" \
+            --github-output "$GITHUB_OUTPUT" || rollback_exit=$?
+
+          # The release can be older than this script, so it comes from the workflow's commit. That comes after the
+          # rollback, which must not wait for its own report.
+          reporter="$RUNNER_TEMP/production-rollback-report"
+          mkdir -p "$reporter"
+          git archive "$GITHUB_SHA" scripts/production-rollback-report.mjs | tar -x -C "$reporter"
+          cd "$reporter"
+          node scripts/production-rollback-report.mjs "$GITHUB_WORKSPACE" "$rollback_exit"
 
       # Support step: a failed mint leaves the marker without push authority, which it refuses before any push,
       # so the marker step stays the job's only failure for retry and marker-only admission.

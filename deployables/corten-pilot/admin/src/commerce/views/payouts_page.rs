@@ -11,6 +11,7 @@ use platform::ui::{
     alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
     button::{Button as KitButton, ButtonSize, ButtonVariant},
     card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
+    chip::{Chip, Chips},
     table::{CellLabel, Table as KitTable, TableLayout},
 };
 
@@ -586,10 +587,10 @@ pub fn PayoutOperationsPage<'a>(
                             </table>
                         </KitTable>
                     }
-                    <nav class={Filters} aria-label={t.po_needs_attention()}>
+                    <nav class={Chips {}} aria-label={t.po_needs_attention()}>
                         for (value, label) in FILTERS.into_iter().zip(filters) {
                             <a
-                                class={KitButton { variant: if screen.filter == value { ButtonVariant::Primary } else { ButtonVariant::Outline }, size: ButtonSize::Sm }}
+                                class={Chip {}}
                                 href={url::Operations { view: url::View { filter: (value != "all").then(|| value.to_owned()), job: None } }}
                                 aria-current={(screen.filter == value).then_some("page")}
                             >

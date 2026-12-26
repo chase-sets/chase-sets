@@ -57,6 +57,14 @@ whether it confirms a question or acts at once. A control that only opens that q
 and neither is one that takes a row off a list it can be put back on. In Corten,
 `check:corten-paint-drift` refuses a red link or summary, and a red button that opens a dialog.
 
+What is chosen never looks like that primary action. The current page, filter, sort, page number, or
+option is soft primary: `--color-primary-soft` with primary text and, where it has a border, a
+primary border. Two to four choices that swap one view are a segmented control, whose chosen part is
+raised instead. Say it in the markup with `aria-current`, `aria-pressed`, or a checked input; the
+paint follows from that. A filter or a choice drawn as a pill is the shared `Chip` in Corten, and a
+passive label is a `Badge`. `check:corten-paint-drift` refuses a page's own `.chip` and a solid fill
+on a chosen control.
+
 The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute
 page-local hex values for this role. In Corten its element also carries `data-theme="dark"`, so a
@@ -73,8 +81,13 @@ instead of in a second bordered card. A section that only groups its own cards o
 
 - Lead with the human outcome, then the proof or next action.
 - Use the canonical type scale. Display headings use Space Grotesk; body, labels, and controls use
-  IBM Plex Sans. Use IBM Plex Mono with tabular numerals for prices, quantities, ratings, fees, and
-  totals.
+  IBM Plex Sans. A figure that stands alone (a price, quantity, rating, fee, or total in its own
+  cell, row, or tile) uses IBM Plex Mono with tabular numerals. An amount inside a sentence or a
+  button keeps the face of the words around it. Words where a figure would stand ("Not set", "None
+  scheduled") use the display face in a tile and the body face in a row, never mono.
+- In Corten, `NumericValue` draws the figure, `MoneyDisplay` keeps an amount apart from the words
+  that replace it, `StatValue` does both in a `Stat`, and `UnitValue` keeps the unit beside a figure
+  ("$10.00 each") in the words' own face.
 - Keep catalog identity exact: game, set, printed number, condition, and grading data stay
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the

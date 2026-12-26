@@ -329,8 +329,7 @@
 }
 .value {
   margin: 0;
-  font: 600 clamp(1.375rem, 3vw, 2rem)/1.1 var(--font-display);
-  letter-spacing: -0.04em;
+  font: 600 clamp(1.375rem, 3vw, 2rem)/1.1 var(--font-mono);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }

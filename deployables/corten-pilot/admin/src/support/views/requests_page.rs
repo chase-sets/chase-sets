@@ -5,11 +5,13 @@
 //! `dialog::modalClosedBy` makes it modal and sends Escape to that link. Each case and remedy action
 //! is its own form, so none needs a script; the remedy lifecycle, Other actions and the full case
 //! context are `<details>`.
-use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{destructive, outline, primary},
+    callout::{Callout, CalloutApart},
     theme::gap_1,
     ui::{
+        badge::BadgeTone,
+        chip::{Chip, Chips},
         stack::{Gap, StackStart},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -28,7 +30,7 @@ use crate::{
         RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
-    views::toned_by_name,
+    views::{toned, toned_by_name},
 };
 
 /// The sheet's title, which names it.
@@ -262,14 +264,10 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
         <section class={Part}>
             <h2 class={Heading}>{t.ops_queue_title()}</h2>
             <p class={Muted}>{t.ops_queue_description()}</p>
-            <nav class={Tabs} aria-label={t.ops_status()}>
+            <nav class={Chips {}} aria-label={t.ops_status()}>
                 for value in STATUSES {
                     let href = url::Requests { queue: f.at(Some(value), Some(0)), notice: url::Notice::default() };
-                    if value == f.status {
-                        <a class={(Tab, Current)} href={&href} aria-current="page">{status(t, value)}</a>
-                    } else {
-                        <a class={Tab} href={&href}>{status(t, value)}</a>
-                    }
+                    <a class={Chip {}} href={&href} aria-current={(value == f.status).then_some("page")}>{status(t, value)}</a>
                 }
             </nav>
             <form class={Filters} method="get" action={url::Requests::default()}>
@@ -317,9 +315,9 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                 </div>
             </form>
             if !chips.is_empty() {
-                <ul class={Chips} aria-label={t.ops_filters()}>
+                <ul class={Chips {}} aria-label={t.ops_filters()}>
                     for chip in &chips {
-                        <li>{chip}</li>
+                        <li class={toned(BadgeTone::Neutral)}>{chip}</li>
                     }
                 </ul>
             }

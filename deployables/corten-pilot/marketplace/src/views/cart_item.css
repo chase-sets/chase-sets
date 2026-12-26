@@ -265,7 +265,6 @@
 .price {
   margin: 0;
   font: 700 1.125rem/1.25 var(--font-display);
-  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .from {

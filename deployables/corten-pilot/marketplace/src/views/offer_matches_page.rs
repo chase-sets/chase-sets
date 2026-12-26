@@ -15,6 +15,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
+    numeric_value::{NumericValue, UnitValue},
     theme::gap_3,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -96,9 +97,14 @@ fn status(t: OfferMatchesMsg, offer: &OfferMatch) -> &str {
     }
 }
 
+/// What the offer pays for one item.
+fn unit(t: OfferMatchesMsg, offer: &OfferMatch) -> String {
+    money(&offer.price_amount, offer.price_currency_code.as_deref(), t)
+}
+
 /// The offer's price, for one item when the buyer asks for several.
 fn price(t: OfferMatchesMsg, offer: &OfferMatch) -> String {
-    let price = money(&offer.price_amount, offer.price_currency_code.as_deref(), t);
+    let price = unit(t, offer);
     if offer.quantity_requested > 1 { t.list_price_each(&price).to_string() } else { price }
 }
 
@@ -280,7 +286,9 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
                             {t.source_from_listing()}
                         </span>
                         <span class={Strong}>
-                            {money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t)}
+                            <NumericValue
+                                value={&money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t)}
+                            />
                         </span>
                         <span class={Hint}>
                             {t.list_listing_quantity(crate::text::offer_matches_msg::ListListingQuantity { visible: offer.listing_visible_quantity, cap: offer.listing_quantity_cap })}
@@ -291,7 +299,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
             <div>
                 <dt>{t.list_best_offer()}</dt>
                 <dd>
-                    <span class={Strong}>{price(t, offer)}</span>
+                    <span class={Strong}><UnitValue words={&price(t, offer)} figure={&unit(t, offer)} /></span>
                     <Buyer t={t} p={p} offer={offer} />
                 </dd>
             </div>
@@ -447,7 +455,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
                         {t.source_from_inventory()}
                     </span>
                 </p>
-                <p class={Big}>{price(t, offer)}</p>
+                <p class={Big}><UnitValue words={&price(t, offer)} figure={&unit(t, offer)} /></p>
                 if let Some(subtitle) = &offer.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
@@ -527,7 +535,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                         </span>
                         <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                     </p>
-                    <p class={Big}>{&offer_price}</p>
+                    <p class={Big}><UnitValue words={&price(t, offer)} figure={&unit(t, offer)} /></p>
                     <p class={Muted}>
                         {t.detail_offer_is_percentage_of_ask(crate::text::offer_matches_msg::DetailOfferIsPercentageOfAsk { percentage: &bps(t, offer.offer_to_listing_price_bps), gap: &gap(t, &offer.offer_price_gap_amount) })}
                     </p>
@@ -548,7 +556,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                         </div>
                         <div>
                             <dt>{t.detail_listing_price().trim_end_matches([':', ' '])}</dt>
-                            <dd>{&listing_price}</dd>
+                            <dd><NumericValue value={&listing_price} /></dd>
                         </div>
                         <div>
                             <dt>{t.detail_quantity_requested().trim_end_matches([':', ' '])}</dt>
@@ -561,7 +569,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                     </dl>
                 </div>
                 if let Some(terms) = &screen.terms {
-                    <Terms t={t} p={p} clock={clock} terms={terms} offer_price={&offer_price} />
+                    <Terms t={t} p={p} clock={clock} terms={terms} offer={offer} />
                 }
                 if let Some(rate) = screen.terms.as_ref().and_then(|terms| terms.shipping_allowance_percentage_bps) {
                     <div class={Card}>
@@ -614,7 +622,7 @@ fn OfferActions<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch, price: &'a str, r
 
 /// What accepting it would be priced with (`PriceBreakdown`).
 #[component(css = OfferMatchesPage)]
-fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTerms, offer_price: &'a str) -> impl Render {
+fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTerms, offer: &'a OfferMatch) -> impl Render {
     let usd = |amount: Option<&str>| amount.map(|a| money(a, Some("USD"), t)).unwrap_or_default();
     let label = |text: &'a str| text.trim_end_matches([':', ' ']);
     html! {
@@ -623,11 +631,11 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTe
             <dl class={Facts}>
                 <div>
                     <dt>{label(t.detail_offer_price())}</dt>
-                    <dd>{offer_price}</dd>
+                    <dd><UnitValue words={&price(t, offer)} figure={&unit(t, offer)} /></dd>
                 </div>
                 <div>
                     <dt>{label(t.detail_marketplace_fee())}</dt>
-                    <dd>{usd(terms.marketplace_sales_fee_unit_amount.as_deref())}</dd>
+                    <dd><NumericValue value={&usd(terms.marketplace_sales_fee_unit_amount.as_deref())} /></dd>
                 </div>
                 if terms.agreement_id.is_some() {
                     <div>
@@ -637,7 +645,7 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTe
                 }
                 <div class={Sum}>
                     <dt>{label(t.detail_seller_net())}</dt>
-                    <dd>{usd(terms.seller_net_unit_amount.as_deref())}</dd>
+                    <dd><NumericValue value={&usd(terms.seller_net_unit_amount.as_deref())} /></dd>
                 </div>
             </dl>
             <p class={Hint}>{t.detail_payout_basis()}</p>

@@ -10,7 +10,7 @@ use corten::{
 use platform::{
     chart::{Chart, Point, TimeSeries},
     ink_foil::{ActionRow, Density, FoilAction, FoilPanel},
-    numeric_value::MoneyDisplay,
+    numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::ButtonVariant,
@@ -188,19 +188,19 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                         <dl class={(KitStats { surface: StatsSurface::Plain }, StatsGrid)}>
                             <Stat
                                 label={t.page_last_sold()}
-                                value={&group.last_sold}
+                                value={html! { <StatValue value={&group.last_sold} /> }}
                                 note={group.last_sold_on.as_deref()}
                                 tone={StatTone::Neutral}
                             />
                             <Stat
                                 label={t.page_median_30_day()}
-                                value={&group.median30}
+                                value={html! { <StatValue value={&group.median30} /> }}
                                 note={group.trades30.as_str()}
                                 tone={StatTone::Neutral}
                             />
                             <Stat
                                 label={t.page_median_90_day()}
-                                value={&group.median90}
+                                value={html! { <StatValue value={&group.median90} /> }}
                                 note={group.trades90.as_str()}
                                 tone={StatTone::Neutral}
                             />

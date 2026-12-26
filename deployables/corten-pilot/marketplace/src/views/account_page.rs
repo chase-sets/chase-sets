@@ -4,6 +4,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
+    numeric_value::MoneyDisplay,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         card::{CardPanel, CardSize, CardSurface},
@@ -84,15 +85,16 @@ fn limit(p: Pilot, listing: &AccountListing) -> Option<String> {
 }
 
 /// A listing's price (`formatMoney`), or "Price unavailable" without a currency.
-fn price(t: AccountMsg, listing: &AccountListing) -> String {
-    match (listing.price_currency_code.as_deref(), platform::money::decimal(&listing.price_amount)) {
+fn price(t: AccountMsg, listing: &AccountListing) -> MoneyDisplay {
+    let amount = match (listing.price_currency_code.as_deref(), platform::money::decimal(&listing.price_amount)) {
         (Some(code), Some(amount)) => match corten::i18n::Currency::parse(code.trim()) {
             Some(currency) => t.money(amount, currency).to_string(),
             None => format!("{} {}", listing.price_amount, code.trim().to_ascii_uppercase()),
         },
         (Some(code), None) => format!("{} {}", listing.price_amount, code.trim().to_ascii_uppercase()),
-        (None, _) => t.price_unavailable().to_owned(),
-    }
+        (None, _) => return MoneyDisplay::Fallback(t.price_unavailable().to_owned()),
+    };
+    MoneyDisplay::Formatted(amount)
 }
 
 /// The page. The account's standing and its listings are drawn again on each change to the account
@@ -324,7 +326,7 @@ fn ListingCard<'a>(t: AccountMsg, p: Pilot, listing: &'a AccountListing) -> impl
             if let Some(options) = options_text(listing.product_summary.as_deref()) {
                 <p class={Quiet}>{&options}</p>
             }
-            <p class={Price}>{&price(t, listing)}</p>
+            <p class={Price}>{price(t, listing)}</p>
             <p class={Quiet}>{&stock}</p>
             if let Some(from) = ships_from(t, listing.ship_from_code.as_deref()) {
                 <p class={Quiet}>{&from}</p>

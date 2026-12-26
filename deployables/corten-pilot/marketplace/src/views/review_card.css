@@ -112,7 +112,8 @@
   margin: 0;
 }
 .average strong {
-  font: 600 1.875rem/1 var(--font-display);
+  font: 600 1.875rem/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 .average-star {
   color: var(--color-warning);

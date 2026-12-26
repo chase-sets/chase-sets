@@ -6876,7 +6876,10 @@ cat "$GITHUB_OUTPUT"`,
     );
     // The workflow rollback is gated by the same readiness result and check-rollback commit.
     expect(rollbackStep).toContain("steps.rollback_readiness.outputs.result == 'success'");
-    expect(rollbackStep).toContain('--commit "${{ steps.rollback_target.outputs.last_known_good_commit }}"');
+    expect(rollbackStep).toContain(
+      "ROLLBACK_TARGET_COMMIT: ${{ steps.rollback_target.outputs.last_known_good_commit }}",
+    );
+    expect(rollbackStep).toContain('--commit "$ROLLBACK_TARGET_COMMIT"');
     expect(deployStep).toContain(`--attempts-out "${attemptsPath}"`);
     expect(deployStep).toContain('"${admission_retry_args[@]}"');
     expect(deployStep).toContain('--timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT"');

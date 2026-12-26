@@ -74,9 +74,8 @@
   font-weight: 600;
 }
 .counts dd {
-  font: 600 clamp(1.5rem, 3vw, 2rem) / 1.15 var(--font-display);
+  font: 600 clamp(1.5rem, 3vw, 2rem) / 1.15 var(--font-mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.035em;
 }
 .pending {
   color: var(--color-primary);

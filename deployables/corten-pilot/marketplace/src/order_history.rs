@@ -17,9 +17,12 @@ use corten::{
     i18n::Currency,
     prelude::*,
 };
-use platform::ui::{
-    badge::{Badge, BadgeEmphasis, BadgeTone},
-    button::{Button, ButtonSize, ButtonVariant},
+use platform::{
+    numeric_value::MoneyDisplay,
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
+    },
 };
 use serde::Deserialize;
 
@@ -168,10 +171,10 @@ async fn render(
     )
 }
 
-fn dollars(t: Pilot, value: Option<&str>) -> String {
+fn dollars(t: Pilot, value: Option<&str>) -> MoneyDisplay {
     match (value.and_then(platform::money::decimal), Currency::parse("USD")) {
-        (Some(value), Some(currency)) => t.money(value, currency).to_string(),
-        _ => t.history_unknown().to_owned(),
+        (Some(value), Some(currency)) => t.money(value, currency).to_string().into(),
+        _ => MoneyDisplay::Fallback(t.history_unknown().to_owned()),
     }
 }
 fn status(t: Pilot, value: &str) -> &'static str {

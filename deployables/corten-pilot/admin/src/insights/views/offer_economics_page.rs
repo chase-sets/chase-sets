@@ -3,10 +3,13 @@
 //! foregone fee is measured against, the weekly sell-through (a table that stacks on a phone, a row a
 //! block of labelled lines) and the order protection reserve.
 use corten::prelude::*;
-use platform::ui::{
-    badge::BadgeTone,
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    numeric_value::{MoneyDisplay, StatValue},
+    ui::{
+        badge::BadgeTone,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use super::{date, usd};
@@ -17,15 +20,16 @@ use crate::{
 };
 
 #[component(css = OfferEconomicsPage)]
-fn Figure<'a>(label: &'a str, value: String) -> impl Render {
-    html! { <Stat label={label} value={value.as_str()} note="" tone={StatTone::Neutral} /> }
+fn Figure<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
+    html! { <Stat label={label} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css)]
 pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
     let s = snapshot;
     let n = |v: u64| o.number(v).to_string();
-    let share = ratio_percent(s.locked_gmv_share_ratio.as_deref()).unwrap_or_else(|| o.oe_not_available().to_owned());
+    let share = ratio_percent(s.locked_gmv_share_ratio.as_deref())
+        .map_or_else(|| MoneyDisplay::Fallback(o.oe_not_available().to_owned()), MoneyDisplay::Formatted);
     let schedule = match &s.standard_schedule_source.schedule_label {
         Some(label) => o
             .oe_standard_schedule_description(crate::text::ops::OeStandardScheduleDescription {
@@ -51,12 +55,12 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
                 </p>
             </section>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
-                <Figure label={o.oe_listings_created()} value={n(s.listings_created_count)} />
-                <Figure label={o.oe_locked_seller_account_count()} value={n(s.locked_seller_account_count)} />
-                <Figure label={o.oe_locked_gmv()} value={usd(o, &s.locked_gmv_amount)} />
+                <Figure label={o.oe_listings_created()} value={n(s.listings_created_count).into()} />
+                <Figure label={o.oe_locked_seller_account_count()} value={n(s.locked_seller_account_count).into()} />
+                <Figure label={o.oe_locked_gmv()} value={usd(o, &s.locked_gmv_amount).into()} />
                 <Figure label={o.oe_locked_gmv_share()} value={share} />
-                <Figure label={o.oe_foregone_fee_estimate()} value={usd(o, &s.foregone_fee_estimate_amount)} />
-                <Figure label={o.oe_platform_gmv()} value={usd(o, &s.platform_gmv_amount)} />
+                <Figure label={o.oe_foregone_fee_estimate()} value={usd(o, &s.foregone_fee_estimate_amount).into()} />
+                <Figure label={o.oe_platform_gmv()} value={usd(o, &s.platform_gmv_amount).into()} />
             </dl>
             <section class={Card} aria-labelledby="oe-schedule">
                 <h2 class={Heading} id="oe-schedule">{o.oe_standard_schedule()}</h2>
@@ -118,11 +122,14 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
                 if reserve.available {
                     <p><span class={toned(BadgeTone::Success)}>{o.oe_protection_reserve_available()}</span></p>
                     <dl class={KitStats { surface: StatsSurface::Cards }}>
-                        <Figure label={o.oe_protection_reserve_contribution()} value={usd(o, &reserve.contribution_amount)} />
-                        <Figure label={o.oe_protection_reserve_allowance()} value={usd(o, &reserve.allowance_amount)} />
-                        <Figure label={o.oe_protection_reserve_overage()} value={usd(o, &reserve.overage_amount)} />
-                        <Figure label={o.oe_protection_reserve_reversals()} value={usd(o, &reserve.reversal_amount)} />
-                        <Figure label={o.oe_protection_reserve_covered_orders()} value={n(reserve.covered_order_count)} />
+                        <Figure
+                            label={o.oe_protection_reserve_contribution()}
+                            value={usd(o, &reserve.contribution_amount).into()}
+                        />
+                        <Figure label={o.oe_protection_reserve_allowance()} value={usd(o, &reserve.allowance_amount).into()} />
+                        <Figure label={o.oe_protection_reserve_overage()} value={usd(o, &reserve.overage_amount).into()} />
+                        <Figure label={o.oe_protection_reserve_reversals()} value={usd(o, &reserve.reversal_amount).into()} />
+                        <Figure label={o.oe_protection_reserve_covered_orders()} value={n(reserve.covered_order_count).into()} />
                     </dl>
                 } else {
                     <p><span class={toned(BadgeTone::Neutral)}>{o.oe_protection_reserve_pending()}</span></p>
