@@ -89,6 +89,11 @@ select {
   color: var(--color-text);
   font: inherit;
   font-weight: 400;
+  /* The page's line height would make a date taller than a text field, and both taller than a select. */
+  line-height: 1.25rem;
+}
+textarea {
+  line-height: inherit;
 }
 input[aria-invalid="true"] {
   border-color: var(--color-danger);
