@@ -60,30 +60,34 @@ use crate::{
 
 /// A saved address picked, or `__manual` for the one typed into the form.
 pub const MANUAL: &str = "__manual";
+/// No saved payment method: the buyer enters a new one, though the account has some saved.
+pub const NEW_METHOD: &str = "__new";
 /// The payment methods Payments quotes, in its order.
 pub const METHODS: [&str; 3] = ["card", "bank-account", "platform-credit"];
 /// The shipping options, in the form's order.
 pub const SHIPPING: [&str; 3] = ["standard", "expedited", "priority"];
 
-/// The page's address: the write it reads after, the payment method on screen, what the last
-/// write did (`review=updated`, `quote=required`) and the step opened for editing.
+/// The page's address: the write it reads after, the payment method on screen and the saved one
+/// picked for it (or `__new`), what the last write did (`review=updated`, `quote=required`) and the step opened for editing.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 #[serde(rename_all = "camelCase")]
 pub struct Place {
     pub after_write: Option<String>,
     pub payment_method_category: Option<String>,
+    pub saved_checkout_instrument_id: Option<String>,
     pub review: Option<String>,
     pub quote: Option<String>,
     pub edit: Option<String>,
 }
 
 impl Place {
-    /// The page after a write: read after `receipt`, with the payment method the form showed.
-    fn after(receipt: Option<&Receipt>, method: &str) -> Place {
+    /// The page after a write: read after `receipt`, with `paying`, how the form says to pay.
+    fn after(receipt: Option<&Receipt>, paying: &Place) -> Place {
         Place {
             after_write: receipt.map(Receipt::param),
-            payment_method_category: Some(method.to_owned()).filter(|m| !m.is_empty()),
+            payment_method_category: paying.payment_method_category.clone(),
+            saved_checkout_instrument_id: paying.saved_checkout_instrument_id.clone(),
             ..Place::default()
         }
     }
@@ -95,8 +99,8 @@ impl Place {
 
     /// The page after the review was written again: it says so, and that the total changed
     /// when Payments asked for a new quote.
-    fn reviewed(receipt: Option<&Receipt>, method: &str, quote: bool) -> Place {
-        Place { review: Some("updated".into()), quote: quote.then(|| "required".into()), ..Place::after(receipt, method) }
+    fn reviewed(receipt: Option<&Receipt>, paying: &Place, quote: bool) -> Place {
+        Place { review: Some("updated".into()), quote: quote.then(|| "required".into()), ..Place::after(receipt, paying) }
     }
 
     pub fn edit(&self) -> Option<Edit> {
@@ -754,12 +758,19 @@ impl Screen {
         let selected = if methods.contains(&asked) { asked } else { methods[0].clone() };
         let ready: Vec<SavedInstrument> =
             instruments.into_iter().filter(|i| i.readiness == "ready" && methods.contains(&i.payment_method_category)).collect();
+        // The saved one picked for that method, else its default. One saved for another method stands
+        // in only while no method was asked for: a buyer who picks a bank account is not put back
+        // on a saved card.
+        let picked = place.saved_checkout_instrument_id.as_deref();
         let for_selected = || ready.iter().filter(|i| i.payment_method_category == selected);
+        let any = || ready.iter().filter(|_| place.payment_method_category.is_none());
         let instrument = for_selected()
-            .find(|i| i.is_default)
+            .find(|i| picked == Some(i.instrument_id.as_str()))
+            .or_else(|| for_selected().find(|i| i.is_default))
             .or_else(|| for_selected().next())
-            .or_else(|| ready.iter().find(|i| i.is_default))
-            .or_else(|| ready.first())
+            .or_else(|| any().find(|i| i.is_default))
+            .or_else(|| any().next())
+            .filter(|_| picked != Some(NEW_METHOD))
             .cloned();
         let method = instrument.as_ref().map_or(selected.clone(), |i| i.payment_method_category.clone());
         let instruments: Vec<SavedInstrument> = ready.into_iter().filter(|i| i.payment_method_category == method).collect();
@@ -1442,9 +1453,16 @@ pub(crate) async fn write(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (visible, quoted) = form.methods();
     let (visible, quoted) = (visible.to_owned(), quoted.to_owned());
+    let picked = reviewed(&form.saved_checkout_instrument_id);
+    // How the form says to pay, kept in the address of every page that follows.
+    let paying = Place {
+        payment_method_category: Some(visible.clone()).filter(|m| !m.is_empty()),
+        saved_checkout_instrument_id: picked.map(str::to_owned),
+        ..Place::default()
+    };
     let back = |place: Place| req.redirect(&url::BuyCheckout { id: &id, place });
     if form.intent == "retry-wallet-balance" {
-        return back(Place::after(None, &visible));
+        return back(Place::after(None, &paying));
     }
     // The cart is where the buyer goes on, whatever came of letting the stock go: a hold that was
     // not released ends by itself.
@@ -1482,11 +1500,16 @@ pub(crate) async fn write(
                 .await
         }
     };
-    // The page the form was posted from, without its receipt and with the method it showed.
-    let here = Place { after_write: None, payment_method_category: Some(visible.clone()), ..route.place.clone() };
+    // The page the form was posted from, without its receipt and with how it says to pay.
+    let here = Place {
+        edit: route.place.edit.clone(),
+        review: route.place.review.clone(),
+        quote: route.place.quote.clone(),
+        ..paying.clone()
+    };
     match form.intent.as_str() {
         "cancel-checkout" => match caller.cancel_checkout(&id).await {
-            Ok(receipt) => back(Place::after(receipt.as_ref(), &visible)),
+            Ok(receipt) => back(Place::after(receipt.as_ref(), &paying)),
             Err(error) => refused(error, here).await,
         },
         "refresh-checkout-preview" => {
@@ -1503,7 +1526,7 @@ pub(crate) async fn write(
             // Checkout refuses these writes once anything was made from the review. The page read
             // again still prices the payment method chosen here.
             if committed(&session) {
-                return back(Place::after(None, &visible));
+                return back(Place::after(None, &paying));
             }
             let writes = async {
                 let a = select_shipping_option(&caller, &session, &option).await?;
@@ -1514,16 +1537,13 @@ pub(crate) async fn write(
             match writes.await {
                 Ok(receipts) => {
                     let preview = record_preview(&caller, &session, &option, &address).await;
-                    back(Place::after(latest(receipts.into_iter().chain([preview])).as_ref(), &visible))
+                    back(Place::after(latest(receipts.into_iter().chain([preview])).as_ref(), &paying))
                 }
                 Err(error) => refused(error, here).await,
             }
         }
         // A guest has no saved payment method and cannot save one (`GUEST_SAVED_PAYMENT_UNAVAILABLE`).
-        "confirm-checkout"
-            if viewer.guest()
-                && (reviewed(&form.saved_checkout_instrument_id).is_some() || form.save_payment_method_for_future == "true") =>
-        {
+        "confirm-checkout" if viewer.guest() && (picked.is_some() || form.save_payment_method_for_future == "true") => {
             let p: Pilot = req.t();
             let refused = Answer::Refused(StatusCode::UNPROCESSABLE_ENTITY, p.guest_saved_payment_unavailable().to_owned());
             render(&req, &viewer, &config, &headers, client, &id, here, refused).await
@@ -1572,7 +1592,7 @@ pub(crate) async fn write(
             // Without a script the form can show another payment method than the one its total is for:
             // it is priced first, as a review not yet ordered is.
             if settled(&session) && visible != quoted {
-                return back(Place::after(None, &visible));
+                return back(Place::after(None, &paying));
             }
             let committed = committed(&session);
             // A guest's confirm can still be refused for its contact after the save above, so a
@@ -1617,9 +1637,9 @@ pub(crate) async fn write(
                     Err(error) => return refused(error, here).await,
                 }
                 receipts.push(record_preview(&caller, &session, &option, &address).await);
-                return back(Place::reviewed(latest(receipts).as_ref(), &visible, needs_quote));
+                return back(Place::reviewed(latest(receipts).as_ref(), &paying, needs_quote));
             }
-            let instrument = reviewed(&form.saved_checkout_instrument_id).map(str::to_owned);
+            let instrument = picked.filter(|i| *i != NEW_METHOD).map(str::to_owned);
             // With Stripe's key set, a new card is the one the page took: Pay now without its token
             // is refused before anything is sent, as is a token that is not one.
             let token = confirmation_token(form.confirmation_token_id.trim()).map(str::to_owned);
@@ -1678,7 +1698,7 @@ pub(crate) async fn write(
                             let place = ConfirmationPlace { after_write: latest(receipts).as_ref().map(Receipt::param) };
                             req.redirect(&url::BuyConfirmation { id: &id, place })
                         }
-                        (None, Some(_)) => back(Place::after(latest(receipts).as_ref(), &visible)),
+                        (None, Some(_)) => back(Place::after(latest(receipts).as_ref(), &paying)),
                         (None, None) => {
                             tracing::warn!("Pay now answered without a payment or an offer");
                             render(
@@ -1704,10 +1724,10 @@ pub(crate) async fn write(
                     if error.status() == Some(StatusCode::CONFLICT)
                         && matches!(error.code(), Some("payment_quote_required" | "fee_quote_stale")) =>
                 {
-                    back(Place::reviewed(started.or_else(|| latest(receipts)).as_ref(), &visible, true))
+                    back(Place::reviewed(started.or_else(|| latest(receipts)).as_ref(), &paying, true))
                 }
                 Err(error) if error.status() == Some(StatusCode::CONFLICT) && error.code() == Some("payment_start_pending") => {
-                    back(Place::reviewed(started.or_else(|| latest(receipts)).as_ref(), &visible, false))
+                    back(Place::reviewed(started.or_else(|| latest(receipts)).as_ref(), &paying, false))
                 }
                 // A seller no longer has enough stock, so nothing was ordered: the page again,
                 // naming the items, with the way to fix them in place of Pay now.
@@ -1766,7 +1786,7 @@ pub(crate) async fn write(
                             let offer = read.submitted_offer_id.unwrap_or_default();
                             req.redirect(&submitted_offer(&offer, latest(receipts).as_ref()))
                         }
-                        Ok(read) if read.payment_id.is_some() => back(Place::after(latest(receipts).as_ref(), &visible)),
+                        Ok(read) if read.payment_id.is_some() => back(Place::after(latest(receipts).as_ref(), &paying)),
                         _ => render(&req, &viewer, &config, &headers, client, &id, here, Answer::Ambiguous).await,
                     }
                 }

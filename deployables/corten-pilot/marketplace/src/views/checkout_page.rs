@@ -27,8 +27,8 @@ use crate::{
     api::{FulfillmentPreview, PaymentSummary, SessionLine},
     app::url,
     checkout::{
-        CheckoutForm, ConfirmationScreen, ContactProblem, DeferredCard, Edit, MANUAL, Notice, Place, Recovery, SHIPPING, Screen,
-        signature, support_reference,
+        CheckoutForm, ConfirmationScreen, ContactProblem, DeferredCard, Edit, MANUAL, NEW_METHOD, Notice, Place, Recovery,
+        SHIPPING, Screen, signature, support_reference,
     },
     search::Terms,
     text::{CheckoutMsg, PaymentMsg, Pilot},
@@ -736,7 +736,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     value={offer.map_or("", |o| o.quote_fingerprint.as_str())}
                 >
             }
-            <PaymentPart t={t} pm={pm} screen={screen} />
+            <PaymentPart t={t} p={p} pm={pm} screen={screen} />
             <div class={CommitRow}>
                 // When a cart's line cannot be bought, the way on beside this is the cart itself.
                 if !screen.settled && (screen.can_confirm || screen.buy_now().is_some()) {
@@ -784,7 +784,7 @@ fn TextField<'a, N: AttrValue>(label: &'a str, name: N, value: &'a str, auto: &'
 /// The Payment step: the method, a saved method, a new card's fields, saving this one, and what
 /// comes next.
 #[component(css = CheckoutPage)]
-fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
+fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let f = CheckoutForm::FIELDS;
     let retry = html! {
         if screen.wallet_unavailable {
@@ -829,6 +829,9 @@ fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl R
                                     }
                                 </option>
                             }
+                            <option value={NEW_METHOD} selected={screen.instrument.is_none()}>
+                                {if screen.method == "card" { p.checkout_new_card() } else { p.checkout_new_bank_account() }}
+                            </option>
                         </select>
                     </label>
                 }

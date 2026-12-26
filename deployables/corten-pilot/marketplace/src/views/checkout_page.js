@@ -3,7 +3,7 @@
 // when a field changed since the totals were drawn. With it, the page says so as soon as a
 // delivery, shipping or payment field changes: it marks the page, whose stylesheet then shows
 // "Totals need refresh" and Update totals in place of Pay now (marketplace's markReviewStale). The
-// contact email does not change the totals.
+// contact email and saving the card change neither the totals nor the page.
 //
 // A new card: Stripe's fields mount in the payment step for the quoted amount, and Pay now turns
 // on once they are ready. Pressing it has Stripe check the card and turn it into a single-use
@@ -71,7 +71,7 @@ const kept = () =>
 export function stale(event) {
   const field = event.target;
   if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement)) return;
-  if (field.type === "hidden" || field.name === "shippingEmail") return;
+  if (field.type === "hidden" || field.name === "shippingEmail" || field.name === "savePaymentMethodForFuture") return;
   const page = field.closest("[data-checkout]");
   if (page instanceof HTMLElement && !page.hasAttribute("data-stale")) page.setAttribute("data-stale", "");
 }
