@@ -58,6 +58,7 @@ import type {
   PaymentProcessorGateway,
   PaymentProcessorPublicConfig,
   ProcessorPaymentReconciliationResult,
+  ProcessorWebhookEventKind,
 } from "@chase-sets/payment-processing";
 import type { BalanceCreditResolver } from "./balance-credit-resolver";
 import { retireFailedPaymentReservation, sweepPaymentCreationReservations } from "./reservation-sweep";
@@ -362,6 +363,16 @@ function instrumentRiskClusterKey(
     .update(`${provider}:${paymentMethodCategory}:${providerFingerprint}`)
     .digest("hex")}`;
 }
+
+/** Webhooks that say how a payment went whose creation the processor's answer never settled. */
+const attachingWebhookOutcomes: Partial<
+  Record<ProcessorWebhookEventKind, ProcessorPaymentReconciliationResult["outcome"]>
+> = {
+  "payment-captured": "captured",
+  "payment-authorized": "authorized",
+  "payment-failed": "failed",
+  "payment-cancelled": "cancelled",
+};
 
 function paymentCommandFromProviderResult(result: ProcessorPaymentReconciliationResult): PaymentCommand | null {
   switch (result.outcome) {
@@ -3654,12 +3665,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           }
           if (state.creation) {
             if (state.status === "provider-pending") {
-              const outcome =
-                webhookEvent.kind === "payment-captured"
-                  ? "captured"
-                  : webhookEvent.kind === "payment-authorized"
-                    ? "authorized"
-                    : null;
+              const outcome = attachingWebhookOutcomes[webhookEvent.kind];
               const attached =
                 outcome &&
                 (await attachPaymentCreation(
@@ -3673,6 +3679,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                     processorStatus: webhookEvent.processorStatus,
                     occurredAt: webhookEvent.occurredAt,
                     outcome,
+                    failureCode: webhookEvent.failureCode,
+                    failureMessage: webhookEvent.failureMessage,
                   },
                   webhookEvent.occurredAt,
                   context,

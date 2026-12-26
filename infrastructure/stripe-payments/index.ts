@@ -2038,6 +2038,7 @@ export function createStripePaymentProcessorGateway(
           },
           {
             idempotencyKey: input.idempotencyKey ?? `payments:payment:${input.paymentId}:create`,
+            paymentCreate: true,
             creationDispatch: input.creationDispatch,
             expectedWindow: null,
           },
