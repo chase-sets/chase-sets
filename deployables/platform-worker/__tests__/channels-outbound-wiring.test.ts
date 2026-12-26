@@ -127,15 +127,15 @@ describe("Channels outbound worker wiring", () => {
     ]);
   });
 
-  it.each(["scheduleDueOrderPulls", "scheduleDueLiveExports"] as const)(
+  it.each(["recoverExpiredClaimedOperations", "scheduleDueOrderPulls", "scheduleDueLiveExports"] as const)(
     "reports %s failure through the real worker failure path without stalling listing work",
-    async (scheduler) => {
+    async (step) => {
       const failure = new OutboundSyncError(
         "order-pull-schedule-unavailable",
         "The order-pull authority could not be resolved.",
       );
       const processNextInlineOperation = vi.fn(async () => 1);
-      const scheduleDueOrderPulls = vi.fn(async (): Promise<number> => {
+      const failingStep = vi.fn(async (): Promise<number> => {
         throw failure;
       });
       const [runner] = createChannelsOutboundRunners({
@@ -143,7 +143,7 @@ describe("Channels outbound worker wiring", () => {
           channels: validChannelsCandidate({
             recoverExpiredClaimedOperations: async () => 0,
             processNextInlineOperation,
-            [scheduler]: scheduleDueOrderPulls,
+            [step]: failingStep,
           }),
         },
         config: { workerId: "worker-1", channelsOutboundOperationLaneCount: 1 },
@@ -200,9 +200,7 @@ describe("Channels outbound worker wiring", () => {
         }),
       );
       // The same pass still processed listing work before the failure was reported.
-      expect(processNextInlineOperation.mock.calls.length).toBeGreaterThanOrEqual(
-        scheduleDueOrderPulls.mock.calls.length,
-      );
+      expect(processNextInlineOperation.mock.calls.length).toBeGreaterThanOrEqual(failingStep.mock.calls.length);
     },
   );
 
