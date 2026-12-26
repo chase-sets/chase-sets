@@ -281,7 +281,8 @@ export type FulfillmentShipmentServices = Readonly<{
     params: Readonly<{
       shipmentId: string;
       sellerAccountId: string;
-      serviceLevel: string;
+      /** Left out, the package decides: First for a letter or flat, Ground Advantage for a parcel. */
+      serviceLevel?: string | null;
       sender?: PostageAddress | null;
       recipient?: PostageAddress | null;
       overrideReason?: string | null;
@@ -1124,6 +1125,11 @@ function postageLabelFailureErrorCode(error: unknown) {
 
 function isLetterMailServiceLevel(serviceLevel: string) {
   return ["first", "letter", "usps_first", "usps_first_class_mail"].includes(serviceLevel.trim().toLowerCase());
+}
+
+/** USPS sells Ground Advantage for packages only. */
+function defaultUspsServiceLevel(pkg: PostagePackage) {
+  return pkg.mailpieceClass === "letter" || pkg.mailpieceClass === "flat" ? "First" : "USPS_GROUND_ADVANTAGE";
 }
 
 function assertPostagePolicyCompliance(
@@ -2706,11 +2712,12 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       const sender = postageAddressFromSnapshot(submittedSender);
       const recipient = postageAddressFromSnapshot(submittedRecipient);
       const labelPackage = params.package ?? postagePackageFromShippingPlan(shipment.shipping_plan_snapshot);
+      const serviceLevel = params.serviceLevel ?? defaultUspsServiceLevel(labelPackage);
       const deliveryConfirmation = postageDeliveryConfirmationFromShippingPlan(shipment.shipping_plan_snapshot);
       const insuranceAmount = postageInsuranceAmountFromShippingPlan(shipment.shipping_plan_snapshot);
       const labelSize = postageLabelSizeFromPackage(labelPackage);
       try {
-        assertPostagePolicyCompliance(shipment.shipping_plan_snapshot, labelPackage, params.serviceLevel);
+        assertPostagePolicyCompliance(shipment.shipping_plan_snapshot, labelPackage, serviceLevel);
       } catch (error) {
         await commandHandler({
           streamId: `fulfillment.shipment-${params.shipmentId}`,
@@ -2729,7 +2736,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       const authoritativeRequest = postageLabelOperationRequest({
         subjectKind: "shipment",
         subjectId: params.shipmentId,
-        serviceLevel: params.serviceLevel,
+        serviceLevel,
         deliveryConfirmation,
         insuranceAmount,
         labelSize,
@@ -2872,7 +2879,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             subjectKind: "shipment",
             subjectId: params.shipmentId,
             idempotencyKey: operation.provider_idempotency_key!,
-            serviceLevel: params.serviceLevel,
+            serviceLevel,
             deliveryConfirmation,
             insuranceAmount,
             labelSize,
@@ -2975,7 +2982,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         request: postageLabelOperationRequest({
           subjectKind: "shipment",
           subjectId: params.shipmentId,
-          serviceLevel: params.serviceLevel,
+          serviceLevel,
           deliveryConfirmation,
           insuranceAmount,
           labelSize,
@@ -3035,7 +3042,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           subjectKind: "shipment",
           subjectId: params.shipmentId,
           idempotencyKey: operationKey,
-          serviceLevel: params.serviceLevel,
+          serviceLevel,
           deliveryConfirmation,
           insuranceAmount,
           labelSize,
