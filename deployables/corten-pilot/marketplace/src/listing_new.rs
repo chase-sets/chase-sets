@@ -438,14 +438,15 @@ pub(crate) async fn catalog(caller: &crate::api::Caller<'_>, draft: &Draft) -> C
     let words = draft.q.as_str();
     if exact(words) {
         return match caller.catalog_item(words).await {
-            Ok(Some(item)) => Catalog::Matches(vec![Suggestion {
+            // Only an item the catalog still offers is a match to choose.
+            Ok(Some(item)) if item.status == "active" => Catalog::Matches(vec![Suggestion {
                 catalog_item_id: item.catalog_item_id,
                 title: item.title,
                 subtitle: item.subtitle,
                 category: None,
                 slug: None,
             }]),
-            Ok(None) => Catalog::NoMatch,
+            Ok(_) => Catalog::NoMatch,
             Err(_) => Catalog::Failed,
         };
     }
