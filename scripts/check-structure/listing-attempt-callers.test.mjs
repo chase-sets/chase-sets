@@ -33,8 +33,8 @@ describe("Listing caller guard fail-closed evidence", () => {
       };
       expect(await discover(source)).toEqual(declared);
       const mutant = source.replace(
-        'listingRequest("listing.create", { ...body })',
-        'listingRequest("listing.create", body)',
+        'listingCommandInput("listing.create", { ...body })',
+        'listingCommandInput("listing.create", body)',
       );
       expect(mutant).not.toBe(source);
       expect(await discover(mutant)).not.toEqual(declared);

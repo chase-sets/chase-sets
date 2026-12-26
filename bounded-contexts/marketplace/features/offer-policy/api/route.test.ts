@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { MarketplaceApiEnv } from "../../../api";
-import { createMarketplaceApiClient } from "../../../client";
 import { hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
 import { createMarketplaceMutationLookup } from "../../mutation-recovery/api/lookup";
 import { createMarketplaceMutationRecoveryRoutes } from "../../mutation-recovery/api/route";
@@ -184,20 +183,6 @@ describe("Buyer Offer Policy real account routes", () => {
     const server = app(runtime);
     server.route("/account/offer-policies", createBuyerOfferPolicyRoutes(runtime));
     server.route("/", createMarketplaceMutationRecoveryRoutes(createMarketplaceMutationLookup(store)));
-    const calls: string[] = [];
-    let loseNextCommand = true;
-    const api = createMarketplaceApiClient({
-      baseUrl: "http://marketplace.test",
-      fetch: async (input, init) => {
-        const response = await server.request(String(input), init);
-        calls.push(`${init?.method ?? "GET"} ${new URL(String(input)).pathname} ${response.status}`);
-        if (loseNextCommand && String(input).endsWith("/commands")) {
-          loseNextCommand = false;
-          throw new TypeError("response lost after commit");
-        }
-        return response;
-      },
-    });
     const attemptId = String("parity_preview").padEnd(22, "_");
     const sent = {
       attemptId,
@@ -208,32 +193,40 @@ describe("Buyer Offer Policy real account routes", () => {
     };
     // A caller parses what it sends, so the hash it looks up covers the defaulted terms.
     const command = buyerOfferPolicyRequestSchema.parse(sent);
-
-    const recovered = await api.commandBuyerOfferPolicy("bop_one", command);
-    expect(recovered).toMatchObject({ version: 2, preview: { terms: { adjustmentBps: 0 } } });
-    expect(calls).toEqual([
-      "POST /account/offer-policies/bop_one/commands 200",
-      `GET /mutation-attempts/${attemptId} 200`,
-      "GET /account/offer-policies/bop_one 200",
-    ]);
+    const { attemptId: _commandAttemptId, ...request } = command;
     const { attemptId: _attemptId, ...undefaulted } = sent;
-    const control = await server.request(
-      `/mutation-attempts/${attemptId}?${new URLSearchParams({
-        kind: "offer-policy.command",
-        target: "bop_one",
-        requestHash: hashMarketplaceRequest(undefaulted),
-      })}`,
-    );
-    expect(await control.json()).toMatchObject({ ownerStatus: "not-observed" });
+    const send = (body: unknown) => server.request("/account/offer-policies/bop_one/commands", post(body));
+    const lookUp = async (hashed: unknown) => {
+      const response = await server.request(
+        `/mutation-attempts/${attemptId}?${new URLSearchParams({
+          kind: "offer-policy.command",
+          target: "bop_one",
+          requestHash: hashMarketplaceRequest(hashed),
+        })}`,
+      );
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+
+    // The command commits and its answer never arrives, so only the attempt says what happened.
+    expect((await send(command)).status).toBe(200);
+    expect(await lookUp(request)).toMatchObject({
+      ownerStatus: "committed",
+      ownerReceipt: { id: "bop_one", version: 2 },
+    });
+    expect(await lookUp(undefaulted)).toMatchObject({ ownerStatus: "not-observed" });
+    const recovered = await (await server.request("/account/offer-policies/bop_one")).json();
+    expect(recovered).toMatchObject({ version: 2, preview: { terms: { adjustmentBps: 0 } } });
 
     const committed = await store.readAll();
-    expect(await api.commandBuyerOfferPolicy("bop_one", command)).toMatchObject({
+    const replayed = await send(command);
+    expect(replayed.status).toBe(200);
+    expect(await replayed.json()).toMatchObject({
       version: 2,
-      preview: { previewId: recovered.preview!.previewId },
+      preview: { previewId: recovered.preview.previewId },
     });
     const changed = buyerOfferPolicyRequestSchema.parse({ ...sent, terms: { ...sent.terms, adjustmentBps: -100 } });
-    await expect(api.commandBuyerOfferPolicy("bop_one", changed)).rejects.toMatchObject({ status: 409 });
-    expect(calls.at(-1)).toBe("POST /account/offer-policies/bop_one/commands 409");
+    expect((await send(changed)).status).toBe(409);
     expect(() =>
       buyerOfferPolicyRequestSchema.parse({ ...sent, terms: { ...sent.terms, itemCommitmentAllowance: "10.00" } }),
     ).toThrow();

@@ -249,7 +249,6 @@ export function enumerateReviewReportAttemptCallers(sources) {
 export const marketplaceReviewReportCallerPartition = new Map([
   ["bounded-contexts/marketplace/features/reviews/api/route.ts", "attempt-input"],
   ["bounded-contexts/marketplace/features/reports/api/route.ts", "attempt-input"],
-  ["bounded-contexts/marketplace/client.ts", "typed-forwarding"],
   ["bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx", "attempt-form"],
   ["bounded-contexts/marketplace/support/runtime-support/seed.ts", "fixed-review-stream-history"],
 ]);
@@ -261,7 +260,6 @@ export function unpartitionedReviewReportAttemptCallers(callers) {
     const evidence = caller.identityEvidence ?? caller.call;
     if (proof === "attempt-form") return !/^<ReviewMutationForm\b/.test(caller.call);
     if (proof === "attempt-input") return !/\battemptId\b/.test(evidence);
-    if (proof === "typed-forwarding") return !/json:\s*body/.test(caller.call);
     return (
       proof !== "fixed-review-stream-history" ||
       caller.method !== "commandHandler" ||
@@ -349,7 +347,6 @@ export function unpartitionedMarketplaceOfferCallers(callers) {
 
 // Every tracked Listing command producer is assigned once; stream exemptions keep C2's complete-history proof.
 export const marketplaceListingCallerPartition = new Map([
-  ["bounded-contexts/marketplace/features/listings/api/listing-caller-client.test.ts", "typed-owner-fixture"],
   ["deployables/platform-api/__tests__/listing-channel-activation-composition.db.test.ts", "typed-owner-fixture"],
   ["deployables/platform-api/__tests__/owner-predicate-enrollment.db.test.ts", "typed-owner-fixture"],
   [
@@ -408,13 +405,12 @@ export const marketplaceListingCallerPartition = new Map([
   ["bounded-contexts/marketplace/features/listings/tests/sold-out-import.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/unlisted-stock/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/marketplace/features/unlisted-stock/tests/unlisted-stock.db.test.ts", "typed-owner-fixture"],
+  ["bounded-contexts/marketplace/support/request-support/api-client.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/support/runtime-support/seed.ts", "authoritative-stream"],
-  ["bounded-contexts/marketplace/tests/safe-listing-feedback.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/pricing/features/bulk-reprice-ingestion/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/pricing/features/bulk-reprice-ingestion/api/wave-outcomes.ts", "caller-identity"],
   ["bounded-contexts/pricing/features/recommendations/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/pricing/features/repricing-engine/api/runtime.ts", "caller-identity"],
-  ["bounded-contexts/pricing/support/request-support/marketplace-listings.ts", "imported-client-forwarder"],
   ["bounded-contexts/pricing/support/runtime-support/worker-jobs.ts", "imported-service-forwarder"],
   ["contracts/catalog-seed/representative-commerce-state.ts", "authoritative-stream"],
   ["deployables/marketplace-seed-testing/tests/representative-commerce-state.test.ts", "typed-owner-fixture"],
@@ -446,21 +442,20 @@ export function unpartitionedListingAttemptCallers(callers) {
     if (proof === "mcp-attempt-boundary") return !/readListingAttempt\(args\)/.test(caller.call);
     if (proof === "http-attempt-boundary")
       return !/listingAttemptInput\(|\.\.\.attempt|batchId|parseListingLifecycleBatch/.test(evidence);
-    if (proof === "imported-client-forwarder") return !/\(body, options\)/.test(caller.call);
     if (proof === "imported-service-forwarder") return !/\.\.\.body|idempotencyKey/.test(caller.call);
     if (
       caller.path === "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts" &&
       caller.method === "applyBulkListingPriceUpdates"
     )
       return !/\(\{ updates \}\)/.test(caller.call);
-    // The gateway batch is typed by the Marketplace client, which requires and parses batchId; the
+    // The gateway's type requires batchId and Marketplace's service refuses one it cannot use; the
     // unknown-target re-drive replays that same batch identity with the unchanged row requests.
     if (
       caller.path === "bounded-contexts/pricing/features/bulk-reprice-ingestion/api/wave-outcomes.ts" &&
       caller.method === "applyBulkListingPriceUpdates"
     )
       return !/\((?:batch|\{ \.\.\.batch, updates: unknownUpdates \})\)/.test(caller.call);
-    return !/listingFormAttempt\(|idempotencyKey|batchId|\.\.\.keyed|\bkeyed\b/.test(evidence);
+    return !/idempotencyKey|batchId|\.\.\.keyed|\bkeyed\b/.test(evidence);
   });
 }
 

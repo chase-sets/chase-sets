@@ -1,14 +1,10 @@
-import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import { z } from "zod";
 import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
-import type { ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import type { ResolvedListingEvidenceRequirements } from "../../listing-evidence-policy/domain/policy";
 import type { EvidenceCoverageResult } from "../domain/evidence-coverage";
 import type { MarketplaceListingFeeLock } from "../domain/fee-lock";
 import type { ListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
 import type { ListingEvidenceReadinessCode } from "../domain/listing-evidence-readiness";
-import type { InventoryCapacityRecoveryBlock, ListingPauseReason } from "../domain/domain";
-import type { MarketplaceCatalogPicture } from "../domain/catalog-picture";
 
 export type MarketplaceListingPhotoAssetRole = "source" | "thumbnail" | "search-card" | "catalog-detail";
 
@@ -65,64 +61,6 @@ export interface MarketplaceListingPublicGalleryImage {
   assets: readonly MarketplaceListingPublicGalleryImageAsset[];
 }
 
-export interface MarketplaceListingListItem {
-  listing_id: string;
-  account_id: string;
-  inventory_item_id: string;
-  catalog_catalog_item_id: string;
-  product_id: string;
-  item_language_code: string | null;
-  item_title: string | null;
-  item_subtitle: string | null;
-  selected_options: readonly { dimensionId: string; optionId: string }[];
-  product_summary: string | null;
-  product_measure_snapshot: ProductMeasureSnapshot | null;
-  graded_card: MarketplaceGradedCardDetails | null;
-  storage_location_name: string | null;
-  ship_from_code: string | null;
-  ship_from_address: AddressSnapshot;
-  price_amount: string;
-  price_currency_code: string | null;
-  listing_stream_version: number | null;
-  marketplace_sales_fee_unit_amount: string | null;
-  seller_net_unit_amount: string | null;
-  shipping_allowance_percentage_bps: number;
-  terms_schedule_id: string | null;
-  terms_agreement_id: string | null;
-  terms_resolved_at: string | null;
-  fee_quote_fingerprint: string | null;
-  fee_locks: readonly MarketplaceListingFeeLock[];
-  quantity_cap: number;
-  follows_stock?: boolean;
-  visible_quantity?: number;
-  max_units_per_order?: number | null;
-  max_units_per_day?: number | null;
-  max_units_per_customer_account?: number | null;
-  evidence_requirements: ListingEvidenceRequirementSnapshot | null;
-  evidence: readonly MarketplaceListingPhoto[];
-  /** The catalog's reference picture of the item, never a photo of the seller's. */
-  catalog_picture?: MarketplaceCatalogPicture | null;
-  status: string;
-  pause_reason?: ListingPauseReason | null;
-  inventory_capacity_recovery_block?: InventoryCapacityRecoveryBlock | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface MarketplaceSellerListingStatusCounts {
-  active: number;
-  draft: number;
-  paused: number;
-  withdrawn: number;
-}
-
-export interface MarketplaceListingBulkActionOutcome {
-  listingId: string;
-  label: string;
-  outcome: "success" | "error";
-  message: string | null;
-}
-
 export interface MarketplaceGradedCardDetails {
   gradingCompany: string;
   grade: string;
@@ -156,10 +94,6 @@ export type MarketplaceListingEvidenceReadiness = Readonly<{
   publicGallery: readonly MarketplaceListingPublicGalleryImage[];
 }>;
 
-export interface MarketplaceListingDetail extends MarketplaceListingListItem {
-  evidence_readiness: MarketplaceListingEvidenceReadiness;
-}
-
 export type MarketplaceListingEvidenceCoverage = Readonly<{
   listingId: string;
   listingStatus: string;
@@ -170,39 +104,6 @@ export type MarketplaceListingEvidenceCoverage = Readonly<{
   coverage: EvidenceCoverageResult;
   updatedAt: string;
 }>;
-
-export interface MarketplaceSellerListingAvailability {
-  account_id: string;
-  status: "available" | "unavailable";
-  disabled_reason_category: string | null;
-  available_again_on: string | null;
-  available_again_at: string | null;
-  disabled_at: string | null;
-  enabled_at: string | null;
-  /** The pending Away Window's start, or null when no window is scheduled. */
-  away_window_starts_at: string | null;
-  away_window_ends_at: string | null;
-  away_window_reason_category: string | null;
-  away_window_scope?: "listings" | "offers" | "both";
-  offers_status?: "available" | "unavailable";
-  offers_available_again_at?: string | null;
-  offers_reason_category?: string | null;
-  updated_at: string;
-}
-
-/**
- * The seller's Order Capacity setting (m127): the maximum number of
- * concurrently Open Orders the account will accept before new order intake
- * pauses. `max_open_orders: null` means unlimited (the default). This is the
- * marketplace-owned source of truth for the cap; the live "N of M" Open Order
- * count that pairs with it is read separately from Ordering, never
- * counted client-side.
- */
-export interface MarketplaceSellerOrderCapacity {
-  account_id: string;
-  max_open_orders: number | null;
-  updated_at: string;
-}
 
 export interface MarketplaceListingFeeLockReportEntry {
   listing_id: string;
@@ -229,57 +130,6 @@ export interface MarketplaceListingFeeLockReportEntry {
   updated_at: string;
 }
 
-export interface MarketplaceMarketSummary {
-  lowest_price_amount: string | null;
-  active_listing_count: number;
-  total_visible_quantity: number;
-}
-
-/** A Listing as any caller may read it: declared key by key, extending no seller type. */
-export interface MarketplaceItemListing {
-  listing_id: string;
-  catalog_catalog_item_id: string;
-  product_id: string;
-  item_title: string | null;
-  item_subtitle: string | null;
-  selected_options: readonly { dimensionId: string; optionId: string }[];
-  product_summary: string | null;
-  graded_card: MarketplaceGradedCardDetails | null;
-  price_amount: string;
-  price_currency_code: string | null;
-  listing_stream_version: number | null;
-  shipping_allowance_percentage_bps: number;
-  max_units_per_order: number | null;
-  max_units_per_day: number | null;
-  max_units_per_customer_account: number | null;
-  status: string;
-  seller_display_name: string | null;
-  visible_quantity: number;
-  /** Buyer-safe evidence gallery. */
-  public_gallery: readonly MarketplaceListingPublicGalleryImage[];
-}
-
-export interface MarketplaceListingInventoryItemOption {
-  item_id: string;
-  catalog_catalog_item_id: string;
-  product_id: string;
-  item_language_code: string | null;
-  item_title: string | null;
-  item_subtitle: string | null;
-  selected_options: readonly { dimensionId: string; optionId: string }[];
-  product_summary: string | null;
-  product_measure_snapshot: ProductMeasureSnapshot | null;
-  graded_card: MarketplaceGradedCardDetails | null;
-  storage_location_id: string;
-  storage_location_name: string;
-  ship_from_code: string;
-  ship_from_address: AddressSnapshot;
-  total_quantity: number;
-  available_quantity: number;
-  acquisition_cost_amount: string | null;
-  acquisition_cost_currency_code: string | null;
-}
-
 export interface MarketplaceAnonymousListingDraftIntent {
   intent_id: string;
   anonymous_owner_id: string;
@@ -300,45 +150,6 @@ export interface MarketplaceAnonymousListingDraftIntent {
   expires_at: string;
   created_at: string;
   updated_at: string;
-}
-
-export interface MarketplaceListingPriceInput {
-  priceAmount: string;
-  priceCurrencyCode: string;
-}
-
-/** The shipped Listing carrier every browser, MCP, Discovery, Checkout and Pricing command sends. */
-export interface MarketplaceListingAttemptInput {
-  idempotencyKey: string;
-  requestHash?: string;
-}
-
-export interface MarketplaceCreateListingInput extends MarketplaceListingPriceInput, MarketplaceListingAttemptInput {
-  inventoryItemId: string;
-  /** Null offers everything in stock, including stock added later. */
-  quantityCap: number | null;
-  purchaseLimits?: Readonly<{
-    maxUnitsPerOrder?: number | null;
-    maxUnitsPerDay?: number | null;
-    maxUnitsPerCustomerAccount?: number | null;
-  }> | null;
-  inventorySnapshot?: unknown;
-  listingIdOverride?: string;
-}
-
-export interface MarketplaceUpdateListingPriceInput
-  extends MarketplaceListingPriceInput, MarketplaceListingAttemptInput {
-  feeQuoteFingerprint?: string | null;
-}
-
-export interface MarketplaceAnonymousListingDraftInput extends MarketplaceListingPriceInput {
-  sourcePath: string;
-  catalogItemId: string;
-  productId: string;
-  selectedOptions: readonly { dimensionId: string; optionId: string }[];
-  productSummary?: string | null;
-  quantityCap: number;
-  purchaseLimits?: MarketplaceCreateListingInput["purchaseLimits"];
 }
 
 export interface MarketplaceListingTermsPreview {
