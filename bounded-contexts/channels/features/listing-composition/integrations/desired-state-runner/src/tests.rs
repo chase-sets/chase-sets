@@ -1,5 +1,5 @@
 use super::compose::*;
-use super::link::{Link, Price, State};
+use super::link::{Link, Price, Report, State, Verdict};
 use super::run::*;
 use super::shape::{canonical, sha256};
 use super::*;
@@ -9,6 +9,7 @@ const CONTRACT: &str = include_str!("../../../../../tests/worker-graph.contract.
 const MANIFEST: &str = include_str!("../../../../../context.json");
 const REACTIONS: &str = include_str!("../../reactions.ts");
 const RUNTIME: &str = include_str!("../../../api/runtime.ts");
+const WANTED: &str = include_str!("../../../../reconciliation/read-model/source.ts");
 
 fn fact(kind: &str, payload: Value) -> Fact {
     Fact {
@@ -908,6 +909,130 @@ fn a_link_holds_what_its_channel_reported() {
 }
 
 #[test]
+fn a_link_manages_the_row_the_seller_already_had() {
+    let ids = [CONNECTION_ID, CHANNEL_LISTING, LISTING_ID];
+    let row = |external: &str| {
+        json!({
+            "connectionId": CONNECTION_ID, "channelListingId": CHANNEL_LISTING,
+            "listingId": LISTING_ID, "inventoryItemId": "itm_1",
+            "externalListingId": external, "externalOfferId": null,
+        })
+    };
+    let (ended, managed) = (
+        "channels.channel-listing.existing-ended",
+        "channels.channel-listing.existing-managed",
+    );
+    let mut link = Link::default();
+    let mut to = |wanted: Option<&str>| {
+        let events = link.manage(ids, "itm_1", wanted).unwrap();
+        assert_eq!(link.external_listing.as_deref(), wanted);
+        (events, link.version)
+    };
+    assert_eq!(to(None), (vec![], 0));
+    assert_eq!(to(Some("row_1")), (vec![(managed, row("row_1"))], 1));
+    assert_eq!(to(Some("row_1")), (vec![], 1));
+    // It gives up the one it has first.
+    let moved = vec![(ended, row("row_1")), (managed, row("row_2"))];
+    assert_eq!(to(Some("row_2")), (moved, 3));
+    assert_eq!(to(None), (vec![(ended, row("row_2"))], 4));
+    assert_eq!(link.state, State::Blocked);
+    let long = "r".repeat(513);
+    for (item, wanted) in [("", "row_1"), ("itm_1", ""), ("itm_1", long.as_str())] {
+        let refused = Link::default().manage(ids, item, Some(wanted));
+        assert_eq!(refused, Err(Stop::Poison));
+    }
+}
+
+/// What an operation sent for the desired state `sequence` reports.
+fn report(operation: &str, sequence: i64, outcome: Value) -> Report {
+    Report {
+        operation: operation.into(),
+        channel_listing: CHANNEL_LISTING.into(),
+        sequence,
+        revision: 3,
+        hash: PUBLISH_HASH.into(),
+        outcome,
+    }
+}
+
+#[test]
+fn a_link_records_an_outcome_once_and_only_for_what_it_shows() {
+    let shown = |external: &str| json!({ "kind": "succeeded", "externalListingId": external });
+    let rejected = || json!({ "kind": "rejected", "code": "conflict" });
+    let said = |link: &Link, report: &Report| link.outcome(CONNECTION_ID, report).unwrap();
+    let pending = Link::load(&[fact(link::DESIRED, desired(1))]).unwrap();
+    let first = report("cop_1", 1, shown("ext_1"));
+    let records = Verdict::Records {
+        event: recorded(1, "identity-and-state-applied"),
+        recompose: true,
+    };
+    assert_eq!(said(&pending, &first), records);
+    assert_eq!(said(&Link::default(), &first), Verdict::Refused);
+    assert_eq!(pending.outcome("con_2", &first), Ok(Verdict::Refused));
+    let changes: [fn(&mut Report); 4] = [
+        |report| report.channel_listing = "cl_2".into(),
+        |report| report.sequence = 2,
+        |report| report.revision = 4,
+        |report| report.hash = UPDATE_HASH.into(),
+    ];
+    for change in changes {
+        let mut other = first.clone();
+        change(&mut other);
+        assert_eq!(said(&pending, &other), Verdict::Refused);
+    }
+    let unnamed = report("cop_1", 1, json!({ "kind": "succeeded" }));
+    let refused = pending.outcome(CONNECTION_ID, &unnamed);
+    assert_eq!(refused, Err(Stop::Poison));
+
+    let mut history = published();
+    history.push(fact(link::DESIRED, desired(3)));
+    let link = Link::load(&history).unwrap();
+    let adopted = |report: &Report| match said(&link, report) {
+        Verdict::Records { event, recompose } => (event["adoption"].clone(), recompose),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(said(&link, &first), Verdict::Unchanged);
+    // The same operation says something new of the desired state it was for.
+    assert_eq!(
+        said(&link, &report("cop_1", 1, rejected())),
+        Verdict::Unchanged
+    );
+    let rebound = report("cop_1", 3, shown("ext_1"));
+    assert_eq!(said(&link, &rebound), Verdict::Refused);
+    let elsewhere = report("cop_2", 3, shown("ext_2"));
+    assert_eq!(said(&link, &elsewhere), Verdict::Refused);
+    assert_eq!(
+        adopted(&report("cop_2", 3, shown("ext_1"))),
+        (json!("identity-and-state-applied"), true)
+    );
+    assert_eq!(
+        adopted(&report("cop_2", 3, rejected())),
+        (json!("none"), false)
+    );
+    assert_eq!(
+        adopted(&report("cop_2", 1, shown("ext_1"))),
+        (json!("identity-adopted"), true)
+    );
+    assert_eq!(
+        said(&link, &report("cop_2", 1, rejected())),
+        Verdict::Unchanged
+    );
+
+    // What was sent before the link gave a listing up does not bring it back.
+    let given_up = [
+        row("managed"),
+        fact(link::DESIRED, desired(2)),
+        row("ended"),
+        fact(link::DESIRED, desired(4)),
+    ];
+    let link = Link::load(&given_up).unwrap();
+    let before = report("cop_1", 2, shown(&"r".repeat(512)));
+    assert_eq!(said(&link, &before), Verdict::Unchanged);
+    let after = report("cop_2", 4, shown("ext_2"));
+    assert!(matches!(said(&link, &after), Verdict::Records { .. }));
+}
+
+#[test]
 fn only_events_the_codec_admits_are_folded() {
     let refused = |event: Fact| assert_eq!(Link::load(&[event]), Err(Stop::Poison));
     refused(fact("channels.channel-listing.renamed", desired(1)));
@@ -1136,6 +1261,21 @@ fn a_desired_state_becomes_its_lanes_operation() {
 }
 
 #[test]
+fn a_change_sent_once_more_is_an_operation_of_its_own() {
+    let mut row = fact(link::DESIRED, desired(1));
+    row.stream = link::stream(CHANNEL_LISTING);
+    let operation = outbound::operation(&row).unwrap();
+    let again = |repair| outbound::repair_id(&operation.desired, repair);
+    assert_eq!(
+        again("resume-7"),
+        "cop_2f815250c7ed61304256d875c07fff5e875fca61"
+    );
+    assert_ne!(again("resume-7"), again("resume-8"));
+    let chosen = outbound::repush_id(&operation.desired, "choice-7");
+    assert_eq!(chosen, "cop_7ed9d9ccd9b2dff801194b42083ab23084bb8b01");
+}
+
+#[test]
 fn the_buffer_is_the_policy_in_force() {
     let value =
         |threshold: i64| json!({ "bufferThresholdUnits": threshold, "bufferHoldbackUnits": 1 });
@@ -1230,13 +1370,17 @@ fn the_statements_are_the_incumbents() {
                 AFFECTED_COUNT,
             ],
         ),
+        (RUNTIME, &[RESERVE, RESERVED]),
         (
             include_str!("../../../../ebay-connection/read-model/listing-matches.ts"),
             &[SCOPE],
         ),
         (
             store,
-            &[LANE, LANE_LOCK, OPERATIONS, SUPERSEDE, REPLACE, ENQUEUE],
+            &[
+                LANE, LANE_LOCK, OPERATIONS, SUPERSEDE, REPLACE, ENQUEUE, LATEST, REPAIR, CURRENT,
+                REPUSH,
+            ],
         ),
     ] {
         let source = plain(source);
@@ -1244,6 +1388,10 @@ fn the_statements_are_the_incumbents() {
             assert!(source.contains(&plain(sql)), "{sql}");
         }
     }
+    let compared = WANTED.split_once("const comparedLinkSql = `").unwrap().1;
+    let compared = compared.split_once("`;").unwrap().0;
+    let wanted = plain(&WANTED.replace("${comparedLinkSql}", compared));
+    assert!(wanted.contains(&plain(EXPECTED)));
     assert!(REACTIONS.contains("{ runId: String(event.data.runId), limit: 100 }"));
     const { assert!(LIMIT == 100) };
 }
@@ -1260,6 +1408,7 @@ fn the_decisions_are_the_incumbents() {
     let csv = include_str!("../../../../tcgplayer-csv/domain/profile.ts");
     let checks = include_str!("../../../../outbound-sync/domain/validation.ts");
     let drafts = include_str!("../../../../publication-port/domain/validation.ts");
+    let store = include_str!("../../../../outbound-sync/api/store.ts");
     for (name, text, pin) in [
         (
             "reactions.ts",
@@ -1288,6 +1437,32 @@ fn the_decisions_are_the_incumbents() {
                 "    resolveChannelPublishableQuantity: async (input) =>\n",
             ),
             "497c7ce25fa9bfc551d120ade4f045d7d6f54ec639e24e900b23e19f3d71a6ec",
+        ),
+        (
+            "an existing listing",
+            between(
+                RUNTIME,
+                "    linkExistingChannelListing: async (input, context) => {\n",
+                "    recordChannelListingPublicationOutcome: async (input, context) => {\n",
+            ),
+            "bd0d560949673b2ba82ee52dbffff8a07e7c288797accec110f07e6cb91a52d9",
+        ),
+        (
+            "an outcome",
+            between(
+                RUNTIME,
+                "    recordChannelListingPublicationOutcomeInTransaction: async (input, context, db) => {\n",
+                "    enqueueChannelListingDesiredStateBackfill: (input, context) =>\n",
+            ),
+            "036558d6ccc2fcd314182943ec2244611d37258b7d8fede8a07b4d184dcec4fa",
+        ),
+        (
+            "an operation's reservation",
+            RUNTIME
+                .split_once("async function reservePublicationOperation(\n")
+                .unwrap()
+                .1,
+            "f403d3c6df1d7807349fce5cee4dd1fcd5f14e60e355e6ac126fea9dee0c48a9",
         ),
         (
             "the facts",
@@ -1366,6 +1541,38 @@ fn the_decisions_are_the_incumbents() {
                 "export function assertPublishListingInput(",
             ),
             "f6fa698848d7a8e16e46583b7675d0fee355c26929722753eaf6a155466ca428",
+        ),
+        (
+            "the change a channel should show",
+            between(
+                WANTED,
+                "export async function readExpectedReconciliationListings(\n",
+                "// eBay listings are compared one by one",
+            ),
+            "db9755cab5ecfd13c9644539e08596c346e660308a1192b809aa5199d25257c7",
+        ),
+        (
+            "mapExpectedListing",
+            WANTED.split_once("function mapExpectedListing(").unwrap().1,
+            "0fd05a31923a6c73dbe14673f0bac5e7b055b534e9308ea82f660b600221747d",
+        ),
+        (
+            "a repair",
+            between(
+                store,
+                "    enqueueReconciliationRepair: async (\n",
+                "    readOutboundOperationsByIds: async (\n",
+            ),
+            "b4102fd7b87646803b8d34b53caf977a162d338d24b05997ebbaf93bc2e20f72",
+        ),
+        (
+            "assertRepairReplay",
+            between(
+                store,
+                "function assertRepairReplay(\n",
+                "function deriveOperationId(",
+            ),
+            "70ca0b40348d1f18eaa940596f216886e5363d1373bfa73b5caae2ca2f8ed829",
         ),
         (
             "payload-digest.ts",

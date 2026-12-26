@@ -5,9 +5,9 @@
   "consumers": {
     "examples/inventory_order_reservation_runner_parity.rs": "4ec9b5ea87edfdc5efb83fd3a2bf38812d7b000864c5a86e59f1f2202afb8650",
     "src/lib.rs": "2706652600ba4d0acd18667ba92b686ffd6b27e83435143509d1b7d9a54f3b56",
-    "src/postgres.rs": "cd5d8760f36455e9666f7c8cc9e04f000a1dafc6d31c07cb7486b153dd676036",
+    "src/postgres.rs": "2c43dd4c811a0ba66461228b804d6a4166b93438eb0d9e1b2d6eb7d32d660275",
     "src/receipt.rs": "293e6dd7d98c13f45877b3e58670af39f01aebd30442fc56a9a18e433a2ac959",
-    "src/stock.rs": "b9571277c2aeb97743d9edce9ce426d944c00e467d5212882c5658344a319c20",
-    "src/tests.rs": "1259f2ac6ed265ddd48b15fd6c3109085a2cae196b84a5f89785f649ff684ab6"
+    "src/stock.rs": "511c12de16f7a1e37a5053b97a6f7fc344507430b845e250137e3c0e3d13305a",
+    "src/tests.rs": "36a4cfea442819d6daabc3ee80de9a77836704b00dd158e0a449841e8addc497"
   }
 }

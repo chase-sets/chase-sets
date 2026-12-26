@@ -1,0 +1,19 @@
+{
+  "dir": "bounded-contexts/channels/features/live-export-snapshot/api/live-export-snapshot-runner",
+  "holds": "Binds the job that works on sellers' TCGplayer Live exports to the shared runner. It keeps each export and the cursor of its connection, has a listing manage the TCGplayer listing its seller already had, lets a stopped listing go on, and records what an ended manual sync still holds. The SKU read port, the live export checker and the inbound clamp releaser write in Inventory and Marketplace.",
+  "manifest": "3daa7fdb25106746f5c2e9b11d9cfe98c66c03a458d4af6e1df16cc3568b0b32",
+  "consumers": {
+    "examples/channels_live_export_snapshots_parity.rs": "b1e42d961b4c5314dd7b8525c846891356433e3845ddb6f0da5a606837781e0b",
+    "src/checkpoint.rs": "5a5b35c4cd5acf2f27a71237d9fc9f80db512c4d1fa802148250a4743abfc137",
+    "src/lib.rs": "c745105d9aeb91a6e474cbd0d47c8259bf7c4498d3861867fbc25948d1b8dbaa",
+    "src/links.rs": "9358370d61222749656f371cb387e48cee3f6d26d930db3eac551383cc08ae63",
+    "src/policy.rs": "eb53e07aa6d3c8cb254d1e6552b474bd52237015709912273302aec2e0e7e654",
+    "src/postgres.rs": "2624ecbc1bc34bfe98ef117f8d45dcbbf9e9e4b1015005c0be94f4221a228ba6",
+    "src/postgres/exports.rs": "d5a116aa7f0c95562a23315b3a893d90c13903f1eb7285d56374922d77bd6408",
+    "src/postgres/linking.rs": "27687d38223019d1952737e72ffe5ad196b289d14e9121d2d361d13b91b9daa2",
+    "src/postgres/releasing.rs": "7c101bd405408870b8108d908e151b15643bbc108f7623f2120ccbb48a9ff076",
+    "src/postgres/resuming.rs": "e130579e7bc399c0b93f0f279d6cdefefb176347d6c49d6dc76ea8bdfa53900c",
+    "src/snapshot.rs": "1d70b3dec485afca5d6a22fbb4f0f32af8d3cc96e890cdc216eed070f70920dd",
+    "src/tests.rs": "5eba1e64636bba0ebf91fb22479206be4c84d133ef540a0febbb1635c7617a26"
+  }
+}

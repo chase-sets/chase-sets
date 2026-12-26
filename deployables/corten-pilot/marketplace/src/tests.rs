@@ -15194,6 +15194,8 @@ async fn an_item_the_catalog_no_longer_offers_cannot_be_listed_or_stocked() {
     let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert_eq!((text(&html).matches(says).count(), create_calls(&pilot)), (1, 0), "said once: {html}");
+    let alert = html.split_once(r#"role="alert">"#).expect("the refusal is announced").1.split_once("</p>").unwrap().0;
+    assert!(text(alert).contains(says), "the refusal at the top gives the reason: {html}");
 
     let (_, _, html) = pilot.send(get("/account/inventory?choose=cat_retired", Some("seller"))).await;
     assert!(text(&html).contains(says), "{html}");
@@ -26441,6 +26443,8 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
     assert!(text(&html).contains("Waiting on you Urgent") && html.contains("Due in "), "it is urgent for who has to act: {html}");
     assert!(html.contains("Seller allocation: $0.00. Chase Sets is covering $25.00."), "{html}");
     assert!(html.contains("Platform coverage does not by itself establish seller fault."), "{html}");
+    let covered = text(&html).to_lowercase();
+    assert!(!covered.contains("reserve") && !covered.contains("insurance"), "it is not described as either: {covered}");
     assert!(
         html.contains("No action is needed right now.") && !html.contains("Open return label"),
         "the label is the buyer's: {html}"
@@ -28692,6 +28696,7 @@ async fn an_import_whose_answer_was_lost_is_looked_up_and_never_sent_again() {
         assert_eq!(status, StatusCode::CONFLICT, "{html}");
         let shown = text(&html);
         assert!(shown.contains("We couldn’t confirm your upload") && !shown.contains("Import failed"), "{shown}");
+        assert_eq!(html.matches(" autofocus").count(), 1, "the warning takes the focus: {html}");
         assert!(shown.contains("Recent imports") && html.contains(r#"href="/account/inventory/imports" data-reload"#), "{html}");
         assert!(html.contains("sku\nlost</textarea>"), "the pasted rows are kept: {html}");
 
@@ -28699,6 +28704,7 @@ async fn an_import_whose_answer_was_lost_is_looked_up_and_never_sent_again() {
         assert_eq!(status, StatusCode::CONFLICT, "{html}");
         let shown = text(&html);
         assert!(shown.contains("We couldn’t confirm this import") && !shown.contains("Import failed"), "{shown}");
+        assert_eq!(html.matches(" autofocus").count(), 1, "the warning takes the focus: {html}");
         assert!(html.contains(r#"href="/account/inventory/imports/imb_big" data-reload"#), "{html}");
         let form =
             html.split_once(r#"action="/account/inventory/imports/imb_big/commit""#).unwrap().1.split_once("</form>").unwrap().0;
@@ -28908,7 +28914,8 @@ async fn a_row_cannot_be_fixed_with_an_item_the_catalog_no_longer_offers() {
     let (status, _, html) = pilot.send(post(&format!("{IMPORTS_SCREEN}/imb_1/rows/row_2/resolve"), "seller", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("in the catalog right now.") && !shown.contains("Choose every product option"), "{shown}");
+    assert_eq!(shown.matches("in the catalog right now.").count(), 1, "said once: {shown}");
+    assert!(!shown.contains("Choose every product option"), "{shown}");
     assert!(!import_calls(&pilot).iter().any(|c| c.path.ends_with("/resolve")), "not sent");
 }
 
@@ -29540,6 +29547,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_ext_waiting"
         | "conn_ext_expired"
         | "conn_ext_down"
+        | "conn_ext_odd"
         | "conn_ext_refused"
         | "conn_ext_raced"
         | "conn_ext_orphaned"
@@ -29797,6 +29805,7 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
         }
         ("GET", "", "conn_ext_waiting") => detail("code", Some("2026-12-21T15:10:00.000Z"), None, None),
         ("GET", "", "conn_ext_expired") => detail("expired", Some("2026-12-21T14:00:00.000Z"), None, None),
+        ("GET", "", "conn_ext_odd") => detail("suspended", None, None, None),
         ("GET", "", "conn_ext_raced") if asked => detail("paired", Some("2026-12-21T14:00:00.000Z"), None, None),
         ("GET", "", _) => detail("unpaired", None, None, None),
         ("POST", "/code", "conn_ext_refused") => refused(StatusCode::FORBIDDEN, "authorization-refused"),
@@ -31299,10 +31308,12 @@ async fn extension_pairing_shows_channels_state_and_offers_pairing_only_when_not
     assert!(text(&html).contains("Resume this connection to pair your extension."), "{html}");
     assert!(!html.contains(&form("conn_paused")), "{html}");
     // An unread pairing offers nothing, as asking again would replace a pairing.
-    let (status, _, html) = pilot.send(get("/account/channels/conn_ext_down", Some("channeler"))).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("pairing could not be loaded. Refresh to try again."), "{html}");
-    assert!(!html.contains(&form("conn_ext_down")), "{html}");
+    for unread in ["conn_ext_down", "conn_ext_odd"] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{unread}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(text(&html).contains("pairing could not be loaded. Refresh to try again."), "{unread}: {html}");
+        assert!(!html.contains(&form(unread)), "{unread}: {html}");
+    }
 }
 
 /// The script's request to this browser's extension, as the panel names it.

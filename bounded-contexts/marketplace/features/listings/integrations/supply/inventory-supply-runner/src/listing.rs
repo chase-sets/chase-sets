@@ -228,8 +228,13 @@ impl Listing {
         self.block = None;
     }
 
+    /// Whether it is paused, and for this reason.
+    pub fn paused_for(&self, reason: &str) -> bool {
+        self.reason.as_ref().and_then(Value::as_str) == Some(reason)
+    }
+
     fn capacity_paused(&self) -> bool {
-        self.reason.as_ref().and_then(Value::as_str) == Some(CAPACITY)
+        self.paused_for(CAPACITY)
     }
 
     /// Whether this is a listing a shortage paused, which more stock can bring
