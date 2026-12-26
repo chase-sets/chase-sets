@@ -1216,6 +1216,8 @@ async fn render(
     let shown = Place { after_write: None, ..place.clone() };
     let mut screen = Screen::new(reads, place, error);
     screen.ambiguous = matches!(answer, Answer::Ambiguous) || start_ambiguous;
+    // A payment may already have started, so the page does not say the orders wait for one.
+    screen.notice = screen.notice.take().filter(|n| !screen.ambiguous || !matches!(n, Notice::AwaitingPayment));
     match answer {
         Answer::Short(lines) => screen.run_short(&lines),
         Answer::Contact(ContactStop::Attempt(attempt)) => screen.contact_attempt = Some(attempt),
