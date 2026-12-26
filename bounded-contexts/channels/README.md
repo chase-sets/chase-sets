@@ -481,7 +481,11 @@ parser. Missing or empty configuration keeps credential-free TCGplayer and
 migration-only bootstrap working; requested custody is unavailable. Malformed
 present configuration fails runtime startup. Write uses only the active key;
 read uses only the persisted key ID. A missing key or failed authentication leaves
-the row intact and unavailable. Errors contain bounded codes, never token bytes.
+the row intact and unavailable. Only what no key can cure is `damaged`: a ciphertext
+of an impossible length, or contents that do not decode after the envelope opened.
+For a damaged eBay credential the renewal job stops and the seller is asked to renew
+access; for an unavailable one it keeps the attempt and asks nothing. Errors contain
+bounded codes, never token bytes.
 
 The secret resolver requires an injected object-identity capability and its exact
 account/provider/environment/connection binding, plus the expected reference and

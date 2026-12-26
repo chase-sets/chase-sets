@@ -21,21 +21,25 @@ export async function retireCredentialRefresh(db: PgQueryable, connectionId: str
   await db.query("DELETE FROM channels_ebay_credential_refresh WHERE connection_id=$1", [connectionId]);
 }
 
+/** Without tokens the stored credential is damaged, so there is nothing to renew it with. */
 export async function scheduleCredentialRefresh(
   db: PgQueryable,
   envelope: ChannelCredentialEnvelope,
-  tokens: ChannelOAuthTokenSet,
+  tokens: ChannelOAuthTokenSet | null,
   context: EventStoreContext,
   completedAt: Date,
   prior?: RefreshClaim,
 ) {
-  const dueAt = prior
-    ? credentialDueAt(tokens, completedAt)
-    : admitsCredentialLifetime(tokens)
-      ? new Date(
-          Date.parse(tokens.accessExpiresAt!) - ebayCredentialMaintenancePolicy.defaultValue.refreshLeadSeconds * 1000,
-        )
-      : null;
+  const dueAt = !tokens
+    ? null
+    : prior
+      ? credentialDueAt(tokens, completedAt)
+      : admitsCredentialLifetime(tokens)
+        ? new Date(
+            Date.parse(tokens.accessExpiresAt!) -
+              ebayCredentialMaintenancePolicy.defaultValue.refreshLeadSeconds * 1000,
+          )
+        : null;
   const sameGeneration = prior && Number(prior.token_generation) === envelope.tokenGeneration;
   const cycle = sameGeneration ? Number(prior.schedule_generation) + 1 : 1;
   if (!Number.isSafeInteger(cycle)) throw new Error("ebay-refresh-cycle-exhausted");
@@ -57,6 +61,15 @@ export async function scheduleCredentialRefresh(
     ],
   );
   return dueAt !== null;
+}
+
+/** Chase Sets gave up renewing this Connection's access: only the seller can renew it, on eBay. */
+export async function credentialRenewalStopped(db: PgQueryable, connectionId: string): Promise<boolean> {
+  const stopped = await db.query(
+    "SELECT 1 FROM channels_ebay_credential_refresh WHERE connection_id=$1 AND last_outcome IN ('terminal','exhausted')",
+    [connectionId],
+  );
+  return stopped.rows.length > 0;
 }
 
 export function createRefreshSchedule(pool: PgTransactionalPool, now: () => Date) {

@@ -83,6 +83,51 @@ describe("ebay-credential-refresh-outcomes", () => {
       },
     );
 
+    it.each(["without a schedule", "that is due"])(
+      "asks a seller to renew access once when their credential %s is damaged, and renews the others",
+      async (kind) => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const r = await twoSellers();
+        const target = { accountId: f.owner, connectionId: r.troubled };
+        expect(await r.service.detail(target)).toMatchObject({ renewalNeeded: false });
+        await f.damage(r.troubled);
+        if (kind === "without a schedule")
+          await f.db().query("DELETE FROM channels_ebay_credential_refresh WHERE connection_id=$1", [r.troubled]);
+        f.advance(5400);
+        // A key that is missing says nothing about the credential, damaged or not.
+        const withoutKey = f.restart(r.provider, { ...keys("new"), keys: new Map([["new", Buffer.alloc(32, 2)]]) });
+        await expect(withoutKey.sweep()).rejects.toMatchObject({ code: "unavailable" });
+        expect(await f.observations()).toEqual([]);
+        expect(await r.service.detail(target)).toMatchObject({ renewalNeeded: false });
+        warn.mockClear();
+        f.advance(60);
+
+        await r.maintenance.sweep();
+        expect(await r.row(r.troubled)).toMatchObject({ attempt: kind === "that is due" ? 1 : 0, due_at: null });
+        expect(await r.row(r.troubled)).toMatchObject({ lease_id: null, last_outcome: "terminal" });
+        expect(await r.row(r.healthy)).toMatchObject({ schedule_generation: "2", last_outcome: "succeeded" });
+        expect(r.provider.refresh).toHaveBeenCalledOnce();
+        expect(await r.service.detail(target)).toMatchObject({ renewalNeeded: true });
+        const open = "SELECT connection_id,reason_code FROM channel_connection_attention WHERE resolved_at IS NULL";
+        expect((await f.db().query(open)).rows).toEqual([{ connection_id: r.troubled, reason_code: "credential" }]);
+        expect(warn.mock.calls).toEqual([[expect.any(String), { connectionId: r.troubled }]]);
+
+        const observed = await f.observations();
+        expect(await r.maintenance.sweep()).toBe(0);
+        expect(await f.observations()).toEqual(observed);
+        expect(warn).toHaveBeenCalledOnce();
+        warn.mockRestore();
+
+        await r.service.callback(f.owner, await f.authorize(r, f.owner, r.troubled), "synthetic-code", f.context());
+        expect(await r.row(r.troubled)).toMatchObject({ token_generation: "2", last_outcome: "never" });
+        expect(await r.service.detail(target)).toMatchObject({ renewalNeeded: false });
+        f.advance(5400);
+        await r.maintenance.sweep();
+        expect(await r.row(r.troubled)).toMatchObject({ last_outcome: "succeeded" });
+        expect((await f.db().query(open)).rows).toEqual([]);
+      },
+    );
+
     it("renews the others when an answer cannot be saved, and saves that one on a later sweep", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const r = await twoSellers();

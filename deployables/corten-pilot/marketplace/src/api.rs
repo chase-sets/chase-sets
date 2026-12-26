@@ -11690,6 +11690,8 @@ pub struct EbayConnection {
     /// `pending-setup`, `active`, `paused` or `disconnected`.
     pub status: String,
     pub authorization_available: bool,
+    /// Channels stopped renewing its access, so the seller has to.
+    pub renewal_needed: bool,
     /// What the connection's eBay orders show; `None` without `orders.view`.
     pub sales: Option<EbaySales>,
 }
