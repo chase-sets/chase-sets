@@ -776,7 +776,7 @@ async function main(argv) {
     if (!tfplanJsonPath) {
       throw new Error("Usage: node ./scripts/terraform-plan-inspection.mjs list-destructive-changes <tfplan-json>");
     }
-    for (const change of destructiveResourceChanges(JSON.parse(readFileSync(tfplanJsonPath, "utf8")))) {
+    for (const change of destructiveResourceChanges(readTerraformPlanJson(tfplanJsonPath))) {
       console.log(change.address);
     }
     return;
@@ -789,7 +789,7 @@ async function main(argv) {
         "Usage: node ./scripts/terraform-plan-inspection.mjs fingerprint-destructive-changes <tfplan-json>",
       );
     }
-    const changes = destructiveResourceChanges(JSON.parse(readFileSync(tfplanJsonPath, "utf8")));
+    const changes = destructiveResourceChanges(readTerraformPlanJson(tfplanJsonPath));
     console.log(destructiveChangesApprovalFingerprint(changes));
     return;
   }
