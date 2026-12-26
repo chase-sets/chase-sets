@@ -270,7 +270,9 @@ without a wait, and the pass goes on to other accounts.
 
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
 is on or off. Payments records it for its own operators. No command edits
-a lot, so the operator posts a debit Wallet Adjustment for the refunded amount.
+a lot, so the operator posts a debit Wallet Adjustment for the refunded amount. It comes from
+available balance, so the account can show a negative balance, with payouts blocked, until earnings
+cover it.
 
 ### Turning it off again
 
