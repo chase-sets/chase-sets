@@ -1707,7 +1707,6 @@ async function checkoutAwaitingPayment(js, theme, forcedColors = "none") {
   await visit(page, "/checkout/buy/session/chk_ordered");
   await assertCheckoutRouteFrame(page, "Pay now");
   await assertCheckoutRouteWidths(page);
-  if (forcedColors === "active") await assertCheckoutForcedColors(page, "Pay now");
   await expect(page.getByRole("heading", { name: "Checkout details" })).toBeVisible();
   await expect(page.getByText("7 Kept Street", { exact: false })).toBeVisible();
   await expect(page.locator('[data-step="delivery"], [data-step="shipping"]')).toHaveCount(0);
@@ -1732,6 +1731,8 @@ async function checkoutAwaitingPayment(js, theme, forcedColors = "none") {
   await page.waitForURL(/paymentMethodCategory=bank-account/);
   await expect(bar.locator(".checkout-page__amount")).toHaveText("$623.12");
   await expect(pay).toBeVisible();
+  // Pay now takes focus only here: a card's waits for Stripe's fields, which this run has not.
+  if (forcedColors === "active") await assertCheckoutForcedColors(page, "Pay now");
   await page.context().close();
 }
 
