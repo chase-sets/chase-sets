@@ -1,7 +1,5 @@
-//! The item page's buy writes (marketplace's item action, bounded-contexts/discovery/support/
-//! route-support/item-detail/action.ts): add the listing shown or the product chosen to the buy
-//! cart, buy the best match (add it, then the cart), and buy the listing shown now (a checkout
-//! session).
+//! The item page's buy writes: add the listing shown or the product chosen to the buy cart, buy the
+//! best match (add it, then the cart), and buy the listing shown now (a checkout session).
 //!
 //! Each is a plain form posted with the page's address (the choices it was drawn with), the
 //! product and the listing the rail showed, the quantity and an attempt (`SubmitKey`). The pilot

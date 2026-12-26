@@ -1,8 +1,7 @@
-//! marketplace-web's offline page (`routes/offline.tsx`, a narrow `Page` with
-//! `MarketplaceEmptyState` and its trust cue): what cannot be shown, why the account's records are
-//! safe, and Try again. The service worker answers a navigation it cannot make with this page under
-//! the address asked for, so Try again is a link to that address (`href=""`): it loads it again
-//! with or without a script, where marketplace's button calls `location.reload()`.
+//! The marketplace's offline page: what cannot be shown, why the account's records are safe, and
+//! Try again. The service worker answers a navigation it cannot make with this page under the
+//! address asked for, so Try again is a link to that address (`href=""`): it loads it again with or
+//! without a script.
 use corten::prelude::*;
 
 use crate::text::SiteMsg;

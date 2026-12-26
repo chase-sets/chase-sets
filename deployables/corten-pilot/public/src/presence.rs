@@ -1,8 +1,6 @@
-//! The Public Presence API's calls the home page makes, with no session: the public policy values
-//! (`features/help/integrations/public-policy-values-client.ts`), the promo bar's messages and the
-//! waitlist counter (which public-web's shell reads from the browser), and a waitlist signup
-//! (`submitWaitlistSignup`); and the welcome page's: a signup's referral summary and its
-//! cohort-quality saves, which public-web's page makes from the browser.
+//! The Public Presence API's calls the home page makes, with no session: the public policy values,
+//! the promo bar's messages, the waitlist counter and a waitlist signup; and the welcome page's: a
+//! signup's referral summary and its cohort-quality saves.
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
