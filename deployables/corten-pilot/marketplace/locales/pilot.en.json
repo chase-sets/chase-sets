@@ -159,7 +159,7 @@
     "missing_cost_other": "{count} have a card whose cost isn't known here",
     "limited": "Only the newest {count} sales in this period are counted.",
     "how": "How this is worked out",
-    "how_note": "The order total, less refunds, fees, postage and what the cards cost you. Postage is what you paid for labels here, or what a stamped letter costs you. Your oldest stock counts as sold first. Cancelled orders are left out. For eBay, the total leaves out the sales tax eBay collects, and the fees are the ones eBay reports on the order. For Chase Sets, the total is the items and the shipping paid to you, the fees are the sales fee and your part of Order Protection, and an order counts once it ships.",
+    "how_note": "The order total, less refunds, fees, postage and what the cards cost you. Postage is what you paid for labels here, or what a stamped letter costs you. Your oldest stock counts as sold first. Cancelled orders are left out. For eBay, the total leaves out the sales tax eBay collects, and the fees are the ones eBay reports on the order. For Chase Sets, the total is the items and the shipping paid to you, the fees are the sales fee and your part of Order Protection, and an order counts once its cards have left your stock here.",
     "how_estimate": "It's an estimate when you estimated what a card cost or when a stamped letter was counted. It's also an estimate after a refund, because fees can still change and cards can come back.",
     "stamp_title": "Stamped letters",
     "stamp_ask_one": "{count} shipped sale has no label from here and could have gone out with a stamp. Enter what one letter costs you, and it counts as that sale's postage.",

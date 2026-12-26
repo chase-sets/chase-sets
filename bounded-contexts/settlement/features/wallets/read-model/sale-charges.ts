@@ -24,12 +24,14 @@ export async function readSaleCharges(
       asked,
     ),
     // A shipment uses one label. While two are without a refund answer, one was given up and its postage may
-    // still come back. A label the wallet was never charged for has no price known here.
+    // still come back. A label whose refund was refused stays paid, and one the wallet was never charged for
+    // has no price known here.
     db.query<{ order_id: string; cents: number | null }>(
       `SELECT order_id, CASE WHEN bool_and(settled) THEN sum(cents)::int END AS cents
          FROM (SELECT source.order_id, source.shipment_id,
-                      bool_and(label.outcome = 'debit-posted') AND count(*) FILTER (
-                        WHERE label.refund_ledger_entry_id IS NULL AND label.refund_status IS NULL) = 1 AS settled,
+                      bool_and(label.outcome = 'debit-posted') AND bool_or(label.refund_ledger_entry_id IS NULL)
+                        AND count(*) FILTER (
+                          WHERE label.refund_ledger_entry_id IS NULL AND label.refund_status IS NULL) <= 1 AS settled,
                       sum(label.postage_amount_cents) FILTER (WHERE label.refund_ledger_entry_id IS NULL) AS cents
                  FROM settlement_order_fulfillment_sources source
                  JOIN settlement_marketplace_label_postage label USING (shipment_id)

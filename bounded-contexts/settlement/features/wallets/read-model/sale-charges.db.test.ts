@@ -53,7 +53,7 @@ describeDb("what an order took from its seller's wallet", () => {
     );
   }
 
-  type Label = Readonly<{ cents: number | null; refund?: "requested" | "refunded" }>;
+  type Label = Readonly<{ cents: number | null; refund?: "rejected" | "refunded" }>;
   async function ship(orderId: string, shipmentId: string, labels: readonly Label[]) {
     await pool.query(
       `INSERT INTO settlement_order_fulfillment_sources (
@@ -102,19 +102,25 @@ describeDb("what an order took from its seller's wallet", () => {
     await ship("ord_two", "shp_two_b", [{ cents: 250, refund: "refunded" }, { cents: 300 }]);
     // Neither label was given back, so one of them was given up and its postage may still return.
     await ship("ord_both", "shp_both", [{ cents: 501 }, { cents: 501 }]);
-    await ship("ord_asked", "shp_asked", [{ cents: 501, refund: "requested" }]);
+    // A refused refund leaves its label paid, whether it was used after all or replaced.
+    await ship("ord_refused", "shp_refused", [{ cents: 501, refund: "rejected" }]);
+    await ship("ord_replaced", "shp_replaced", [{ cents: 501, refund: "rejected" }, { cents: 300 }]);
+    await ship("ord_returned", "shp_returned", [{ cents: 501, refund: "refunded" }]);
     await ship("ord_uncharged", "shp_uncharged", [{ cents: null }]);
     await ship("ord_part", "shp_part_a", [{ cents: 501 }]);
     await ship("ord_part", "shp_part_b", [{ cents: null }]);
 
-    const charges = await read("ord_one", "ord_two", "ord_both", "ord_asked", "ord_uncharged", "ord_part");
-    expect([...charges].map(([orderId, { postage }]) => [orderId, postage])).toEqual([
+    const expected: readonly (readonly [string, number | null])[] = [
       ["ord_one", 501],
       ["ord_two", 801],
       ["ord_both", null],
-      ["ord_asked", null],
+      ["ord_refused", 501],
+      ["ord_replaced", 801],
+      ["ord_returned", null],
       ["ord_uncharged", null],
       ["ord_part", null],
-    ]);
+    ];
+    const charges = await read(...expected.map(([orderId]) => orderId));
+    expect([...charges].map(([orderId, { postage }]) => [orderId, postage])).toEqual(expected);
   });
 });
