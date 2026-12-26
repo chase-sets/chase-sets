@@ -63,8 +63,8 @@ from the failed payment's event, and paying again cancels the failed payment wit
 An answer that does not name this payment settles nothing: the payment stays uncertain and nothing is sent again.
 
 A declined saved card ends the same way when the webhook or the scheduled check records the decline before the answer is
-handled. When the answer comes first, the payment is recorded as rejected (`payments.payment.provider-rejected.v1`) and
-the request is refused.
+handled. When the answer comes first, or the scheduled check gets it by asking again, the payment is recorded as
+rejected (`payments.payment.provider-rejected.v1`). A buyer still waiting for that answer has the request refused.
 
 ### Card-Decline Admission
 
