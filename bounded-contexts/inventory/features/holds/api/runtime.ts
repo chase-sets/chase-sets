@@ -16,6 +16,7 @@ import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
 import { InventoryDomainError, normalizeLabel, type InventoryHoldId } from "../../../support/runtime-support/common";
 import { loadAuthoritativeInventoryStockSnapshot } from "../../../support/runtime-support/stock-snapshot";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
+import { withInventoryMutationTargetAccount } from "../../../support/runtime-support/mutation-attempt";
 import { foldInventoryStockHold } from "../../../support/runtime-support/stock-history";
 import {
   decideInventoryItem,
@@ -33,7 +34,7 @@ import {
   type InventoryHoldState,
 } from "../domain/domain";
 import { buildInventoryHoldProjectionHandlers } from "../read-model/projection";
-import { getInventoryCheckoutHold, getInventoryHold } from "../read-model/queries";
+import { getInventoryCheckoutHold, getInventoryHold, listDueInventoryCheckoutHolds } from "../read-model/queries";
 
 export type InventoryHoldPlacementParams = Readonly<{
   holdId?: InventoryHoldId | null;
@@ -101,6 +102,17 @@ export class InventoryHoldPlacementError extends InventoryDomainError {
   }
 }
 
+/** A checkout hold a sweep could not end. The next one tries it again. */
+export type InventoryCheckoutHoldSweepProblem = Readonly<{ holdId: string; detail: string }>;
+
+export type InventoryCheckoutHoldSweepResult = Readonly<{
+  checked: number;
+  expired: number;
+  /** Ended, extended or changed since the read model listed them. */
+  skipped: number;
+  problems: readonly InventoryCheckoutHoldSweepProblem[];
+}>;
+
 export type InventoryHoldServices = Readonly<{
   commandHandler: CommandHandler<InventoryHoldCommand, InventoryHoldState, InventoryHoldEvent>;
   planCreateHold: (
@@ -138,6 +150,15 @@ export type InventoryHoldServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<readonly { holdId: string; version: number }[]>;
+  /**
+   * Ends every seller's lapsed checkout holds, each under its own seller's account. A checkout
+   * nobody comes back to is ended only by this: `expireDueCheckoutHolds` runs when another
+   * checkout asks the same seller for stock.
+   */
+  sweepDueCheckoutHolds: (
+    params: Readonly<{ now?: string; limit?: number }>,
+    context: EventStoreContext,
+  ) => Promise<InventoryCheckoutHoldSweepResult>;
   extendCheckoutHold: (
     params: Readonly<{
       accountId: string;
@@ -195,6 +216,28 @@ export function createInventoryHoldRuntime(deps: InventoryRuntimeDeps): Inventor
       itemCodec,
     });
   };
+
+  /**
+   * The seller account of a checkout hold whose time is up, or null when there is nothing to end.
+   * The hold's own stream decides: the read model can still list one that has ended or was extended.
+   */
+  const lapsedCheckoutHoldAccount = async (holdId: string, now: string): Promise<AccountId | null> => {
+    const { state } = await repository.load(`inventory.hold-${holdId}`);
+    return state.id !== null &&
+      state.status === "active" &&
+      state.purpose === "checkout" &&
+      state.expiresAt !== null &&
+      Date.parse(state.expiresAt) <= Date.parse(now)
+      ? state.accountId
+      : null;
+  };
+
+  const expireCheckoutHold = (holdId: string, expiredAt: string, context: EventStoreContext) =>
+    commandHandler({
+      streamId: `inventory.hold-${holdId}`,
+      command: { type: "ExpireInventoryHold", expiredAt },
+      context,
+    });
 
   const planCreateHold = async (
     params: InventoryHoldPlacementParams,
@@ -414,46 +457,50 @@ export function createInventoryHoldRuntime(deps: InventoryRuntimeDeps): Inventor
     },
     expireDueCheckoutHolds: async (params, context) => {
       const now = params.now ?? new Date().toISOString();
-      const limit = Math.max(1, Math.min(500, Math.trunc(params.limit ?? 100)));
-      const due = await deps.db.query<{ hold_id: string }>(
-        `SELECT hold_id
-         FROM inventory_holds
-         WHERE status = 'active'
-           AND purpose = 'checkout'
-           AND expires_at IS NOT NULL
-           AND expires_at <= $1
-           AND ($3::text IS NULL OR account_id = $3)
-         ORDER BY expires_at ASC, hold_id ASC
-         LIMIT $2`,
-        [now, limit, params.accountId ?? null],
-      );
+      const due = await listDueInventoryCheckoutHolds(deps.db, {
+        now,
+        limit: params.limit ?? 100,
+        accountId: params.accountId ?? null,
+      });
       const expired: { holdId: string; version: number }[] = [];
 
-      for (const row of due.rows) {
-        const expire = (childContext: EventStoreContext) =>
-          commandHandler({
-            streamId: `inventory.hold-${row.hold_id}`,
-            command: {
-              type: "ExpireInventoryHold",
-              expiredAt: now,
-            },
-            context: childContext,
-          });
+      for (const holdId of due) {
+        if ((await lapsedCheckoutHoldAccount(holdId, now)) === null) continue;
         const result =
           deps.mutationChild && params.accountId
             ? await deps.mutationChild(
                 `expire-${expired.length}`,
                 "hold-release",
-                row.hold_id,
-                { accountId: params.accountId, holdId: row.hold_id, releaseReason: "checkout-expired" },
+                holdId,
+                { accountId: params.accountId, holdId, releaseReason: "checkout-expired" },
                 context,
-                expire,
+                (childContext) => expireCheckoutHold(holdId, now, childContext),
               )
-            : await expire(context);
-        expired.push({ holdId: row.hold_id, version: result.version });
+            : await expireCheckoutHold(holdId, now, context);
+        expired.push({ holdId, version: result.version });
       }
 
       return expired;
+    },
+    sweepDueCheckoutHolds: async (params, context) => {
+      const now = params.now ?? new Date().toISOString();
+      const due = await listDueInventoryCheckoutHolds(deps.db, { now, limit: params.limit ?? 500, accountId: null });
+      const counts = { expired: 0, skipped: 0 };
+      const problems: InventoryCheckoutHoldSweepProblem[] = [];
+      for (const holdId of due) {
+        try {
+          const accountId = await lapsedCheckoutHoldAccount(holdId, now);
+          if (accountId !== null) {
+            await expireCheckoutHold(holdId, now, withInventoryMutationTargetAccount(context, accountId));
+          }
+          counts[accountId === null ? "skipped" : "expired"] += 1;
+        } catch (error) {
+          // The longest lapsed come first on every pass, so one that keeps failing must not end it.
+          if (isConcurrencyConflict(error)) counts.skipped += 1;
+          else problems.push({ holdId, detail: sweepProblemOf(error) });
+        }
+      }
+      return { checked: due.length, ...counts, problems };
     },
     extendCheckoutHold: async (params, context) => {
       const hold = await getInventoryHold(deps.db, params.holdId, params.accountId);
@@ -636,6 +683,14 @@ async function consumeInventoryHoldAtomically(
     newEvents: holdEvents,
     storedEvents,
   };
+}
+
+/** Fixed words only: `assertNever` puts a whole event in its message. */
+function sweepProblemOf(error: unknown): string {
+  if (error instanceof InventoryDomainError) {
+    return error.message.startsWith("Unhandled variant") ? "unhandled variant" : error.message;
+  }
+  return error instanceof Error ? error.name : "unknown";
 }
 
 function isConcurrencyConflict(error: unknown) {

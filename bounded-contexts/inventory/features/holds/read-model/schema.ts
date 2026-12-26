@@ -1,5 +1,13 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 
+/** Finds lapsed checkout holds across sellers, longest lapsed first. */
+const checkoutExpiryIndex = `CREATE INDEX IF NOT EXISTS inventory_holds_checkout_expiry_idx
+  ON inventory_holds (expires_at, hold_id) WHERE status = 'active' AND purpose = 'checkout'`;
+const checkoutExpiryIndexMigration = checkoutExpiryIndex.replace(
+  "CREATE INDEX IF NOT EXISTS",
+  "CREATE INDEX CONCURRENTLY IF NOT EXISTS",
+);
+
 export const inventoryHoldSchemaSql = `
 CREATE TABLE IF NOT EXISTS inventory_holds (
   hold_id text PRIMARY KEY,
@@ -34,6 +42,8 @@ CREATE INDEX IF NOT EXISTS inventory_holds_account_idx
 
 CREATE INDEX IF NOT EXISTS inventory_holds_item_idx
   ON inventory_holds (item_id, status);
+
+${checkoutExpiryIndex};
 `;
 
 export const inventoryHoldSchemaMigrations: readonly BcSchemaMigration[] = [
@@ -107,5 +117,13 @@ export const inventoryHoldStockHistorySchemaMigrations: readonly BcSchemaMigrati
        WHERE stream_context_name = 'inventory' AND stream_category = 'inventory.hold'
          AND event_type = 'inventory.hold.placed' AND NOT (payload ? 'itemId');`,
     ],
+  },
+];
+
+export const inventoryHoldCheckoutExpirySchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261226_inventory_hold_checkout_expiry_index",
+    description: "Index active checkout Holds by expiry, to end the ones nobody came back to.",
+    statements: [checkoutExpiryIndexMigration],
   },
 ];

@@ -819,6 +819,104 @@ describe("inventory api", () => {
     ).resolves.toBe(0);
   });
 
+  it("sweeps every seller's lapsed checkout holds and leaves one that was extended", async () => {
+    const now = "2026-07-07T00:01:00.000Z";
+    const sellers = ["acc_inventory", "acc_sweep_other"].map((accountId) => ({
+      accountId: accountId as never,
+      context: { ...inventoryContext, audit: { ...inventoryContext.audit, forAccountId: accountId as never } },
+    }));
+    const placeHold = async (seller: (typeof sellers)[number], holdId: string) => {
+      const attempt = () => withInventoryMutationAttempt(seller.context, randomUUID());
+      const location = await services.storageLocations.createStorageLocation(
+        { accountId: seller.accountId, name: holdId, shipFromCode: "CHI-SWEEP", shipFromAddress },
+        attempt(),
+      );
+      await drainContextProcesses({ subscriptionRunners });
+      const item = await services.items.createItem(
+        {
+          accountId: seller.accountId,
+          catalogItemId: catalogSeedIds.items.pikachuJungle,
+          selectedOptions: [
+            {
+              dimensionId: catalogSeedIds.dimensions.form.dimensionId,
+              optionId: catalogSeedIds.dimensions.form.optionIds.raw,
+            },
+            {
+              dimensionId: catalogSeedIds.dimensions.condition.dimensionId,
+              optionId: catalogSeedIds.dimensions.condition.optionIds.nearMint,
+            },
+          ],
+          storageLocationId: location.storageLocationId,
+          totalQuantity: 1,
+        },
+        attempt(),
+      );
+      const hold = {
+        accountId: seller.accountId,
+        itemId: item.itemId,
+        quantity: 1,
+        reason: "Checkout reservation",
+        purpose: "checkout" as const,
+        sourceRef: { checkoutSessionId: "chk_sweep" as never, lineKey: holdId },
+      };
+      await services.holds.createHold(
+        { ...hold, holdId: holdId as never, expiresAt: "2026-07-07T00:00:00.000Z" },
+        attempt(),
+      );
+      await drainContextProcesses({ subscriptionRunners });
+      return { ...hold, attempt };
+    };
+    const own = await placeHold(sellers[0]!, "hld_sweep_own");
+    const other = await placeHold(sellers[1]!, "hld_sweep_other");
+    const extended = await placeHold(sellers[0]!, "hld_sweep_extended");
+    // The read model has not heard of the extension yet, so it still lists the hold as lapsed.
+    await services.holds.extendCheckoutHold(
+      {
+        accountId: "acc_inventory",
+        holdId: "hld_sweep_extended",
+        expiresAt: "2026-07-07T00:10:00.000Z",
+        maxExtensionCount: 2,
+      },
+      inventoryContext,
+    );
+
+    const system: EventStoreContext = {
+      tenantId: inventoryContext.tenantId,
+      audit: { performedByUserId: "usr_sweep" as never, forAccountId: "acc_sweep" as never },
+    };
+    await expect(services.holds.sweepDueCheckoutHolds({ now }, system)).resolves.toEqual({
+      checked: 3,
+      expired: 2,
+      skipped: 1,
+      problems: [],
+    });
+    // Nothing more is due, even before the read model catches up.
+    await expect(services.holds.sweepDueCheckoutHolds({ now }, system)).resolves.toMatchObject({ expired: 0 });
+    await drainContextProcesses({ subscriptionRunners });
+
+    const events = await pools.inventory.query<{ stream_id: string; user_id: string; account_id: string }>(
+      `SELECT stream_id, performed_by_user_id AS user_id, for_account_id AS account_id
+       FROM event_store_events
+       WHERE event_type = 'inventory.hold.expired' AND stream_id LIKE 'inventory.hold-hld_sweep_%'
+       ORDER BY stream_id`,
+    );
+    expect(events.rows).toEqual([
+      { stream_id: "inventory.hold-hld_sweep_other", user_id: "usr_sweep", account_id: "acc_sweep_other" },
+      { stream_id: "inventory.hold-hld_sweep_own", user_id: "usr_sweep", account_id: "acc_inventory" },
+    ]);
+    // The stock can be held again, and the extended hold still keeps its own.
+    for (const hold of [own, other]) {
+      const { attempt, ...params } = hold;
+      await expect(
+        services.holds.createHold({ ...params, purpose: "manual", sourceRef: null, expiresAt: null }, attempt()),
+      ).resolves.toMatchObject({ holdId: expect.any(String) });
+    }
+    const { attempt, ...params } = extended;
+    await expect(
+      services.holds.createHold({ ...params, purpose: "manual", sourceRef: null, expiresAt: null }, attempt()),
+    ).rejects.toThrow("Holds cannot exceed the available quantity for an inventory item.");
+  });
+
   it("prevents over-holds and defaults colliding reductions to protect orders with a partial fill", async () => {
     const location = await app.request("/api/inventory/storage-locations", {
       method: "POST",

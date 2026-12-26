@@ -685,4 +685,113 @@ describe("inventory hold runtime", () => {
     await expect(release("hld_unprojected", "acc_seller")).resolves.toEqual({ holdId: "hld_unprojected", version: 2 });
     expect(await services.getHoldState("hld_unprojected", "acc_seller")).toMatchObject({ status: "released" });
   });
+
+  describe("lapsed checkout holds", () => {
+    const now = "2026-07-07T00:01:00.000Z";
+    async function placeCheckoutHold(eventStore: EventStore, holdId: string, accountId = "acc_seller") {
+      await eventStore.appendToStream({
+        streamId: `inventory.hold-${holdId}`,
+        expectedVersion: "no_stream",
+        context,
+        events: [
+          {
+            eventType: "inventory.hold.placed",
+            payload: {
+              holdId,
+              accountId,
+              itemId: "inv_1",
+              quantity: 1,
+              reason: "Checkout reservation",
+              notes: null,
+              purpose: "checkout",
+              sourceRef: { checkoutSessionId: "chk_1", lineKey: holdId },
+              expiresAt: "2026-07-07T00:00:00.000Z",
+            },
+          },
+        ],
+      });
+    }
+    /** One hold that is really lapsed, after two the read model still lists although they are not. */
+    async function setUp() {
+      const { eventStore, readAllEvents } = createInMemoryEventStore();
+      for (const holdId of ["hld_released", "hld_extended", "hld_lapsed"]) await placeCheckoutHold(eventStore, holdId);
+      const listed = ["hld_released", "hld_extended", "hld_lapsed"].map((hold_id) => ({ hold_id }));
+      const db = createInventoryDb({ holdRows: listed });
+      const services = createInventoryHoldRuntime({ eventStore, db, checkpointStore: {} as never });
+      await services.commandHandler({
+        streamId: "inventory.hold-hld_released",
+        command: { type: "ReleaseInventoryHold", releasedAt: now, releaseReason: "checkout-cancelled" },
+        context,
+      });
+      await services.commandHandler({
+        streamId: "inventory.hold-hld_extended",
+        command: {
+          type: "ExtendInventoryHold",
+          extendedAt: now,
+          expiresAt: "2026-07-07T00:10:00.000Z",
+          maxExtensionCount: 2,
+        },
+        context,
+      });
+      const expired = () => readAllEvents().filter((event) => event.eventType === "inventory.hold.expired");
+      return { eventStore, db, services, listed, expired };
+    }
+
+    it("passes over a hold that has ended or was extended when a checkout asks its seller for stock", async () => {
+      const { services, expired } = await setUp();
+      await expect(services.expireDueCheckoutHolds({ now, accountId: "acc_seller" }, context)).resolves.toEqual([
+        { holdId: "hld_lapsed", version: 2 },
+      ]);
+      expect(expired().map((event) => event.payload.holdId)).toEqual(["hld_lapsed"]);
+    });
+
+    it("ends every seller's lapsed holds under the seller's account and goes on past one it cannot end", async () => {
+      const { eventStore, db, listed, expired } = await setUp();
+      await placeCheckoutHold(eventStore, "hld_other_seller", "acc_other");
+      await placeCheckoutHold(eventStore, "hld_busy");
+      await placeCheckoutHold(eventStore, "hld_broken");
+      listed.unshift({ hold_id: "hld_broken" }, { hold_id: "hld_busy" });
+      listed.push({ hold_id: "hld_other_seller" });
+      const refusals = new Map<string, Error>([
+        ["inventory.hold-hld_busy", Object.assign(new Error("moved"), { code: "concurrency_conflict" })],
+        ["inventory.hold-hld_broken", new TypeError("a detail that stays out of the log")],
+      ]);
+      const services = createInventoryHoldRuntime({
+        eventStore: {
+          ...eventStore,
+          appendToStream: async (input) => {
+            const refusal = refusals.get(input.streamId);
+            if (refusal) throw refusal;
+            return eventStore.appendToStream(input);
+          },
+        },
+        db,
+        checkpointStore: {} as never,
+      });
+      const system = {
+        tenantId: context.tenantId,
+        audit: { performedByUserId: "usr_system" as UserId, forAccountId: "acc_system" as AccountId },
+      };
+
+      await expect(services.sweepDueCheckoutHolds({ now }, system)).resolves.toEqual({
+        checked: 6,
+        expired: 2,
+        skipped: 3,
+        problems: [{ holdId: "hld_broken", detail: "TypeError" }],
+      });
+      expect(expired()).toEqual([
+        expect.objectContaining({
+          performedByUserId: "usr_system",
+          forAccountId: "acc_seller",
+          payload: { holdId: "hld_lapsed", expiredAt: now },
+        }),
+        expect.objectContaining({
+          performedByUserId: "usr_system",
+          forAccountId: "acc_other",
+          payload: { holdId: "hld_other_seller", expiredAt: now },
+        }),
+      ]);
+      expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining("FROM inventory_holds"), [now, 500, null]);
+    });
+  });
 });
