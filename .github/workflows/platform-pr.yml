@@ -9,13 +9,6 @@ permissions:
   contents: read
   pull-requests: read
 
-# A hosted runner's git fetch sometimes receives nothing for minutes. git then waits without a limit,
-# which has used up a whole job timeout and removed a PR from the merge queue. With these set, git
-# gives up after 30 seconds below 1,000 bytes a second, and actions/checkout tries again (3 attempts).
-env:
-  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
-  GIT_HTTP_LOW_SPEED_TIME: "30"
-
 concurrency:
   group: platform-pr-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
@@ -51,7 +44,7 @@ jobs:
   change-scope:
     name: Change Scope
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     # Runs beside the Known Failure Guard. PR Required fails unless the guard passed, and
     # every job with a secret, a write permission or an environment waits for the guard.
     outputs:
@@ -109,9 +102,12 @@ jobs:
       unit_tests: ${{ steps.scope.outputs.unit_tests }}
       workflow_lint: ${{ steps.scope.outputs.workflow_lint }}
     steps:
+      # The whole history, but only the current files: git fetches an older file when a step reads it.
+      # The other checks wait for this job, and a slow download has used up its whole time limit.
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           fetch-depth: 0
+          filter: blob:none
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
