@@ -1,15 +1,6 @@
 import { createServer } from "node:http";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -21,6 +12,7 @@ import { classifyChanges } from "./change-scope.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
+import { JOB_DELETE_SECONDS, JOB_WAIT_SECONDS } from "./staging-scenario-seed-cleanup.mjs";
 import { classifyPlatformDeployRun, parsePlatformDeployIncidentOptions } from "./platform-deploy-incident.mjs";
 import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
 import { DEFAULT_MIN_AGE_HOURS } from "./production-db-restore-point-cleanup.mjs";
@@ -1141,66 +1133,6 @@ async function executeAdvisoryWait({
     return { ...result, evidence, outputs, jobReads, memberCensusPasses };
   } finally {
     server.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
-function executeAdvisoryAwait({
-  mode = "complete",
-  cancelled = false,
-  releaseExit = 0,
-  deadlineSeconds = null,
-  source = null,
-} = {}) {
-  const root = mkdtempSync(join(tmpdir(), "advisory-await-"));
-  const output = join(root, "output");
-  const trace = join(root, "trace");
-  const kubectl = join(root, "kubectl");
-  const node = join(root, "node");
-  const step = workflowStep(platformStagingAdvisoryEvidenceWorkflow, "Await staging scenario-seed Job termination");
-  const run = (source ?? step).match(/\n\s+run: \|\n([\s\S]*)$/u)?.[1];
-  if (!run) throw new Error("Missing Await staging scenario-seed run block");
-  const script = run
-    .split("\n")
-    .map((line) => line.replace(/^\s{10}/u, ""))
-    .join("\n");
-  const executableScript =
-    deadlineSeconds === null
-      ? script
-      : script.replace(
-          /deadline=\$\(\( \$\(date \+%s\) \+ \d+ \)\)/u,
-          `deadline=$(( $(date +%s) + ${deadlineSeconds} ))`,
-        );
-  writeFileSync(
-    kubectl,
-    `#!/bin/sh\nprintf '%s\\n' "$*" >> "$TRACE"\nif [ "$1" = get ] && [ "$2" = job ]; then\n  case "$MODE" in deleted|owned-deleted) exit 0;; active) printf '%s\\n' '{"status":{}}';; *) printf '%s\\n' '{"status":{"succeeded":1}}';; esac\n  exit 0\nfi\nif [ "$1" = get ] && [ "$2" = pods ]; then\n  if [ "$MODE" = active ]; then printf '%s\\n' 'pod/scenario-seed'; fi\n  exit 0\nfi\nif [ "$1" = get ] && [ "$2" = scaledobject ]; then\n  case "$MODE" in owned|owned-deleted|active) printf '%s\\n' 'scenario-seed:chase-sets-platform-scenario-seed-123-1';; helm-hook) printf '%s\\n' 'helm-hook:pod-x';; esac\n  exit 0\nfi\nif [ "$1" = delete ]; then exit 0; fi\nexit 1\n`,
-  );
-  writeFileSync(node, `#!/bin/sh\nprintf 'node %s\\n' "$*" >> "$TRACE"\nexit "$RELEASE_EXIT"\n`);
-  chmodSync(kubectl, 0o755);
-  chmodSync(node, 0o755);
-  try {
-    const result = spawnSync(operatorBash, ["-c", executableScript], {
-      cwd: resolve("."),
-      env: {
-        PATH: `${root}:${process.env.PATH ?? ""}`,
-        TRACE: trace,
-        MODE: mode,
-        GITHUB_OUTPUT: output,
-        GITHUB_RUN_ID: "123",
-        GITHUB_RUN_ATTEMPT: "1",
-        CHASE_SETS_HELM_RELEASE: "chase-sets-platform",
-        CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform",
-        ADVISORY_CANCELLED: cancelled ? "true" : "false",
-        RELEASE_EXIT: String(releaseExit),
-      },
-      encoding: "utf8",
-    });
-    return {
-      ...result,
-      trace: existsSync(trace) ? readFileSync(trace, "utf8") : "",
-      evidence: existsSync(output) ? readFileSync(output, "utf8") : "",
-    };
-  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
@@ -8126,7 +8058,6 @@ cat "$GITHUB_OUTPUT"`,
       )?.[1],
     );
     const postWaitReadMinutes = 4;
-    const cleanupBoundSeconds = 45;
     expect(cap).toBeLessThanOrEqual(45);
     expect(cap).toBeGreaterThan(0);
     expect(preflight["timeout-minutes"]).toBeGreaterThan(cap + postWaitReadMinutes);
@@ -8142,12 +8073,11 @@ cat "$GITHUB_OUTPUT"`,
     expect(cap + laterTimeoutTotal).toBeLessThanOrEqual(job["timeout-minutes"]);
     expect(job["timeout-minutes"]).toBe(106);
     const awaitStep = later.find((step) => step.id === "await_scenario_seed");
-    const deadline = Number(awaitStep.run.match(/deadline=\$\(\( \$\(date \+%s\) \+ (\d+) \)\)/u)?.[1]);
-    expect(deadline).toBeLessThan(60 * awaitStep["timeout-minutes"] - cleanupBoundSeconds);
+    expect(JOB_WAIT_SECONDS).toBeLessThan(60 * awaitStep["timeout-minutes"] - JOB_DELETE_SECONDS);
     const seed = later.find((step) => step.id === "scenario_seed");
     const seedMinutes = Number(seed.run.match(/--timeout (\d+)m/u)?.[1]);
     expect(seedMinutes).toBeLessThan(seed["timeout-minutes"]);
-    expect(seedMinutes * 60 - 60 + cleanupBoundSeconds).toBeLessThan(deadline);
+    expect(seedMinutes * 60 - 60 + JOB_DELETE_SECONDS).toBeLessThan(JOB_WAIT_SECONDS);
     expect(Number(preflight.run.match(/export ADVISORY_WAIT_POLL_MS=(\d+)/u)?.[1])).toBe(30_000);
   });
 
@@ -8189,61 +8119,6 @@ cat "$GITHUB_OUTPUT"`,
       };
       expect(advisoryCondition(signal.if, steps)).toBe(expected);
     }
-  });
-
-  it("executes Await cleanup modes and preserves cancellation, owner and deleted-job refusals", () => {
-    const noOwner = executeAdvisoryAwait();
-    expect(noOwner.status, noOwner.stderr).toBe(0);
-    expect(noOwner.trace).toContain("delete rolebinding,role,serviceaccount");
-    expect(noOwner.trace).not.toContain("node ");
-
-    const owned = executeAdvisoryAwait({ mode: "owned" });
-    expect(owned.status, owned.stderr).toBe(0);
-    expect(owned.trace).toContain("node ./scripts/platform-kubernetes-deployment.mjs scenario-seed-release");
-    expect(owned.trace).toContain("delete rolebinding,role,serviceaccount");
-
-    const hookOwner = executeAdvisoryAwait({ mode: "helm-hook" });
-    expect(hookOwner.status, hookOwner.stderr).toBe(0);
-    expect(hookOwner.trace).not.toContain("node ");
-    expect(hookOwner.trace).toContain("delete rolebinding,role,serviceaccount");
-
-    const deleted = executeAdvisoryAwait({ mode: "deleted" });
-    expect(deleted.status).not.toBe(0);
-    expect(`${deleted.stdout}${deleted.stderr}`).toContain("scenario-seed Job was deleted");
-    expect(deleted.trace).toContain("delete rolebinding,role,serviceaccount");
-    expect(deleted.evidence).toContain("stale_consumed=true");
-
-    for (const options of [{ mode: "owned-deleted" }, { mode: "owned", releaseExit: 1 }]) {
-      const result = executeAdvisoryAwait(options);
-      expect(result.status, result.stderr).not.toBe(0);
-      expect(result.stderr).toContain("::error::");
-      expect(result.evidence).toContain("stale_consumed=true");
-      expect(result.trace).toContain("scenario-seed-release");
-      expect(result.trace).toContain("--reclaim true");
-      expect(result.trace).toContain("delete rolebinding,role,serviceaccount");
-    }
-
-    const cancelled = executeAdvisoryAwait({ cancelled: true });
-    expect(cancelled.status, cancelled.stderr).toBe(0);
-    expect(cancelled.trace).toContain("delete job");
-    // M5 cancelled-check removal would omit the guaranteed deletion.
-    expect(cancelled.trace).toContain("--cascade=foreground");
-    expect(owned.trace).toContain("scenario-seed-release");
-  });
-
-  it("executes Await cleanup after deleting a still-active advisory seed Job", () => {
-    const result = executeAdvisoryAwait({ mode: "active", deadlineSeconds: 0 });
-    expect(result.status, result.stderr).not.toBe(0);
-    expect(result.stderr).toContain("::error::scenario-seed Job still active");
-    expect(result.evidence).toContain("stale_consumed=true");
-    expect(result.trace).toContain("delete job");
-    expect(result.trace).toContain("--cascade=foreground --wait=true");
-    expect(result.trace).toContain("scenario-seed-release");
-    expect(result.trace).toContain("delete rolebinding,role,serviceaccount");
-    expect(result.trace.indexOf("delete job")).toBeLessThan(result.trace.indexOf("get scaledobject"));
-    expect(result.trace.indexOf("scenario-seed-release")).toBeLessThan(
-      result.trace.indexOf("delete rolebinding,role,serviceaccount"),
-    );
   });
 
   it("carries the scenario seed bootstrap error into the advisory step summary and incident comment", () => {
