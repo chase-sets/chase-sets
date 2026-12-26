@@ -229,7 +229,7 @@ fn earliest_deadline(payment: &AccountPayment, orders: &[OrderDetail], now: Syst
 
 /// When `order` is cancelled unless `payment` pays for it. Ordering moves the time when it hears of a
 /// payment, so what it answers is this payment's only once the order names it. Before the order's
-/// first payment the time is a card's, which a card payment does not move.
+/// first payment the time is a card's, which a card payment can only make later.
 fn order_deadline<'a>(payment: &AccountPayment, order: &'a OrderDetail) -> Option<&'a str> {
     let by_card = payment.payment_method_category.as_deref().is_none_or(|method| method == "card");
     let this_payments = match order.payment_id.as_deref() {
