@@ -7,11 +7,16 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   EVENT_STORE_MAX_PAYLOAD_BYTES,
   withPgTransaction,
+  type PgQueryable,
   type PgTransactionalPool,
   type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
 import { RowLeaseContendedError, RowLeaseLostError, withRowLease } from "@chase-sets/event-core-postgres/row-lease";
-import { createPostgresDurableJobStore, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
+import {
+  createPostgresDurableJobStore,
+  toDurableJobPublicSnapshot,
+  type DurableJobRecord,
+} from "@chase-sets/platform-runtime/durable-job-store";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-policy";
 import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
@@ -96,11 +101,16 @@ type RepricingEvaluationJobPayload = Readonly<{
   trigger: RepricingEvaluationTrigger;
 }>;
 
+/** The listings a job reserved a daily change for, by evaluation. */
+type ReservedChanges = Readonly<Record<string, Readonly<{ day: string; listingIds: readonly string[] }>>>;
+
 type RepricingEvaluationJobProgress = Readonly<{
   phase: "queued" | "evaluating" | "completed" | "failed";
   policiesEvaluated: number;
   listingsEvaluated: number;
   listingsChanged: number;
+  /** Kept while the job runs, so that a job claimed again does not reserve the same changes a second time. */
+  changesReserved?: ReservedChanges;
 }>;
 
 type RepricingEvaluationJobResult = Readonly<{
@@ -210,15 +220,28 @@ export type RepricingEngineServices = ReturnType<typeof createRepricingDryRunSer
     projectors: readonly ProjectionHandlerSet[];
   }>;
 
-export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): RepricingEngineServices {
-  const jobStore = createPostgresDurableJobStore<
+function evaluationJobStore(db: PgQueryable) {
+  return createPostgresDurableJobStore<
     RepricingEvaluationJobPayload,
     RepricingEvaluationJobProgress,
     RepricingEvaluationJobResult
-  >(deps.db, {
-    jobsTable: "pricing_repricing_evaluation_jobs",
-    eventsTable: "pricing_repricing_evaluation_job_events",
-  });
+  >(
+    db,
+    {
+      jobsTable: "pricing_repricing_evaluation_jobs",
+      eventsTable: "pricing_repricing_evaluation_job_events",
+    },
+    {
+      eventSnapshot: (job) => {
+        const { changesReserved: _changesReserved, ...progress } = job.progress;
+        return toDurableJobPublicSnapshot({ ...job, progress });
+      },
+    },
+  );
+}
+
+export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): RepricingEngineServices {
+  const jobStore = evaluationJobStore(deps.db);
   const factCodec = createPassthroughDomainEventCodec<RepricingPolicyEvaluatedEvent>();
   const policyResolver = createPolicyResolver({ db: deps.db });
   const resolvePolicy = async (): Promise<RepricingEnginePolicyValue> =>
@@ -404,6 +427,7 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
       policiesEvaluated: 0,
       listingsEvaluated: 0,
       listingsChanged: 0,
+      ...(claimed.progress.changesReserved ? { changesReserved: claimed.progress.changesReserved } : {}),
     };
     const requireClaim = (owned: boolean) => {
       if (!owned) {
@@ -442,7 +466,19 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
         deps,
         factCodec,
         claimed,
-        input,
+        {
+          ...input,
+          saveReservedChanges: async (client, changesReserved) =>
+            requireClaim(
+              // Only `query`: the store would open its own transaction on anything that can connect.
+              await evaluationJobStore({ query: client.query.bind(client) }).updateProgress({
+                jobId: claimed.jobId,
+                claimOwnerId: input.claimOwnerId,
+                claimTtlMs: input.claimTtlMs,
+                progress: { ...progress, changesReserved },
+              }),
+            ),
+        },
         await resolvePolicy(),
       );
       requireClaim(
@@ -562,8 +598,8 @@ async function executeProductRound(
         );
       } catch (error) {
         // Until a write commits or a Marketplace call starts, the round has changed nothing, so the same trigger
-        // can run again later; afterwards a retry would reserve budget or call Marketplace a second time. Read
-        // wrappers such as RepricingDemandCurveReadError keep the contention as their cause.
+        // can run again later; afterwards the round fails. Read wrappers such as RepricingDemandCurveReadError keep
+        // the contention as their cause.
         const contention = effectPossible ? null : contentionCause(error);
         if (contention) throw new ProductRoundContendedBeforeEffects(contention);
         throw error;
@@ -579,6 +615,8 @@ async function executeAdmittedProductRound(
   input: Readonly<{
     marketplaceGatewayForAccount: (accountId: string) => RepricingMarketplaceGateway;
     throwIfLeaseLost?: () => void;
+    /** Records on the job, in the transaction that reserves them, which changes it holds. */
+    saveReservedChanges: (client: PgQueryable, changesReserved: ReservedChanges) => Promise<void>;
     /** Confirms the product lease on the server; awaited immediately before each Marketplace call and fact append. */
     confirmLease?: () => Promise<void>;
     /** Called once a round write has committed or immediately before a Marketplace call. */
@@ -623,17 +661,21 @@ async function executeAdmittedProductRound(
     byPolicy.set(listing.policyId, entries);
   });
 
-  type PolicyPlan = Readonly<{
+  const budgetDay = nowIso.slice(0, 10);
+  const changesReserved = job.progress.changesReserved ?? {};
+  type RoundEntry = Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>;
+  type PendingPolicy = Readonly<{
     policyId: string;
-    entries: readonly Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>[];
-    first: Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>;
+    entries: readonly RoundEntry[];
+    first: RoundEntry;
     evaluationId: string;
     streamId: string;
-    reserved: number;
-    allowedIds: ReadonlySet<string>;
-    commandEntries: readonly Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>[];
+    eligible: readonly RoundEntry[];
+    /** Listings an earlier run of this job already reserved a change of today for. */
+    heldIds: ReadonlySet<string>;
+    missingIds: readonly string[];
   }>;
-  const plans: PolicyPlan[] = [];
+  const pending: PendingPolicy[] = [];
   for (const [policyId, entries] of byPolicy) {
     input.throwIfLeaseLost?.();
     const first = entries[0]!;
@@ -645,26 +687,50 @@ async function executeAdmittedProductRound(
     const eligible = entries
       .filter((entry) => entry.evaluation.targetPriceAmount !== null)
       .sort((left, right) => left.listing.listingId.localeCompare(right.listing.listingId));
-    const reserved = await reserveDailyChanges(
-      deps.db,
-      first.listing.sellerAccountId,
-      nowIso.slice(0, 10),
-      first.listing.maxChangesPerDay,
-      eligible.length,
-    );
-    if (eligible.length > 0) input.markEffectPossible?.();
-    const allowedIds = new Set(eligible.slice(0, reserved).map((entry) => entry.listing.listingId));
-    plans.push({
-      policyId,
-      entries,
-      first,
-      evaluationId,
-      streamId,
-      reserved,
+    const before = changesReserved[evaluationId];
+    const heldIds: ReadonlySet<string> = new Set(before?.day === budgetDay ? before.listingIds : []);
+    const missingIds = eligible.map((entry) => entry.listing.listingId).filter((listingId) => !heldIds.has(listingId));
+    pending.push({ policyId, entries, first, evaluationId, streamId, eligible, heldIds, missingIds });
+  }
+  const addedIds = new Map<string, readonly string[]>();
+  if (pending.some(({ missingIds }) => missingIds.length > 0)) {
+    await withPgTransaction(deps.db, async (client) => {
+      const reserved: Record<string, ReservedChanges[string]> = { ...changesReserved };
+      // Sellers in one order, so that two rounds never wait for each other's budgets.
+      const bySeller = [...pending].sort((left, right) =>
+        left.first.listing.sellerAccountId.localeCompare(right.first.listing.sellerAccountId),
+      );
+      for (const { first, evaluationId, heldIds, missingIds } of bySeller) {
+        const { sellerAccountId, maxChangesPerDay } = first.listing;
+        const added = missingIds.slice(
+          0,
+          await reserveDailyChangesInTransaction(
+            client,
+            sellerAccountId,
+            budgetDay,
+            maxChangesPerDay,
+            missingIds.length,
+          ),
+        );
+        if (added.length === 0) continue;
+        addedIds.set(evaluationId, added);
+        reserved[evaluationId] = { day: budgetDay, listingIds: [...heldIds, ...added] };
+      }
+      await input.saveReservedChanges(client, reserved);
+    });
+    input.markEffectPossible?.();
+  }
+  const plans = pending.map(({ eligible, missingIds: _missingIds, ...policyPlan }) => {
+    const allowedIds: ReadonlySet<string> = new Set([
+      ...policyPlan.heldIds,
+      ...(addedIds.get(policyPlan.evaluationId) ?? []),
+    ]);
+    return {
+      ...policyPlan,
       allowedIds,
       commandEntries: eligible.filter((entry) => allowedIds.has(entry.listing.listingId)),
-    });
-  }
+    };
+  });
 
   type CommandOutcome = Readonly<{
     listingId: string;
@@ -846,20 +912,17 @@ async function executeAdmittedProductRound(
   let policiesEvaluated = 0;
   let listingsEvaluated = 0;
   let listingsChanged = 0;
-  const facts: Array<{ streamId: string; fact: RepricingPolicyEvaluatedEvent }> = [];
+  const facts: Array<{ streamId: string; fact: RepricingPolicyEvaluatedEvent; unusedChanges: number }> = [];
   for (const plan of plans) {
     input.throwIfLeaseLost?.();
     const changed = plan.commandEntries.filter(
       (entry) => outcomesByListingId.get(entry.listing.listingId)?.outcome === "applied",
     ).length;
-    if (plan.reserved > changed) {
-      await refundDailyChanges(
-        deps.db,
-        plan.first.listing.sellerAccountId,
-        nowIso.slice(0, 10),
-        plan.reserved - changed,
-      );
-    }
+    // What an earlier run of this round reserved stays used: that run may have changed the listing or put it back on
+    // sale, and no answer to this run rules that out.
+    const unusedChanges = [...plan.allowedIds].filter(
+      (listingId) => !plan.heldIds.has(listingId) && outcomesByListingId.get(listingId)?.outcome !== "applied",
+    ).length;
 
     const sourceFor = (listingId: string): RepricingPolicyListingTrace["marketSource"] => {
       const listing = plan.entries.find(({ listing }) => listing.listingId === listingId)?.listing;
@@ -958,7 +1021,7 @@ async function executeAdmittedProductRound(
         evaluatedAt,
       },
     };
-    facts.push({ streamId: plan.streamId, fact });
+    facts.push({ streamId: plan.streamId, fact, unusedChanges });
     policiesEvaluated += 1;
     listingsEvaluated += traces.length;
     listingsChanged += changed;
@@ -987,7 +1050,7 @@ async function executeAdmittedProductRound(
         deps.pricingPredicateConsumerPool,
       )
     : null;
-  for (const { streamId, fact } of facts) {
+  for (const { streamId, fact, unusedChanges } of facts) {
     const retainedFact: RepricingPolicyEvaluatedEvent = trip
       ? {
           ...fact,
@@ -1008,14 +1071,18 @@ async function executeAdmittedProductRound(
     try {
       // The append commits through the round's fenced pool, so a round that lost its lease after confirming
       // appends nothing. Confirmation stays outside the transaction: it must not wait on a second connection.
-      await withPgTransaction(deps.db, (client) =>
-        deps.eventStore.appendToStreamInTransaction(client, {
+      // Unused changes go back with the fact: a round that stops before this commit has given nothing back.
+      await withPgTransaction(deps.db, async (client) => {
+        if (unusedChanges > 0) {
+          await refundDailyChanges(client, fact.data.sellerAccountId, budgetDay, unusedChanges);
+        }
+        await deps.eventStore.appendToStreamInTransaction(client, {
           streamId,
           expectedVersion: "no_stream",
           events: parts.map((data) => factCodec.encode({ ...retainedFact, data })),
           context: REPRICING_SYSTEM_CONTEXT,
-        }),
-      );
+        });
+      });
       input.markEffectPossible?.();
     } catch (error) {
       if (!isConcurrencyConflict(error)) {
@@ -1039,20 +1106,6 @@ async function executeAdmittedProductRound(
         ]
       : [],
   };
-}
-
-async function reserveDailyChanges(
-  db: PgTransactionalPool,
-  sellerAccountId: string,
-  day: string,
-  limit: number,
-  requested: number,
-): Promise<number> {
-  return requested === 0
-    ? 0
-    : withPgTransaction(db, (client) =>
-        reserveDailyChangesInTransaction(client, sellerAccountId, day, limit, requested),
-      );
 }
 
 function evaluationJobId(eventId: string): string {
