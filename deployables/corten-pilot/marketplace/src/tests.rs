@@ -1989,11 +1989,12 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             payment["order_ids"] = json!([if id == "pay_bank" { "ord_bank" } else { "ord_pay" }]);
         }
         // By card for orders whose deadlines differ, one of them unreadable, retried before Ordering
-        // heard of it, or cancelled.
+        // heard of it, cancelled, or with its time to pay over.
         "pay_two" => payment["order_ids"] = json!(["ord_later", "ord_pay"]),
         "pay_two_unread" => payment["order_ids"] = json!(["ord_pay", "ord_unread"]),
         "pay_again" => payment["order_ids"] = json!(["ord_bank"]),
         "pay_dropped" => payment["order_ids"] = json!(["ord_dropped"]),
+        "pay_late" => payment["order_ids"] = json!(["ord_pay", "ord_open"]),
         "pay_paid" | "pay_unbound" | "pay_limited" => {
             payment["status"] = json!("captured");
             payment["processor_status"] = json!("succeeded");
@@ -10620,7 +10621,7 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 /// and `ord_unshipped`'s is for another order. `ord_paying` names the payment it started and
 /// `ord_unnamed` does not. The offer `off_taken` became `ord_open`. `ord_pay`, `ord_noemail` and
 /// `ord_later` (due a day later) wait for a payment Ordering has not heard of, `ord_bank` for
-/// `pay_bank`, and `ord_unread` cannot be read.
+/// `pay_bank`, all with time left to pay, and `ord_unread` cannot be read.
 fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
     let path = uri.path();
     let (side, rest) = match (path.strip_prefix(PURCHASES_API), path.strip_prefix(SALES_API)) {
@@ -10703,15 +10704,19 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_dropped" => order(rest, "cancelled", Some("already-cancelled")),
         "ord_open" => order(rest, "pending-payment", Some("payment-pending")),
         "ord_paying" | "ord_unnamed" => order(rest, "pending-payment", Some("payment-unresolved")),
-        "ord_pay" | "ord_noemail" => order(rest, "pending-payment", None),
+        "ord_pay" | "ord_noemail" => {
+            let mut due = order(rest, "pending-payment", None);
+            due["payment_deadline_at"] = "2099-10-25T15:10:48.540Z".into();
+            due
+        }
         "ord_later" => {
             let mut later = order(rest, "pending-payment", None);
-            later["payment_deadline_at"] = "2026-10-26T15:10:48.540Z".into();
+            later["payment_deadline_at"] = "2099-10-26T15:10:48.540Z".into();
             later
         }
         "ord_bank" => {
             let mut bank = order(rest, "pending-payment", Some("payment-unresolved"));
-            bank["payment_deadline_at"] = "2026-10-30T14:10:48.540Z".into();
+            bank["payment_deadline_at"] = "2099-10-30T14:10:48.540Z".into();
             bank
         }
         "ord_unread" => return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
@@ -22079,13 +22084,14 @@ async fn a_payment_confirmed_with_the_checkouts_card_says_it_is_in_progress() {
 async fn a_payments_deadline_is_the_one_its_orders_are_cancelled_at() {
     let pilot = Pilot::new().await;
     for (payment, due, why) in [
-        ("pay_1", Some("Oct 25, 2026, 3:10 PM UTC"), "a card's, before Ordering heard of the payment"),
-        ("pay_bank", Some("Oct 30, 2026, 2:10 PM UTC"), "a bank account's, once it has"),
+        ("pay_1", Some("Oct 25, 2099, 3:10 PM UTC"), "a card's, before Ordering heard of the payment"),
+        ("pay_bank", Some("Oct 30, 2099, 2:10 PM UTC"), "a bank account's, once it has"),
         ("pay_bank_new", None, "a bank account's is not the card's it still answers"),
         ("pay_again", None, "another payment's"),
-        ("pay_two", Some("Oct 25, 2026, 3:10 PM UTC"), "the first of its orders'"),
+        ("pay_two", Some("Oct 25, 2099, 3:10 PM UTC"), "the first of its orders'"),
         ("pay_two_unread", None, "one of its orders cannot be read"),
         ("pay_dropped", None, "its order is already cancelled"),
+        ("pay_late", None, "one of its orders' has passed"),
     ] {
         let account = pilot.send(get(&format!("/account/payments/{payment}"), Some("payer"))).await;
         let guest = pilot.send(as_guest(Method::GET, &format!("/checkout/payments/{payment}"), "")).await;
@@ -22138,7 +22144,7 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     let page = text(&html);
     assert!(page.contains("Secure Checkout Complete your payment Your order is waiting for payment."), "{page}");
     assert!(!page.contains("Payment pay_1"), "the payment's id is the system's, not the buyer's: {page}");
-    assert!(page.contains("Pay by Oct 25, 2026, 3:10 PM UTC to keep this order."), "Ordering's deadline: {page}");
+    assert!(page.contains("Pay by Oct 25, 2099, 3:10 PM UTC to keep this order."), "Ordering's deadline: {page}");
     // The total and the fee in it, then how it is paid.
     assert!(
         page.contains(

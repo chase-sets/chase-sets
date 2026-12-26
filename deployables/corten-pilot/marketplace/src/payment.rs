@@ -216,14 +216,15 @@ fn awaits_buyer(payment: &AccountPayment) -> bool {
 }
 
 /// The earliest time one of the payment's `orders` is cancelled unpaid. None unless it is known for
-/// every order: an order left out could be the first one cancelled.
-fn earliest_deadline(payment: &AccountPayment, orders: &[OrderDetail]) -> Option<String> {
+/// every order: an order left out could be the first one cancelled. None once it has passed too, as
+/// nobody can pay by then.
+fn earliest_deadline(payment: &AccountPayment, orders: &[OrderDetail], now: SystemTime) -> Option<String> {
     let mut due = Vec::new();
     for order in orders {
         let at = order_deadline(payment, order)?;
         due.push((corten::i18n::parse_timestamp(at)?, at));
     }
-    due.into_iter().min_by_key(|(when, _)| *when).map(|(_, at)| at.to_owned())
+    due.into_iter().min_by_key(|(when, _)| *when).filter(|(when, _)| *when > now).map(|(_, at)| at.to_owned())
 }
 
 /// When `order` is cancelled unless `payment` pays for it. Ordering moves the time when it hears of a
@@ -317,7 +318,7 @@ async fn deadline(config: &Shared, headers: &HeaderMap, payment: &AccountPayment
         .buffer_unordered(ORDERS_AT_ONCE)
         .try_collect::<Vec<_>>();
     match tokio::time::timeout(DEADLINE_WAIT, orders).await {
-        Ok(Ok(orders)) => earliest_deadline(payment, &orders),
+        Ok(Ok(orders)) => earliest_deadline(payment, &orders, SystemTime::now()),
         Ok(Err(error)) => {
             tracing::warn!("a payment's deadline could not be read: {error}");
             None
