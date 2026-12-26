@@ -724,7 +724,7 @@ describe("inventory api", () => {
     ).resolves.toBe(1);
   });
 
-  it("reserves free stock for an order whose checkout hold has expired, was used or never existed", async () => {
+  it("reserves free stock for an order whose checkout hold has expired, was used, keeps other stock or never existed", async () => {
     const location = await services.storageLocations.createStorageLocation(
       {
         accountId: "acc_inventory" as never,
@@ -750,17 +750,17 @@ describe("inventory api", () => {
           },
         ],
         storageLocationId: location.storageLocationId,
-        totalQuantity: 3,
+        totalQuantity: 6,
       },
       withInventoryMutationAttempt(inventoryContext, randomUUID()),
     );
-    for (const holdId of ["hld_checkout_ended", "hld_checkout_used"]) {
+    for (const holdId of ["hld_checkout_ended", "hld_checkout_used", "hld_checkout_other"]) {
       await services.holds.createHold(
         {
           holdId: holdId as never,
           accountId: "acc_inventory" as never,
           itemId: item.itemId,
-          quantity: 1,
+          quantity: holdId === "hld_checkout_other" ? 2 : 1,
           reason: "Checkout reservation",
           notes: null,
           purpose: "checkout",
@@ -805,7 +805,13 @@ describe("inventory api", () => {
       holdId: "hld_order_reservation_rsv_second_use",
       rejectionReason: null,
     });
-    // All three are held now, so nothing is left for an order whose hold was never placed.
+    // A hold for another quantity keeps its own stock beside the order's.
+    await expect(reserve("other_quantity", "hld_checkout_other")).resolves.toEqual({
+      status: "confirmed",
+      holdId: "hld_order_reservation_rsv_other_quantity",
+      rejectionReason: null,
+    });
+    // All six are held now, so nothing is left for an order whose hold was never placed.
     await expect(reserve("missing_hold", "hld_checkout_missing")).resolves.toEqual({
       status: "rejected",
       holdId: null,
@@ -813,7 +819,7 @@ describe("inventory api", () => {
     });
     await drainContextProcesses({ subscriptionRunners });
     await expect(services.items.getItem(item.itemId, "acc_inventory")).resolves.toMatchObject({
-      held_quantity: 3,
+      held_quantity: 6,
       available_quantity: 0,
     });
   });

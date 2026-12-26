@@ -107,7 +107,7 @@ function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]):
 }
 
 // An Inventory transaction settles Marketplace requests while it is open, over
-// Marketplace's own pool as in every deployment.
+// the pool a context with its own database URL gets.
 async function setup(raw: PgTransactionalPool, requests: PgTransactionalPool, marker: string, major: number) {
   const passwords = roles.map(() => randomBytes(32).toString("hex"));
   await withPgTransaction(raw, async (db) => {
