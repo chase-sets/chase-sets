@@ -94,9 +94,6 @@
   margin: var(--space-1) 0 0;
   overflow-wrap: anywhere;
 }
-.table td {
-  min-inline-size: 8rem;
-}
 .timeline {
   display: grid;
   gap: var(--space-3);
@@ -195,8 +192,5 @@
   .drawer {
     padding: var(--space-4);
     border-inline-start: 0;
-  }
-  .table td {
-    min-inline-size: 5rem;
   }
 }

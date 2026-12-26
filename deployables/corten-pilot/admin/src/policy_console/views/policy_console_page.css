@@ -60,6 +60,9 @@
   .schema {
     min-inline-size: 0;
   }
+  .when {
+    white-space: normal;
+  }
 }
 .card > a {
   justify-self: start;
