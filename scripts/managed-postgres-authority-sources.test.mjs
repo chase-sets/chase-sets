@@ -543,6 +543,12 @@ const ebayAccountDeletionDelta = [
     purpose: "application-runtime",
   },
 ];
+// Production reads the eBay application keys under the names GitHub already holds them by.
+function ebayApplicationSecretName({ jobId, secretName }) {
+  const isClientId = secretName === "EBAY_ACCOUNT_DELETION_ENDPOINT";
+  if (jobId === "deploy-production") return isClientId ? "EBAY_PRODUCTION_APP_ID" : "EBAY_PRODUCTION_CERT_ID";
+  return isClientId ? "EBAY_APPLICATION_CLIENT_ID" : "EBAY_APPLICATION_CLIENT_SECRET";
+}
 // Adds the staging-only receipt actor grant at the existing Secret-apply sink.
 const ebayReceiptLookupStagingActorDelta = [
   {
@@ -1948,10 +1954,7 @@ describe("managed Postgres authority source generator", () => {
         ...ebayAccountDeletionDelta,
         ...ebayAccountDeletionDelta.map((entry) => ({
           ...entry,
-          secretName:
-            entry.secretName === "EBAY_ACCOUNT_DELETION_ENDPOINT"
-              ? "EBAY_APPLICATION_CLIENT_ID"
-              : "EBAY_APPLICATION_CLIENT_SECRET",
+          secretName: ebayApplicationSecretName(entry),
         })),
         ...ebayReceiptLookupStagingActorDelta,
         ...connectorStagingPersonaVerifierDelta,
