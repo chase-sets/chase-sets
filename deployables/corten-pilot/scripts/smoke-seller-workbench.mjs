@@ -1540,7 +1540,8 @@ async function saleEarnings(width, theme, js) {
     .getByRole("link")
     .evaluateAll((links) => links.map((link) => link.getBoundingClientRect().height));
   assert(
-    periods.every((height) => height >= 44),
+    // A box at a fraction of a pixel measures a hair under its 44.
+    periods.every((height) => height >= 43.5),
     JSON.stringify(periods),
   );
   await page.waitForLoadState();

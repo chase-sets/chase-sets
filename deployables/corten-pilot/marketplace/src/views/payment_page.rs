@@ -32,6 +32,7 @@ use platform::{
     buttons::{outline, primary},
     callout::Callout,
     money::cents,
+    numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -155,7 +156,7 @@ pub fn PaymentPage<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Paymen
 pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a PaymentScreen) -> impl Patch {
     let payment = &screen.payment;
     let (title, says) = heading(t, screen);
-    let total = money(t, &payment.amount, &payment.currency_code);
+    let total = MoneyDisplay::from(money(t, &payment.amount, &payment.currency_code));
     let closed = matches!(payment.status.as_str(), "failed" | "cancelled");
     let watching = screen.watch.as_ref().map(crate::payment::Watching::route);
     let retry = url::BuyerPaymentNew { place: crate::payment_start::StartPlace::of(&payment.order_ids) };
@@ -215,7 +216,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                         </div>
                     }
                     if screen.awaits_buyer() {
-                        <PaymentEntry t={t} screen={screen} total={&total} />
+                        <PaymentEntry t={t} screen={screen} total={total.text()} />
                     }
                     // The claim's options (`guestClaimSection`), read after the write this page was. The
                     // page cannot tell whether Auth can claim the order, so the link promises nothing.
@@ -291,18 +292,18 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
             <dl class={Breakdown}>
                 <div class={Total}>
                     <dt>{t.total()}</dt>
-                    <dd>{money(t, &payment.amount, currency)}</dd>
+                    <dd><NumericValue value={&money(t, &payment.amount, currency)} /></dd>
                 </div>
                 if some(&payment.marketplace_checkout_fee_amount) {
                     <div>
                         <dt>{t.includes_marketplace_checkout_fee()}</dt>
-                        <dd>{money(t, &payment.marketplace_checkout_fee_amount, currency)}</dd>
+                        <dd><NumericValue value={&money(t, &payment.marketplace_checkout_fee_amount, currency)} /></dd>
                     </div>
                 }
                 if some(&payment.balance_credit_amount) {
                     <div>
                         <dt>{t.wallet_balance_used()}</dt>
-                        <dd>{money(t, &payment.balance_credit_amount, currency)}</dd>
+                        <dd><NumericValue value={&money(t, &payment.balance_credit_amount, currency)} /></dd>
                     </div>
                 }
                 if some(&payment.processor_amount) {
@@ -310,13 +311,13 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
                         <dt>
                             {if payment.payment_method_category.as_deref() == Some("bank-account") { t.bank_account() } else { t.card() }}
                         </dt>
-                        <dd>{money(t, &payment.processor_amount, currency)}</dd>
+                        <dd><NumericValue value={&money(t, &payment.processor_amount, currency)} /></dd>
                     </div>
                 }
                 if some(&payment.refunded_amount) {
                     <div>
                         <dt>{t.payment_refund_amount()}</dt>
-                        <dd>{money(t, &payment.refunded_amount, currency)}</dd>
+                        <dd><NumericValue value={&money(t, &payment.refunded_amount, currency)} /></dd>
                     </div>
                 }
             </dl>
@@ -399,7 +400,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                             <div class={Bar} role="group" aria-label={t.payment_actions()}>
                                 <p class={BarTotal}>
                                     <span class={Muted}>{bar_label}</span>
-                                    <span class={Strong}>{&bar_amount}</span>
+                                    <span class={Strong}><NumericValue value={&bar_amount} /></span>
                                 </p>
                                 <button
                                     type="button"
@@ -520,7 +521,7 @@ fn Purchase<'a>(t: PaymentMsg, p: Pilot, order: &'a PaymentOrder, currency: &'a 
             </div>
             <div class={Tight}>
                 <p class={Muted}>{t.total()}</p>
-                <p class={Strong}>{money(t, &order.total_amount, currency)}</p>
+                <p class={Strong}><NumericValue value={&money(t, &order.total_amount, currency)} /></p>
             </div>
             if !guest {
                 <p>

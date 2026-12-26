@@ -17,6 +17,7 @@ use platform::{
         alert::{AlertEmphasis, FormAlert},
         button::{Button, ButtonSize, ButtonVariant},
         checkbox::Checkbox,
+        chip::{Chip, Chips},
         dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
         icon::Icon,
         input::Input,
@@ -2002,13 +2003,9 @@ fn ReviewModule<'a>(
                     }
                 </div>
             }
-            <nav class={Choices} aria-label={t.wb_review_filter_status()}>
+            <nav class={Chips {}} aria-label={t.wb_review_filter_status()}>
                 for (href, text, chosen) in &choices {
-                    if *chosen {
-                        <a class={Chosen} href={href} aria-current="true">{text}</a>
-                    } else {
-                        <a href={href}>{text}</a>
-                    }
+                    <a class={Chip {}} href={href} aria-current={chosen.then_some("true")}>{text}</a>
                 }
             </nav>
             <AliasReviewPart t={t} p={p} action={&alias_action} review={aliases} failed={false} manage={manage} evidence={None} />

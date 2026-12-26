@@ -10,7 +10,7 @@ use corten::{form::Within, i18n::Currency, prelude::*};
 
 use platform::{
     callout::Callout,
-    numeric_value::MoneyDisplay,
+    numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -268,10 +268,10 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
     let complete = summary.complete();
     let blocked = &summary.blocked_payouts;
     let next = summary.next_payout.as_ref().filter(|_| complete).map_or_else(
-        || (t.page_none_scheduled().to_owned(), String::new()),
+        || (MoneyDisplay::Fallback(t.page_none_scheduled().to_owned()), String::new()),
         |next| {
             let arrives = t.page_estimated_by(&clock.calendar_day(&next.estimated_arrival_at)).to_string();
-            (money(t, &next.amount, &next.currency_code), arrives)
+            (MoneyDisplay::Formatted(money(t, &next.amount, &next.currency_code)), arrives)
         },
     );
     html! {
@@ -303,7 +303,12 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                     tone={StatTone::Neutral}
                 />
                 if complete {
-                    <Stat label={t.page_next_payout()} value={next.0} note={next.1} tone={StatTone::Neutral} />
+                    <Stat
+                        label={t.page_next_payout()}
+                        value={html! { <StatValue value={&next.0} /> }}
+                        note={next.1}
+                        tone={StatTone::Neutral}
+                    />
                 }
             </dl>
             <p class={(Muted, Under)}>

@@ -91,26 +91,6 @@
   height: 1.25rem;
   flex: none;
 }
-.filter {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.choice {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  color: var(--color-text);
-  text-decoration: none;
-}
-.choice[aria-current="page"] {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
 .cards {
   display: grid;
   gap: var(--space-3);

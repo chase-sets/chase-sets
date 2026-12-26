@@ -111,7 +111,7 @@
 .stats dd {
   order: 1;
   margin: 0;
-  font: 600 1.375rem/1 var(--font-display);
+  font: 600 1.375rem/1 var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 .stats div:nth-child(2) dd {

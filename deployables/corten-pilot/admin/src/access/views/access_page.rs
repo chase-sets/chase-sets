@@ -267,13 +267,13 @@ fn ListFrame<'a, C: Render>(
         if filtered {
             <ul class={Chips} aria-label={words.filters}>
                 if !read.search.is_empty() {
-                    <li class={Chip}>{&words.search_chip}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{&words.search_chip}</li>
                 }
                 if let Some(chip) = &words.status_chip {
-                    <li class={Chip}>{chip}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{chip}</li>
                 }
                 if let Some(account) = &read.account {
-                    <li class={Chip}>{p.access_account_chip(account)}</li>
+                    <li class={toned(BadgeTone::Neutral)}>{p.access_account_chip(account)}</li>
                 }
                 <li><a class={Open} href={&clear}>{words.clear}</a></li>
             </ul>

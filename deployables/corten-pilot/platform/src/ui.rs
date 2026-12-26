@@ -17,6 +17,7 @@ pub mod button;
 pub mod card;
 pub mod checkbox;
 pub mod checkboxes;
+pub mod chip;
 pub mod combobox;
 pub mod dialog;
 pub mod dropdown_menu;
@@ -66,6 +67,7 @@ pub const COMPONENTS: &[Component] = &[
     card::Card,
     checkbox::Checkbox,
     checkboxes::Checkboxes,
+    chip::Chip,
     combobox::Combobox,
     dialog::Dialog,
     dropdown_menu::DropdownMenu,
