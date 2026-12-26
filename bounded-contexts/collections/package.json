@@ -22,7 +22,6 @@
   "dependencies": {
     "@chase-sets/auth-context": "workspace:*",
     "@chase-sets/bounded-context-module": "workspace:*",
-    "@chase-sets/design-system": "workspace:*",
     "@chase-sets/event-core": "workspace:*",
     "@chase-sets/event-core-postgres": "workspace:*",
     "@chase-sets/http": "workspace:*",
@@ -30,12 +29,10 @@
     "@chase-sets/market-estimate-display": "workspace:*",
     "@chase-sets/platform-runtime": "workspace:*",
     "@chase-sets/primitives": "workspace:*",
-    "hono": "^4.13.28",
-    "react": "^19.2.5"
+    "hono": "^4.13.28"
   },
   "devDependencies": {
     "@chase-sets/bounded-context-runtime": "workspace:*",
-    "react-dom": "^19.2.5",
     "vitest": "^4.1.4"
   }
 }
