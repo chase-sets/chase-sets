@@ -1,0 +1,2168 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { expect, it, vi } from "vitest";
+import { bootstrapContextDatabase, createProjectionAwarePool } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import { catalogSeedIds } from "@chase-sets/catalog-seed/ids";
+import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { toTransportEvent } from "@chase-sets/event-core/transport";
+import {
+  createPostgresEventStore,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { module as inventoryModule } from "@chase-sets/inventory";
+import { createInventoryCutoverAuthorityForPool } from "@chase-sets/inventory/server";
+import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
+import { sealSecretEnvelope } from "@chase-sets/platform-runtime/secret-envelope";
+import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
+import { module as channels } from "../../../index";
+import { buildChannelConnectionProjectionHandlers } from "../../connections/read-model/projection";
+import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
+import { encodeEnvelopeAad } from "../../credentials/domain/codecs";
+import { ebaySubjectRootKeyId } from "../../ebay-account-deletion/domain/subject";
+import { deriveChannelSelectedOptionKey } from "../../listing-composition/domain/canonical";
+import { buildChannelConnectionFactsProjectionHandlers } from "../../listing-composition/read-model/facts-projection";
+import { parseEbayOAuthConfiguration } from "../domain/configuration";
+import { ebaySku } from "../domain/sku";
+import { ebayListingChecksWaitingSql } from "../read-model/waiting-listing-checks";
+import { startEbayStandIn, type EbayAnswer, type EbayAsked } from "../tests/ebay-stand-in";
+import { choice, setupRead } from "../tests/setup-fixtures";
+import { createEbaySellerSetupRuntime } from "./setup-runtime";
+
+const name = "channels_ebay_checks_parity";
+const job = "job:channels.ebay-listing-checks.lane-1";
+const channel = "platform_event_store_commits";
+const intervalMs = 60_000;
+const roles = ["ebay_checks_target_writer", "ebay_checks_lease_writer", "ebay_checks_inventory_reader"] as const;
+// Each side has every database of its own.
+const schemas = [
+  "ebay_checks_native",
+  "ebay_checks_control",
+  "ebay_checks_native_inventory",
+  "incumbent_channels",
+  "incumbent_control",
+  "incumbent_inventory",
+] as const;
+type Side = Readonly<Record<"channels" | "control" | "stock", PgTransactionalPool>>;
+// Made for this run and thrown away with it.
+const application = { id: "throwaway-app", secret: randomBytes(24).toString("hex"), ruName: "throwaway-runame" };
+const keyring = {
+  activeKeyId: "sealed",
+  keys: new Map([
+    ["sealed", randomBytes(32)],
+    [ebaySubjectRootKeyId, randomBytes(32)],
+  ]),
+};
+
+function configuration() {
+  const url = process.env.CHANNELS_EBAY_LISTING_CHECKS_URL,
+    marker = process.env.CHANNELS_EBAY_LISTING_CHECKS_MARKER,
+    binary = process.env.CHANNELS_EBAY_LISTING_CHECKS_BINARY,
+    // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
+    major = process.env.CHANNELS_EBAY_LISTING_CHECKS_PG_MAJOR ?? "18";
+  if ([url, marker, binary].every((v) => v === undefined)) return undefined;
+  const u =
+    url &&
+    /^postgresql:\/\/channels_ebay_checks_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/channels_ebay_checks_parity$/u.test(
+      url,
+    )
+      ? URL.parse(url)
+      : null;
+  if (
+    !u ||
+    u.port === "5432" ||
+    !marker ||
+    !/^[a-f0-9]{64}$/u.test(marker) ||
+    !binary ||
+    !["16", "18"].includes(major) ||
+    !isAbsolute(binary) ||
+    /^[/\\]{2}/u.test(binary)
+  )
+    throw new Error("invalid channels ebay listing checks fixture");
+  return { url: u, marker, binary, major: Number(major) };
+}
+
+function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]): PgTransactionalPool {
+  const connect = async () => {
+    const client = await raw.connect();
+    try {
+      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
+      return client;
+    } catch (error) {
+      client.release(error);
+      throw error;
+    }
+  };
+  return {
+    connect,
+    async query<Row>(sql: string, values?: readonly unknown[]) {
+      const client = await connect();
+      try {
+        return await client.query<Row>(sql, values);
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+  const passwords = roles.map(() => randomBytes(32).toString("hex"));
+  await withPgTransaction(raw, async (db) => {
+    expect(
+      (
+        await db.query(
+          `SELECT current_database()=$1 AND current_user=current_database() AND session_user=current_user AND d.datdba=r.oid AND r.rolsuper
+        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=$4
+        AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
+        AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
+        FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
+          [name, "channels-ebay-checks-parity:" + marker, roles, major],
+        )
+      ).rows,
+    ).toEqual([{ fresh: true }]);
+    for (const schema of schemas) await db.query("CREATE SCHEMA " + schema);
+    for (const [i, role] of roles.entries()) {
+      await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${passwords[i]}'`);
+      await db.query(`ALTER ROLE ${role} IN DATABASE ${name} SET search_path TO ${schemas[i]},pg_catalog`);
+      await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
+    }
+  });
+  const databases = schemas.map((schema) => schemaPool(raw, schema));
+  const side = (from: number): Side => ({
+    channels: databases[from]!,
+    control: databases[from + 1]!,
+    stock: databases[from + 2]!,
+  });
+  const [native, inc] = [side(0), side(3)];
+  for (const { channels: target, control, stock } of [native, inc]) {
+    // Channels' and Inventory's whole deployed schemas, their migrations included.
+    await bootstrapContextDatabase(channels, target);
+    await bootstrapContextDatabase(inventoryModule, stock);
+    await control.query(platformControlPlaneSchemaSql);
+  }
+  // A lock on a row needs UPDATE. No row of the first two tables is written.
+  await native.channels.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ebay_checks_native TO ebay_checks_target_writer;
+        GRANT UPDATE ON platform_policy_documents,channel_connections,channels_ebay_seller_bindings,channels_inventory_item_facts,
+          channels_listing_publication_facts,channels_ebay_listing_checks,channels_ebay_listing_census_reservations TO ebay_checks_target_writer;
+        GRANT UPDATE,DELETE ON channels_ebay_new_listings TO ebay_checks_target_writer;
+        GRANT INSERT,UPDATE ON channel_connection_health,channel_connection_attention,channels_ebay_order_reads,channels_ebay_sale_links,
+          channel_order_attention,event_store_streams
+          TO ebay_checks_target_writer;
+        GRANT DELETE ON channels_ebay_order_lines TO ebay_checks_target_writer;
+        GRANT INSERT ON event_store_events TO ebay_checks_target_writer;
+        GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO ebay_checks_target_writer`);
+  await native.stock.query("GRANT SELECT ON inventory_switch_cutover_baselines TO ebay_checks_inventory_reader");
+  await native.control
+    .query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ebay_checks_lease_writer;
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ebay_checks_lease_writer`);
+  return { native, inc, passwords };
+}
+
+const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
+  (await db.query<Record<string, unknown>>(sql, values)).rows;
+
+/** Makes each database of the native job's, but for the leases, an exact copy of the incumbent's. */
+async function mirror(raw: PgTransactionalPool) {
+  await withPgTransaction(raw, async (db) => {
+    // A copy needs no triggers, and no order among tables that refer to each other.
+    await db.query("SET LOCAL session_replication_role = replica");
+    for (const [from, to] of [
+      ["incumbent_channels", "ebay_checks_native"],
+      ["incumbent_inventory", "ebay_checks_native_inventory"],
+    ]) {
+      const tables = await all(
+        db,
+        `SELECT c.relname AS name,string_agg(quote_ident(a.attname),',' ORDER BY a.attnum) AS columns
+            FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND a.attgenerated=''
+            WHERE c.relnamespace=$1::text::regnamespace AND c.relkind='r' GROUP BY c.relname`,
+        [from],
+      );
+      await db.query("TRUNCATE " + tables.map(({ name }) => `${to}."${String(name)}"`).join(","));
+      for (const { name, columns } of tables)
+        await db.query(
+          `INSERT INTO ${to}."${String(name)}" (${String(columns)}) OVERRIDING SYSTEM VALUE SELECT ${String(columns)} FROM ${from}."${String(name)}"`,
+        );
+      const sequences = await all(
+        db,
+        "SELECT relname AS name FROM pg_class WHERE relnamespace=$1::text::regnamespace AND relkind='S'",
+        [from],
+      );
+      for (const { name } of sequences)
+        await db.query(`SELECT setval('${to}."${String(name)}"',last_value,is_called) FROM ${from}."${String(name)}"`);
+    }
+  });
+}
+
+/** What a deployment has: an application, unless it lacks one, and a keyring. */
+type Host = Readonly<{ application?: false; keyring?: false; environment?: "production"; wakes?: true }>;
+/** The photos of each seller's listings, which Marketplace has. */
+const photos = new Map<string, Map<string, readonly string[]>>();
+
+function services({ channels: target, stock }: Side, host: Host = {}) {
+  const { id, secret, ruName } = application;
+  const environment = host.environment ?? "sandbox";
+  return channels.createServices(createProjectionAwarePool(target), {
+    channelSaleRecorder: async () => {
+      throw new Error("unexpected sale");
+    },
+    storageLocationAuthority: { resolve: async (input) => ({ ...input, revision: 1, status: "active" }) },
+    ebayOAuthConfiguration:
+      host.application === false ? null : parseEbayOAuthConfiguration(environment, id, secret, ruName, true),
+    channelCredentialKeyring: host.keyring === false ? null : keyring,
+    sellerListingPhotos: async (account) => photos.get(account) ?? new Map(),
+    readInventoryCutoverHold: createInventoryCutoverAuthorityForPool(stock, target).readOutboundHold,
+  });
+}
+
+async function leased<T>(
+  control: PgQueryable,
+  leaseName: string,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+) {
+  const result = await tryRunWithRenewedLease(
+    createPostgresWorkerLeasePort(control),
+    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    work,
+  );
+  if (!result.acquired) throw new Error("incumbent could not acquire its lease");
+  return result.result;
+}
+
+/** One run of the incumbent's lane, by its own count or what it threw. */
+async function incumbent(side: Side, host: Host = {}) {
+  const [runner, ...others] = channels.workerJobFactories.createChannelsEbayListingCheckRunners({
+    services: { channels: services(side, host) },
+  });
+  expect(others).toEqual([]);
+  expect(runner).toMatchObject({ kind: "job", name: job });
+  expect(runner!.leaseName).toBeUndefined();
+  try {
+    return await leased(side.control, "job:" + job, "ebay-checks-incumbent", async () => {
+      const { processed } = await runner!.runOnce({} as never);
+      return "processed " + processed;
+    });
+  } catch (error) {
+    return "failed: " + (error instanceof Error ? error.message : "without a reason");
+  }
+}
+
+const second = 1_000;
+const minute = 60 * second;
+const day = 1440 * minute;
+const usd = (value: string) => ({ value, currency: "USD" });
+
+type Row = Readonly<Record<string, unknown>>;
+type Item = Row & Readonly<{ sku: string }>;
+type Offer = Row & Readonly<{ sku: string; offerId: string; status: string }>;
+type Elsewhere = Readonly<{ listingId: string; listing: Row | null }>;
+/** What a seller has on eBay: their Inventory API items and offers, and the listings made without it. */
+type Shop = Readonly<{ items: readonly Item[]; offers: readonly Offer[]; elsewhere: readonly Elsewhere[] }>;
+
+/** A near mint card as the Inventory API has it. */
+const itemOf = (sku: string, epid: string | null, title: string, changes: Row = {}): Item => ({
+  sku,
+  product: { ...(epid === null ? {} : { epid }), title },
+  condition: "USED_VERY_GOOD",
+  conditionDescriptors: [{ name: "40001", values: ["400010"] }],
+  ...changes,
+});
+/** Its offer, which is live. */
+const offerOf = (sku: string, changes: Row = {}): Offer => ({
+  sku,
+  offerId: "offer-" + sku,
+  marketplaceId: "EBAY_US",
+  format: "FIXED_PRICE",
+  status: "PUBLISHED",
+  availableQuantity: 1,
+  merchantLocationKey: "warehouse-1",
+  pricingSummary: { price: usd("15.00") },
+  listing: { listingId: "listing-" + sku, listingStatus: "ACTIVE", soldQuantity: 0 },
+  ...changes,
+});
+type Made = Readonly<{ sku?: string | null; epid?: string | null; quantity?: number; price?: string }>;
+const madeItem = ({ sku = null, epid = null, quantity = 1, price = "15.00" }: Made) => ({
+  sku,
+  itemSellerProduct: { productIdentifiers: { ebayProduct: epid === null ? null : { productId: epid } } },
+  itemTerms: {
+    availability: { quantityAvailable: quantity },
+    pricingTerms: { fixedPrice: { original: usd(price) } },
+  },
+});
+/** A near mint card, or several, that the seller listed without the Inventory API. */
+const elsewhere = (listingId: string, title: string, made: Made | readonly Made[], changes: Row = {}): Elsewhere => ({
+  listingId,
+  listing: {
+    __typename: "SingleSkuListing",
+    listingId,
+    marketplace: "EBAY_US",
+    listingOnHoldPolicies: null,
+    listingTerms: { listingFormat: "FIXED_PRICE", lotSize: null },
+    sellerProduct: {
+      title,
+      itemCondition: {
+        conditionDescriptors: [
+          {
+            conditionDescriptor: { conditionDescriptorId: "40001" },
+            conditionDescriptorValues: [{ conditionDescriptorValueId: "400010" }],
+            additionalInformation: null,
+          },
+        ],
+      },
+    },
+    items: [made].flat().map(madeItem),
+    ...changes,
+  },
+});
+
+/** A request by what it asks for, and of whom: a seller, or the SKU it is about. */
+function called({ about, headers, body }: Pick<EbayAsked, "about" | "headers" | "body">) {
+  const [method, address] = about.split(" ") as [string, string];
+  const url = new URL(address, "http://127.0.0.1");
+  const seller = /^Bearer access-for-refresh-([a-z\d-]+)$/u.exec(headers.authorization ?? "")?.[1] ?? "nobody";
+  const said = (body ? JSON.parse(body) : {}) as Record<string, unknown>;
+  const read = (verb: string, of: string) => ({ verb, of, key: verb + " " + of, seller, url, said });
+  if (url.pathname === "/graphql") return read("search", seller);
+  const [resource, id = "", action] = url.pathname.replace("/sell/inventory/v1/", "").split("/");
+  if (resource === "bulk_migrate_listing") return read("move", seller);
+  if (resource === "inventory_item") return id ? read("store", id) : read("items", seller);
+  if (resource !== "offer") return undefined;
+  if (id) return read(action === "publish" ? "publish" : "revise", id.replace(/^offer-/u, ""));
+  return method === "GET" ? read("offers", url.searchParams.get("sku") ?? "") : read("draft", String(said.sku));
+}
+type Called = NonNullable<ReturnType<typeof called>>;
+
+/** eBay as this job knows it. A request that it refuses changes nothing there. */
+async function startEbay() {
+  let shops: ReadonlyMap<string, Shop> = new Map();
+  const shopOf = (seller: string): Shop => shops.get(seller) ?? { items: [], offers: [], elsewhere: [] };
+  const change = (seller: string, now: Partial<Shop>) => {
+    shops = new Map([...shops, [seller, { ...shopOf(seller), ...now }]]);
+  };
+  /** How many listings eBay names at once, for a seller who does not get all of them. */
+  const paged = new Map<string, number>();
+  const refuses = new Map<string, (asked: Called) => EbayAnswer | undefined>();
+  const page = <T>(key: string, rows: readonly T[], { searchParams }: URL): EbayAnswer => {
+    const [offset, limit] = ["offset", "limit"].map((name) => Number(searchParams.get(name))) as [number, number];
+    const some = rows.slice(offset, offset + limit);
+    const more = offset + some.length < rows.length;
+    return {
+      gives: { total: rows.length, ...(some.length ? { [key]: some } : {}), ...(more ? { next: "more" } : {}) },
+    };
+  };
+  const answers: Readonly<Record<string, (asked: Called) => EbayAnswer>> = {
+    items: ({ seller, url }) => page("inventoryItems", shopOf(seller).items, url),
+    offers: ({ seller, of, url }) => {
+      const found = shopOf(seller).offers.filter(({ sku }) => sku === of);
+      if (url.searchParams.has("limit")) return page("offers", found, url);
+      return found.length
+        ? { gives: { total: found.length, offers: found } }
+        : { status: 404, gives: { errors: [{ errorId: 25713, message: "This offer is not available." }] } };
+    },
+    search: ({ seller, said }) => {
+      const all = shopOf(seller).elsewhere;
+      const { pagination } = (said.variables as { input: { pagination: { pageCursor?: string } } }).input;
+      const from = Number(/^after-(\d+)$/u.exec(pagination.pageCursor ?? "after-0")?.[1]);
+      const listings = all.slice(from, from + (paged.get(seller) ?? 200));
+      const to = from + listings.length;
+      const found = {
+        listings: listings.length ? listings : null,
+        pagination: all.length
+          ? { nextCursor: to < all.length ? "after-" + to : null, totalElements: all.length }
+          : null,
+      };
+      return {
+        gives: { data: { sellerListingSearch: { activeListings: { __typename: "SellerListings", ...found } } } },
+      };
+    },
+    move: ({ seller, said }) => {
+      const responses = (said.requests as { listingId: string }[]).map(({ listingId }) => {
+        const shop = shopOf(seller);
+        const listing = shop.elsewhere.find((one) => one.listingId === listingId)?.listing;
+        const [sold] = (listing?.items ?? []) as ReturnType<typeof madeItem>[];
+        if (!sold?.sku || listingId.startsWith("fixed"))
+          return { listingId, statusCode: 400, errors: [{ errorId: 25718, message: "Not eligible." }] };
+        const { title } = listing!.sellerProduct as { title: string };
+        const epid = sold.itemSellerProduct.productIdentifiers.ebayProduct?.productId ?? null;
+        const { quantityAvailable } = sold.itemTerms.availability;
+        const offer = offerOf(sold.sku, {
+          availableQuantity: quantityAvailable,
+          merchantLocationKey: "made-for-the-move",
+          pricingSummary: { price: sold.itemTerms.pricingTerms.fixedPrice.original },
+          listing: { listingId, listingStatus: "ACTIVE", soldQuantity: 3 },
+        });
+        change(seller, {
+          items: [...shop.items, itemOf(sold.sku, epid, title)],
+          offers: [...shop.offers, offer],
+          elsewhere: shop.elsewhere.filter((one) => one.listingId !== listingId),
+        });
+        return { listingId, statusCode: 200, inventoryItems: [{ sku: sold.sku, offerId: offer.offerId }] };
+      });
+      return { gives: { responses } };
+    },
+    store: ({ seller, of, said }) => {
+      const { items } = shopOf(seller);
+      change(seller, { items: [...items.filter(({ sku }) => sku !== of), { ...said, sku: of }] });
+      return { status: 204 };
+    },
+    draft: ({ seller, of, said }) => {
+      const { offers } = shopOf(seller);
+      const offer: Offer = { ...said, sku: of, offerId: "offer-" + of, status: "UNPUBLISHED" };
+      if (offers.some(({ offerId }) => offerId === offer.offerId))
+        return { status: 400, gives: { errors: [{ errorId: 25002, message: "Offer entity already exists." }] } };
+      change(seller, { offers: [...offers, offer] });
+      return { status: 201, gives: { offerId: offer.offerId } };
+    },
+    revise: ({ seller, of, said }) => {
+      const { offers } = shopOf(seller);
+      change(seller, { offers: offers.map((offer) => (offer.sku === of ? { ...offer, ...said } : offer)) });
+      return { status: 204 };
+    },
+    publish: ({ seller, of }) => {
+      const { offers } = shopOf(seller);
+      if (offers.some(({ sku, status }) => sku === of && status === "PUBLISHED"))
+        return {
+          status: 400,
+          gives: { errors: [{ errorId: 25002, longMessage: "This offer is already published." }] },
+        };
+      const listing = { listingId: "listing-" + of, listingStatus: "ACTIVE", soldQuantity: 0 };
+      change(seller, {
+        offers: offers.map((offer) => (offer.sku === of ? { ...offer, status: "PUBLISHED", listing } : offer)),
+      });
+      return { gives: { listingId: listing.listingId } };
+    },
+  };
+  const ebay = await startEbayStandIn(({ method, url, headers, body }) => {
+    if (!/^\/(?:graphql$|sell\/inventory\/v1\/)/u.test(url.pathname)) return undefined;
+    const asked = called({ about: method + " " + url.pathname + url.search, headers, body });
+    return asked && [asked.key, refuses.get(asked.key)?.(asked) ?? answers[asked.verb]!(asked)];
+  });
+  return {
+    ...ebay,
+    paged,
+    /** What eBay answers to a request instead of doing it. */
+    refuses: (key: string, status?: number, gives?: unknown, when: (asked: Called) => boolean = () => true) => {
+      if (status === undefined) refuses.delete(key);
+      else refuses.set(key, (asked) => (when(asked) ? { status, gives } : undefined));
+    },
+    /** What a seller has there from now on, beside what they had. */
+    has: (seller: string, now: (shop: Shop) => Partial<Shop>) => change(seller, now(shopOf(seller))),
+    shops: () => shops,
+    /** What every seller has there, to begin another pass with. */
+    restore: (known: typeof shops) => {
+      shops = known;
+    },
+  };
+}
+type Ebay = Awaited<ReturnType<typeof startEbay>>;
+
+/** Requests about a seller in the order they came, then each SKU's in theirs, as several go at once. */
+function arranged(asked: readonly EbayAsked[]) {
+  const of = (request: EbayAsked) => {
+    const { verb, of } = called(request)!;
+    return ["items", "search", "move"].includes(verb) ? "" : of;
+  };
+  return asked
+    .map((request, n) => [of(request), n, request] as const)
+    .sort(([a, m], [b, n]) => (a === b ? m - n : a < b ? -1 : 1))
+    .map(([, , request]) => request);
+}
+/** Requests in short, each SKU's together. */
+function sought(asked: readonly EbayAsked[]) {
+  const verbs = new Map<string, string[]>();
+  for (const request of arranged(asked)) {
+    const { verb, of } = called(request)!;
+    verbs.set(of, [...(verbs.get(of) ?? []), verb]);
+  }
+  const short = [...verbs].map(([of, verbs]) => of + " " + verbs.join("+")).sort();
+  return short.length > 12 ? asked.length + " requests" : short.join(", ");
+}
+
+/** When each pass of one side began and ended. */
+type Pass = readonly [start: number, end: number];
+/** How far from a pass a time lies that it writes, however long after it began. */
+const distances = [0, 5, 60, 90, 120, 240, 300, 480, 900, 960, 1800].map((seconds) => seconds * second);
+const instants = /\d{4}-\d\d-\d\dT\d\d(?::|%3A)\d\d(?::|%3A)\d\d(?:\.\d{1,6})?(?:Z|\+00:00)/gu;
+/** A text without the times in it, which keep their form where a runtime wrote them, and those times. */
+function parted(text: string) {
+  const times: number[] = [];
+  const plain = text.replace(instants, (at) => {
+    times.push(Date.parse(at.replaceAll("%3A", ":")));
+    return at.endsWith("Z") ? at.replace(/\d/gu, "0") : "a time";
+  });
+  return { plain, times };
+}
+/** Expects the same texts, and each time in them to be the same or as far from the same pass of its own side. */
+function alike(
+  tag: string,
+  [ours, theirs]: readonly [readonly string[], readonly string[]],
+  [mine, others]: readonly [readonly Pass[], readonly Pass[]],
+) {
+  const [a, b] = [ours.map(parted), theirs.map(parted)];
+  expect(
+    a.map(({ plain }) => plain),
+    tag,
+  ).toEqual(b.map(({ plain }) => plain));
+  const within = (at: number, [start, end]: Pass, distance: number) =>
+    at - distance >= start - 5 && at - distance <= end + 5;
+  for (const [n, { plain, times }] of a.entries())
+    for (const [m, at] of times.entries()) {
+      const other = b[n]!.times[m]!;
+      if (at === other) continue;
+      const placed = mine.some((pass, k) =>
+        distances.some((distance) => within(at, pass, distance) && within(other, others[k]!, distance)),
+      );
+      if (!placed)
+        throw new Error(
+          tag + ": " + new Date(at).toISOString() + " and " + new Date(other).toISOString() + " in " + plain,
+        );
+    }
+}
+
+// What a store or chance decides. Every other column of every table is compared.
+const decided: Readonly<Record<string, readonly string[]>> = {
+  event_store_events: ["global_position"],
+  channels_ebay_listing_checks: ["lease_id"],
+  channels_ebay_new_listings: ["lease_id"],
+};
+/** Everything a side holds, with what each runtime makes for itself named by what it is. */
+async function kept({ channels: db }: Side) {
+  const named = new Map<string, string>();
+  const plain = (text: string) =>
+    text
+      .replace(/\bevt_[0-9A-HJKMNP-TV-Z]{26}\b/gu, (id) => named.get(id) ?? id)
+      .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gu, (id) => named.get(id) ?? id)
+      // A stream's category is its name up to the last hyphen.
+      .replace(/(channels\.ebay-listing-check-)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}"/gu, '$1check"')
+      // The order in which an offer it had read has its members says nothing.
+      .replace(/(\\"supported\\":(?:true|false)),(\\"sold\\":[^,]+,\\"soldOut\\":(?:true|false))/gu, "$2,$1")
+      // Each runtime names what it read of eBay's items by a digest of its own.
+      .replace(/(\\"census\\":\\")[0-9a-f]{64}/gu, "$1digest");
+  for (const { id, name } of await all(
+    db,
+    `SELECT right(stream_id,36) AS id,'check '||row_number() OVER (PARTITION BY payload->>'connectionId' ORDER BY global_position)||
+        ' of '||(payload->>'connectionId') AS name FROM event_store_events WHERE event_type='channels.ebay-listing-check.finished'
+      UNION ALL SELECT reservation_id::text,'budget '||row_number() OVER (PARTITION BY binding_id ORDER BY reserved_at)||' of '||binding_id
+        FROM channels_ebay_listing_census_reservations`,
+  ))
+    named.set(String(id), String(name));
+  for (const { id, name } of await all(
+    db,
+    "SELECT event_id AS id,stream_id||'@'||stream_version AS name FROM event_store_events",
+  ))
+    named.set(String(id), plain(String(name)));
+  const tables = await all(
+    db,
+    "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
+  );
+  const each = tables.map(({ name }) => {
+    const left = (decided[String(name)] ?? []).map((column) => "'" + column + "'").join();
+    return `SELECT '${String(name)}' AS name,(to_jsonb(t)-ARRAY[${left}]::text[])::text AS row FROM "${String(name)}" t`;
+  });
+  const found = (await all(db, each.join(" UNION ALL "))).map(({ name, row }) =>
+    [String(name), plain(String(row))].join(" "),
+  );
+  // By what they say, and only then by when.
+  const rows = found.map((row) => [parted(row), row] as const);
+  rows.sort(([a], [b]) =>
+    a.plain === b.plain ? (String(a.times) < String(b.times) ? -1 : 1) : a.plain < b.plain ? -1 : 1,
+  );
+  // What is committed at once keeps its order.
+  const events = await all(
+    db,
+    "SELECT stream_id||' '||event_type AS event FROM event_store_events ORDER BY global_position",
+  );
+  return [...rows.map(([, row]) => row), ...events.map(({ event }) => plain(String(event)))];
+}
+
+/** Only the native job has a schedule of its own. */
+const schedule = async (db: PgQueryable) =>
+  (
+    await all(
+      db,
+      `SELECT CASE WHEN next_run_at-last_started_at=interval_ms*interval '1 millisecond' THEN 'interval' ELSE 'other' END||
+          CASE WHEN last_completed_at>=last_started_at THEN ' completed' ELSE ' unfinished' END AS is
+        FROM platform_scheduled_runners WHERE runner_name=$1`,
+      [job],
+    )
+  )
+    .map((row) => String(row.is))
+    .join();
+
+type Probe = (host?: Host) => Promise<string>;
+
+/** The file the managed client trusts under RUNNER_TEMP in CI mode. */
+const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
+
+async function withProbe(
+  config: NonNullable<ReturnType<typeof configuration>>,
+  passwords: string[],
+  ebay: Ebay,
+  work: (probe: Probe, kill: () => void) => Promise<void>,
+) {
+  const dir = await mkdtemp(join(tmpdir(), "channels-ebay-checks-"));
+  try {
+    const cert = await createCertificates(dir);
+    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+    try {
+      const [target, control, inventory] = roles.map((role, i) => {
+        const u = new URL(config.url);
+        u.username = role;
+        u.password = passwords[i]!;
+        u.hostname = "localhost";
+        u.port = String(proxy.port);
+        u.search = new URLSearchParams({
+          sslmode: "verify-full",
+          uselibpqcompat: "true",
+          sslrootcert: fixtureCaPath(dir),
+        }).toString();
+        return u.href;
+      });
+      const sealing = JSON.stringify({
+        activeKeyId: keyring.activeKeyId,
+        keys: [...keyring.keys].map(([keyId, bytes]) => ({ keyId, keyBase64: bytes.toString("base64") })),
+      });
+      let running: ChildProcess | undefined;
+      const probe: Probe = async (host = {}) => {
+        const proc = spawn(config.binary, [], {
+          env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
+          stdio: ["pipe", "pipe", "pipe"],
+          // Longer than the pass, which ends itself.
+          timeout: 180_000,
+          windowsHide: true,
+        });
+        running = proc;
+        let result = "";
+        let complained = false;
+        proc.stdout.setEncoding("utf8");
+        proc.stdout.on("data", (chunk: string) => {
+          result += chunk;
+          if (result.length > 128) proc.kill();
+        });
+        proc.stderr.on("data", () => {
+          complained = true;
+        });
+        const done = new Promise<boolean>((resolve) => {
+          proc.once("error", () => resolve(false));
+          proc.once("close", (code) => resolve(code === 0));
+        });
+        proc.stdin.on("error", () => proc.kill());
+        const { id: client, secret, ruName } = application;
+        proc.stdin.end(
+          JSON.stringify({
+            target,
+            control,
+            inventory,
+            marker: config.marker,
+            interval: intervalMs,
+            owner: "ebay-checks-native",
+            base: ebay.base,
+            ...(host.application === false ? {} : { client, secret, ruName }),
+            ...(host.keyring === false ? {} : { keyring: sealing }),
+            ...(host.wakes ? { wakes: true } : {}),
+          }),
+        );
+        if (!(await done)) throw new Error("channels ebay listing checks runner exited without receipt");
+        const receipt: unknown = JSON.parse(result);
+        // Counts and fixed codes only: nothing of a seller's or a buyer's.
+        if (complained || typeof receipt !== "string" || !/^(?:[a-z ]+|ran \d+ \d+ \d+)$/u.test(receipt))
+          throw new Error("invalid runner receipt");
+        return receipt;
+      };
+      // An endpoint signed by an untrusted authority is refused before any session.
+      await copyFile(cert.caB, fixtureCaPath(dir));
+      expect(await probe()).toBe("pass refused");
+      await copyFile(cert.caA, fixtureCaPath(dir));
+      await work(probe, () => running?.kill("SIGKILL"));
+    } finally {
+      await proxy.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Whoever asked for a check, connected a seller or changed a listing before either job ran. */
+const context = (account: string) =>
+  ({
+    tenantId: "tnt_test",
+    audit: { performedByUserId: "usr_test", forAccountId: account },
+  }) as unknown as EventStoreContext;
+const { form, condition, gradingCompany, grade } = catalogSeedIds.dimensions;
+const nearMint = [
+  { dimensionId: form.dimensionId, optionId: form.optionIds.raw },
+  { dimensionId: condition.dimensionId, optionId: condition.optionIds.nearMint },
+];
+const gemMint = [
+  { dimensionId: form.dimensionId, optionId: form.optionIds.graded },
+  { dimensionId: gradingCompany.dimensionId, optionId: gradingCompany.optionIds.psa },
+  { dimensionId: grade.dimensionId, optionId: grade.optionIds.gemMint10 },
+];
+const secrets = /access-for-/u;
+
+const config = configuration();
+it.skipIf(!config)(
+  "checks and lists a seller's eBay stock natively with the incumbent's requests, links, facts and handback",
+  async () => {
+    if (!config) throw new Error("missing channels ebay listing checks fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const listener = (await pools.admin.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
+      on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
+    };
+    const ebay = await startEbay();
+    vi.stubGlobal("fetch", ebay.fetch);
+    try {
+      const { native, inc, passwords } = await setup(pools.admin, config.marker, config.major);
+      const sides = [native, inc] as const;
+      const passes = new Map<Side, readonly Pass[]>(sides.map((side) => [side, []]));
+      /** Whose pass is asking eBay. */
+      let asking: Side = native;
+      const timed = async <T>(side: Side, work: () => Promise<T>) => {
+        const start = Date.now();
+        asking = side;
+        try {
+          return await work();
+        } finally {
+          passes.set(side, [...passes.get(side)!, [start, Date.now()]]);
+        }
+      };
+      // Notifications arrive in commit order, so once a drain's own sentinel
+      // does, so has every wake committed before it.
+      const wakes: unknown[] = [];
+      let drains = 0;
+      let pending: { id: string; resolve: () => void } | undefined;
+      listener.on("notification", (message) => {
+        const { emittedAt, ...rest } = JSON.parse(message.payload ?? "null") as Record<string, unknown>;
+        if ("drain" in rest) {
+          if (rest.drain === pending?.id) pending?.resolve();
+          return;
+        }
+        // An untraced append's correlation is its first event's id, and a position is the store's own.
+        const minted = /^evt_[0-9A-HJKMNP-TV-Z]{26}$/u.test(String(rest.correlationId));
+        const { firstGlobalPosition, lastGlobalPosition, ...payload } = rest.payload as Record<string, unknown>;
+        wakes.push({
+          ...rest,
+          correlationId: minted ? "event" : rest.correlationId,
+          emitted: typeof emittedAt,
+          payload,
+          span: Number(lastGlobalPosition) - Number(firstGlobalPosition) + 1,
+        });
+      });
+      await listener.query("LISTEN " + channel);
+      const drainWakes = async () => {
+        const id = "drain-" + ++drains;
+        const seen = new Promise<void>((resolve) => {
+          pending = { id, resolve };
+        });
+        await pools.admin.query("SELECT pg_notify($1, $2)", [channel, JSON.stringify({ drain: id })]);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            seen,
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error("wake drain timed out")), 30_000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+        return wakes.splice(0);
+      };
+
+      const began = Date.now();
+      /** A time of the fixture's own, the same on both sides. */
+      const ago = (minutes: number) => new Date(began - minutes * minute);
+      const onBoth = async (sql: string, values: readonly unknown[] = []) => {
+        for (const side of sides) await side.channels.query(sql, values);
+      };
+      /** What was arranged for the incumbent is so for the native job too. */
+      const copy = async () => {
+        await mirror(pools.admin);
+        passes.set(native, passes.get(inc)!);
+      };
+
+      /** Each seller's Connection. */
+      const sellers = new Map<string, string>();
+      const targetOf = (seller: string) => ({ accountId: "acc_" + seller, connectionId: sellers.get(seller)! });
+      const itemIn = (seller: string, card: string) => "itm_" + seller + "_" + card;
+      const listingIn = (seller: string, card: string) => "lst_" + seller + "_" + card;
+      const skuIn = (seller: string, card: string) => ebaySku(itemIn(seller, card));
+      /** Channels' own rows of a Connection follow what its stream says from here on. */
+      const folded = async ({ channels: db }: Side, connectionId: string, from = 0) => {
+        const kept = [buildChannelConnectionProjectionHandlers(db), buildChannelConnectionFactsProjectionHandlers(db)];
+        const events = await createPostgresEventStore({ pool: db }).readStream({
+          streamId: "channels.connection-" + connectionId,
+        });
+        for (const event of events.slice(from))
+          for (const handlers of kept) await handlers[event.eventType]?.(toTransportEvent(event));
+      };
+      const setsUp = async (side: Side, seller: string, generation: number) => {
+        const { channels: db } = side;
+        await createEbaySellerSetupRuntime({
+          db,
+          eventStore: createPostgresEventStore({ pool: db }),
+          ebayConnection: services(side).ebayConnection!,
+          read: setupRead,
+          storageLocationAuthority: { resolve: async (input) => ({ ...input, revision: 1, status: "active" }) },
+        }).select(targetOf(seller), choice(generation), context("acc_" + seller));
+      };
+      type Access = "inventoryPublication" | "listingCensus";
+      /** The seller signs in at eBay and sells from one place of theirs. */
+      const connected = async (
+        seller: string,
+        { lacks, settings = true }: { lacks?: Access; settings?: boolean } = {},
+      ) => {
+        const account = "acc_" + seller;
+        ebay.grants({ subject: "subject-" + seller, refresh: "refresh-" + seller });
+        const ebayConnection = services(inc).ebayConnection!;
+        const { authorizationUrl } = await ebayConnection.start(account, true);
+        const state = new URL(authorizationUrl).searchParams.get("state")!;
+        const { connectionId } = await ebayConnection.callback(account, state, "code", context(account));
+        sellers.set(seller, connectionId);
+        await setsUp(inc, seller, 0);
+        await folded(inc, connectionId);
+        if (lacks)
+          await inc.channels.query(
+            "UPDATE channels_ebay_seller_bindings SET capabilities=capabilities-$2::text WHERE account_id=$1",
+            [account, lacks],
+          );
+        if (settings)
+          await inc.channels.query(
+            `INSERT INTO channels_connection_publication_settings
+              (connection_id,title_prefix,title_suffix,description_footer,category_allowlist,excluded_listing_ids,updated_at,last_stream_version)
+              VALUES ($1,'','','','null','[]',$2,1)`,
+            [connectionId, ago(300)],
+          );
+      };
+      type Stocks = Readonly<{
+        /** The eBay product that Catalog knows for it. */
+        epid?: string;
+        total?: number;
+        price?: string;
+        photo?: false;
+        /** Another card whose stock this listing sells too. */
+        of?: string;
+        /** The certificate of a PSA 10. */
+        slab?: string;
+      }>;
+      /** A card that the seller has for sale here. */
+      const stocks = async (seller: string, card: string, given: Stocks = {}) => {
+        const { accountId } = targetOf(seller);
+        const { epid, total = 1, price = "15.00", photo, of = card, slab } = given;
+        const { channels: db } = inc;
+        const catalog = "cat_" + seller + "_" + of;
+        const options = slab ? gemMint : nearMint;
+        const key = deriveChannelSelectedOptionKey(options);
+        if (of === card) {
+          await db.query(
+            `INSERT INTO channels_inventory_item_facts
+              (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+              VALUES ($1,$2,$3,'storage-1',$4,$5,1)`,
+            [itemIn(seller, card), accountId, catalog, total, ago(200)],
+          );
+          await db.query(
+            `INSERT INTO channels_catalog_item_category_facts
+              (catalog_item_id,category_id,assigned,updated_at,catalog_item_stream_version) VALUES ($1,$2,true,$3,1)`,
+            [catalog, catalogSeedIds.categories.singles, ago(200)],
+          );
+        }
+        const listingId = listingIn(seller, card);
+        await db.query(
+          `INSERT INTO channels_listing_publication_facts
+            (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,selected_options,
+              selected_option_key,graded_card,listing_status,item_title,updated_at,listing_stream_version)
+            VALUES ($1,$2,$3,$4,$5,'USD',10,$6,$7,$8,'active',$9,$10,1)`,
+          [
+            listingId,
+            accountId,
+            itemIn(seller, of),
+            catalog,
+            price,
+            JSON.stringify(options),
+            key,
+            slab
+              ? JSON.stringify({
+                  gradingCompany: "PSA",
+                  grade: "10",
+                  certificationNumber: slab,
+                  conditionDescriptors: [],
+                })
+              : null,
+            card + " 1/99",
+            ago(200),
+          ],
+        );
+        if (epid)
+          await db.query(
+            `INSERT INTO channels_external_product_reference_facts
+              (provider_key,external_key,catalog_item_id,selected_options,selected_option_key,link_state,updated_at,reference_stream_version)
+              VALUES ('ebay',$1,$2,$3,$4,'linked',$5,1)`,
+            [epid, catalog, JSON.stringify(options), key, ago(200)],
+          );
+        if (photo !== false)
+          photos.set(
+            accountId,
+            new Map([...(photos.get(accountId) ?? []), [listingId, ["https://photos.example/" + listingId + ".webp"]]]),
+          );
+      };
+
+      type Lists = Readonly<{ sku?: string; epid?: string; item?: Row; offer?: Row }>;
+      /** A listing on eBay through the Inventory API, of a card that the seller may have here. */
+      const lists = (seller: string, card: string, given: Lists = {}) => {
+        const { sku = skuIn(seller, card), epid = null, item, offer } = given;
+        ebay.has(seller, ({ items, offers }) => ({
+          items: [...items, itemOf(sku, epid, card + " on eBay", item)],
+          offers: [...offers, offerOf(sku, offer)],
+        }));
+      };
+      const listsElsewhere = (seller: string, ...listings: readonly Elsewhere[]) =>
+        ebay.has(seller, (shop) => ({ elsewhere: [...shop.elsewhere, ...listings] }));
+      /** One that eBay no longer has. */
+      const ends = (seller: string, sku: string) =>
+        ebay.has(seller, ({ items, offers }) => ({
+          items: items.filter((item) => item.sku !== sku),
+          offers: offers.filter((offer) => offer.sku !== sku),
+        }));
+
+      const bindingOf = "(SELECT binding_id FROM channels_ebay_seller_bindings WHERE account_id=$1)";
+      /** The seller asks for a check, as soon after another as they like. */
+      const checks = async (side: Side, seller: string, value: unknown) => {
+        const target = targetOf(seller);
+        await side.channels.query(
+          "DELETE FROM channels_ebay_listing_census_reservations WHERE binding_id=" + bindingOf,
+          [target.accountId],
+        );
+        await services(side).ebaySellerSetup!.listingMatches(target, { context: context(target.accountId), value });
+      };
+      const asks = async (seller: string, value: unknown) => {
+        await again();
+        await timed(inc, () => checks(inc, seller, value));
+        await copy();
+      };
+      /** The seller asks for what they sell here to be listed on eBay. */
+      const wants = async (seller: string, listings: "ready" | "refused" | readonly string[] = "ready") => {
+        const target = targetOf(seller);
+        await again();
+        await timed(inc, () =>
+          services(inc).ebayNewListings.newListings(target, {
+            context: context(target.accountId),
+            value: {
+              listings: typeof listings === "string" ? listings : listings.map((card) => listingIn(seller, card)),
+            },
+          }),
+        );
+        await copy();
+      };
+      type Shown = Readonly<{
+        title: string;
+        status: string;
+        leaveKey: string | null;
+        choices: readonly { key: string }[];
+      }>;
+      type ShownElsewhere = Readonly<{ title: string; match: string; blocker: string | null; adoptKey: string | null }>;
+      type Screen = Readonly<{
+        proof: string;
+        rows: readonly Shown[];
+        unknown: number;
+        priceChanges: number;
+        quantityChanges: number;
+        held: boolean;
+        legacy: Readonly<{ census: string; rows: readonly ShownElsewhere[] }>;
+        adoption?: Readonly<{ moved: number; refused: readonly { title: string | null; errorId: number | null }[] }>;
+      }>;
+      type Ended = Readonly<{ state: "failed"; reason: string; confirmationFailed: boolean }>;
+      const checkOf = async ({ channels: db }: Side, seller: string) =>
+        (
+          await all(db, "SELECT * FROM channels_ebay_listing_checks WHERE binding_id=" + bindingOf, ["acc_" + seller])
+        )[0];
+      /** The last answer of a check, which a seller goes by. */
+      const screenOf = async (seller: string) => {
+        const result = (await checkOf(inc, seller))?.result as Screen | Ended | null;
+        if (!result || "state" in result) throw new Error("no answer for " + seller);
+        return result;
+      };
+
+      /** Nothing else is due but what these sellers wait for. */
+      const again = async (...some: readonly string[]) => {
+        const values = [
+          new Date(Date.now() - second),
+          new Date(Date.now() + day),
+          some.map((seller) => "acc_" + seller),
+        ];
+        const due = " SET due_at=CASE WHEN account_id=ANY($3) THEN $1::timestamptz ELSE $2::timestamptz END WHERE ";
+        await onBoth("UPDATE channels_ebay_listing_checks" + due + "state='checking'", values);
+        await onBoth("UPDATE channels_ebay_new_listings" + due + "due_at IS NOT NULL", values);
+      };
+
+      const parts = (...some: readonly unknown[]) => some.filter(Boolean).join(" ");
+      const short = (what: string, lines: readonly string[]) =>
+        lines.length > 14 ? lines.length + " " + what : lines.join(", ");
+      const told = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
+        (await all(db, sql, values)).map((row) => String(row.is));
+      /** When something is due, by the last pass of its side. */
+      const dueIn = (side: Side, at: unknown) => {
+        const [start, end] = passes.get(side)!.at(-1)!;
+        const due = (at as Date).getTime();
+        const distance = distances.find((distance) => due >= start - 5 + distance && due <= end + 5 + distance);
+        return distance === undefined ? (due > end ? "due later" : "due") : "due in " + distance / second + " s";
+      };
+      const answered = (result: Screen | Ended) => {
+        if ("state" in result) return [result.reason + (result.confirmationFailed ? " so not confirmed" : "")];
+        const { rows, legacy, adoption, unknown, priceChanges, quantityChanges, held } = result;
+        return [
+          short(
+            "rows",
+            rows.map(({ title, status, choices }) => parts(title, status, choices.length)),
+          ),
+          parts(
+            unknown && unknown + " unknown",
+            priceChanges && priceChanges + " price",
+            quantityChanges && quantityChanges + " quantity",
+            held ? "held" : "free",
+            legacy.census === "complete" ? "" : legacy.census,
+          ),
+          short(
+            "elsewhere",
+            legacy.rows.map(({ title, match, blocker }) => parts(title, match, blocker ?? "movable")),
+          ),
+          adoption
+            ? ["moved " + adoption.moved, ...adoption.refused.map((one) => parts("not", one.title, one.errorId))].join(
+                ", ",
+              )
+            : "",
+        ];
+      };
+      /** How a seller's check, what they want listed and what counts as a sale stand. */
+      const stands = async (side: Side, seller: string) => {
+        const { accountId, connectionId } = targetOf(seller);
+        const { channels: db } = side;
+        const check = await checkOf(side, seller);
+        const budget = await told(
+          db,
+          `SELECT string_agg(used||' of '||calls,'+' ORDER BY reserved_at) AS is FROM channels_ebay_listing_census_reservations
+            WHERE binding_id=${bindingOf} HAVING count(*)>0`,
+          [accountId],
+        );
+        const wanted = await all(
+          db,
+          "SELECT * FROM channels_ebay_new_listings WHERE connection_id=$1 ORDER BY listing_id",
+          [connectionId],
+        );
+        const waits = wanted.map(({ listing_id, due_at, attempts, publishing_at, reason, message }) =>
+          parts(
+            String(listing_id).split("_").at(-1),
+            due_at ? "tried " + attempts + ", " + dueIn(side, due_at) : reason,
+            message && "(" + message + ")",
+            publishing_at && "publishing",
+          ),
+        );
+        const sales = await told(
+          db,
+          `SELECT external_listing_id||' sold '||sold_base||CASE WHEN ended_at IS NOT NULL THEN ' ended' ELSE '' END AS is
+            FROM channels_ebay_sale_links WHERE connection_id=$1 ORDER BY 1`,
+          [connectionId],
+        );
+        return [
+          check
+            ? parts(
+                check.state,
+                check.checked + " of " + (check.total ?? "?"),
+                check.state === "checking" && "tried " + check.attempts + ", " + dueIn(side, check.due_at),
+                check.restarts && "restarted " + check.restarts,
+              )
+            : "",
+          ...(check?.result ? answered(check.result as Screen | Ended) : []),
+          budget.length ? "calls " + budget.join() : "",
+          waits.length ? "wanted: " + short("listings", waits) : "",
+          sales.length ? "counts: " + short("sales", sales) : "",
+        ];
+      };
+
+      const position = async (db: PgQueryable) =>
+        (await told(db, "SELECT coalesce(max(global_position),0)::text AS is FROM event_store_events"))[0]!;
+      /** What Channels said since. */
+      const happened = async ({ channels: db }: Side, from: string) => {
+        const events = await all(
+          db,
+          "SELECT event_type AS type,payload FROM event_store_events WHERE global_position>$1::bigint ORDER BY global_position",
+          [from],
+        );
+        return short(
+          "events",
+          events.map(({ type, payload }) => {
+            const says = payload as Record<string, unknown>;
+            if (type === "channels.channel-listing.existing-managed") return "managed " + says.externalListingId;
+            if (type === "channels.channel-listing.existing-ended") return "ended " + says.externalListingId;
+            if (type !== "channels.ebay-listing-scan.completed")
+              return String(type).replace(/^channels\.(?:ebay-listing-)?/u, "");
+            const assigned = says.assigned as { managed: boolean }[];
+            const adopted = (says.adopted as string[] | undefined)?.length;
+            const managed = assigned.filter((link) => link.managed).length;
+            return parts(
+              "scan of",
+              assigned.length,
+              "with",
+              managed || "none",
+              "managed",
+              adopted && adopted + " moved",
+            );
+          }),
+        );
+      };
+      const comeDue = () =>
+        native.control.query(
+          `UPDATE platform_scheduled_runners SET last_started_at=last_started_at-(next_run_at-now()),next_run_at=now()
+            WHERE runner_name=$1 AND next_run_at>now()`,
+          [job],
+        );
+      const said: string[] = [];
+      const note = (tag: string, ...receipt: string[]) => {
+        said.push(tag + "=" + receipt.filter(Boolean).join(" | "));
+        console.info(said.at(-1));
+      };
+      /** What each seller has at eBay, in no order. */
+      const kinds = (shops: ReturnType<Ebay["shops"]>) =>
+        [...shops]
+          .flatMap(([seller, shop]) =>
+            Object.entries(shop).flatMap(([kind, rows]) =>
+              (rows as readonly unknown[]).map((row) => [seller, kind, JSON.stringify(row)].join(" ")),
+            ),
+          )
+          .sort();
+
+      await withProbe(config, passwords, ebay, async (probe, kill) => {
+        // An endpoint it could not trust kept it from asking anything.
+        expect(ebay.asked()).toEqual([]);
+        // The order of a request's headers says nothing.
+        const texts = (asked: readonly EbayAsked[]) =>
+          arranged(asked).map(({ about, headers, body }) =>
+            [about, JSON.stringify(Object.entries(headers).sort()), body].join(" "),
+          );
+        /** What happens to a side while its job runs. */
+        type Happens = (side: Side, run: () => Promise<string>) => Promise<string>;
+        const nothing: Happens = (_, run) => run();
+        const unneeded: string[] = [];
+        /** The native job's pass. The worker leaves one out when nothing waits, so whatever it takes up was found. */
+        const runs = async (tag: string, host: Host, happens: Happens) => {
+          const waits = (await all(native.channels, ebayListingChecksWaitingSql)).length > 0;
+          const ran = await timed(native, () => happens(native, () => probe(host)));
+          const idle = ran.startsWith("ran 0 ") || ran.startsWith("not due") || ran === "contended";
+          expect(waits || idle, tag).toBe(true);
+          if (waits && idle) unneeded.push(tag);
+          return ran;
+        };
+        /** The native job and the incumbent's over the same rows, and eBay as each finds it. */
+        const pass = async (
+          tag: string,
+          seller: string | readonly string[] = [],
+          host: Host = {},
+          happens = nothing,
+        ) => {
+          await comeDue();
+          const from = await position(native.channels);
+          const known = ebay.shops();
+          const ran = await runs(tag, host, happens);
+          const asked = ebay.asked();
+          const after = kinds(ebay.shops());
+          ebay.restore(known);
+          const processed = await timed(inc, () => happens(inc, () => incumbent(inc, host)));
+          const askedToo = ebay.asked();
+          alike(tag + " requests", [texts(asked), texts(askedToo)], [passes.get(native)!, passes.get(inc)!]);
+          expect(kinds(ebay.shops()), tag).toEqual(after);
+          const [ours, theirs] = [await kept(native), await kept(inc)];
+          alike(tag, [ours, theirs], [passes.get(native)!, passes.get(inc)!]);
+          expect(ours.join("\n"), tag).not.toMatch(secrets);
+          const about: string[] = [];
+          for (const name of [seller].flat()) about.push(...(await stands(native, name)));
+          note(
+            tag,
+            ran,
+            await schedule(native.control),
+            sought(asked),
+            processed,
+            ...about,
+            await happened(native, from),
+          );
+          return asked;
+        };
+        /** The native job by itself. */
+        const alone = async (
+          tag: string,
+          seller: string | readonly string[] = [],
+          host: Host = {},
+          happens = nothing,
+        ) => {
+          await comeDue();
+          const from = await position(native.channels);
+          const ran = await runs(tag, host, happens);
+          const asked = ebay.asked();
+          const about: string[] = [];
+          for (const name of [seller].flat()) about.push(...(await stands(native, name)));
+          note(tag, ran, await schedule(native.control), sought(asked), ...about, await happened(native, from));
+          return asked;
+        };
+        const scans = async (tag: string, seller: string, happens = nothing) => {
+          await asks(seller, { intent: "scan" });
+          return pass(tag, seller, {}, happens);
+        };
+        /** The seller has every match managed here, as they were last shown them. */
+        const manages = async (tag: string, seller: string, happens = nothing) => {
+          await asks(seller, { intent: "manage", proof: (await screenOf(seller)).proof, choices: [] });
+          return pass(tag, seller, {}, happens);
+        };
+        /** The seller asks for every listing to be moved that may be. */
+        const moves = async (seller: string) => {
+          const { proof, legacy } = await screenOf(seller);
+          const choices = legacy.rows.flatMap(({ adoptKey }) => adoptKey ?? []);
+          await asks(seller, { intent: "adopt", proof, choices, confirm: true });
+        };
+        /** Somebody pauses the seller's Connection, or resumes it. */
+        const turned = async (side: Side, seller: string, to: "paused" | "resumed") => {
+          const { accountId, connectionId } = targetOf(seller);
+          const store = createPostgresEventStore({ pool: side.channels });
+          const streamId = "channels.connection-" + connectionId;
+          const known = await store.readStream({ streamId });
+          await store.appendToStream({
+            streamId,
+            expectedVersion: known.at(-1)!.streamVersion,
+            context: context(accountId),
+            events: [{ eventType: "channels.connection." + to, payload: { connectionId } }],
+          });
+          await folded(side, connectionId, known.length);
+        };
+        /** Script answers that come one after another, whichever was asked for first. */
+        const inTurn = (keys: readonly string[]) =>
+          Object.fromEntries(
+            keys.map((key, n) => [
+              key,
+              [{ first: () => new Promise((resolve) => setTimeout(resolve, (n + 1) * 200)) }],
+            ]),
+          );
+
+        // One worker runs the job at a time, at most once in its interval, whichever runtime it has.
+        note("a-contended", await leased(native.control, "job:" + job, "another-worker", () => probe()));
+        await copy();
+        await pass("a-nobody");
+        note("a-not-due", await probe());
+        await connected("a");
+        await stocks("a", "card", { epid: "1000" });
+        lists("a", "card", { epid: "1000" });
+        await asks("a", { intent: "scan" });
+        // Without an eBay application a check waits here. The incumbent counts a try, and three of them end it.
+        await alone("a-without-an-application", "a", { application: false });
+        note(
+          "a-incumbent-without-one",
+          await timed(inc, () => incumbent(inc, { application: false })),
+          ...(await stands(inc, "a")),
+        );
+        await copy();
+        await again("a");
+        await pass("a-with-one", "a");
+        console.info("a: the schedule");
+
+        // What eBay has is compared with what the seller has here, and they settle what stays open.
+        await connected("b");
+        for (const [card, given] of Object.entries<Stocks>({
+          product: { epid: "2001" },
+          sku: {},
+          exact: {},
+          dearer: { epid: "2002", price: "17.50" },
+          fewer: { epid: "2003", total: 3 },
+          twin: { epid: "2004" },
+          slab: { slab: "81234567" },
+          worn: { epid: "2005" },
+          late: { epid: "2006" },
+          later: {},
+          outside: { epid: "2007" },
+          odd: { epid: "2008" },
+        }))
+          await stocks("b", card, given);
+        await stocks("b", "brother", { of: "twin" });
+        lists("b", "product", { epid: "2001" });
+        lists("b", "sku");
+        lists("b", "exact", { sku: itemIn("b", "exact") });
+        lists("b", "dearer", { epid: "2002" });
+        lists("b", "fewer", { epid: "2003" });
+        lists("b", "twin", { epid: "2004" });
+        const slabbed = (certificate: string) => ({
+          condition: "LIKE_NEW",
+          conditionDescriptors: [
+            { name: "27501", values: ["275010"] },
+            { name: "27502", values: ["275020"] },
+            { name: "27503", additionalInfo: certificate },
+          ],
+        });
+        lists("b", "slab", { sku: "PSA-1", item: slabbed("8123 4567") });
+        lists("b", "worn", {
+          epid: "2005",
+          item: { conditionDescriptors: [{ name: "40001", values: ["400016"] }] },
+        });
+        lists("b", "stranger", { sku: "NOT-FROM-HERE" });
+        lists("b", "missing", { sku: "MISSING", epid: "2999" });
+        lists("b", "auction", { sku: "AUCTION", epid: "2998", offer: { format: "AUCTION" } });
+        listsElsewhere(
+          "b",
+          elsewhere("110", "late", { sku: "LATE", epid: "2006" }),
+          elsewhere("111", "later", { sku: skuIn("b", "later") }),
+          elsewhere("112", "outside", { epid: "2007" }),
+          elsewhere("113", "odd", { sku: "ODD", epid: "2008", quantity: 4 }),
+          elsewhere(
+            "114",
+            "bid",
+            { sku: "BID", epid: "2997" },
+            { listingTerms: { listingFormat: "AUCTION", lotSize: null } },
+          ),
+          elsewhere("115", "several", [{ sku: "S-1" }, { sku: "S-2", epid: "2996" }]),
+          elsewhere("116", "same", { sku: "SAME", epid: "2001" }),
+          elsewhere("117", "stranger", { sku: "NOBODY" }),
+        );
+        await scans("b-scan", "b");
+        await scans("b-scan-again", "b");
+        const { proof, rows: shown } = await screenOf("b");
+        const row = (title: string) => shown.find((one) => one.title === title + " on eBay")!;
+        await asks("b", {
+          intent: "review",
+          proof,
+          choices: [
+            row("twin").choices[0]!.key,
+            row("fewer").leaveKey,
+            row("worn").leaveKey,
+            row("missing").leaveKey,
+          ].filter(Boolean),
+          confirmUnknown: true,
+        });
+        await pass("b-reviewed", "b");
+        // Orders of before the count began that waited for its listing are settled by it.
+        await inc.channels.query(
+          `INSERT INTO channels_ebay_order_lines
+            (connection_id,order_id,line_item_id,account_id,external_listing_id,variation,quantity,unit_price_amount,sold_at,state,detail)
+            SELECT $1,'order-'||n,'line-'||n,'acc_b','listing-'||$2,NULL,1,'15.00',CASE n WHEN 3 THEN now()+interval '1 day' ELSE $3::timestamptz END,
+              CASE n WHEN 2 THEN 'recorded' ELSE 'unmapped' END,CASE n WHEN 2 THEN NULL ELSE 'sku-missing' END
+            FROM generate_series(1,3) n`,
+          [targetOf("b").connectionId, skuIn("b", "sku"), ago(90)],
+        );
+        await inc.channels.query(
+          `INSERT INTO channel_order_attention (account_id,connection_id,order_reference,reason,generation,affected_lines,opened_at)
+            SELECT 'acc_b',$1,'order-'||n,'channel-order-unmapped',1,'[]',$2 FROM generate_series(1,3) n`,
+          [targetOf("b").connectionId, ago(80)],
+        );
+        await manages("b-managed", "b");
+        note(
+          "b-orders",
+          ...(await told(
+            native.channels,
+            "SELECT order_id||' '||state AS is FROM channels_ebay_order_lines ORDER BY 1",
+          )),
+          ...(await told(
+            native.channels,
+            "SELECT 'asks: '||order_reference AS is FROM channel_order_attention WHERE resolved_at IS NULL ORDER BY 1",
+          )),
+        );
+        await moves("b");
+        await pass("b-moved", "b");
+        await scans("b-moved-scan", "b");
+        await manages("b-moved-managed", "b");
+        // A managed listing keeps its place while its price and stock change, and its end is seen.
+        ebay.has("b", ({ offers }) => ({
+          offers: offers.map((offer) =>
+            offer.sku === skuIn("b", "sku")
+              ? {
+                  ...offer,
+                  availableQuantity: 0,
+                  listing: { ...(offer.listing as Row), listingStatus: "OUT_OF_STOCK" },
+                }
+              : offer,
+          ),
+        }));
+        ends("b", skuIn("b", "product"));
+        await scans("b-ended", "b");
+        // Nothing is left to approve.
+        await asks("b", { intent: "manage", proof: (await screenOf("b")).proof, choices: [] });
+        await pass("b-managed-in-vain", "b");
+        console.info("b: matches");
+
+        // eBay moves a listing once, so what it answers is all that is ever known of a move.
+        const movers = async (seller: string, listings: readonly string[]) => {
+          await connected(seller);
+          for (const listingId of listings) await stocks(seller, listingId);
+          listsElsewhere(seller, ...listings.map((id) => elsewhere(id, id, { sku: skuIn(seller, id) })));
+          await asks(seller, { intent: "scan" });
+          await timed(inc, () => incumbent(inc));
+          await ebay.asked();
+          await moves(seller);
+        };
+        const refusal = (errorId: number, longMessage: string) => ({ errors: [{ errorId, longMessage }] });
+        await movers("c-some", ["301", "302", "fixed-303", "304", "305", "306", "fixed-307"]);
+        await pass("c-some", "c-some");
+        await movers("c-denied", ["311", "312"]);
+        ebay.refuses("move c-denied", 400, refusal(25709, "Invalid value."));
+        await pass("c-denied", "c-denied");
+        await movers("c-limited", ["321", "322", "323", "324", "325", "326"]);
+        ebay.refuses("move c-limited", 429, {}, ({ said }) => (said.requests as unknown[]).length === 1);
+        await pass("c-limited", "c-limited");
+        await movers("c-lost", ["331"]);
+        ebay.says({ "move c-lost": [{ hangsUp: true }] });
+        await pass("c-lost", "c-lost");
+        ebay.says({});
+        await scans("c-lost-scan", "c-lost");
+        await movers("c-odd", ["341", "342"]);
+        ebay.refuses("move c-odd", 200, { responses: [{ listingId: "341", statusCode: 200 }] });
+        await pass("c-odd", "c-odd");
+        await movers("c-failed", ["351"]);
+        ebay.refuses("move c-failed", 503, "Service Unavailable");
+        await pass("c-failed", "c-failed");
+        await movers("c-paused", ["361"]);
+        ebay.says({ "move c-paused": [{ first: () => turned(asking, "c-paused", "paused") }] });
+        await pass("c-paused", "c-paused");
+        ebay.says({});
+        console.info("c: moves");
+
+        // What changes while a check runs, or since the seller was asked, ends it.
+        const simple = async (seller: string, cards: readonly string[] = ["card"], lacks?: Access) => {
+          await connected(seller, { lacks });
+          for (const card of cards) {
+            await stocks(seller, card);
+            lists(seller, card);
+          }
+        };
+        await simple("d");
+        await scans("d-scan", "d");
+        const { proof: before } = await screenOf("d");
+        await inc.channels.query(
+          "UPDATE channels_inventory_item_facts SET total_quantity=2,item_stream_version=2 WHERE account_id='acc_d'",
+        );
+        await asks("d", { intent: "manage", proof: before, choices: [] });
+        await pass("d-stock-changed", "d");
+        const meanwhile: Readonly<Record<string, (seller: string) => Promise<unknown>>> = {
+          "d-paused": (seller) => turned(asking, seller, "paused"),
+          "d-setup": (seller) => setsUp(asking, seller, 1),
+          "d-replaced": async (seller) => {
+            await setsUp(asking, seller, 1);
+            await checks(asking, seller, { intent: "scan" });
+          },
+          "d-elsewhere": (seller) =>
+            asking.channels.query(
+              "UPDATE channels_ebay_seller_bindings SET current_connection_id=NULL,credential_reference=NULL WHERE account_id=$1",
+              ["acc_" + seller],
+            ),
+        };
+        for (const [seller, happens] of Object.entries(meanwhile)) {
+          await simple(seller);
+          ebay.says({ ["items " + seller]: [{ first: () => happens(seller) }] });
+          await scans(seller, seller);
+          ebay.says({});
+        }
+        await again("d-replaced");
+        await pass("d-replaced-next", "d-replaced");
+        console.info("d: changes in the middle");
+
+        // eBay fails in each way that it can. A check goes on from what it had read, three times in a row at most.
+        const cards = ["one", "two", "three", "four", "five", "six"];
+        await simple("e", cards);
+        ebay.refuses("offers " + skuIn("e", "five"), 500, {});
+        await scans("e-halfway", "e");
+        ebay.refuses("offers " + skuIn("e", "five"));
+        await again("e");
+        await pass("e-resumed", "e");
+        ebay.refuses("offers " + skuIn("e", "five"), 500, {});
+        await scans("e-again", "e");
+        ebay.refuses("offers " + skuIn("e", "five"));
+        ends("e", skuIn("e", "six"));
+        await again("e");
+        await pass("e-changed", "e");
+        // What the incumbent had read when it was replaced is read again.
+        await simple("e-handed", cards);
+        ebay.refuses("offers " + skuIn("e-handed", "five"), 500, {});
+        await scans("e-handed", "e-handed");
+        ebay.refuses("offers " + skuIn("e-handed", "five"));
+        await copy();
+        await again("e-handed");
+        await alone("e-handed-over", "e-handed");
+        await simple("e-down");
+        ebay.refuses("items e-down", 503, "Service Unavailable");
+        await scans("e-down", "e-down");
+        await again("e-down");
+        await pass("e-down-again", "e-down");
+        await again("e-down");
+        await pass("e-down-at-last", "e-down");
+        const odd: Readonly<Record<string, readonly [verb: string, status: number, gives: unknown]>> = {
+          "e-denied": ["items", 401, {}],
+          "e-limited": ["items", 429, {}],
+          "e-text": ["items", 200, "nonsense"],
+          "e-short": ["items", 200, { total: 2, inventoryItems: [{ sku: "A" }] }],
+          "e-unnamed": ["items", 200, { total: 1, inventoryItems: [{ product: {} }] }],
+          "e-graphql": ["search", 200, { data: null, errors: [{ message: "Limited." }] }],
+          "e-shape": ["search", 200, { data: { sellerListingSearch: { activeListings: { __typename: "Other" } } } }],
+          "e-forbidden": ["search", 403, {}],
+          "e-census-down": ["search", 502, {}],
+          "e-uncounted": [
+            "search",
+            200,
+            {
+              data: {
+                sellerListingSearch: {
+                  activeListings: {
+                    __typename: "SellerListings",
+                    listings: null,
+                    pagination: { nextCursor: null, totalElements: 3 },
+                  },
+                },
+              },
+            },
+          ],
+        };
+        for (const [seller, [verb, ...answer]] of Object.entries(odd)) {
+          await simple(seller);
+          ebay.refuses(verb + " " + seller, ...answer);
+          await scans(seller, seller);
+        }
+        // An offer that eBay's pages left out but that is there has not ended.
+        await simple("e-left-out");
+        await scans("e-left-out-scan", "e-left-out");
+        ebay.has("e-left-out", () => ({ items: [] }));
+        await scans("e-left-out", "e-left-out");
+        // More than a page of each.
+        await connected("e-many");
+        await stocks("e-many", "card");
+        for (let n = 1; n <= 101; n++) lists("e-many", "many " + n, { sku: "MANY-" + n });
+        ebay.paged.set("e-many", 2);
+        listsElsewhere("e-many", ...[1, 2, 3, 4, 5].map((n) => elsewhere("50" + n, "more " + n, { sku: "MORE-" + n })));
+        const after = (cursor: string) => (asked: Called) =>
+          (asked.said.variables as { input: { pagination: { pageCursor?: string } } }).input.pagination.pageCursor ===
+          cursor;
+        ebay.refuses("search e-many", 500, {}, after("after-4"));
+        await scans("e-many", "e-many");
+        const expired = {
+          data: {
+            sellerListingSearch: { activeListings: { __typename: "SellerListingSearchInvalidPageCursorError" } },
+          },
+        };
+        ebay.refuses("search e-many", 200, expired, after("after-4"));
+        await again("e-many");
+        await pass("e-many-expired", "e-many");
+        ebay.refuses("search e-many");
+        await again("e-many");
+        await pass("e-many-read", "e-many");
+        // What the seller allowed, and what is left of what may be asked.
+        await simple("e-no-census", ["card"], "listingCensus");
+        await scans("e-no-census", "e-no-census");
+        await simple("e-read-only", ["card"], "inventoryPublication");
+        await scans("e-read-only", "e-read-only");
+        const running = async (seller: string, change: string) => {
+          await simple(seller);
+          await asks(seller, { intent: "scan" });
+          await inc.channels.query("UPDATE " + change, ["acc_" + seller]);
+          await copy();
+          await pass(seller, seller);
+        };
+        const checksOf = "channels_ebay_listing_checks SET ";
+        await running(
+          "e-spent",
+          "channels_ebay_listing_census_reservations SET used=calls WHERE binding_id=" + bindingOf,
+        );
+        await running("e-restarted", checksOf + "restarts=3 WHERE account_id=$1");
+        await running("e-too-late", checksOf + "deadline_at=now()-interval '1 second' WHERE account_id=$1");
+        await running("e-tried", checksOf + "attempts=3 WHERE account_id=$1");
+        console.info("e: eBay's failures");
+
+        // What the seller has here and not on eBay is listed there once they ask, each card once.
+        const selling = async (seller: string, given: Readonly<Record<string, Stocks>>, settings?: false) => {
+          await connected(seller, { settings });
+          for (const [card, one] of Object.entries(given)) await stocks(seller, card, one);
+          await asks(seller, { intent: "scan" });
+          await timed(inc, () => incumbent(inc));
+          await ebay.asked();
+        };
+        await selling("f", {
+          first: { epid: "6001" },
+          second: { total: 3, price: "0.99" },
+          third: { slab: "91234567" },
+        });
+        await wants("f");
+        const publishing = (seller: string, names: readonly string[]) =>
+          inTurn(names.map((card) => "publish " + skuIn(seller, card)));
+        ebay.says(publishing("f", ["first", "second", "third"]));
+        await pass("f-listed", "f");
+        ebay.says({});
+        await scans("f-checked", "f");
+        // More of them than are sent at once.
+        const lots = Array.from({ length: 8 }, (_, n) => "n" + n);
+        await selling("f-many", Object.fromEntries(lots.map((card) => [card, {}])));
+        await wants("f-many");
+        ebay.says(publishing("f-many", lots));
+        await pass("f-many", "f-many");
+        ebay.says({});
+        // eBay may refuse each step, and the seller may ask again.
+        const steps = { offers: {}, store: {}, draft: {}, publish: {} };
+        await selling("f-refused", steps);
+        await wants("f-refused");
+        for (const [n, step] of Object.keys(steps).entries())
+          ebay.refuses(
+            step + " " + skuIn("f-refused", step),
+            400,
+            refusal(25000 + n + 2, "eBay does not like the " + step + "."),
+          );
+        await pass("f-refused", "f-refused");
+        for (const step of ["offers", "store", "publish"]) ebay.refuses(step + " " + skuIn("f-refused", step));
+        await wants("f-refused", "refused");
+        ebay.says(publishing("f-refused", ["offers", "store", "publish"]));
+        await pass("f-refused-again", "f-refused");
+        ebay.says({});
+        // An answer that never came is looked for before anything is sent again.
+        await selling("f-lost", { found: {}, hidden: {}, unsent: {} });
+        await wants("f-lost");
+        ebay.says({
+          ["publish " + skuIn("f-lost", "found")]: [{ hangsUp: true }],
+          ["publish " + skuIn("f-lost", "hidden")]: [{ hangsUp: true }],
+          ["draft " + skuIn("f-lost", "unsent")]: [{ hangsUp: true }],
+        });
+        await pass("f-lost", "f-lost");
+        ebay.says({});
+        const hidden = skuIn("f-lost", "hidden");
+        ebay.refuses("offers " + hidden, 200, { total: 0, offers: [] });
+        await again("f-lost");
+        await pass("f-found", "f-lost");
+        // Until its last try such a listing is not taken back or sent anew.
+        const tries = (seller: string, attempts: number) =>
+          onBoth("UPDATE channels_ebay_new_listings SET attempts=$2 WHERE account_id=$1", ["acc_" + seller, attempts]);
+        const draft = { ...offerOf(hidden), status: "UNPUBLISHED", listing: undefined };
+        ebay.refuses("offers " + hidden, 200, { total: 1, offers: [draft] });
+        ebay.refuses("publish " + hidden, 400, refusal(25002, "Try again later."));
+        await again("f-lost");
+        await pass("f-hidden", "f-lost");
+        await tries("f-lost", 11);
+        await again("f-lost");
+        await pass("f-hidden-to-the-last", "f-lost");
+        ebay.refuses("offers " + hidden);
+        ebay.refuses("publish " + hidden);
+        // While eBay is down each listing waits longer, and at last its owner hears of it.
+        await selling("f-down", { card: {} });
+        await wants("f-down");
+        ebay.refuses("offers " + skuIn("f-down", "card"), 503, {});
+        for (const attempts of [0, 1, 4, 5, 10, 11]) {
+          await tries("f-down", attempts);
+          await again("f-down");
+          await pass("f-down-after-" + attempts, "f-down");
+        }
+        ebay.refuses("offers " + skuIn("f-down", "card"));
+        console.info("f: new listings");
+
+        // What a listing says is what is true when it goes on sale.
+        const facts = (side: Side, change: string, ...values: readonly unknown[]) =>
+          side.channels.query("UPDATE " + change, values);
+        const priced = (side: Side, listing: string) =>
+          facts(
+            side,
+            "channels_listing_publication_facts SET price_amount='16.00',listing_stream_version=2 WHERE listing_id=$1",
+            listing,
+          );
+        await selling("g", { sold: {}, changed: {}, drafted: {}, live: {}, card: {} });
+        await stocks("g", "same", { of: "card" });
+        await wants("g");
+        await facts(inc, "channels_inventory_item_facts SET total_quantity=0 WHERE item_id=$1", itemIn("g", "sold"));
+        await copy();
+        lists("g", "live");
+        ebay.has("g", ({ offers }) => ({
+          offers: [
+            ...offers,
+            {
+              ...offerOf(skuIn("g", "drafted")),
+              status: "UNPUBLISHED",
+              listing: undefined,
+              pricingSummary: { price: usd("1.00") },
+            },
+          ],
+        }));
+        ebay.says({
+          ["store " + skuIn("g", "changed")]: [{ first: () => priced(asking, listingIn("g", "changed")) }],
+          ...publishing("g", ["card", "drafted", "same"]),
+        });
+        await pass("g-true", "g");
+        ebay.says({});
+        await again("g");
+        await pass("g-true-next", "g");
+        // Nothing goes on sale while the seller's eBay may not be changed, and that does not count as a try.
+        await selling("g-stopped", { card: {} });
+        await wants("g-stopped");
+        const waits = async (tag: string) => {
+          await copy();
+          await again("g-stopped");
+          await pass(tag, "g-stopped");
+        };
+        const ruled = (value: unknown) =>
+          inc.channels.query(
+            `INSERT INTO platform_policy_documents (document_id,policy_key,context_name,schema_summary,status,value,effective_from,created_at,updated_at)
+              VALUES ($1,$1,'channels','fixture','active',$2::text::jsonb,$3,$3,$3) ON CONFLICT (document_id) DO UPDATE SET value=EXCLUDED.value`,
+            ["channels.outbound-kill-switch", JSON.stringify(value), ago(60)],
+          );
+        await ruled({ heldProviderKeys: ["ebay"], heldConnectionIds: [] });
+        await waits("g-provider-held");
+        await ruled({ heldProviderKeys: [], heldConnectionIds: [targetOf("g-stopped").connectionId] });
+        await waits("g-seller-held");
+        await ruled({ heldProviderKeys: [], heldConnectionIds: [] });
+        await inc.stock.query(
+          `INSERT INTO inventory_switch_cutover_baselines (account_id,baseline_id,run_id,source,digest,status,old_writer_stopped_at)
+            VALUES ('acc_g-stopped','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','fixture',$1,'awaiting-shadow',$2)`,
+          ["a".repeat(64), ago(30)],
+        );
+        await waits("g-cutover");
+        await inc.stock.query("UPDATE inventory_switch_cutover_baselines SET status='active'");
+        await timed(inc, () => turned(inc, "g-stopped", "paused"));
+        await waits("g-paused");
+        await timed(inc, () => turned(inc, "g-stopped", "resumed"));
+        await timed(inc, () => checks(inc, "g-stopped", { intent: "scan" }));
+        const tomorrow = () => new Date(Date.now() + day);
+        await copy();
+        await again("g-stopped");
+        await onBoth("UPDATE channels_ebay_listing_checks SET due_at=$1 WHERE state='checking'", [tomorrow()]);
+        await pass("g-checking", "g-stopped");
+        await again("g-stopped");
+        await pass("g-checked", "g-stopped");
+        await inc.channels.query("DELETE FROM channels_connection_publication_settings WHERE connection_id=$1", [
+          targetOf("g-stopped").connectionId,
+        ]);
+        await waits("g-unset");
+        // It is on eBay already, and is recorded once the seller's eBay can be used.
+        await selling("g-late", { card: {} });
+        await wants("g-late");
+        ebay.says({ ["publish " + skuIn("g-late", "card")]: [{ first: () => turned(asking, "g-late", "paused") }] });
+        await pass("g-late", "g-late");
+        ebay.says({});
+        await timed(inc, () => turned(inc, "g-late", "resumed"));
+        await copy();
+        await again("g-late");
+        await pass("g-late-recorded", "g-late");
+        // eBay does not answer about one of them for as long as is waited.
+        await selling("g-silent", { card: {} });
+        await wants("g-silent");
+        const never = [{ first: () => new Promise(() => undefined) }];
+        ebay.says({ ["publish " + skuIn("g-silent", "card")]: never });
+        await pass("g-silent", "g-silent");
+        ebay.says({});
+        await again("g-silent");
+        await pass("g-silent-found", "g-silent");
+        /** A credential that opens and holds no tokens, which no key cures. */
+        const damage = async (seller: string) => {
+          const { rows } = await inc.channels.query<{ row_id: string }>(
+            "SELECT row_id FROM channels_connection_credentials WHERE connection_id=$1",
+            [targetOf(seller).connectionId],
+          );
+          const { row_id } = rows[0]!;
+          const envelope = (await createChannelCredentialRuntime(keyring).readMetadata(inc.channels, row_id))!;
+          const { iv, ciphertext, tag } = sealSecretEnvelope(
+            keyring.keys.get(envelope.keyId)!,
+            encodeEnvelopeAad(envelope),
+            Buffer.from("no-tokens"),
+          );
+          await inc.channels.query(
+            "UPDATE channels_connection_credentials SET iv=$2,ciphertext=$3,tag=$4 WHERE row_id=$1",
+            [row_id, iv, ciphertext, tag],
+          );
+        };
+        // The seller has to sign in again first.
+        await selling("g-damaged", { card: {} });
+        await wants("g-damaged");
+        await damage("g-damaged");
+        await copy();
+        await again("g-damaged");
+        await pass("g-damaged", "g-damaged");
+        console.info("g: what is true, and holds");
+
+        // A credential that cannot be opened here ends a check at once. The incumbent would try again.
+        await simple("j");
+        await asks("j", { intent: "scan" });
+        await native.channels.query(
+          "UPDATE channels_connection_credentials SET tag=decode(repeat('00',16),'hex') WHERE connection_id=$1",
+          [targetOf("j").connectionId],
+        );
+        await alone("j-unusable", "j");
+        await copy();
+
+        // A worker that dies, or loses its lease or a session, leaves nothing half done: nothing moves or goes on sale twice.
+        const until = async (what: string, sql: string, values: readonly unknown[] = []) => {
+          const last = Date.now() + 30_000;
+          while ((await all(pools.admin, sql, values)).length === 0) {
+            if (Date.now() > last) throw new Error("never saw " + what);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+        };
+        const died = (run: Promise<string>) =>
+          run.catch((error: Error) => {
+            if (error.message !== "channels ebay listing checks runner exited without receipt") throw error;
+            return "died";
+          });
+        /** Whoever ran before is gone, with its sessions, its lease and what it had claimed. */
+        const gone = async (seller: string) => {
+          await until(
+            "the sessions end",
+            "SELECT WHERE NOT EXISTS (SELECT FROM pg_stat_activity WHERE usename=ANY($1::text[]))",
+            [roles],
+          );
+          await native.control.query("DELETE FROM platform_control_leases WHERE lease_name=$1", ["job:" + job]);
+          ebay.says({});
+          await again(seller);
+        };
+        /** A worker that dies while a write of its own takes a while. */
+        const during =
+          (event: string, table: string, when: string): Happens =>
+          async ({ channels: db }, run) => {
+            await db.query(`CREATE FUNCTION slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(4); RETURN NEW; END $$;
+              CREATE TRIGGER slow BEFORE ${event} ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION slow()`);
+            const ran = died(run());
+            await until("the write", "SELECT FROM pg_stat_activity WHERE wait_event='PgSleep'");
+            kill();
+            const came = await ran;
+            await db.query(`DROP TRIGGER slow ON ${table}; DROP FUNCTION slow()`);
+            return came;
+          };
+        const whileAsked =
+          (key: string, first: () => Promise<unknown>): Happens =>
+          (_, run) => {
+            ebay.says({ [key]: [{ first }] });
+            return died(run());
+          };
+        const dies = async () => kill();
+        const stealing = async () => {
+          await native.control.query(
+            `UPDATE platform_control_leases SET owner_id='thief',fencing_token=fencing_token+1,expires_at=now()+interval '1 hour'
+              WHERE lease_name=$1`,
+            ["job:" + job],
+          );
+          // The holder renews every second.
+          await new Promise((resolve) => setTimeout(resolve, 2_500));
+        };
+        const cutting = () =>
+          pools.admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=$1", [roles[0]]);
+        let released: Promise<unknown> = Promise.resolve();
+        /** Keeps Channels' checks from everybody for so long. */
+        const holding = (milliseconds: number) => async () => {
+          const rival = await native.channels.connect();
+          await rival.query("BEGIN");
+          await rival.query("LOCK TABLE channels_ebay_listing_checks IN ACCESS EXCLUSIVE MODE");
+          released = new Promise((resolve) => setTimeout(resolve, milliseconds)).then(async () => {
+            await rival.query("COMMIT");
+            rival.release();
+          });
+        };
+        const stops = async (tag: string, seller: string, happens: Happens) => {
+          await alone(tag, seller, {}, happens);
+          await released;
+          await gone(seller);
+          await alone(tag + "-mended", seller);
+        };
+        const reads: Readonly<Record<string, (seller: string) => Happens>> = {
+          "k-asked": (seller) => whileAsked("items " + seller, dies),
+          "k-halfway": (seller) => whileAsked("offers " + skuIn(seller, "six"), dies),
+          "k-recording": () =>
+            during("INSERT", "event_store_events", "NEW.event_type='channels.ebay-listing-scan.completed'"),
+          "k-stolen": (seller) => whileAsked("search " + seller, stealing),
+          "k-cut": (seller) => whileAsked("search " + seller, cutting),
+          "k-locked": (seller) => whileAsked("search " + seller, holding(2_000)),
+          "k-locked-out": (seller) => whileAsked("search " + seller, holding(8_000)),
+        };
+        for (const [seller, happens] of Object.entries(reads)) {
+          await simple(seller, cards);
+          await asks(seller, { intent: "scan" });
+          await stops(seller, seller, happens(seller));
+        }
+        const moving: Readonly<Record<string, (seller: string) => Happens>> = {
+          "k-move-asked": (seller) => whileAsked("move " + seller, dies),
+          "k-move-stolen": (seller) => whileAsked("move " + seller, stealing),
+          "k-move-cut": (seller) => whileAsked("move " + seller, cutting),
+          "k-move-recording": () =>
+            during("INSERT", "event_store_events", "position('adopted' in NEW.payload::text)>0"),
+          // eBay was asked and moved nothing.
+          "k-move-unmade": (seller) => async (sides, run) => {
+            ebay.refuses("move " + seller, 500);
+            const came = await whileAsked("move " + seller, dies)(sides, run);
+            ebay.refuses("move " + seller);
+            return came;
+          },
+        };
+        for (const [n, [seller, happens]] of Object.entries(moving).entries()) {
+          await movers(seller, ["70" + n]);
+          await stops(seller, seller, happens(seller));
+        }
+        const sending: Readonly<Record<string, (sku: string) => Happens>> = {
+          "k-draft-asked": (sku) => whileAsked("draft " + sku, dies),
+          "k-publish-asked": (sku) => whileAsked("publish " + sku, dies),
+          "k-publish-stolen": (sku) => whileAsked("publish " + sku, stealing),
+          "k-publish-cut": (sku) => whileAsked("publish " + sku, cutting),
+          "k-publish-recording": () => during("INSERT", "channels_ebay_sale_links", "true"),
+        };
+        for (const [seller, happens] of Object.entries(sending)) {
+          await selling(seller, { card: {} });
+          await wants(seller);
+          await stops(seller, seller, happens(skuIn(seller, "card")));
+        }
+        console.info("k: deaths, leases and sessions");
+
+        // Both runtimes at once over the same databases take up different sellers, and each takes over from the other.
+        const rivals = ["l-one", "l-two"];
+        for (const seller of rivals) await simple(seller);
+        for (const seller of rivals) await asks(seller, { intent: "scan" });
+        await again(...rivals);
+        await comeDue();
+        const shared: Side = { ...native, control: inc.control };
+        const both = await timed(native, () => Promise.all([probe(), incumbent(shared)]));
+        note("l-at-once", ...both, sought(ebay.asked()));
+        for (const seller of rivals) note("l-at-once-" + seller, ...(await stands(native, seller)));
+        const { proof: known } = (await checkOf(native, "l-one"))!.result as Screen;
+        await timed(native, () => checks(native, "l-one", { intent: "manage", proof: known, choices: [] }));
+        const taken = await timed(native, () => incumbent(native));
+        note("l-incumbent", taken, sought(ebay.asked()), ...(await stands(native, "l-one")));
+        await timed(native, () => checks(native, "l-one", { intent: "scan" }));
+        await alone("l-native", "l-one");
+        const vying = ["l-three", "l-four"];
+        for (const seller of vying) await selling(seller, { card: {} });
+        for (const seller of vying) await wants(seller);
+        await again(...vying);
+        await comeDue();
+        const too = await timed(native, () => Promise.all([probe(), incumbent(shared)]));
+        note("l-sent-at-once", ...too, sought(ebay.asked()));
+        for (const seller of vying) note("l-sent-at-once-" + seller, ...(await stands(native, seller)));
+        await copy();
+        console.info("l: both runtimes");
+
+        // An eBay that never answers does not keep a check beyond its time.
+        await simple("m");
+        await asks("m", { intent: "scan" });
+        ebay.says({ "items m": never });
+        const silent = Date.now();
+        await alone("m-silent", "m");
+        // It reads until 60 seconds.
+        expect(Date.now() - silent).toBeGreaterThan(59_000);
+        ebay.says({});
+        await again("m");
+        await alone("m-answered", "m");
+        await copy();
+        // With listings to move it stops sooner, so that eBay has its time for them in the pass that is to move them.
+        await movers("m-move", ["710"]);
+        ebay.says({ "items m-move": never });
+        const slow = Date.now();
+        await alone("m-move-silent", "m-move");
+        expect(Date.now() - slow).toBeGreaterThan(34_000);
+        expect(Date.now() - slow).toBeLessThan(50_000);
+        ebay.says({});
+        await again("m-move");
+        await alone("m-move-answered", "m-move");
+        // Five go at once, and the sixth gets its turn so late that its draft is left for the next pass to publish.
+        const six = ["n0", "n1", "n2", "n3", "n4", "n5"];
+        await selling("m-late", Object.fromEntries(six.map((card) => [card, {}])));
+        await wants("m-late");
+        const takes = (milliseconds: number) => ({
+          first: () => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+        });
+        let looked = 0;
+        const looks = () => {
+          looked += 1;
+          return takes(13_000).first();
+        };
+        const skus = six.map((card) => skuIn("m-late", card));
+        for (const sku of skus) ebay.refuses("offers " + sku, 500, undefined, () => looked < 5);
+        ebay.says(
+          Object.fromEntries(
+            skus.flatMap((sku) => [
+              ["offers " + sku, [{ first: looks }]],
+              ["store " + sku, [takes(11_000)]],
+              ["draft " + sku, [takes(11_000)]],
+            ]),
+          ),
+        );
+        await alone("m-late", "m-late");
+        for (const sku of skus) ebay.refuses("offers " + sku);
+        ebay.says({});
+        await again("m-late");
+        await alone("m-late-next", "m-late");
+        await copy();
+        console.info("m: a silent eBay");
+
+        // A host given its wake context names each commit. The incumbent notifies nobody of Channels' because the wake
+        // registry has not enabled it.
+        await selling("n", { card: {} });
+        await wants("n");
+        type Wake = Readonly<{ payload: { sourceContextName: string; eventTypes: string[] } }>;
+        const woke = new Map<Side, readonly Wake[]>();
+        await pass("n-woke", "n", { wakes: true }, async (side, run) => {
+          await drainWakes();
+          const came = await run();
+          woke.set(side, (await drainWakes()) as Wake[]);
+          return came;
+        });
+        const named = (side: Side) =>
+          woke
+            .get(side)!
+            .map(({ payload }) => payload.sourceContextName + " " + payload.eventTypes.join("+"))
+            .sort();
+        note("n-wakes", ...named(native));
+        note("n-incumbent-wakes", ...named(inc));
+        note("n-unneeded", unneeded.join(", "));
+        console.info("n: commit wakes");
+      });
+      expect(said).toEqual(RECEIPTS);
+    } finally {
+      vi.unstubAllGlobals();
+      listener.release();
+      await ebay.close();
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  1_800_000,
+);
+
+const RECEIPTS: readonly string[] = [
+  "a-contended=contended",
+  "a-nobody=ran 0 0 0 | interval completed | processed 0",
+  "a-not-due=not due",
+  "a-without-an-application=not due | interval completed | checking 0 of ? tried 0, due | calls 0 of 33",
+  "a-incumbent-without-one=processed 1 | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
+  "a-with-one=ran 1 1 1 | interval completed | a items+search, itmacard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
+  "b-scan=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unknown, slab on eBay linked, exact on eBay linked, dearer on eBay linked, fewer on eBay unmatched, product on eBay linked, sku on eBay linked, twin on eBay review 2, worn on eBay unmatched | 2 unknown 1 price held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unknown unmatched | calls 1 of 1 | scan of 5 with none managed",
+  "b-scan-again=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unknown, slab on eBay linked, exact on eBay linked, dearer on eBay linked, fewer on eBay unmatched, product on eBay linked, sku on eBay linked, twin on eBay review 2, worn on eBay unmatched | 2 unknown 1 price held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unknown unmatched | calls 1 of 1 | check.finished",
+  "b-reviewed=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay linked, exact on eBay linked, dearer on eBay linked, fewer on eBay unmatched, product on eBay linked, sku on eBay linked, twin on eBay linked, worn on eBay unmatched | 1 price held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | scan of 6 with none managed",
+  "b-managed=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | counts: listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | managed listing-PSA-1, managed listing-itm_b_exact, managed listing-itmbdearer, managed listing-itmbproduct, managed listing-itmbsku, managed listing-itmbtwin, scan of 6 with 6 managed",
+  "b-orders=order-2 recorded | order-3 unmapped | asks: order-2 | asks: order-3",
+  "b-moved=ran 1 1 1 | interval completed | AUCTION offers, MISSING offers, NOT-FROM-HERE offers, PSA-1 offers, b items+search+move, itm_b_exact offers, itmbdearer offers, itmbfewer offers, itmbproduct offers, itmbsku offers, itmbtwin offers, itmbworn offers | processed 1 | complete 11 of 11 | auction on eBay unsupported, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | late matched movable, later matched movable, outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | moved 2 | calls 1 of 1 | counts: listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | scan of 6 with 6 managed 2 moved",
+  "b-moved-scan=ran 1 1 1 | interval completed | 15 requests | processed 1 | complete 13 of 13 | auction on eBay unsupported, late linked, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, later linked, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | counts: listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | scan of 8 with 6 managed 2 moved",
+  "b-moved-managed=ran 1 1 1 | interval completed | 15 requests | processed 1 | complete 13 of 13 | auction on eBay unsupported, late managed, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, later managed, product on eBay managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched listed-twice, stranger unmatched unmatched | calls 1 of 1 | counts: 110 sold 3, 111 sold 3, listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | managed 110, managed 111, scan of 8 with 8 managed 2 moved",
+  "b-ended=ran 1 1 1 | interval completed | 15 requests | processed 1 | complete 12 of 12 | auction on eBay unsupported, late managed, missing on eBay unmatched, stranger on eBay unmatched, slab on eBay managed, exact on eBay managed, dearer on eBay managed, fewer on eBay unmatched, later managed, sku on eBay managed, twin on eBay managed, worn on eBay unmatched | held | outside matched missing-sku, odd matched stock, bid missing format, several missing variations, same matched movable, stranger unmatched unmatched | calls 1 of 1 | counts: 110 sold 3, 111 sold 3, listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0 ended, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | ended listing-itmbproduct, scan of 7 with 7 managed 2 moved",
+  "b-managed-in-vain=ran 1 1 0 | interval completed | 14 requests | processed 1 | complete 12 of 12 | generation-conflict so not confirmed | calls 1 of 1 | counts: 110 sold 3, 111 sold 3, listing-itmbdearer sold 0, listing-itm_b_exact sold 0, listing-itmbproduct sold 0 ended, listing-itmbsku sold 0, listing-itmbtwin sold 0, listing-PSA-1 sold 0 | check.finished",
+  "c-some=ran 1 1 1 | interval completed | c-some items+search+move+move | processed 1 | complete 0 of 0 | held | 301 matched movable, 302 matched movable, 304 matched movable, 305 matched movable, 306 matched movable, fixed-303 matched movable, fixed-307 matched movable | moved 5, not fixed-303 25718, not fixed-307 25718 | calls 1 of 1 | scan of with none managed 5 moved",
+  "c-denied=ran 1 1 1 | interval completed | c-denied items+search+move | processed 1 | complete 0 of 0 | held | 311 matched movable, 312 matched movable | moved 0, not 311 25709, not 312 25709 | calls 1 of 1 | check.finished",
+  "c-limited=ran 1 1 1 | interval completed | c-limited items+search+move+move | processed 1 | complete 0 of 0 | held | 321 matched movable, 322 matched movable, 323 matched movable, 324 matched movable, 325 matched movable, 326 matched movable | moved 5, not 326 | calls 1 of 1 | scan of with none managed 5 moved",
+  "c-lost=ran 1 1 0 | interval completed | c-lost items+search+move | processed 1 | complete 0 of 0 | adoption-uncertain so not confirmed | calls 1 of 1 | check.finished",
+  "c-lost-scan=ran 1 1 1 | interval completed | c-lost items+search, itmclost331 offers | processed 1 | complete 1 of 1 | 331 unmatched | held | calls 1 of 1 | scan of with none managed",
+  "c-odd=ran 1 1 0 | interval completed | c-odd items+search+move | processed 1 | complete 0 of 0 | adoption-uncertain so not confirmed | calls 1 of 1 | check.finished",
+  "c-failed=ran 1 1 0 | interval completed | c-failed items+search+move | processed 1 | complete 0 of 0 | adoption-uncertain so not confirmed | calls 1 of 1 | check.finished",
+  "c-paused=ran 1 1 0 | interval completed | c-paused items+search+move | processed 1 | complete 0 of 0 | adoption-uncertain so not confirmed | calls 1 of 1 | connection.paused, check.finished",
+  "d-scan=ran 1 1 1 | interval completed | d items+search, itmdcard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
+  "d-stock-changed=ran 1 1 0 | interval completed | d items+search, itmdcard offers | processed 1 | complete 1 of 1 | generation-conflict so not confirmed | calls 1 of 1 | check.finished",
+  "d-paused=ran 1 1 0 | interval completed | d-paused items+search, itmdpausedcard offers | processed 1 | failed 1 of 1 | invalid-selection | calls 1 of 1 | connection.paused, check.finished",
+  "d-setup=ran 1 1 0 | interval completed | d-setup items+search, itmdsetupcard offers | processed 1 | failed 1 of 1 | generation-conflict | calls 1 of 1 | ebay-seller-setup.selected, connection.activated, check.finished",
+  "d-replaced=ran 1 1 0 | interval completed | d-replaced items | processed 1 | checking 0 of ? tried 0, due in 0 s | calls 0 of 33 | ebay-seller-setup.selected, connection.activated",
+  "d-elsewhere=ran 1 1 0 | interval completed | d-elsewhere items+search, itmdelsewherecard offers | processed 1 | checking 1 of 1 tried 1, due in 5 s | calls 1 of 33",
+  "d-replaced-next=ran 1 1 1 | interval completed | d-replaced items+search, itmdreplacedcard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
+  "e-halfway=ran 1 1 0 | interval completed | e items, itmefive offers, itmefour offers, itmeone offers, itmesix offers, itmethree offers, itmetwo offers | processed 1 | checking 4 of 6 tried 1, due in 5 s | calls 0 of 33",
+  "e-resumed=ran 1 1 1 | interval completed | e items+search, itmefive offers, itmesix offers | processed 1 | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 6 with none managed",
+  "e-again=ran 1 1 0 | interval completed | e items, itmefive offers, itmefour offers, itmeone offers, itmesix offers, itmethree offers, itmetwo offers | processed 1 | checking 4 of 6 tried 1, due in 5 s | calls 0 of 33",
+  "e-changed=ran 1 1 1 | interval completed | e items+search, itmefive offers, itmefour offers, itmeone offers, itmesix offers, itmethree offers, itmetwo offers | processed 1 | complete 5 of 5 restarted 1 | five on eBay linked, four on eBay linked, one on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 5 with none managed",
+  "e-handed=ran 1 1 0 | interval completed | e-handed items, itmehandedfive offers, itmehandedfour offers, itmehandedone offers, itmehandedsix offers, itmehandedthree offers, itmehandedtwo offers | processed 1 | checking 4 of 6 tried 1, due in 5 s | calls 0 of 33",
+  "e-handed-over=ran 1 1 1 | interval completed | e-handed items+search, itmehandedfive offers, itmehandedfour offers, itmehandedone offers, itmehandedsix offers, itmehandedthree offers, itmehandedtwo offers | complete 6 of 6 restarted 1 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 6 with none managed",
+  "e-down=ran 1 1 0 | interval completed | e-down items | processed 1 | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
+  "e-down-again=ran 1 1 0 | interval completed | e-down items | processed 1 | checking 0 of ? tried 2, due in 5 s | calls 0 of 33",
+  "e-down-at-last=ran 1 1 0 | interval completed | e-down items | processed 1 | failed 0 of ? | incomplete | calls 0 of 0 | check.finished",
+  "e-denied=ran 1 1 0 | interval completed | e-denied items | processed 1 | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
+  "e-limited=ran 1 1 0 | interval completed | e-limited items | processed 1 | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
+  "e-text=ran 1 1 0 | interval completed | e-text items | processed 1 | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
+  "e-short=ran 1 1 0 | interval completed | e-short items | processed 1 | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
+  "e-unnamed=ran 1 1 0 | interval completed | e-unnamed items | processed 1 | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
+  "e-graphql=ran 1 1 1 | interval completed | e-graphql items+search, itmegraphqlcard offers | processed 1 | complete 1 of 1 | card on eBay linked | held unreadable | calls 1 of 1 | scan of 1 with none managed",
+  "e-shape=ran 1 1 1 | interval completed | e-shape items+search, itmeshapecard offers | processed 1 | complete 1 of 1 | card on eBay linked | held unreadable | calls 1 of 1 | scan of 1 with none managed",
+  "e-forbidden=ran 1 1 1 | interval completed | e-forbidden items+search, itmeforbiddencard offers | processed 1 | complete 1 of 1 | card on eBay linked | held unreadable | calls 1 of 1 | scan of 1 with none managed",
+  "e-census-down=ran 1 1 0 | interval completed | e-census-down items+search, itmecensusdowncard offers | processed 1 | checking 1 of 1 tried 1, due in 5 s | calls 1 of 33",
+  "e-uncounted=ran 1 1 0 | interval completed | e-uncounted items+search, itmeuncountedcard offers | processed 1 | checking 1 of 1 tried 1, due in 5 s | calls 1 of 33",
+  "e-left-out-scan=ran 1 1 1 | interval completed | e-left-out items+search, itmeleftoutcard offers | processed 1 | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
+  "e-left-out=ran 1 1 0 | interval completed | e-left-out items, itmeleftoutcard offers | processed 1 | checking 0 of 0 tried 1, due in 5 s | calls 0 of 33",
+  "e-many=ran 1 1 0 | interval completed | 106 requests | processed 1 | checking 101 of 101 tried 1, due in 5 s | calls 3 of 33",
+  "e-many-expired=ran 1 1 0 | interval completed | e-many items+items+search | processed 1 | checking 101 of 101 tried 2, due in 5 s | calls 4 of 33",
+  "e-many-read=ran 1 1 1 | interval completed | e-many items+items+search+search+search | processed 1 | complete 101 of 101 | 101 rows | 106 unknown held | more 1 unknown unmatched, more 2 unknown unmatched, more 3 unknown unmatched, more 4 unknown unmatched, more 5 unknown unmatched | calls 7 of 7 | scan of with none managed",
+  "e-no-census=ran 1 1 1 | interval completed | e-no-census items, itmenocensuscard offers | processed 1 | complete 1 of 1 | card on eBay linked | held needs-access | scan of 1 with none managed",
+  "e-read-only=ran 1 1 1 | interval completed | e-read-only items+search, itmereadonlycard offers | processed 1 | complete 1 of 1 | card on eBay unsupported | held | calls 1 of 1 | check.finished",
+  "e-spent=ran 1 1 1 | interval completed | e-spent items, itmespentcard offers | processed 1 | complete 1 of 1 | card on eBay linked | held deferred | calls 33 of 33 | scan of 1 with none managed",
+  "e-restarted=ran 1 1 0 | interval completed | processed 1 | failed 0 of ? restarted 3 | inventory-changing | calls 0 of 0 | check.finished",
+  "e-too-late=ran 1 1 0 | interval completed | processed 1 | failed 0 of ? | check-timeout | calls 0 of 0 | check.finished",
+  "e-tried=ran 1 1 0 | interval completed | processed 1 | failed 0 of ? | incomplete | calls 0 of 0 | check.finished",
+  "f-listed=ran 3 3 3 | interval completed | itmffirst offers+store+draft+publish, itmfsecond offers+store+draft+publish, itmfthird offers+store+draft+publish | processed 3 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmffirst sold 0, listing-itmfsecond sold 0, listing-itmfthird sold 0 | managed listing-itmffirst, managed listing-itmfsecond, managed listing-itmfthird, scan of 3 with 3 managed",
+  "f-checked=ran 1 1 1 | interval completed | f items+search, itmffirst offers, itmfsecond offers, itmfthird offers | processed 1 | complete 3 of 3 | first 1/99 managed, second 1/99 managed, PSA 10 third 1/99 managed | free | calls 1 of 1 | counts: listing-itmffirst sold 0, listing-itmfsecond sold 0, listing-itmfthird sold 0 | scan of 3 with 3 managed",
+  "f-many=ran 8 8 8 | interval completed | itmfmanyn0 offers+store+draft+publish, itmfmanyn1 offers+store+draft+publish, itmfmanyn2 offers+store+draft+publish, itmfmanyn3 offers+store+draft+publish, itmfmanyn4 offers+store+draft+publish, itmfmanyn5 offers+store+draft+publish, itmfmanyn6 offers+store+draft+publish, itmfmanyn7 offers+store+draft+publish | processed 8 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmfmanyn0 sold 0, listing-itmfmanyn1 sold 0, listing-itmfmanyn2 sold 0, listing-itmfmanyn3 sold 0, listing-itmfmanyn4 sold 0, listing-itmfmanyn5 sold 0, listing-itmfmanyn6 sold 0, listing-itmfmanyn7 sold 0 | managed listing-itmfmanyn0, managed listing-itmfmanyn1, managed listing-itmfmanyn2, managed listing-itmfmanyn3, managed listing-itmfmanyn4, managed listing-itmfmanyn5, managed listing-itmfmanyn6, managed listing-itmfmanyn7, scan of 8 with 8 managed",
+  "f-refused=ran 4 4 0 | interval completed | itmfrefuseddraft offers+store+draft, itmfrefusedoffers offers, itmfrefusedpublish offers+store+draft+publish, itmfrefusedstore offers+store | processed 4 | complete 0 of 0 | free | calls 1 of 1 | wanted: draft refused (eBay does not like the draft.), offers refused (eBay does not like the offers.), publish refused (eBay does not like the publish.), store refused (eBay does not like the store.)",
+  "f-refused-again=ran 4 4 3 | interval completed | itmfrefuseddraft offers+store+draft, itmfrefusedoffers offers+store+draft+publish, itmfrefusedpublish offers+store+revise+publish, itmfrefusedstore offers+store+draft+publish | processed 4 | complete 0 of 0 | free | calls 1 of 1 | wanted: draft refused (eBay does not like the draft.) | counts: listing-itmfrefusedoffers sold 0, listing-itmfrefusedpublish sold 0, listing-itmfrefusedstore sold 0 | managed listing-itmfrefusedoffers, managed listing-itmfrefusedstore, managed listing-itmfrefusedpublish, scan of 3 with 3 managed",
+  "f-lost=ran 3 3 0 | interval completed | itmflostfound offers+store+draft+publish, itmflosthidden offers+store+draft+publish, itmflostunsent offers+store+draft | processed 3 | complete 0 of 0 | free | calls 1 of 1 | wanted: found tried 1, due in 60 s publishing, hidden tried 1, due in 60 s publishing, unsent tried 1, due in 60 s",
+  "f-found=ran 3 3 2 | interval completed | itmflostfound offers, itmflosthidden offers, itmflostunsent offers+store+revise+publish | processed 3 | complete 0 of 0 | free | calls 1 of 1 | wanted: hidden tried 2, due in 120 s publishing | counts: listing-itmflostfound sold 0, listing-itmflostunsent sold 0 | managed listing-itmflostfound, managed listing-itmflostunsent, scan of 2 with 2 managed",
+  "f-hidden=ran 1 1 0 | interval completed | itmflosthidden offers+store+revise+publish | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: hidden tried 3, due in 240 s publishing | counts: listing-itmflostfound sold 0, listing-itmflostunsent sold 0",
+  "f-hidden-to-the-last=ran 1 1 0 | interval completed | itmflosthidden offers+store+revise+publish | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: hidden refused (Try again later.) | counts: listing-itmflostfound sold 0, listing-itmflostunsent sold 0",
+  "f-down-after-0=ran 1 1 0 | interval completed | itmfdowncard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 60 s",
+  "f-down-after-1=ran 1 1 0 | interval completed | itmfdowncard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 2, due in 120 s",
+  "f-down-after-4=ran 1 1 0 | interval completed | itmfdowncard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 5, due in 960 s",
+  "f-down-after-5=ran 1 1 0 | interval completed | itmfdowncard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 6, due in 1800 s",
+  "f-down-after-10=ran 1 1 0 | interval completed | itmfdowncard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 11, due in 1800 s",
+  "f-down-after-11=ran 1 1 0 | interval completed | itmfdowncard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card unanswered",
+  "g-true=ran 6 6 2 | interval completed | itmgcard offers+store+draft+publish, itmgchanged offers+store+draft, itmgdrafted offers+store+revise+publish, itmglive offers, itmgsold offers | processed 6 | complete 0 of 0 | free | calls 1 of 1 | wanted: changed tried 1, due in 0 s, live already-listed, same tried 0, due in 0 s | counts: listing-itmgcard sold 0, listing-itmgdrafted sold 0 | managed listing-itmgcard, managed listing-itmgdrafted, scan of 2 with 2 managed",
+  "g-true-next=ran 2 2 1 | interval completed | itmgcard offers, itmgchanged offers+store+revise+publish | processed 2 | complete 0 of 0 | free | calls 1 of 1 | wanted: live already-listed, same already-listed | counts: listing-itmgcard sold 0, listing-itmgchanged sold 0, listing-itmgdrafted sold 0 | managed listing-itmgchanged, scan of 3 with 3 managed",
+  "g-provider-held=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 120 s",
+  "g-seller-held=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 120 s",
+  "g-cutover=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 120 s",
+  "g-paused=ran 0 0 0 | interval completed | processed 0 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due",
+  "g-checking=ran 1 1 0 | interval completed | processed 1 | checking 0 of ? tried 0, due later | calls 0 of 33 | wanted: card tried 0, due in 120 s",
+  "g-checked=ran 1 1 1 | interval completed | g-stopped items+search | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due | check.finished",
+  "g-unset=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 120 s",
+  "g-late=ran 1 1 0 | interval completed | itmglatecard offers+store+draft+publish | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 60 s publishing | connection.paused",
+  "g-late-recorded=ran 1 1 1 | interval completed | itmglatecard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmglatecard sold 0 | managed listing-itmglatecard, scan of 1 with 1 managed",
+  "g-silent=ran 1 1 0 | interval completed | itmgsilentcard offers+store+draft+publish | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 60 s publishing",
+  "g-silent-found=ran 1 1 1 | interval completed | itmgsilentcard offers | processed 1 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmgsilentcard sold 0 | managed listing-itmgsilentcard, scan of 1 with 1 managed",
+  "g-damaged=ran 1 1 0 | interval completed | processed 1 | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 0, due in 120 s",
+  "j-unusable=ran 1 1 0 | interval completed | failed 0 of ? | credential-not-current | calls 0 of 0 | check.finished",
+  "k-asked=died | interval unfinished | k-asked items | checking 0 of ? tried 1, due in 90 s | calls 0 of 33",
+  "k-asked-mended=ran 1 1 1 | interval completed | itmkaskedfive offers, itmkaskedfour offers, itmkaskedone offers, itmkaskedsix offers, itmkaskedthree offers, itmkaskedtwo offers, k-asked items+search | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 6 with none managed",
+  "k-halfway=died | interval unfinished | itmkhalfwayfive offers, itmkhalfwayfour offers, itmkhalfwayone offers, itmkhalfwaysix offers, itmkhalfwaythree offers, itmkhalfwaytwo offers, k-halfway items | checking 4 of 6 tried 1, due in 90 s | calls 0 of 33",
+  "k-halfway-mended=ran 1 1 1 | interval completed | itmkhalfwayfive offers, itmkhalfwaysix offers, k-halfway items+search | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 6 with none managed",
+  "k-recording=died | interval unfinished | itmkrecordingfive offers, itmkrecordingfour offers, itmkrecordingone offers, itmkrecordingsix offers, itmkrecordingthree offers, itmkrecordingtwo offers, k-recording items+search | checking 6 of 6 tried 1, due in 90 s | calls 1 of 33",
+  "k-recording-mended=ran 1 1 1 | interval completed | k-recording items | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 6 with none managed",
+  "k-stolen=lease lost | interval unfinished | itmkstolenfive offers, itmkstolenfour offers, itmkstolenone offers, itmkstolensix offers, itmkstolenthree offers, itmkstolentwo offers, k-stolen items+search | checking 6 of 6 tried 1, due in 5 s | calls 1 of 33",
+  "k-stolen-mended=ran 1 1 1 | interval completed | k-stolen items+search | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 2 of 2 | scan of 6 with none managed",
+  "k-cut=drain unconfirmed | interval unfinished | itmkcutfive offers, itmkcutfour offers, itmkcutone offers, itmkcutsix offers, itmkcutthree offers, itmkcuttwo offers, k-cut items+search | checking 6 of 6 tried 1, due in 5 s | calls 1 of 33",
+  "k-cut-mended=ran 1 1 1 | interval completed | k-cut items+search | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 2 of 2 | scan of 6 with none managed",
+  "k-locked=ran 1 1 1 | interval completed | itmklockedfive offers, itmklockedfour offers, itmklockedone offers, itmklockedsix offers, itmklockedthree offers, itmklockedtwo offers, k-locked items+search | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1 | scan of 6 with none managed",
+  "k-locked-mended=ran 0 0 0 | interval completed | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 1 of 1",
+  "k-locked-out=ran 1 0 0 | interval unfinished | itmklockedoutfive offers, itmklockedoutfour offers, itmklockedoutone offers, itmklockedoutsix offers, itmklockedoutthree offers, itmklockedouttwo offers, k-locked-out items+search | checking 6 of 6 tried 1, due in 5 s | calls 1 of 33",
+  "k-locked-out-mended=ran 1 1 1 | interval completed | k-locked-out items+search | complete 6 of 6 | five on eBay linked, four on eBay linked, one on eBay linked, six on eBay linked, three on eBay linked, two on eBay linked | free | calls 2 of 2 | scan of 6 with none managed",
+  "k-move-asked=died | interval unfinished | k-move-asked items+search+move | checking 0 of 0 tried 1, due in 90 s | calls 1 of 33",
+  "k-move-asked-mended=ran 1 1 0 | interval completed | itmkmoveasked700 offers, k-move-asked items+search | complete 1 of 1 restarted 1 | generation-conflict so not confirmed | calls 2 of 2 | check.finished",
+  "k-move-stolen=lease lost | interval completed | k-move-stolen items+search+move | complete 0 of 0 | held | 701 matched movable | moved 1 | calls 1 of 1 | scan of with none managed 1 moved",
+  "k-move-stolen-mended=ran 0 0 0 | interval completed | complete 0 of 0 | held | 701 matched movable | moved 1 | calls 1 of 1",
+  "k-move-cut=drain unconfirmed | interval unfinished | k-move-cut items+search+move | complete 0 of 0 | adoption-uncertain so not confirmed | calls 1 of 1 | check.finished",
+  "k-move-cut-mended=ran 0 0 0 | interval completed | complete 0 of 0 | adoption-uncertain so not confirmed | calls 1 of 1",
+  "k-move-recording=died | interval unfinished | k-move-recording items+search+move | checking 0 of 0 tried 1, due in 90 s | calls 1 of 33",
+  "k-move-recording-mended=ran 1 1 0 | interval completed | itmkmoverecording703 offers, k-move-recording items+search | complete 1 of 1 restarted 1 | generation-conflict so not confirmed | calls 2 of 2 | check.finished",
+  "k-move-unmade=died | interval unfinished | k-move-unmade items+search+move | checking 0 of 0 tried 1, due in 90 s | calls 1 of 33",
+  "k-move-unmade-mended=ran 1 1 1 | interval completed | k-move-unmade items+move | complete 0 of 0 | held | 704 matched movable | moved 1 | calls 1 of 1 | scan of with none managed 1 moved",
+  "k-draft-asked=died | interval unfinished | itmkdraftaskedcard offers+store+draft | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 300 s",
+  "k-draft-asked-mended=ran 1 1 1 | interval completed | itmkdraftaskedcard offers+store+revise+publish | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmkdraftaskedcard sold 0 | managed listing-itmkdraftaskedcard, scan of 1 with 1 managed",
+  "k-publish-asked=died | interval unfinished | itmkpublishaskedcard offers+store+draft+publish | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 300 s publishing",
+  "k-publish-asked-mended=ran 1 1 1 | interval completed | itmkpublishaskedcard offers | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmkpublishaskedcard sold 0 | managed listing-itmkpublishaskedcard, scan of 1 with 1 managed",
+  "k-publish-stolen=lease lost | interval completed | itmkpublishstolencard offers+store+draft+publish | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmkpublishstolencard sold 0 | managed listing-itmkpublishstolencard, scan of 1 with 1 managed",
+  "k-publish-stolen-mended=ran 0 0 0 | interval completed | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmkpublishstolencard sold 0",
+  "k-publish-cut=drain unconfirmed | interval unfinished | itmkpublishcutcard offers+store+draft+publish | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 300 s publishing",
+  "k-publish-cut-mended=ran 1 1 1 | interval completed | itmkpublishcutcard offers | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmkpublishcutcard sold 0 | managed listing-itmkpublishcutcard, scan of 1 with 1 managed",
+  "k-publish-recording=died | interval unfinished | itmkpublishrecordingcard offers+store+draft+publish | complete 0 of 0 | free | calls 1 of 1 | wanted: card tried 1, due in 300 s publishing",
+  "k-publish-recording-mended=ran 1 1 1 | interval completed | itmkpublishrecordingcard offers | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmkpublishrecordingcard sold 0 | managed listing-itmkpublishrecordingcard, scan of 1 with 1 managed",
+  "l-at-once=ran 1 1 1 | processed 1 | itmlonecard offers, itmltwocard offers, l-one items+search, l-two items+search",
+  "l-at-once-l-one=complete 1 of 1 | card on eBay linked | free | calls 1 of 1",
+  "l-at-once-l-two=complete 1 of 1 | card on eBay linked | free | calls 1 of 1",
+  "l-incumbent=processed 1 | itmlonecard offers, l-one items+search | complete 1 of 1 | card on eBay managed | free | calls 1 of 1 | counts: listing-itmlonecard sold 0",
+  "l-native=ran 1 1 1 | interval completed | itmlonecard offers, l-one items+search | complete 1 of 1 | card on eBay managed | free | calls 1 of 1 | counts: listing-itmlonecard sold 0 | check.finished",
+  "l-sent-at-once=ran 1 1 1 | processed 1 | itmlfourcard offers+store+draft+publish, itmlthreecard offers+store+draft+publish",
+  "l-sent-at-once-l-three=complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmlthreecard sold 0",
+  "l-sent-at-once-l-four=complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmlfourcard sold 0",
+  "m-silent=ran 1 1 0 | interval completed | m items | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
+  "m-answered=ran 1 1 1 | interval completed | itmmcard offers, m items+search | complete 1 of 1 | card on eBay linked | free | calls 1 of 1 | scan of 1 with none managed",
+  "m-move-silent=ran 1 1 0 | interval completed | m-move items | checking 0 of ? tried 1, due in 5 s | calls 0 of 33",
+  "m-move-answered=ran 1 1 1 | interval completed | m-move items+search+move | complete 0 of 0 | held | 710 matched movable | moved 1 | calls 1 of 1 | scan of with none managed 1 moved",
+  "m-late=ran 6 6 0 | interval completed | itmmlaten0 offers, itmmlaten1 offers, itmmlaten2 offers, itmmlaten3 offers, itmmlaten4 offers, itmmlaten5 offers+store+draft | complete 0 of 0 | free | calls 1 of 1 | wanted: n0 tried 1, due in 60 s, n1 tried 1, due in 60 s, n2 tried 1, due in 60 s, n3 tried 1, due in 60 s, n4 tried 1, due in 60 s, n5 tried 1, due in 60 s",
+  "m-late-next=ran 6 6 6 | interval completed | itmmlaten0 offers+store+draft+publish, itmmlaten1 offers+store+draft+publish, itmmlaten2 offers+store+draft+publish, itmmlaten3 offers+store+draft+publish, itmmlaten4 offers+store+draft+publish, itmmlaten5 offers+store+revise+publish | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmmlaten0 sold 0, listing-itmmlaten1 sold 0, listing-itmmlaten2 sold 0, listing-itmmlaten3 sold 0, listing-itmmlaten4 sold 0, listing-itmmlaten5 sold 0 | managed listing-itmmlaten0, managed listing-itmmlaten1, managed listing-itmmlaten2, managed listing-itmmlaten3, managed listing-itmmlaten4, managed listing-itmmlaten5, scan of 6 with 6 managed",
+  "n-woke=ran 1 1 1 | interval completed | itmncard offers+store+draft+publish | processed 1 | complete 0 of 0 | free | calls 1 of 1 | counts: listing-itmncard sold 0 | managed listing-itmncard, scan of 1 with 1 managed",
+  "n-wakes=channels channels.channel-listing.existing-managed | channels channels.ebay-listing-scan.completed",
+  "n-incumbent-wakes=",
+  "n-unneeded=a-without-an-application",
+];

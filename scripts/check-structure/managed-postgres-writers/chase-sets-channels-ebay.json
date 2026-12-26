@@ -7,9 +7,9 @@
     "src/connection.rs": "bcbbffadcbdca3bf29def7ee8ff186c9be4c5f0ef092e28ec911fdbe01df7817",
     "src/credential.rs": "e5bec0d740288b957eac745e41c93a876c4f1d5f69a9d39f1f966e3a3921f3f1",
     "src/keyring.rs": "a4b949867783cecef2ecf86316ea843c95822e444f6f234ca0f5f358212793aa",
-    "src/lib.rs": "a8e90e270bda1eaf064aab2a7780fa3ea749a1e9cd5d9bf469ad1a617bfb22f4",
+    "src/lib.rs": "e5da0b6508aaf6555030f1831495fa1925b987684751ed4c117ad18a0267d258",
     "src/postgres.rs": "1ed3b60722ce1bd88c67815212543e767b5ecc687196080239baadf45b8ac635",
-    "src/provider.rs": "4b192f65212598a4c1812e817b11ce3c03009edef327c17377f64270d5608457",
+    "src/provider.rs": "a9b635f100817a1114eddb16daf617b5b108b5cc0c300f15fd7269b622fe874f",
     "src/tests.rs": "f666d8719a0e9a34978ee7ee4d0b7a76d0bca357977078df8793c7aa7b255a74",
     "src/tests/sending.rs": "25b38aa8736e7f2b43314da3e6ff31c58f1954453b69cc039af1d20f58de3aa2"
   }

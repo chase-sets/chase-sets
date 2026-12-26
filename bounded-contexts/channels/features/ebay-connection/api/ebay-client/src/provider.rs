@@ -23,6 +23,8 @@ pub const ANSWER: usize = 65536;
 /// (`callMs` and `maximumBytes` of `ebay-publication/api/provider.ts`).
 pub const CALLING: Duration = Duration::from_secs(15);
 pub(crate) const CALLED: usize = 256 * 1024;
+/// The most bytes an answer about listings may have (`postEbayJson`).
+const LISTED: usize = 1024 * 1024;
 /// The most of what eBay says that a seller is shown, in UTF-16 units.
 const SAID: usize = 500;
 /// What `encodeURIComponent` escapes.
@@ -48,6 +50,8 @@ pub struct Ebay {
     client_id: String,
     client_secret: Zeroizing<String>,
     base: String,
+    /// Where the Listing API is.
+    listings: String,
     client: Client,
 }
 
@@ -87,9 +91,12 @@ impl Ebay {
     }
 
     fn new(environment: Environment, client_id: &str, client_secret: &str) -> Option<Self> {
-        let base = match environment {
-            Environment::Sandbox => "https://api.sandbox.ebay.com",
-            Environment::Production => "https://api.ebay.com",
+        let (base, listings) = match environment {
+            Environment::Sandbox => (
+                "https://api.sandbox.ebay.com",
+                "https://graphqlapi.sandbox.ebay.com",
+            ),
+            Environment::Production => ("https://api.ebay.com", "https://graphqlapi.ebay.com"),
         };
         let client = Client::builder()
             .no_proxy()
@@ -102,6 +109,7 @@ impl Ebay {
             client_id: client_id.to_owned(),
             client_secret: Zeroizing::new(client_secret.to_owned()),
             base: base.to_owned(),
+            listings: listings.to_owned(),
             client,
         })
     }
@@ -110,6 +118,7 @@ impl Ebay {
     pub fn at(mut self, base: &str) -> Option<Self> {
         let port = Url::parse(base).ok()?.port()?;
         self.base = format!("http://127.0.0.1:{port}");
+        self.listings.clone_from(&self.base);
         (base == self.base).then_some(self)
     }
 
@@ -172,6 +181,41 @@ impl Ebay {
             .bearer_auth(access_token)
             .header(header::ACCEPT, "application/json");
         request.send().await.ok().map(Reply)
+    }
+
+    /// Asks eBay, once, about listings that its Inventory API does not show, as the seller
+    /// whose access token this is (`postEbayJson`). `body` is JSON. The status comes with
+    /// the answer, so that a refusal is told from what cannot be relied on. None for no
+    /// answer, for a token eBay does not take, and for what is not JSON. The caller bounds
+    /// the time it may take.
+    pub async fn listings(
+        &self,
+        what: Listings,
+        access_token: &str,
+        body: String,
+    ) -> Option<(u16, Value)> {
+        let request = match what {
+            Listings::Search => self
+                .client
+                .post(format!("{}/graphql", self.listings))
+                .header("X-EBAY-C-MARKETPLACE-ID", "EBAY_US"),
+            Listings::Move => self
+                .client
+                .post(format!("{}/sell/inventory/v1/bulk_migrate_listing", self.base)),
+        };
+        let request = request
+            .bearer_auth(access_token)
+            .header(header::ACCEPT, "application/json")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT_LANGUAGE, "en-US")
+            .header(header::CONTENT_LANGUAGE, "en-US")
+            .body(body);
+        let reply = Reply(request.send().await.ok()?);
+        let status = reply.status();
+        if reply.elsewhere() || status == 401 {
+            return None;
+        }
+        Some((status, reply.json(LISTED).await?))
     }
 
     /// Calls eBay, once, as the seller whose access token this is (`call` of
@@ -259,6 +303,15 @@ impl Ebay {
             .send()
             .await
     }
+}
+
+/// What `Ebay::listings` asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listings {
+    /// For the seller's live listings, whatever made them.
+    Search,
+    /// To move listings into the Inventory API, which cannot be undone.
+    Move,
 }
 
 /// What `Ebay::send` asks. A body is JSON text and not a `Value`, which would write its

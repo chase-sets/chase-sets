@@ -721,8 +721,7 @@ impl<'s, 'h> Session<'s, 'h> {
         };
         let channel = match connection {
             Some(connection) => {
-                let settings = self.rows(SETTINGS, &[&id]).await?;
-                let settings = settings.first().map(settled).transpose()?;
+                let settings = settings(self.handler, id).await?;
                 Some(Arc::new(Channel {
                     connection,
                     settings,
@@ -746,27 +745,8 @@ impl<'s, 'h> Session<'s, 'h> {
             return Ok(None);
         };
         let quantity = self.quantity(&seller.id, settings, listing).await?;
-        let catalog_item: String = get(row, "catalog_item_id")?;
-        let categories = self.ids(CATEGORIES, &catalog_item).await?;
-        let amount: Option<String> = get(row, "price_amount")?;
-        Ok(Some(Listing {
-            revision: get(row, "listing_stream_version")?,
-            status: get(row, "listing_status")?,
-            pause: get(row, "pause_reason")?,
-            available: get::<&str>(row, "seller_availability_status")? == "available",
-            catalog_item,
-            options: get(row, "selected_options")?,
-            option_key: get(row, "selected_option_key")?,
-            categories,
-            texts: [
-                get(row, "item_title")?,
-                get(row, "item_subtitle")?,
-                get(row, "product_summary")?,
-            ],
-            graded: get::<Option<Value>>(row, "graded_card")?.filter(|graded| !graded.is_null()),
-            price: amount.zip(get(row, "price_currency_code")?),
-            quantity,
-        }))
+        let categories = self.ids(CATEGORIES, get(row, "catalog_item_id")?).await?;
+        presented(row, categories, quantity).map(Some)
     }
 
     /// `resolveChannelPublishableQuantity`.
@@ -779,24 +759,8 @@ impl<'s, 'h> Session<'s, 'h> {
         let buffer = self.buffer().await?;
         let found = self.rows(QUANTITY, &[&listing, &connection]).await?;
         let row = found.first().ok_or(Error::State)?;
-        let Some(total) = get(row, "total_quantity")? else {
-            return Ok(Quantity::Unavailable);
-        };
-        let shared =
-            get::<Option<&str>>(row, "allocation_mode")?.is_none_or(|m| m == "shared-pool");
-        let partitions: Option<Value> = get(row, "allocation_partitions")?;
-        // One with no list has no units for any connection.
-        let partitions = partitions.unwrap_or(Value::Null);
-        let stock = Stock {
-            connection,
-            cap: get(row, "quantity_cap")?,
-            total,
-            held: get(row, "held_quantity")?,
-            partitions: (!shared).then_some(&partitions),
-            units: settings.map_or([None; 2], |settings| settings.units),
-            buffer,
-        };
-        Ok(stock.quantity())
+        let units = settings.map_or([None; 2], |settings| settings.units);
+        publishable_units(row, connection, units, buffer)
     }
 
     /// The stock buffer policy in force now.
@@ -804,11 +768,7 @@ impl<'s, 'h> Session<'s, 'h> {
         if let Some(buffer) = self.buffer {
             return Ok(buffer);
         }
-        let found = self
-            .rows(policy::ACTIVE_SQL, &[&policy::POLICY_KEY])
-            .await?;
-        let candidates = found.iter().map(candidate).collect::<Result<Vec<_>, _>>()?;
-        let buffer = policy::resolve(&candidates, now_ms()?).map_err(stopped)?;
+        let buffer = buffer(self.handler).await?;
         self.buffer = Some(buffer);
         Ok(buffer)
     }
@@ -906,6 +866,72 @@ impl<'s, 'h> Session<'s, 'h> {
             Err(Error::Handler)
         }
     }
+}
+
+/// The stock buffer policy in force now.
+pub async fn buffer(handler: &Handler<'_>) -> Result<Buffer, Error> {
+    let found = handler
+        .rows(policy::ACTIVE_SQL, &[&policy::POLICY_KEY])
+        .await?;
+    let candidates = found.iter().map(candidate).collect::<Result<Vec<_>, _>>()?;
+    policy::resolve(&candidates, now_ms()?).map_err(stopped)
+}
+
+/// How a seller wants a connection's listings written, if they said (`readSettings`).
+pub async fn settings(handler: &Handler<'_>, connection: &str) -> Result<Option<Settings>, Error> {
+    let found = handler.rows(SETTINGS, &[&connection]).await?;
+    found.first().map(settled).transpose()
+}
+
+/// The listing of a row that has all of its facts and whether its seller is available
+/// (`presentListing`).
+pub fn presented(row: &Row, categories: Vec<String>, quantity: Quantity) -> Result<Listing, Error> {
+    let amount: Option<String> = get(row, "price_amount")?;
+    Ok(Listing {
+        revision: get(row, "listing_stream_version")?,
+        status: get(row, "listing_status")?,
+        pause: get(row, "pause_reason")?,
+        available: get::<&str>(row, "seller_availability_status")? == "available",
+        catalog_item: get(row, "catalog_item_id")?,
+        options: get(row, "selected_options")?,
+        option_key: get(row, "selected_option_key")?,
+        categories,
+        texts: [
+            get(row, "item_title")?,
+            get(row, "item_subtitle")?,
+            get(row, "product_summary")?,
+        ],
+        graded: get::<Option<Value>>(row, "graded_card")?.filter(|graded| !graded.is_null()),
+        price: amount.zip(get(row, "price_currency_code")?),
+        quantity,
+    })
+}
+
+/// How much of a row's stock its listing offers on `connection`, whose publish quantity cap
+/// and low-stock withhold are `units` (`publishableStock`).
+pub fn publishable_units(
+    row: &Row,
+    connection: &str,
+    units: [Option<i32>; 2],
+    buffer: Buffer,
+) -> Result<Quantity, Error> {
+    let Some(total) = get(row, "total_quantity")? else {
+        return Ok(Quantity::Unavailable);
+    };
+    let shared = get::<Option<&str>>(row, "allocation_mode")?.is_none_or(|m| m == "shared-pool");
+    let partitions: Option<Value> = get(row, "allocation_partitions")?;
+    // One with no list has no units for any connection.
+    let partitions = partitions.unwrap_or(Value::Null);
+    let stock = Stock {
+        connection,
+        cap: get(row, "quantity_cap")?,
+        total,
+        held: get(row, "held_quantity")?,
+        partitions: (!shared).then_some(&partitions),
+        units,
+        buffer,
+    };
+    Ok(stock.quantity())
 }
 
 /// `readSettings`' row.
