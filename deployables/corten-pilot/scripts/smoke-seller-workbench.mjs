@@ -943,6 +943,7 @@ async function panels(width, theme) {
     if (name === "sell-list-photos") await openAround(page.locator('input[name="listingPhoto"]').first());
     // An open dialog covers the rest of the page: once it has faded in, it is what there is to read and press.
     const dialog = page.locator("dialog:modal");
+    if (name === "money-correction") await dialog.waitFor();
     const region = (await dialog.count()) > 0 ? dialog : page.locator("main");
     if (region === dialog)
       await dialog.evaluate((el) =>

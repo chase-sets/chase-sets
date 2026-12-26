@@ -434,7 +434,8 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a Ne
                         {p.listing_new_change_item()}
                     </button>
                 </div>
-                if screen.catalog.inactive() {
+                // A refused listing says this at the top of the form.
+                if screen.catalog.inactive() && screen.errors.is_empty() {
                     <div class={Callout::WARNING}><p>{m.list_catalog_item_not_active()}</p></div>
                 }
                 if *reset {
