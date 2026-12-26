@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv, ResolvedActor } from "@chase-sets/auth-context";
 import type { EventStore } from "@chase-sets/event-core/event-store";

@@ -7,14 +7,6 @@
     "consumer": "not Inventory",
     "status": "unrelated"
   },
-  "bounded-contexts/channels/support/request-support/setup-locations.ts": {
-    "families": ["location-read"],
-    "authority": "trusted account-scoped reader",
-    "attempt": "no mutation",
-    "read": "existing Inventory reader",
-    "consumer": "channels",
-    "status": "retained-reader"
-  },
   "bounded-contexts/checkout/support/request-support/checkout-confirmation.ts": {
     "families": ["hold-create", "hold-release", "attempt-read"],
     "authority": "authenticated request actor/account; checkout targets require server authority",

@@ -1046,17 +1046,6 @@
       "reason": "Tracking write-back results do not append canonical Connection events."
     },
     {
-      "file": "bounded-contexts/channels/features/outbound-sync/ui/operation-log-navigation.ts",
-      "symbol": "pageHref",
-      "sink": "query.append",
-      "ordinal": 1,
-      "keys": [],
-      "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/channels/features/outbound-sync/ui/operation-log-navigation.ts::pageHref",
-      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
-      "reason": "URLSearchParams pagination is not a Connection writer."
-    },
-    {
       "file": "bounded-contexts/channels/features/reconciliation/api/runtime.ts",
       "symbol": "claimRun",
       "sink": "dependencies.eventStore.appendToStreamInTransaction",

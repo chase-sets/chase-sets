@@ -26550,6 +26550,8 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
     assert!(text(&html).contains("Waiting on you Urgent") && html.contains("Due in "), "it is urgent for who has to act: {html}");
     assert!(html.contains("Seller allocation: $0.00. Chase Sets is covering $25.00."), "{html}");
     assert!(html.contains("Platform coverage does not by itself establish seller fault."), "{html}");
+    let covered = text(&html).to_lowercase();
+    assert!(!covered.contains("reserve") && !covered.contains("insurance"), "it is not described as either: {covered}");
     assert!(
         html.contains("No action is needed right now.") && !html.contains("Open return label"),
         "the label is the buyer's: {html}"
@@ -26726,6 +26728,13 @@ async fn opening_a_case_stages_its_photos_under_the_attempt_and_opens_with_them(
         pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "a.png", "image/png", b"not a png")])).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Photos must be JPEG, PNG, or WebP images."), "{html}");
+    assert_eq!(intake_calls(&pilot).len(), 1, "nothing more sent");
+    let big = [PNG, &vec![0u8; 10 * 1024 * 1024]].concat();
+    let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "big.png", "image/png", &big)])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!html.contains("Photos must be JPEG, PNG, or WebP images."), "the size is what is wrong: {html}");
+    // The hint under the input says the same limit, so the refusal is the second one.
+    assert_eq!(text(&html).matches("Each photo must be 10 MB or smaller.").count(), 2, "{html}");
     assert_eq!(intake_calls(&pilot).len(), 1, "nothing more sent");
 
     let (status, headers, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "a.png", "image/png", PNG)])).await;
@@ -29645,6 +29654,7 @@ fn channels_api(method: &Method, uri: &Uri, body: &str, raced: bool) -> Option<R
         | "conn_ext_waiting"
         | "conn_ext_expired"
         | "conn_ext_down"
+        | "conn_ext_odd"
         | "conn_ext_refused"
         | "conn_ext_raced"
         | "conn_ext_orphaned"
@@ -29902,6 +29912,7 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
         }
         ("GET", "", "conn_ext_waiting") => detail("code", Some("2026-12-21T15:10:00.000Z"), None, None),
         ("GET", "", "conn_ext_expired") => detail("expired", Some("2026-12-21T14:00:00.000Z"), None, None),
+        ("GET", "", "conn_ext_odd") => detail("suspended", None, None, None),
         ("GET", "", "conn_ext_raced") if asked => detail("paired", Some("2026-12-21T14:00:00.000Z"), None, None),
         ("GET", "", _) => detail("unpaired", None, None, None),
         ("POST", "/code", "conn_ext_refused") => refused(StatusCode::FORBIDDEN, "authorization-refused"),
@@ -30422,7 +30433,7 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
                     { "listingId": "lst_9", "channelListingId": "chl_9", "itemTitle": "Umbreon",
                       "blockingReasonCodes": ["category-unmapped", "condition-unmapped", "sold-out"] },
                     { "listingId": "lst_8", "channelListingId": "chl_8", "itemTitle": null,
-                      "blockingReasonCodes": ["a-later-reason"] },
+                      "blockingReasonCodes": ["low-stock-withheld", "a-later-reason"] },
                 ] },
                 "configurationStreamVersion": 3,
             }))
@@ -30556,7 +30567,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     assert!(html.contains(">cat_a\ncat_b</textarea>"), "one category a line: {html}");
     assert!(html.contains(r#"name="expectedStreamVersion" value="3""#), "made at the version read: {html}");
     assert!(
-        words.contains("Not syncing Showing the first 2 of 3 listings that are not syncing. Umbreon Its category, condition or card details are not matched to TCGplayer yet. None are left to sell. Untitled listing Open this listing to check it."),
+        words.contains("Not syncing Showing the first 2 of 3 listings that are not syncing. Umbreon Its category, condition or card details are not matched to TCGplayer yet. None are left to sell. Untitled listing Stock is at or below your low-stock setting. Open this listing to check it."),
         "each reason once, in words: {words}"
     );
     assert!(!html.contains("category-unmapped") && !html.contains("a-later-reason") && !words.contains("lst_9"), "{html}");
@@ -31404,10 +31415,12 @@ async fn extension_pairing_shows_channels_state_and_offers_pairing_only_when_not
     assert!(text(&html).contains("Resume this connection to pair your extension."), "{html}");
     assert!(!html.contains(&form("conn_paused")), "{html}");
     // An unread pairing offers nothing, as asking again would replace a pairing.
-    let (status, _, html) = pilot.send(get("/account/channels/conn_ext_down", Some("channeler"))).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("pairing could not be loaded. Refresh to try again."), "{html}");
-    assert!(!html.contains(&form("conn_ext_down")), "{html}");
+    for unread in ["conn_ext_down", "conn_ext_odd"] {
+        let (status, _, html) = pilot.send(get(&format!("/account/channels/{unread}"), Some("channeler"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(text(&html).contains("pairing could not be loaded. Refresh to try again."), "{unread}: {html}");
+        assert!(!html.contains(&form(unread)), "{unread}: {html}");
+    }
 }
 
 /// The script's request to this browser's extension, as the panel names it.
