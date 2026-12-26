@@ -821,8 +821,11 @@ describe("inventory hold runtime", () => {
       await expect(services.sweepDueCheckoutHolds({ now }, system)).resolves.toEqual({
         checked: 6,
         expired: 2,
-        skipped: 3,
-        problems: [{ holdId: "hld_broken", detail: "TypeError" }],
+        skipped: 2,
+        problems: [
+          { holdId: "hld_broken", detail: "TypeError" },
+          { holdId: "hld_busy", detail: "Error" },
+        ],
       });
       expect(expired()).toEqual([
         expect.objectContaining({

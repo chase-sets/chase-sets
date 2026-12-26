@@ -41,7 +41,7 @@ import {
   type DueInventoryCheckoutHold,
 } from "../read-model/queries";
 
-/** A sweep stops starting on holds after this long, so it is over before the next one is due. */
+/** A sweep stops starting on holds after this long, to be over before the next one is due. */
 const CHECKOUT_HOLD_SWEEP_BUDGET_MS = 20_000;
 
 export type InventoryHoldPlacementParams = Readonly<{
@@ -258,8 +258,8 @@ export function createInventoryHoldRuntime(deps: InventoryRuntimeDeps): Inventor
     try {
       return await end(owner);
     } catch (error) {
-      if (isConcurrencyConflict(error)) return null;
-      if (error instanceof InventoryDomainError && !(await lapsedCheckoutHoldOwner(holdId, now))) return null;
+      const mayHaveMoved = isConcurrencyConflict(error) || error instanceof InventoryDomainError;
+      if (mayHaveMoved && !(await lapsedCheckoutHoldOwner(holdId, now))) return null;
       throw error;
     }
   };
