@@ -170,7 +170,14 @@ pub(crate) async fn page(
         earnings: earnings.and_then(|read| match read {
             Ok(Ok(recent)) if recent.order_count == 0 => None,
             Ok(Ok(recent)) => Some(EarningsFigure::Known(recent)),
-            Ok(Err(_)) | Err(_) => Some(EarningsFigure::Unavailable),
+            Ok(Err(error)) => {
+                tracing::warn!("the Desk's sale earnings read failed: {error}");
+                Some(EarningsFigure::Unavailable)
+            }
+            Err(_) => {
+                tracing::warn!("the Desk's sale earnings read took too long");
+                Some(EarningsFigure::Unavailable)
+            }
         }),
     };
     let screen = DeskScreen { queue, kpis, may_view_earnings };

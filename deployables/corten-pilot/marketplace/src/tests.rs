@@ -644,9 +644,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "first_sale_channels" => actor(&["orders.view", "listings.view", "channels.view"]),
             // `earner_idle` sold nothing lately, nothing of `earner_waiting`'s is complete, and Channels does
             // not answer `earner_down` or answers `earner_slow` too late.
-            "earner" | "earner_idle" | "earner_waiting" | "earner_down" | "earner_slow" => {
+            // `earner_full` has more sales than are added up, and `earner_out`'s session ends meanwhile.
+            "earner" | "earner_idle" | "earner_waiting" | "earner_down" | "earner_slow" | "earner_full" | "earner_out" => {
                 actor(&["orders.view", "listings.view", "channels.view", "inventory.view", "payouts.view"])
             }
+            // The API would answer it, but a sale's pages need `listings.view` too.
+            "earner_no_listings" => actor(&["orders.view", "channels.view", "inventory.view", "payouts.view"]),
             // Who may also say what a stamped letter costs: not said yet, said, or saving gets no answer.
             "stamp_new" | "stamp_set" | "stamp_dark" => actor(&[
                 "orders.view", "orders.manage", "listings.view", "channels.view", "channels.manage", "inventory.view", "payouts.view",
@@ -12207,7 +12210,8 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
 fn sale_earnings_api(session: &str, query: &str) -> Response {
     // What a stamped letter costs, and how many sales it fits. An API from before it names neither.
     let (stamp_cost, stamp_count) = match session {
-        "earner" | "earner_idle" | "earner_waiting" | "earner_slow" => (Value::Null, Value::Null),
+        "earner" | "earner_idle" | "earner_waiting" | "earner_slow" | "earner_full" => (Value::Null, Value::Null),
+        "earner_out" => return refusal(StatusCode::UNAUTHORIZED, "authentication_required", "authentication_required"),
         "earner_down" => return refusal(StatusCode::BAD_GATEWAY, "upstream", "upstream"),
         "stamp_new" | "stamp_dark" => (Value::Null, json!(41)),
         "stamp_set" => (json!("0.78"), json!(1)),
@@ -12240,6 +12244,13 @@ fn sale_earnings_api(session: &str, query: &str) -> Response {
     if session == "earner_waiting" {
         page["completeCount"] = json!(0);
         page["earned"] = json!("0.00");
+    }
+    if session == "earner_full" {
+        page["limited"] = json!(true);
+        page["orderCount"] = json!(2);
+        page["completeCount"] = json!(1);
+        page["earned"] = json!("6.69");
+        page["estimated"] = json!(false);
     }
     if !stamp_count.is_null() {
         page["stampCost"] = stamp_cost;
@@ -19960,7 +19971,7 @@ async fn the_desk_says_what_the_last_30_days_earned_to_someone_who_may_see_it() 
     let (_, _, html) = pilot.send(get(DESK, Some("earner"))).await;
     assert_eq!(figure(&html).as_deref(), Some("Lost $8.12"), "{html}");
     let page = text(&html).replace("&#39;", "'");
-    assert!(page.contains("From 2 sales. 42 sales aren't counted yet. This is an estimate."), "{page}");
+    assert!(page.contains("From 2 sales. 42 sales are left out. This is an estimate."), "{page}");
     assert!(html.contains(link), "{html}");
     assert_eq!(asked(&pilot), 1);
 
@@ -19968,10 +19979,16 @@ async fn the_desk_says_what_the_last_30_days_earned_to_someone_who_may_see_it() 
     let (_, _, html) = pilot.send(get(DESK, Some("earner_waiting"))).await;
     assert_eq!(figure(&html).as_deref(), Some("Not known yet"), "{html}");
     let page = text(&html).replace("&#39;", "'");
-    assert!(page.contains("44 sales aren't counted yet.") && !page.contains("From 0") && !page.contains("an estimate"), "{page}");
+    assert!(page.contains("44 sales are left out.") && !page.contains("From 0") && !page.contains("an estimate"), "{page}");
     let (_, _, html) = pilot.send(get(DESK, Some("earner_idle"))).await;
     assert_eq!(figure(&html), None, "{html}");
     assert!(html.contains(link), "{html}");
+
+    let (_, _, html) = pilot.send(get(DESK, Some("earner_full"))).await;
+    assert_eq!(figure(&html).as_deref(), Some("Earned $6.69"), "{html}");
+    let page = text(&html);
+    assert!(page.contains("Only the newest 2 sales in this period are counted. From 1 sale. 1 sale is left out."), "{page}");
+    assert!(!page.contains("an estimate"), "{page}");
 
     // A read that fails or takes too long costs its own figure only.
     for who in ["earner_down", "earner_slow"] {
@@ -19980,8 +19997,12 @@ async fn the_desk_says_what_the_last_30_days_earned_to_someone_who_may_see_it() 
         assert!(html.contains(link) && text(&html).contains("Needs you"), "{who}: {html}");
     }
 
+    let (status, headers, _) = pilot.send(get(DESK, Some("earner_out"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().contains("/sign-in"), "a session that ended signs in again");
+
     let before = asked(&pilot);
-    for who in ["banker", "merchant", "history_seller"] {
+    for who in ["banker", "merchant", "history_seller", "earner_no_listings"] {
         let (_, _, html) = pilot.send(get(DESK, Some(who))).await;
         assert!(figure(&html).is_none() && !html.contains(link), "{who}: {html}");
     }

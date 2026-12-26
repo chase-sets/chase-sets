@@ -311,9 +311,9 @@ fn earned(t: DeskMsg, p: Pilot, earnings: &EarningsFigure) -> (String, String) {
     let left_out = recent.order_count.saturating_sub(recent.complete_count);
     let value = if counted { result(p, &recent.earned) } else { p.earnings_unknown().to_owned() };
     let note = [
+        recent.limited.then(|| p.earnings_limited(recent.order_count).to_string()),
         counted.then(|| p.earnings_recent_from(recent.complete_count).to_string()),
         (left_out > 0).then(|| p.earnings_recent_left_out(left_out).to_string()),
-        recent.limited.then(|| p.earnings_limited(recent.order_count).to_string()),
         (counted && recent.estimated).then(|| p.earnings_recent_estimate().to_owned()),
     ];
     (value, note.into_iter().flatten().collect::<Vec<_>>().join(" "))
