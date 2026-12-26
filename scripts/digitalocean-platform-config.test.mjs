@@ -3859,7 +3859,6 @@ describe("DigitalOcean platform configuration", () => {
       platformProductionWorkflow,
       "Plan retired staging and production applications",
     );
-    const productionHelmDeploy = workflowStep(platformProductionWorkflow, "Deploy production Kubernetes release");
 
     const platformPlanApplySteps = [
       workflowStep(stagingJob, "Terraform plan"),
@@ -3872,7 +3871,7 @@ describe("DigitalOcean platform configuration", () => {
       expect(step).toContain("TF_VAR_production_marketplace_served:");
     }
 
-    for (const step of [...platformPlanApplySteps, decommissionPlan, productionHelmDeploy]) {
+    for (const step of [...platformPlanApplySteps, decommissionPlan]) {
       expect(carriesExactProviderCredentials(step)).toBe(true);
       for (const binding of [
         "TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}",
@@ -4636,14 +4635,7 @@ console.log("db-prod-1");
   });
 
   it("reconciles managed Postgres CA trust exactly once per staging and production deploy before Helm selection", () => {
-    const credentialNames = [
-      "TF_VAR_digitalocean_token",
-      "TF_VAR_spaces_access_id",
-      "TF_VAR_spaces_secret_key",
-      "AWS_ACCESS_KEY_ID",
-      "AWS_SECRET_ACCESS_KEY",
-      "DIGITALOCEAN_ACCESS_TOKEN",
-    ];
+    const credentialNames = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "DIGITALOCEAN_ACCESS_TOKEN"];
     const stagingTrust = workflowStep(platformProductionWorkflow, "Reconcile staging managed Postgres CA trust");
     const productionTrust = workflowStep(platformProductionWorkflow, "Reconcile production managed Postgres CA trust");
     const stagingUrlExport = workflowStep(platformProductionWorkflow, "Export staging Kubernetes database URLs");
@@ -6392,6 +6384,20 @@ cat "$GITHUB_OUTPUT"`,
         expect(carriesExactProviderCredentials(step.replaceAll(binding, ""))).toBe(false);
       }
     }
+  });
+
+  it("gives Terraform's provider credentials only to release steps that plan, apply or name them", () => {
+    const names = ["TF_VAR_digitalocean_token", "TF_VAR_spaces_access_id", "TF_VAR_spaces_secret_key"];
+    const holders = Object.values(parse(platformProductionWorkflow).jobs)
+      .flatMap(({ steps = [] }) => steps)
+      .filter(({ env = {} }) => names.some((name) => name in env));
+    expect(holders.length).toBeGreaterThan(0);
+    // Terraform reads these variables only to plan or apply; init, output and state use the AWS_* pair.
+    const idle = holders.filter(
+      ({ run = "" }) =>
+        !/\bterraform\s+(?:-\S+\s+)*(?:plan|apply)\b/.test(run) && !names.some((name) => run.includes(name)),
+    );
+    expect(idle.map(({ name, uses }) => name ?? uses)).toEqual([]);
   });
 
   it("uses scoped DigitalOcean tokens for advisory and cleanup workflows", () => {

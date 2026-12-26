@@ -43,7 +43,8 @@ describe("Corten admin staging deployment", () => {
       // These production branches exclude staging-only recovery without changing Deploy Production.
       // The marker and deploy notifier also reject recovery digests outside staging-only mode.
       "reconcile-production-marker": "7de5bb7ca1c6180b3d3731f68d95adae2a215a03592a899668a0ed24400f9d87",
-      "reconcile-managed-postgres-ca-production": "328b885a727a8346c1d3d50e8f96e70d62a823efb5dc438ee365405e6f1057e2",
+      // Moved for giving Terraform's provider credentials only to steps that plan or apply.
+      "reconcile-managed-postgres-ca-production": "2a6e054d9e30cf1f2986c7bac9dc56ec7de1034d2c9caa6b70b52b65d4696990",
       // Moved for the production admin and public switches (PRODUCTION_ADMIN_APP, PRODUCTION_PUBLIC_APP), the staged Corten
       // images and best-effort PROXIES, then for retiring marketplace-web: no PRODUCTION_MARKETPLACE_APP, and the
       // marketplace signed-in smoke runs whenever production serves a marketplace.
@@ -61,7 +62,8 @@ describe("Corten admin staging deployment", () => {
       // Then for keeping Terraform recovery state in private storage.
       // Then for dropping the account-cart canary results from its release record (env only).
       // Then for reading the restore point's cluster from the saved plan only.
-      "deploy-production": "0aef265894760f62c300e8638eae616e2f40467e6079c45918d0f5b30b1451f6",
+      // Then for giving Terraform's provider credentials only to steps that plan or apply.
+      "deploy-production": "00c3aed4d80e512a951397eff16df90a69b4b37fdd72574d43619950467ef888",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.
