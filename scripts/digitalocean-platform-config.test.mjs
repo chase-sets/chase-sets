@@ -3919,7 +3919,10 @@ describe("DigitalOcean platform configuration", () => {
       steps: parse(readFileSync(resolve(".github/workflows", request.file), "utf8")).jobs[request.job].steps,
     }));
 
-    function confirm({ steps, inputs }, { release_ref = sha, ref = "refs/heads/main", head = sha, ...changed } = {}) {
+    function confirm(
+      { steps, inputs },
+      { release_ref = sha, ref = "refs/heads/main", head = sha, attempt = "1", ...changed } = {},
+    ) {
       const values = { ...inputs, release_ref, ...changed };
       const requested = Object.entries(steps[0].env)
         .map(([name, expression]) => [name, /^\$\{\{ inputs\.(\w+) \}\}$/.exec(expression)?.[1]])
@@ -3931,6 +3934,7 @@ describe("DigitalOcean platform configuration", () => {
           ...process.env,
           GITHUB_REF: ref,
           GITHUB_SHA: head,
+          GITHUB_RUN_ATTEMPT: attempt,
           TF_VAR_environment: values.environment ?? "",
           ...Object.fromEntries(requested),
         },
@@ -3950,6 +3954,7 @@ describe("DigitalOcean platform configuration", () => {
         { ref: "refs/heads/other" },
         { ref: "refs/tags/main" },
         { head: "b".repeat(40) },
+        { attempt: "2" },
       ]) {
         const refused = confirm(request, change);
         expect(refused.status, JSON.stringify(change)).toBe(1);

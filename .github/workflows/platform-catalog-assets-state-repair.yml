@@ -74,6 +74,11 @@ jobs:
             echo "Repair runs must execute the reviewed workflow from main at the exact release_ref commit." >&2
             exit 1
           fi
+          # A re-run keeps its first commit, which main may have left behind.
+          if [ "$GITHUB_RUN_ATTEMPT" != "1" ]; then
+            echo "Start a new run with the current release_ref instead of re-running this one." >&2
+            exit 1
+          fi
 
           case "$REQUEST_REPAIR_ACTION" in
             import-live)
