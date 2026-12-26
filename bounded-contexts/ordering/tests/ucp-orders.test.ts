@@ -106,6 +106,15 @@ describe("UCP 2026-08-25 Order resource", () => {
   const validate = ucpSchemaValidator("https://ucp.dev/2026-08-25/schemas/shopping/order.json");
   const request = new Request("https://marketplace.example/ucp/v1/orders/ord_1");
 
+  it("tells only the seller what the sale earns", () => {
+    const earnings = { seller_net_amount: "20.00", marketplace_sales_fee_amount: "0.00" };
+    expect(orderUcpResource(row(), "sale", request).extensions.chase_sets).toMatchObject(earnings);
+    const purchase = orderUcpResource(row(), "purchase", request).extensions.chase_sets;
+    for (const field of Object.keys(earnings)) {
+      expect(purchase).not.toHaveProperty(field);
+    }
+  });
+
   it("UCP 2026-08-25 Order resource validates, including cancelled", () => {
     for (const perspective of ["purchase", "sale"] as const) {
       for (const cancelled of [false, true]) {

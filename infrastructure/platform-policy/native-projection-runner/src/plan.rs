@@ -1,5 +1,5 @@
 //! The incumbent handlers' statements and binds for one stored fact.
-use crate::{CREATED, REVISED, STREAM_PREFIX};
+use crate::{CREATED, EVENT_TYPES, REVISED, STREAM_PREFIX};
 use chase_sets_projection_runner::Fact;
 use serde_json::{Map, Value};
 
@@ -97,14 +97,20 @@ pub enum Refusal {
 /// The statements one fact applies, in the incumbent's order, in one
 /// transaction: the document row, then its history row.
 pub fn plan(fact: &Fact) -> Result<Option<Vec<Statement<'_>>>, Refusal> {
+    if EVENT_TYPES.contains(&fact.kind.as_str()) && !fact.stream.starts_with(STREAM_PREFIX) {
+        return Err(Refusal::WrongStream);
+    }
+    plan_document(fact)
+}
+
+/// [`plan`] whatever the fact's stream is named after. Commercial Terms also
+/// keeps documents on the streams of its schedules and agreements.
+pub fn plan_document(fact: &Fact) -> Result<Option<Vec<Statement<'_>>>, Refusal> {
     let created = match fact.kind.as_str() {
         CREATED => true,
         REVISED => false,
         _ => return Ok(None),
     };
-    if !fact.stream.starts_with(STREAM_PREFIX) {
-        return Err(Refusal::WrongStream);
-    }
     // The incumbent's page read refuses a payload that is not an object.
     let data = fact.payload.as_object().ok_or(Refusal::Payload)?;
     let text = |key| text(data, key);

@@ -1777,13 +1777,14 @@ describe("fulfillment shipment runtime", () => {
       {
         shipmentId: "shp_1",
         sellerAccountId: "acc_seller",
-        serviceLevel: "USPS_GROUND_ADVANTAGE",
       },
       context,
     );
 
     expect(postageLabelProvider.purchaseUspsLabel).toHaveBeenCalledWith(
       expect.objectContaining({
+        // The request names no service, and the plan is a parcel's.
+        serviceLevel: "USPS_GROUND_ADVANTAGE",
         deliveryConfirmation: "signature",
         insuranceAmount: "500.00",
       }),
@@ -3294,7 +3295,10 @@ describe("fulfillment shipment runtime", () => {
     });
   });
 
-  it("purchases Letter Mail postage from the committed package plan weight", async () => {
+  it.each([
+    ["the service it names", { serviceLevel: "First" }],
+    ["First when it names none", {}],
+  ])("purchases Letter Mail postage from the committed package plan weight, with %s", async (_case, choice) => {
     const { eventStore } = createInMemoryEventStore();
     const postageLabelProvider: PostageLabelProvider = {
       providerName: "sandbox-usps",
@@ -3411,7 +3415,7 @@ describe("fulfillment shipment runtime", () => {
       {
         shipmentId: "shp_letter_1",
         sellerAccountId: "acc_seller",
-        serviceLevel: "First",
+        ...choice,
       },
       context,
     );

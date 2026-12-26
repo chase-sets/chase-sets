@@ -4842,7 +4842,7 @@ pub trait ShipmentCommands {
 /// What an action sends beyond the shipment: Raise exception's type and notes, Record return's
 /// reason, and Buy label's label. Empty notes and an empty reason are sent as `null` and an empty
 /// type as `other`, as marketplace's adapter sends them; the command center sends no reason and
-/// no label (Ground Advantage, the API's addresses and package), as marketplace's does.
+/// no label, so the API picks the service from the package and uses its own addresses.
 #[derive(Clone, Debug, Default)]
 pub struct ActionFields {
     pub exception_type: String,
@@ -4939,7 +4939,7 @@ impl ShipmentCommands for Caller<'_> {
             // The queue's Buy label sends no choices, so it buys USPS Ground Advantage.
             ShipmentAction::BuyLabel => match &fields.label {
                 Some(label) => ("label/purchase", label.body()),
-                None => ("label/purchase", json!({ "serviceLevel": "USPS_GROUND_ADVANTAGE" })),
+                None => ("label/purchase", json!({})),
             },
             ShipmentAction::VoidLabel => ("label/void", json!({})),
             ShipmentAction::CancelShipment => ("cancel", json!({})),

@@ -12476,6 +12476,10 @@ async fn an_action_is_sent_with_its_attempt_and_the_command_center_reads_after_i
     let form = format!("attempt={ATTEMPT}&shipment=shp_ex&intent=return");
     pilot.send(post("/account/sales/shipments", "shipper", &form, false)).await;
     assert_eq!(center_writes(&pilot)[2], ("/shp_ex/return".to_owned(), ATTEMPT.to_owned(), r#"{"reason":null}"#.to_owned()));
+    // A letter and a parcel are bought by different services, so the queue names none.
+    let form = format!("attempt={ATTEMPT}&shipment=shp_rtd&intent=buy-label");
+    pilot.send(post("/account/sales/shipments", "shipper", &form, false)).await;
+    assert_eq!(center_writes(&pilot)[3], ("/shp_rtd/label/purchase".to_owned(), ATTEMPT.to_owned(), "{}".to_owned()));
 }
 
 #[tokio::test]
