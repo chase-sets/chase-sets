@@ -179,6 +179,8 @@ export type CheckoutInventoryReservationAttempt = Readonly<{
   /** Earlier holds that no longer hold anything. Checkout keeps them, so a later hold never takes one's name. */
   ended: readonly CheckoutInventoryReservation[];
   unavailableLines: readonly CheckoutInventoryReservationUnavailableLine[];
+  /** Why placing stopped before every line had an answer. What was placed until then still holds stock. */
+  failure?: Readonly<{ error: unknown }>;
 }>;
 
 function parseOrderIds(value: unknown) {
@@ -353,6 +355,27 @@ async function recoverCheckoutInventoryWrite<T>(
 /** A checkout that keeps finding its earlier holds already ended gives up after this many. */
 const checkoutHoldPlacementLimit = 5;
 
+type CheckoutHoldLine = Pick<
+  CheckoutInventoryReservation,
+  "lineKey" | "sellerAccountId" | "inventoryItemId" | "quantity"
+>;
+
+function holdsLineStock(reservation: CheckoutInventoryReservation, line: Omit<CheckoutHoldLine, "quantity">) {
+  return (
+    reservation.lineKey === line.lineKey &&
+    reservation.sellerAccountId === line.sellerAccountId &&
+    reservation.inventoryItemId === line.inventoryItemId
+  );
+}
+
+/** Names one try at one line's hold after the hold it follows, so asking again is the same try. */
+function checkoutHoldAttemptId(sessionId: string, line: CheckoutHoldLine, follows: string | null) {
+  return inventoryMutationAttemptFromSource(
+    JSON.stringify([sessionId, line.lineKey, line.inventoryItemId, line.quantity, follows]),
+    "checkout-reservation-create",
+  );
+}
+
 /**
  * Holds the stock of every line the preview would order. A saved hold that still has the right stock
  * is kept; every other active one is released first, so it does not stand in the way of its successor.
@@ -364,13 +387,6 @@ export async function createCheckoutInventoryReservations(
 ): Promise<CheckoutInventoryReservationAttempt> {
   const nowMs = Date.now();
   const holdLines = checkoutHoldLines(preview);
-  const holdsLineStock = (
-    reservation: CheckoutInventoryReservation,
-    line: Pick<CheckoutInventoryReservation, "lineKey" | "sellerAccountId" | "inventoryItemId">,
-  ) =>
-    reservation.lineKey === line.lineKey &&
-    reservation.sellerAccountId === line.sellerAccountId &&
-    reservation.inventoryItemId === line.inventoryItemId;
   const kept = session.checkout_reservations.filter(
     (reservation) =>
       reservationIsUsable(reservation, nowMs) &&
@@ -409,7 +425,12 @@ export async function createCheckoutInventoryReservations(
       reservations.push(await placeCheckoutHold(request, session.session_id, line, earlier));
     } catch (error) {
       if (!checkoutReservationIsUnavailable(error)) {
-        throw error;
+        return {
+          reservations: [...new Set([...kept, ...reservations])],
+          ended,
+          unavailableLines,
+          failure: { error },
+        };
       }
 
       unavailableLines.push({
@@ -430,6 +451,30 @@ export async function createCheckoutInventoryReservations(
 }
 
 /**
+ * The holds an earlier confirm placed for `quote` whose answers Checkout never saved. Until they are
+ * recorded, a new preview takes them for someone else's.
+ */
+export async function findUnrecordedCheckoutHolds(
+  request: Request,
+  session: CheckoutSessionRow,
+  quote: RecordedFulfillmentPreview,
+): Promise<CheckoutInventoryReservation[]> {
+  const found: CheckoutInventoryReservation[] = [];
+  for (const line of checkoutHoldLines(quote)) {
+    const earlier = session.checkout_reservations.filter((reservation) => holdsLineStock(reservation, line));
+    if (earlier.some((reservation) => reservationIsUsable(reservation, Date.now()))) continue;
+    const mutationAttemptId = checkoutHoldAttemptId(session.session_id, line, earlier.at(-1)?.holdId ?? null);
+    const receipt = await createInventoryRequestApiClient(request, { mutationAttemptId }).getMutationAttempt(
+      mutationAttemptId,
+    );
+    if (receipt?.family !== "hold-create") continue;
+    const hold = receipt.result as CheckoutInventoryReservation;
+    if (reservationIsUsable(hold, Date.now())) found.push(hold);
+  }
+  return found;
+}
+
+/**
  * Places one line's hold. The attempt is named after the hold it follows, so asking again returns the
  * same hold, also when the first answer was lost before Checkout saved it. An answer about a hold whose
  * time is up is that hold's receipt; the next attempt then follows it.
@@ -437,15 +482,12 @@ export async function createCheckoutInventoryReservations(
 async function placeCheckoutHold(
   request: Request,
   sessionId: string,
-  line: Pick<CheckoutInventoryReservation, "lineKey" | "sellerAccountId" | "inventoryItemId" | "quantity">,
+  line: CheckoutHoldLine,
   earlier: readonly CheckoutInventoryReservation[],
 ): Promise<CheckoutInventoryReservation> {
   let follows = earlier.at(-1)?.holdId ?? null;
   for (let placed = 0; placed < checkoutHoldPlacementLimit; placed += 1) {
-    const mutationAttemptId = inventoryMutationAttemptFromSource(
-      JSON.stringify([sessionId, line.lineKey, line.inventoryItemId, line.quantity, follows]),
-      "checkout-reservation-create",
-    );
+    const mutationAttemptId = checkoutHoldAttemptId(sessionId, line, follows);
     const inventoryApi = createInventoryRequestApiClient(request, { mutationAttemptId });
     const reservation = (await recoverCheckoutInventoryWrite(inventoryApi, mutationAttemptId, "hold-create", () =>
       inventoryApi.createCheckoutReservation({

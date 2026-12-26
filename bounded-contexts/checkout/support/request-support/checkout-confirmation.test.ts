@@ -834,14 +834,39 @@ describe("checkout confirmation request support", () => {
   it("gives up when every answer is about a hold that has ended", async () => {
     mockCreateCheckoutReservation.mockResolvedValue(checkoutHold({ status: "released" }));
 
-    await expect(
-      holdRecordedPreview(
-        checkoutSessionForReservationTests({
-          fulfillment_preview_snapshot: checkoutReservationPreview([checkoutReservationPreviewLine("cli_1")]),
-        }),
-      ),
-    ).rejects.toThrow("Checkout stock could not be held.");
+    const result = await holdRecordedPreview(
+      checkoutSessionForReservationTests({
+        fulfillment_preview_snapshot: checkoutReservationPreview([checkoutReservationPreviewLine("cli_1")]),
+      }),
+    );
+
+    expect(result).toMatchObject({
+      reservations: [],
+      failure: { error: expect.objectContaining({ message: "Checkout stock could not be held." }) },
+    });
     expect(mockCreateCheckoutReservation).toHaveBeenCalledTimes(5);
+  });
+
+  it("says which holds stand when a later line fails", async () => {
+    const kept = checkoutHold({ holdId: "hld_kept", lineKey: "cli_3", inventoryItemId: "inv_3" });
+    const refused = Object.assign(new Error("Refused."), { status: 400, body: { error: { code: "bad_request" } } });
+    mockCreateCheckoutReservation
+      .mockResolvedValueOnce(checkoutHold({ holdId: "hld_placed" }))
+      .mockRejectedValueOnce(refused);
+
+    const result = await holdRecordedPreview(
+      checkoutSessionForReservationTests({
+        fulfillment_preview_snapshot: checkoutReservationPreview([
+          checkoutReservationPreviewLine("cli_1"),
+          checkoutReservationPreviewLine("cli_2", { inventoryItemId: "inv_2" }),
+          checkoutReservationPreviewLine("cli_3", { inventoryItemId: "inv_3" }),
+        ]),
+        checkout_reservations: [kept],
+      }),
+    );
+
+    expect(result.failure).toEqual({ error: refused });
+    expect(result.reservations.map((hold) => hold.holdId).sort()).toEqual(["hld_kept", "hld_placed"]);
   });
 });
 

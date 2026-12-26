@@ -40,6 +40,7 @@ const {
 vi.mock("../../../support/request-support/checkout-confirmation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../support/request-support/checkout-confirmation")>()),
   createCheckoutInventoryReservations: mockCreateCheckoutInventoryReservations,
+  findUnrecordedCheckoutHolds: async () => [],
   createCheckoutOrdersThroughOrdering: mockCreateCheckoutOrdersThroughOrdering,
   createCheckoutPaymentThroughPayments: mockCreateCheckoutPaymentThroughPayments,
   previewCheckoutFulfillmentThroughOrdering: mockPreviewCheckoutFulfillmentThroughOrdering,
@@ -2079,6 +2080,40 @@ describe("checkout session routes", () => {
     expect(services.recordPaymentStarted).not.toHaveBeenCalled();
   });
 
+  it("records the holds it placed before it answers that a later line failed", async () => {
+    const reservation = {
+      holdId: "hld_1",
+      lineKey: "cli_1",
+      sellerAccountId: "acc_seller",
+      inventoryItemId: "inv_1",
+      quantity: 1,
+      expiresAt: "2026-04-22T00:15:00.000Z",
+      extensionCount: 0,
+      status: "active",
+    } as const;
+    mockCreateCheckoutInventoryReservations.mockResolvedValue({
+      reservations: [reservation],
+      ended: [],
+      unavailableLines: [],
+      failure: { error: new Error("Inventory did not answer.") },
+    });
+    const services = createServices({ getSession: vi.fn(async () => createSession()) });
+
+    const response = await buildApp(services).fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shippingAddress, marketplaceCheckoutFeeQuoteFingerprint: "quote_1" }),
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(services.recordCheckoutReservations).toHaveBeenCalledWith(
+      { sessionId: "chk_1", accountId: "acc_buyer", reservations: [reservation] },
+      expect.any(Object),
+    );
+    expect(mockCreateCheckoutOrdersThroughOrdering).not.toHaveBeenCalled();
+  });
   it("confirms a multi-seller buy checkout with one payment action and support-safe group references", async () => {
     const checkoutObservabilityTelemetry = { recordCheckoutEvent: vi.fn() };
     const multiSellerSession = createSession({

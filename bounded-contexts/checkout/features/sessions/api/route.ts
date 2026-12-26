@@ -26,6 +26,7 @@ import type { CheckoutSessionRow } from "../read-model/queries";
 import {
   createCheckoutOrdersThroughOrdering,
   createCheckoutInventoryReservations,
+  findUnrecordedCheckoutHolds,
   createCheckoutPaymentThroughPayments,
   findCheckoutOrdersThroughOrdering,
   isPaymentConfirmationTokenId,
@@ -1488,14 +1489,39 @@ export function createAccountCheckoutSessionRoutes(
           }
         }
         if (orderIds.length === 0) {
+          const earlierQuote = await services.getLastRecordedQuote(sessionId, access.actor.accountId);
+          let reservingSession = readySession;
+          let nextPreview = await previewCheckoutFulfillmentThroughOrdering(c.req.raw, readySession);
+          if (earlierQuote && nextPreview?.revision !== earlierQuote.revision) {
+            // An earlier confirm may have placed holds and never heard so. This is asked before the new
+            // preview is recorded, because only the quote those holds were placed for leads to them.
+            const lostHolds = await findUnrecordedCheckoutHolds(c.req.raw, readySession, earlierQuote);
+            if (lostHolds.length > 0) {
+              const foundResult = await services.recordCheckoutReservations(
+                {
+                  sessionId,
+                  accountId: access.actor.accountId as AccountId,
+                  reservations: [...readySession.checkout_reservations, ...lostHolds],
+                },
+                context,
+              );
+              writeSources.push(foundResult);
+              reservingSession = {
+                ...readySession,
+                checkout_reservations: foundResult.session.checkout_reservations,
+              };
+              nextPreview = await previewCheckoutFulfillmentThroughOrdering(c.req.raw, reservingSession);
+            }
+          }
           // Saving the address cleared the preview. Record what is about to be ordered: Inventory lets a
           // checkout hold only stock its own events name, and the order is created from the same preview.
           const previewResult = await recordCheckoutFulfillmentPreviewSnapshot(
             c.req.raw,
             services,
-            readySession,
+            reservingSession,
             access.actor.accountId as AccountId,
             context,
+            { fulfillmentPreviewSnapshot: nextPreview, fulfillmentPreviewRevision: nextPreview?.revision },
           );
           writeSources.push(previewResult);
           const preview = previewResult.session.fulfillment_preview_snapshot;
@@ -1509,7 +1535,7 @@ export function createAccountCheckoutSessionRoutes(
           ) {
             return fulfillmentPreviewStale(previewResult.session);
           }
-          const reservationAttempt = await createCheckoutInventoryReservations(c.req.raw, readySession, preview);
+          const reservationAttempt = await createCheckoutInventoryReservations(c.req.raw, reservingSession, preview);
           const checkoutReservations = [...reservationAttempt.reservations];
           const recordedReservations = [...reservationAttempt.ended, ...checkoutReservations];
           if (recordedReservations.length > 0) {
@@ -1523,6 +1549,8 @@ export function createAccountCheckoutSessionRoutes(
             );
             writeSources.push(reservationResult);
           }
+          // Only now, so that the next confirm knows the holds this one did place.
+          if (reservationAttempt.failure) throw reservationAttempt.failure.error;
           if (reservationAttempt.unavailableLines.length > 0) {
             return c.json(
               {

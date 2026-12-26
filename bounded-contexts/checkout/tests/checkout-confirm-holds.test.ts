@@ -52,19 +52,30 @@ type Hold = {
 /**
  * One seller's item behind the real confirm route and the real Checkout Session. Inventory, Ordering and
  * Payments are stand-ins that keep the rules confirm relies on: Inventory answers a repeated attempt with
- * its first result, and Ordering counts a checkout's own holds as available to it.
+ * its first result, and Ordering counts only the holds Checkout has on record as available to it.
  */
 async function buyNow(input: Readonly<{ stock: number; quantity?: number }>) {
   const quantity = input.quantity ?? 1;
-  const shop = { stock: input.stock, revision: "preview_1", previews: 0, loseOrderAnswer: false };
+  const shop = {
+    stock: input.stock,
+    revision: "preview_1",
+    previews: 0,
+    loseOrderAnswer: false,
+    loseHoldAnswer: false,
+    receiptsDown: false,
+    /** Holds Ordering has not heard of yet. */
+    unheard: new Set<string>(),
+  };
   const holds = new Map<string, Hold>();
   const orders: { orderIds: string[]; holdIds: string[] }[] = [];
 
   const current = (hold: Hold) => hold.status === "active" && Date.parse(hold.expiresAt) > Date.now();
   const heldUnits = () => [...holds.values()].filter(current).reduce((sum, hold) => sum + hold.quantity, 0);
-  const preview = (): CheckoutFulfillmentPreview => {
-    // Every hold here is this checkout's own, so its stock is still available to it.
-    const ready = shop.stock >= quantity;
+  const preview = (recorded: readonly string[] = []): CheckoutFulfillmentPreview => {
+    const others = [...holds.values()].filter(
+      (hold) => current(hold) && !recorded.includes(hold.holdId) && !shop.unheard.has(hold.holdId),
+    );
+    const ready = shop.stock - others.reduce((sum, hold) => sum + hold.quantity, 0) >= quantity;
     const line = {
       lineKey: "lst_1:0",
       listingId: "lst_1",
@@ -77,7 +88,7 @@ async function buyNow(input: Readonly<{ stock: number; quantity?: number }>) {
       quantity,
     };
     return {
-      revision: shop.revision,
+      revision: ready ? shop.revision : `${shop.revision}:unavailable`,
       optimizationGoal: "lowest-total",
       readyLineKeys: ready ? [line.lineKey] : [],
       unavailableLineKeys: ready ? [] : [line.lineKey],
@@ -115,6 +126,10 @@ async function buyNow(input: Readonly<{ stock: number; quantity?: number }>) {
         status: "active",
       };
       holds.set(attemptId, hold);
+      if (shop.loseHoldAnswer) {
+        shop.loseHoldAnswer = false;
+        throw Object.assign(new Error("The answer was lost."), { status: 503, body: {} });
+      }
       return { ...hold };
     },
     releaseCheckoutReservation: async (holdId: string) => {
@@ -122,12 +137,17 @@ async function buyNow(input: Readonly<{ stock: number; quantity?: number }>) {
       hold.status = "released";
       return { ...hold };
     },
-    getMutationAttempt: async () => null,
+    getMutationAttempt: async (id: string) => {
+      if (shop.receiptsDown) throw Object.assign(new Error("Inventory is down."), { status: 503, body: {} });
+      const hold = holds.get(id);
+      return hold ? { family: "hold-create", result: { ...hold } } : null;
+    },
   }));
   owners.ordering.mockImplementation(() => ({
     previewCheckoutFulfillment: async () => {
       shop.previews += 1;
-      return preview();
+      const session = await services.getSession(sessionId, buyer);
+      return preview(session?.checkout_reservations.map((hold) => hold.holdId));
     },
     findCheckoutOrders: async () => ({ orderIds: orders[0]?.orderIds ?? [] }),
     createCheckoutOrders: async (body: { checkoutReservations: { holdId: string }[] }) => {
@@ -246,6 +266,7 @@ describe("a confirmed checkout holds its stock (#13851)", () => {
       extensionCount: 0,
       status: "active",
     });
+    checkout.shop.unheard.add("hld_other");
 
     const refused = await checkout.confirm();
 
@@ -288,25 +309,62 @@ describe("a confirmed checkout holds its stock (#13851)", () => {
 
   it("places a new hold when the buyer comes back after the first one lapsed", async () => {
     const checkout = await buyNow({ stock: 1 });
-    owners.payments.mockImplementation(() => ({
-      getCheckoutStatus: async () => ({}),
-      createAccountPayment: async () => ({ payment_id: "pay_1" }),
-    }));
-    const createOrders = owners.ordering.getMockImplementation()!;
-    // Ordering is down for the first confirm, which leaves a hold and no order.
-    owners.ordering.mockImplementation(() => ({
-      ...createOrders(),
-      createCheckoutOrders: async () => {
-        throw Object.assign(new Error("Ordering is down."), { status: 503, body: {} });
-      },
-    }));
-    expect((await checkout.confirm()).status).not.toBe(200);
-    expect(checkout.holds.size).toBe(1);
-
-    owners.ordering.mockImplementation(createOrders);
+    await leaveAHoldWithoutAnOrder(checkout);
     vi.useFakeTimers({ now: Date.now() + 16 * 60_000, toFake: ["Date"] });
 
     expect(await checkout.confirm()).toMatchObject({ status: 200, body: { order_ids: ["ord_1"] } });
     expect(checkout.orders).toEqual([{ orderIds: ["ord_1"], holdIds: ["hld_2"] }]);
   });
+
+  it("finds its own hold on the last copy when the hold's answer was lost", async () => {
+    const checkout = await buyNow({ stock: 1 });
+    checkout.shop.loseHoldAnswer = true;
+    checkout.shop.receiptsDown = true;
+    expect((await checkout.confirm()).status).not.toBe(200);
+    expect(checkout.holds.size).toBe(1);
+    expect((await checkout.session())?.checkout_reservations).toEqual([]);
+
+    // While Inventory is still down nothing is decided, so the quote that leads to the hold stays on record.
+    expect((await checkout.confirm()).body).not.toMatchObject({ error: { code: "fulfillment_preview_stale" } });
+    checkout.shop.receiptsDown = false;
+
+    expect(await checkout.confirm()).toMatchObject({ status: 200, body: { order_ids: ["ord_1"] } });
+    expect(checkout.orders).toEqual([{ orderIds: ["ord_1"], holdIds: ["hld_1"] }]);
+    expect(checkout.holds.size).toBe(1);
+  });
+
+  it("does not take another buyer's hold for its own", async () => {
+    const checkout = await buyNow({ stock: 1 });
+    checkout.holds.set("another checkout's attempt", {
+      holdId: "hld_other",
+      lineKey: "lst_1:0",
+      sellerAccountId: "acc_seller",
+      inventoryItemId: "inv_1",
+      quantity: 1,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      extensionCount: 0,
+      status: "active",
+    });
+
+    expect(await checkout.confirm()).toMatchObject({
+      status: 409,
+      body: { error: { code: "fulfillment_preview_stale" } },
+    });
+    expect((await checkout.session())?.checkout_reservations).toEqual([]);
+    expect(checkout.orders).toEqual([]);
+  });
 });
+
+/** Ordering is down for one confirm, which leaves a hold and no order. */
+async function leaveAHoldWithoutAnOrder(checkout: Awaited<ReturnType<typeof buyNow>>) {
+  const ordering = owners.ordering.getMockImplementation()!;
+  owners.ordering.mockImplementation(() => ({
+    ...ordering(),
+    createCheckoutOrders: async () => {
+      throw Object.assign(new Error("Ordering is down."), { status: 503, body: {} });
+    },
+  }));
+  expect((await checkout.confirm()).status).not.toBe(200);
+  expect(checkout.holds.size).toBe(1);
+  owners.ordering.mockImplementation(ordering);
+}
