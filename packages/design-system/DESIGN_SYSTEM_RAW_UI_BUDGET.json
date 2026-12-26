@@ -7,7 +7,7 @@
   "classification": {
     "governed": ["bounded-contexts/**/ui/**/*.tsx", "deployables/**/*.tsx"],
     "ignored": ["tests, specs, stories, fixtures, and non-production files"],
-    "preferredAlternative": "Use @chase-sets/design-system primitives/components such as Page, Stack/Cluster, Text, Button, TextInput, and DataTable/Table.",
+    "preferredAlternative": "Use @chase-sets/design-system primitives/components such as Page, Stack/Cluster, Text, Button, and TextInput.",
     "escapeHatch": "Add an allowList entry with path, tagName, node markers, and reason."
   },
   "allowList": [
@@ -19,7 +19,7 @@
     }
   ],
   "summary": {
-    "governedFileCount": 338,
+    "governedFileCount": 17,
     "budgetedFileCount": 0,
     "allowListEntryCount": 1,
     "totalRawClassNameCount": 0,

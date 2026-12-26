@@ -29,12 +29,6 @@ export type ResponsiveValue<T> =
     };
 
 export type DensityMode = "comfortable" | "compact";
-export type DensityModeAlias = "default" | "regular";
-export type DensityInput = DensityMode | DensityModeAlias;
-
-export function resolveDensityMode(density: DensityInput): DensityMode {
-  return density === "compact" ? "compact" : "comfortable";
-}
 
 export interface ThemeTokens {
   colors: {
@@ -364,12 +358,6 @@ export const chaseTheme: ThemeTokens = {
   },
 };
 
-export function minWidthQuery(breakpoint: BreakpointKey): string {
-  return `(min-width: ${chaseTheme.breakpoints[breakpoint]})`;
-}
-
-export const chaseDarkTheme: ThemeTokens = chaseTheme;
-
 export function resolveTheme(theme?: ThemeOverrides, baseTheme: ThemeTokens = chaseTheme): ThemeTokens {
   if (!theme) {
     return baseTheme;
@@ -634,14 +622,6 @@ function applyThemeStyle(target: CSSProperties, theme: ThemeTokens | ThemeOverri
     }
   }
   return target;
-}
-
-export function resolveThemeStyle(theme?: ThemeOverrides, baseTheme?: ThemeTokens): CSSProperties {
-  if (!baseTheme) {
-    return theme ? applyThemeStyle({}, theme) : {};
-  }
-
-  return applyThemeStyle({}, resolveTheme(theme, baseTheme));
 }
 
 export function resolveThemeOverrideStyle(theme?: ThemeOverrides): CSSProperties | undefined {

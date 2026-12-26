@@ -1,6 +1,6 @@
 # Marketplace Design System Direction
 
-This package is the canonical source for the conversion-first marketplace UI. Product teams should build marketplace screens from these components and patterns instead of adding local overrides in deployables.
+What a marketplace screen has to show, in what order, and in which words. The Corten marketplace (`deployables/corten-pilot/marketplace`) draws these screens with the platform's shared parts.
 
 ## Operating Hierarchy
 
@@ -22,7 +22,7 @@ Design for accounts that can both buy and sell. Buyer and seller labels are cont
 
 ## Responsive Design Rules
 
-All functionality must remain available on every supported form factor. Compose layouts from design-system primitives and token breakpoints (`sm`, `md`, `lg`, `xl`, and `2xl`); do not introduce fixed pixel dimensions, custom pixel breakpoints, or hide interactive functionality without a responsive counterpart. Deliberate fixed-format contracts such as print layouts require a leading `@responsive-exempt <reason>` comment.
+All functionality must remain available on every supported form factor. Use the token breakpoints (`sm`, `md`, `lg`, `xl`, and `2xl`); do not introduce fixed pixel dimensions, custom pixel breakpoints, or hide interactive functionality without a responsive counterpart. Deliberate fixed-format contracts such as print layouts require a leading `@responsive-exempt <reason>` comment.
 
 Touch targets must remain at least 44px where interaction is expected. Apply the target size to the interactive element or its label while keeping icons, checkbox marks, radio indicators, and other visual glyphs at their intended size. The only exception is `compact` density on pointer-primary dense workbenches; default/comfortable density and coarse-pointer or mobile surfaces always keep the 44px floor.
 
@@ -30,22 +30,11 @@ Touch targets must remain at least 44px where interaction is expected. Apply the
 
 ## Visual Language
 
-The system uses polished utility: IBM Plex Sans, neutral surfaces, high contrast type, restrained borders, calm shadows, and one dominant marketplace-blue primary action. Teal is reserved for trust and protection, amber for ratings, deals, and warnings, red for destructive or error states, and neutral surfaces for most UI.
+[Ink & Foil](./INK_FOIL_LANGUAGE.md) sets the surfaces, type, color roles and imagery. On top of it, the marketplace keeps one dominant primary action in each decision area, and gives a reason in words wherever it uses a status color.
 
-Avoid decorative gradients, ornamental animation, hidden fees, hidden policies, sparse cards that omit decision signals, and multiple competing primary actions.
+Avoid ornamental animation, hidden fees, hidden policies, sparse cards that omit decision signals, and multiple competing primary actions.
 
 Brand expression is allowed in homepage heroes, category campaigns, account stories, onboarding, featured collections, and confirmation moments. Search results, listing cards, detail pages, checkout, payment, support recovery, and policy comprehension should stay calm and task-first.
-
-## Coverage Areas
-
-Use `packages/design-system/src/` as the canonical component inventory. Marketplace commerce components (trust, checkout, detail, search, account, panels, cart line item, and shared helpers) live under `packages/design-system/src/components/commerce/`; this is their canonical home. There is no `compat/` transition shelf for these primitives — import them from `@chase-sets/design-system` directly. Marketplace coverage should remain focused on these reusable decision areas:
-
-- Listing comparison, filtering, sorting, and saved-search recovery.
-- Product detail confidence, media, specifications, pricing context, and policy disclosure.
-- Account trust, reviews, account reputation, and order-protection cues.
-- Checkout, payment confidence, cost breakdowns, editable order sections, and post-purchase support.
-- Negotiation, offer management, status timelines, empty states, loading states, and recovery paths.
-- Marketplace dashboards and route templates that compose the same primitives without local overrides.
 
 ## Listing Card Contract
 
@@ -61,17 +50,17 @@ Search result cards use the `search-result` card layout. This layout is a compac
 
 ## Product Options Display Contract
 
-Use `ProductOptions` whenever a resolved product's selected options are displayed. Visual presentation is option-only: `Raw • Excellent` or `Graded • PSA • 10 Gem Mint`. Do not show Dimension labels such as `Form:` or `Condition:` in the visual label unless the surface is explicitly Catalog authoring or technical diagnostics.
+Wherever a resolved product's selected options are shown, show the options only: `Raw • Excellent` or `Graded • PSA • 10 Gem Mint`. Do not show Dimension labels such as `Form:` or `Condition:` in the visual label unless the surface is explicitly Catalog authoring or technical diagnostics.
 
-Pass Dimension labels when they are known so the component can produce accessible names such as `Product options: Form Raw, Condition Excellent`. Use the exported product image alt helper when media needs product-option context, for example `Pikachu, Raw, Excellent`. `ProductOptions` receives explicit option display values; route and read-model adapters must not pass raw summary strings to the component.
+Where the Dimension labels are known, give them to a screen reader: `Product options: Form Raw, Condition Excellent`. A picture that needs the options names them after the item, for example `Pikachu, Raw, Excellent`.
 
 ## Account Reputation Summary Contract
 
-Use `AccountReputationSummary` whenever a marketplace card, offer row, purchase panel, or trust module shows reputation for an account. Reputation is account-scoped: listing surfaces show the account that published the listing, and offer surfaces show the account that submitted marketplace-wide demand.
+Reputation belongs to an account: listing surfaces show the account that published the listing, and offer surfaces show the account that submitted marketplace-wide demand.
 
-The default account reputation presentation is compact stacked metadata, not a card: no icon, no border, no background, and no separate "View feedback" action. Render the account name on the first line and the rating, review count, or compact new-account state on the second line. Only the account name is interactive; the feedback state remains plain text. Use the framed variant only inside a dedicated trust module where a surrounding panel is not already providing structure.
+It is two lines of text, not a card: no icon, no border, no background, and no separate "View feedback" action. The account name is on the first line, and the rating, review count, or compact new-account state on the second. Only the account name is a link; the feedback state remains plain text.
 
-Do not render the same account name, rating, or review count in multiple cells of the same listing, offer, or checkout row. The account row is the canonical home for account name, feedback summary, and profile navigation. Accounts without feedback use the compact visible label `New` with accessible text that explains there is no feedback yet. Aggregate marketplace labels such as "verified supply" or "marketplace sellers" are not accounts and must not use `AccountReputationSummary`. Public profile links use `/accounts/:accountSlug`; do not introduce `/sellers/:slug` or profile routes segmented by marketplace side.
+Do not render the same account name, rating, or review count in multiple cells of the same listing, offer, or checkout row. The account row is the canonical home for account name, feedback summary, and profile navigation. Accounts without feedback use the compact visible label `New` with accessible text that explains there is no feedback yet. Aggregate marketplace labels such as "verified supply" or "marketplace sellers" are not accounts and get no reputation line. Public profile links use `/accounts/:accountSlug`; do not introduce `/sellers/:slug` or profile routes segmented by marketplace side.
 
 ## Search And Filtering
 
@@ -91,24 +80,21 @@ Marketplace search filters must preserve buyer momentum: selections stay visible
 Marketplace product actions use three user-facing intents: Buy, Sell, and Watch. Search captures intent quickly from item cards. Item detail resolves the exact Product and, when needed, the selected Listing or Offer.
 
 - Search result cards may use compact Buy / Sell / Watch language because the user is still scanning, but the card should show one dominant primary action at a time. Buy is primary when active supply exists; Sell is primary when supply is wanted. Watch and the opposite trade-side intent stay visually secondary.
-- Item detail should use an action accordion rail, not a long flat action list. Buy, Sell, and Watch are the rail's top-level intent sections.
+- Item detail should use one action rail, not a long flat action list. Buy, Sell, and Watch are the rail's top-level choices, and it shows the actions of one at a time.
 - Inside Buy and Sell, show selected counterparty actions before product-level actions. For Buy, selected Listing actions are `Buy this listing` and `Add listing to Buy Cart`; product actions are `Add product to Buy Cart` and `Make offer`. For Sell, selected Offer actions are `Accept offer` and `Add offer to Sell List`; product actions are `Add product to Sell List` and `Create listing`.
 - Watch belongs beside Buy and Sell in the intent control. Listing alerts and offer alerts should not appear as buying or selling actions.
 - Item-detail rail labels are object-first. Use `Best available listing` or `Selected listing`, `Selected product`, `Make an offer`, `Best available offer` or `Selected offer`, `List this product`, `Watch listings`, and `Watch offers` as the visible section frame before any mechanism copy.
 - Guests see the same Buy, Sell, and Watch choices as signed-in accounts. The rail can explain that account setup happens before checkout, offer acceptance, listing publication, payout, or alert activation, but it must not replace the action with `Register to sell` or similar account-gate copy.
-- Advanced matching, optimization, fallback, fee, payout-term, registration, stale-recovery, and alert-delivery rules do not belong in item-detail rails by default. Put them in Buy Cart, Sell List, checkout readiness, or Reference Info popups depending on where the user needs the detail.
+- Advanced matching, optimization, fallback, fee, payout-term, registration, stale-recovery, and alert-delivery rules do not belong in item-detail rails by default. Put them in Buy Cart, Sell List, or checkout, depending on where the user needs the detail.
 
-## Reference Info
+## Fine Print
 
-Use `ReferenceInfoTrigger` with `ReferenceInfoDialog` for compact marketplace and admin explanations that are useful to some users but would overload the main surface. This is the standard popup pattern for reference-data details in admin and for marketplace rail fine print; do not create competing tooltip, popover, or ad hoc disclosure patterns for the same job.
+Some explanations help a few people and would crowd out the work for everyone else: how the Buy Cart picks a listing, how a fee is worked out, when an alert is sent.
 
-The canonical contract lives in [Reference Info Popup](./REFERENCE_INFO.md). Marketplace rail wrappers should own only localized topic copy and data mapping; overlay behavior, focus management, trigger treatment, and compact fact layout stay in the design-system primitive.
-
-- Required decision facts stay visible. Price, quantity, selected product options, public account identity and reputation, availability, essential payout preview, blocking errors, and final action buttons must not be hidden behind Reference Info.
-- Fine print goes in Reference Info. Use it for Buy Cart matching behavior, listing reservation nuance, Sell List matching behavior, payout calculation detail, standard-term explanations, fee basis, registration timing, stale quote recovery, and watch alert mechanics.
-- Use at most one visible Reference Info trigger per workflow or action cluster. The trigger label names the topic, such as `Buying this listing`, `Listing in Buy Cart`, `Estimated payout`, `Standard terms`, `Creating a listing`, `Watch listings`, or `Watch offers`.
-- Dialog copy should be structured and scannable: a one-sentence summary, then short key/value rows or short sections. Avoid multi-paragraph policy copy in the rail; link to durable policy pages from the dialog when the detail affects money or expectations.
-- Tooltip-only disclosure is not enough for marketplace rail fine print because these explanations affect buying, selling, payout, or alert expectations.
+- Required decision facts stay visible. Price, quantity, selected product options, public account identity and reputation, availability, essential payout preview, blocking errors, and final action buttons are never fine print.
+- Say it in one plain sentence beside the fact it explains. When that is not enough, put the rest where the person acts on it: the Buy Cart, the Sell List, or checkout.
+- A longer explanation goes behind a link or a fold that names its topic, such as `Estimated payout`, never `More info`. Link to the policy page when it affects money or expectations.
+- Never use a tooltip alone: a phone has no pointer, and these explanations affect buying, selling, payout, or alert expectations.
 
 ## Market Book
 
@@ -139,7 +125,7 @@ Marketplace forms that edit inputs while showing server-calculated previews, tot
 
 When edits make a visible preview stale, show a concise stale-review state and keep the explicit command visible. Examples include `Refresh totals`, `Save changes`, or `Create purchases and continue to secure payment`. Route actions should keep refresh/review intent separate from commit intent so buyers understand whether they are updating a preview or creating a commercial commitment.
 
-Autosave or live-preview behavior is allowed only when it uses a non-navigating fetcher-style interaction with cancellation or deduping, preserves keyboard flow, and does not clear partially entered values. Write-then-redirect flows that depend on projected read models must append fresh-write metadata so the reloaded page reads the written state before rendering defaults.
+Autosave or live-preview behavior is allowed only when it redraws part of the page without leaving it, drops answers that a later edit has overtaken, preserves keyboard flow, and does not clear partially entered values. Write-then-redirect flows that depend on projected read models must append fresh-write metadata so the reloaded page reads the written state before rendering defaults.
 
 ## Real-App Validation
 
@@ -149,8 +135,8 @@ Each marketplace route should keep the most decision-critical information visibl
 
 - Relevance: title, category, media, condition, availability.
 - Fair price: item price, fees, shipping, taxes, discounts, total.
-- Account trust: verification, rating, review count, tenure, completed transactions, response time.
-- Fulfillment: delivery estimate, pickup details, booking window, digital delivery.
+- Account trust: name, rating, review count, and a badge an operator has given.
+- Fulfillment: how it ships, and a delivery estimate where there is one.
 - Risk: order protection, return/refund/cancellation policy, secure payment, dispute path.
 - Next action: one primary action per decision area.
 
@@ -159,7 +145,7 @@ Each marketplace route should keep the most decision-critical information visibl
 - Listing cards must stay information-rich on mobile and support compact comparison.
 - Tables must collapse into scan-friendly cards in mobile contexts.
 - Filters should be sheet-friendly, reversible, and summarized as chips. Use desktop side sheets or filter rails and mobile bottom sheets; do not describe filter controls as navigation drawers.
-- Facet controls that allow more than one value, such as dynamic condition filters, should use the marketplace facet `multiple` selection mode and keep each selected value reversible as an applied chip.
+- Facet controls that allow more than one value, such as dynamic condition filters, keep each selected value reversible as an applied chip.
 - Avoid scrollbars inside facet groups on mobile. The filter sheet owns vertical scroll, while dense option lists use search, show more/show less, focused section replacement, or a full page.
 - Sticky CTAs are mobile-first; desktop should prefer sticky sidebars or inline CTAs that do not cover content.
 - Touch targets must remain at least 44px where interaction is expected.
@@ -167,7 +153,7 @@ Each marketplace route should keep the most decision-critical information visibl
 ## Accessibility Rules
 
 - Do not rely on color alone for trust, warnings, or status.
-- Keep focus states visible through `ds-focus`.
+- Keep focus visible, and never under a bar that stays in view.
 - Use semantic labels on search, filters, controls, and media.
 - Preserve readable type sizes and tabular numerals for prices, fees, ratings, and quantities.
 - Respect reduced motion and avoid heavy animated surfaces in transactional flows.
@@ -175,56 +161,14 @@ Each marketplace route should keep the most decision-critical information visibl
 ## Content Rules
 
 - Required marketplace facts should not be hidden behind tooltip-only disclosure.
-- Reusable primitives should receive titles, descriptions, and reassurance copy through props instead of embedding page-specific English.
+- Words live in the locale catalogs, not in the shared parts.
 - Trust copy should be calm and specific: explain verification, payment safety, return paths, delivery expectations, and support options without using alarmist language.
 - Promotional copy should not compete with checkout, policy, or payment comprehension.
 
 ## Promo Bar
 
-Use `PromoBar` for marketplace-wide announcements, fee promotions, shipping-credit reminders, and short operational notices. The bar should stay above public marketplace content, use concise copy, link to durable policy pages when the message affects money or expectations, and cycle only when more than one active message is present. It must not replace required checkout, fee, policy, or payment disclosure inside transactional flows.
+The promo bar carries marketplace-wide announcements, fee promotions, shipping-credit reminders, and short operational notices. It stays above public marketplace content, uses concise copy, links to durable policy pages when the message affects money or expectations, and cycles only when more than one active message is present. It must not replace required checkout, fee, policy, or payment disclosure inside transactional flows.
 
 ## Progressive Disclosure Defaults
 
-Use progressive disclosure for advanced marketplace depth, not for required account or transaction-party comprehension. Required decision facts stay visible; optional controls and deeper explanation use `ProgressiveDisclosure` or `ProgressiveDisclosureGroup`.
-
-Good disclosure candidates:
-
-- optional search depth, saved-search recovery, and dense comparison controls
-- listing limits, offer matching thresholds, fulfillment exceptions, and publishing recovery detail
-- product specification depth, grading population context, certification extras, and market-history detail
-- checkout support diagnostics and provider-safe payment explanations after the final total is visible
-- payout verification reason detail, ledger context, and provider-safe settlement explanations
-
-Do not disclose the current price, final total, account trust, availability, fulfillment expectation, order-protection summary, blocking error, primary action, or result-shaping search facets. If an advanced setting affects low-value card margins or buyer commitment, expose its current effect in the disclosure summary.
-
-Recommended first flows:
-
-1. Marketplace listing creation and listing management.
-   Keep inventory identity, price, quantity cap, fee preview, status, and publish controls visible. Move optional listing limits, fee-lock history, stale quote recovery detail, grading population depth, and certification extras into disclosure.
-2. Discovery search and item detail.
-   Keep primary filters, ranked dynamic facets, applied filter chips, result count, item identity, listing/offer comparison, and commerce actions visible. Move optional specification depth, policy explanation, market-history detail, and saved-search recovery into disclosure.
-3. Checkout session and payment recovery.
-   Keep fulfillment state, final cost, wallet credit, selected destination, payment method, secure payment cue, blocking failure copy, and the payment or recovery action visible. Checkout owns session/fulfillment disclosure; Payments owns payment fee quote, confirmation, provider event, support detail, claim-token fallback, and recovery diagnostic disclosure.
-4. Settlement payout readiness and payout requests.
-   Keep payout readiness status, available amount, amount policy, destination status, unavailable state, and setup/preview/confirm actions visible. Move grouped verification requirement detail, provider capability detail, ledger context, unavailable reason detail, optional payout note, and provider-safe payout explanations into disclosure.
-5. Catalog admin authoring and setup.
-   Keep entity identity, status, lifecycle controls, current blueprint/category assignment, required field state, and publish action visible. Move field rules, dimension rules, product-resolution rules, external references, tag/image URL management, automation settings, and audit/history detail into disclosure.
-
-## Before / After Direction
-
-- Before: attractive components could omit delivery, account trust, policy, or total-cost context.
-- After: marketplace components require decision signals and make hidden risk explicit.
-- Before: checkout could feel like a generic SaaS form.
-- After: checkout shows final cost, secure payment, delivery, policy, and order protection before confirmation.
-- Before: empty and error states were mostly informational.
-- After: recovery states provide next actions, recommendations, and support paths.
-
-## Implementation Roadmap
-
-1. Adopt marketplace tokens and `ThemePreferenceControl` across marketplace-facing routes.
-2. Replace listing grids with listing cards that follow the contract above, `SearchFilterPanel`, and mobile-card table behavior.
-3. Replace listing detail pages with media, price, account attribution, protection, policy, review, specification, comparison, and sticky CTA modules.
-4. Replace public seller-profile language with account profiles that use `AccountReputationSummary`, account listings, `ReviewCard`, and trust-building empty states; add contextual seller labels only inside listing, sale, or transaction modules.
-5. Move checkout to transparent `PriceBreakdown`, editable sections, secure-payment messaging, and recovery notices.
-6. Add messaging, offer, dashboard, empty, error, and status timeline patterns to post-purchase and negotiation flows.
-7. Remove custom deployable overrides once each screen is backed by design-system primitives.
+[Progressive Disclosure](./PROGRESSIVE_DISCLOSURE.md) lists what stays in view and what may be folded. In the marketplace, if an advanced setting affects the margin of a low-value card or what a buyer commits to, its current effect is in the fold's note.

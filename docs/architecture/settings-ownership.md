@@ -18,7 +18,7 @@ When adding a setting, first name the behavior it changes:
 - If the setting changes only how the signed-in viewer experiences the product across devices, put it in Identity as User Preferences.
 - If the setting is only a local convenience for one browser or anonymous visitor, keep it client-local and avoid server persistence.
 
-The milestone #55 user preferences vertical applies this rule to theme persistence: Identity owns durable User Preferences, the shell viewer exposes the resolved value, deployables pass it through, and the design system supplies the AccountMenu control.
+The milestone #55 user preferences vertical applies this rule to theme persistence: Identity owns durable User Preferences, the shell viewer exposes the resolved value, and the Corten platform draws the page in it (`deployables/corten-pilot/platform/src/ui/appearance.rs`).
 
 ## Proof Expectations
 

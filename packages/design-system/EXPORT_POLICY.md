@@ -1,21 +1,15 @@
 # Design-System Export Policy
 
-The root design-system entrypoint is a public API, not a parts bin. Every runtime export must
-have a production consumer or an explicit reserve decision checked by
-`scripts/check-design-system-dead-exports.mjs`.
+The root design-system entrypoint is a public API, not a parts bin. Every runtime export has a
+production user. `scripts/check-design-system-dead-exports.mjs` checks it.
 
-Zero-consumer exports are retained only in one of these categories:
+- An export that no page and no other part of the package uses is deleted, with its tests, what these
+  documents say about it and its entry in `COMPONENT_DOCS_BASELINE.json`. Nothing is kept for a screen
+  that might want it later: git history has it.
+- An export that only the package itself uses is listed in the guard with the part that uses it. The
+  guard does not check that part, so a change that removes it removes the entry too.
+- An export read another way, such as a brand asset a script renders, is listed with that reason.
 
-- **Reserve**: a named primitive or workflow surface that is intentionally available for the
-  next adoption slice. Its allowlist reason includes the expected adoption/removal review.
-- **Retired**: an export whose former consumer was removed with a deployable. It remains only
-  while the retirement issue and deletion follow-up are active.
-
-The generated `COMPONENT_INDEX.md` is the reference for purpose and current consumers. A new
-zero-consumer export must not be added to the allowlist without a one-line reason, an owner or
-follow-up issue, and a removal or adoption condition. When that condition is met, delete the
-export and its allowlist entry in the same change.
-
-The guard intentionally fails on stale entries, duplicate symbols, blank reasons, and exports
-that become unclassified. This keeps the component library honest without forcing speculative
-adoption of every reserve primitive.
+The guard fails on entries for exports that are gone or that a page now uses, on duplicate symbols and
+on blank reasons. The generated
+[Component Index](COMPONENT_INDEX.md) lists the purpose and a current user of each export.

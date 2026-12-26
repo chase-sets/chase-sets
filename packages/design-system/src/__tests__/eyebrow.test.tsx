@@ -103,7 +103,7 @@ describe("residual inline eyebrow inventory", () => {
     return sources;
   }
 
-  it("keeps exactly the three enumerated survivors and no inline treatment at the adoption site", () => {
+  it("leaves no inline treatment in the patterns", () => {
     const sources = collectPatternFiles(patternsRoot);
     const counts = new Map<string, number>();
     for (const [relativePath, content] of sources) {
@@ -113,10 +113,7 @@ describe("residual inline eyebrow inventory", () => {
       }
     }
 
-    expect(Object.fromEntries([...counts.entries()].sort())).toEqual({
-      "dense-admin-workbench.tsx": 3,
-    });
-    expect([...counts.values()].reduce((total, value) => total + value, 0)).toBe(3);
+    expect(Object.fromEntries(counts)).toEqual({});
     expect(countOccurrences(sources.get("app-shells/page-layouts.tsx") ?? "", accentClasses)).toBe(0);
   });
 });

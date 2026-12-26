@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import tailwindConfig from "../../../../tailwind.config";
-import { chaseTheme, minWidthQuery } from "../theme/tokens";
+import { chaseTheme } from "../theme/tokens";
 
 // The root Tailwind config intentionally does not override screens, so compiled
 // responsive classes use Tailwind's default min-width breakpoints.
@@ -22,10 +22,5 @@ describe("breakpoint tokens", () => {
       base: "0px",
       ...tailwindDefaultScreens,
     });
-  });
-
-  it("formats min-width media queries from breakpoint tokens", () => {
-    expect(minWidthQuery("md")).toBe("(min-width: 768px)");
-    expect(minWidthQuery("lg")).toBe("(min-width: 1024px)");
   });
 });

@@ -655,8 +655,8 @@ function tokens() {
     $extensions: {
       "run.corten": {
         // Tailwind's names and widths, the design system's. The kit's phone layouts (NavBar, Stats,
-        // Steps, Table) switch at `wide`, which is `md`: the design system's DataTable stacks, the
-        // nav's bar and the sheets change at 48rem, and so do the pilot's own `(--md)` rules.
+        // Steps, Table) switch at `wide`, which is `md`: tables stack, the nav's bar and the sheets
+        // change at 48rem, and so do the pilot's own `(--md)` rules.
         breakpoints: {
           sm: dtcgDimension("40rem"),
           md: dtcgDimension("48rem"),
@@ -687,15 +687,13 @@ function tokens() {
     "stat-value-font-size-narrow": { $type: "dimension", $value: dtcgDimension(value("font-size-2xl")) },
     "stat-value-font-weight": { $type: "fontWeight", $value: 600 },
     "stat-value-tracking": { $type: "number", $value: ems(value("letter-spacing-none")) },
-    // The design system's CheckboxGroup and RadioGroup (checkbox.tsx, radio-group.tsx): the legend
-    // mb-2 over the choices, which are space-y-2 apart.
+    // A group of checkboxes or radio buttons: the legend mb-2 over the choices, which are space-y-2 apart.
     "choice-list-gap": { $type: "dimension", $value: "{space.2}" },
     "choice-list-legend-gap": { $type: "dimension", $value: "{space.2}" },
-    // The design system's Tabs and SegmentedControl (tabs.tsx, segmented-control.tsx): every choice
-    // font-semibold, the chosen one text-accent, the kit's --primary.
+    // Tabs and segmented choices: every choice font-semibold, the chosen one text-accent, the kit's --primary.
     "tab-font-weight": { $type: "fontWeight", $value: 600 },
     "tab-selected-color": { $type: "color", $value: "{primary}" },
-    // The design system's status dot, h-1.5 w-1.5 (ConnectionStatusIndicator).
+    // The status dot, h-1.5 w-1.5.
     "status-dot-size": { $type: "dimension", $value: dtcgDimension("0.375rem") },
   };
   return {

@@ -51,10 +51,6 @@ export const compoundControlClass = cx(
 
 export const controlErrorClass = "border-danger focus-visible:ring-danger/30";
 
-export function fieldHintId(inputId: string | undefined): string | undefined {
-  return fieldDescriptionId(inputId);
-}
-
 export function fieldDescriptionId(inputId: string | undefined): string | undefined {
   return inputId ? `${inputId}-description` : undefined;
 }
