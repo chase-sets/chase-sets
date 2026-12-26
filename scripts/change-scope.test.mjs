@@ -4525,7 +4525,7 @@ describe("change-scope", () => {
         "bounded-contexts/checkout/features/cart/api/cart-routes.ts",
         "bounded-contexts/inventory/features/inventory/ui/account-inventory.tsx",
         "bounded-contexts/ordering/features/postage-policies/ui/postage-policy-detail-drawer.tsx",
-        "bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx",
+        "bounded-contexts/identity/features/invitations/ui/contracts.ts",
       ],
       workspaces: [
         workspace(baseDir, "bounded-contexts", "discovery", "@test/discovery"),

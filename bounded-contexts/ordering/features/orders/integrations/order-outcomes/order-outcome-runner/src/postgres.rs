@@ -1,6 +1,6 @@
 use crate::{
     Decision, Group, PAYMENT_REPLAY, Payment, RESERVATION_REPLAY, Stop, grace, outcome, payment,
-    payment_deadline, ready,
+    ready, started_deadline,
 };
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -201,8 +201,8 @@ impl Projection for PaymentCapture {
                 for order in pending {
                     let id: String = order.try_get(0).map_err(|_| Error::State)?;
                     let since: String = order.try_get(1).map_err(|_| Error::State)?;
-                    let deadline =
-                        payment_deadline(&since, category.as_deref()).map_err(stopped)?;
+                    let deadline = started_deadline(&since, at.as_deref(), category.as_deref())
+                        .map_err(stopped)?;
                     let policy = &deadline.policy;
                     handler
                         .execute(
