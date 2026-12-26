@@ -3394,7 +3394,7 @@ async fn the_home_lists_the_sections_the_viewer_may_open_and_sends_one_with_one_
     assert!(catalog < commerce, "{main}");
     assert!(
         main.contains(r#"aria-describedby="home-catalog""#)
-            && main.contains(r#"id="home-commerce" class="index-page__name">Commerce</h2>"#),
+            && main.contains(r#"id="home-commerce" class="page-title__part-title">Commerce</h2>"#),
         "{main}"
     );
     assert!(
@@ -3539,7 +3539,7 @@ async fn a_dimension_shows_its_options_and_the_changes_its_status_allows() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/catalog/dimensions/dim_seed", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"<h1 class="page-title__page-title">Condition</h1>"#), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title detail-page__apart">Condition</h1>"#), "{html}");
     assert!(html.contains(r#"command="show-modal" commandfor="catalog-lifecycle-deprecate">Deprecate</button>"#), "{html}");
     assert!(
         html.contains(r#"id="catalog-lifecycle-deprecate" role="alertdialog""#),
