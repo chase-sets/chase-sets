@@ -269,6 +269,7 @@ mod tests {
     const MOUNT: Mount = Mount {
         name: "lists",
         rules: &[],
+        relayed: &[],
         projections: &[
             Projection {
                 context: "lists",

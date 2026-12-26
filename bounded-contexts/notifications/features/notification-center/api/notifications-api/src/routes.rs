@@ -53,6 +53,7 @@ pub static CONTEXT: Context = Context {
             own(Method::GET, PREFERENCES, Waits::All),
             own(Method::POST, PREFERENCE, Waits::None),
         ],
+        relayed: &[],
         projections: &[Projection {
             context: NAME,
             name: "notifications-source-facts-outbox-projection",
