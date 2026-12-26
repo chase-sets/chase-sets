@@ -73,22 +73,6 @@ export type CheckoutCommandAttemptResult = Readonly<{
   commitReceipt?: Readonly<{ eventId: string; globalPosition: string }>;
 }>;
 
-/** Client-side attempt states (decision 6); a committed vector with conflict/error entries renders `partial`. */
-export type CheckoutCommandAttemptState =
-  | "editing"
-  | "submitting"
-  | "confirming"
-  | "succeeded"
-  | "partial"
-  | "failed-safe"
-  | "ambiguous";
-
-/** The terminal states one owner answer can resolve a submission to. */
-export type CheckoutCommandAttemptResolvedState = Extract<
-  CheckoutCommandAttemptState,
-  "succeeded" | "partial" | "failed-safe" | "ambiguous"
->;
-
 export function isCheckoutCommandAttemptId(value: unknown): value is string {
   return typeof value === "string" && CHECKOUT_COMMAND_ATTEMPT_ID_PATTERN.test(value);
 }
@@ -269,27 +253,4 @@ export function parseCheckoutCommandAttemptResult(value: unknown): CheckoutComma
     return null;
   }
   return value as CheckoutCommandAttemptResult;
-}
-
-/**
- * The client state a resolved owner answer renders, per decision 6. A committed
- * vector that applied nothing is failed-safe; one that applied some lines and
- * refused others is partial.
- */
-export function checkoutCommandAttemptStateForResult(
-  result: CheckoutCommandAttemptResult,
-): CheckoutCommandAttemptResolvedState {
-  switch (result.ownerStatus) {
-    case "committed": {
-      if (result.kind === CHECKOUT_ENTRY_ATTEMPT_KIND) return "succeeded";
-      const succeeded = result.vector?.filter((line) => line.outcome === "succeeded").length ?? 0;
-      return succeeded === (result.vector?.length ?? 0) ? "succeeded" : succeeded === 0 ? "failed-safe" : "partial";
-    }
-    case "failed-safe":
-    case "conflict":
-      return "failed-safe";
-    case "ambiguous":
-    case "not-observed":
-      return "ambiguous";
-  }
 }

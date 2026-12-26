@@ -467,6 +467,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/listings/api/listing-command-runner/**/*.rs
+!bounded-contexts/marketplace/features/listings/api/listing-command-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/listings/api/listing-command-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner/**/Cargo.lock
@@ -688,6 +691,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner/**/*.rs
 !bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner/**/Cargo.lock
+!bounded-contexts/pricing/features/recommendations/api/recommendation-jobs-runner/**/*.rs
+!bounded-contexts/pricing/features/recommendations/api/recommendation-jobs-runner/**/Cargo.toml
+!bounded-contexts/pricing/features/recommendations/api/recommendation-jobs-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner/**/*.rs
 !bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner/**/Cargo.lock
@@ -962,6 +968,7 @@ bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication
 bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner/**/target
 bounded-contexts/marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser/**/target
 bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer-runner/**/target
+bounded-contexts/marketplace/features/listings/api/listing-command-runner/**/target
 bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner/**/target
@@ -1035,6 +1042,7 @@ bounded-contexts/pricing/features/market-rollups/read-model/market-rollups-runne
 bounded-contexts/pricing/features/market-trades/integrations/source/market-trades-runner/**/target
 bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner/**/target
 bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner/**/target
+bounded-contexts/pricing/features/recommendations/api/recommendation-jobs-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/inventory-input-runner/**/target

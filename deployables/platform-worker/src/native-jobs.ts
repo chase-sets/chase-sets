@@ -241,6 +241,19 @@ export const NATIVE_JOBS = Object.freeze({
     furtherContextNames: Object.freeze(["catalog", "inventory", "marketplace"] as const),
     intervalMs: 60_000,
   }),
+  // Pricing: recommends prices and new listings to a seller, and has Marketplace make those the seller
+  // chose, on the fees Commercial Terms has for them.
+  "job:pricing.recommendation-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.recommendation-jobs.lane-1", {
+      jobs: "pricing_recommendation_jobs",
+      kinds: ["refresh", "apply", "apply-approved"],
+      units: { table: "pricing_recommendation_work_units", kinds: ["dismiss"] },
+    }),
+    long: true,
+  }),
   // Customer Feedback: tells each owner, and the team, which feedback cases need attention.
   "customer-feedback.attention-digest": Object.freeze({
     targetContextName: "customer-feedback",

@@ -37,6 +37,9 @@ claim and report timestamps advance retention, not the browser clock. Without a
 trusted acknowledgement time, the first timed heartbeat starts a full window.
 The 4,096 active-member limit is separate from
 the per-connection budget of 160,000 active and indexed operation identities.
+The indexed total is kept in a row beside the receipts and written in the same
+transaction, because counting the index is slow near the limit. A missing or
+impossible total is counted again.
 One 100-listing batch and one pull per minute plus four daily exports would use
 145,444 identities in 24 hours. A reduced claim limit keeps work within available
 room; at zero capacity the connector sends only a heartbeat. The server always

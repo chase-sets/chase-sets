@@ -35,6 +35,7 @@ use chase_sets_platform_operations_gmv_runner::postgres as gmv;
 use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
 use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
 use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
+use chase_sets_pricing_recommendation_jobs_runner::postgres as recommendations;
 use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
 use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
 use chase_sets_projection_runner::postgres::{
@@ -119,6 +120,7 @@ jobs! {
     "pricing.market-estimates-closer" => market_estimates::run_market_estimates, MarketEstimates;
     "pricing.demand-curve-closer" => market_estimates::run_demand_curves, DemandCurves;
     "pricing.evaluated-decision-recovery" => evaluations::run_decision_recovery, DecisionRecovery, FURTHER;
+    "job:pricing.recommendation-jobs.lane-1" => recommendations::run_recommendations, Recommendations, FURTHER;
     "customer-feedback.attention-digest" => feedback::run_digest, AttentionDigest;
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
     "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;

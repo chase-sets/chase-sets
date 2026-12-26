@@ -1753,64 +1753,12 @@ jobs:
           AGENT_GRANT_REVOCATION_ACTIVATION: ${{ inputs.agent_grant_revocation_activation }}
         run: |
           set -euo pipefail
-          if ! [[ "$RELEASE_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Candidate ${RELEASE_COMMIT} has no immutable release image digest; refusing staging mutation." >&2
-            exit 1
-          fi
-          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
-            image_prefix="registry.digitalocean.com/chase-sets/chase-sets-corten"
-            if [[ "$RELEASE_IMAGE_DIGEST" != "$RECOVERY_PLATFORM_DIGEST" ||
-                  "$CORTEN_ADMIN_IMAGE" != "$image_prefix-admin:$RELEASE_COMMIT@$RECOVERY_ADMIN_DIGEST" ||
-                  "$CORTEN_MARKETPLACE_IMAGE" != "$image_prefix-marketplace:$RELEASE_COMMIT@$RECOVERY_MARKETPLACE_DIGEST" ||
-                  "$CORTEN_PUBLIC_IMAGE" != "$image_prefix-public:$RELEASE_COMMIT@$RECOVERY_PUBLIC_DIGEST" ]]; then
-              echo "Staging-only recovery requires all four prior immutable image identities before deployment." >&2
-              exit 1
-            fi
-          fi
-          for name in CORTEN_ADMIN_IMAGE CORTEN_MARKETPLACE_IMAGE CORTEN_PUBLIC_IMAGE; do
-            if ! [[ "${!name}" =~ @sha256:[0-9a-f]{64}$ ]]; then
-              echo "Candidate ${RELEASE_COMMIT} has no immutable ${name} reference; refusing staging mutation." >&2
-              exit 1
-            fi
-          done
-
-          latest_main="$RELEASE_COMMIT"
-          if [ "$AUTOMATIC_RELEASE" = "true" ]; then
-            git fetch origin main
-            latest_main="$(git rev-parse origin/main)"
-            if git merge-base --is-ancestor "$RELEASE_COMMIT" "$latest_main"; then
-              # Only pending runs coalesce. A running ancestor must make progress
-              # even when merges arrive faster than the build and staging setup.
-              echo "Candidate ${RELEASE_COMMIT} remains on main's lineage; continuing with latest pending ${latest_main}."
-            else
-              ancestry_status=$?
-              if [ "$ancestry_status" -ne 1 ]; then
-                echo "Cannot verify candidate ${RELEASE_COMMIT} against main; refusing staging mutation." >&2
-                exit "$ancestry_status"
-              fi
-              # A candidate removed from main cannot carry a requested activation.
-              if [ "$AGENT_GRANT_REVOCATION_ACTIVATION" != "none" ]; then
-                echo "revocation_activation_not_deployed" >&2
-                exit 1
-              fi
-              echo "Candidate ${RELEASE_COMMIT} is no longer on main's lineage; superseded by ${latest_main} before staging mutation."
-              {
-                echo "superseded=true"
-                echo "latest_main=${latest_main}"
-              } >> "$GITHUB_OUTPUT"
-              echo "SHOULD_DEPLOY=false" >> "$GITHUB_ENV"
-              exit 0
-            fi
-          fi
-
-          {
-            echo "superseded=false"
-            echo "latest_main=${latest_main}"
-            echo "active_release_commit=${RELEASE_COMMIT}"
-            echo "active_image_digest=${RELEASE_IMAGE_DIGEST}"
-            echo "activated_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          } >> "$GITHUB_OUTPUT"
-          echo "Activated immutable release ${RELEASE_COMMIT}@${RELEASE_IMAGE_DIGEST}."
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          activator="$RUNNER_TEMP/staging-release-activation"
+          mkdir -p "$activator"
+          git archive "$GITHUB_SHA" scripts/activate-staging-release.mjs | tar -x -C "$activator"
+          cd "$activator"
+          node scripts/activate-staging-release.mjs "$GITHUB_WORKSPACE"
 
       - name: Terraform apply staging environment DNS
         if: env.SHOULD_DEPLOY != 'false'

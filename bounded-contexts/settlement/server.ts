@@ -1,4 +1,3 @@
-export { createSettlementRequestApiClient } from "./support/request-support/api-client";
 export {
   createMoneyMovementGateway,
   createSettlementOperationsRecorder,
@@ -12,7 +11,6 @@ export {
   type SellerCheckoutRiskReader,
   type SellerCheckoutRiskResult,
 } from "./features/seller-checkout-risk/api/public";
-export type { SettlementPayoutReadinessRow } from "./support/request-support/api-client";
 /**
  * The wallet route builder, exposed for composition-root and runtime
  * authorization tests that mount the real operator wallet-mutation routes

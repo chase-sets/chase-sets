@@ -2,9 +2,48 @@ import { IDBIndex, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { liveExportFixture } from "./live-export-test-support";
-import { createOperationJournal, openConnectorDatabase, receiptLimit } from "../integrations/connector-indexeddb";
+import {
+  createOperationJournal,
+  openConnectorDatabase,
+  receiptLimit,
+  retainedTotalId,
+} from "../integrations/connector-indexeddb";
 
 afterEach(() => vi.restoreAllMocks());
+
+/** Stores the kept total by hand, or removes it as in a journal from before it was kept. */
+async function keepTotal(indexedDB: IDBFactory, connectionId: string, total?: number) {
+  const db = await openConnectorDatabase(indexedDB);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("replay-receipts", "readwrite");
+      const receipts = tx.objectStore("replay-receipts");
+      if (total === undefined) receipts.delete([connectionId, retainedTotalId]);
+      else receipts.put({ connectionId, reservationId: retainedTotalId, total });
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** The total the journal keeps, and what the index really holds. */
+async function totals(indexedDB: IDBFactory, connectionId: string) {
+  const db = await openConnectorDatabase(indexedDB);
+  try {
+    return await new Promise<{ kept: number | undefined; indexed: number }>((resolve, reject) => {
+      const tx = db.transaction("replay-receipts");
+      const receipts = tx.objectStore("replay-receipts");
+      const kept = receipts.get([connectionId, retainedTotalId]);
+      const indexed = receipts.index("operation").count(IDBKeyRange.bound([connectionId], [connectionId, []]));
+      tx.oncomplete = () => resolve({ kept: kept.result?.total, indexed: indexed.result });
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
 
 async function batch() {
   const f = await coordinatorFixture("reservation");
@@ -109,13 +148,7 @@ describe("connector journal at volume", () => {
 
   it("advertises partial capacity even with only a singleton Live export executor", async () => {
     const f = await liveExportFixture();
-    const original = IDBIndex.prototype.count;
-    vi.spyOn(IDBIndex.prototype, "count").mockImplementation(function (this: IDBIndex, ...args) {
-      const request = original.apply(this, args);
-      if (this.name === "operation")
-        request.addEventListener("success", () => Object.defineProperty(request, "result", { value: 159_998 }));
-      return request;
-    });
+    await keepTotal(f.indexedDB, f.input.connectionId, 159_998);
     await f.coordinator().coordinate(f.input);
     expect(f.platform.claimBodies).toEqual([{ capabilities: ["tcgplayer-live-export"], maxOperations: 2 }]);
   });
@@ -157,17 +190,100 @@ describe("connector journal at volume", () => {
       await seed(false);
       expect(await journal.capacity(connectionId)).toBe(4096);
       await seed(true);
+      // Written past the journal, so its total is counted again, as after an update from before it was kept.
+      await keepTotal(f.indexedDB, connectionId);
       await journal.expireReceipts(connectionId, f.now() + day - 1);
       expect(await journal.capacity(connectionId)).toBe(0);
       expect(await journal.capacity("another-seller")).toBe(4096);
+      // From here every check and expiry uses the kept total.
+      const count = vi.spyOn(IDBIndex.prototype, "count");
       await journal.expireReceipts(connectionId, f.now() + day);
       expect(await journal.capacity(connectionId)).toBe(12);
       await journal.expireReceipts(connectionId, f.now() + day);
       expect(await journal.capacity(connectionId)).toBe(12);
+      expect(count).not.toHaveBeenCalled();
+      expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 30_388, indexed: 30_388 });
     } finally {
       db.close();
     }
   });
+
+  it("keeps the total with every archived batch and expiry, and leaves it when the write is interrupted", async () => {
+    const f = await batch();
+    const { connectionId } = f.input;
+    expect((await f.coordinator().coordinate(f.input)).outcome).toBe("ok");
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 100, indexed: 100 });
+
+    const next = f.operations.map((operation, n) => ({
+      ...operation,
+      operationId: `next-${n}`,
+      attemptId: `next-${n}`,
+    }));
+    f.setNow(f.now() + 60_000);
+    f.claims.push({
+      ...f.claim,
+      reservationId: "next-batch",
+      reservedAt: new Date(f.now()).toISOString(),
+      leaseExpiresAt: new Date(f.now() + 1_800_000).toISOString(),
+      operations: next,
+    });
+    const original = IDBObjectStore.prototype.add;
+    const add = vi.spyOn(IDBObjectStore.prototype, "add").mockImplementation(function (this: IDBObjectStore, ...args) {
+      const request = original.apply(this, args);
+      if (this.name === "replay-receipts") request.addEventListener("success", () => this.transaction.abort());
+      return request;
+    });
+    expect((await f.coordinator().coordinate(f.input)).outcome).toBe("unknown");
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 100, indexed: 100 });
+    add.mockRestore();
+    expect((await f.coordinator().coordinate(f.input)).outcome).toBe("ok");
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 200, indexed: 200 });
+
+    const journal = createOperationJournal(f.indexedDB, IDBKeyRange);
+    await journal.expireReceipts(connectionId, f.now() + 86_400_000 - 1);
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 100, indexed: 100 });
+    await journal.expireReceipts(connectionId, f.now() + 86_400_000);
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 0, indexed: 0 });
+  });
+
+  it.each([undefined, 50])("counts again when an expiry removes more than the kept total of %s", async (total) => {
+    const f = await batch();
+    const { connectionId } = f.input;
+    await f.coordinator().coordinate(f.input);
+    const next = f.operations.map((operation, n) => ({
+      ...operation,
+      operationId: `next-${n}`,
+      attemptId: `next-${n}`,
+    }));
+    f.setNow(f.now() + 60_000);
+    f.claims.push({
+      ...f.claim,
+      reservationId: "next-batch",
+      reservedAt: new Date(f.now()).toISOString(),
+      leaseExpiresAt: new Date(f.now() + 1_800_000).toISOString(),
+      operations: next,
+    });
+    await f.coordinator().coordinate(f.input);
+    const journal = createOperationJournal(f.indexedDB, IDBKeyRange);
+    await keepTotal(f.indexedDB, connectionId, total);
+    await journal.expireReceipts(connectionId, f.now() + 86_400_000 - 1);
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 100, indexed: 100 });
+    // The last receipts leave nothing to count, and a wrong total must not outlive them.
+    await keepTotal(f.indexedDB, connectionId, 50);
+    await journal.expireReceipts(connectionId, f.now() + 86_400_000);
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 0, indexed: 0 });
+  });
+
+  it.each([undefined, -1, Number.NaN, 111])("counts again when the kept total is %s", async (total) => {
+    const f = await batch();
+    const { connectionId } = f.input;
+    await f.coordinator().coordinate(f.input);
+    await keepTotal(f.indexedDB, connectionId, total);
+    const journal = createOperationJournal(f.indexedDB, IDBKeyRange, 110);
+    expect(await journal.capacity(connectionId)).toBe(10);
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 100, indexed: 100 });
+  });
+
   it("archives an acknowledged batch and fences both operation and reservation redelivery across restarts", async () => {
     const f = await batch();
     expect((await f.coordinator().coordinate(f.input)).outcome).toBe("ok");
@@ -227,17 +343,21 @@ describe("connector journal at volume", () => {
 
   it.each(["before-claim", "during-claim"])("a full receipt index fences stale work: %s", async (when) => {
     const f = await coordinatorFixture();
-    let counts = 0;
-    const original = IDBIndex.prototype.count;
-    vi.spyOn(IDBIndex.prototype, "count").mockImplementation(function (this: IDBIndex, ...args) {
-      const request = original.apply(this, args);
-      if (this.name === "operation" && (++counts > 1 || when === "before-claim"))
-        request.addEventListener("success", () => Object.defineProperty(request, "result", { value: 160_000 }));
-      return request;
-    });
+    const fill = () => keepTotal(f.indexedDB, f.input.connectionId, 160_000);
+    if (when === "before-claim") await fill();
+    else {
+      // Another worker archives its work between this one's check and its admission.
+      const platform = f.request.getMockImplementation()!;
+      f.request.mockImplementationOnce(async (request) => {
+        const response = await platform(request);
+        await fill();
+        return response;
+      });
+    }
     await f.coordinator().coordinate(f.input);
-    if (when === "before-claim") expect(await f.request.mock.calls[0][0].clone().json()).toEqual({ maxOperations: 0 });
-    else expect(counts).toBe(2);
+    const claim = await f.request.mock.calls[0][0].clone().json();
+    if (when === "before-claim") expect(claim).toEqual({ maxOperations: 0 });
+    else expect(claim).not.toHaveProperty("maxOperations");
     expect(f.dispatchOnce).not.toHaveBeenCalled();
     expect((await f.journal.read(f.input.connectionId)).members).toHaveLength(0);
   });
