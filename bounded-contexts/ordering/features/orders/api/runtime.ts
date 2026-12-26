@@ -876,7 +876,9 @@ function consumeCheckoutReservationHoldId(
   return reservation?.holdId ?? null;
 }
 
-function allocateCandidateFeeLocks(candidate: MarketplaceSupplyCandidate, quantity: number) {
+/** The fees of the next `quantity` units of a listing, after the `taken` units earlier lines of the plan have. */
+function allocateCandidateFeeLocks(candidate: MarketplaceSupplyCandidate, quantity: number, taken: number) {
+  let skipped = taken;
   let remaining = quantity;
   const allocations: MarketplaceSupplyFeeLock[] = [];
   const feeLocks = candidate.feeLocks?.length
@@ -894,7 +896,9 @@ function allocateCandidateFeeLocks(candidate: MarketplaceSupplyCandidate, quanti
       ];
   for (const lock of feeLocks) {
     if (remaining <= 0) break;
-    const unitCount = Math.min(lock.unitCount, remaining);
+    const used = Math.min(lock.unitCount, skipped);
+    skipped -= used;
+    const unitCount = Math.min(lock.unitCount - used, remaining);
     if (unitCount > 0) allocations.push({ ...lock, unitCount });
     remaining -= unitCount;
   }
@@ -928,6 +932,7 @@ function quotePlan(
 ): CheckoutPlan {
   type ItemReservation = Omit<SellerOrderDraft["reservations"][number], "holdId">;
   const availableCheckoutReservations = checkoutReservationMap(checkoutReservations);
+  const unitsByListing = new Map<string, number>();
   const groupedBySellerAndOrigin = new Map<
     string,
     {
@@ -957,6 +962,8 @@ function quotePlan(
         quantity: 0,
       };
       const unitPriceAmount = priceOverrideAmount ?? allocation.candidate.priceAmount;
+      const earlierUnits = unitsByListing.get(allocation.candidate.listingId) ?? 0;
+      unitsByListing.set(allocation.candidate.listingId, earlierUnits + allocation.quantity);
       const feeAllocations = feeOverride
         ? [
             {
@@ -973,7 +980,7 @@ function quotePlan(
               termsResolvedAt: feeOverride.termsResolvedAt,
             },
           ]
-        : allocateCandidateFeeLocks(allocation.candidate, allocation.quantity);
+        : allocateCandidateFeeLocks(allocation.candidate, allocation.quantity, earlierUnits);
       for (const feeAllocation of feeAllocations) {
         const feeTerms = {
           marketplaceSalesFeePercentageBps: feeAllocation.marketplaceSalesFeePercentageBps ?? 0,

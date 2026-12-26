@@ -7,9 +7,8 @@ import { DIGITALOCEAN_REGISTRY_GC_GATE_VERSION, REGISTRY_GC_READ_ONLY_CODE } fro
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
 import { writeJsonRecord } from "./lib/output-file.mjs";
 
-export const PLATFORM_DEPLOY_INCIDENT_VERSION = "platform-deploy-incident/v2";
+export const PLATFORM_DEPLOY_INCIDENT_VERSION = "platform-deploy-incident/v3";
 
-const NO_OP_INCIDENT_TITLE_PREFIX = "Incident: Platform Deploy superseded before production for ";
 const ROOT_CAUSE_SCHEMA_VERSION = "platform-deploy-root-cause/v1";
 const MAX_PROVIDER_REASON_LENGTH = 500;
 
@@ -605,19 +604,12 @@ export function parsePlatformDeployIncidentOptions(argv, env = process.env) {
     cortenAdmissionRegistry: readOption(argv, "--corten-admission-registry"),
     outPath: readOption(argv, "--out") ?? readEnv("DEPLOY_ROOT_CAUSE_OUT", env) ?? "",
     githubSummary: readOption(argv, "--github-summary") ?? readEnv("GITHUB_STEP_SUMMARY", env) ?? "",
-    resolveReleaseResult: readOption(argv, "--resolve-release-result") ?? readEnv("RESOLVE_RELEASE_RESULT", env),
     buildImageResult: readOption(argv, "--build-image-result") ?? readEnv("BUILD_IMAGE_RESULT", env),
     cortenImageResult: readEnv("CORTEN_IMAGE_RESULT", env),
     cortenImageReceiptsResult: readEnv("CORTEN_IMAGE_RECEIPTS_RESULT", env),
     cortenGcRefusal: readEnv("CORTEN_GC_REFUSAL", env),
     deployStagingResult: readOption(argv, "--deploy-staging-result") ?? readEnv("DEPLOY_STAGING_RESULT", env),
-    stagingApplied: readOption(argv, "--staging-applied") ?? readEnv("STAGING_APPLIED", env),
-    stagingDeployed: readOption(argv, "--staging-deployed") ?? readEnv("STAGING_DEPLOYED", env),
-    stagingSuperseded: readOption(argv, "--staging-superseded") ?? readEnv("STAGING_SUPERSEDED", env),
     deployProductionResult: readOption(argv, "--deploy-production-result") ?? readEnv("DEPLOY_PRODUCTION_RESULT", env),
-    productionSuperseded: readOption(argv, "--production-superseded") ?? readEnv("PRODUCTION_SUPERSEDED", env),
-    recordStagingHealthResult:
-      readOption(argv, "--record-staging-health-result") ?? readEnv("RECORD_STAGING_HEALTH_RESULT", env),
     stagingRootCauseCode:
       readOption(argv, "--staging-root-cause-code") ??
       readEnv("STAGING_ROOT_CAUSE_CODE", env) ??
@@ -632,12 +624,9 @@ export function parsePlatformDeployIncidentOptions(argv, env = process.env) {
     remediation: readOption(argv, "--remediation") ?? readEnv("ROOT_CAUSE_REMEDIATION", env) ?? "",
     providerReason: readOption(argv, "--provider-reason") ?? readEnv("ROOT_CAUSE_PROVIDER_REASON", env) ?? "",
     rootCauseSignature: readOption(argv, "--root-cause-signature") ?? readEnv("ROOT_CAUSE_SIGNATURE", env) ?? "",
-    title: readOption(argv, "--title") ?? readEnv("INCIDENT_TITLE", env) ?? "",
-    body: readOption(argv, "--body") ?? readEnv("INCIDENT_BODY", env) ?? "",
     runUrl: readOption(argv, "--run-url") ?? readEnv("RUN_URL", env) ?? "",
     artifactsUrl: readOption(argv, "--artifacts-url") ?? readEnv("ARTIFACTS_URL", env) ?? "",
     releaseCommit: readOption(argv, "--release-commit") ?? readEnv("RELEASE_COMMIT", env) ?? "",
-    supersededByCommit: readOption(argv, "--superseded-by-commit") ?? readEnv("SUPERSEDED_BY_COMMIT", env) ?? "",
     reason: readOption(argv, "--reason") ?? readEnv("PLATFORM_DEPLOY_INCIDENT_REASON", env) ?? "",
   };
 }
@@ -689,30 +678,10 @@ function rootCauseFromFailedStep({ job, step }) {
 }
 
 export function classifyPlatformDeployRun(input = {}) {
-  const successfulPrerequisites = [
-    input.resolveReleaseResult,
-    input.buildImageResult,
-    input.cortenImageResult ?? "success",
-    input.deployStagingResult,
-    input.recordStagingHealthResult,
-  ].every((result) => result === "success");
-  const productionSuperseded = parseBoolean(input.productionSuperseded) === true;
-  const stagingApplied = parseBoolean(input.stagingApplied);
-  const stagingDeployed = parseBoolean(input.stagingDeployed);
-  const stagingWasNotApplied = stagingApplied === false || (stagingApplied === null && stagingDeployed === false);
-  const stagingSuperseded =
-    parseBoolean(input.stagingSuperseded) === true &&
-    input.deployStagingResult === "success" &&
-    input.deployProductionResult === "skipped" &&
-    stagingWasNotApplied;
   const missingCortenReceipts = ["failure", "cancelled"].includes(input.cortenImageReceiptsResult);
-  const supersededNoOp =
-    successfulPrerequisites && !missingCortenReceipts && (productionSuperseded || stagingSuperseded);
 
   let rootCause;
-  if (supersededNoOp) {
-    rootCause = rootCauseFromCode("superseded-pre-mutation", input);
-  } else if (input.deployStagingResult === "failure") {
+  if (input.deployStagingResult === "failure") {
     const legacyCode = /bootstrap|migration/.test(input.stagingRootCauseCode)
       ? "doks-bootstrap-or-migration"
       : input.stagingRootCauseCode;
@@ -744,9 +713,6 @@ export function classifyPlatformDeployRun(input = {}) {
 
   return {
     schemaVersion: PLATFORM_DEPLOY_INCIDENT_VERSION,
-    action: supersededNoOp ? "close" : "create-or-update",
-    kind: supersededNoOp ? "superseded-no-op" : "deploy-failure",
-    noOp: supersededNoOp,
     reason: rootCause.rootCauseCode,
     ...rootCause,
   };
@@ -770,46 +736,7 @@ Remediation: ${input.remediation || rootCause.remediation}
 This signal is keyed by root-cause signature \`${input.rootCauseSignature || rootCause.rootCauseSignature}\`. Repeated active failures add per-run evidence here without hiding a different root cause.`;
 }
 
-export function classifySupersededNoOpIncident({ title = "", body = "" } = {}) {
-  const hasSupersededTitle = title.startsWith(NO_OP_INCIDENT_TITLE_PREFIX);
-  const hasSupersededKind = /(?:^|\n)\s*-\s*Kind:\s*production-superseded\s*$/im.test(body);
-  const hasSupersedingCommit = /(?:^|\n)\s*-\s*Superseded by commit:\s*[0-9a-f]{40}\s*$/im.test(body);
-
-  return {
-    action: hasSupersededTitle && hasSupersededKind && hasSupersedingCommit ? "close" : "leave-open",
-    noOp: hasSupersededTitle && hasSupersededKind && hasSupersedingCommit,
-  };
-}
-
-export function buildSupersededNoOpResolutionComment({
-  runUrl = "",
-  releaseCommit = "",
-  supersededByCommit = "",
-  reason = "",
-} = {}) {
-  return `Automated Platform Deploy no-op resolution.
-
-- Resolving workflow run: ${runUrl || "unavailable"}
-- Superseded release commit: ${releaseCommit || "unavailable"}
-- Superseding commit: ${supersededByCommit || "unavailable"}
-- Classification: ${reason || "superseded-pre-mutation"}
-
-The superseded candidate was not applied by this run. This is not evidence that the newer release deployed; its own staging and production gates must succeed. Automatic ancestor candidates continue deploying rather than being superseded just because main advances.`;
-}
-
-function parseBoolean(value) {
-  if (typeof value === "boolean") return value;
-  if (typeof value !== "string") return null;
-  if (value === "true") return true;
-  if (value === "false") return false;
-  return null;
-}
-
 function writeResult(result, format) {
-  if (format === "plain") {
-    process.stdout.write(`${result.action ?? result}\n`);
-    return;
-  }
   if (format === "github-output") {
     for (const [key, value] of Object.entries(result)) {
       if (typeof value !== "object") {
@@ -861,16 +788,8 @@ async function runCli() {
     writeResult(classifyPlatformDeployRun({ ...options, failedStep }), options.format);
     return;
   }
-  if (options.command === "classify-issue") {
-    writeResult(classifySupersededNoOpIncident(options), options.format);
-    return;
-  }
   if (options.command === "build-incident-body") {
     process.stdout.write(`${buildDeployIncidentBody({ ...options, rootCauseCode: options.reason })}\n`);
-    return;
-  }
-  if (options.command === "build-comment") {
-    process.stdout.write(`${buildSupersededNoOpResolutionComment(options)}\n`);
     return;
   }
   throw new Error(`Unknown platform deploy incident command: ${options.command}`);

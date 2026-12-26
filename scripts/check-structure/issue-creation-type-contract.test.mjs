@@ -107,7 +107,7 @@ const reviewedSiteContexts = {
     "75613c8838d7cdc0ec6d2326677e3740f3a88d38b01b98575a73e438a5fdf60e",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "e8c8db0eed7f72dcb661a9fc8545863eff4faa39346a53957b96164f57d821c4",
-  ".github/workflows/platform-production.yml": "cffe105373a5058ca478cd26e37ffd43eb23c0cf51ced76357c3439737406a7f",
+  ".github/workflows/platform-production.yml": "4a22e39845ca6d248d7557fe43b55d4ca3055a97e695284a2e33e7479f252fe3",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
@@ -177,7 +177,7 @@ const sharedCallers = [
 const incidentScript = "scripts/file-incident.sh";
 const incidentSteps = [
   [".github/workflows/platform-production.yml", "Create or update advisory evidence incident"],
-  [".github/workflows/platform-production.yml", "Create, update, or resolve incident issue"],
+  [".github/workflows/platform-production.yml", "Create or update incident issue"],
   [".github/workflows/platform-production.yml", "Create or update rollback incident issue"],
   [".github/workflows/platform-staging-advisory-evidence.yml", "Create, update, or resolve advisory evidence incident"],
 ];
@@ -214,7 +214,6 @@ function shellProbe(path, name, type, { script = read(incidentScript), openIssue
         GITHUB_REPOSITORY: "synthetic/synthetic",
         RELEASE_COMMIT: "a".repeat(40),
         ADVISORY_RESULT: "failure",
-        DEPLOY_INCIDENT_ACTION: "create",
         ROOT_CAUSE_SIGNATURE: "synthetic",
         SYNTHETIC_RETURNED_TYPE: type?.is_enabled === true ? type.name : "",
         SYNTHETIC_OPEN_ISSUE: openIssue,
