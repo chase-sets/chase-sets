@@ -24,24 +24,11 @@
     "status": "unrelated"
   },
   "bounded-contexts/inventory/client.ts": {
-    "families": [
-      "hold-create",
-      "hold-read",
-      "hold-release",
-      "import-commit",
-      "import-create",
-      "import-resolve",
-      "item-adjust",
-      "item-create",
-      "item-read",
-      "listing-stock-ensure",
-      "restock-record",
-      "attempt-read"
-    ],
+    "families": ["hold-create", "hold-release", "attempt-read"],
     "authority": "authenticated request headers, never payload account",
-    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
-    "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
-    "consumer": "request callers",
+    "attempt": "the caller's own Inventory-Mutation-Attempt, required for every write",
+    "read": "private actor/requesting-account-bound mutation receipt",
+    "consumer": "checkout",
     "status": "cutover"
   },
   "bounded-contexts/inventory/features/channel-sales/api/runtime.ts": {
@@ -178,14 +165,6 @@
     "attempt": "caller UUID in Inventory-Mutation-Attempt and expected decision version",
     "read": "private actor/account-bound first mutation receipt",
     "consumer": "Inventory restock HTTP",
-    "status": "cutover"
-  },
-  "bounded-contexts/inventory/features/storage-locations/api/client.ts": {
-    "families": ["location-create", "location-read", "location-update"],
-    "authority": "authenticated request headers, never payload account",
-    "attempt": "caller UUIDv4 in Inventory-Mutation-Attempt; browser forms persist bounded identity before sending",
-    "read": "retained account-scoped queries",
-    "consumer": "request callers",
     "status": "cutover"
   },
   "bounded-contexts/inventory/features/storage-locations/api/route.ts": {

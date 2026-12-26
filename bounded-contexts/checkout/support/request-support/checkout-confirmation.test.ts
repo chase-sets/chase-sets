@@ -162,7 +162,7 @@ describe("checkout confirmation request support", () => {
     );
     vi.stubGlobal("fetch", fetch);
     mockReleaseCheckoutReservation.mockImplementationOnce(
-      actual.createInventoryRequestApiClient(request).releaseCheckoutReservation,
+      actual.createInventoryRequestApiClient(request, { mutationAttemptId: "attempt_1" }).releaseCheckoutReservation,
     );
     const released = await releaseCheckoutInventoryReservations(
       request,

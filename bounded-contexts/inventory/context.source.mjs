@@ -1045,7 +1045,7 @@ export const contextManifest = {
     "request-support": {
       classification: "support",
       purpose: "Provide reusable request-support assets shared by inventory-owned features and composition seams.",
-      expectedConsumers: ["recovered-items", "storage-locations"],
+      expectedConsumers: ["Checkout's confirmation, through server.ts"],
       crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {
