@@ -9,7 +9,17 @@ import { readCatalogDurableWorkflowStatuses } from "./worker-jobs";
 
 const JOB_ID = "catalog.display-identity-recompute";
 const entry = { contextName: "catalog", manifest: contextManifest, module: catalog };
+const aliasHealth = {
+  pending: 2,
+  running: 0,
+  completed: 3,
+  pendingWithError: 0,
+  oldestPendingAt: "2026-12-24 11:00:00+00",
+  latestFailureMessage: null as string | null,
+};
 const health = {
+  itemAliases: aliasHealth,
+  referenceRecordAliases: { ...aliasHealth, pending: 1 },
   pending: 4,
   running: 1,
   completed: 9,
@@ -28,6 +38,9 @@ const batch = {
   failed: 0,
   newFailures: 0,
 };
+const itemAliasBatch = { ...batch, processed: 4, missing: 0 };
+const referenceRecordAliasBatch = { ...batch, processed: 5, missing: 0 };
+const allBatches = { itemAliases: itemAliasBatch, referenceRecordAliases: referenceRecordAliasBatch };
 const nothingDone = { ...batch, processed: 0, changed: 0, unchanged: 0, missing: 0 };
 const currentProjection = {
   projectionName: "catalog-item-projection",
@@ -47,6 +60,7 @@ function setup(
   options: Readonly<{
     enabled?: boolean;
     batch?: typeof batch;
+    itemAliasBatch?: typeof batch;
     health?: typeof health;
     projections?: readonly (typeof currentProjection)[];
   }> = {},
@@ -60,6 +74,9 @@ function setup(
     claimedPasses();
     return options.batch ?? batch;
   });
+  const processItemAliases = vi.fn(async () => options.itemAliasBatch ?? itemAliasBatch);
+  const processReferenceRecordAliases = vi.fn(async () => referenceRecordAliasBatch);
+  const { itemAliases, referenceRecordAliases, ...displayHealth } = options.health ?? health;
   let projections = options.projections ?? currentProjections;
   const recordScheduledRunnerCompleted = vi.fn(async () => undefined);
   const claimScheduledRunner = vi.fn(async () => true);
@@ -68,7 +85,13 @@ function setup(
     catalog: {
       items: {
         processDisplayIdentityRecomputeBatch: process,
-        getDisplayIdentityRecomputeHealth: async () => options.health ?? health,
+        getDisplayIdentityRecomputeHealth: async () => displayHealth,
+      },
+      catalogAliases: {
+        processCatalogItemAliasRecomputeBatch: processItemAliases,
+        processReferenceRecordAliasRecomputeBatch: processReferenceRecordAliases,
+        getCatalogItemAliasRecomputeHealth: async () => itemAliases,
+        getReferenceRecordAliasRecomputeHealth: async () => referenceRecordAliases,
       },
     },
   };
@@ -101,6 +124,8 @@ function setup(
   return {
     runnerFor,
     process,
+    processItemAliases,
+    processReferenceRecordAliases,
     claimedPasses,
     setProjections,
     readStatus,
@@ -111,26 +136,35 @@ function setup(
 }
 
 describe("Catalog display identity recompute job", () => {
-  it.each(["proof", "public"] as const)("runs one bounded batch and logs its outcome on %s", async (profile) => {
-    const job = setup();
-    const runner = job.runnerFor(profile);
+  it.each(["proof", "public"] as const)(
+    "runs one bounded batch of each queue and logs the outcome on %s",
+    async (profile) => {
+      const job = setup();
+      const runner = job.runnerFor(profile);
 
-    expect(runner).toBeDefined();
-    await expect(runner!.runOnce()).resolves.toMatchObject({ processed: 3 });
+      expect(runner).toBeDefined();
+      await expect(runner!.runOnce()).resolves.toMatchObject({ processed: 12 });
 
-    expect(job.claimScheduledRunner).toHaveBeenCalledWith({ runnerName: JOB_ID, intervalMs: 60_000 });
-    expect(job.process).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tenantId: "tnt_identity" }), {
-      limit: 50,
-      maxDurationMs: 5_000,
-      sourcesAreCurrent: expect.any(Function),
-    });
-    expect(job.logger.info).toHaveBeenLastCalledWith("Catalog display identity recompute sweep completed.", {
-      type: JOB_ID,
-      result: batch,
-      health: { ...health, held: null },
-    });
-    expect(job.recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: JOB_ID });
-  });
+      expect(job.claimScheduledRunner).toHaveBeenCalledWith({ runnerName: JOB_ID, intervalMs: 60_000 });
+      expect(job.process).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tenantId: "tnt_identity" }), {
+        limit: 50,
+        maxDurationMs: 5_000,
+        sourcesAreCurrent: expect.any(Function),
+      });
+      for (const processAliases of [job.processItemAliases, job.processReferenceRecordAliases]) {
+        expect(processAliases).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tenantId: "tnt_identity" }), {
+          limit: 50,
+          maxDurationMs: 2_000,
+        });
+      }
+      expect(job.logger.info).toHaveBeenLastCalledWith("Catalog display identity recompute sweep completed.", {
+        type: JOB_ID,
+        result: { ...batch, ...allBatches },
+        health: { ...health, held: null },
+      });
+      expect(job.recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: JOB_ID });
+    },
+  );
 
   it("logs the queue once, before the first pass changes it", async () => {
     const job = setup();
@@ -178,6 +212,8 @@ describe("Catalog display identity recompute job", () => {
     await expect(job.runnerFor("proof")!.runOnce()).resolves.toMatchObject({ processed: 0 });
 
     expect(job.claimedPasses).not.toHaveBeenCalled();
+    expect(job.processItemAliases).not.toHaveBeenCalled();
+    expect(job.processReferenceRecordAliases).not.toHaveBeenCalled();
     expect(job.logger.info.mock.calls).toEqual([
       [
         "Catalog display identity recompute held: a projection it reads is not current.",
@@ -275,11 +311,11 @@ describe("Catalog display identity recompute job", () => {
     const failingHealth = { ...health, pendingWithError: 2, latestFailureMessage: "append refused" };
     const job = setup({ batch: repeatedBatch, health: failingHealth });
 
-    await expect(job.runnerFor("proof")!.runOnce()).resolves.toMatchObject({ processed: 0 });
+    await expect(job.runnerFor("proof")!.runOnce()).resolves.toMatchObject({ processed: 9 });
 
     expect(job.logger.info).toHaveBeenLastCalledWith("Catalog display identity recompute sweep completed.", {
       type: JOB_ID,
-      result: repeatedBatch,
+      result: { ...repeatedBatch, ...allBatches },
       health: { ...failingHealth, held: null },
     });
     expect(job.recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: JOB_ID });
@@ -304,7 +340,22 @@ describe("Catalog display identity recompute job", () => {
     expect(error!.message.length).toBeLessThan(700);
     const logged = job.logger.info.mock.lastCall?.[1];
     expect(logged).toMatchObject({ result: failedBatch, health: { pendingWithError: 2 } });
-    expect(JSON.stringify(logged).length).toBeLessThan(1200);
+    expect(JSON.stringify(logged).length).toBeLessThan(2000);
+    expect(job.recordScheduledRunnerCompleted).not.toHaveBeenCalled();
+  });
+
+  it("fails the runner when only an alias queue failed in a new way, and names that queue", async () => {
+    const job = setup({
+      itemAliasBatch: { ...itemAliasBatch, failed: 1, newFailures: 1 },
+      health: { ...health, itemAliases: { ...aliasHealth, latestFailureMessage: "y".repeat(5000) } },
+    });
+
+    const failure = job.runnerFor("proof")!.runOnce();
+
+    await expect(failure).rejects.toThrow(
+      /^Catalog item alias recompute has 1 new failure\(s\)\. Latest failure: y{500}$/,
+    );
+    expect(job.processReferenceRecordAliases).toHaveBeenCalledOnce();
     expect(job.recordScheduledRunnerCompleted).not.toHaveBeenCalled();
   });
 

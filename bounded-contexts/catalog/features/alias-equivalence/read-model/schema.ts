@@ -140,7 +140,8 @@ CREATE INDEX IF NOT EXISTS catalog_reference_record_aliases_published_idx
 -- publishable aliases remain for a (target, language) the resolved fact persists
 -- an empty alias list (retracted), so a revoked/rejected alias produces a fact
 -- change that consumers act on instead of a silent disappearance. These tables
--- are the source of truth for backfill, rebuild, replay, and publish-on-change.
+-- hold what was computed last. What was published last is read from the target's
+-- stream, because a publish can fail after its row was written.
 CREATE TABLE IF NOT EXISTS catalog_item_resolved_aliases (
   catalog_item_id text NOT NULL,
   alias_language_code text NOT NULL,
@@ -172,8 +173,8 @@ CREATE INDEX IF NOT EXISTS catalog_reference_record_resolved_aliases_hash_idx
 -- Bounded, resumable recompute work for resolved alias facts. One row per
 -- target id (Catalog Item or Reference Record); accepted-alias changes upsert a
 -- pending row, the worker resolves and publishes only changed facts, and
--- completed rows are purged on a retention cutoff. Poison rows reach the
--- terminal failed status after a bounded retry cap. Mirrors
+-- completed rows are purged on a retention cutoff. A failed row goes back to
+-- pending with a growing delay; nothing writes the failed status. Mirrors
 -- catalog_item_display_identity_recompute_work.
 CREATE TABLE IF NOT EXISTS catalog_item_alias_recompute_work (
   catalog_item_id text PRIMARY KEY,
