@@ -869,7 +869,9 @@ describe("GitHub event evaluation", () => {
         return response({
           id: 123,
           name: "Platform PR",
+          path: ".github/workflows/platform-pr.yml",
           event: "merge_group",
+          head_repository: { full_name: "chase-sets/chase-sets" },
           conclusion: "failure",
           head_sha: "b".repeat(40),
           run_attempt: 1,
@@ -1061,6 +1063,7 @@ describe("GitHub event evaluation", () => {
       path: control.path ?? ".github/workflows/platform-production.yml",
       display_title: control.title ?? (full ? "Platform Deploy" : "Platform Deploy (staging recovery only)"),
       event: "workflow_dispatch",
+      head_repository: { full_name: repository },
       head_branch: control.branch === null ? undefined : (control.branch ?? "main"),
       head_sha: "b".repeat(40),
       run_attempt: 2,
@@ -1179,6 +1182,7 @@ describe("GitHub event evaluation", () => {
             path: ".github/workflows/platform-production.yml",
             display_title: "Platform Deploy",
             event: "workflow_dispatch",
+            head_repository: { full_name: repository },
             head_branch: "main",
             conclusion: "failure",
             head_sha: String(index + 1).repeat(40),
@@ -1266,6 +1270,7 @@ describe("GitHub event evaluation", () => {
           path: ".github/workflows/platform-production.yml",
           display_title: "Platform Deploy",
           event: "workflow_dispatch",
+          head_repository: { full_name: repository },
           head_branch: "main",
           conclusion: "failure",
           head_sha: "b".repeat(40),
@@ -1506,6 +1511,7 @@ describe("GitHub event evaluation", () => {
         path: ".github/workflows/platform-production.yml",
         display_title: "Platform Deploy",
         event: "workflow_dispatch",
+        head_repository: { full_name: "chase-sets/chase-sets" },
         head_branch: "main",
         conclusion: "failure",
         head_sha: "b".repeat(40),
@@ -1663,7 +1669,9 @@ describe("GitHub event evaluation", () => {
         return response({
           id: 123,
           name: "Platform PR",
+          path: ".github/workflows/platform-pr.yml",
           event: "merge_group",
+          head_repository: { full_name: "chase-sets/chase-sets" },
           conclusion: "failure",
           head_sha: "b".repeat(40),
           run_attempt: 1,
@@ -1745,6 +1753,62 @@ describe("GitHub event evaluation", () => {
     ).rejects.toThrow("rate limit");
   });
 
+  describe("run identity", () => {
+    const repository = "chase-sets/chase-sets";
+    const workflows = [
+      ["Platform PR", ".github/workflows/platform-pr.yml", "merge_group"],
+      ["Platform Deploy", ".github/workflows/platform-production.yml", "workflow_dispatch"],
+      ["Platform Ephemeral Verification", ".github/workflows/platform-ephemeral-verification.yml", "workflow_dispatch"],
+    ];
+    const evaluatedRuns = async (run, selection) => {
+      const fetchImpl = async (url) => {
+        const { pathname } = new URL(url);
+        if (pathname.endsWith("/issues")) return Response.json([unrelatedIssue]);
+        if (pathname.endsWith("/actions/runs/123")) return Response.json(run);
+        if (pathname.endsWith("/actions/runs")) return Response.json({ workflow_runs: [run] });
+        if (pathname.endsWith("/actions/runs/123/jobs")) return Response.json({ jobs: [] });
+        throw new Error(`Unexpected request: ${url}`);
+      };
+      const { record } = await collectMergeGroupFailureSignatures({
+        repository,
+        checkedAt: "2026-07-17T12:00:00.000Z",
+        mutate: false,
+        fetchImpl,
+        apiBaseUrl: "https://api.github.test",
+        ...selection,
+      });
+      return record.counts.evaluatedRuns;
+    };
+
+    it.each(
+      workflows.flatMap(([name, path, event]) => [
+        { name, selection: { sourceRunId: "123" }, by: "event", path, event },
+        { name, selection: { maxRuns: 10 }, by: "reconciliation", path, event },
+      ]),
+    )("reads $name by $by only from this repository, its own file and its own event", async (control) => {
+      const run = {
+        id: 123,
+        name: control.name,
+        path: control.path,
+        event: control.event,
+        head_repository: { full_name: repository },
+        conclusion: "success",
+        run_attempt: 1,
+      };
+      expect(await evaluatedRuns(run, control.selection)).toBe(1);
+      for (const change of [
+        { head_repository: { full_name: "synthetic/fork" } },
+        { head_repository: null },
+        { path: ".github/workflows/other.yml" },
+        { path: undefined },
+        { event: "pull_request" },
+        { name: "Another Workflow" },
+      ]) {
+        expect(await evaluatedRuns({ ...run, ...change }, control.selection), JSON.stringify(change)).toBe(0);
+      }
+    });
+  });
+
   it("parses event, guard, rollout, and repeated lane inputs", () => {
     expect(
       parseMergeGroupFailureSignaturesArgs(
@@ -1805,6 +1869,7 @@ describe("automatic deploys without a workflow_run event", () => {
         path: ".github/workflows/platform-production.yml",
         display_title: "Platform Deploy",
         event: "workflow_dispatch",
+        head_repository: { full_name: repository },
         head_branch: "main",
         head_sha: String(id % 10).repeat(40),
         run_attempt: 1,
@@ -1871,7 +1936,15 @@ describe("automatic deploys without a workflow_run event", () => {
   function fakeGitHub({ issues = [], deploys = [], afterDeploysRead = () => {}, answer = () => undefined }) {
     const state = { issues: issues.map((issue) => ({ ...issue })), deploys, writes: [], now: 0 };
     state.jobReads = 0;
-    const mergeGroup = { id: 1, name: "Platform PR", event: "merge_group", conclusion: "success", run_attempt: 1 };
+    const mergeGroup = {
+      id: 1,
+      name: "Platform PR",
+      path: ".github/workflows/platform-pr.yml",
+      event: "merge_group",
+      head_repository: { full_name: repository },
+      conclusion: "success",
+      run_attempt: 1,
+    };
     const fetchImpl = async (url, request) => {
       const { pathname } = new URL(url);
       const body = request.body ? JSON.parse(request.body) : null;
