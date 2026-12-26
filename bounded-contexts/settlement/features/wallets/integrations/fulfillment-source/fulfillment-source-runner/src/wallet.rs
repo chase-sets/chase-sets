@@ -160,18 +160,21 @@ impl Wallet {
     pub fn fold(history: &[Fact]) -> Result<Self, Stop> {
         let mut wallet = Self::default();
         for event in history {
-            let data = event.payload.as_object().ok_or(Stop::Poison)?;
-            wallet.evolve(&event.kind, data)?;
+            wallet.apply(&event.kind, &event.payload)?;
         }
         Ok(wallet)
     }
 
+    /// The next event of the stream, for a caller that reads it in pages.
+    pub fn apply(&mut self, kind: &str, payload: &Value) -> Result<(), Stop> {
+        self.evolve(kind, payload.as_object().ok_or(Stop::Poison)?)
+    }
+
     /// The wallet after the events a command decided.
     pub fn record(&mut self, events: &[Event]) -> Result<(), Stop> {
-        for (kind, data) in events {
-            self.evolve(kind, data.as_object().ok_or(Stop::Poison)?)?;
-        }
-        Ok(())
+        events
+            .iter()
+            .try_for_each(|(kind, data)| self.apply(kind, data))
     }
 
     fn evolve(&mut self, kind: &str, data: &Map<String, Value>) -> Result<(), Stop> {
