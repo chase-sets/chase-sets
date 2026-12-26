@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { parseArgs } from "./platform-kubernetes-deployment.mjs";
-import { ingressPodCidrs, stagingRuntimeEnv } from "./staging-runtime-env.mjs";
+import { deployRuntimeEnv, ingressPodCidrs } from "./deploy-runtime-env.mjs";
 
 const { jobs } = parse(readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8"));
 const deployStep = (environment) =>
@@ -31,9 +31,21 @@ const variables = {
   TF_VAR_ses_configuration_set_name: "transactional",
   TF_VAR_stripe_api_base_url: "https://stripe.example.test",
   TF_VAR_easypost_api_base_url: "https://easypost.example.test/v2",
+  TF_VAR_production_runtime_profile: "proof",
+  TF_VAR_tax_provider_backed_quotes_required: "true",
+  PRODUCTION_WALLET_FUNDING_APPROVED: "true",
 };
+const productionOnly = {
+  PRODUCTION_WALLET_FUNDING_REFERENCE: "synthetic funding reference",
+  PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST: "acc_synthetic_1,acc_synthetic_2",
+  CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE: "synthetic-magic",
+  CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE: "synthetic-one-piece",
+  CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE: "synthetic-pokemon",
+  CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE: "synthetic-yugioh",
+  CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE: "synthetic-lorcana",
+};
+Object.assign(variables, productionOnly);
 const required = {
-  ADMIN_WEB_ORIGIN: "https://admin.example.test",
   CHASE_SETS_PUBLIC_ORIGIN: "https://www.example.test",
   PROXIES: "192.0.2.0/25",
   CATALOG_ASSET_PUBLIC_BASE_URL: "https://assets.example.test",
@@ -42,13 +54,35 @@ const required = {
   CATALOG_ASSET_S3_REGION: "nyc3",
 };
 
+// What only one environment's deploy gets, with the variables set and with none set.
+const own = {
+  staging: {
+    set: { ADMIN_WEB_ORIGIN: "https://admin.example.test" },
+    unset: { ADMIN_WEB_ORIGIN: "https://admin.example.test" },
+  },
+  production: {
+    set: {
+      ...productionOnly,
+      CHASE_SETS_RUNTIME_PROFILE: "proof",
+      TAX_PROVIDER_BACKED_QUOTES_REQUIRED: "true",
+      PRODUCTION_WALLET_FUNDING_APPROVED: "true",
+    },
+    unset: {
+      CHASE_SETS_RUNTIME_PROFILE: "landing",
+      TAX_PROVIDER_BACKED_QUOTES_REQUIRED: "false",
+      PRODUCTION_WALLET_FUNDING_APPROVED: "false",
+    },
+  },
+};
+const environments = Object.keys(own);
+
 const pod = (nodeName, phase = "Running") => ({ status: { phase }, spec: { nodeName } });
 const cilium = (cidr) => ({ "network.cilium.io/ipv4-pod-cidr": cidr });
 const node = (name, spec = {}, annotations = {}) => ({ metadata: { name, annotations }, spec });
 const pods = { items: [pod("ingress-1")] };
 const nodes = { items: [node("ingress-1", { podCIDRs: ["192.0.2.0/25"] })] };
 
-function read(env, { values = outputs, exits = {}, root = "/release" } = {}) {
+function read(environment, env, { values = outputs, exits = {}, root = "/release" } = {}) {
   const run = (command, args, options) => {
     expect(options).toEqual({ cwd: root, env });
     if (command === "terraform") {
@@ -60,13 +94,14 @@ function read(env, { values = outputs, exits = {}, root = "/release" } = {}) {
     expect(query).toBe("kubectl -n ingress-nginx get pods -l app.kubernetes.io/component=controller -o json");
     return { exit: exits.pods ?? 0, stdout: JSON.stringify(pods) };
   };
-  return stagingRuntimeEnv(env, { root, run });
+  return deployRuntimeEnv(environment, env, { root, run });
 }
 
-describe("staging runtime env", () => {
+describe.each(environments)("%s runtime env", (environment) => {
   it("collects the release's Terraform outputs, the ingress networks and the repository variables", () => {
-    expect(read(variables)).toEqual({
+    expect(read(environment, variables)).toEqual({
       ...required,
+      ...own[environment].set,
       OBSERVABILITY_ENABLED: "false",
       ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: "example.test",
       NOTIFICATION_EMAIL_PROVIDER: "amazon-ses",
@@ -84,6 +119,7 @@ describe("staging runtime env", () => {
   it("applies the defaults and leaves out every optional value that is not set", () => {
     const unset = {
       ...required,
+      ...own[environment].unset,
       OBSERVABILITY_ENABLED: "true",
       ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS: "",
       NOTIFICATION_EMAIL_PROVIDER: "noop",
@@ -93,14 +129,17 @@ describe("staging runtime env", () => {
     const values = { ...outputs, marketplace_domains: [] };
     const empty = Object.fromEntries(Object.keys(variables).map((name) => [name, ""]));
 
-    expect(read({}, { values })).toEqual(unset);
-    expect(read(empty, { values })).toEqual(unset);
+    expect(read(environment, {}, { values })).toEqual(unset);
+    expect(read(environment, empty, { values })).toEqual(unset);
   });
 
-  it.each(Object.keys(outputs).filter((name) => name !== "marketplace_domains"))("refuses without %s", (name) => {
+  const needed = Object.keys(outputs).filter(
+    (name) => name !== "marketplace_domains" && (environment === "staging" || name !== "admin_domain"),
+  );
+  it.each(needed)("refuses without %s", (name) => {
     for (const missing of ["", null]) {
-      expect(() => read(variables, { values: { ...outputs, [name]: missing } })).toThrow(
-        `The Terraform output ${name} is required before the staging deploy.`,
+      expect(() => read(environment, variables, { values: { ...outputs, [name]: missing } })).toThrow(
+        `The Terraform output ${name} is required before the ${environment} deploy.`,
       );
     }
   });
@@ -110,26 +149,20 @@ describe("staging runtime env", () => {
     ["pods", 1, "Could not read the ingress controller pods (exit 1)."],
     ["nodes", "ENOBUFS", "Could not read the cluster nodes (exit ENOBUFS)."],
   ])("refuses when %s cannot be read", (source, exit, message) => {
-    expect(() => read(variables, { exits: { [source]: exit } })).toThrow(message);
+    expect(() => read(environment, variables, { exits: { [source]: exit } })).toThrow(message);
   });
 
   it("refuses to run without the workspace", () => {
-    expect(() => read(variables, { root: "" })).toThrow("Usage:");
+    expect(() => read(environment, variables, { root: "" })).toThrow("Usage:");
   });
+});
+
+it("knows only staging and production", () => {
+  for (const environment of ["preview", "", undefined]) expect(() => read(environment, variables)).toThrow("Usage:");
 });
 
 describe("ingress pod CIDRs", () => {
   const spec = (podCIDRs) => ({ podCIDRs });
-  // Production's deploy step still asks jq the same question, so both have to give the same answer.
-  const filter = deployStep("production").run.match(/'(\.items as [^']+)'/)[1];
-  const production = (names, items) => {
-    const result = spawnSync("jq", ["-er", "--argjson", "nodes", JSON.stringify(names), filter], {
-      input: JSON.stringify({ items }),
-      encoding: "utf8",
-    });
-    expect(result.error).toBeUndefined();
-    return result;
-  };
 
   it.each([
     ["no spec", ["a"], [node("a", {}, cilium("192.0.2.0/25"))], "192.0.2.0/25"],
@@ -148,7 +181,6 @@ describe("ingress pod CIDRs", () => {
     ],
   ])("reads the ingress nodes' networks with %s", (_, names, items, expected) => {
     expect(ingressPodCidrs({ items: names.map((name) => pod(name)) }, { items })).toBe(expected);
-    expect(production(names, items).stdout.trim()).toBe(expected);
   });
 
   it.each([
@@ -156,13 +188,9 @@ describe("ingress pod CIDRs", () => {
     ["has an empty one", [node("a", {}, cilium("192.0.2.0/25")), node("b", spec([]), cilium(""))]],
     ["is not listed", [node("a", {}, cilium("192.0.2.0/25"))]],
   ])("refuses when any ingress node %s", (_, items) => {
-    const message = "Missing pod CIDR for ingress node: b";
-
-    expect(() => ingressPodCidrs({ items: [pod("a"), pod("b")] }, { items })).toThrow(message);
-    const result = production(["a", "b"], items);
-    expect(result.status).not.toBe(0);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain(message);
+    expect(() => ingressPodCidrs({ items: [pod("a"), pod("b")] }, { items })).toThrow(
+      "Missing pod CIDR for ingress node: b",
+    );
   });
 
   it("asks only about running controller pods and refuses when there is none", () => {
@@ -176,18 +204,19 @@ describe("ingress pod CIDRs", () => {
 });
 
 // The stand-in commands are shell scripts, which Windows cannot start by these names.
-describe.skipIf(process.platform === "win32")("Deploy staging Kubernetes release", () => {
+describe.skipIf(process.platform === "win32").each(environments)("Deploy %s Kubernetes release", (environment) => {
   const expression = {
     "${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}": "false",
-    "${{ steps.staging_managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}": "f".repeat(64),
+    [`\${{ steps.${environment}_managed_postgres_ca.outputs.managed-postgres-ca-sha256 }}`]: "f".repeat(64),
   };
   const run = Object.entries(expression).reduce(
     (text, [from, to]) => text.replace(from, to),
-    deployStep("staging").run,
+    deployStep(environment).run,
   );
+  expect(run).not.toContain("${{");
 
   function deploy(env = {}, values = outputs) {
-    const root = mkdtempSync(join(tmpdir(), "staging-runtime-env-"));
+    const root = mkdtempSync(join(tmpdir(), "deploy-runtime-env-"));
     try {
       // The release checkout does not hold the script, as in a recovery to an older release.
       const release = join(root, "release");
@@ -205,7 +234,7 @@ describe.skipIf(process.platform === "win32")("Deploy staging Kubernetes release
       // Only the workflow's own script runs on the real Node; the release's tool is recorded.
       stub(
         "node",
-        'case "$1" in scripts/staging-runtime-env.mjs) exec "$STUB_NODE" "$@" ;; esac; printf "%s\\0" "$PWD" node "$1" "$2" >> "$STUB_CALLS"',
+        'case "$1" in scripts/deploy-runtime-env.mjs) exec "$STUB_NODE" "$@" ;; esac; printf "%s\\0" "$PWD" node "$1" "$2" >> "$STUB_CALLS"; [ "$2" != "${STUB_REFUSES:-}" ]',
       );
       const result = spawnSync("bash", ["-e", "-c", run], {
         cwd: release,
@@ -229,6 +258,8 @@ describe.skipIf(process.platform === "win32")("Deploy staging Kubernetes release
           CHASE_SETS_HELM_RELEASE: "synthetic-release",
           CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT: "15m",
           ARGO_ROLLOUTS_ENABLED: "false",
+          ADMISSION_RETRY_READINESS_RESULT: "failure",
+          ADMISSION_RETRY_ROLLBACK_COMMIT: "b".repeat(40),
           ...variables,
           ...env,
         },
@@ -259,12 +290,19 @@ describe.skipIf(process.platform === "win32")("Deploy staging Kubernetes release
       timeout: "15m",
       rolloutsEnabled: false,
       managedPostgresCaSha256: "f".repeat(64),
+      ...(environment === "production" && {
+        observabilityExporterEndpoint: "https://otel.chasesets.com",
+        attemptsOutPath: "artifacts/release-health/production-kubernetes-deploy-attempts.json",
+      }),
     });
+    expect(options.admissionRetryRollbackTargetPath).toBeUndefined();
     expect(options.envOverrides).toEqual({
-      ...read(variables),
-      DEPLOYMENT_ENVIRONMENT: "staging",
-      CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "false",
-      CHASE_SETS_RUNTIME_PROFILE: "public",
+      ...(environment === "staging" && {
+        CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "false",
+        CHASE_SETS_RUNTIME_PROFILE: "public",
+      }),
+      ...read(environment, variables),
+      DEPLOYMENT_ENVIRONMENT: environment,
       PLATFORM_DATA_PROFILES: "critical-bootstrap,catalog-integration-bootstrap",
     });
   });
@@ -273,8 +311,30 @@ describe.skipIf(process.platform === "win32")("Deploy staging Kubernetes release
     const { status, stderr, calls } = deploy({}, { ...outputs, landing_domain: "" });
 
     expect(status).toBe(1);
-    expect(stderr).toContain("The Terraform output landing_domain is required before the staging deploy.");
+    expect(stderr).toContain(`The Terraform output landing_domain is required before the ${environment} deploy.`);
     expect(calls).not.toContain("pnpm");
+  });
+
+  it.runIf(environment === "production")("offers the admission retry only when this release may roll back", () => {
+    const retry = (env) => {
+      const { status, stderr, calls } = deploy(env);
+      expect(status, stderr).toBe(0);
+      return {
+        asked: calls.includes("check-rollback"),
+        target: parseArgs(calls.slice(calls.indexOf("platform:kubernetes-deployment") + 1), {})
+          .admissionRetryRollbackTargetPath,
+      };
+    };
+
+    expect(retry({})).toEqual({ asked: false, target: undefined });
+    expect(retry({ ADMISSION_RETRY_READINESS_RESULT: "success" })).toEqual({
+      asked: true,
+      target: "artifacts/release-health/production-rollback-target.json",
+    });
+    expect(retry({ ADMISSION_RETRY_READINESS_RESULT: "success", STUB_REFUSES: "check-rollback" })).toEqual({
+      asked: true,
+      target: undefined,
+    });
   });
 
   it.each([

@@ -233,9 +233,7 @@ describe("Deploy Production wiring for the marketplace", () => {
       "${{ steps.staging_kubernetes_deploy.outputs.corten_marketplace_image }}",
     );
     expect(deploy.env.CORTEN_MARKETPLACE_IMAGE).toBe("${{ needs.deploy-staging.outputs.corten_marketplace_image }}");
-    expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")\nfi',
-    );
+    expect(deploy.run).toContain('--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE"');
   });
 
   it("smokes marketplace.chasesets.com signed in whenever production serves a marketplace", () => {

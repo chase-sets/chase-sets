@@ -1359,7 +1359,6 @@ it("maps the optional wallet funding smoke and fail-closed production runtime ga
     "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST",
   ]) {
     expect(deployProduction).toContain(`vars.${name}`);
-    expect(deployProduction).toContain(`add_optional_runtime_env "${name}"`);
   }
 });
 
@@ -1573,9 +1572,6 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
   it("threads the signoff references from production variables beside the preserved provider secret path", () => {
     for (const name of recordedSignoffReferences) {
       expect(deployProduction.env[name]).toBe(`\${{ vars.${name} || '' }}`);
-      expect(jobStep("Deploy production Kubernetes release").run).toContain(
-        `add_optional_runtime_env "${name}" "\${${name}:-}"`,
-      );
     }
     // Preserved, not rebuilt: the production environment's provider secrets reach the API and worker
     // runtime Secret through the same step as Stripe and EasyPost.

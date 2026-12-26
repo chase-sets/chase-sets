@@ -66,7 +66,7 @@ describe("Corten admin staging deployment", () => {
       // Then for giving Terraform's provider credentials only to steps that plan or apply.
       // Then for naming how the release ended through one tested script.
       // Then for checking its rollback target before the restore point, through the same tested script as the capture.
-      "deploy-production": "7706d04b35958b7ce346119067c767180febf160881207467777d804a0a03ce5",
+      "deploy-production": "98a4f7f22714f573af83e0e5ff2da99b405afe9a2467a3654a0fbac6d3aafb85",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.
@@ -409,7 +409,7 @@ describe("Corten admin staging deployment", () => {
     expect(build.steps.filter(({ run }) => run?.includes("corten_${PILOT}_image="))).toEqual([publish]);
     const deploy = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
     expect(deploy.env.CORTEN_ADMIN_IMAGE).toBe("${{ needs.build-corten-pilot-images.outputs.corten_admin_image }}");
-    // staging-runtime-env.test.mjs runs this step: the script it calls sets ADMIN_WEB_ORIGIN and PROXIES.
+    // deploy-runtime-env.test.mjs runs this step: the script it calls sets ADMIN_WEB_ORIGIN and PROXIES.
     expect(deploy.run).toContain('  --corten-admin-image "$CORTEN_ADMIN_IMAGE" \\\n');
   });
 

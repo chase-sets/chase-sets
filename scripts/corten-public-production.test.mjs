@@ -252,9 +252,7 @@ describe("Deploy Production wiring for the Corten public app", () => {
       "${{ steps.staging_kubernetes_deploy.outputs.corten_public_image }}",
     );
     expect(deploy.env.CORTEN_PUBLIC_IMAGE).toBe("${{ needs.deploy-staging.outputs.corten_public_image }}");
-    expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_PUBLIC_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-public-image "$CORTEN_PUBLIC_IMAGE")\nfi',
-    );
+    expect(deploy.run).toContain('--corten-public-image "$CORTEN_PUBLIC_IMAGE"');
   });
 
   it("smokes and probes the public hosts", () => {
