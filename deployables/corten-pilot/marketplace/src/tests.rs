@@ -22091,9 +22091,8 @@ async fn the_status_part_waits_while_the_status_holds_and_redraws_the_page_once_
         pilot.send(status_part("/account/payments/pay_1/status?since=pending-confirmation&until=1", "payer")).await;
     assert!(html.contains(r#"id="payment-watch""#) && !html.contains("data-corten-read-again"), "{html}");
     // The provider made the payment the page was still waiting for: Stripe's step comes with it.
-    let (status, _, html) = pilot
-        .send(status_part(&format!("/account/payments/pay_1/status?since=provider-pending&until={until}"), "payer"))
-        .await;
+    let (status, _, html) =
+        pilot.send(status_part(&format!("/account/payments/pay_1/status?since=provider-pending&until={until}"), "payer")).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"id="payment-content""#) && html.contains("data-payment-entry"), "{html}");
     // The provider captured it: the page's content, with no secure step and no watch.
