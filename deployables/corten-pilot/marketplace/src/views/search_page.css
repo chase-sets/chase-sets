@@ -5,6 +5,11 @@
   gap: var(--space-4);
   min-width: 0;
 }
+/* Drawn open, and modal only once its script runs: until then it stands above the results. */
+.page > dialog[open]:not(:modal) {
+  position: static;
+  margin-inline: auto;
+}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);

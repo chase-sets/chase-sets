@@ -1145,6 +1145,51 @@ async function deliveredCart(page, js, theme) {
   page.off("request", count);
 }
 
+// A guest who pressed Add to List or set a Watch alert is back from registering with an account.
+async function guestReturns(page, js, theme) {
+  await page.context().addCookies([
+    { name: "chase_sets_session", value: "watcher", url: origin },
+    { name: "chase_sets_anonymous_saved_lists", value: "anon_cmd_1", url: origin },
+    { name: "chase_sets_anonymous_product_alerts", value: "anon_cmd_1", url: origin },
+  ]);
+  const dialog = page.locator("dialog#save-to-list");
+  for (const [name, path] of [
+    ["search", "/search?q=pika&claimSavedListIntent=sli_1"],
+    ["item", "/items/charizard?claimSavedListIntent=sli_1"],
+  ]) {
+    for (const [size, viewport] of [
+      ["", { width: 390, height: 844 }],
+      ["-wide", { width: 1280, height: 900 }],
+    ]) {
+      await page.setViewportSize(viewport);
+      await visit(page, path);
+      await expect(dialog).toBeVisible();
+      if (js) await expect.poll(() => dialog.evaluate((el) => el.matches(":modal"))).toBe(true);
+      await expect(dialog).toContainText("Charizard · Raw / Near Mint");
+      const add = dialog.getByRole("button", { name: "Add Product", exact: true });
+      // In front of the buyer: the product, the lists and the button are on the first screen.
+      if (js || name === "search") {
+        await expect(dialog.getByRole("heading")).toBeInViewport({ ratio: 1 });
+        await expect(add).toBeInViewport({ ratio: 1 });
+      }
+      await capture(page, `guest-return-${name}${size}`, theme, js);
+    }
+    if (js) await auditPanel(page, dialog, `Guest return ${name}`, theme);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await visit(page, path);
+    assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${name} guest return overflow at 320`);
+    await dialog.getByRole("button", { name: "Add Product", exact: true }).click();
+    await page.waitForURL((url) => !url.searchParams.has("claimSavedListIntent"));
+    await expect(page.getByText("Added to Binder", { exact: true })).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+  await visit(page, "/items/charizard?market=watch&claimProductAlertIntent=pai_1");
+  assert(!page.url().includes("claimProductAlertIntent"), "the claimed alert leaves the page's own address");
+  await expect(page.getByText("Watch alert saved", { exact: true })).toBeVisible();
+  await capture(page, "guest-return-alert", theme, js);
+}
+
 async function mixedCart(page, js, theme) {
   await page.context().addCookies([{ name: "chase_sets_session", value: "collector", url: origin }]);
   await visit(page, "/account/cart");
@@ -2635,6 +2680,7 @@ try {
     await chooseCheckout(page, "declined");
     await deliveredCart(page, js, theme);
     await mixedCart(page, js, theme);
+    await guestReturns(page, js, theme);
     // A different fixture owns the address-aware checkout quote. Never submit a payment.
     await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
     await visit(page, "/checkout/buy/session/chk_1");
