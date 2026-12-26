@@ -14681,7 +14681,20 @@ async fn the_addresses_page_shows_each_address_with_its_actions() {
     assert!(html.contains(r#"action="/account/shipping-addresses/adr_home/archive""#), "{html}");
     assert!(html.contains(r#"action="/account/shipping-addresses/adr_work""#), "Work's update form");
     assert!(html.contains(r#"command="show-modal""#) && html.contains("<dialog"), "{html}");
-    assert!(html.contains(r#"autocomplete="postal-code""#), "{html}");
+    for token in [
+        "name",
+        "organization",
+        "country",
+        "address-line1",
+        "address-line2",
+        "address-level2",
+        "address-level1",
+        "postal-code",
+        "tel",
+        "email",
+    ] {
+        assert!(html.contains(&format!(r#"autocomplete="{token}""#)), "the browser can fill in {token}: {html}");
+    }
     assert_eq!(html.matches(ATTEMPT_INPUT).count(), 6, "every write form carries an attempt: {html}");
     assert!(!html.contains(r#"<details class="fold__fold" open>"#), "adding and editing wait until they are wanted: {html}");
     assert!(shown.contains("Remove this address? You won&#39;t be able to choose it at checkout."), "{shown}");

@@ -16,6 +16,7 @@ import {
   platformKubernetesWorkloads,
 } from "./platform-kubernetes-deployment.mjs";
 import { collectPlatformSecretKeys } from "./platform-kubernetes-secret.mjs";
+import { CORTEN_HEALTH_URLS } from "./staging-live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -238,12 +239,10 @@ describe("Corten public staging, first slice", () => {
     const wait = steps.find(({ name }) => name === "Wait for staging ingress URLs");
     const smoke = steps.find(({ name }) => name === "Smoke check");
     // public-corten serves www.staging on every deploy, so neither check is gated.
-    expect(wait.run).toContain(`  "${url}"\n`);
-    expect(wait.run.split(url)).toHaveLength(2);
-    expect(smoke.run).toContain(
-      `node ./scripts/platform-ingress-wait.mjs \\\n  --attempts 1 \\\n  --expect-status 200 \\\n  --url "${url}"\n`,
-    );
-    expect(smoke.run.split(url)).toHaveLength(2);
+    // staging-live-hosts.test.mjs covers what the script does with this address in each step.
+    expect(CORTEN_HEALTH_URLS).toContain(url);
+    expect(wait.run).toContain('node scripts/staging-live-hosts.mjs wait "$GITHUB_WORKSPACE"');
+    expect(smoke.run).toContain('node scripts/staging-live-hosts.mjs smoke "$GITHUB_WORKSPACE"');
     for (const step of [wait, smoke]) {
       expect(step.env ?? {}).not.toHaveProperty("PUBLIC_APP");
       expect(step.run).not.toMatch(/PUBLIC_APP/);
@@ -316,8 +315,7 @@ describe("Corten public staging, first slice", () => {
     expect(workflowText).not.toMatch(/STAGING_PUBLIC_APP|STAGING_PUBLIC_PILOT/);
     const smoke = job.steps.find(({ name }) => name === "Smoke check");
     // The enforcing Smoke check walks the derived public routes on landing_domain (www.staging) in healthy mode.
-    expect(smoke.run).toContain('landing_domain="$(terraform output -raw landing_domain)"');
-    expect(smoke.run).toContain('"https://${landing_domain}"');
+    expect(smoke.run).toContain('node scripts/staging-live-hosts.mjs smoke "$GITHUB_WORKSPACE"');
     expect(smoke.env).not.toHaveProperty("SMOKE_REQUIRE_LANDING");
     const platformSmoke = read("scripts/platform-smoke.mjs");
     expect(platformSmoke).toContain('readBooleanEnv("SMOKE_REQUIRE_LANDING", true)');

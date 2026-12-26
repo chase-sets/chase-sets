@@ -20,10 +20,11 @@ const expectedCallerInventory = {
   ".github/workflows/platform-ephemeral-verification.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-merge-gate-verification.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-pr.yml": { healthy: 1, no5xx: 0 },
-  ".github/workflows/platform-production.yml": { healthy: 2, no5xx: 0 },
+  ".github/workflows/platform-production.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-staging-admin-smoke.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-staging-rollback-drill.yml": { healthy: 2, no5xx: 0 },
   "scripts/staging-bootstrap-hook-drill.mjs": { healthy: 1, no5xx: 0 },
+  "scripts/staging-live-hosts.mjs": { healthy: 1, no5xx: 0 },
 };
 
 const servers = [];

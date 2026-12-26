@@ -132,11 +132,10 @@ pub fn at<'a>(
     to
 }
 
-/// The badges a platform admin assigns and removes here (`accountBadgeKeys` but the founding
-/// account's, which Identity gives).
-pub const ASSIGNABLE_BADGES: [&str; 2] = ["manual-payout-review", "trusted-seller"];
-/// Every badge key Identity knows (`accountBadgeKeys`).
-const BADGES: [&str; 3] = ["founding-account", "manual-payout-review", "trusted-seller"];
+/// The badge a platform admin assigns and removes here. Identity gives the founding account's
+/// itself, and refuses to change `manual-payout-review`: that review is a payout review hold in
+/// Settlement now, and the badge only stays on accounts that had it.
+pub const ASSIGNABLE_BADGE: &str = "trusted-seller";
 /// The roles a membership or an invitation can have (`GRANTABLE_ROLE_KEYS`).
 pub const GRANTABLE_ROLES: [&str; 4] = ["owner", "manager", "fulfillment", "viewer"];
 /// A contact method's types (`contactMethodTypeSelectItems`).
@@ -208,7 +207,7 @@ fn call(viewer: &Viewer, account: &str, form: &HubForm) -> Option<Result<Call, S
         action @ ("suspend" | "reactivate" | "close") => {
             allow(accounts, write(Method::POST, format!("/accounts/{acc}/{action}"), empty, Tab::Overview))
         }
-        "assign-account-badge" | "remove-account-badge" if !BADGES.contains(&form.badge_key.as_str()) => {
+        "assign-account-badge" | "remove-account-badge" if form.badge_key != ASSIGNABLE_BADGE => {
             Some(Err(StatusCode::BAD_REQUEST))
         }
         "assign-account-badge" => allow(

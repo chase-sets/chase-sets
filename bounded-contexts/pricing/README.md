@@ -51,7 +51,9 @@ that file's header.
 Product-scoped Repricing Runs. Worker lanes evaluate every assigned policy listing against one captured input
 snapshot, then send only beyond-tolerance targets through Marketplace's existing chunked price-update command
 path. The same evaluator powers dry-run preview; live execution adds daily-budget admission and publishes
-`RepricingPolicyEvaluated` facts.
+`RepricingPolicyEvaluated` facts. A policy with more listings of one product than one event can hold is
+published as several facts in one append: each listing is in exactly one of them, each has its own evaluation id and
+counts its own listings, and all share the policy, trigger and evaluation instant.
 
 Before a round writes a price or pauses a listing, it reads that listing from Marketplace. While the listing's
 status and pause reason, and for a price also its price and currency, are still what the round planned on, the command

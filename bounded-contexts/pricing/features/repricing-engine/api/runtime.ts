@@ -4,7 +4,12 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
+import {
+  EVENT_STORE_MAX_PAYLOAD_BYTES,
+  withPgTransaction,
+  type PgTransactionalPool,
+  type PostgresEventStore,
+} from "@chase-sets/event-core-postgres";
 import { RowLeaseContendedError, RowLeaseLostError, withRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createPostgresDurableJobStore, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
@@ -29,6 +34,7 @@ import {
   reserveProductRoundCooldown,
 } from "../read-model/product-round-state";
 import type { RepricingListingEvaluation } from "../domain/evaluate";
+import { evaluationParts } from "../domain/evaluation-parts";
 import {
   planRepricingRound,
   planRepricingShadows,
@@ -996,6 +1002,8 @@ async function executeAdmittedProductRound(
           },
         }
       : fact;
+    // Prices are already changed here, so a policy with too many listings for one event is recorded in several.
+    const parts = evaluationParts(retainedFact.data, EVENT_STORE_MAX_PAYLOAD_BYTES);
     await input.confirmLease?.();
     try {
       // The append commits through the round's fenced pool, so a round that lost its lease after confirming
@@ -1004,7 +1012,7 @@ async function executeAdmittedProductRound(
         deps.eventStore.appendToStreamInTransaction(client, {
           streamId,
           expectedVersion: "no_stream",
-          events: [factCodec.encode(retainedFact)],
+          events: parts.map((data) => factCodec.encode({ ...retainedFact, data })),
           context: REPRICING_SYSTEM_CONTEXT,
         }),
       );
