@@ -14,6 +14,7 @@ export interface RatingProps extends Omit<HTMLAttributes<HTMLDivElement>, "class
   valueText?: string;
 }
 
+/** Stars for a score, read as one image named by its value, or as a set of radio buttons when `interactive`. */
 export function Rating({
   value,
   max = 5,

@@ -22,12 +22,14 @@ import {
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
 } from "@chase-sets/platform-runtime/control-plane";
+import { sealSecretEnvelope } from "@chase-sets/platform-runtime/secret-envelope";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as channels } from "../../../index";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
 import type { ChannelOAuthTokenSet } from "../../credentials/domain/contracts";
 import { ebaySubjectRootKeyId } from "../../ebay-account-deletion/domain/subject";
+import { encodeEnvelopeAad } from "../../credentials/domain/codecs";
 import { parseEbayOAuthConfiguration } from "../domain/configuration";
 import { ebayCredentialMaintenancePolicy } from "../domain/credential-maintenance";
 import { startEbayStandIn, type EbayReply } from "../tests/ebay-stand-in";
@@ -567,6 +569,26 @@ it.skipIf(!config)(
           "UPDATE channels_connection_credentials SET ciphertext=ciphertext||decode('00','hex') WHERE account_id=$1",
           ["acc_" + seller],
         );
+      /** What is sealed in this seller's credential opens with its key, and holds no tokens. */
+      const damage = async (seller: string) => {
+        const { rows } = await theirs.db.query<{ row_id: string }>(
+          "SELECT row_id FROM channels_connection_credentials WHERE account_id=$1",
+          ["acc_" + seller],
+        );
+        const { row_id } = rows[0]!;
+        const envelope = (await createChannelCredentialRuntime(keyring).readMetadata(theirs.db, row_id))!;
+        const { iv, ciphertext, tag } = sealSecretEnvelope(
+          keyring.keys.get(envelope.keyId)!,
+          encodeEnvelopeAad(envelope),
+          Buffer.from("no-tokens"),
+        );
+        await theirs.db.query("UPDATE channels_connection_credentials SET iv=$2,ciphertext=$3,tag=$4 WHERE row_id=$1", [
+          row_id,
+          iv,
+          ciphertext,
+          tag,
+        ]);
+      };
       const onBoth = async (sql: string, values: readonly unknown[] = []) => {
         for (const { db } of sides) await db.query(sql, values);
       };
@@ -913,6 +935,29 @@ it.skipIf(!config)(
         await lapse();
         await alone("h-claimed");
         await standing("h-claimed-stands", "lost-key", "spoiled");
+        // No key cures a damaged one. Its seller is asked to renew access and no other attempt is made, whichever it
+        // was, and one whose Connection is paused waits for the seller.
+        await begin("damaged", "damaged-last", "damaged-held", "damaged-resting", "whole");
+        for (const seller of ["damaged", "damaged-last", "damaged-held", "damaged-resting"]) await damage(seller);
+        await activate("damaged-resting");
+        await tell(theirs, "damaged-resting", "paused");
+        await copy();
+        await ripen("damaged", "damaged-last", "damaged-resting", "whole");
+        await onBoth("UPDATE channels_ebay_credential_refresh SET attempt=5 WHERE account_id='acc_damaged-last'");
+        await claimed("damaged-held", 2, -1000);
+        await apart("h-damaged");
+        await standing("h-damaged-stands", "damaged", "damaged-last", "damaged-held", "damaged-resting", "whole");
+        await everywhere((side) => tell(side, "damaged-resting", "resumed"));
+        await lapse();
+        await apart("h-damaged-resumed");
+        await standing("h-damaged-resumed-stands", "damaged-resting");
+        await both("h-damaged-again");
+        // Renewed access is refreshed as any other.
+        await connect("damaged-resting", {}, theirs, connectionOf("damaged-resting"));
+        await copy();
+        await ripen("damaged-resting");
+        await both("h-damaged-renewed");
+        await standing("h-damaged-renewed-stands", "damaged-resting");
         // A grant is only named to the environment that gave it.
         await begin();
         await connect("elsewhere", { environment: "production" });
@@ -948,6 +993,21 @@ it.skipIf(!config)(
         await ripen("behind");
         await apart("i-unreadable");
         await theirs.db.query("DELETE FROM channels_connection_credentials WHERE account_id='acc_unreadable'");
+        // A damaged one is given a schedule that asks its seller to renew access, once the Connection is not paused.
+        await begin("unmade", "unmade-resting");
+        for (const seller of ["unmade", "unmade-resting"]) {
+          await unscheduled(seller);
+          await damage(seller);
+        }
+        await activate("unmade-resting");
+        await tell(theirs, "unmade-resting", "paused");
+        await copy();
+        await both("i-damaged");
+        await standing("i-damaged-stands", "unmade", "unmade-resting");
+        await everywhere((side) => tell(side, "unmade-resting", "resumed"));
+        await both("i-damaged-resumed");
+        await standing("i-damaged-resumed-stands", "unmade-resting");
+        await both("i-damaged-again");
         console.info("i: without a schedule");
 
         // A process that dies while it asks leaves the token it asked with, and its attempt unfinished for a minute.
@@ -1149,11 +1209,23 @@ const RECEIPTS = [
   "h-stands=lost-key 1.1.0 never, now; spoiled 1.1.0 never, now | lost-key 1.1.1 never, held, now; spoiled 1.1.1 never, held, now",
   "h-claimed=ran 2 0 0 lost-key:credential-unreadable spoiled:credential-unreadable | interval completed | ",
   "h-claimed-stands=lost-key 1.1.1 never, held, now; spoiled 1.1.1 never, held, now | lost-key 1.1.1 never, held, now; spoiled 1.1.1 never, held, now",
+  "h-damaged=ran 5 1 1 damaged:credential-damaged damaged-last:credential-damaged damaged-held:credential-damaged | interval completed | whole | processed 4 | interval completed | whole",
+  "h-damaged-stands=damaged 1.1.1 terminal, never; damaged-held 1.1.2 terminal, never; damaged-last 1.1.6 terminal, never; damaged-resting 1.1.0 never, now; whole 2.1.0 succeeded, before they end | damaged 1.1.1 terminal, never; damaged-held 1.1.2 terminal, never; damaged-last 1.1.6 terminal, never; damaged-resting 1.1.1 never, held, now; whole 2.1.0 succeeded, before they end",
+  "h-damaged-resumed=ran 1 0 0 damaged-resting:credential-damaged | interval completed |  | processed 1 | interval completed | ",
+  "h-damaged-resumed-stands=damaged-resting 1.1.1 terminal, never | damaged-resting 1.1.1 terminal, never",
+  "h-damaged-again=ran 0 0 0 | interval completed |  | processed 0 | interval completed | ",
+  "h-damaged-renewed=ran 1 1 1 | interval completed | damaged-resting | processed 1 | interval completed | damaged-resting",
+  "h-damaged-renewed-stands=damaged-resting 3.1.0 succeeded, before they end | damaged-resting 3.1.0 succeeded, before they end",
   "h-elsewhere=ran 1 0 0 | interval completed |  | processed 0 | interval completed | ",
   "h-elsewhere-stands=elsewhere 1.1.0 never, now | elsewhere 1.1.1 never, held, now",
   "i-unscheduled=ran 2 2 1 | interval completed | overdue | processed 2 | interval completed | overdue",
   "i-stands=earlier 2.1.0 never, before they end; grantless 2.1.1 retryable, 60 s after it failed; overdue 3.1.0 succeeded, before they end; resting 2.1.0 never, before they end; short 2.1.0 terminal, never; short-resting unscheduled, never | earlier 2.1.0 never, before they end; grantless 2.1.1 retryable, 60 s after it failed; overdue 3.1.0 succeeded, before they end; resting 2.1.0 never, before they end; short 2.1.0 terminal, never; short-resting unscheduled, never",
   "i-unreadable=ran 1 1 1 unreadable:credential-unreadable | interval completed | behind | failed | interval unfinished | behind",
+  "i-damaged=ran 0 0 0 unmade:credential-damaged | interval completed |  | processed 0 | interval completed | ",
+  "i-damaged-stands=unmade 2.1.0 terminal, never; unmade-resting unscheduled, never | unmade 2.1.0 terminal, never; unmade-resting unscheduled, never",
+  "i-damaged-resumed=ran 0 0 0 unmade-resting:credential-damaged | interval completed |  | processed 0 | interval completed | ",
+  "i-damaged-resumed-stands=unmade-resting 2.1.0 terminal, never | unmade-resting 2.1.0 terminal, never",
+  "i-damaged-again=ran 0 0 0 | interval completed |  | processed 0 | interval completed | ",
   "j-killed=killed 1.1.1 never, held, now | refresh-killed",
   "j-killed-held=ran 0 0 0 | interval completed | ",
   "j-killed-lapsed=ran 1 1 0 | interval completed | ",

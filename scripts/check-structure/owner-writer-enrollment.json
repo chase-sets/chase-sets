@@ -1090,6 +1090,17 @@
       "reason": "Run and drift-decision facts are separate streams, not Connection lifecycle events."
     },
     {
+      "file": "bounded-contexts/channels/features/sale-earnings/api/stamp-cost.ts",
+      "symbol": "createStampCost",
+      "sink": "store.appendToStream",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "excluded",
+      "sourceSymbol": "bounded-contexts/channels/features/sale-earnings/api/stamp-cost.ts::createStampCost",
+      "foldTest": "bounded-contexts/channels/features/connections/api/versioned-connection-authority.test.ts::excludes sibling facts and credentials from the canonical Connection fold",
+      "reason": "A seller's stamped letter cost appends to its own per-account stream, not the Connection stream."
+    },
+    {
       "file": "bounded-contexts/channels/features/tcgplayer-csv/api/runtime.ts",
       "symbol": "appendRunEvent",
       "sink": "eventStore.appendToStream",

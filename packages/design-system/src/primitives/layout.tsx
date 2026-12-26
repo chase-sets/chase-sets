@@ -54,6 +54,7 @@ export interface BoxOwnProps extends PropsWithChildren, SystemProps {
 
 export type BoxProps<TTarget extends ElementType = "div"> = PolymorphicProps<TTarget, BoxOwnProps>;
 
+/** Plain container for any element, with padding, gap and text alignment from the shared tokens. */
 export const Box = forwardRef(function Box(
   {
     as,
@@ -94,6 +95,7 @@ export const Box = forwardRef(function Box(
 
 export type LayoutWidth = "narrow" | "content" | "wide" | "expanded" | "full";
 
+/** The maximum-width class for each named page width. */
 export const layoutWidthClasses: Record<LayoutWidth, string> = {
   narrow: "max-w-3xl",
   content: "max-w-5xl",
@@ -113,6 +115,7 @@ export interface StackOwnProps extends PropsWithChildren {
 
 export type StackProps<TTarget extends ElementType = "div"> = PolymorphicProps<TTarget, StackOwnProps>;
 
+/** Flex column, or row, with token spacing between its children. */
 export const Stack = forwardRef(function Stack(
   {
     children,
@@ -154,6 +157,7 @@ export interface InlineProps extends PropsWithChildren, Omit<FrameProps, "childr
   wrap?: boolean;
 }
 
+/** Row of items with token spacing that wraps by default. */
 export function Inline({ children, gap = 3, align = "center", wrap = true, ...rest }: InlineProps) {
   return (
     <div {...rest} className={cx("flex", wrap && "flex-wrap", resolveAlignClass(align), resolveSystemProps({ gap }))}>
@@ -166,6 +170,7 @@ export interface ClusterProps extends InlineProps {
   justify?: ResponsiveValue<JustifyValue>;
 }
 
+/** Full-width wrapping row that spreads its items apart by default. */
 export function Cluster({ children, justify = "between", gap = 3, align = "center", ...rest }: ClusterProps) {
   return (
     <div
@@ -250,6 +255,7 @@ const gridStackAlignClasses: Record<NonNullable<GridProps["stackUntil"]>, string
   lg: "min-w-0 lg:items-start",
 };
 
+/** Grid with a column count for each breakpoint, or explicit tracks that can stack on small screens. */
 export function Grid({
   children,
   columns = { base: 1, md: 2, xl: 3 },
@@ -328,6 +334,7 @@ function resolveAutoGridWidthClass(value: ResponsiveValue<AutoGridMinItemWidth>)
   return resolveResponsiveClass(value, autoGridWidthClasses);
 }
 
+/** Grid that fits as many equal columns as the width allows, none narrower than `minItemWidth`. */
 export function AutoGrid({ children, minItemWidth = "md", gap = 4, ...rest }: AutoGridProps) {
   return (
     <div {...rest} className={cx("grid", resolveAutoGridWidthClass(minItemWidth), resolveSystemProps({ gap }))}>
@@ -375,6 +382,7 @@ function resolveFlexItemMinWidthClass(value: ResponsiveValue<FlexItemMinWidth>):
   return resolveResponsiveClass(value, flexItemMinWidthClasses);
 }
 
+/** Child of a flex row that can grow and keep a minimum width. */
 export function FlexItem({ children, minWidth = "none", grow = false, ...rest }: FlexItemProps) {
   return (
     <div {...rest} className={cx("max-w-full", grow && "flex-1", resolveFlexItemMinWidthClass(minWidth))}>
@@ -385,6 +393,7 @@ export function FlexItem({ children, minWidth = "none", grow = false, ...rest }:
 
 export type InsetProps<TTarget extends ElementType = "div"> = BoxProps<TTarget>;
 
+/** Bordered, recessed box for supporting content inside a card or panel. */
 export const Inset = forwardRef(function Inset(
   {
     children,
@@ -428,6 +437,7 @@ const centerAxisClasses: Record<NonNullable<CenterProps["axis"]>, string> = {
   vertical: "items-center",
 };
 
+/** Centers its content on one axis or both. */
 export function Center({ children, inline = false, axis = "both", ...rest }: CenterProps) {
   return (
     <div {...rest} className={cx(inline ? "inline-flex" : "flex", centerAxisClasses[axis])}>
@@ -514,6 +524,7 @@ type SurfaceRole = Exclude<SurfaceElevation, SurfaceChromeElevation | "elevated"
 
 export type SurfaceProps<TTarget extends ElementType = "div"> = PolymorphicProps<TTarget, SurfaceOwnProps>;
 
+/** Border, fill and text classes for each status tone. */
 export const surfaceSemanticToneClasses: Record<SurfaceSemanticTone, string> = {
   neutral: "border-muted bg-surface-2 text-secondary",
   info: "border-info-soft bg-info-soft text-info",
@@ -664,6 +675,7 @@ export interface DividerProps extends Omit<ComponentProps<typeof SeparatorPrimit
   decorative?: boolean;
 }
 
+/** Horizontal or vertical rule; decorative by default, so assistive technology skips it. */
 export function Divider({ orientation = "horizontal", decorative = true, ...rest }: DividerProps) {
   return (
     <SeparatorPrimitive
@@ -677,6 +689,7 @@ export function Divider({ orientation = "horizontal", decorative = true, ...rest
 
 export interface VisuallyHiddenProps extends PropsWithChildren, Omit<FrameProps, "children"> {}
 
+/** Text for assistive technology only. */
 export function VisuallyHidden({ children, ...rest }: VisuallyHiddenProps) {
   return (
     <span {...rest} className="sr-only">

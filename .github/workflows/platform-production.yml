@@ -2274,107 +2274,31 @@ jobs:
             --release-commit "$RELEASE_COMMIT" --image-digest "$RELEASE_IMAGE_DIGEST" \
             --status-out artifacts/agent-grant-revocation/staging/prepare-status.json
 
-          catalog_asset_public_base_url="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_public_base_url)"
-          catalog_asset_s3_bucket="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_bucket)"
-          catalog_asset_s3_endpoint="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_endpoint)"
-          catalog_asset_s3_region="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_region)"
-          if [ -z "$catalog_asset_public_base_url" ] || [ -z "$catalog_asset_s3_bucket" ] || [ -z "$catalog_asset_s3_endpoint" ] || [ -z "$catalog_asset_s3_region" ]; then
-            echo "Staging catalog asset runtime env outputs are required before Kubernetes deploy." >&2
-            exit 1
-          fi
-
-          # Per-domain base URLs come from Terraform's environment-domain
-          # outputs. The DOKS Helm chart bakes these as ""
-          # (see envValueDefaults in render-platform-helm-values.mjs), so without
-          # threading them the DOKS public app falls back to the hardcoded
-          # production canonical origin (https://chasesets.com) on staging.
-          landing_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -raw landing_domain)"
-          marketplace_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -json marketplace_domains | jq -r 'first(.[]) // empty')"
-          if [ -z "$landing_domain" ]; then
-            echo "Staging landing domain output is required before Kubernetes deploy." >&2
-            exit 1
-          fi
-
-          # Optional provider endpoint/origin overrides are only passed when set:
-          # the deploy script fails closed on empty --runtime-env values, and the
-          # Helm chart env defaults carry the canonical posture when a repository
-          # variable is unset (mirrors platform-pr.yml).
-          optional_runtime_env=()
-          add_optional_runtime_env() {
-            if [ -n "$2" ]; then
-              optional_runtime_env+=(--runtime-env "$1=$2")
-            fi
-          }
-          add_optional_runtime_env "CHASE_SETS_MARKETPLACE_ORIGIN" "${marketplace_domain:+https://${marketplace_domain}}"
-          add_optional_runtime_env "SES_AWS_REGION" "${TF_VAR_ses_aws_region:-}"
-          add_optional_runtime_env "SES_FROM_EMAIL" "${TF_VAR_ses_from_email:-}"
-          add_optional_runtime_env "SES_CONFIGURATION_SET_NAME" "${TF_VAR_ses_configuration_set_name:-}"
-          add_optional_runtime_env "STRIPE_API_BASE_URL" "${TF_VAR_stripe_api_base_url:-}"
-          add_optional_runtime_env "EASYPOST_API_BASE_URL" "${TF_VAR_easypost_api_base_url:-}"
-
-          admin_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -raw admin_domain)"
-          test -n "$admin_domain"
-          ingress_nodes="$(kubectl -n ingress-nginx get pods -l app.kubernetes.io/component=controller -o json \
-            | jq -ce '[.items[] | select(.status.phase == "Running") | .spec.nodeName] | unique | select(length > 0)')"
-          ingress_pod_cidrs="$(kubectl get nodes -o json | jq -er --argjson nodes "$ingress_nodes" \
-            '.items as $items | [
-              $nodes[] as $name
-              | ($items | map(select(.metadata.name == $name)) | first)
-              | (.spec.podCIDRs // [] | map(select(type == "string" and length > 0))) as $cidrs
-              | .metadata.annotations["network.cilium.io/ipv4-pod-cidr"] as $cilium_cidr
-              | if ($cidrs | length) > 0 then $cidrs[]
-                elif ($cilium_cidr | type == "string" and length > 0) then $cilium_cidr
-                else error("Missing pod CIDR for ingress node: \($name)")
-                end
-            ] | unique | select(length > 0) | join(",")')"
-
-          # admin-corten serves admin.staging, so with no admin image the deploy script fails.
-          corten_image_args=()
-          if [ -n "$CORTEN_ADMIN_IMAGE" ]; then
-            corten_image_args+=(--corten-admin-image "$CORTEN_ADMIN_IMAGE")
-          else
-            echo "::warning title=Corten admin pilot::No Corten admin image was built for this release."
-          fi
-          # The same for the marketplace: marketplace-corten serves marketplace.staging, so with no image the
-          # deploy script fails.
-          if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then
-            corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")
-          else
-            echo "::warning title=Corten marketplace pilot::No Corten marketplace image was built for this release."
-          fi
-          # The same for the public app: public-corten serves www.staging, so with no image the deploy script fails.
-          if [ -n "${CORTEN_PUBLIC_IMAGE:-}" ]; then
-            corten_image_args+=(--corten-public-image "$CORTEN_PUBLIC_IMAGE")
-          else
-            echo "::warning title=Corten public pilot::No Corten public image was built for this release."
-          fi
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          runtime_env_reader="$RUNNER_TEMP/staging-runtime-env"
+          mkdir -p "$runtime_env_reader"
+          git archive "$GITHUB_SHA" scripts/staging-runtime-env.mjs | tar -x -C "$runtime_env_reader"
+          cd "$runtime_env_reader"
+          node scripts/staging-runtime-env.mjs "$GITHUB_WORKSPACE" > options
+          mapfile -d '' -t runtime_env < options
 
           # Keep the deploy-critical pre-upgrade hook aligned with production:
           # only schemas and the two long-lived bootstrap profiles belong there.
           # Scenario data is reconciled after this rollout by a separate Job,
           # while the worker fleet is available to drain projections.
+          cd "$GITHUB_WORKSPACE"
           pnpm run platform:kubernetes-deployment -- deploy \
             --image "$PLATFORM_IMAGE_REF" \
-            "${corten_image_args[@]}" \
+            --corten-admin-image "$CORTEN_ADMIN_IMAGE" \
+            --corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE" \
+            --corten-public-image "$CORTEN_PUBLIC_IMAGE" \
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --image-pull-secret chase-sets \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=staging" \
-            --runtime-env "ADMIN_WEB_ORIGIN=https://${admin_domain}" \
-            --runtime-env "PROXIES=${ingress_pod_cidrs}" \
-            --runtime-env "OBSERVABILITY_ENABLED=${TF_VAR_observability_enabled:-true}" \
             --runtime-env "CATALOG_PROVIDER_SEND_WINDOW_ENABLED=${{ inputs.catalog_provider_send_window_enabled == true && 'true' || 'false' }}" \
             --runtime-env "CHASE_SETS_RUNTIME_PROFILE=public" \
             --runtime-env "PLATFORM_DATA_PROFILES=critical-bootstrap,catalog-integration-bootstrap" \
-            --runtime-env "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS=${TF_VAR_admin_google_workspace_hosted_domains:-}" \
-            --runtime-env "CHASE_SETS_PUBLIC_ORIGIN=https://${landing_domain}" \
-            --runtime-env "NOTIFICATION_EMAIL_PROVIDER=${TF_VAR_notification_email_provider:-noop}" \
-            --runtime-env "STRIPE_CONNECT_ACCOUNTS_API=${TF_VAR_stripe_connect_accounts_api:-v2}" \
-            --runtime-env "EASYPOST_MODE=${TF_VAR_easypost_mode:-test}" \
-            --runtime-env "CATALOG_ASSET_PUBLIC_BASE_URL=${catalog_asset_public_base_url}" \
-            --runtime-env "CATALOG_ASSET_S3_BUCKET=${catalog_asset_s3_bucket}" \
-            --runtime-env "CATALOG_ASSET_S3_ENDPOINT=${catalog_asset_s3_endpoint}" \
-            --runtime-env "CATALOG_ASSET_S3_REGION=${catalog_asset_s3_region}" \
-            "${optional_runtime_env[@]}" \
+            "${runtime_env[@]}" \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release "$CHASE_SETS_HELM_RELEASE" \
             --rollouts-enabled "$ARGO_ROLLOUTS_ENABLED" \

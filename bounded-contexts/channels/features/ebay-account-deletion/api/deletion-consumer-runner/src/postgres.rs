@@ -672,7 +672,7 @@ async fn refresh_token(
     let now = since.map_err(|_| Error::State)?.as_millis();
     let now = i64::try_from(now).map_err(|_| Error::State)?;
     let tokens = keyring.open(&credential.envelope, &credential.sealed);
-    Ok(tokens.and_then(|tokens| {
+    Ok(tokens.ok().and_then(|tokens| {
         let token = tokens.refresh_token(now)?;
         Some(Zeroizing::new(token.to_owned()))
     }))

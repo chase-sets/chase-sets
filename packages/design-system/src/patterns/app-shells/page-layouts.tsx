@@ -9,6 +9,7 @@ export interface PageProps extends Omit<HTMLAttributes<HTMLDivElement>, "classNa
   width?: LayoutWidth;
 }
 
+/** Page column with the shared width, padding and vertical rhythm. */
 export function Page({ children, width = "full", ...rest }: PageProps) {
   return (
     <div
@@ -30,6 +31,7 @@ export interface PageHeaderProps extends Omit<HTMLAttributes<HTMLDivElement>, "c
   actions?: ReactNode;
 }
 
+/** The page's first-level heading, with an optional eyebrow, description and actions. */
 export function PageHeader({ eyebrow, title, description, actions, ...rest }: PageHeaderProps) {
   return (
     <div {...rest} className="flex min-w-0 max-w-full flex-col gap-4 md:flex-row md:items-end md:justify-between">
@@ -57,6 +59,7 @@ export type PageSectionProps =
   | (PageSectionBaseProps & { actions?: never })
   | (PageSectionBaseProps & { title: ReactNode; actions: ReactNode });
 
+/** Section with a second-level heading, an optional description and actions; actions need a title beside them. */
 export function PageSection({ title, description, actions, children, ...rest }: PageSectionProps) {
   const header = title ? (
     <div className="max-w-4xl space-y-2">

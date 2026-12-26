@@ -1704,6 +1704,7 @@ function executeStep(step, env = {}) {
         merge-base) return "\${ANCESTRY_STATUS:-0}" ;;
       esac
     }
+    tar() { cat >/dev/null; }
     terraform() { printf 'synthetic\\n'; }
     kubectl() {
       trace kubectl "$@"
@@ -1742,6 +1743,9 @@ function executeStep(step, env = {}) {
         GITHUB_OUTPUT: join(directory, "output"),
         GITHUB_ENV: join(directory, "env"),
         GITHUB_STEP_SUMMARY: join(directory, "summary"),
+        GITHUB_SHA: "a".repeat(40),
+        GITHUB_WORKSPACE: directory,
+        RUNNER_TEMP: directory,
         TRACE: join(directory, "trace"),
         ...env,
       },

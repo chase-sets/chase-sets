@@ -3,6 +3,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use chase_sets_projection_runner::Fact;
 use ring::{
     aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
+    digest,
     rand::{SystemRandom, generate},
 };
 use serde_json::{Value, json};
@@ -16,12 +17,21 @@ mod sending;
 const PROVIDER_TS: &str = include_str!("../../provider.ts");
 const CONFIGURATION_TS: &str = include_str!("../../../domain/configuration.ts");
 const CODECS_TS: &str = include_str!("../../../../credentials/domain/codecs.ts");
+const CREDENTIALS_TS: &str = include_str!("../../../../credentials/api/runtime.ts");
 const OAUTH_TS: &str = include_str!("../../../domain/oauth.ts");
 const AT: &str = "2026-12-24T00:00:00.000Z";
 
 /// Text without its line breaks and indentation.
 fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn sha256(text: &str) -> String {
+    let hash = digest::digest(&digest::SHA256, text.as_bytes());
+    hash.as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn set_up(environment: Environment, values: [Option<&str>; 3], enabled: bool) -> String {
@@ -478,21 +488,22 @@ fn a_credential_opens_only_as_it_was_sealed() {
     );
 
     let ours = ring(&[("key-1", &key)]);
-    assert!(ours.open(&envelope(), &sealed(11, tag.as_ref())).is_none());
-    assert!(
-        ours.open(&envelope(), &sealed(12, &tag.as_ref()[..15]))
-            .is_none()
-    );
+    let why = |keyring: &Keyring, envelope: &Envelope, sealed: &Sealed| {
+        keyring.open(envelope, sealed).err().unwrap()
+    };
     let mut changed = tag.as_ref().to_vec();
     changed[0] ^= 1;
-    assert!(ours.open(&envelope(), &sealed(12, &changed)).is_none());
+    for wrong in [
+        sealed(11, tag.as_ref()),
+        sealed(12, &tag.as_ref()[..15]),
+        sealed(12, &changed),
+    ] {
+        assert_eq!(why(&ours, &envelope(), &wrong), Closed::Unavailable);
+    }
     for keys in [("key-1", &other), ("key-2", &key)] {
         let keyring = ring(&[(keys.0, keys.1)]);
-        assert!(
-            keyring
-                .open(&envelope(), &sealed(12, tag.as_ref()))
-                .is_none()
-        );
+        let whole = sealed(12, tag.as_ref());
+        assert_eq!(why(&keyring, &envelope(), &whole), Closed::Unavailable);
     }
     let changes: [fn(&mut Envelope); 9] = [
         |e| e.row_id.push('2'),
@@ -508,11 +519,64 @@ fn a_credential_opens_only_as_it_was_sealed() {
     for change in changes {
         let mut moved = envelope();
         change(&mut moved);
-        assert!(ours.open(&moved, &sealed(12, tag.as_ref())).is_none());
+        let whole = sealed(12, tag.as_ref());
+        assert_eq!(why(&ours, &moved, &whole), Closed::Unavailable);
     }
     assert!(flat(CODECS_TS).contains(
         "JSON.stringify([ value.version, value.rowId, value.kind, value.providerKey, value.environment, value.accountId, value.connectionId, value.payloadFormat, value.tokenGeneration, value.envelopeRevision, value.keyId, value.createdAt, value.updatedAt, ])"
     ));
+}
+
+#[test]
+fn a_credential_is_damaged_only_where_no_key_cures_it() {
+    let (ours, other) = (key(), key());
+    let ring = |key: &[u8]| Keyring::read(Some(&keyring("key-1", &[("key-1", key)])));
+    let ring = |key: &[u8]| ring(key).unwrap().unwrap();
+    let sealed = |contents: &[u8]| {
+        let nonce: [u8; 12] = generate(&SystemRandom::new()).unwrap().expose();
+        let mut ciphertext = contents.to_vec();
+        let tag = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &ours).unwrap())
+            .seal_in_place_separate_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::from(envelope().aad()),
+                &mut ciphertext,
+            )
+            .unwrap();
+        Sealed {
+            iv: nonce.to_vec(),
+            ciphertext,
+            tag: tag.as_ref().to_vec(),
+        }
+    };
+    let why = |key: &[u8], sealed: &Sealed| ring(key).open(&envelope(), sealed).err();
+    // What opens and holds no tokens. With another key nothing is known of it.
+    let foreign = sealed(b"synthetic-no-tokens");
+    assert_eq!(why(&ours, &foreign), Some(Closed::Damaged));
+    assert_eq!(why(&other, &foreign), Some(Closed::Unavailable));
+    // An impossible length, whichever key is here.
+    for length in [0, 32769] {
+        let impossible = sealed(&vec![b'a'; length]);
+        assert_eq!(why(&ours, &impossible), Some(Closed::Damaged));
+        assert_eq!(why(&other, &impossible), Some(Closed::Damaged));
+    }
+    let longest = sealed(&vec![b'a'; 32768]);
+    assert_eq!(why(&other, &longest), Some(Closed::Unavailable));
+    assert!(flat(CREDENTIALS_TS).contains(
+        "if (row.ciphertext.length < 1 || row.ciphertext.length > 32768) throw new ChannelCredentialError(\"damaged\"); let bytes: Buffer; try { const key = keys.get(row.keyId); if (!key) throw new Error(); bytes = openSecretEnvelope(key, encodeEnvelopeAad(metadata(row)), row); } catch { throw new ChannelCredentialError(\"unavailable\"); } try { decodeTokenSet(bytes); return bytes; } catch { bytes.fill(0); throw new ChannelCredentialError(\"damaged\"); }"
+    ));
+}
+
+/// A token set that only one runtime reads would have healthy sellers asked to renew
+/// their access.
+#[test]
+fn a_token_set_is_what_the_incumbent_takes_it_for() {
+    let codecs = flat(CODECS_TS);
+    let from = codecs.find("function closed(").unwrap();
+    let to = codecs.find("export function encodeEnvelopeAad(").unwrap();
+    assert_eq!(
+        sha256(&codecs[from..to]),
+        "e281ae8fbcff4bf5d232a7722da56083b6b639aa4aa79ea5154bad91e6b18fdd"
+    );
 }
 
 #[test]
@@ -536,9 +600,9 @@ fn a_credential_is_sealed_again_for_its_row_with_the_active_key() {
         };
         assert!(after == expected);
         assert_eq!((sealed.iv.len(), sealed.tag.len()), (12, 16));
-        let opened = ring.open(&after, &sealed).unwrap();
+        let opened = ring.open(&after, &sealed).ok().unwrap();
         assert_eq!(opened.encode(), tokens.encode());
-        assert!(ring.open(&envelope(), &sealed).is_none());
+        assert!(ring.open(&envelope(), &sealed).is_err());
         // Never twice with one nonce.
         let again = ring.reseal(&envelope(), &before, tokens, at).unwrap();
         assert_ne!(again.1.iv, sealed.iv);
@@ -642,7 +706,6 @@ mod closing {
         "../../../../../../../infrastructure/event-core-postgres/configuration-epoch.ts"
     );
     const BINDING_TS: &str = include_str!("../../../read-model/binding.ts");
-    const CREDENTIALS_TS: &str = include_str!("../../../../credentials/api/runtime.ts");
     const CONNECTION_TS: &str = include_str!("../../runtime.ts");
 
     #[test]
