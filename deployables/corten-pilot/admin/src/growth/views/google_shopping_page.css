@@ -76,6 +76,11 @@
   align-items: center;
   min-height: 1.5rem;
 }
+@media not (--wide) {
+  .links a {
+    min-height: 2.75rem;
+  }
+}
 .facts {
   display: grid;
   gap: var(--space-2) var(--space-4);
