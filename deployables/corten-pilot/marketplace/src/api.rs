@@ -9386,7 +9386,9 @@ pub struct AccountPayment {
     pub payment_method_category: Option<String>,
     pub currency_code: String,
     pub processor_name: String,
-    pub processor_payment_reference: String,
+    /// None while Payments has no provider payment to name: it is still asking for one, or the
+    /// provider refused to make it. The kind is None with it.
+    pub processor_payment_reference: Option<String>,
     /// The provider's client secret: `cs_..` for a Checkout Session (Stripe's Checkout Elements),
     /// `pi_.._secret_..` for a Payment Intent (the Payment Element).
     pub processor_client_secret: Option<String>,
@@ -9394,7 +9396,7 @@ pub struct AccountPayment {
     pub processor_status: String,
     pub processor_publishable_key: Option<String>,
     /// `checkout-session`, `payment-intent` or `balance-credit`.
-    pub processor_payment_kind: String,
+    pub processor_payment_kind: Option<String>,
     pub saved_checkout_instrument_id: Option<String>,
     pub source_context: Option<String>,
     pub source_reference_id: Option<String>,

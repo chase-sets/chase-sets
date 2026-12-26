@@ -9,7 +9,7 @@ use crate::{
     item::{STREAM, State},
     lifecycle::{self, Action, CHOOSE_ONE, Subject},
     progress,
-    selection::{ITEMS, List, Selection},
+    selection::{ITEMS, List, Selection, total},
     unique, whole_result,
 };
 use chase_sets_projection_runner::{
@@ -70,7 +70,8 @@ pub(super) async fn begun(held: &mut Held<'_, '_>) -> Result<bool, Halt> {
     let rows = held.query(&statement, &[&held.job().id]).await?;
     let begun: bool = get(rows.first().ok_or(Error::State)?, 0)?;
     if !begun {
-        held.save(&progress("running", 0, 1), None).await?;
+        let total = total(&held.job().payload);
+        held.save(&progress("running", 0, total), None).await?;
     }
     Ok(begun)
 }
@@ -213,7 +214,9 @@ impl<'a> Whole<'a> {
             Task::Change(_, action) => whole_result(action.name, "ids", candidates),
             Task::Edit(operation) => whole_result(operation.action(), "item_ids", candidates),
         };
-        let ended = held.complete(&progress("completed", 1, 1), &result).await?;
+        let total = total(&held.job().payload);
+        let done = progress("completed", total, total);
+        let ended = held.complete(&done, &result).await?;
         Ok(Some(ended))
     }
 

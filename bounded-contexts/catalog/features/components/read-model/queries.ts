@@ -6,6 +6,7 @@ import {
   type PgQueryable,
 } from "@chase-sets/event-core-postgres";
 import type { BulkLifecycleRow } from "../../../support/runtime-support/bulk-lifecycle";
+import { catalogFilteredIdsSql } from "../../../support/runtime-support/filtered-ids";
 import { catalogIsoUtcListSql } from "../../../support/runtime-support/iso-utc-timestamp";
 
 export type ComponentRow = Readonly<{
@@ -40,10 +41,7 @@ export type ComponentListParams = ListParams &
     hasDimensionRules?: string;
   }>;
 
-export async function listComponents(
-  db: PgQueryable,
-  params: ComponentListParams = {},
-): Promise<ListResult<ComponentRow>> {
+function componentListQuery(params: ComponentListParams) {
   const extraConditions: string[] = [];
 
   if (params.hasFieldRules === "true") {
@@ -58,7 +56,14 @@ export async function listComponents(
     extraConditions.push("jsonb_array_length(dimension_rules) = 0");
   }
 
-  const query = buildFilteredQuery("catalog_components", params, ["key", "name"], "key ASC", extraConditions);
+  return buildFilteredQuery("catalog_components", params, ["key", "name"], "key ASC", extraConditions);
+}
+
+export async function listComponents(
+  db: PgQueryable,
+  params: ComponentListParams = {},
+): Promise<ListResult<ComponentRow>> {
+  const query = componentListQuery(params);
   return executeListQuery<ComponentRow>(
     db,
     query.countSql,
@@ -69,8 +74,12 @@ export async function listComponents(
 }
 
 export async function listComponentIds(db: PgQueryable, params: ComponentListParams = {}): Promise<string[]> {
-  const result = await listComponents(db, { ...params, limit: undefined, offset: undefined });
-  return result.items.map((row) => row.component_id);
+  const query = componentListQuery(params);
+  const result = await db.query<Pick<ComponentRow, "component_id">>(
+    catalogFilteredIdsSql(query.listSql, "component_id"),
+    query.countValues,
+  );
+  return result.rows.map((row) => row.component_id);
 }
 
 export async function listComponentBulkRows(

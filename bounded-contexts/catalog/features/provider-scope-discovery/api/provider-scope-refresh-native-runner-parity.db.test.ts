@@ -631,6 +631,19 @@ it.skipIf(!config)(
         }
         return { ...world, [address]: { body } };
       };
+      /** Answers in which each set of MTGJSON's list says something of `n`. */
+      const resized = (world: World, n: number) =>
+        edited(
+          { ...world, [lists.mtgjson]: listed[lists.mtgjson]! },
+          lists.mtgjson,
+          ['"totalSetSize":295', `"totalSetSize":${n}`],
+          ['"302"', `"${n}"`],
+          ['"totalSetSize":0,', `"totalSetSize":${n},`],
+          ['"type":"expansion"', `"type":"expansion ${n}"`],
+          ['"b":1.50', `"b":${n}`],
+          ['"totalSetSize":2.50', `"totalSetSize":${n}`],
+          ['"type":null', `"type":"${n}"`],
+        );
       /** Answers with something done before a provider gives its list. */
       const before = (world: World, provider: Provider, first: () => Promise<unknown>): World => ({
         ...world,
@@ -784,8 +797,15 @@ it.skipIf(!config)(
         const sixty = Array.from({ length: 60 }, (_, n) =>
           JSON.stringify({ code: `s${n}`, name: `Set ${n}`, released_at: "2026-01-01", card_count: n }),
         ).join(",");
-        let revised = edited(listed, lists.mtgjson, ["5.2.2+20261224", "5.2.2+20261225"]);
-        revised = edited(revised, lists.lorcanajson, ["2026-12-20T10", "2026-12-21T10"]);
+        let revised = resized(listed, 301);
+        revised = edited(
+          revised,
+          lists.lorcanajson,
+          ['"type":"quest"', '"type":"quests"'],
+          ['"type":"expansion"', '"type":"set"'],
+          ['"many"', '"5"'],
+          ['"name":""', '"name":"","type":"promo"'],
+        );
         revised = edited(revised, lists.ygoprodeck, ['"num_of_cards":126', '"num_of_cards":127'], ['"44"', '"45"']);
         revised = edited(
           revised,
@@ -813,6 +833,12 @@ it.skipIf(!config)(
         await both("c-changed");
         await due(...seconds);
         await both("c-changed-second");
+        // A newer file alone changes none of its options.
+        revised = edited(revised, lists.mtgjson, ["5.2.2+20261224", "5.2.2+20261225"]);
+        revised = edited(revised, lists.lorcanajson, ['"2.3.4"', '"2.3.5"'], ["2026-12-20T10", "2026-12-21T10"]);
+        providers.says(revised);
+        await due("mtgjson", "lorcanajson");
+        await both("c-newer-file");
         // An option that is listed no more is kept, and one under its code is taken for the same scope.
         revised = edited(revised, lists.ygoprodeck, ['"set_name":"Undated"', '"set_name":"Dated"']);
         providers.says(revised);
@@ -885,9 +911,11 @@ it.skipIf(!config)(
         await due("mtgjson");
         await alone("e-unknown", { settings: unknown });
         await itself("e-unknown-incumbent", unknown);
-        await due("lorcast");
-        const units = "lorcast:lorcana:set:reference-data";
-        await alone("e-unit", { settings: { CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_UNITS_DISABLED: units } });
+        // One unit of a provider, and the only one of another.
+        await under("units", {
+          CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_UNITS_DISABLED:
+            "lorcast:lorcana:set:reference-data,mtgjson:mtg:single-card:reference-data",
+        });
         await under("open", {
           CATALOG_INTEGRATION_PROVIDER_OPTION_QUERIES: "open",
           CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS: "none",
@@ -961,13 +989,12 @@ it.skipIf(!config)(
         await alone("g-after-killed");
         await due("ygoprodeck", "ygojson");
         await both("g-both-again");
-        // An operator's run that starts meanwhile is the newer one. The native job leaves it on record.
+        // An operator's run that starts meanwhile is the newer one, and stays on record.
         const manually = () =>
           services(running).providerScopeDiscovery.runProviderRefreshNow({ providerKey: "ygoprodeck", context });
         providers.says(before(changed, "ygoprodeck", manually));
         await due("ygoprodeck");
-        await alone("g-operator");
-        await itself("g-operator-incumbent");
+        await both("g-operator");
         note(
           "g-operator-recorded",
           await lastRun(ours, "ygoprodeck", "last_run_triggered_by"),
@@ -1052,22 +1079,38 @@ it.skipIf(!config)(
         expect(stored).toHaveLength(1);
         await onBoth(`UPDATE ${profile} SET profile_json=profile_json-'optionQueries' ${ygojson}`);
         await due("ygojson", "ygoprodeck");
-        await alone("i-profile");
+        await both("i-profile", { reworded: ["ygojson"] });
         await onBoth(`UPDATE ${profile} SET profile_json=$1::text::jsonb ${ygojson}`, [stored[0]?.json]);
         // An option commits with its mappings, so the next pass proposes what this one could not.
         providers.says(
           edited(changed, lists.ygojson, ['{"id":"0003"}', '{"id":"0003"},{"id":"0005","name":{"en":"Fifth"}}']),
         );
-        await onBoth("ALTER TABLE catalog_scope_record_proposals RENAME TO gone");
+        await onBoth("ALTER TABLE catalog_scope_record_proposals ADD CONSTRAINT refused CHECK (false) NOT VALID");
         await due("ygojson");
-        await alone("i-no-proposals");
-        await onBoth("ALTER TABLE gone RENAME TO catalog_scope_record_proposals");
+        await both("i-no-proposals", { reworded: ["ygojson"] });
+        await onBoth("ALTER TABLE catalog_scope_record_proposals DROP CONSTRAINT refused");
         await due("ygojson");
-        await alone("i-proposals");
-        // The other side has its turn too, so that both go on from the same rows.
-        await begins(theirs);
-        await incumbent(theirs);
-        heard();
+        await both("i-proposals");
+        // A batch that met another transaction's changes is stored again, up to three times in all.
+        const conflicts = async (often: number) => {
+          await onBoth(`CREATE SEQUENCE conflicts;
+            GRANT USAGE ON SEQUENCE conflicts TO scope_refresh_target_writer;
+            CREATE FUNCTION conflict() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN
+              IF nextval(''conflicts'')<=${often} THEN RAISE EXCEPTION ''met another'' USING ERRCODE=''40P01''; END IF;
+              RETURN NULL; END';
+            CREATE TRIGGER conflict BEFORE INSERT ON catalog_provider_scope_observations FOR EACH STATEMENT EXECUTE FUNCTION conflict()`);
+          await due("ygojson");
+          await both("i-conflicts-" + often, { reworded: often > 2 ? ["ygojson"] : [] });
+          const tries = await Promise.all(
+            sides.map(({ db }) => all(db, "SELECT last_value::int AS tries FROM conflicts")),
+          );
+          note(`i-conflicts-${often}-tries`, ...tries.map(([row]) => String(row?.tries)));
+          await onBoth(
+            "DROP TRIGGER conflict ON catalog_provider_scope_observations; DROP FUNCTION conflict(); DROP SEQUENCE conflicts",
+          );
+        };
+        await conflicts(2);
+        await conflicts(3);
         await onBoth(
           "TRUNCATE catalog_provider_scope_observations,catalog_scope_record_proposals,catalog_provider_option_query_cache,event_store_events,event_store_streams CASCADE",
         );
@@ -1079,9 +1122,8 @@ it.skipIf(!config)(
         console.info("i: refused reads and writes");
 
         // A host given Catalog as a wake context wakes whoever waits for what it appended, as the incumbent does.
-        let day = 26;
-        const nextDay = () =>
-          providers.says(edited(changed, lists.mtgjson, ["5.2.2+20261225", `5.2.2+202612${day++}`]));
+        let size = 301;
+        const grows = () => providers.says(resized(changed, ++size));
         /** What a pass said to its waiters, each wake naming one event it appended, and all of them named. */
         const woken = async (side: Side, work: () => Promise<string>) => {
           const positions =
@@ -1110,7 +1152,7 @@ it.skipIf(!config)(
           expect(said).toHaveLength(fresh.length);
           return { ran, said };
         };
-        nextDay();
+        grows();
         await due("mtgjson");
         const mine = await woken(ours, () => probe.run({ wakes: true }));
         const other = await woken(theirs, () => incumbent(theirs));
@@ -1127,7 +1169,7 @@ it.skipIf(!config)(
         // Both workers know the job during a handover, and each goes on from what the other kept.
         await news();
         for (const turn of ["native", "incumbent", "native-again"]) {
-          nextDay();
+          grows();
           await due(...firsts);
           await begins(ours);
           const passes = [() => probe.run(), () => incumbent(ours)];
@@ -1192,8 +1234,9 @@ const RECEIPTS: readonly string[] = [
   "b-new=ran 4 4 4 | due 4 failed 0 kept 85 mapped 53 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 50; ygoprodeck succeeded 3 | LEA,LEA>lea exact-id-or-code/auto-accepted; 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; BIG,BIG>cafe normalized-name/auto-accepted; 20 options>new new-canonical-scope/proposed; NEG,NEG>negative accepted-alias/auto-accepted; ODD,3,D23,D23C,É,Q1,P1>new exact-id-or-code/proposed; 😀>new normalized-name/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted; 10,10>whispers exact-id-or-code/auto-accepted; Legend of Blue Eyes White Dragon>lob exact-id-or-code/auto-accepted; base>original exact-id-or-code/auto-accepted; swsh>eighth accepted-alias/auto-accepted; SV>ninth exact-id-or-code/auto-accepted; base1>base normalized-name/auto-accepted; none>none exact-id-or-code/auto-accepted; SV1S>scarlet exact-id-or-code/auto-accepted",
   "b-second=ran 3 3 3 | due 3 failed 0 kept 23 mapped 23 | asked 3 4 | lorcast succeeded 14; scryfall succeeded 5; ygojson succeeded 4 | lea>lea exact-id-or-code/auto-accepted; prm,X,40,nul,Z,0001,0002,0003,4>new new-canonical-scope/proposed; D100,D100>disney exact-id-or-code/auto-accepted; E,É,P1,E,É,P1,Z>new exact-id-or-code/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted",
   "b-unchanged=ran 7 7 7 | due 7 failed 0 kept 108 mapped 0 | asked 17 20 | lorcanajson succeeded 18; lorcast succeeded 14; mtgjson succeeded 14; scryfall succeeded 5; tcgdex succeeded 50; ygojson succeeded 4; ygoprodeck succeeded 3 | no mapping",
-  "c-changed=ran 4 4 4 | due 4 failed 0 kept 85 mapped 19 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 50; ygoprodeck succeeded 3 | 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; 😀,😀>wild normalized-name/auto-accepted; UNL>unl_a exact-id-or-code/proposed; 11 options>new exact-id-or-code/proposed; 2-Player Starter Deck>new normalized-name/proposed",
+  "c-changed=ran 4 4 4 | due 4 failed 0 kept 85 mapped 13 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 50; ygoprodeck succeeded 3 | 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; 😀,😀>wild normalized-name/auto-accepted; UNL>unl_a exact-id-or-code/proposed; ODD,3,D23C,3,D23C>new exact-id-or-code/proposed; 2-Player Starter Deck>new normalized-name/proposed",
   "c-changed-second=ran 3 3 3 | due 3 failed 0 kept 83 mapped 63 | asked 3 4 | lorcast succeeded 14; scryfall succeeded 65; ygojson succeeded 4 | 60 options>new new-canonical-scope/proposed; Z,Z>new exact-id-or-code/proposed; 0002>new normalized-name/proposed",
+  "c-newer-file=ran 2 2 2 | due 2 failed 0 kept 32 mapped 0 | asked 2 4 | lorcanajson succeeded 18; mtgjson succeeded 14 | no mapping",
   "c-renamed=ran 1 1 1 | due 1 failed 0 kept 3 mapped 1 | asked 1 1 | ygoprodeck succeeded 3 | Dated>new exact-id-or-code/proposed",
   "d-refused-0=ran 7 0 0 mtgjson:refresh-failed lorcanajson:refresh-failed lorcast:refresh-failed scryfall:refresh-failed ygoprodeck:refresh-failed ygojson:refresh-failed tcgdex:refresh-failed | due 7 failed 7 kept 0 mapped 0 | asked 7 7 | lorcanajson LorcanaJSON request failed with HTTP 404.; lorcast Lorcast request failed with HTTP 429.; mtgjson MTGJSON request failed with HTTP 503.; scryfall Scryfall /sets failed (HTTP 429).; tcgdex TCGdex option query failed with upstream HTTP 502.; ygojson YGOJSON request failed with HTTP 500.; ygoprodeck YGOPRODeck request failed with HTTP 400. | no mapping",
   "d-refused-1=ran 6 0 0 lorcanajson:refresh-failed lorcast:refresh-failed scryfall:refresh-failed ygoprodeck:refresh-failed ygojson:refresh-failed tcgdex:refresh-failed | due 6 failed 6 kept 0 mapped 0 | asked 6 6 | lorcanajson LorcanaJSON promo grouping '1' collides with a set code.; lorcast Lorcast set payload did not include name.; scryfall Scryfall /sets returned invalid JSON (HTTP 200).; tcgdex TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/series.; ygojson YGOJSON set option is missing id.; ygoprodeck YGOPRODeck request failed: No sets today. | no mapping",
@@ -1217,16 +1260,16 @@ const RECEIPTS: readonly string[] = [
   "d-nothing-ygoprodeck=Cannot read properties of null (reading 'map')",
   'd-twice=ran 1 0 0 ygojson:refresh-failed | due 1 failed 1 kept 0 mapped 0 | asked 1 1 | ygojson Duplicate Provider Scope Observation identity \'["ygojson","ygojson:yugioh:set:reference-data","set","en","0009"]\'. | no mapping',
   "d-mended=ran 7 7 7 | due 7 failed 0 kept 168 mapped 0 | asked 17 20 | lorcanajson succeeded 18; lorcast succeeded 14; mtgjson succeeded 14; scryfall succeeded 65; tcgdex succeeded 50; ygojson succeeded 4; ygoprodeck succeeded 3 | no mapping",
-  "e-adapter=ran 3 1 1 mtgjson:refresh-failed tcgdex:refresh-failed | due 3 failed 2 kept 14 mapped 0 | asked 1 2 | lorcast succeeded 14; mtgjson Provider adapter access is disabled for the configured provider scope.; tcgdex Provider adapter access is disabled for the configured provider scope. | no mapping",
-  "e-emergency=ran 3 0 0 mtgjson:refresh-failed lorcast:refresh-failed tcgdex:refresh-failed | due 3 failed 3 kept 0 mapped 0 | asked 0 0 | lorcast Provider API emergency stop is active for the configured provider scope.; mtgjson Provider API emergency stop is active for the configured provider scope.; tcgdex Provider API emergency stop is active for the configured provider scope. | no mapping",
-  "e-closed=ran 3 0 0 mtgjson:refresh-failed lorcast:refresh-failed tcgdex:refresh-failed | due 3 failed 3 kept 0 mapped 0 | asked 0 0 | lorcast Provider option queries are disabled.; mtgjson Provider option queries are disabled.; tcgdex Provider option queries are disabled. | no mapping",
-  "e-closed-one=ran 3 2 2 lorcast:refresh-failed | due 3 failed 1 kept 64 mapped 0 | asked 12 13 | lorcast Provider option queries are disabled for the configured provider scope.; mtgjson succeeded 14; tcgdex succeeded 50 | no mapping",
+  "e-adapter=ran 3 1 1 mtgjson:refresh-failed tcgdex:refresh-failed | due 3 failed 2 kept 14 mapped 0 | asked 1 2 | lorcast succeeded 14; mtgjson Provider adapter access is disabled for the configured provider scope. Not refreshed: mtgjson:mtg:single-card:reference-data, mtgjson:mtg:set:reference-data.; tcgdex Provider adapter access is disabled for the configured provider scope. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",
+  "e-emergency=ran 3 0 0 mtgjson:refresh-failed lorcast:refresh-failed tcgdex:refresh-failed | due 3 failed 3 kept 0 mapped 0 | asked 0 0 | lorcast Provider API emergency stop is active for the configured provider scope. Not refreshed: lorcast:lorcana:single-card:reference-data, lorcast:lorcana:set:reference-data.; mtgjson Provider API emergency stop is active for the configured provider scope. Not refreshed: mtgjson:mtg:single-card:reference-data, mtgjson:mtg:set:reference-data.; tcgdex Provider API emergency stop is active for the configured provider scope. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",
+  "e-closed=ran 3 0 0 mtgjson:refresh-failed lorcast:refresh-failed tcgdex:refresh-failed | due 3 failed 3 kept 0 mapped 0 | asked 0 0 | lorcast Provider option queries are disabled. Not refreshed: lorcast:lorcana:single-card:reference-data, lorcast:lorcana:set:reference-data.; mtgjson Provider option queries are disabled. Not refreshed: mtgjson:mtg:single-card:reference-data, mtgjson:mtg:set:reference-data.; tcgdex Provider option queries are disabled. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",
+  "e-closed-one=ran 3 2 2 lorcast:refresh-failed | due 3 failed 1 kept 64 mapped 0 | asked 12 13 | lorcast Provider option queries are disabled for the configured provider scope. Not refreshed: lorcast:lorcana:single-card:reference-data, lorcast:lorcana:set:reference-data.; mtgjson succeeded 14; tcgdex succeeded 50 | no mapping",
   "e-stored=ran 3 3 3 | due 3 failed 0 kept 78 mapped 0 | asked 0 0 | lorcast succeeded 14; mtgjson succeeded 14; tcgdex succeeded 50 | no mapping",
   "e-stored-too-long=ran 3 2 2 mtgjson:refresh-failed | due 3 failed 1 kept 64 mapped 0 | asked 1 2 | lorcast succeeded 14; mtgjson Provider option query cache is empty for cache-only mode.; tcgdex succeeded 50 | no mapping",
-  "e-both-ways=ran 3 1 1 mtgjson:refresh-failed tcgdex:refresh-failed | due 3 failed 2 kept 14 mapped 0 | asked 0 0 | lorcast succeeded 14; mtgjson Provider option query cache is empty for cache-only mode.; tcgdex Provider adapter access is disabled for the configured provider scope. | no mapping",
+  "e-both-ways=ran 3 1 1 mtgjson:refresh-failed tcgdex:refresh-failed | due 3 failed 2 kept 14 mapped 0 | asked 0 0 | lorcast succeeded 14; mtgjson Provider option query cache is empty for cache-only mode.; tcgdex Provider adapter access is disabled for the configured provider scope. Not refreshed: tcgdex:pokemon:single-card:source-observation-import. | no mapping",
   "e-unknown=setting refused | asked 0 | no run | no mapping | due mtgjson",
   "e-unknown-incumbent=setting refused | asked 0 | no run | due mtgjson",
-  "e-unit=ran 1 0 0 lorcast:refresh-failed | asked 0 | lorcast Provider option queries are disabled for the configured ingestion-unit scope. | no mapping | due none",
+  "e-units=ran 3 1 1 mtgjson:refresh-failed lorcast:refresh-failed | due 3 failed 2 kept 64 mapped 0 | asked 13 13 | lorcast Provider option queries are disabled for the configured ingestion-unit scope. Not refreshed: lorcast:lorcana:set:reference-data.; mtgjson Provider option queries are disabled for the configured ingestion-unit scope. Not refreshed: mtgjson:mtg:single-card:reference-data.; tcgdex succeeded 50 | no mapping",
   "e-open=ran 3 3 3 | due 3 failed 0 kept 78 mapped 0 | asked 13 15 | lorcast succeeded 14; mtgjson succeeded 14; tcgdex succeeded 50 | no mapping",
   "f-held=ran 6 6 5 | due 6 failed 0 kept 89 mapped 0 | asked 15 17 | lorcanajson succeeded 18; lorcast succeeded 14; scryfall skipped-no-targets 0; tcgdex succeeded 50; ygojson succeeded 4; ygoprodeck succeeded 3 | no mapping",
   "f-let-go=ran 2 2 2 | due 2 failed 0 kept 79 mapped 0 | asked 2 3 | mtgjson succeeded 14; scryfall succeeded 65 | no mapping",
@@ -1237,9 +1280,8 @@ const RECEIPTS: readonly string[] = [
   "g-killed=asked 1 | due ygojson",
   "g-after-killed=ran 1 1 1 | asked 1 | ygojson succeeded 4 | no mapping | due none",
   "g-both-again=ran 2 2 2 | due 2 failed 0 kept 7 mapped 0 | asked 2 2 | ygojson succeeded 4; ygoprodeck succeeded 3 | no mapping",
-  "g-operator=ran 1 1 1 | asked 2 | ygoprodeck succeeded 3 | no mapping | due none",
-  "g-operator-incumbent=due 1 failed 0 kept 3 mapped 0 | asked 2 | ygoprodeck succeeded 3 | due none",
-  "g-operator-recorded=manual | schedule",
+  "g-operator=ran 1 1 1 | due 1 failed 0 kept 3 mapped 0 | asked 2 2 | ygoprodeck succeeded 3 | no mapping",
+  "g-operator-recorded=manual | manual",
   "g-paused-meanwhile=ran 2 2 1 | asked 1 | ygoprodeck succeeded 3 | no mapping | due none",
   "g-slow=ran 3 1 1 | asked 1 | ygoprodeck succeeded 3 | no mapping | due ygojson,mtgjson",
   "g-slow-rest=ran 2 2 2 | asked 2 | mtgjson succeeded 14; ygojson succeeded 4 | no mapping | due none",
@@ -1254,9 +1296,16 @@ const RECEIPTS: readonly string[] = [
   "h-armed-meanwhile=ran 2 2 1 | asked 1 | mtgjson succeeded 14 | no mapping | due lorcast",
   "h-over=ran 2 2 2 | due 2 failed 0 kept 28 mapped 0 | asked 2 4 | lorcast succeeded 14; mtgjson succeeded 14 | no mapping",
   "i-no-schedule=database refused | threw | 0",
-  "i-profile=ran 2 1 1 ygojson:refresh-failed | asked 1 | ygojson Catalog provider profile ygojson/yugioh-set-reference-data is malformed.; ygoprodeck succeeded 3 | no mapping | due none",
-  "i-no-proposals=ran 1 0 0 ygojson:record-unavailable | asked 1 | ygojson Catalog's database was not available while what the provider listed was stored. | no mapping | due none",
-  "i-proposals=ran 1 1 1 | asked 1 | ygojson succeeded 5 | 0005>new new-canonical-scope/proposed | due none",
+  "i-profile=ran 2 1 1 ygojson:refresh-failed | due 2 failed 1 kept 3 mapped 0 | asked 1 1 | ygojson An active provider profile could not be read: Catalog provider profile ygojson/yugioh-set-reference-data is malformed.; ygoprodeck succeeded 3 | no mapping",
+  "i-profile-ygojson=An active provider profile could not be read: version.profile.optionQueries is not iterable",
+  "i-no-proposals=ran 1 0 0 ygojson:record-refused | due 1 failed 1 kept 0 mapped 0 | asked 1 1 | ygojson Catalog's database refused what the provider listed. | no mapping",
+  'i-no-proposals-ygojson=new row for relation "catalog_scope_record_proposals" violates check constraint "refused"',
+  "i-proposals=ran 1 1 1 | due 1 failed 0 kept 5 mapped 1 | asked 1 1 | ygojson succeeded 5 | 0005>new new-canonical-scope/proposed",
+  "i-conflicts-2=ran 1 1 1 | due 1 failed 0 kept 5 mapped 0 | asked 1 1 | ygojson succeeded 5 | no mapping",
+  "i-conflicts-2-tries=3 | 7",
+  "i-conflicts-3=ran 1 0 0 ygojson:record-unavailable | due 1 failed 1 kept 0 mapped 0 | asked 1 1 | ygojson Catalog's database was not available while what the provider listed was stored. | no mapping",
+  "i-conflicts-3-ygojson=met another",
+  "i-conflicts-3-tries=3 | 3",
   "i-anew=ran 4 4 4 | due 4 failed 0 kept 85 mapped 53 | asked 14 16 | lorcanajson succeeded 18; mtgjson succeeded 14; tcgdex succeeded 50; ygoprodeck succeeded 3 | LEA,LEA>lea exact-id-or-code/auto-accepted; 2ED,2ED>2ed_near release-date-proximity/proposed; UNL,UNL>unl_a exact-id-or-code/proposed; UNL,UNL>unl_b exact-id-or-code/proposed; BIG,BIG>cafe normalized-name/auto-accepted; 20 options>new new-canonical-scope/proposed; NEG,NEG>negative accepted-alias/auto-accepted; ODD,3,D23,D23C,É,Q1,P1>new exact-id-or-code/proposed; 😀>new normalized-name/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted; 10,10>whispers exact-id-or-code/auto-accepted; Legend of Blue Eyes White Dragon>lob exact-id-or-code/auto-accepted; base>original exact-id-or-code/auto-accepted; swsh>eighth accepted-alias/auto-accepted; SV>ninth exact-id-or-code/auto-accepted; base1>base normalized-name/auto-accepted; none>none exact-id-or-code/auto-accepted; SV1S>scarlet exact-id-or-code/auto-accepted",
   "i-anew-second=ran 3 3 3 | due 3 failed 0 kept 83 mapped 83 | asked 3 4 | lorcast succeeded 14; scryfall succeeded 65; ygojson succeeded 4 | 69 options>new new-canonical-scope/proposed; lea>lea exact-id-or-code/auto-accepted; D100,D100>disney exact-id-or-code/auto-accepted; E,É,P1,E,É,P1,Z>new exact-id-or-code/proposed; 2,2>floodborn normalized-name/auto-accepted; 1,1>chapter exact-id-or-code/auto-accepted",
   'j-woke=ran 1 1 1 | due 1 failed 0 kept 14 mapped 10 | 10 wakes | {"kind":"event-store.commit","payload":{"eventCount":1,"eventTypes":["catalog.provider-scope-mapping.proposed"],"sourceContextName":"catalog","streamCategory":"catalog.provider-scope-mapping"},"payloadVersion":1,"schemaVersion":1,"source":"event-core-postgres"}',

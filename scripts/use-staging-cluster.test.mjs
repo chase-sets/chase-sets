@@ -84,7 +84,7 @@ describe("staging cluster lookup in workflows", () => {
         expect(lookup, name).toBeGreaterThan(doctl);
         expect(use, name).toBeGreaterThan(lookup);
         const otherRelease = steps.findIndex((step) =>
-          /resolve-release-commit\.mjs[^;]*--checkout true/.test(step.run),
+          /resolve-release-commit\.mjs[^;]*--checkout true|git checkout --detach "\$RELEASE_COMMIT"/.test(step.run),
         );
         if (otherRelease !== -1) expect(otherRelease, name).toBeGreaterThan(lookup);
         const notes = [
@@ -95,6 +95,7 @@ describe("staging cluster lookup in workflows", () => {
       }
     }
     expect(configured).toEqual([
+      "platform-pr#preview-deploy-smoke",
       "platform-preview-cleanup-worker#destroy-preview (keeps Terraform)",
       "platform-preview-cleanup#discover-preview-cleanup",
       "platform-preview-cleanup#discover-stale-verification",
@@ -104,6 +105,7 @@ describe("staging cluster lookup in workflows", () => {
       "platform-preview-cleanup#retire-idle-draft-previews",
       "platform-preview-pool-census#census",
       "platform-preview-wildcard-tls#restore-preview-wildcard-tls",
+      "platform-staging-advisory-evidence#staging-advisory-evidence (keeps Terraform, then checks out a release)",
       "platform-staging-bootstrap-hook-drill#staging-bootstrap-hook-drill (keeps Terraform, then checks out a release)",
       "platform-staging-evidence-window-cleanup#evidence-window-cleanup (keeps Terraform)",
       "platform-staging-evidence-window#staging-evidence-window (keeps Terraform)",

@@ -761,23 +761,35 @@ it.skipIf(!config)(
         return made;
       };
 
+      type Selection = Readonly<{ mode: string; ids?: readonly string[]; query?: JsonObject }>;
+      const chosen = (ids: readonly string[]): Selection => ({ mode: "ids", ids });
+      const found = (query?: JsonObject): Selection => ({ mode: "filter", query });
       const ask = async (
         kind: CatalogAuthoringBulkJobKind,
         action: string,
-        given: { selection?: unknown; itemIds?: readonly string[]; operation?: unknown },
-      ) =>
-        (
-          await services
-            .get(inc)!
-            .authoringBulkJobs.enqueue({ kind, action, context: asked, ...given } as Parameters<
-              ReturnType<typeof servicesOf>["authoringBulkJobs"]["enqueue"]
-            >[0])
-        ).jobId;
-      const chosen = (ids: readonly string[]) => ({ mode: "ids", ids });
-      const found = (query?: JsonObject) => ({ mode: "filter", query });
-      const change = (kind: Kind | "items", action: string, selection?: unknown) =>
+        given: { selection?: Selection; itemIds?: readonly string[]; operation?: unknown },
+      ) => {
+        const { ids } = given.selection ?? {};
+        const clean = ids?.length && ids.every((id, i) => id && id === id.trim() && ids.indexOf(id) === i);
+        // An earlier release stored whatever was chosen, a filter too, and counted it as one.
+        const earlier = given.selection && !clean;
+        const { jobId } = await services.get(inc)!.authoringBulkJobs.enqueue({
+          kind,
+          action,
+          context: asked,
+          ...given,
+          ...(earlier && { selection: chosen(["any"]) }),
+        } as Parameters<ReturnType<typeof servicesOf>["authoringBulkJobs"]["enqueue"]>[0]);
+        if (earlier)
+          await inc.query(
+            "UPDATE catalog_authoring_bulk_jobs SET payload=jsonb_set(payload,'{selection}',$2::text::jsonb) WHERE job_id=$1",
+            [jobId, JSON.stringify(given.selection)],
+          );
+        return jobId;
+      };
+      const change = (kind: Kind | "items", action: string, selection?: Selection) =>
         ask(`catalog.authoring.${kind}.lifecycle`, action, { selection });
-      const edit = (operation: unknown, selection?: unknown) =>
+      const edit = (operation: unknown, selection?: Selection) =>
         ask("catalog.authoring.items.edit", "edit", { selection, operation });
       const publish = (...itemIds: string[]) => ask(PUBLISH, "publish", { itemIds });
       const remove = (...itemIds: string[]) => ask(REMOVE, "remove-drafts", { itemIds });
@@ -1148,7 +1160,8 @@ it.skipIf(!config)(
         await gone();
         console.info("b: every kind of record in every status");
 
-        // Whatever a list's filter finds, in the list's order.
+        // Whatever a list's filter finds, in the list's order. Only a job of an earlier
+        // release still has one.
         const common: readonly (JsonObject | undefined)[] = [
           undefined,
           {},
@@ -1311,19 +1324,14 @@ it.skipIf(!config)(
           note("d-merged-says", await outcomes(native, merging), await tagsOf("itm_plain"), await tagsOf("itm_full"));
           await gone();
         }
-        // The native lane adds to the tags the item has by then.
+        // A merge adds to the tags the item has by then.
         await item("itm_retagged_since", full);
         await project();
         await onItem("itm_retagged_since", "tags-set", { tags: ["zeta"] });
         const late = await edit({ action: "mergeTags", tags: ["Beta"] }, chosen(["itm_retagged_since"]));
         await copy();
-        note(
-          "d-merged-since",
-          await probe(),
-          await outcomes(native, late),
-          await tagsOf("itm_retagged_since"),
-          await news(),
-        );
+        await both("d-merged-since");
+        note("d-merged-since-says", await outcomes(native, late), await tagsOf("itm_retagged_since"));
         await gone();
         await drafts("itm_plain");
         const plain = chosen(["itm_plain"]);
@@ -1608,8 +1616,8 @@ it.skipIf(!config)(
         note("h-unreadable", await probe(), await ts(), await news());
         for (const db of [native, inc]) note("h-unreadable-says", await unitStates(db, deep), await outcomes(db, deep));
         await gone();
-        // The native lane ends a job that has fewer units than it was asked to change once
-        // it is five minutes old, and one whose units have all ended.
+        // A job that has fewer units than it was asked to change ends once it is five
+        // minutes old, and one whose units have all ended ends at once.
         await drafts("itm_open");
         const young = await publish("itm_open");
         const unwritten = await remove("itm_open");
@@ -1630,11 +1638,9 @@ it.skipIf(!config)(
           short,
         ]);
         await copy();
-        note("h-open", await probe(), await probe(), await news());
+        await both("h-open");
         for (const job of [young, unwritten, short, served])
           note("h-open-says", await state(native, job), await outcomes(native, job));
-        await ts();
-        await parity(false);
         await gone();
         console.info("h: attempts");
 
@@ -2089,9 +2095,9 @@ const RECEIPTS: readonly string[] = [
   "b-changed-again=",
   "b-changed-again-says=dimensions_draft failed Only draft dimensions can be activated.; dimensions_draft_since failed Only draft dimensions can be activated.; dimensions_active skipped Only draft Dimensions can be activated. Current status: active.; dimensions_active_since skipped Only draft Dimensions can be activated. Current status: active.; dimensions_deprecated skipped Only draft Dimensions can be activated. Current status: deprecated.; dimensions_deprecated_since skipped Only draft Dimensions can be activated. Current status: deprecated.; dimensions_archived skipped Only draft Dimensions can be activated. Current status: archived.; dimensions_archived_since skipped Only draft Dimensions can be activated. Current status: archived.; dimensions_unnamed failed Only draft dimensions can be activated.; dimensions_streamless failed Dimension must be created first.; dimensions_unknown skipped Record was not found.",
   "b-come=ran 1 1 1 0 | processed 1 | field.activated 23",
-  "b-come-says=queued 0; queued 0; running 0; running 1 Name fld_01; running 11 Name fld_11; running 21 Name fld_21; completed 1",
+  "b-come-says=queued 0; queued 0; running 0; running 1 Name fld_01; running 11 Name fld_11; running 21 Name fld_21; completed 23",
   "c-filters=",
-  "c-filters-found=50; 50; 17; 50; 22; 11; 8; Choose at least one record.; 50; 27; 9; Choose at least one record.; 50; 50; 17; 50; 22; 11; 8; Choose at least one record.; 50; 19; 28; 9; 14; 14; 50; 50; 50; 17; 50; 22; 11; 8; Choose at least one record.; 50; 27; 18; 19; 50; 50; 50; 17; 50; 22; 11; 8; Choose at least one record.; 50; 27; 19; 14; 14; 50; 50; 50; 17; 50; 22; 11; 8; Choose at least one record.; 50; 19; Choose at least one record.; 36; 17; 50; 50; 50; 17; 50; 22; 11; 8; Choose at least one record.; 50; 27; Choose at least one record.; 50; 50; 17; 50; 22; 11; 8; Choose at least one record.; 50; 27; 7; 4; Choose at least one record.; 19; 1; Choose at least one record.; 1; 50",
+  "c-filters-found=55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 9; Choose at least one record.; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 19; 28; 9; 14; 14; 55; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 18; 19; 55; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 19; 14; 14; 55; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 19; Choose at least one record.; 36; 17; 55; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; Choose at least one record.; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 7; 4; Choose at least one record.; 19; 1; Choose at least one record.; 1; 55",
   "c-items=",
   "c-items-found=60; 60; 15; 60; 30; 12; Choose at least one record.; Choose at least one record.; 60; 10; 9; 10; 10; 5; 15; 9; Choose at least one record.; 8; 15; 20; 60; 10; 3; Choose at least one record.; 19; 10; 12; 11; 5; 55; 60; 9",
   "d-edited=catalog-item.blueprint-assigned 6, catalog-item.category-assigned 7, catalog-item.category-removed 4, catalog-item.tags-set 21",
@@ -2103,7 +2109,8 @@ const RECEIPTS: readonly string[] = [
   'd-merged-says=itm_plain succeeded; itm_full succeeded; itm_active succeeded; itm_archived skipped Archived Catalog Items cannot be modified.; itm_removed_since failed Removed draft items cannot be modified. | ["Beta", "foil"] | ["alt", "Beta", "foil"]',
   "d-merged=catalog-item.tags-set 1",
   'd-merged-says=itm_plain succeeded; itm_full skipped Catalog Item already has those tags.; itm_active skipped Catalog Item already has those tags.; itm_archived skipped Archived Catalog Items cannot be modified.; itm_removed_since skipped Catalog Item already has those tags. | ["alt"] | ["foil", "alt"]',
-  'd-merged-since=ran 1 1 1 0 | itm_retagged_since succeeded | ["Beta", "zeta"] | catalog-item.tags-set 1',
+  "d-merged-since=ran 1 1 1 0 | processed 1 | catalog-item.tags-set 1",
+  'd-merged-since-says=itm_retagged_since succeeded | ["Beta", "zeta"]',
   "d-refused=ran 31 31 31 0 | processed 31 | ",
   "d-refused-says=Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk blueprint assignment requires a blueprint ID.; Bulk category edits require a category ID.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Bulk tag edits require at least one tag.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Unknown bulk action: publish.",
   "e-published=catalog-item.published 9",
@@ -2125,10 +2132,10 @@ const RECEIPTS: readonly string[] = [
   "g-unread-says=itm_edited failed Bulk edit failed.",
   "g-unread-says=itm_card failed Catalog Item publication failed.",
   "g-unread-says=itm_behind failed Catalog Item removal failed.; itm_removed failed Catalog Item removal failed.",
-  'g-unread-says=fld_01 failed Unhandled variant: {"type":"catalog.field.repainted","data":{}}; fld_03 failed Expected stream version does not match current version.; fld_02 succeeded',
-  'g-unread-says=itm_edited failed Unhandled variant: {"type":"catalog.catalog-item.repainted","data":{}}',
-  'g-unread-says=itm_card failed Unhandled variant: {"type":"catalog.catalog-item.repainted","data":{}}',
-  'g-unread-says=itm_behind failed Catalog Item removal failed.; itm_removed failed Unhandled variant: {"type":"catalog.catalog-item.repainted","data":{}}',
+  "g-unread-says=fld_01 failed Unhandled variant: catalog.field.repainted; fld_03 failed Bulk action failed.; fld_02 succeeded",
+  "g-unread-says=itm_edited failed Unhandled variant: catalog.catalog-item.repainted",
+  "g-unread-says=itm_card failed Unhandled variant: catalog.catalog-item.repainted",
+  "g-unread-says=itm_behind failed Catalog Item removal failed.; itm_removed failed Unhandled variant: catalog.catalog-item.repainted",
   "h-attempts=ran 3 1 1 2 | processed 1 | field.activated 1",
   "h-says=failed queued 0/1 attempt 10 Durable job retry attempts exhausted.",
   "h-says=failed queued 0/1 attempt 10 Durable job retry attempts exhausted.",
@@ -2141,7 +2148,7 @@ const RECEIPTS: readonly string[] = [
   "h-unreadable=ran 2 1 1 1 | processed 2 | catalog-item.published 1",
   "h-unreadable-says=itm_deep failed attempt 1 Catalog authoring bulk work unit failed.; itm_shown completed attempt 1 | itm_shown published",
   "h-unreadable-says=itm_deep skipped attempt 1; itm_shown completed attempt 1 | itm_deep skipped Missing required field values: fld_name.; itm_shown published",
-  "h-open=ran 3 3 3 0 | ran 0 0 0 0 | ",
+  "h-open=ran 3 3 3 0 | processed 1 | ",
   "h-open-says=queued queued 0/1 attempt 0 for 0s | ",
   "h-open-says=failed failed 0/1 attempt 0 Catalog authoring bulk job is missing enumerated work units. | ",
   "h-open-says=failed failed 1/2 attempt 0 Catalog authoring bulk job is missing enumerated work units. | ",
@@ -2150,14 +2157,14 @@ const RECEIPTS: readonly string[] = [
   "i-lapsed=ran 3 3 3 0 | processed 3 | catalog-item.draft-removed 2, field.activated 1",
   "i-says=completed completed 1/1 attempt 2 failed 0 skipped 0 succeeded 1 | itm_first completed attempt 2",
   "j-status=ran 1 1 1 0 | processed 1 | field.activated 1",
-  "j-status-says=completed completed 1/1 attempt 1 failed 1 skipped 0 succeeded 1 | fld_01 failed Only draft fields can be activated.; fld_02 succeeded",
-  "j-status-says=completed completed 1/1 attempt 1 failed 1 skipped 0 succeeded 1 | fld_01 failed Expected stream version does not match current version.; fld_02 succeeded",
+  "j-status-says=completed completed 2/2 attempt 1 failed 1 skipped 0 succeeded 1 | fld_01 failed Only draft fields can be activated.; fld_02 succeeded",
+  "j-status-says=completed completed 2/2 attempt 1 failed 1 skipped 0 succeeded 1 | fld_01 failed Bulk action failed.; fld_02 succeeded",
   "j-quiet=ran 1 1 1 0 | processed 1 | field.activated 1",
   "j-quiet-says=completed completed 1/1 attempt 1 failed 0 skipped 0 succeeded 1 | fld_01 succeeded",
-  "j-quiet-says=completed completed 1/1 attempt 1 failed 1 skipped 0 succeeded 0 | fld_01 failed Expected stream version does not match current version.",
+  "j-quiet-says=completed completed 1/1 attempt 1 failed 1 skipped 0 succeeded 0 | fld_01 failed Bulk action failed.",
   'j-edit=ran 1 1 1 0 | processed 1 | catalog-item.tags-set 1 | ["alt", "foil"]',
   "j-edit-says=completed completed 1/1 attempt 1 failed 0 skipped 0 succeeded 1 | itm_j succeeded",
-  "j-edit-says=completed completed 1/1 attempt 1 failed 1 skipped 0 succeeded 0 | itm_j failed Expected stream version does not match current version.",
+  "j-edit-says=completed completed 1/1 attempt 1 failed 1 skipped 0 succeeded 0 | itm_j failed Bulk edit failed.",
   "j-removal=ran 1 1 1 0 | processed 1 | catalog-item.draft-removed 1",
   "j-removal-says=completed completed 1/1 attempt 0 failed 0 skipped 0 succeeded 1 | itm_j succeeded",
   "j-removal-says=completed completed 1/1 attempt 0 failed 1 skipped 0 succeeded 0 | itm_j failed Catalog Item removal failed.",
@@ -2173,34 +2180,34 @@ const RECEIPTS: readonly string[] = [
   "k-parked=ran 1 1 1 0 | running running 11/25 attempt 1 parked | 2 of 4 parts | 11 facts on 11 streams",
   "k-left=processed 0 | running running 11/25 attempt 1 parked",
   "k-resumed=ran 1 1 1 0 | running running 21/25 attempt 1 parked | 3 of 4 parts",
-  "k-done=ran 1 1 1 0 | completed completed 1/1 attempt 1 failed 0 skipped 0 succeeded 25 | 0 of 0 parts | 25 facts on 25 streams | processed 1",
+  "k-done=ran 1 1 1 0 | completed completed 25/25 attempt 1 failed 0 skipped 0 succeeded 25 | 0 of 0 parts | 25 facts on 25 streams | processed 1",
   "k-last-parked=ran 1 1 1 0 | running running 11/12 attempt 9 parked",
-  "k-last-done=ran 1 1 1 0 | completed completed 1/1 attempt 10 failed 0 skipped 0 succeeded 12 | processed 1",
+  "k-last-done=ran 1 1 1 0 | completed completed 12/12 attempt 10 failed 0 skipped 0 succeeded 12 | processed 1",
   "l-stopped=ran 1 1 1 0 | queued running 11/12 attempt 0 for 10s | 2 of 3 parts",
   "l-waits=ran 0 0 0 0",
-  "l-finished=ran 1 1 1 0 | completed completed 1/1 attempt 1 failed 0 skipped 0 succeeded 12 | 12 facts on 12 streams | processed 1",
+  "l-finished=ran 1 1 1 0 | completed completed 12/12 attempt 1 failed 0 skipped 0 succeeded 12 | 12 facts on 12 streams | processed 1",
   "l-stopped-between=ran 1 1 1 0 | itm_one completed attempt 1; itm_two queued attempt 0",
   "l-units-finished=ran 1 1 1 0 | itm_one completed attempt 1; itm_two completed attempt 1 | processed 2",
   "m-crashed=running running 1/12 attempt 1 claimed | 1 facts on 1 streams | contended",
   "m-still-claimed=ran 0 0 0 0 | processed 0",
-  "m-finished=ran 1 1 1 0 | completed completed 1/1 attempt 2 failed 0 skipped 0 succeeded 12 | 12 facts on 12 streams | processed 1",
+  "m-finished=ran 1 1 1 0 | completed completed 12/12 attempt 2 failed 0 skipped 0 succeeded 12 | 12 facts on 12 streams | processed 1",
   "n-robbed=ran 1 0 0 0 | running running 11/12 attempt 1 claimed | 11 facts on 11 streams",
-  "n-finished=ran 1 1 1 0 | completed completed 1/1 attempt 2 failed 0 skipped 0 succeeded 12 | 12 facts on 12 streams | processed 1",
+  "n-finished=ran 1 1 1 0 | completed completed 12/12 attempt 2 failed 0 skipped 0 succeeded 12 | 12 facts on 12 streams | processed 1",
   "o-deposed=lease lost | running running 1/12 attempt 1 claimed | 1 facts on 1 streams",
-  "o-finished=ran 1 1 1 0 | completed completed 1/1 attempt 2 failed 0 skipped 0 succeeded 12 | 12 facts on 12 streams | processed 1",
+  "o-finished=ran 1 1 1 0 | completed completed 12/12 attempt 2 failed 0 skipped 0 succeeded 12 | 12 facts on 12 streams | processed 1",
   "o-unit-deposed=lease lost | itm_o running attempt 1 | 0 facts on 0 streams",
   "o-unit-finished=ran 1 1 1 0 | itm_o completed attempt 2 | processed 1",
   "p-passing=ran 2 0 0 2 | queued running 0/1 attempt 6 for 32s",
   "p-passing-units=itm_p queued attempt 6; itm_then queued attempt 0 | running queued 0/2 attempt 0",
   "p-waiting=ran 0 0 0 0",
-  "p-incumbent=processed 3 | completed completed 1/1 attempt 6 failed 1 skipped 0 succeeded 0 | fld_01 failed Retryable Postgres conflict while appending events.",
+  "p-incumbent=processed 3 | completed completed 1/1 attempt 6 failed 1 skipped 0 succeeded 0 | fld_01 failed Bulk action failed.",
   "p-incumbent-units=itm_p failed attempt 6 Catalog Item removal failed.; itm_then failed attempt 1 Catalog Item removal failed. | itm_p failed Catalog Item removal failed.; itm_then failed Catalog Item removal failed.",
   "p-still-waiting=ran 0 0 0 0",
   "p-passed=ran 3 3 3 0 | completed completed 1/1 attempt 7 failed 0 skipped 0 succeeded 1 | itm_p completed attempt 7; itm_then completed attempt 1",
   "p-refused=ran 3 0 0 2 | processed 3",
   "p-refused-says=failed failed 0/1 attempt 6 Catalog authoring bulk job failed. | ",
   "p-refused-units-say=itm_p failed attempt 6 Catalog authoring bulk work unit failed.; itm_then failed attempt 1 Catalog authoring bulk work unit failed. | ",
-  "p-refused-says=completed completed 1/1 attempt 6 failed 1 skipped 0 succeeded 0 | fld_01 failed Failed to append events to Postgres event store.",
+  "p-refused-says=completed completed 1/1 attempt 6 failed 1 skipped 0 succeeded 0 | fld_01 failed Bulk action failed.",
   "p-refused-units-say=itm_p failed attempt 6 Catalog Item removal failed.; itm_then failed attempt 1 Catalog Item removal failed. | itm_p failed Catalog Item removal failed.; itm_then failed Catalog Item removal failed.",
   "q-woke=ran 2 2 2 0",
   "q-incumbent=processed 2",
@@ -2210,11 +2217,11 @@ const RECEIPTS: readonly string[] = [
   "r-incumbent-stopped=processed 0",
   "r-native-finished=ran 1 1 1 0 | 12 facts on 12 streams | processed 1",
   "r-parked=ran 1 1 1 0 | running running 11/25 attempt 1 parked",
-  "r-handed-back=processed 1 | completed completed 1/1 attempt 2 failed 11 skipped 0 succeeded 14 | 2 of 4 parts | 25 facts on 25 streams | ran 0 0 0 0",
+  "r-handed-back=processed 1 | completed completed 25/25 attempt 2 failed 11 skipped 0 succeeded 14 | 2 of 4 parts | 25 facts on 25 streams | ran 0 0 0 0",
   "s-settled=ran 1 1 1 0 | processed 1 | catalog-item.category-assigned 4",
-  "s-unsettled=ran 1 0 0 1 | queued running 0/1 attempt 1 for 1s | 0 facts on 0 streams",
-  "s-unsettled-incumbent=processed 1 | itm_unsettled failed Owner predicate write pending original terminal settlement.; itm_after succeeded",
-  "s-settled-since=ran 1 1 1 0 | completed completed 1/1 attempt 2 failed 0 skipped 0 succeeded 2 | itm_unsettled succeeded; itm_after succeeded",
+  "s-unsettled=ran 1 0 0 1 | queued running 0/2 attempt 1 for 1s | 0 facts on 0 streams",
+  "s-unsettled-incumbent=processed 1 | itm_unsettled failed Bulk edit failed.; itm_after succeeded",
+  "s-settled-since=ran 1 1 1 0 | completed completed 2/2 attempt 2 failed 0 skipped 0 succeeded 2 | itm_unsettled succeeded; itm_after succeeded",
   "s-held=ran 1 0 0 1 | queued running 0/1 attempt 10 for 60s",
   "s-held-to-the-end=ran 1 0 0 1 | failed running 0/1 attempt 10 Durable job retry attempts exhausted. | 0 facts on 0 streams",
   "t-overtaken=ran 1 1 1 0 | processed 1 | catalog-item.published 1",

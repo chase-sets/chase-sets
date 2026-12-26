@@ -245,7 +245,7 @@ fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Default
 /// the page has no fields to draw and only says the payment is in progress.
 pub fn deferred_checkout(payment: &AccountPayment) -> bool {
     payment.source_context.as_deref() == Some("checkout")
-        && payment.processor_payment_kind == "payment-intent"
+        && payment.processor_payment_kind.as_deref() == Some("payment-intent")
         && payment.processor_client_secret.is_none()
         && payment.saved_checkout_instrument_id.is_none()
 }
@@ -306,7 +306,8 @@ async fn read(
         Err(error) if guest && refused_access(&error) => return Err(Box::new(expired(req, Some(viewer)))),
         Err(error) => return Err(Box::new(read_failed(req, Some(viewer), error, None))),
     };
-    let watch = (payment.status == "pending-confirmation" && now() < until).then(|| {
+    let unsettled = matches!(payment.status.as_str(), "provider-pending" | "pending-confirmation");
+    let watch = (unsettled && now() < until).then(|| {
         let watch = Watch { since: Some(payment.status.clone()), until: Some(until) };
         Watching { id: id.to_owned(), watch, guest }
     });

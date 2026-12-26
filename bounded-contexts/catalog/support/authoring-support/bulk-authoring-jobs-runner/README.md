@@ -3,10 +3,11 @@
 The opt-in `native-postgres` feature runs one leased pass of Catalog's durable job
 lane `catalog.authoring-bulk-jobs`, on the shared runner's `postgres::lane`:
 
-- Whole jobs change the many records an operator chose or filtered. They activate,
-  publish, deprecate or archive Dimensions, Fields, Components, Blueprints, Categories,
-  Reference Types and Reference Records, and archive Catalog Items. Or they edit
-  Catalog Items: their blueprint, a category or their tags.
+- Whole jobs change the many records an operator chose. They activate, publish,
+  deprecate or archive Dimensions, Fields, Components, Blueprints, Categories, Reference
+  Types and Reference Records, and archive Catalog Items. Or they edit Catalog Items:
+  their blueprint, a category or their tags. A job queued by an earlier release may name a
+  filter instead of its records.
 - Jobs in units publish draft Catalog Items, or remove them. Each item is one work unit.
 
 This crate selects nothing. A host runs the lane by naming it. It takes the incumbent's
@@ -29,7 +30,7 @@ it writes.
 - A transaction is tried again, up to eleven times in all while the five seconds last, if
   a stream moved after it was read, a database error may pass or an open request held a
   category.
-- A job in units that no unit is left to end is ended by a pass that finds no unit to do.
+- A job in units that no unit is left to end is ended by a pass that finds nothing to claim.
   One whose units all ended completes, and says what became of them. One that has fewer
   units than it was asked to change fails with "Catalog authoring bulk job is missing
   enumerated work units." once it is five minutes old.
@@ -69,12 +70,13 @@ Of its jobs:
   worker each time.
 - An item whose row nests JSON deeper than this port reads, 127 levels, fails its unit
   with "Catalog authoring bulk work unit failed."
-- Progress is saved after the first record and then every ten.
+- Progress is saved after the first record and then every ten. A job counts the records it
+  names. One with a filter counts as one, except while its records are being changed.
 - The parts of a job that failed or was handed back stay until retention removes the job.
   Until then `getWorkUnitSummary`, which counts the lane's units by state, counts them as
   completed.
 
-What a filter finds is what the incumbent's own query returns for it, in its order.
+What a filter finds is every record the incumbent's own query returns for it, in its order.
 
 ## Evidence and cutover
 
@@ -118,6 +120,7 @@ Before the cutover:
 - Name Marketplace's database with `postgres::contexts::keep`, and Catalog among the
   contexts the host wakes readers for.
 - A whole job that the native lane had begun, and the incumbent then takes, is started over
-  by the incumbent. Records that were already changed then read as `failed` or `skipped`. A
-  filter is run again and may find other records than before, and an item may be given the
-  same blueprint or tags once more. So hand the lane back while no whole job is open.
+  by the incumbent. Records that were already changed then read as `failed` or `skipped`,
+  and an item may be given the same blueprint or tags once more. A job that still has a
+  filter runs it again and may find other records than before. So hand the lane back while
+  no whole job is open.
