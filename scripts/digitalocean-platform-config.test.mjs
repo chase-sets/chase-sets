@@ -3974,12 +3974,12 @@ describe("DigitalOcean platform configuration", () => {
   });
 
   it("captures served-not-public route and invitation-gate smoke evidence", () => {
-    const evidenceInit = workflowStep(
-      platformProductionWorkflow,
-      "Install production DOKS ingress and certificate add-ons",
-    );
     const smoke = workflowStep(platformProductionWorkflow, "Smoke served marketplace invitation gate");
     const productionDeploy = workflowJob(platformProductionWorkflow, "deploy-production");
+    // The first step of a deploy, so whichever later step refuses the release, the upload finds its file.
+    const deploySteps = parse(platformProductionWorkflow).jobs["deploy-production"].steps.filter((step) => step.if);
+    expect(deploySteps[0].name).toBe("Record production start");
+    const evidenceInit = workflowStep(productionDeploy, "Record production start");
     const smokeUpload = workflowStep(productionDeploy, "Upload served marketplace smoke evidence");
     const releaseHealthUpload = workflowStep(platformProductionWorkflow, "Upload release health summary");
     const postureGate =
@@ -6841,22 +6841,8 @@ cat "$GITHUB_OUTPUT"`,
     expect(productionJob.indexOf("- name: Reconcile production managed Postgres CA trust")).toBeLessThan(
       productionJob.indexOf("- name: Evaluate production rollback readiness"),
     );
-    expect(captureStep).toContain("capture-rollback-target");
-    expect(captureStep).toContain('--tag="$last_known_good_commit"');
-    expect(captureStep).toContain('--digest="$rollback_digest"');
-    expect(captureStep).toContain('rollback_digest="$(docker buildx imagetools inspect');
-    expect(captureStep).toContain(
-      'rollback_index_ref="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}@${rollback_digest}"',
-    );
-    expect(captureStep).toContain('docker buildx imagetools inspect "$rollback_index_ref" --raw');
-    expect(captureStep).toContain('printf \'%s\' "$rollback_index_json" > "$rollback_index_path"');
-    expect(captureStep).toContain('--index-manifest="$rollback_index_path"');
-    expect(captureStep).toContain('--platform="linux/amd64"');
-    expect(captureStep).toContain("production-rollback-target-failure.json");
-    expect(captureStep).toContain("trap write_rollback_failure_receipt EXIT");
-    expect(captureStep).toContain("rollback target capture failed before mutation");
-    expect(captureStep).toContain("trap - EXIT");
-    expect(captureStep).toContain("rollback identity mismatch");
+    // production-rollback-target.test.mjs covers what the capture proves and how it refuses.
+    expect(captureStep).toContain("production-rollback-target.mjs capture");
     expect(deployStep).toContain("platform:kubernetes-deployment -- deploy");
     expect(rollbackStep).toContain('--revision "${{ steps.rollback_target.outputs.rollback_source_revision }}"');
     expect(rollbackStep).toContain('--rollback-target "artifacts/release-health/production-rollback-target.json"');
@@ -6941,7 +6927,7 @@ cat "$GITHUB_OUTPUT"`,
     }
     expect(recoveryStep).toContain("production-release-marker.mjs reconcile");
     expect(recoveryStep.indexOf("production-release-marker.mjs reconcile")).toBeLessThan(
-      recoveryStep.indexOf("git fetch origin production --tags"),
+      recoveryStep.indexOf("production-rollback-target.mjs capture"),
     );
     expect(markerStep).toContain("production-release-marker.mjs publish");
     expect(transitionStep).toContain("production-release-marker.mjs retain-identity");
