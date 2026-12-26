@@ -108,7 +108,6 @@ fn quantity_proxy(
     t: TurnaroundMsg,
     pricing: Option<&PricingHealth>,
     section: Class,
-    part_title: Class,
     currency_title: Class,
     muted: Class,
     facts: Class,
@@ -116,7 +115,7 @@ fn quantity_proxy(
     let summary = pricing.and_then(|p| p.health.as_ref());
     html! {
         <section class={section} aria-labelledby="turnaround-quantity-proxy">
-            <h2 id="turnaround-quantity-proxy" class={part_title}>{t.quantity_proxy()}</h2>
+            <h2 id="turnaround-quantity-proxy" class={PartTitle {}}>{t.quantity_proxy()}</h2>
             <p class={muted}>{t.quantity_proxy_description()}</p>
             if let Some(summary) = summary {
                 for (currency, values) in &summary.currencies {
@@ -261,7 +260,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                     </div>
                 }
             </section>
-            {quantity_proxy(t, screen.pricing.as_ref(), Section, PartTitle, CurrencyTitle, Muted, Facts)}
+            {quantity_proxy(t, screen.pricing.as_ref(), Section, CurrencyTitle, Muted, Facts)}
         </div>
     }
 }
