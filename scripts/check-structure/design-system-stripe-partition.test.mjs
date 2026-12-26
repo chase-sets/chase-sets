@@ -42,11 +42,7 @@ export function partitionFailures(paths, contents, generated) {
   for (const tag of tags) if (layoutSource.split(tag).length - 1 !== 5) problems.push(`layout tag count: ${tag}`);
   if (count(layoutSource) !== 10) problems.push("layout lexical count");
   const primitiveSource = contents[primitive] ?? "";
-  if (
-    count(primitiveSource) !== 3 ||
-    !primitiveSource.includes('aria-label="Stripe payment"') ||
-    tags.some((tag) => primitiveSource.split(tag).length - 1 !== 1)
-  )
+  if (count(primitiveSource) !== 2 || tags.some((tag) => primitiveSource.split(tag).length - 1 !== 1))
     problems.push("primitive role/count");
   const schemaSource = contents[schema] ?? "";
   if (count(schemaSource) !== 0 || !String(JSON.parse(schemaSource).description).includes("application tokens"))
@@ -73,7 +69,7 @@ export function partitionFailures(paths, contents, generated) {
     observedCount += count(line);
   }
   if (observedCount !== expectedCount || count(actualIndex) !== expectedCount) problems.push("index caller count");
-  if (count(layoutSource) + count(primitiveSource) + count(schemaSource) !== 13) problems.push("hand-owned count");
+  if (count(layoutSource) + count(primitiveSource) + count(schemaSource) !== 12) problems.push("hand-owned count");
   return problems;
 }
 

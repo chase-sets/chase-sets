@@ -2,22 +2,16 @@
 
 ## Purpose
 
-The Chase Sets design system is the canonical UI layer for all React web applications in this repository family.
+This package holds what every Chase Sets page looks like and says: the language, the tokens, the stylesheet and the icons.
 
-Marketplace and admin applications should compose screens from exported design-system components only.
+- The marketplace, admin and public sites are Corten apps (`deployables/corten-pilot`). They read the tokens and icons exported from here and draw their pages with the parts in `deployables/corten-pilot/platform/src`. A new page starts there.
+- The React parts serve what is still React: the views an agent shows in a chat (`deployables/agent-apps`), the browser extension, and a few pages that other records still name. Do not add a React part for a Corten page.
 
-Use [Component Index](./COMPONENT_INDEX.md) to find the current generated root export surface, source module, documented purpose when one exists, and an example production consumer.
+The product voice and the surface roles are the [Ink & Foil Language](./INK_FOIL_LANGUAGE.md). Read it before introducing a new surface treatment, marketing claim, image treatment, or responsive pattern. The same roles are implemented for Corten in `deployables/corten-pilot/platform/src/surface.rs`.
 
-The shared product voice and semantic visual contract is [Ink & Foil Language](./INK_FOIL_LANGUAGE.md).
-Read it before introducing a new surface treatment, marketing claim, image treatment, or
-responsive pattern. The same roles are implemented for Corten in
-`deployables/corten-pilot/platform/src/surface.rs`.
+The [Component Index](./COMPONENT_INDEX.md) lists the React exports, their source and a current user of each.
 
-Application code should not introduce:
-
-- raw layout HTML outside the app mount root
-- app-owned CSS files
-- one-off utility classes
+Neither side writes app-owned colors, one-off type sizes, or a second look for something that exists.
 
 ## Catalog Decision
 
@@ -42,10 +36,9 @@ Design-system props use one vocabulary across the canonical layer:
 - `tone` describes intent and semantic color, such as neutral, accent, success, warning, danger, or info.
 - `variant` describes structural kind, not semantic intent.
 - `Eyebrow` is the uppercase kicker above a heading: `variant` is the closed vocabulary `accent | primary` (default `accent`) naming the frozen per-site treatment, it always renders a `div`, and it accepts no `className`, `style`, or polymorphic `as`/`render`/`element` props.
-- `NumericValue` is the closed inline role carrier for prices and market data: it always renders a `span`, its entire class string is the mono face plus tabular figures, it inherits the owner's size, weight, tone, and line height, and it accepts no `className`, `style`, or polymorphic `as`/`render`/`element` props.
 - `elevation` describes surface treatment on `Card` and `Surface`. Cards use `flush | tinted | outlined | elevated`; `Surface` also accepts the narrative/workflow roles `editorial | spotlight | process` from the [Ink & Foil Language](./INK_FOIL_LANGUAGE.md). It is orthogonal to `variant`/`tone`: the semantic prop names the background family wherever a fill exists, while `elevation` decides the surface material and chrome. Omitting `elevation` on `Card` renders the quiet `outlined` treatment; omitting it on `Surface` renders exactly the `flush` treatment for its tone. Production Card and Surface roots must declare elevation explicitly, including roots inside composed emitters. Surface has no `elevated` boolean; use `elevation="elevated"` for raised chrome and opt-in glow.
 - `size` describes control scale.
-- `density` describes row scale and uses the canonical `comfortable | compact` vocabulary. Legacy `default` and `regular` inputs resolve to `comfortable`; marketplace components do not define a separate `focused` density.
+- `density` describes row scale and is `comfortable | compact`. `ChaseRoot` sets it for the page; components do not define densities of their own.
 - Icon slots use DS Icon registry names. Prefer leading or trailing slot names such as `leadingIcon?: IconName` and `trailingIcon?: IconName`; single icon slots should also accept `IconName` strings and render through the design-system `Icon` component.
 
 ### Surface-diet law: card = entity, furniture = flush
@@ -76,36 +69,27 @@ Use `text-2xs` for compact labels, pills, and dense secondary metadata that prev
 
 ## Composition Rules
 
-- `ChaseRoot` must wrap every application root.
-- Route transitions use `PageTransition` and scroll ownership uses `useNavigationScroll` from `@chase-sets/design-system/motion/navigation`. Mount the scroll hook once at the document shell with the router's stable location key and navigation type. `pop` restores the visited position, `push` starts at the top, and `replace`/`reload` leave the viewport alone. A pending restore yields immediately to an intentional user or component scroll. Do not infer a key from a pathname, restore scroll inside a list or panel, or add route-local animation CSS.
-- React Router applications should mount `RouterMotionBoundary` once in the shell's content slot. It derives the stable location key and navigation type, composes `PageTransition`, and delegates viewport ownership to `useNavigationScroll`; use `scrollMode="top"` only for an intentional flow that must not restore history.
-- Page transitions and component transitions share the motion presets from `ChaseRoot`. Component transitions must preserve layout stability, keep focus ownership with the initiating control, and become inert under reduced motion. Scroll restoration is independent of visual motion so a reduced-motion user gets the same location semantics without animation.
+These hold on every page:
+
+- Do not nest cards or elevated surfaces.
+- Read-only facts inside a card stay flat: rows with a hairline between them, not a second bordered box.
+- A list has one bar for bulk actions. It says how many rows are chosen, and the likeliest safe action comes first.
 - A visit that takes longer than 200 ms shows one line across the top of the screen until the next page is drawn. In the Corten hosts `PageTransition` on the layout's `<main>` draws it from `main[aria-busy]`, so every link, back step and GET form gets it: do not add route-local page spinners, blank the page that is being left, or block it. The control that was pressed may show its own busy state as well. Under reduced motion the line holds still.
-- Application entrypoints must import `@chase-sets/design-system/styles.css` exactly once.
-- `ChaseRoot` owns reduced-motion policy through `reducedMotion="user" | "always" | "never"` and all component motion should flow through that root contract.
-- Interactive leaf controls forward refs to their focusable DOM node when callers may need focus management, native form submission, anchoring, measurement, or imperative integration. Layout, display, and pattern components that only expose prop bags do not forward refs unless a concrete consumer need exists; add the ref at the component's canonical design-system home instead of creating app-local wrappers.
-- Layout should be built from primitives such as `Page`, `Grid`, `Stack`, `Surface`, and shell components.
-- Do not nest cards or elevated surfaces. One nested child level is allowed only through `Inset`, which renders as a recessed cutout for metrics, fields, tables, and grouped controls. `Inset` must not contain another `Inset`, `Card`, `Surface`, or `DetailPanel`.
-- Read-only detail rows inside a card-like parent must stay visually flat. Use `KeyValueList`'s default plain rows or unframed row dividers; do not wrap static key/value rows in another rounded bordered frame that reads like a nested card.
-- Definition-list facts should preserve information locality. Use `KeyValueList`'s default paired layout for descriptive facts so values begin near their labels, `layout="grid"` for dense groups of short independent facts, and `layout="split"` only for compact summaries where far-edge value alignment improves scanning.
-- Form screens should use `Field`, `FormSection`, and field controls rather than direct inputs.
-- Panel interactions must use the canonical pattern taxonomy from [Panel Interaction Patterns](./PANEL_INTERACTIONS.md): `NavigationDrawer`, `Sidebar`, `SideSheet`, `BottomSheet`, `ModalDialog`, `Popover`/`Menu`, and `FullPage`. The package does not expose generic drawer or legacy dropdown aliases.
-- Overlays should use design-system Dialog, Sheet, Popover, Tooltip, Menu, and AlertDialog primitives instead of route-local overlay CSS.
-- Advanced, optional, risky, or low-frequency choices should use `ProgressiveDisclosure` or `ProgressiveDisclosureGroup` rather than app-local show/hide controls.
-- Optional structured reference detail should use `ReferenceInfoTrigger` and `ReferenceInfoDialog`: linked text with a trailing `info` icon opening a design-system-owned reference-detail dialog or sheet equivalent. Do not use Tooltip, raw Popover, or local Dialog clones for reference-data facts, marketplace terms, payout calculations, matching rules, registration timing, stale-state recovery, or policy context. Use [Reference Info Popup](./REFERENCE_INFO.md) for the full admin and marketplace pattern contract.
-- Data-heavy admin screens should use `DataTable`, `DetailPanel`, `FilterBar`, `BulkActionSurface`, `BulkActionBar`, `BulkActionPanel`, and `MetricStrip`.
-- Dense admin areas with one primary workflow and supporting detours should use [Section Navigation](./SECTION_NAVIGATION.md) for desktop left-side menu groups and the approved grouped mobile selector.
-- Dense admin rebuilds should use [Dense Admin Workbench Pattern](./DENSE_ADMIN_WORKBENCH.md) and its `DenseAdminWorkbenchProof` artifact to validate grouped navigation, dense tables, selected-record commands, contextual evidence sheets, and blocked/denied/degraded states before app adoption.
-- Each list action slot should wrap bulk actions in one `BulkActionSurface` and render at most one `BulkActionBar`. Combine selected-scope and matching-scope work into that one bar instead of stacking bottom action bars.
-- `BulkActionBar` should keep the selected-count fact visible, place the most likely safe action or configuration trigger in `primaryActions`, place supporting actions such as clearing selection in `secondaryActions`, and move advanced, rare, risky, or large action sets into `BulkActionPanel` or `overflowActions`.
-- `DetailPanel` applies default vertical spacing between direct child content blocks.
+- Going back returns to the place on the page the person left. That belongs to the runtime and the platform: do not restore scroll inside a list or a panel.
 - A bar at the foot of a phone's screen never covers the control with focus. In the Corten marketplace, a page whose bar stays in view sets `--page-bar-height`, which the shared scroll margin adds to the navigation's. Any other bar goes back to its place in the page while the keyboard is among the other controls. The Buy Cart and adding stock set a scroll margin of their own. A new page with such a bar joins `focusStaysInSight` in `smoke-mobile-buyer.mjs`, which tabs through each one.
+
+In the React package:
+
+- `ChaseRoot` must wrap every application root. It owns the reduced-motion policy through `reducedMotion="user" | "always" | "never"`, and all component motion flows through it.
+- Application entrypoints must import `@chase-sets/design-system/styles.css` exactly once.
+- Interactive leaf controls forward refs to their focusable DOM node when callers may need focus management, native form submission, anchoring, measurement, or imperative integration.
+- One nested child level is allowed only through `Inset`, a recessed cutout for metrics, fields, tables, and grouped controls. `Inset` must not contain another `Inset`, `Card`, or `Surface`.
 
 ## Forms
 
-Production forms must use the exported `Form` primitive or an approved design-system adapter. Application code must not render lowercase JSX/HTML `<form>` directly, and route modules must not import framework `Form` directly outside an approved adapter boundary. Use the design-system form tests and the current [verification commands](./DESIGN_SYSTEM_MILESTONES.md) to guard this contract.
+In Corten a form is a native `<form>` that posts, with the kit's `Field` around each control. The rest of this section is about React.
 
-Use `Form` for native-post, GET filter, multipart upload, destructive action, sign-out, checkout, and external-submit flows:
+Production React forms must use the exported `Form` primitive or an approved design-system adapter. Application code must not render lowercase JSX/HTML `<form>` directly, and route modules must not import framework `Form` directly outside an approved adapter boundary. `pnpm run check:no-legacy-forms` refuses both; the other [verification commands](./DESIGN_SYSTEM_MILESTONES.md) guard the rest.
 
 ```tsx
 import { Button, Form, TextInput } from "@chase-sets/design-system";
@@ -121,156 +105,74 @@ export function ListingForm() {
 }
 ```
 
-The primitive preserves native form behavior for `id`, `method`, `action`, `encType`, `target`, `ref`, hidden fields, external controls using the `form` attribute, `FormData`, and browser submission. Use `disabled`, `submitting`, `status`, and `validationSummaryId` to expose form-level state consistently while field adapters and higher-level patterns adopt the shared context.
+The primitive preserves native form behavior for `id`, `method`, `action`, `encType`, `target`, `ref`, hidden fields, external controls using the `form` attribute, `FormData`, and browser submission. Use `disabled`, `submitting`, `status`, and `validationSummaryId` to expose form-level state.
 
-Use `ValidationSummary`, `useFormState`, and `normalizeFormErrors` for controlled client forms that need dirty/touched state, validation timing, server error mapping, status text, counters, and form-level messages:
-
-`Form` and `RouterForm` accept `errorAnnouncement="inline"` (the default) or `"summary"`. Select summary ownership in the same render as a populated `ValidationSummary` covering every displayed field error. Inline errors stay visible, invalid and described, but no longer have an alert/status role or live-region behavior; the summary keeps its existing alert semantics. Clear summary ownership with those errors. Do not select it for field failures absent from the summary. Ownership is not inferred from `validationSummaryId`, form status or mounting a summary. Each nearest form/provider defaults independently to inline announcements, while portal descendants retain their React provider scope. Status and counter announcements are unchanged. This policy does not focus anything; caller-controlled summary focus and natural field links remain unchanged.
+`normalizeFormErrors` turns a server's answer into field and form errors, and `ValidationSummary` lists them:
 
 ```tsx
-import { Button, Form, TextInput, ValidationSummary, useFormState } from "@chase-sets/design-system";
+import { Button, Form, TextInput, ValidationSummary, normalizeFormErrors } from "@chase-sets/design-system";
 
-export function ContactForm() {
-  const form = useFormState(
-    { email: "", name: "" },
-    {
-      validate: (values) => ({
-        email: values.email.includes("@") ? undefined : "Enter a valid email.",
-        _form: values.name.trim() ? undefined : "Add a contact name.",
-      }),
-    },
-  );
+export function ContactForm({ refused }: { refused?: { email?: string; _form?: string } }) {
+  const { fieldErrors, formErrors } = normalizeFormErrors<{ email: string }>(refused);
   const errors = [
-    ...Object.entries(form.errors.fieldErrors).flatMap(([fieldId, messages]) =>
-      (messages ?? []).map((message) => ({ fieldId, fieldName: fieldId, message })),
-    ),
-    ...form.errors.formErrors.map((message) => ({ message })),
+    ...(fieldErrors.email ?? []).map((message) => ({ fieldId: "email", fieldName: "Email", message })),
+    ...formErrors.map((message) => ({ message })),
   ];
 
   return (
     <Form
       id="contact-form"
+      method="post"
       errorAnnouncement={errors.length > 0 ? "summary" : "inline"}
       validationSummaryId={errors.length > 0 ? "contact-errors" : undefined}
-      onSubmit={(event) => {
-        event.preventDefault();
-        form.submitAttempted();
-      }}
     >
       <ValidationSummary id="contact-errors" errors={errors} />
-      <TextInput id="email" label="Email" description="Used for receipts." {...form.fieldProps("email")} />
-      <TextInput id="name" label="Name" counter={`${form.values.name.length} characters`} {...form.fieldProps("name")} />
+      <TextInput id="email" name="email" label="Email" description="Used for receipts." error={fieldErrors.email?.[0]} />
       <Button type="submit">Save</Button>
     </Form>
   );
 }
 ```
 
+`Form` and `RouterForm` accept `errorAnnouncement="inline"` (the default) or `"summary"`. Select summary ownership in the same render as a populated `ValidationSummary` covering every displayed field error. Inline errors stay visible, invalid and described, but no longer have an alert/status role or live-region behavior; the summary keeps its existing alert semantics. Clear summary ownership with those errors. Do not select it for field failures absent from the summary. Ownership is not inferred from `validationSummaryId`, form status or mounting a summary. Each nearest form/provider defaults independently to inline announcements, while portal descendants retain their React provider scope. Status and counter announcements are unchanged. This policy does not focus anything; caller-controlled summary focus and natural field links remain unchanged.
+
 Field controls should keep helper text visible when errors are present. Controls that expose `description`, `error`, `status`, or `counter` compose those IDs into `aria-describedby` in that order so validation summaries, async status, and character counts remain predictable.
 
-`useFormState` supports synchronous validation through `validate()`/`submitAttempted()` and asynchronous validation through `validateAsync()`/`submitAttemptedAsync()`. Async validation exposes `validating`, suppresses stale results after field edits or reset, maps rejected validators into form-level errors, and clears stale field/form errors when the user edits. Use `reset()` after successful saves to clear dirty/touched/submitted metadata, and use `setSubmitting()` to coordinate long-running save state with `Form submitting`.
+`ValidationSummary` links focus the invalid field target. If the target is a grouped control such as a fieldset, focus delegates to the first focusable control inside the group. Pass a `ref` to focus the summary root after committing an action failure; the root has `tabIndex={-1}`, stays out of the tab order, and is never focused automatically.
 
-`ValidationSummary` links focus the invalid field target. If the target is a grouped control such as a fieldset, focus delegates to the first focusable control inside the group.
-Pass a `ref` to focus the summary root after committing an action failure; the root has `tabIndex={-1}`, stays out of the tab order, and is never focused automatically.
-
-For React Router route actions, import `RouterForm` from `@chase-sets/design-system/react-router` instead of importing `Form` from `react-router` directly:
-
-```tsx
-import { RouterForm } from "@chase-sets/design-system/react-router";
-
-export function CheckoutActionForm() {
-  return <RouterForm method="post" action="/checkout/start" />;
-}
-```
+For React Router route actions, import `RouterForm` from `@chase-sets/design-system/react-router` instead of importing `Form` from `react-router` directly. It is a separate subpath so the core entrypoint stays framework-neutral.
 
 When `submitting` is omitted, `RouterForm` derives pending state from the accepted mutation submitter. The owning submitter receives `aria-busy` and remains enabled so its native name/value and focus are preserved; `pendingAnnouncement` optionally provides a polite live announcement. Explicit `submitting` remains caller-owned and disables the form's controls; add `keepControlsEnabled` to keep them enabled instead, publishing the submitter activated when submitting began as the `aria-busy` pending submitter and refusing repeat activations until the caller clears `submitting`.
 
-The router adapter is a separate optional subpath so the core design-system entrypoint stays framework-neutral. `pnpm run check:no-legacy-forms` runs the final blocking guardrail: production code may not render lowercase `<form>` directly or import/use framework `Form` directly outside the approved design-system adapter.
-
-Migration cleanup checklist:
-
-- Replace production lowercase `<form>` with `Form` and direct `react-router` `Form` imports with `RouterForm`.
-- Preserve `method`, `action`, `encType`, `target`, refs, hidden fields, external submit controls, and submitted field names.
-- Remove obsolete route-local wrappers, duplicated parsing helpers, and temporary compatibility shims.
-- Run `pnpm run check:no-legacy-forms` before completion; final mode must pass with zero legacy form files.
-
 ## Progressive Disclosure
 
-Progressive disclosure is the package-wide default for advanced use cases. Keep required decision facts and the current primary action visible, then disclose supporting controls or deeper explanation through the exported disclosure primitives.
-
-Use [Progressive Disclosure](./PROGRESSIVE_DISCLOSURE.md) for the full component contract, accessibility rules, and first-flow recommendations.
-
-Use [Reference Info Popup](./REFERENCE_INFO.md) when the disclosure is optional structured reference detail behind a visible fact or label.
-
-## Checkout Primitives
-
-Use [Checkout Primitives](./CHECKOUT_PRIMITIVES.md) for Shopify-simple buy and sell checkout shells, summaries, sticky actions, saved-info rows, readiness prompts, recovery states, and confirmation panels. Checkout business rules remain in the Checkout bounded context; the design-system primitives should receive only customer-safe facts.
+[Progressive Disclosure](./PROGRESSIVE_DISCLOSURE.md) says what always stays in view and what may go behind its title.
 
 ## Panel Interactions
 
-Use [Panel Interaction Patterns](./PANEL_INTERACTIONS.md) to choose between navigation drawers, persistent sidebars, side sheets, bottom sheets, modal dialogs, popovers/menus, and full-page flows across desktop, tablet, mobile, and small mobile breakpoints.
-
-The core rule is:
-
-- Navigation helps users go somewhere.
-- Sheets help users inspect, configure, or act while staying in context.
-- Modal dialogs block until a decision is made.
-- Popovers and menus are brief, lightweight, and anchored.
-- Full pages are for complex, long, sequential, or focus-heavy tasks.
-
-## Operational Workflows
-
-Use [Operational Workflow Patterns](./OPERATIONAL_WORKFLOWS.md) for dense admin modules and readiness checklists. Operational banners explain workflow control and must stay separate from marketplace trust or conversion banners.
-
-Use [Dense Admin Workbench Pattern](./DENSE_ADMIN_WORKBENCH.md) for rebuilt admin control planes where a primary operational path needs supporting detours, dense review queues, selected-record actions, evidence side sheets, and fail-closed blocker states.
-
-## Data Visualization
-
-Use [Chart Primitives](./CHART_PRIMITIVES.md) for `Sparkline` (inline mini price-trend, no axes) and `TimeSeriesChart` (multi-series line/step charts with band ranges, verified-sale markers, and a first-class minimum-sample state). Both are hand-rolled SVG — no charting dependency — colored exclusively from tone tokens, reduced-motion aware, and screen-reader accessible through a generated series summary. Market-analytics surfaces (m111/m112) are the canonical consumers.
+[Panel Interaction Patterns](./PANEL_INTERACTIONS.md) says when something is a page, a fold, a sheet, or a dialog, and how each one behaves.
 
 ## Responsive Defaults
 
-- Mobile-first behavior is the default for every component.
-- Layout and shell primitives span the viewport by default and preserve responsive horizontal gutters.
-- `TimeSeriesChart` scales fluidly by default and only introduces horizontal scroll, inside its own container, when a caller sets `minChartWidth` for dense series; it never overflows the page.
-- Width-capped layouts are opt-in through optional `width` props on layout and shell wrappers.
-- Marketplace navigation uses bottom navigation on smaller screens.
-- Admin navigation uses bottom navigation on smaller screens and persistent side navigation at larger breakpoints.
-- `DataTable` defaults to stacked cards on mobile.
+- Start from the phone at every width, and keep every function on it.
+- Page layouts fill the viewport and keep their gutters. A narrower page asks for it.
+- A dense table becomes stacked rows on a phone, each value beside its label.
 
 ## Marketplace Direction
 
-Marketplace-specific conversion rules, signal hierarchy, component coverage, and roadmap live in [Marketplace Design System Direction](./MARKETPLACE_SYSTEM.md). Keep this README focused on package-wide design-system contracts.
-
-Patterns, components, and commerce exports answer different questions. Components are reusable UI building blocks and primitives such as `Button`, `DataTable`, and `Field`; use them when the screen already owns the workflow shape and needs one focused UI part. Patterns are larger reusable compositions and workflow shells such as app shells, panel taxonomy, dense admin workbenches, operational workflow modules, and checkout panels; use them when the choice is about screen structure or interaction model. Commerce exports under `packages/design-system/src/components/commerce/` are marketplace decision primitives for account trust, listings, search, item detail, checkout, notices, and dashboards; use them when buyer/seller decision signals or marketplace economics are part of the surface. `PriceBreakdown` is the commerce checkout primitive for subtotal, fees, shipping, tax, discounts, and final total; a single formatted price amount inside an existing card or row renders `formatMoney` (from `@chase-sets/localization`) directly in a `Text` element, without a dedicated money atom.
+Marketplace-specific conversion rules, signal hierarchy and wording live in [Marketplace Design System Direction](./MARKETPLACE_SYSTEM.md). Keep this README focused on package-wide contracts.
 
 ## Marketing Expression
 
-Marketing pages use the same design system as the applications. They may use design-system-owned marketing patterns such as image heroes, proof bands, product previews, pricing/economics callouts, comparison blocks, and signup modules, but they must not introduce a separate flashy visual system or page-local styling overrides.
+Marketing pages use the same design system as the applications. They must not introduce a separate flashy visual system or page-local styling overrides.
 
-Marketing expression should make the first viewport persuasive through real product, economics, or trust signals while keeping typography, color tokens, spacing, motion, forms, and accessibility inside the canonical component contracts.
+The first viewport persuades through real product, economics, or trust signals, while typography, color tokens, spacing, motion, forms, and accessibility stay inside the same contracts.
 
 ## Boundaries
 
-The design system owns:
+The design system owns tokens, layout, styling, interaction parts, page shells and motion. It does not own business workflows, API clients, state management, data fetching or domain rules.
 
-- tokens
-- layout primitives
-- styling
-- interaction primitives
-- app shells
-- reusable marketplace/admin patterns
-- shared motion primitives and transition presets
-
-The design system does not own:
-
-- business workflows
-- API clients
-- state management
-- data fetching
-- domain rules
-
-Provider-owned embedded flows resolve this neutral contract; browser adapters document provider-specific limits.
+Provider-owned embedded flows resolve the neutral embedded-surface contract; browser adapters document provider-specific limits.
 
 ## Validation
 
@@ -298,7 +200,6 @@ keeps the surface roles in React, Corten, and `INK_FOIL_LANGUAGE.md` the same.
 
 ## Motion
 
-- Use `Reveal` and `ViewTransition` for consumer-authored motion.
-- Do not import `motion/react` directly from applications.
-- Keep motion additive and restrained: emphasize route changes, overlays, navigation state, cards, and workflow transitions rather than ambient animation.
-- All motion must degrade cleanly under reduced-motion mode.
+- Keep motion additive and restrained: emphasize route changes, overlays, navigation state, and cards rather than ambient animation.
+- All motion must degrade cleanly under reduced-motion mode, and nothing waits for an animation.
+- In React, do not import `motion/react` directly from applications.

@@ -329,7 +329,7 @@ fn order(value: &Value) -> Result<[&str; 2], Stop> {
 
 /// `instant`: a time with its zone, as `Date.parse` reads it. One this port does
 /// not evaluate stalls the group rather than guess.
-fn instant(value: &Value) -> Result<i64, Stop> {
+pub fn instant(value: &Value) -> Result<i64, Stop> {
     let source = text(value)?;
     require(zoned(source))?;
     match time::parse(source) {

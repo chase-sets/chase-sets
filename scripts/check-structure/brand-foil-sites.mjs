@@ -421,7 +421,7 @@ function ogExpressions(source) {
   );
 }
 function componentTestExpressions(source) {
-  const owner = expectationPath("design system components", "renders the Chase Sets logo and uses it in seller badges");
+  const owner = expectationPath("design system components", "renders the Chase Sets logo");
   return nodeExpressions(source, [
     nodeRule("svg.expectation", owner, `expect(chaseSetsLogoSvg).toContain("${lexicalLaw.light[1]}")`),
     nodeRule(

@@ -155,7 +155,7 @@ fn marketplace_changes_a_listing_as_the_incumbent_does() {
 "
         .into(),
     ] {
-        assert!(runtime.contains(&line), "{line}");
+        assert!(runtime.contains(&line));
     }
 }
 #[test]

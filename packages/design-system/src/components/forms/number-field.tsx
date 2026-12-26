@@ -14,12 +14,8 @@ import { controlSquareSizeClasses } from "../control-sizing";
 import { FieldChrome, compoundControlClass, controlErrorClass, fieldDescribedBy, type BaseInputProps } from "./shared";
 
 /**
- * Shared visual chrome for every Base UI Number Field built in this slice
- * (`NumberField`, `CurrencyInput`): a bordered group with flanking
- * decrement/increment icon buttons around a centered text input. Colocating
- * this here keeps the three numeric controls (this pair, plus
- * `QuantityStepper` in its own file for the cart/order-entry density variant)
- * from re-deriving the same wrapping control/icon-button markup.
+ * The bordered group a Base UI Number Field is drawn in: decrement and increment
+ * icon buttons on either side of a centered text input.
  */
 function NumberFieldControlGroup({
   inputId,
@@ -90,99 +86,9 @@ function NumberFieldControlGroup({
   );
 }
 
-export interface NumberFieldProps extends BaseInputProps {
-  name?: string;
-  form?: string;
-  value?: number | null;
-  defaultValue?: number;
-  onValueChange?: (value: number | null) => void;
-  min?: number;
-  max?: number;
-  step?: number | "any";
-  disabled?: boolean;
-  readOnly?: boolean;
-  placeholder?: string;
-  decrementLabel?: string;
-  incrementLabel?: string;
-}
-
-export const NumberField = forwardRef<HTMLInputElement, NumberFieldProps>(function NumberField(
-  {
-    id,
-    label,
-    description,
-    error,
-    status,
-    counter,
-    required,
-    hideLabel,
-    name,
-    form,
-    value,
-    defaultValue,
-    onValueChange,
-    min,
-    max,
-    step = 1,
-    disabled = false,
-    readOnly = false,
-    placeholder,
-    decrementLabel = "Decrease value",
-    incrementLabel = "Increase value",
-  },
-  ref,
-) {
-  const fallbackId = useId();
-  const inputId = id ?? fallbackId;
-
-  return (
-    <FieldChrome
-      label={label}
-      description={description}
-      error={error}
-      status={status}
-      counter={counter}
-      required={required}
-      hideLabel={hideLabel}
-      htmlFor={inputId}
-    >
-      <NumberFieldPrimitive.Root
-        name={name}
-        form={form}
-        value={value}
-        defaultValue={defaultValue}
-        onValueChange={(nextValue) => onValueChange?.(nextValue)}
-        min={min}
-        max={max}
-        step={step}
-        required={required}
-        disabled={disabled}
-        readOnly={readOnly}
-      >
-        <NumberFieldControlGroup
-          inputId={inputId}
-          error={error}
-          disabledChrome={disabled}
-          decrementLabel={decrementLabel}
-          incrementLabel={incrementLabel}
-          inputRef={ref}
-          inputProps={{
-            id: inputId,
-            placeholder,
-            "aria-describedby": fieldDescribedBy({ inputId, description, error, status, counter }),
-            "aria-invalid": !!error || undefined,
-          }}
-        />
-      </NumberFieldPrimitive.Root>
-    </FieldChrome>
-  );
-});
-NumberField.displayName = "NumberField";
-
 // ─── CurrencyInput ───────────────────────────────────────────────────────────
 //
-// Rebuilt on the same Base UI Number Field primitive as `NumberField` so the
-// design system ships a single numeric-input engine (issue #3846). The old
+// Built on the Base UI Number Field primitive (issue #3846). The old
 // `type="number"` implementation had three separate bugs: the browser scrolls
 // the value on wheel-over, the native parser rejects locale decimal separators
 // ("24,99" in most of the EU), and stray characters ("e", "+") are accepted by

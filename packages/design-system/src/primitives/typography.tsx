@@ -3,8 +3,6 @@ import {
   type AnchorHTMLAttributes,
   type ElementType,
   type HTMLAttributes,
-  type ImgHTMLAttributes,
-  type LabelHTMLAttributes,
   type ReactNode,
   type Ref,
 } from "react";
@@ -17,7 +15,6 @@ import {
   resolveTruncateClass,
   type TextAlignValue,
 } from "../utils/system";
-import { AspectRatio, Center, Surface } from "./layout";
 import type { PolymorphicPrimitive, PolymorphicProps } from "./polymorphic";
 import type { Tone } from "../components/feedback/shared";
 
@@ -220,25 +217,6 @@ export function Heading({
   );
 }
 
-export interface SubheadingProps extends FrameProps {
-  children?: ReactNode;
-  level?: 2 | 3 | 4 | 5 | 6;
-  align?: TextAlignValue;
-}
-
-export function Subheading({ children, level = 3, align, ...rest }: SubheadingProps) {
-  const Component = `h${level}` as const;
-
-  return (
-    <Component
-      {...rest}
-      className={cx("text-sm font-semibold leading-snug text-foreground", resolveTextAlignClass(align))}
-    >
-      {children}
-    </Component>
-  );
-}
-
 export interface EyebrowProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
   children?: ReactNode;
   variant?: "accent" | "primary";
@@ -254,78 +232,6 @@ export function Eyebrow({ children, variant = "accent", ...rest }: EyebrowProps)
     <div {...rest} className={eyebrowVariantClasses[variant]}>
       {children}
     </div>
-  );
-}
-
-export interface LabelProps extends Omit<LabelHTMLAttributes<HTMLLabelElement>, "className" | "style"> {
-  muted?: boolean;
-  size?: "2xs" | "xs" | "sm";
-}
-
-const labelSizeClasses: Record<NonNullable<LabelProps["size"]>, string> = {
-  "2xs": "text-2xs",
-  xs: "text-xs",
-  sm: "text-sm",
-};
-
-export function Label({ muted = false, size = "sm", ...rest }: LabelProps) {
-  return (
-    <label
-      {...rest}
-      className={cx("font-medium tracking-label", labelSizeClasses[size], muted ? "text-secondary" : "text-foreground")}
-    />
-  );
-}
-
-export type CaptionProps<TTarget extends ElementType = "p"> = TextProps<TTarget>;
-
-export function Caption<TTarget extends ElementType = "p">(props: CaptionProps<TTarget>) {
-  return <Text {...props} size={props.size ?? "2xs"} tone={props.tone ?? "secondary"} />;
-}
-
-export interface InlineTextGroupProps extends Omit<HTMLAttributes<HTMLSpanElement>, "className" | "style"> {
-  children?: ReactNode;
-  gap?: 1 | 2 | 3;
-  align?: "start" | "center" | "end";
-}
-
-const inlineTextGroupGapClasses: Record<NonNullable<InlineTextGroupProps["gap"]>, string> = {
-  1: "gap-1",
-  2: "gap-2",
-  3: "gap-3",
-};
-
-const inlineTextGroupAlignClasses: Record<NonNullable<InlineTextGroupProps["align"]>, string> = {
-  start: "items-start",
-  center: "items-center",
-  end: "items-end",
-};
-
-export function InlineTextGroup({ children, gap = 2, align = "center", ...rest }: InlineTextGroupProps) {
-  return (
-    <span
-      {...rest}
-      className={cx("inline-flex flex-wrap", inlineTextGroupGapClasses[gap], inlineTextGroupAlignClasses[align])}
-    >
-      {children}
-    </span>
-  );
-}
-
-export interface NumericValueProps extends Omit<HTMLAttributes<HTMLSpanElement>, "className" | "style"> {
-  children?: ReactNode;
-}
-
-/**
- * Closed inline role carrier for prices and market data: IBM Plex Mono with
- * tabular figures. It emits only the mono utility plus tabular figures, so
- * the owning element keeps its font-size, weight, color, and line height.
- */
-export function NumericValue({ children, ...rest }: NumericValueProps) {
-  return (
-    <span {...rest} className="font-mono tabular-nums">
-      {children}
-    </span>
   );
 }
 
@@ -358,138 +264,5 @@ export function LinkText({ children, tone = "accent", trailingIcon, touchTarget 
       <span>{children}</span>
       {trailingIcon ? <Icon name={trailingIcon} size="sm" /> : null}
     </a>
-  );
-}
-
-export interface ListProps extends FrameProps {
-  items: ReactNode[];
-  ordered?: boolean;
-}
-
-export function List({ items, ordered = false, ...rest }: ListProps) {
-  const Component = ordered ? "ol" : "ul";
-
-  return (
-    <Component
-      {...rest}
-      className={cx("space-y-2 pl-5 text-sm leading-relaxed text-secondary", ordered ? "list-decimal" : "list-disc")}
-    >
-      {items.map((item, index) => (
-        <li key={index}>{item}</li>
-      ))}
-    </Component>
-  );
-}
-
-export interface QuoteProps extends FrameProps {
-  children?: ReactNode;
-  cite?: ReactNode;
-}
-
-export function Quote({ children, cite, ...rest }: QuoteProps) {
-  return (
-    <blockquote {...rest} className="modern-surface rounded-tokenLg border-l-tokenLg border-accent px-5 py-4">
-      <Text size="md" weight="medium">
-        {children}
-      </Text>
-      {cite ? (
-        <Text element="div" size="xs" tone="secondary">
-          {cite}
-        </Text>
-      ) : null}
-    </blockquote>
-  );
-}
-
-export interface AvatarProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "className" | "style"> {
-  name: string;
-  size?: "sm" | "md" | "lg";
-  src?: string;
-}
-
-const avatarSizeClasses: Record<NonNullable<AvatarProps["size"]>, string> = {
-  sm: "h-8 w-8 text-xs",
-  md: "h-10 w-10 text-sm",
-  lg: "h-14 w-14 text-base",
-};
-
-function initials(value: string): string {
-  return value
-    .split(" ")
-    .map((part) => part[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
-}
-
-export function Avatar({ name, size = "md", src, alt, ...rest }: AvatarProps) {
-  if (src) {
-    return (
-      <img
-        {...rest}
-        alt={alt ?? name}
-        src={src}
-        className={cx("rounded-tokenFull border border-muted object-cover shadow-tokenSm", avatarSizeClasses[size])}
-      />
-    );
-  }
-
-  return (
-    <div aria-label={alt ?? name}>
-      <div
-        className={cx(
-          "inline-flex items-center justify-center rounded-tokenFull border border-muted bg-background font-semibold text-secondary shadow-tokenSm",
-          avatarSizeClasses[size],
-        )}
-      >
-        {initials(name)}
-      </div>
-    </div>
-  );
-}
-
-export interface ThumbnailProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "className" | "style"> {
-  src?: string;
-  alt: string;
-  ratio?: number;
-  icon?: IconName;
-}
-
-export function Thumbnail({ src, alt, ratio = 1, icon = "package", ...rest }: ThumbnailProps) {
-  return (
-    <Surface padding={0} elevation="elevated">
-      <AspectRatio ratio={ratio}>
-        {src ? (
-          <img {...rest} alt={alt} src={src} className="h-full w-full rounded-tokenLg object-cover" />
-        ) : (
-          <Center>
-            <div className="flex h-full w-full items-center justify-center bg-background">
-              <Icon name={icon} size="lg" tone="secondary" />
-            </div>
-          </Center>
-        )}
-      </AspectRatio>
-    </Surface>
-  );
-}
-
-export interface EmptyStateIllustrationProps extends FrameProps {
-  title?: string;
-}
-
-export function EmptyStateIllustration({ title = "No results yet", ...rest }: EmptyStateIllustrationProps) {
-  return (
-    <div {...rest} className="w-full">
-      <AspectRatio ratio={16 / 9}>
-        <div className="flex h-full w-full items-center justify-center rounded-tokenLg border border-dashed border-muted bg-background">
-          <div className="space-y-3 text-center">
-            <Center>
-              <Icon name="spark" size="lg" tone="accent" />
-            </Center>
-            <Caption>{title}</Caption>
-          </div>
-        </div>
-      </AspectRatio>
-    </div>
   );
 }

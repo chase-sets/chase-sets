@@ -2,11 +2,9 @@ import type { ReactNode } from "react";
 import { Icon } from "../../icons";
 import type { IconName } from "../../icons";
 import { cx } from "../../utils/cx";
-import { Grid, IconRow, Stack, surfaceSemanticToneClasses } from "../../primitives/layout";
+import { IconRow, Stack, surfaceSemanticToneClasses } from "../../primitives/layout";
 import { ToneIcon } from "../../primitives/tone-icon";
-import { Badge } from "../feedback";
 import { Card } from "../data-display/card";
-import { TrustBadge } from "../commerce/trust";
 import { quietMoneyClass } from "./shared";
 import type { CheckoutPrimitiveTone } from "./shared";
 
@@ -88,61 +86,6 @@ export function PriceBreakdown({
   );
 }
 
-export interface OrderIntentSummaryProps {
-  title: ReactNode;
-  subtitle?: ReactNode;
-  price: ReactNode;
-  quantity: ReactNode;
-  seller: ReactNode;
-  availability: ReactNode;
-  fulfillment: ReactNode;
-  protection: ReactNode;
-  paymentStatus: ReactNode;
-}
-
-export function OrderIntentSummary({
-  title,
-  subtitle,
-  price,
-  quantity,
-  seller,
-  availability,
-  fulfillment,
-  protection,
-  paymentStatus,
-}: OrderIntentSummaryProps) {
-  return (
-    <Card elevation="tinted">
-      <Card.Body>
-        <Stack gap={4}>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-base font-semibold leading-6 text-foreground">{title}</div>
-              {subtitle ? <div className="text-sm text-secondary">{subtitle}</div> : null}
-            </div>
-            <div className="text-right text-xl font-bold tabular-nums text-foreground">{price}</div>
-          </div>
-          <div className="grid gap-2 text-sm sm:grid-cols-2">
-            {[
-              ["Seller", seller],
-              ["Quantity", quantity],
-              ["Availability", availability],
-              ["Fulfillment", fulfillment],
-              ["Protection", protection],
-              ["Payment", paymentStatus],
-            ].map(([label, value]) => (
-              <div key={String(label)} className="rounded-tokenMd bg-surface-2 p-3">
-                <div className="text-xs font-semibold uppercase tracking-wide text-tertiary">{label}</div>
-                <div className="font-semibold text-foreground">{value}</div>
-              </div>
-            ))}
-          </div>
-        </Stack>
-      </Card.Body>
-    </Card>
-  );
-}
-
 export interface OrderProtectionModuleProps {
   title?: ReactNode;
   items: Array<{ title: ReactNode; description: ReactNode; icon?: IconName }>;
@@ -210,102 +153,6 @@ export function MarketplaceNotice({ tone = "info", title, description, action }:
         <div className="font-semibold text-foreground">{title}</div>
         {description ? <div className="text-sm leading-5 text-secondary">{description}</div> : null}
         {action ? <div>{action}</div> : null}
-      </div>
-    </div>
-  );
-}
-
-export interface PaymentRecoveryPanelProps {
-  statusLabel: ReactNode;
-  title: ReactNode;
-  description: ReactNode;
-  chargeStatus: ReactNode;
-  nextStep: ReactNode;
-  supportPath?: ReactNode;
-  primaryAction: ReactNode;
-  secondaryAction?: ReactNode;
-}
-
-export function PaymentRecoveryPanel({
-  statusLabel,
-  title,
-  description,
-  chargeStatus,
-  nextStep,
-  supportPath,
-  primaryAction,
-  secondaryAction,
-}: PaymentRecoveryPanelProps) {
-  return (
-    <Card elevation="tinted">
-      <Card.Header>
-        <div>
-          <Badge tone="warning" variant="soft">
-            {statusLabel}
-          </Badge>
-        </div>
-        <Card.Title>{title}</Card.Title>
-        <Card.Description>{description}</Card.Description>
-      </Card.Header>
-      <Card.Body>
-        <Stack gap={4}>
-          <Grid columns={{ base: 1, sm: 2 }} gap={3}>
-            <MarketplaceNotice tone="warning" title={chargeStatus} />
-            <MarketplaceNotice tone="info" title={nextStep} description={supportPath} />
-          </Grid>
-          <div className="flex flex-wrap gap-2" data-primary-action-count="1">
-            {primaryAction}
-            {secondaryAction}
-          </div>
-        </Stack>
-      </Card.Body>
-    </Card>
-  );
-}
-
-export interface StickyCtaBarProps {
-  /**
-   * Optional label above the total (e.g. `Estimated total`). Part of the shared
-   * `totalLabel`/`total`/`context` triple unified with `CheckoutStickyActionBar`.
-   */
-  totalLabel?: ReactNode;
-  /** The headline money value. */
-  total?: ReactNode;
-  context?: ReactNode;
-  /** Canonical reassurance slot — pass a `SecurePaymentIndicator`. */
-  reassurance?: ReactNode;
-  primaryAction: ReactNode;
-  secondaryAction?: ReactNode;
-  /** Accessible label for the bar region. Defaults to `"Checkout"`. */
-  label?: string;
-}
-
-export function StickyCtaBar({
-  totalLabel,
-  total,
-  context,
-  reassurance,
-  primaryAction,
-  secondaryAction,
-  label = "Checkout",
-}: StickyCtaBarProps) {
-  return (
-    <div
-      role="region"
-      aria-label={label}
-      className="rounded-tokenLg border border-muted bg-background/overlay px-4 py-3 shadow-tokenLg backdrop-blur-xl"
-    >
-      <div className="mx-auto grid max-w-7xl gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-        <div className="min-w-0">
-          {totalLabel ? <div className="text-xs font-medium text-secondary">{totalLabel}</div> : null}
-          {total ? <div className="text-lg font-bold tabular-nums text-foreground">{total}</div> : null}
-          {context ? <div className="text-xs leading-5 text-tertiary sm:truncate">{context}</div> : null}
-          {reassurance ? <div className="mt-1">{reassurance}</div> : null}
-        </div>
-        <div className="grid min-w-0 grid-cols-2 gap-2 sm:flex sm:shrink-0" data-primary-action-count="1">
-          {secondaryAction}
-          {primaryAction}
-        </div>
       </div>
     </div>
   );

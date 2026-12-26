@@ -10,14 +10,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import {
-  Form as ReactRouterForm,
-  Link as ReactRouterLink,
-  useFormAction,
-  useLocation,
-  useNavigate,
-  useNavigation,
-} from "react-router";
+import { Form as ReactRouterForm, Link as ReactRouterLink, useFormAction, useNavigation } from "react-router";
 import { cx } from "../../utils/cx";
 import type { LinkAdapterProps, LinkComponent } from "../../theme/link-adapter";
 import { FormProvider, type FormContextValue, type FormStatus } from "./form";
@@ -297,35 +290,9 @@ export const RouterForm = forwardRef<HTMLFormElement, RouterFormProps>(function 
 });
 
 /**
- * Wires an AdminResourceListPage's `limit`/`offset` pagination onto client-side navigation:
- * clicking a page updates the `limit`/`offset` search params via `useNavigate` instead of a full
- * page reload. Returns a no-op when `pagination` is undefined (unpaginated lists).
- */
-export function useAdminResourceListPageChange(
-  pagination: Readonly<{ limit: number; offset: number; total: number }> | undefined,
-): (page: number) => void {
-  const navigate = useNavigate();
-  const location = useLocation();
-
-  return useCallback(
-    (page: number) => {
-      if (!pagination) {
-        return;
-      }
-
-      const searchParams = new URLSearchParams(location.search);
-      searchParams.set("limit", String(pagination.limit));
-      searchParams.set("offset", String((page - 1) * pagination.limit));
-      void navigate(`${location.pathname}?${searchParams.toString()}${location.hash}`);
-    },
-    [navigate, location, pagination],
-  );
-}
-
-/**
  * React Router 7 implementation of the DS's `LinkComponent` contract. Pass this as
- * `ChaseRoot`'s `linkComponent` prop to give every DS nav surface (NavigationItem,
- * LinkButton, Breadcrumbs, ...) client-side transitions: `<Link>` still renders a
+ * `ChaseRoot`'s `linkComponent` prop to give `LinkButton` client-side transitions:
+ * `<Link>` still renders a
  * real `<a href>`, so keyboard activation, middle-click, and cmd/ctrl-click to open a
  * new tab keep working exactly as they do for a plain anchor.
  */

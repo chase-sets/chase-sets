@@ -690,8 +690,8 @@ export const VERIFY_STATIC_SURFACES = {
     rule: "design-system sources/index, TypeScript compiler API, or production consumers",
     evidence: [
       "scripts/generate-design-system-component-index.mjs:8,42-48,66-73",
-      "scripts/check-design-system-dead-exports.mjs:5",
-      "scripts/check-design-system-dead-exports.mjs:188-223",
+      "scripts/check-design-system-dead-exports.mjs:5,21-23",
+      "scripts/check-design-system-dead-exports.mjs:335-347",
     ],
     include: prefix("packages/design-system", "packages/typescript-compiler-api", "bounded-contexts", "deployables"),
   },
@@ -699,8 +699,8 @@ export const VERIFY_STATIC_SURFACES = {
     classification: MAY_NARROW,
     rule: "design-system runtime graph, including contracts/primitives, or the export-coverage guard itself",
     evidence: [
-      "scripts/check-design-system-export-coverage.mjs:423-448",
-      "packages/design-system/src/components/forms/number-field.tsx:5-9",
+      "scripts/check-design-system-export-coverage.mjs:253-279",
+      "packages/design-system/src/components/forms/number-field.tsx:3-9",
     ],
     include: [
       ...prefix("packages/design-system", "contracts/primitives"),

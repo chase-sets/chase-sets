@@ -37,6 +37,9 @@ import { createPrivateKey } from "node:crypto";
  * others take milliseconds. One that keeps its contexts open holds a session on each
  * until its pass ends, where the others that share the projections' admission open one
  * further context at a time. A lane of durable work has its TypeScript runner's name,
+ * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`; one
+ * that says `lane` instead has a name of its own and stands in for its workflow's only lane.
+  }),
  * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`, or its
  * own context's question if its work is in no table of durable jobs; one that says `lane`
  * instead has a name of its own and stands in for its workflow's only lane.
@@ -106,6 +109,9 @@ export function durableLaneWork(
   ];
   return `SELECT 1 WHERE ${questions.map((question) => `EXISTS (${question})`).join(" OR ")}`;
 }
+
+/** Every kind of job that makes an import's batch, and the one that puts its rows into stock. */
+const IMPORT_JOB_KINDS = ["create", "create-snapshot-v1", "create-connector-shadow-v1", "commit"] as const;
 
 /** The lane that works through one kind of Discovery's Google Shopping jobs. */
 function googleShoppingLane(kind: string, workflow: string, also: readonly string[] = []) {
@@ -421,6 +427,29 @@ export const NATIVE_JOBS = Object.freeze({
       // Unlike clock_timestamp(), this bounds the scan of the index on next_attempt_at.
       " AND next_attempt_at <= statement_timestamp() LIMIT 1",
     lane: true,
+    long: true,
+  }),
+  // Inventory: works through the imports sellers ask for, a row at a time, and hands Marketplace the draft
+  // listings they make.
+  "job:inventory.import-batch-jobs.lane-1": Object.freeze({
+    targetContextName: "inventory",
+    // Marketplace also says how a repricing that holds an item's stock ended. The others know a draft's seller.
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms", "identity"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:inventory.import-batch-jobs.lane-1", {
+      jobs: "inventory_import_batch_jobs",
+      kinds: IMPORT_JOB_KINDS,
+      units: { table: "inventory_import_batch_work_units", kinds: IMPORT_JOB_KINDS },
+      also: [
+        "SELECT 1 FROM inventory_import_draft_listing_outbox WHERE next_attempt_at <= now()" +
+          " AND (state = 'pending' OR (state = 'sending' AND claimed_until <= now()))",
+        // A job no unit is left to end. One that is queued or claimed is found above.
+        "SELECT 1 FROM inventory_import_batch_jobs AS job WHERE job.status = 'running' AND job.claimed_until IS NULL" +
+          ` AND job.job_kind IN (${IMPORT_JOB_KINDS.map((kind) => `'${kind}'`).join(", ")})` +
+          " AND NOT EXISTS (SELECT 1 FROM inventory_import_batch_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
     long: true,
   }),
   // Catalog: asks each provider whose turn it is which sets it has, and proposes which of Catalog's each one is.

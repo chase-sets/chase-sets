@@ -1,9 +1,9 @@
 use crate::follower::Follower;
-use crate::terms::{self, Account, Policy};
+use crate::terms::{Account, Policy, Terms};
 use crate::{LISTINGS, ORDER, STOCK, SUPPLY_KEY, Stop, Subject};
 use chase_sets_marketplace_inventory_supply_runner::{
     listing::{self, COMMITTED, Listing, REGISTERED, Status},
-    postgres::{CREATED, SUPPLY, system},
+    postgres::{CREATED, SUPPLY, column, read, system},
 };
 pub use chase_sets_projection_runner::postgres::{
     BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Error, GroupApplied, GroupRecovered,
@@ -20,11 +20,11 @@ use chase_sets_projection_runner::{
 };
 use chrono::DateTime;
 use serde_json::json;
-use tokio_postgres::{Row, types::FromSql};
+use tokio_postgres::Row;
 
 const RAISED: &str = "marketplace.listing.quantity-cap-updated";
 /// The context whose fee terms added units are locked at.
-const TERMS: &str = "commercial-terms";
+pub const TERMS: &str = "commercial-terms";
 /// `MARKETPLACE_SALES_FEE_SCHEDULE_POLICY_KEY`.
 pub(crate) const SCHEDULE_KEY: &str = "commercial-terms.marketplace-sales-fee-schedule";
 
@@ -183,16 +183,6 @@ async fn follow(handler: &mut Handler<'_>, subject: Subject<'_>) -> Result<(), E
             None => Ok(()),
         },
     }
-}
-
-/// The rows one read keyed by a text returns.
-async fn read(handler: &Handler<'_>, sql: &'static str, key: &str) -> Result<Vec<Row>, Error> {
-    let statement = handler.prepare(sql).await?;
-    handler.query(&statement, &[&key]).await
-}
-
-fn column<'a, T: FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Error> {
-    row.try_get(at).map_err(|_| Error::State)
 }
 
 /// A listing with the version it was folded at.
@@ -354,7 +344,7 @@ async fn raise(
         .await
 }
 
-/// `quoteListingTerms`, from Commercial Terms' own tables, for `units` more.
+/// `quoteListingTerms`, for `units` more.
 async fn tranche(
     handler: &Handler<'_>,
     units: i64,
@@ -362,7 +352,17 @@ async fn tranche(
     price: &str,
 ) -> Result<serde_json::Value, Error> {
     let now = append::now()?;
-    let Parsed::Ms(ms) = time::parse(&now) else {
+    let terms = terms(handler, account, &now).await?;
+    // The incumbent asks Identity for an account Commercial Terms does not have
+    // yet. The fact waits for it here.
+    let seller = terms.account.as_ref().ok_or(Error::Source)?;
+    terms.tranche(units, price, seller, &now).map_err(stopped)
+}
+
+/// What Commercial Terms' own tables have for the seller `account` at `now`.
+/// Its caller declares that it reads `TERMS`.
+pub async fn terms(handler: &Handler<'_>, account: &str, now: &str) -> Result<Terms, Error> {
+    let Parsed::Ms(ms) = time::parse(now) else {
         return Err(Error::State);
     };
     let at = DateTime::from_timestamp_millis(ms).ok_or(Error::State)?;
@@ -374,17 +374,12 @@ async fn tranche(
         Ok((accounts, schedules, agreements))
     };
     let (accounts, schedules, agreements) = handler.read_context(TERMS, read).await?;
-    // The incumbent asks Identity for an account Commercial Terms does not have
-    // yet. The fact waits for it here.
-    let row = accounts.first().ok_or(Error::Source)?;
-    // Overlapping terms are refused.
-    if schedules.len() > 1 || agreements.len() > 1 {
-        return Err(Error::Handler);
-    }
-    let account = Account {
-        kind: column(row, 1)?,
-        status: column(row, 2)?,
-        founders: (column(row, 3)?, column(row, 4)?),
+    let account = |row: &Row| {
+        Ok::<_, Error>(Account {
+            kind: column(row, 1)?,
+            status: column(row, 2)?,
+            founders: (column(row, 3)?, column(row, 4)?),
+        })
     };
     let schedule = |row: &Row| {
         Ok::<_, Error>(Policy {
@@ -404,17 +399,11 @@ async fn tranche(
             shipping: column(row, 3)?,
         })
     };
-    let schedule = schedules.first().map(schedule).transpose()?;
-    let agreement = agreements.first().map(agreement).transpose()?;
-    terms::tranche(
-        units,
-        price,
-        &account,
-        schedule.as_ref(),
-        agreement.as_ref(),
-        &now,
-    )
-    .map_err(stopped)
+    Ok(Terms {
+        account: accounts.first().map(account).transpose()?,
+        schedules: schedules.iter().map(schedule).collect::<Result<_, _>>()?,
+        agreements: agreements.iter().map(agreement).collect::<Result<_, _>>()?,
+    })
 }
 
 /// `commercialTermsAgreementPolicyKey`, which refuses an account by another name.

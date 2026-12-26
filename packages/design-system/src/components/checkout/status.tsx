@@ -1,7 +1,6 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { Icon } from "../../icons";
 import type { IconName } from "../../icons";
-import { cx } from "../../utils/cx";
 import { Grid, IconRow, Stack, Surface } from "../../primitives/layout";
 import { CheckoutStatusBadge } from "./shared";
 import type { CheckoutPrimitiveTone, CheckoutSummaryLine } from "./shared";
@@ -178,59 +177,5 @@ export function CheckoutConfirmationPanel({
         ) : null}
       </Stack>
     </Surface>
-  );
-}
-
-export interface CheckoutStickyActionBarProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
-  totalLabel: ReactNode;
-  total: ReactNode;
-  context?: ReactNode;
-  /** Canonical reassurance slot — pass a `SecurePaymentIndicator`. */
-  reassurance?: ReactNode;
-  primaryAction: ReactNode;
-  secondaryAction?: ReactNode;
-  mobileOffset?: "navigation" | "none";
-  /** Accessible label for the bar region. Defaults to `"Checkout actions"`. */
-  label?: string;
-}
-
-export function CheckoutStickyActionBar({
-  totalLabel,
-  total,
-  context,
-  reassurance,
-  primaryAction,
-  secondaryAction,
-  mobileOffset = "navigation",
-  label = "Checkout actions",
-  ...rest
-}: CheckoutStickyActionBarProps) {
-  return (
-    <div
-      {...rest}
-      role="region"
-      aria-label={label}
-      className={cx(
-        "sticky z-sticky rounded-tokenLg border border-muted bg-background/overlay px-3 py-2 shadow-tokenLg backdrop-blur-xl md:hidden",
-        mobileOffset === "navigation"
-          ? "bottom-[calc(var(--shell-bottom-nav-height,0px)+var(--space-3)+env(safe-area-inset-bottom))]"
-          : "bottom-0",
-      )}
-    >
-      <Stack gap={3}>
-        <div className="flex items-end justify-between gap-4">
-          <div className="min-w-0">
-            <div className="text-xs font-medium text-secondary">{totalLabel}</div>
-            {context ? <div className="text-xs leading-5 text-secondary">{context}</div> : null}
-            {reassurance ? <div className="mt-1">{reassurance}</div> : null}
-          </div>
-          <div className="text-right text-xl font-bold tabular-nums text-foreground">{total}</div>
-        </div>
-        <Grid columns={secondaryAction ? 2 : 1} gap={2} data-primary-action-count="1">
-          {secondaryAction}
-          {primaryAction}
-        </Grid>
-      </Stack>
-    </div>
   );
 }

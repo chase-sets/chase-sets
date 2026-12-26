@@ -7,7 +7,6 @@ import { AnchorLink, useLinkComponent } from "../../theme/link-adapter";
 import { useChaseMotion } from "../../theme/provider";
 import { cx } from "../../utils/cx";
 import { toMotionDomProps } from "../../utils/motion-props";
-import { controlSquareSizeClasses } from "../control-sizing";
 import type { ButtonTone, ButtonSize } from "./shared";
 import { buttonBaseClass, buttonToneClasses, buttonSizeClasses, resolveInteractiveMotion } from "./shared";
 import { useFormContext } from "../forms/form";
@@ -97,43 +96,6 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
         <span className="min-w-0">{children}</span>
         {trailingIcon ? <Icon name={trailingIcon} size="sm" tone={iconTone(tone)} /> : null}
       </span>
-    </motion.button>
-  );
-});
-
-export interface IconButtonProps extends Omit<
-  ButtonHTMLAttributes<HTMLButtonElement>,
-  "className" | "style" | "children"
-> {
-  label: string;
-  icon: IconName;
-  tone?: ButtonTone;
-  size?: ButtonSize;
-}
-
-export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, icon, tone = "ghost", size = "md", type = "button", ...rest },
-  ref,
-) {
-  const motionSettings = useChaseMotion();
-  const isAriaDisabled = rest["aria-disabled"] === true || rest["aria-disabled"] === "true";
-  const interactiveMotion = resolveInteractiveMotion(
-    motionSettings.reducedMotion,
-    motionSettings.interactiveScale,
-    motionSettings.interactiveLift,
-  );
-  const nativeProps = toMotionDomProps(rest);
-
-  return (
-    <motion.button
-      {...nativeProps}
-      ref={ref}
-      type={type}
-      aria-label={label}
-      {...(rest.disabled || isAriaDisabled ? undefined : interactiveMotion)}
-      className={cx(buttonBaseClass, buttonToneClasses[tone], controlSquareSizeClasses[size], "p-0")}
-    >
-      <Icon name={icon} size="sm" tone={iconTone(tone)} />
     </motion.button>
   );
 });
