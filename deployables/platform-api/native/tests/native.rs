@@ -4,7 +4,8 @@
 mod wire;
 
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Mount, Refusals, Rule, Waits, coerce,
+    Access, Answer, Answering, Answers, Call, Context, Failed, Mount, Refusals, Relayed, Rule,
+    Waits, coerce,
 };
 use chase_sets_event_store::Stored;
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
@@ -43,6 +44,10 @@ static LISTS: Context = Context {
             rule(Method::POST, "/api/lists/slow", Access::Open),
             rule(Method::GET, "/api/lists/handed-back", Access::Open),
         ],
+        relayed: &[Relayed {
+            method: Method::GET,
+            path: "/api/lists/forecast",
+        }],
         projections: &[],
     },
     reads: &[],
@@ -152,7 +157,7 @@ async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<Str
 #[tokio::test]
 async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     let names: Vec<_> = CONTEXTS.iter().map(|context| context.mount.name).collect();
-    assert_eq!(names, ["collections", "notifications"]);
+    assert_eq!(names, ["collections", "notifications", "settlement"]);
     let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
     for context in CONTEXTS {
         for rule in context.mount.rules {
@@ -317,6 +322,7 @@ async fn only_the_routes_listed_are_answered_here() {
     let host = host().await;
     for line in [
         "GET /api/lists/handed-back",
+        "GET /api/lists/forecast",
         "PUT /api/lists",
         "GET /api/lists/",
         "GET /api/lists/%61",
