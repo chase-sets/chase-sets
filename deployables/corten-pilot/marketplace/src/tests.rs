@@ -7169,9 +7169,9 @@ async fn choosing_a_listing_chooses_its_product_and_one_gone_says_so() {
     assert!(page.contains("Selected listing $412.50 Chase Sets"), "{page}");
     assert!(page.contains("Chosen options Form Raw Condition Near Mint"), "the listing's options are the selection: {page}");
     assert!(html.contains(r#"aria-current="true">Selected</a>"#), "{html}");
-    // The one chosen is a state: it has no button's class to look like something to buy with.
+    // The one chosen is a state: a chosen chip, never a button that looks like something to buy with.
     let chosen = html.split(r#"aria-current="true">Selected</a>"#).next().unwrap().rsplit("<a ").next().unwrap();
-    assert!(chosen.contains("item-detail__on") && !chosen.contains("button__"), "{chosen}");
+    assert!(chosen.contains("chip__chip") && !chosen.contains("button__"), "{chosen}");
     let (_, _, html) = pilot.send(get("/items/charizard?listing=lst_gone", None)).await;
     let page = text(&html);
     assert!(page.contains("Listing unavailable"), "{page}");
@@ -9605,8 +9605,8 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     assert!(html.contains("Showing 24 of 30 results in All Categories"), "{html}");
     // A result links to its item with the dimension filter, Buy first when it has listings.
     assert!(html.contains(r#"href="/items/card-1?dimension.dim_grade=chc_10""#), "{html}");
-    // Buy, Sell and Watch are in one order on every card. Only one with listings fills its Buy.
-    for (card, filled) in [("card-1", 1), ("card-2", 0)] {
+    // Buy, Sell and Watch are in one order on every card, and no card fills one.
+    for card in ["card-1", "card-2"] {
         let intents =
             html.split_once(&format!(r#"href="/items/{card}?dimension.dim_grade=chc_10" aria-label="Add product to Buy Cart""#));
         let (before, after) = intents.expect(card);
@@ -9616,7 +9616,7 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
             intents.find("Add product to Buy Cart").unwrap() < sell && sell < intents.find("market=watch").unwrap(),
             "{intents}"
         );
-        assert_eq!(intents.matches("button__primary").count(), filled, "{card}: {intents}");
+        assert!(!intents.contains("button__primary"), "{card}: {intents}");
     }
     assert!(html.contains("From"), "{html}");
     assert!(html.contains(">Japanese<"), "a result's language: {html}");
@@ -9935,12 +9935,16 @@ async fn a_category_whose_name_games_share_says_its_game_wherever_it_is_named() 
         html.split(start.as_str()).skip(1).map(|rest| text(&format!("<a{}", rest.split_once("</a>").unwrap().0))).collect()
     };
     let (_, _, home) = pilot.send(get("/", None)).await;
-    // The filter, which hides the game its heading says, the chip and the featured card's button.
+    // The filter, which hides the game its heading says, the chip and the featured tile.
     assert_eq!(
         links(&home, "singles-magic"),
-        ["Magic: The Gathering Singles (602)", "Magic: The Gathering Singles", "Browse Magic: The Gathering Singles"]
+        [
+            "Magic: The Gathering Singles (602)",
+            "Magic: The Gathering Singles",
+            "Magic: The Gathering Singles Raw and graded single cards. 602 items"
+        ]
     );
-    assert_eq!(links(&home, "booster-packs"), ["Booster Packs (1)", "Booster Packs", "Browse Booster Packs"]);
+    assert_eq!(links(&home, "booster-packs"), ["Booster Packs (1)", "Booster Packs", "Pokemon TCG Booster Packs 1 item"]);
     assert_eq!(links(&home, "booster-boxes-one-piece"), ["One Piece Card Game Booster Boxes (4)"]);
     // A featured card has room to say where every category belongs.
     assert!(text(&home).contains("Pokemon TCG Booster Packs 1 item"), "{home}");
@@ -10066,8 +10070,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert_eq!(search_reads(&pilot).len(), 3);
     assert!(!html.contains("Featured categories"), "{html}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    // Every tile has a Buy, so none is the page's filled button.
-    assert_eq!(filled(&html), ["Show results"], "{html}");
+    // Every tile has a Buy and the filters only narrow the list, so the page fills no button.
+    assert!(filled(&html).is_empty(), "{html}");
     assert!(html.contains(r#"action="/#result-25" data-patch data-on="#), "Load more stays at the home page: {html}");
     // Search's rules are in components.css, which every page links once, the home page too
     // (todd-skelton/corten#95): no section stylesheet of its own, none in the page's body.
@@ -18275,8 +18279,8 @@ async fn the_offer_matches_show_the_snapshot_and_each_match_with_its_actions() {
     }
     // The price has the figure's face and its unit the words'.
     assert!(html.contains(r#"<span class="numeric-value__amount">$17.75</span> each"#), "{html}");
-    // A row's Add is one of several alike, so none is filled; the offer's own page fills its one.
-    assert!(filled(&html).is_empty(), "{html}");
+    // A row's Add is one of several alike, so none is filled: the way to the Sell List leads.
+    assert_eq!(filled(&html), ["Review Sell List"], "{html}");
     // The title and Open (labelled with the buyer and the item) link each match.
     let mut links = hrefs(&html, "Pikachu");
     links.dedup();
