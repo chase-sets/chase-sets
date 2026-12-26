@@ -44,7 +44,7 @@
     "deployables/corten-pilot/marketplace/src/views/item_detail.css": 1,
     "deployables/corten-pilot/marketplace/src/views/market_nav.css": 1,
     "deployables/corten-pilot/marketplace/src/views/order_page.css": 1,
-    "deployables/corten-pilot/marketplace/src/views/search_page.css": 3,
+    "deployables/corten-pilot/marketplace/src/views/search_page.css": 1,
     "deployables/corten-pilot/marketplace/src/views/seller_listing_page.css": 1,
     "deployables/corten-pilot/marketplace/src/views/shipment_page.css": 1,
     "deployables/corten-pilot/public/src/views/home_page.css": 9,
@@ -55,11 +55,9 @@
     "deployables/corten-pilot/admin/src/operations/views/attention_page.css": 2,
     "deployables/corten-pilot/admin/static/style.css": 1,
     "deployables/corten-pilot/marketplace/src/views/bulk_cart_sheet.css": 1,
-    "deployables/corten-pilot/marketplace/src/views/cart_item.css": 2,
-    "deployables/corten-pilot/marketplace/src/views/item_detail.css": 3,
     "deployables/corten-pilot/marketplace/src/views/listing_evidence.css": 1,
     "deployables/corten-pilot/marketplace/src/views/market_nav.css": 1,
-    "deployables/corten-pilot/marketplace/src/views/search_page.css": 4,
+    "deployables/corten-pilot/marketplace/src/views/search_page.css": 1,
     "deployables/corten-pilot/marketplace/static/style.css": 1,
     "deployables/corten-pilot/public/src/views/home_page.css": 13
   }

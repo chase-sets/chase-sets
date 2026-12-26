@@ -9134,23 +9134,25 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
     let section = &html[at..at + html[at..].find("</section>").unwrap()];
     assert!(section.contains(r#"id="similar-items">More like this</h2>"#), "{section}");
     assert_eq!(section.matches("<li").count(), 3, "{section}");
-    // Each card's View item is the item's page here, by its slug or else its id, and names its card.
-    assert_eq!(hrefs(section, "View item"), ["/items/blastoise", "/items/bulbasaur", "/items/cat_mew"]);
-    assert!(section.contains(r#"aria-describedby="similar-cat_blastoise""#) && section.contains(r#"id="similar-cat_blastoise""#));
+    // Each tile's picture and title lead to the item's page here, by its slug or else its id; only the title is
+    // in a keyboard's way and names the item.
+    for (title, to) in [("Blastoise", "blastoise"), ("Bulbasaur", "bulbasaur"), ("Mew", "cat_mew")] {
+        assert_eq!(hrefs(section, title), [format!("/items/{to}")], "{section}");
+        assert!(section.contains(&format!(r#"href="/items/{to}" tabindex="-1" aria-hidden="true""#)), "{section}");
+    }
     // The search card's rendition with its widths; else the card back at its card size; else the outline.
     assert!(
         section.contains(concat!(
             r#"src="http://localhost:7753/fake-cdn/blastoise-164.webp" "#,
             r#"srcset="http://localhost:7753/fake-cdn/blastoise-164.webp 164w, http://localhost:7753/fake-cdn/blastoise-328.webp 328w" "#,
-            r#"sizes="(min-width: 768px) 164px, 124px" width="164" height="229" loading="lazy""#,
+            r#"sizes="(min-width: 768px) 200px, 42vw" width="164" height="229" loading="lazy""#,
         )),
         "{section}"
     );
-    assert!(section.contains(r#"alt="Blastoise — Base Set 2/102""#), "{section}");
     assert!(
         section.contains(concat!(
             r#"src="http://localhost:7753/fake-cdn/assets/back.png" "#,
-            r#"srcset="http://localhost:7753/fake-cdn/assets/back-card.png 1x, http://localhost:7753/fake-cdn/assets/back-card@2x.png 2x" loading="lazy""#,
+            r#"srcset="http://localhost:7753/fake-cdn/assets/back-card.png 1x, http://localhost:7753/fake-cdn/assets/back-card@2x.png 2x" width="224" height="314" loading="lazy""#,
         )),
         "{section}"
     );
@@ -10038,7 +10040,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert!(html.contains("Find trading cards worth "), "the landing's headline: {html}");
     assert!(html.contains(">Featured categories</h2>"), "{html}");
     assert!(html.contains(">Raw and graded single cards.</p>") && html.contains(">12 items</p>"), "{html}");
-    assert!(html.contains(r#"href="/categories/singles-x1">Browse Singles</a>"#), "{html}");
+    let category = html.split(r#"href="/categories/singles-x1">"#).nth(1).expect("the category's tile");
+    assert!(category.split("</a>").next().unwrap().contains(">Singles</h3>"), "the whole tile is the link: {html}");
     assert!(
         !html.contains(r#"href="/categories/singles-x1" data-no-prefetch"#),
         "home category links keep Corten prefetch enabled: {html}"
@@ -10049,9 +10052,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
         !html.contains(r#"href="/search?sort=newest" data-no-prefetch"#),
         "home shelf links keep Corten prefetch enabled: {html}"
     );
-    assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
     assert_eq!(html.matches("No image yet").count(), 3, "missing catalog art has an intentional label: {html}");
-    assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
+    assert!(html.contains(r#"href="/items/card-1" aria-label="View details for "#), "{html}");
     assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
     assert!(!html.contains(r#"<li id="result-"#), "{html}");
@@ -10064,6 +10066,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert_eq!(search_reads(&pilot).len(), 3);
     assert!(!html.contains("Featured categories"), "{html}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
+    // Every tile has a Buy, so none is the page's filled button.
+    assert_eq!(filled(&html), ["Show results"], "{html}");
     assert!(html.contains(r#"action="/#result-25" data-patch data-on="#), "Load more stays at the home page: {html}");
     // Search's rules are in components.css, which every page links once, the home page too
     // (todd-skelton/corten#95): no section stylesheet of its own, none in the page's body.
@@ -10085,8 +10089,8 @@ async fn a_set_page_shows_the_set_and_its_cards_and_links_to_all_of_them() {
         html.contains(">Cards in set: 102 \u{b7} Cataloged items: 3 \u{b7} set code BS \u{b7} released January 9, 1999</p>"),
         "{html}"
     );
-    assert_eq!(html.matches(">View card</a>").count(), 2, "{html}");
-    assert!(html.contains(r#"href="/items/set-card-1">View card</a>"#), "{html}");
+    assert_eq!(html.matches("item-tile__tile").count(), 2, "{html}");
+    assert!(html.contains(r#"href="/items/set-card-1" aria-label="View details for "#), "{html}");
     // A card shows its lowest price without "From", as marketplace's set cards do.
     assert!(
         html.contains(r#"<span class="search-page__strong"><span class="numeric-value__amount">$12.50</span></span>"#)
@@ -35459,7 +35463,7 @@ async fn the_item_pages_sides_and_similar_items_send_the_rails_events() {
     assert!(html.contains(&call(true, "buy", "best_available_listing", "implicit", "mobile_action_bar")), "{html}");
     let similar = &html[html.find(r#"aria-labelledby="similar-items""#).unwrap()..];
     let similar = &similar[..similar.find("</section>").unwrap()];
-    assert_eq!(similar.matches("data-on='click:rail_analytics.similarItem()'").count(), 3, "{similar}");
+    assert_eq!(similar.matches("data-on='click:rail_analytics.similarItem()'").count(), 6, "each picture and title: {similar}");
 }
 
 #[tokio::test]

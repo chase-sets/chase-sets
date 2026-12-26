@@ -11,7 +11,7 @@ use platform::ui::motion::{Effect, Motion, SheetGrip};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::PartTitle,
+    heading::{PartTitle, SubTitle},
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
@@ -21,7 +21,6 @@ use platform::{
         chip::{Chip, ChipRemove, Chips},
         icon::Icon,
         input::Input,
-        missing_picture::MissingPicture,
         orientation::{OrientationDestination, OrientationPath, OrientationRail},
         visually_hidden::VisuallyHidden,
     },
@@ -29,6 +28,7 @@ use platform::{
 
 use super::{
     item_detail::{analytics, similar_image},
+    item_tile::{ItemGrid, ItemShelf, ItemTile, TileArt, TileBody, TileNote, TileStage, TileTitle},
     market_nav::{CatalogSearchListId, Suggestions, header},
     on_marketplace,
 };
@@ -665,7 +665,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                 <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high">
                 if let Some((href, title, image)) = &featured {
                     <a class={Spotlight} href={href} aria-label={&t.card_view_details_for(title).to_string()}>
-                        <CatalogArt t={t} image={Some(image)} priority={true} />
+                        <TileArt image={Some(image)} missing={t.page_default_product_image()} priority={true} />
                     </a>
                 }
                 <div class={Pitch}>
@@ -1178,7 +1178,7 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                     </div>
                     <a class={link()} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
                 </div>
-                <ItemCards t={t} items={&shelf.arrivals} action={t.home_view_item()} from={Some(t.home_from())} />
+                <ItemCards t={t} items={&shelf.arrivals} shelf={true} from={Some(t.home_from())} />
             </section>
         }
         if !shelf.featured.is_empty() {
@@ -1191,20 +1191,19 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                 </div>
                 <ul class={Featured}>
                     for NamedCategory { category, name } in &shelf.featured {
-                        <li class={Feature}>
-                            <span class={FeatureIcon}><platform::ui::icon::Icon glyph={platform::glyphs::GRID} /></span>
-                            <h3 class={CardTitle}>
-                                if let Some(place) = name.place() {
-                                    <span class={PlaceName}>{place}" "</span>
+                        <li>
+                            <a class={Feature} href={&category_destination(&category.slug, &Terms::default())}>
+                                <span class={FeatureIcon}><Icon glyph={platform::glyphs::GRID} /></span>
+                                <h3 class={(SubTitle {}, FeatureName)}>
+                                    if let Some(place) = name.place() {
+                                        <span class={PlaceName}>{place}" "</span>
+                                    }
+                                    {&category.name}
+                                </h3>
+                                if let Some(description) = category.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                                    <p class={Description}>{description}</p>
                                 }
-                                {&category.name}
-                            </h3>
-                            if let Some(description) = category.description.as_deref().filter(|d| !d.trim().is_empty()) {
-                                <p class={Description}>{description}</p>
-                            }
-                            <p class={Muted}>{t.home_item_count(category.item_count)}</p>
-                            <a class={outline()} href={&category_destination(&category.slug, &Terms::default())}>
-                                {t.home_browse_category(&name.label())}
+                                <p class={Muted}>{t.home_item_count(category.item_count)}</p>
                             </a>
                         </li>
                     }
@@ -1216,11 +1215,11 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
 
 /// A horizontal shelf on home and a wrapping grid on a set's page.
 #[component(css = SearchPage)]
-pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], action: &'a str, from: Option<&'a str>) -> impl Render {
+pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], shelf: bool, from: Option<&'a str>) -> impl Render {
     html! {
-        <ol class={Arrivals}>
+        <ol class={(shelf.then_some(ItemShelf {}), (!shelf).then_some(ItemGrid {}))}>
             for (index, item) in items.iter().enumerate() {
-                <ItemCard t={t} item={item} index={index} action={action} from={from} />
+                <ItemCard t={t} item={item} index={index} from={from} />
             }
         </ol>
     }
@@ -1228,7 +1227,7 @@ pub fn ItemCards<'a>(t: SearchMsg, items: &'a [SearchItem], action: &'a str, fro
 
 /// An arrival has no variant selection. Open the item before offering to save an exact product.
 #[component(css = SearchPage)]
-fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a str, from: Option<&'a str>) -> impl Render {
+fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, from: Option<&'a str>) -> impl Render {
     let card = &item.card;
     let slug = if card.slug.is_empty() { card.catalog_item_id.as_str() } else { card.slug.as_str() };
     let href = url::Item { slug, state: Address::default(), after: Default::default() };
@@ -1240,16 +1239,16 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
         .and_then(|m| Some(display_money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
     let priority = index < PRIORITY_IMAGES;
     html! {
-        <li class={Card}>
-            <a class={CardMedia} href={&href} tabindex="-1" aria-hidden="true">
-                <CatalogArt t={t} image={image.as_ref()} priority={priority} />
+        <li class={ItemTile {}}>
+            <a class={TileStage {}} href={&href} tabindex="-1" aria-hidden="true">
+                <TileArt image={image.as_ref()} missing={t.page_default_product_image()} priority={priority} />
             </a>
-            <div class={CardBody}>
-                <h3 class={CardTitle}>
+            <div class={TileBody {}}>
+                <h3 class={(SubTitle {}, TileTitle {})}>
                     <a href={&href} aria-label={&t.card_view_details_for(&identity).to_string()}>{&card.title}</a>
                 </h3>
                 if let Some(subtitle) = card.subtitle.as_deref().filter(|s| !s.trim().is_empty()) {
-                    <p class={Muted}>{subtitle}</p>
+                    <p class={TileNote {}}>{subtitle}</p>
                 }
                 if let Some(price) = &price {
                     <p class={Price}>
@@ -1259,7 +1258,6 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
                         <span class={Strong}>{price}</span>
                     </p>
                 }
-                <p class={Intents}><a class={link()} href={&href}>{action}</a></p>
             </div>
         </li>
     }
@@ -1316,7 +1314,7 @@ pub fn ResultRows<'a>(
     from: &'a str,
 ) -> impl Patch {
     html! {
-        <ol id={ResultsId} class={Grid}>
+        <ol id={ResultsId} class={ItemGrid {}}>
             for (n, item) in items.iter().enumerate() {
                 <ResultCard t={t} i={i} item={item} terms={terms} index={first + n} keys={keys} from={from} />
             }
@@ -1400,18 +1398,18 @@ pub fn ResultCard<'a>(
     let (query_hash, result_set_key) = keys;
     let opened = analytics::searchResult(index + 1, query_hash, result_set_key);
     html! {
-        <li id={ResultId(&number)} class={Card}>
-            <a class={CardMedia} href={&href} tabindex="-1" aria-hidden="true" on:click={opened}>
-                <CatalogArt t={t} image={image.as_ref()} priority={priority} />
+        <li id={ResultId(&number)} class={ItemTile {}}>
+            <a class={TileStage {}} href={&href} tabindex="-1" aria-hidden="true" on:click={opened}>
+                <TileArt image={image.as_ref()} missing={t.page_default_product_image()} priority={priority} />
             </a>
-            <div class={CardBody}>
-                <h3 class={CardTitle}>
+            <div class={TileBody {}}>
+                <h3 class={(SubTitle {}, TileTitle {})}>
                     <a href={&href} aria-label={&t.card_view_details_for(&identity).to_string()} on:click={opened}>
                         {&card.title}
                     </a>
                 </h3>
                 if let Some(subtitle) = card.subtitle.as_deref().filter(|s| !s.trim().is_empty()) {
-                    <p class={Muted}>{subtitle}</p>
+                    <p class={TileNote {}}>{subtitle}</p>
                 }
                 if !badges.is_empty() || cue.is_some() {
                     <p class={Badges}>
@@ -1429,33 +1427,9 @@ pub fn ResultCard<'a>(
     }
 }
 
-/// The same image stage for sets, arrivals and live results. A missing picture
-/// is visibly a placeholder, never a made-up product photo.
-#[component(css = SearchPage)]
-fn CatalogArt<'a>(t: SearchMsg, image: Option<&'a super::item_detail::Image>, priority: bool) -> impl Render {
-    html! {
-        match image {
-            Some(image) => {
-                <img
-                    src={&image.src}
-                    srcset={image.srcset.as_deref()}
-                    sizes={image.srcset.as_ref().filter(|s| s.ends_with('w')).map(|_| "(min-width: 768px) 200px, 42vw")}
-                    width={image.width.unwrap_or(224)}
-                    height={image.height.unwrap_or(314)}
-                    loading={if priority { "eager" } else { "lazy" }}
-                    fetchpriority={if priority { "high" } else { "auto" }}
-                    decoding="async"
-                    alt=""
-                >
-            }
-            None => { <MissingPicture caption={Some(t.page_default_product_image())} /> }
-        }
-    }
-}
-
 /// A result's market (`applyDiscoverySearchPatch`'s part of the card): its lowest price when it
-/// has listings, the market intents (Buy, Sell and Watch in that order on every card, Buy filled
-/// only when there is something to buy), and Add to List
+/// has listings, the market intents (Buy, Sell and Watch in that order on every card; none is
+/// filled, since every card has them), and Add to List
 /// (`prepare-saved-list`). Add to List posts the item's address as the search's option filters
 /// make it, and `from`, the search page it is on; with a script its answer is the dialog
 /// (`saving::save`). Its own element, by the item, so the results' live stream can draw it again;
@@ -1487,11 +1461,11 @@ pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &
                 <p class={Unavailable} role="status">{t.page_no_active_listings()}</p>
             }
             <div class={Intents}>
-                <a class={if listings > 0 { primary() } else { outline() }} href={&buy} aria-label={t.page_buy()}>
+                <a class={outline()} href={&buy} aria-label={t.page_buy()}>
                     {t.page_buy_intent()}
                 </a>
-                <a class={outline()} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
-                <a class={outline()} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
+                <a class={ghost()} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
+                <a class={ghost()} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
                 <SaveItem i={i} identity={&identity} action={&save} address={&address} from={from} />
             </div>
         </div>
