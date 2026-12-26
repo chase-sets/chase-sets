@@ -63,7 +63,7 @@ describe("Corten admin staging deployment", () => {
       // Then for dropping the account-cart canary results from its release record (env only).
       // Then for reading the restore point's cluster from the saved plan only.
       // Then for giving Terraform's provider credentials only to steps that plan or apply.
-      "deploy-production": "00c3aed4d80e512a951397eff16df90a69b4b37fdd72574d43619950467ef888",
+      "deploy-production": "bd1b74c6056d363bac8004f5f9868aa38cf7b75a4f9996b72bffdeecc144281d",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.

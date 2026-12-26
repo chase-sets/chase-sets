@@ -6394,8 +6394,9 @@ cat "$GITHUB_OUTPUT"`,
     expect(holders.length).toBeGreaterThan(0);
     // Terraform reads these variables only to plan or apply; init, output and state use the AWS_* pair.
     const idle = holders.filter(
-      ({ run = "" }) =>
-        !/\bterraform\s+(?:-\S+\s+)*(?:plan|apply)\b/.test(run) && !names.some((name) => run.includes(name)),
+      ({ env, run = "" }) =>
+        !/\bterraform\s+(?:-\S+\s+)*(?:plan|apply)\b/.test(run) &&
+        names.some((name) => name in env && !run.includes(name)),
     );
     expect(idle.map(({ name, uses }) => name ?? uses)).toEqual([]);
   });

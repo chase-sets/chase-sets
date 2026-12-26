@@ -1110,17 +1110,30 @@ const idleTerraformCredentialSteps = [
     ["uses:./.github/actions/export-managed-postgres-authority"],
   ],
 ];
+// The runtime secret steps pass the Spaces pair on by name and never the token.
+const idleTerraformTokenSteps = [
+  ["deploy-staging", "name:Apply staging Kubernetes runtime secrets#33"],
+  ["deploy-production", "name:Apply production Kubernetes runtime secrets#35"],
+];
 function removeIdleTerraformCredentials(grants) {
+  const secrets = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"];
+  const removals = [
+    ...idleTerraformCredentialSteps.flatMap(([jobId, purpose, stepAnchors]) =>
+      stepAnchors.flatMap((stepAnchor) => secrets.map((secretName) => ({ jobId, stepAnchor, secretName, purpose }))),
+    ),
+    ...idleTerraformTokenSteps.map(([jobId, stepAnchor]) => ({
+      jobId,
+      stepAnchor,
+      secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+      purpose: "terraform-infra",
+    })),
+  ];
   const current = [...grants];
-  for (const [jobId, purpose, stepAnchors] of idleTerraformCredentialSteps) {
-    for (const stepAnchor of stepAnchors) {
-      for (const secretName of ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]) {
-        const removal = multiset([{ file: workflowPath, jobId, stepAnchor, secretName, purpose }])[0];
-        const index = current.findIndex((record) => multiset([record])[0] === removal);
-        expect(index, removal).toBeGreaterThanOrEqual(0);
-        current.splice(index, 1);
-      }
-    }
+  for (const record of removals) {
+    const removal = multiset([{ file: workflowPath, ...record }])[0];
+    const index = current.findIndex((candidate) => multiset([candidate])[0] === removal);
+    expect(index, removal).toBeGreaterThanOrEqual(0);
+    current.splice(index, 1);
   }
   return current;
 }
