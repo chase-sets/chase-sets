@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -15,9 +24,6 @@ const script = resolve("scripts/staging-database-capacity.mjs");
 const steps = parse(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs["deploy-staging"].steps;
 const planStep = steps.find((step) => step.id === "terraform_plan");
 const applyStep = steps.find((step) => step.name === "Terraform apply");
-const planPath = "artifacts/terraform-plans/staging-tfplan.json";
-const checkPlan = `node ../../../scripts/staging-database-capacity.mjs check-plan ${planPath}`;
-const verifyLive = `node ../../../scripts/staging-database-capacity.mjs verify-live ${planPath} "$cluster_id"`;
 
 const before = {
   id: "00000000-0000-4000-8000-00000000000a",
@@ -114,6 +120,8 @@ describe("Staging database capacity plan", () => {
       savedPlan(postgresChange({ actions: ["update"], before: { ...before, storage_size_mib: null }, after })),
       savedPlan(postgresChange({ actions: ["update"], before: { ...before, storage_size_mib: "" }, after })),
       savedPlan(postgresChange({ actions: ["update"], before, after: { ...after, storage_size_mib: " 296960" } })),
+      savedPlan(postgresChange({ actions: ["update"], before, after: { ...after, storage_size_mib: ["296960"] } })),
+      savedPlan(postgresChange({ actions: ["update"], before: { ...before, storage_size_mib: ["143360"] }, after })),
       savedPlan(postgresChange({ actions: ["update"], before: after, after })),
       savedPlan(postgresChange({ actions: ["create"], before: null, after })),
       { ...savedPlan(resize), resource_changes: undefined },
@@ -205,42 +213,109 @@ describe("Staging database capacity in the release", () => {
       ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
       : "bash";
 
-  function inPlatformDirectory(plan, run) {
+  /** Runs both steps' own shell with stub commands, in a release checkout older than the capacity script. */
+  function deploy(plan, scenario = "success") {
     const root = mkdtempSync(join(tmpdir(), "synthetic-staging-capacity-"));
     try {
-      const cwd = join(root, "infrastructure/digitalocean/platform");
-      mkdirSync(join(cwd, "artifacts/terraform-plans"), { recursive: true });
-      writeFileSync(join(cwd, planPath), JSON.stringify(plan));
-      mkdirSync(join(root, "scripts"));
-      writeFileSync(join(root, "scripts/staging-database-capacity.mjs"), readFileSync(script));
-      return run(cwd, root);
+      const workspace = join(root, "workspace");
+      const cwd = join(workspace, "infrastructure/digitalocean/platform");
+      const bin = join(root, "bin");
+      for (const directory of [cwd, bin, join(root, "runner"), join(workspace, "scripts")])
+        mkdirSync(directory, { recursive: true });
+      const git = (...args) =>
+        execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", ...args], {
+          cwd: workspace,
+          encoding: "utf8",
+        }).trim();
+      git("init", "--quiet");
+      git("config", "core.autocrlf", "false");
+      writeFileSync(join(workspace, "scripts/staging-database-capacity.mjs"), readFileSync(script));
+      writeFileSync(
+        join(workspace, "scripts/terraform-plan-inspection.mjs"),
+        'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.CALLS, `${process.argv[2]}\\n`);\n',
+      );
+      git("add", "--all");
+      git("commit", "--quiet", "--no-gpg-sign", "--message=workflow");
+      const workflowCommit = git("rev-parse", "HEAD");
+      git("rm", "--quiet", "scripts/staging-database-capacity.mjs");
+
+      const stub = (name, body) => {
+        writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}`);
+        chmodSync(join(bin, name), 0o755);
+      };
+      stub(
+        "terraform",
+        `case "$*" in
+  "plan -out=tfplan" | "show -no-color tfplan") ;;
+  "show -json tfplan") echo "$PLAN" ;;
+  "apply -auto-approve tfplan") echo apply >> "$CALLS"; [[ $SCENARIO != apply ]] ;;
+  "output -raw postgres_cluster_id")
+    if [[ $SCENARIO == invalid-id ]]; then echo invalid; else echo "$EXPECTED_ID"; fi
+    [[ $SCENARIO != output ]] ;;
+  *) exit 2 ;;
+esac
+`,
+      );
+      stub(
+        "doctl",
+        `[[ "$*" == "databases get $EXPECTED_ID --output json" ]] || exit 2
+echo provider >> "$CALLS"
+echo "$LIVE"
+[[ $SCENARIO != read ]]
+`,
+      );
+      const calls = join(root, "calls");
+      writeFileSync(calls, "");
+      const run = (step) =>
+        spawnSync(bash, ["-c", step.run], {
+          cwd,
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}${delimiter}${process.env.PATH}`,
+            GITHUB_WORKSPACE: workspace,
+            GITHUB_SHA: workflowCommit,
+            GITHUB_OUTPUT: join(root, "output"),
+            GITHUB_STEP_SUMMARY: join(root, "summary"),
+            RUNNER_TEMP: join(root, "runner").replaceAll("\\", "/"),
+            STAGING_RECOVERY_ONLY: "false",
+            DESTRUCTIVE_CHANGE_ALLOW_FILE: "none",
+            CALLS: calls,
+            SCENARIO: scenario,
+            PLAN: typeof plan === "string" ? plan : JSON.stringify(plan),
+            EXPECTED_ID: before.id,
+            LIVE: scenario === "shape" ? "{}" : JSON.stringify([live]),
+          },
+        });
+      const planned = run(planStep);
+      const applied = planned.status === 0 ? run(applyStep) : null;
+      return { planned, applied, calls: readFileSync(calls, "utf8").trimEnd().split("\n") };
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   }
+  const planCalls = ["summarize-plan", "assert-postgres-major-unchanged", "assert-no-destructive-changes"];
 
-  it("checks the saved plan before any apply", () => {
-    const commands = planStep.run.trimEnd().split("\n");
-    expect(commands.filter((line) => line === checkPlan)).toHaveLength(1);
-    expect(commands.indexOf(checkPlan)).toBeGreaterThan(
-      commands.findIndex((line) => line.includes("assert-postgres-major-unchanged")),
-    );
+  it("plans before it applies", () => {
+    expect(planStep.run).toContain("staging-database-capacity.mjs");
     expect(steps.indexOf(planStep)).toBeLessThan(steps.indexOf(applyStep));
-    expect(applyStep.run.trimEnd().split("\n").at(-1)).toBe(verifyLive);
   });
 
-  it("exits with the plan verdict", () => {
-    const run = (plan) =>
-      inPlatformDirectory(plan, (cwd) =>
-        spawnSync(bash, ["-c", `set -euo pipefail\n${checkPlan}`], { cwd, encoding: "utf8" }),
-      );
-    expect(run(savedPlan(resize))).toMatchObject({ status: 0, stdout: "", stderr: "" });
-    const refused = run(savedPlan(resize, resize));
-    expect(refused.status).toBe(1);
-    expect(refused.stderr.trim()).toBe("Staging database plan is outside the reviewed capacity transition.");
+  it("refuses an unreviewed plan before any apply", () => {
+    const { planned, applied, calls } = deploy(savedPlan(resize, resize));
+    expect(planned.status, planned.stderr).toBe(1);
+    expect(planned.stderr.trim()).toBe("Staging database plan is outside the reviewed capacity transition.");
+    expect(applied).toBeNull();
+    expect(calls).toEqual(planCalls);
   });
 
-  // The step's own shell runs with stub commands; Windows cannot start an extensionless doctl stub from Node.
+  it("does not quote an unreadable plan", () => {
+    const { planned } = deploy("private-plan-text");
+    expect(planned.status, planned.stderr).toBe(1);
+    expect(planned.stderr.trim()).toBe("Staging database plan is not valid JSON.");
+  });
+
+  // Windows cannot start an extensionless doctl stub from Node.
   it.skipIf(process.platform === "win32").each([
     ["success", 0, null],
     ["apply", 1, null],
@@ -248,47 +323,32 @@ describe("Staging database capacity in the release", () => {
     ["invalid-id", 1, "terraform-output"],
     ["read", 1, "provider-read"],
     ["shape", 1, "provider-shape"],
-  ])("runs the staging apply shell with a stubbed %s path", (scenario, status, reason) => {
-    inPlatformDirectory(savedPlan(resize), (cwd, root) => {
-      const bin = join(root, "bin");
-      mkdirSync(bin);
-      const stub = (name, body) => {
-        writeFileSync(join(bin, name), `#!/usr/bin/env bash\n${body}`);
-        chmodSync(join(bin, name), 0o755);
-      };
-      stub(
-        "terraform",
-        `if [[ $1 == apply ]]; then [[ $SCENARIO != apply ]]; exit; fi
-[[ "$*" == "output -raw postgres_cluster_id" ]] || exit 2
-if [[ $SCENARIO == invalid-id ]]; then echo invalid; else echo "$EXPECTED_ID"; fi
-[[ $SCENARIO != output ]]
-`,
-      );
-      stub(
-        "doctl",
-        `[[ "$*" == "databases get $EXPECTED_ID --output json" ]] || exit 2
-echo called > provider-called
-echo "$LIVE"
-[[ $SCENARIO != read ]]
-`,
-      );
-      const result = spawnSync(bash, ["-c", applyStep.run], {
-        cwd,
+  ])("runs the plan and apply shells with a stubbed %s path", (scenario, status, reason) => {
+    const { planned, applied, calls } = deploy(savedPlan(resize), scenario);
+    expect(planned.status, planned.stderr).toBe(0);
+    expect(applied.status, applied.stderr).toBe(status);
+    expect(calls).toEqual([
+      ...planCalls,
+      "apply",
+      ...(["success", "read", "shape"].includes(scenario) ? ["provider"] : []),
+    ]);
+    expect(applied.stdout + applied.stderr).not.toContain(before.id);
+    if (reason)
+      expect(applied.stderr).toContain(`is not verified (reason=${reason}); refusing application deployment.`);
+  });
+
+  it("still runs when it is started through a linked directory", () => {
+    const root = mkdtempSync(join(tmpdir(), "synthetic-staging-capacity-link-"));
+    try {
+      symlinkSync(resolve("scripts"), join(root, "linked"), "junction");
+      const result = spawnSync(process.execPath, [join(root, "linked/staging-database-capacity.mjs")], {
         encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${bin}${delimiter}${process.env.PATH}`,
-          GITHUB_WORKSPACE: root,
-          SCENARIO: scenario,
-          EXPECTED_ID: before.id,
-          LIVE: scenario === "shape" ? "{}" : JSON.stringify([live]),
-        },
       });
-      expect(result.status, result.stderr).toBe(status);
-      expect(existsSync(join(cwd, "provider-called"))).toBe(["success", "read", "shape"].includes(scenario));
-      expect(result.stdout + result.stderr).not.toContain(before.id);
-      if (reason)
-        expect(result.stderr).toContain(`is not verified (reason=${reason}); refusing application deployment.`);
-    });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Usage:");
+    } finally {
+      unlinkSync(join(root, "linked"));
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

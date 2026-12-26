@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 const CLUSTER_TYPE = "digitalocean_database_cluster";
@@ -25,7 +25,7 @@ function hasActions(change, ...actions) {
 
 // Terraform writes the disk size as a string. Anything but plain digits is NaN, which no comparison admits.
 function mib(value) {
-  return /^\d+$/.test(String(value)) ? Number(value) : NaN;
+  return ["string", "number"].includes(typeof value) && /^\d+$/.test(value) ? Number(value) : NaN;
 }
 
 function withoutCapacity({ size: _size, storage_size_mib: _storage, ...rest }) {
@@ -135,20 +135,30 @@ export async function verifyLiveCapacity(plan, clusterId, options = {}) {
   }
 }
 
+function readPlan(path) {
+  const text = readFileSync(path, "utf8");
+  try {
+    return JSON.parse(text);
+  } catch {
+    // The parser's own message quotes the plan, and this log is public.
+    throw new Error("Staging database plan is not valid JSON.");
+  }
+}
+
 async function main([command, planPath, clusterId]) {
   if (command === "check-plan" && planPath) {
-    if (isReviewedCapacityPlan(JSON.parse(readFileSync(planPath, "utf8")))) return;
+    if (isReviewedCapacityPlan(readPlan(planPath))) return;
     throw new Error("Staging database plan is outside the reviewed capacity transition.");
   }
   if (command === "verify-live" && planPath && clusterId !== undefined) {
-    const reason = await verifyLiveCapacity(JSON.parse(readFileSync(planPath, "utf8")), clusterId);
+    const reason = await verifyLiveCapacity(readPlan(planPath), clusterId);
     if (reason === "ok") return;
     throw new Error(`Staging database capacity is not verified (reason=${reason}); refusing application deployment.`);
   }
   throw new Error("Usage: staging-database-capacity.mjs check-plan <plan.json> | verify-live <plan.json> <cluster id>");
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
   main(process.argv.slice(2)).catch((error) => {
     console.error(error.message);
     process.exitCode = 1;

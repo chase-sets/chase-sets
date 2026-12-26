@@ -1873,8 +1873,15 @@ jobs:
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/staging-tfplan.json --title="Staging Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
           node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/staging-tfplan.json
-          node ../../../scripts/staging-database-capacity.mjs check-plan artifacts/terraform-plans/staging-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
+          cd ../../..
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          capacity_guard="$RUNNER_TEMP/staging-database-capacity"
+          mkdir -p "$capacity_guard"
+          git archive "$GITHUB_SHA" scripts/staging-database-capacity.mjs | tar -x -C "$capacity_guard"
+          cd "$capacity_guard"
+          node scripts/staging-database-capacity.mjs check-plan \
+            "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform/artifacts/terraform-plans/staging-tfplan.json"
 
       - name: Upload staging Terraform plan
         env:
@@ -1906,7 +1913,11 @@ jobs:
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
           # Do not give Helm credit for the configured connection budget until the provider confirms it.
           cluster_id="$(terraform output -raw postgres_cluster_id)"
-          node ../../../scripts/staging-database-capacity.mjs verify-live artifacts/terraform-plans/staging-tfplan.json "$cluster_id"
+          # "Terraform plan" took this script from the workflow's commit.
+          cd ../../..
+          cd "$RUNNER_TEMP/staging-database-capacity"
+          node scripts/staging-database-capacity.mjs verify-live \
+            "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform/artifacts/terraform-plans/staging-tfplan.json" "$cluster_id"
 
       - name: Store staging Terraform errored state
         if: (failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'
