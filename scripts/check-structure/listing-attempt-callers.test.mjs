@@ -44,7 +44,7 @@ describe("Listing caller guard fail-closed evidence", () => {
   });
 
   it("rejects a key-removal form mutant rather than trusting a known path", () => {
-    const path = "bounded-contexts/inventory/features/inventory-items/ui/list-from-inventory-drawer.tsx";
+    const path = "bounded-contexts/marketplace/features/listings/ui/listing-create-page.tsx";
     const source = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
     const check = (text) =>
       unpartitionedListingAttemptCallers(enumerateListingAttemptCallers([{ path, source: text }]));

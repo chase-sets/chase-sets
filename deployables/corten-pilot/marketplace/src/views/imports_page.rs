@@ -1,4 +1,4 @@
-//! Inventory import, after Inventory's `import-batch-page.tsx`: the header with Inventory, Listings
+//! Inventory import: the header with Inventory, Listings
 //! and Pricing; what the last import said (its refusal, a batch still updating, a running or failed
 //! job) and which of the page's reads it is without (the storage locations, the recent imports),
 //! each with Check again. An open batch starts with its counts and review, not another upload.

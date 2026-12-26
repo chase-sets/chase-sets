@@ -1055,17 +1055,17 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // admin-web. A seller's listing differences add their rules and their reads, both under
       // features/reconciliation/ and both persistent. The native eBay setup reconciliation runner added its
       // six source and manifest files, and the native GMV and liability reconciliation
-      // runners six each. The script that seeds staging commerce after a deploy is persistent too.
-      discovered: 182,
-      persistentCount: 178,
+      // runners six each. The script that seeds staging commerce after a deploy is persistent too. The
+      // restock recovery browser seed left with the React page it was for.
+      discovered: 181,
+      persistentCount: 177,
       ruledCount: 4,
     });
   });
 
-  it("classifies Catalog card rules, the Inventory browser seed and feature seed IDs as persistence-sensitive", () => {
+  it("classifies Catalog card rules and feature seed IDs as persistence-sensitive", () => {
     for (const filePath of [
       "bounded-contexts/catalog/features/dimensions/api/seed.ts",
-      "bounded-contexts/inventory/support/seed-support/restock-recovery-browser.ts",
       "bounded-contexts/inventory/features/restock-decisions/integrations/seed/ids.ts",
     ]) {
       expect(discovered).toContain(filePath);

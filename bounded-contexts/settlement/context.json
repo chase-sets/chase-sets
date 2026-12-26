@@ -110,7 +110,6 @@
     "seller-checkout-risk",
     "payout-readiness",
     "payouts",
-    "money-dashboard",
     "protection-coverage",
     "liability-allocation",
     "liability-reconciliation"
@@ -866,11 +865,6 @@
       "purpose": "Own payout readiness behavior, provider requirement state, read models, and UI contracts for the settlement context.",
       "expectedConsumers": ["Internal settlement module composition"]
     },
-    "money-dashboard": {
-      "classification": "slice",
-      "purpose": "Compose Settlement wallet, payout, readiness, attention, and account-facing money workflows into the Seller Desk Money surface.",
-      "expectedConsumers": ["Internal settlement module composition"]
-    },
     "protection-coverage": {
       "classification": "slice",
       "purpose": "Own the ProtectionCoverage reservation aggregate, protection-reserve accounting, read models, and reconciliation for the settlement context.",
@@ -1055,8 +1049,7 @@
       "surfaces": [
         "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#1",
         "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/settlement/features/money-dashboard/ui/money-dashboard-page.tsx:H2df726441e2a#1"
+        "post-form:bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx:H2df726441e2a#3"
       ],
       "visibleDestination": {
         "routeId": "account-desk-money",
@@ -1065,9 +1058,7 @@
       "proof": {
         "authoritativeResponse": "preview-payout returns the computed preview snapshot, edit-payout returns the submitted draft snapshot, retry and run-reconciliation return reconciliation progress, and confirm-payout preserves the createPayout commit receipt via navigateAfterWrite.",
         "tests": [
-          "bounded-contexts/settlement/features/payouts/api/route.test.ts",
-          "bounded-contexts/settlement/features/payouts/ui/payout-detail-page.test.tsx",
-          "bounded-contexts/settlement/features/money-dashboard/ui/money-dashboard-page.test.tsx"
+          "bounded-contexts/settlement/features/payouts/api/route.test.ts"
         ]
       }
     },

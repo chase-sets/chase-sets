@@ -549,9 +549,6 @@
       "@chase-sets/inventory/test-support": [
         "./bounded-contexts/inventory/features/inventory-items/tests/listing-activation-test-support.ts"
       ],
-      "@chase-sets/inventory/web": [
-        "./bounded-contexts/inventory/web.ts"
-      ],
       "@chase-sets/local-email-capture": [
         "./infrastructure/local-email-capture/index.ts"
       ],
