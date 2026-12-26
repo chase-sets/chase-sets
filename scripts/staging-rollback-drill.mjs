@@ -50,6 +50,9 @@ export function selectRevisions(env, history, run) {
   if (target.revision === original.revision) {
     throw new Error("Requested rollback revision is already the current staging revision.");
   }
+  if (target.status !== "superseded") {
+    throw new Error(`Requested rollback revision ${target.revision} is ${target.status}, so it never served staging.`);
+  }
   for (const { revision } of [original, target]) readRevisionValues(env, run, revision);
   return { original_revision: original.revision, target_revision: target.revision };
 }

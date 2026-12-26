@@ -21,7 +21,7 @@ const history = [
   { revision: 7, status: "deployed" },
   { revision: 8, status: "failed" },
 ];
-const digests = { 5: "", 6: "6".repeat(64), 7: "7".repeat(64) };
+const digests = { 5: "", 6: "6".repeat(64), 7: "7".repeat(64), 8: "8".repeat(64) };
 
 // The values that staging really deploys, so a component the chart drops or adds changes these tests too.
 function revisionValues(revision) {
@@ -94,7 +94,16 @@ describe("staging rollback drill revisions", () => {
     ["4", history, "not present in Helm history"],
     ["7", history, "already the current staging revision"],
     ["5", history, "Helm revision 5 predates the managed Postgres CA mount floor"],
+    ["8", history, "revision 8 is failed"],
     ["6", history.slice(0, 2), "no deployed Helm revision"],
+    [
+      "6",
+      [
+        { revision: 5, status: "deployed" },
+        { revision: 6, status: "superseded" },
+      ],
+      "Helm revision 5 predates the managed Postgres CA mount floor",
+    ],
   ])("refuses revision %s before anything changes (%#)", (revision, entries, message) => {
     expect(() => select(revision, entries)).toThrow(message);
   });
@@ -121,6 +130,18 @@ describe("staging rollback drill CA check", () => {
     expect(() => verify([servedBy(digests[6])[0], workload("platform-worker", digests[7])])).toThrow(
       "The managed Postgres CA of platform-worker differs from Helm revision 6: digest.",
     );
+  });
+
+  it("leaves out a component that the revision disables, but refuses to check none", () => {
+    const values = revisionValues(6);
+    const verifyValues = () =>
+      verifyManagedPostgresCa(env, "6", (command, args) =>
+        command === "helm" ? JSON.stringify(values) : cluster(servedBy(digests[6]))(command, args),
+      );
+    values.components["platform-worker"].enabled = false;
+    expect(verifyValues().components).toEqual(["platform-api"]);
+    values.components["platform-api"].enabled = false;
+    expect(verifyValues).toThrow("Helm revision 6 has no workload that mounts the managed Postgres CA.");
   });
 
   it.each([
@@ -189,6 +210,19 @@ describe("staging rollback drill record", () => {
       Math.max(...phaseSteps.map((id) => steps.findIndex((s) => s.id === id))),
     );
   });
+});
+
+it("rolls staging forward after any attempted rollback, and lets no phase or the record fail quietly", () => {
+  const conditions = Object.fromEntries(steps.filter(({ id }) => id).map((step) => [step.id, step.if]));
+  expect(conditions).toMatchObject({
+    rollback: "steps.helm_revisions.outputs.original_revision != ''",
+    rollback_smoke: "steps.rollback.outputs.completed == 'true'",
+    rollback_ca: "steps.rollback_smoke.outcome == 'success'",
+    roll_forward: "always() && steps.rollback.outputs.attempted == 'true'",
+    roll_forward_smoke: "always() && steps.roll_forward.outputs.completed == 'true'",
+    restored_ca: "always() && steps.roll_forward_smoke.outcome == 'success'",
+  });
+  expect(steps.filter((step) => "continue-on-error" in step)).toEqual([]);
 });
 
 // Runs the workflow's own steps against stand-ins for helm and kubectl.
@@ -269,8 +303,5 @@ describe.skipIf(process.platform === "win32")("staging rollback drill steps", ()
     writeFileSync(join(root, "history"), JSON.stringify(history.slice(0, 2)));
     expect(runStep("Capture and validate Helm revisions").status).toBe(1);
     expect(existsSync(join(root, "output"))).toBe(false);
-    expect(steps.find((step) => step.id === "rollback").if).toBe(
-      "steps.helm_revisions.outputs.original_revision != ''",
-    );
   });
 });
