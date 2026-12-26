@@ -1447,7 +1447,7 @@
     "runtime-support": {
       "classification": "support",
       "purpose": "Provide Platform Operations event-store-backed runtime services for platform-feedback and support-request API composition.",
-      "expectedConsumers": ["operations-attention-queue"]
+      "expectedConsumers": ["operations-attention-queue", "support-requests"]
     },
     "routes": {
       "classification": "routes",

@@ -152,7 +152,7 @@ Each `prepare` and `activate` writes a post-command status record. The deploy jo
 - the refusal code, if any;
 - the floor's minimum commit, its image digests and its frozen flag;
 - Identity's state, the activation event's identity and version, and the nonterminal count and oldest age;
-- a summary of the last 5 minutes of available API and worker logs, initially read with `kubectl logs --since=5m --tail=200` for each pod. A capped read is repeated with `--tail=8000` under the same 4 MiB subprocess output limit. The reread replaces the first summary only if it contains the entire first tail as consecutive lines in the same order. A failed, smaller, or non-overlapping reread keeps the first summary and leaves the evidence incomplete; a reread that hits its cap is also incomplete. Kubernetes exposes only the current container log file; this cannot recover rotated logs. The summary keeps line counts, truncation, error counts, and the first and last `auth.agent-grant-revocation-recovery` cycle. It never keeps raw log lines.
+- a summary of the last 5 minutes of available API and worker logs, initially read with `kubectl logs --since=5m --tail=200` for each pod. A capped read is repeated with `--tail=8000` under the same 4 MiB subprocess output limit. The reread replaces the first summary only if it contains the entire first tail as consecutive lines in the same order. A failed, smaller, or non-overlapping reread keeps the first summary and leaves the evidence incomplete; a reread that hits its cap is also incomplete. Kubernetes exposes only the current container log file; this cannot recover rotated logs. The summary keeps line counts, truncation, error counts, and the first and last `auth.agent-grant-revocation-recovery` cycle. Where the native host runs that job (`WORKER_NATIVE_JOBS`), a cycle that finished at least one revocation is a completed one, and each revocation it could not finish is an error of its own, counted in `revocationErrors` and not as a failed cycle. It never keeps raw log lines.
 
 Identity reads its status in a read-only transaction and never calls `pending()`. The oldest age runs from the admission of the lowest-position nonterminal operation. When recovery has not adopted that operation yet, it runs from activation instead. A lease rewrite of `next_attempt_at` never resets it. Any section that cannot be read is recorded as `state: unknown` with a code. An unknown section, a truncated log, or an unobserved recovery cycle is never a pass.
 
@@ -164,7 +164,7 @@ For the day-after check, read `prepare-status.json` from the first routine deplo
 
 - the nonterminal count is zero, or the oldest age is within one observed recovery cycle;
 - the log summary is complete;
-- the logs show no repeated recovery failures.
+- the logs show no repeated recovery failures, `revocationErrors` included.
 
 Recovery:
 

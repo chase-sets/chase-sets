@@ -15,6 +15,10 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+const RECOVERY = "auth.agent-grant-revocation-recovery";
+const WEBHOOKS = "auth.agent-webhook-dispatcher";
+const CLEANUP = "support-evidence-operation-cleanup";
+
 const compose = (profile: "landing" | "proof" | "public", enabled = true) =>
   createPlatformWorkerJobComposition(censusInput(profile, enabled), censusRetention);
 const native = (name: string): WorkerRunner => ({
@@ -24,6 +28,15 @@ const native = (name: string): WorkerRunner => ({
   runOnce: async () => ({ processed: 0, lastGlobalPosition: "0" as never }),
 });
 const names = (runners: readonly WorkerRunner[]) => runners.map(({ name }) => name);
+/** The same service with something else at this path. */
+const having = (service: unknown, [key, ...rest]: readonly string[], value: unknown): unknown =>
+  new Proxy(service as object, {
+    get: (target, name) => {
+      const found: unknown = Reflect.get(target, name);
+      if (name !== key) return found;
+      return rest.length > 0 ? having(found, rest, value) : value;
+    },
+  });
 
 describe("the place a native job takes", () => {
   it("is its TypeScript runner's, whichever group that was composed in", () => {
@@ -36,13 +49,14 @@ describe("the place a native job takes", () => {
       for (const incumbent of runners) {
         const hosted = native(incumbent.name);
         const placed = placeNativeJobs(composed, [hosted]);
-        const dispatched = group === "dispatch";
+        // A dispatcher stays in its group, but for the recovery, which waits for the projections' admission.
+        const stays = group === "dispatch" && incumbent.name !== RECOVERY;
         expect(placed, incumbent.name).toEqual({
           groups: {
             ...composed,
-            [group]: runners.flatMap((runner) => (runner !== incumbent ? [runner] : dispatched ? [hosted] : [])),
+            [group]: runners.flatMap((runner) => (runner !== incumbent ? [runner] : stays ? [hosted] : [])),
           },
-          native: dispatched ? [] : [hosted],
+          native: stays ? [] : [hosted],
         });
         // One of the two runs it, and it is the host.
         const run = [...Object.values(placed.groups).flat(), ...placed.native];
@@ -64,6 +78,42 @@ describe("the place a native job takes", () => {
   it("stays with TypeScript for every job the host did not take over", () => {
     const composed = compose("public");
     expect(placeNativeJobs(composed, [])).toEqual({ groups: composed, native: [] });
+  });
+
+  it("is taken only where this worker runs the job itself", () => {
+    const listed = [RECOVERY, WEBHOOKS, CLEANUP].map(native);
+    const served = (change: (input: ReturnType<typeof censusInput>) => ReturnType<typeof censusInput>) => {
+      const composed = createPlatformWorkerJobComposition(change(censusInput("public")), censusRetention);
+      const kept = composedNativeJobs(listed, composed);
+      const { groups, native: apart } = placeNativeJobs(composed, listed);
+      const run = [...Object.values(groups).flat(), ...apart];
+      expect(listed.filter((runner) => run.includes(runner))).toEqual(kept);
+      return names(kept);
+    };
+    const changed = (context: string, path: readonly string[], value?: unknown) =>
+      served((input) => {
+        const services = { ...input.services, [context]: having(input.services[context], path, value) };
+        return { ...input, services, runtime: { ...input.runtime, services } };
+      });
+    expect(served((input) => input)).toEqual([RECOVERY, WEBHOOKS, CLEANUP]);
+    // Without Auth there is no webhook to send and no grant to finish.
+    const besideAuth = served((input) => {
+      const mountedContexts = input.runtime.mountedContexts.filter(({ contextName }) => contextName !== "auth");
+      return { ...input, runtime: { ...input.runtime, mountedContexts } };
+    });
+    expect(besideAuth).toEqual([CLEANUP]);
+    // A recovery needs both Identity's revocations and Payments' part in them.
+    expect(changed("identity", ["agentGrantRevocations"])).toEqual([WEBHOOKS, CLEANUP]);
+    expect(changed("payments", ["payments", "revokeSavedCheckoutInstrumentsForAgentGrant"])).toEqual([
+      WEBHOOKS,
+      CLEANUP,
+    ]);
+    // The cleanup needs a binding that allows it.
+    const denied = { kind: "not-mounted" };
+    expect(changed("platform-operations", ["supportRequests", "attachmentCleanup"], denied)).toEqual([
+      RECOVERY,
+      WEBHOOKS,
+    ]);
   });
 
   it("never adds a job this worker did not compose", () => {
