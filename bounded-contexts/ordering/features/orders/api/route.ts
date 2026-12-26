@@ -395,6 +395,25 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
     }
   });
 
+  // A confirm whose first answer was lost asks this before it previews stock its own orders may have taken.
+  app.get("/purchases/checkout/orders", async (c) => {
+    const access = requireCheckoutAccess(c);
+    if (access.response) {
+      return access.response;
+    }
+
+    try {
+      const orderIds = await services.findCheckoutOrderIds({
+        buyerAccountId: access.actor.accountId as AccountId,
+        checkoutSessionId: c.req.query("checkoutSessionId") ?? "",
+        sourceType: parseCheckoutOrderingSourceType(c.req.query("sourceType")),
+      });
+      return c.json({ orderIds: [...orderIds] });
+    } catch (error) {
+      return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+    }
+  });
+
   app.get("/purchases", async (c) => {
     const access = requireOrderAccess(c, "orders.view");
     if (access.response) {
