@@ -445,11 +445,12 @@ type FakeShipment = {
 };
 
 /**
- * A test-mode provider that behaves like EasyPost: a shipment is created without buying, and a
- * shipment is bought at most once. Buying a bought shipment answers with its label; buying one
- * whose purchase is still running is refused. Every label it ever makes is a charge.
+ * A provider that behaves like EasyPost: a shipment is created without buying, and a shipment is
+ * bought at most once. Buying a bought shipment answers with its label; buying one whose purchase is
+ * still running is refused. Every label it ever makes is a charge. A live one sells only where live
+ * labels are turned on.
  */
-function fakeProvider(mode: PostageProviderMode = "test") {
+function fakeProvider(mode: PostageProviderMode = "test", liveShipments = false) {
   const rates: Record<string, number> = { First: 73, GroundAdvantage: 499, Priority: 1045 };
   const shipments = new Map<string, FakeShipment>();
   const charges: string[] = [];
@@ -484,6 +485,7 @@ function fakeProvider(mode: PostageProviderMode = "test") {
   const provider: PostageLabelProvider = {
     providerName: "sandbox-usps",
     providerMode: mode,
+    liveShipments,
     quoteUspsLabel: vi.fn(async (request) => ({
       providerName: "sandbox-usps",
       providerMode: mode,
@@ -493,7 +495,7 @@ function fakeProvider(mode: PostageProviderMode = "test") {
       postageCurrency: "USD",
     })),
     createUspsShipment: vi.fn(async (request) => {
-      if (mode !== "test") throw new PostageLiveModeError({ message: "Live key." });
+      if (mode !== "test" && !liveShipments) throw new PostageLiveModeError({ message: "Live key." });
       const id = `shp_${shipments.size + 1}`;
       shipments.set(id, {
         id,
@@ -509,7 +511,7 @@ function fakeProvider(mode: PostageProviderMode = "test") {
       buys.push(request.providerShipmentId);
       const shipment = shipments.get(request.providerShipmentId);
       if (!shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Not found" });
-      if (shipment.mode !== "test") throw new PostageLiveModeError({ message: "Live shipment." });
+      if (shipment.mode !== mode) throw new PostageLiveModeError({ message: "A shipment in another mode." });
       if (shipment.label) return shipment.label;
       if (shipment.buying)
         throw new PostageLabelProviderError({ kind: "provider", message: "SHIPMENT.PURCHASE.IN_PROGRESS" });
@@ -634,6 +636,8 @@ function wallet(availableCents: number) {
 function setup(
   options: {
     mode?: PostageProviderMode;
+    /** Turns on real labels, for a provider in production mode. */
+    liveShipments?: boolean;
     funding?: ChannelLabelFunding;
     budgetMs?: number;
     quoteBudgetMs?: number;
@@ -837,7 +841,7 @@ function setup(
       nextCursor: start + 50 < left.length ? String(start + 50) : null,
     };
   };
-  const provider = fakeProvider(options.mode);
+  const provider = fakeProvider(options.mode, options.liveShipments);
   const ledger = memoryOperations(clock, async (packageId) =>
     (await store.readAll()).some(
       (event) =>
@@ -1878,6 +1882,66 @@ describe("seller batch postage", () => {
     expect(batch.packages[0]).toMatchObject({ state: "not-bought", reason: "test-only" });
     expect(test.provider.charges).toEqual([]);
     expect(money.released.size).toBe(1);
+  });
+
+  it("buys real labels from the seller's wallet where they are turned on, each once at its reviewed price", async () => {
+    const money = wallet(1_000);
+    const { accept, postage, packages, provider, confirm } = setup({
+      mode: "production",
+      liveShipments: true,
+      funding: money.funding,
+    });
+    const ids = [await accept("letter"), await accept("parcel")];
+    const { preview, input } = await confirm(ids);
+    expect(preview).toMatchObject({
+      canBuy: true,
+      totalCents: 73 + 499,
+      funding: { kind: "wallet", availableCents: 1_000, balanceAfterCents: 1_000 - 572 },
+    });
+    // A review spends and holds nothing.
+    expect(money.available()).toBe(1_000);
+    expect(provider.charges).toEqual([]);
+
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch).toMatchObject({ boughtCount: 2, paidCents: 572, done: true, notices: [] });
+    await postage.buy(actor, context, input);
+    expect(provider.charges).toHaveLength(2);
+    expect([...money.settled.values()].sort()).toEqual([499, 73]);
+    expect(money.available()).toBe(1_000 - 572);
+    // Unlike a test label, each one ships its package.
+    expect(await packages.ship(actor, context, { attempt: preview.attempt, packageIds: ids })).toMatchObject({
+      shipped: 2,
+    });
+  });
+
+  it("neither quotes nor buys a real label without a wallet to pay from", async () => {
+    const { accept, postage, provider, confirm } = setup({ mode: "production", liveShipments: true });
+    const { preview, input } = await confirm([await accept()]);
+    expect(preview).toMatchObject({ canBuy: false, blocker: { code: "funding-unavailable" }, packageCount: 0 });
+    expect(await postage.buy(actor, context, input)).toMatchObject({ error: "cannot_buy" });
+    expect(provider.provider.quoteUspsLabel).not.toHaveBeenCalled();
+    expect(provider.shipments.size).toBe(0);
+  });
+
+  it("buys no real label the wallet cannot pay for, and gives back the money of one that is refused", async () => {
+    const money = wallet(50);
+    const { accept, postage, provider, confirm, buyAll } = setup({
+      mode: "production",
+      liveShipments: true,
+      funding: money.funding,
+    });
+    const id = await accept();
+    const short = await confirm([id]);
+    expect(short.preview).toMatchObject({ canBuy: false, funding: { shortfallCents: 23, coversCount: 0 } });
+    expect(await postage.buy(actor, context, short.input)).toMatchObject({ error: "cannot_buy" });
+
+    money.add(50);
+    provider.setBehavior(() => "refuse-rate");
+    const { batch } = await buyAll([id]);
+    expect(batch.packages[0]).toMatchObject({ state: "not-bought" });
+    expect(provider.charges).toEqual([]);
+    expect(money.settled.size).toBe(0);
+    expect(money.available()).toBe(100);
   });
 
   it("shows a batch, its labels and its checks only to a caller who may still see every order", async () => {
