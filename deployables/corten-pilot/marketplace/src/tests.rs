@@ -10070,8 +10070,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert_eq!(search_reads(&pilot).len(), 3);
     assert!(!html.contains("Featured categories"), "{html}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
-    // Every tile has a Buy, so none is the page's filled button.
-    assert_eq!(filled(&html), ["Show results"], "{html}");
+    // Every tile has a Buy and the filters only narrow the list, so the page fills no button.
+    assert!(filled(&html).is_empty(), "{html}");
     assert!(html.contains(r#"action="/#result-25" data-patch data-on="#), "Load more stays at the home page: {html}");
     // Search's rules are in components.css, which every page links once, the home page too
     // (todd-skelton/corten#95): no section stylesheet of its own, none in the page's body.
