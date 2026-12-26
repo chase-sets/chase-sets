@@ -24,7 +24,7 @@ pub struct LocationList {
     pub items: Vec<Location>,
 }
 
-/// `InventoryStorageLocation` (features/storage-locations/ui/contracts.ts), the fields shown.
+/// A storage location as Inventory lists it, the fields shown.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Location {
     pub storage_location_id: String,
@@ -73,7 +73,7 @@ pub struct DecisionList {
     pub total: u64,
 }
 
-/// `InventoryRestockDecision` (features/restock-decisions/api/contracts.ts), the fields shown.
+/// A restock decision as Inventory lists it, the fields shown.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Decision {
     pub decision_id: String,
