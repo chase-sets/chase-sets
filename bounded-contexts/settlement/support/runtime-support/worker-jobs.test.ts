@@ -112,6 +112,7 @@ describe("payout reconciliation worker job", () => {
     const [runner] = createSettlementPayoutReconciliationRunners({
       services: {
         settlement: {
+          wallets: { prepaidBalanceEnabled: () => false },
           payouts: {
             reconcilePayoutsNeedingAttention: async () => ({
               checked: 3,
@@ -209,7 +210,7 @@ function composeKeptFacts(options: { enabled: boolean; fails?: boolean }) {
   const payouts = {
     reconcilePayoutsNeedingAttention: vi.fn(async () => {
       order.push("payouts");
-      return { checked: 2 };
+      return { checked: 2, reconciled: 2, ignored: 0, skipped: 0, errors: [] };
     }),
   };
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
