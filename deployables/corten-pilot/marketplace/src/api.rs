@@ -6805,6 +6805,11 @@ impl ListingRecovery {
         matches!(self.phase, RecoveryPhase::Conflict | RecoveryPhase::FailedSafe)
     }
 
+    /// Whether the recorded change applied to everything it was for, so nothing of it is left to do.
+    pub fn saved(&self) -> bool {
+        self.identity.is_some() && self.phase == RecoveryPhase::Succeeded
+    }
+
     /// Whether the page's changes are off while it shows this (`ListingRecoveryScope`'s
     /// `blocked`): nothing is confirmed, or a recorded change has no form to enter again.
     pub fn blocks(&self) -> bool {

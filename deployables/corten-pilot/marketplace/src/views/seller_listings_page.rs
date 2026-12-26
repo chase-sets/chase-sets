@@ -4,7 +4,8 @@
 //! reliability, the filters as a GET form with the applied ones as chips, the listings (each with
 //! a box for Pause selected and Withdraw selected), a page at a time as links, and the fee lock
 //! report in a disclosure. Above them, what came of the change the address names
-//! (ListingRecoveryNotice); while that change is recorded or not confirmed, the writes are off.
+//! (ListingRecoveryNotice); while that change is not confirmed, or did not apply to every listing,
+//! the writes are off.
 //!
 //! Every action is a form and works without JavaScript; a day form is drawn where the seller is
 //! (`seller_listings::seller_zone`), names that zone, and sends it back for the server to read the
@@ -200,7 +201,13 @@ pub fn SellerListingsPage<'a>(
     html! {
         <div class={Motion {effect: Effect::Controls}}>
             if let Some(recovery) = &screen.recovery {
-                <ListingRecoveryNotice t={r} recovery={recovery} names={&names} here={&here} clear={&clear} />
+                <ListingRecoveryNotice
+                    t={r}
+                    recovery={recovery}
+                    names={&names}
+                    here={&here}
+                    clear={(!screen.saved()).then_some(clear.as_str())}
+                />
             }
             if screen.unsent {
                 <div class={(Callout::WARNING, Apart)} role="status">

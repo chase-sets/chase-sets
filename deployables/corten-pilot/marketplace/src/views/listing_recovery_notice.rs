@@ -2,7 +2,7 @@
 //! listings and a listing's page: its phase, each target's outcome by its title for a change to
 //! many, that the same form may be
 //! entered again while nothing is recorded, Retry for a bulk change's listings whose outcome is
-//! unknown, and Start another change (the page without the change) or, when nothing is
+//! unknown, and Make another change (the page without the change) or, when nothing is
 //! confirmed, Check the recorded result again.
 use corten::prelude::*;
 use platform::ui::{
@@ -26,15 +26,15 @@ fn outcome(t: ListingRecoveryMsg, outcome: TargetOutcome) -> &'static str {
 }
 
 /// `here` is the page with the change, which Retry posts to and Check again reads; `clear` is the
-/// page without it. `names` are the titles of the listings the page shows, by their ids: another
-/// page's is said to be one.
+/// page without it, or none when the page's own forms already take the next change. `names` are the
+/// titles of the listings the page shows, by their ids: another page's is said to be one.
 #[component(css)]
 pub fn ListingRecoveryNotice<'a>(
     t: ListingRecoveryMsg,
     recovery: &'a ListingRecovery,
     names: &'a [(&'a str, &'a str)],
     here: &'a str,
-    clear: &'a str,
+    clear: Option<&'a str>,
 ) -> impl Render {
     let succeeded = recovery.items.iter().filter(|item| item.outcome == TargetOutcome::Succeeded).count();
     let title = match recovery.phase {
@@ -53,8 +53,13 @@ pub fn ListingRecoveryNotice<'a>(
     // One listing's change is said by the title; a list of one would only repeat it.
     let many = recovery.items.len() > 1 || recovery.identity.as_ref().is_some_and(|identity| identity.bulk);
     let name = |id: &str| names.iter().find(|(listing, _)| *listing == id).map_or(t.elsewhere(), |(_, title)| *title);
-    let ambiguous = recovery.phase == RecoveryPhase::Ambiguous;
     let reenter = recovery.reentry.is_some() && !recovery.identity.as_ref().is_some_and(|identity| identity.bulk);
+    let next = if recovery.phase == RecoveryPhase::Ambiguous {
+        Some((here, t.check_again()))
+    } else {
+        clear.map(|clear| (clear, t.start_another()))
+    };
+    let retry = !recovery.retry_target_ids.is_empty();
     let secondary = Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md };
     html! {
         <div class={Notice}>
@@ -76,25 +81,25 @@ pub fn ListingRecoveryNotice<'a>(
                     <p>{t.reenter()}</p>
                 }
             </Alert>
-            <div class={Actions}>
-                if !recovery.retry_target_ids.is_empty() {
-                    <form method="post" action={here}>
-                        <button
-                            class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
-                            type="submit"
-                            name="intent"
-                            value="retry-listing-batch"
-                        >
-                            {t.retry_unknown()}
-                        </button>
-                    </form>
-                }
-                if ambiguous {
-                    <a class={secondary} href={here}>{t.check_again()}</a>
-                } else {
-                    <a class={secondary} href={clear}>{t.start_another()}</a>
-                }
-            </div>
+            if retry || next.is_some() {
+                <div class={Actions}>
+                    if retry {
+                        <form method="post" action={here}>
+                            <button
+                                class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                                type="submit"
+                                name="intent"
+                                value="retry-listing-batch"
+                            >
+                                {t.retry_unknown()}
+                            </button>
+                        </form>
+                    }
+                    if let Some((href, label)) = next {
+                        <a class={secondary} href={href}>{label}</a>
+                    }
+                </div>
+            }
         </div>
     }
 }

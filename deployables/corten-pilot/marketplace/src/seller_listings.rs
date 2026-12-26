@@ -182,7 +182,7 @@ pub struct ListingsScreen {
     pub filters: Filters,
     /// What came of the change the address names, or of one the page did not send.
     pub recovery: Option<ListingRecovery>,
-    /// The page as it is, naming the change: where its forms post.
+    /// Where its forms post: the page as it is, naming the change until that is saved.
     pub action: url::SellerListings,
     /// What a refused write was refused for: the page's banner and the fields'.
     pub errors: Errors,
@@ -196,10 +196,16 @@ pub struct ListingsScreen {
 }
 
 impl ListingsScreen {
-    /// Whether the page's changes are off: what it says came of a change is recorded, or nothing
-    /// is confirmed (`ListingRecovery::blocks`).
+    /// Whether the change the page says is saved: its forms are then the next change's, each under
+    /// an attempt of its own.
+    pub fn saved(&self) -> bool {
+        self.recovery.as_ref().is_some_and(ListingRecovery::saved)
+    }
+
+    /// Whether the page's changes are off: what came of a change is not confirmed, or is recorded
+    /// and not saved for every listing (`ListingRecovery::blocks`).
     pub fn blocked(&self) -> bool {
-        self.recovery.as_ref().is_some_and(ListingRecovery::blocks)
+        !self.saved() && self.recovery.as_ref().is_some_and(ListingRecovery::blocks)
     }
 }
 
@@ -334,7 +340,8 @@ async fn render(
     let (fresh, metrics, open_orders, zone, recovery) =
         tokio::join!(reads(&caller, &query), plain.seller_metrics(), plain.open_order_count(), zone, recovery);
     LISTINGS.read(&fresh, receipt.is_some());
-    let action = naming(&filters, place.listing_recovery.clone());
+    let saved = recovery.as_ref().is_some_and(ListingRecovery::saved);
+    let action = naming(&filters, place.listing_recovery.clone().filter(|_| !saved));
     let reads = match (fresh, &recovery) {
         (Ok(reads), _) => reads,
         // A change's outcome is still said when the page cannot be read (`recoveryOnly`).
@@ -343,7 +350,7 @@ async fn render(
             let (here, clear) = (action.href(), filters.here().href());
             let t: SellerListingsMsg = req.t();
             let view = html! {
-                <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={&clear} />
+                <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={Some(clear.as_str())} />
             };
             return req.page(html! {
                 <Layout req={req} viewer={Some(viewer)} title={t.route_listings_marketplace()} head={()}>{view}</Layout>

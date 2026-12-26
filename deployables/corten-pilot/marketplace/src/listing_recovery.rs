@@ -4,10 +4,11 @@
 //! (`prepare`): it works out each target's request hash from the change and answers the reference
 //! the change is sent under, whose batch id is its Listing attempt. The page after the change
 //! carries that reference on its address (`listingRecovery`), so it, a reload, and the page after
-//! a lost answer read back what came of the change (`read`) and say so. While a page shows a
-//! change that is recorded, or one it cannot confirm, its changes are off; only the same form
-//! entered again while nothing is recorded is sent, under the same attempt. The server refuses the
-//! others too, so a page drawn before still sends nothing.
+//! a lost answer read back what came of the change (`read`) and say so. Once it is saved, the
+//! page's forms are the next change's and no longer name it. While a page shows a change that is
+//! recorded and not saved, or one it cannot confirm, its changes are off; only the same form entered
+//! again while nothing is recorded is sent, under the same attempt. The server refuses the others
+//! too, so a page drawn before still sends nothing.
 use std::collections::BTreeMap;
 
 use corten::http::StatusCode;

@@ -17128,7 +17128,14 @@ async fn a_setting_that_applies_goes_back_to_the_list_saying_what_it_set() {
         let (status, headers, _) =
             pilot.send(post(LISTINGS, "lister", &format!("{body}&attempt={}", new_attempt()), false)).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-        assert!(headers[header::LOCATION].to_str().unwrap().contains(action), "{body}: {:?}", headers[header::LOCATION]);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.contains(action), "{body}: {to}");
+        // Saved, so the page's forms take the next change without another step, and post to the list
+        // that no longer names this one.
+        let (_, _, html) = pilot.send(get(to, Some("lister"))).await;
+        assert!(text(&html).contains("Your change is saved.") && !html.contains("Make another change"), "{body}: {html}");
+        assert!(html.contains(r#"value="set-order-capacity""#) && !html.contains(" disabled>"), "{body}: {html}");
+        assert!(!html.contains("listingRecovery="), "{body}: {html}");
     }
     let writes: Vec<String> =
         list_calls(&pilot, "/api/marketplace/account/").into_iter().filter(|c| !c.starts_with("GET")).collect();
@@ -17464,6 +17471,12 @@ async fn pause_selected_prepares_the_checked_listings_as_one_change_and_the_list
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(text(&html).contains("We couldn&#39;t confirm your change yet."), "{html}");
     assert_eq!(sent_to(&pilot, RETRY).len(), 2);
+    // One that applied to every listing leaves nothing to do, so the next can be made from the same page.
+    let body = format!("intent=bulk-pause-listings&attempt={}&listingIds=lst_active", new_attempt());
+    let (_, headers, _) = pilot.send(post(LISTINGS, "lister", &body, false)).await;
+    let (_, _, html) = pilot.send(get(headers[header::LOCATION].to_str().unwrap(), Some("lister"))).await;
+    assert!(text(&html).contains("Your change is saved. Charizard: changed"), "{html}");
+    assert!(html.contains(r#"value="bulk-pause-listings">"#) && !html.contains("listingRecovery="), "{html}");
 }
 
 #[tokio::test]
