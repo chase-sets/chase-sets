@@ -49,6 +49,9 @@ export function buildOrderDispatchWorkflowHandlers(
     shippedAt: string,
     invocation: ProjectorHandlerContext | undefined,
   ) {
+    // Fulfillment stores a carrier's time as it came. Stock history reads only ISO times, so any other form
+    // would make the item unreadable. An invalid time throws here, before anything is written.
+    const consumedAt = new Date(shippedAt).toISOString();
     const { orderId, sellerAccountId } = await readShippedOrder(event.streamId, invocation);
     const context = withInventoryMutationTargetAccount(
       { tenantId: event.tenantId, audit: event.audit, trace: event.trace },
@@ -66,7 +69,7 @@ export function buildOrderDispatchWorkflowHandlers(
           streamId,
           command: {
             type: "ConsumeInventoryHold",
-            consumedAt: shippedAt,
+            consumedAt,
             consumptionReason: ORDER_SHIPPED_REASON,
           },
           context,

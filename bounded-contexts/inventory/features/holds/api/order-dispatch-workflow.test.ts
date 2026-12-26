@@ -72,6 +72,18 @@ describe("order dispatch workflow", () => {
     await expect(setup(async () => Promise.reject(refusal)).handle(dispatch)).rejects.toBe(refusal);
   });
 
+  it("stores a carrier's time in the form stock history can read, and refuses one that is no time", async () => {
+    const { commandHandler, handle } = setup();
+    const at = (time: string) =>
+      shipmentEvent("fulfillment.shipment.dispatched", { ...routing, dispatchedAt: time }, 5);
+    await expect(handle(at("yesterday"))).rejects.toThrow(RangeError);
+    expect(commandHandler).not.toHaveBeenCalled();
+    await handle(at("Sun, 20 Dec 2026 12:00:00 GMT"));
+    expect(commandHandler).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ command: expect.objectContaining({ consumedAt: dispatchedAt }) }),
+    );
+  });
+
   it("refuses a shipment whose creation is missing or names no order", async () => {
     const { commandHandler, handle } = setup();
     for (const history of [
