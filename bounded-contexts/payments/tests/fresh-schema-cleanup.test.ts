@@ -153,4 +153,11 @@ describe("fresh payments schemas", () => {
     );
     expect(paymentMigrationSql).toContain(providerFingerprintIndex);
   });
+
+  it("builds the buyer's index on payment creation reservations outside boot-time schema SQL", () => {
+    const index = "CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_creation_reservations_buyer_idx";
+
+    expect(paymentsSchemaSql).not.toContain("payments_creation_reservations_buyer_idx");
+    expect(paymentsPaymentSchemaMigrations.flatMap(({ statements }) => [...statements]).join("\n")).toContain(index);
+  });
 });

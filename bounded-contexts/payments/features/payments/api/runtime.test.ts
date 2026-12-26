@@ -5029,10 +5029,12 @@ describe("payment runtime", () => {
     let beforeCaptureAppend: (() => Promise<void>) | undefined;
     let projectedPayment: Record<string, unknown> | null = null;
     let activePaymentIds: string[] = [];
+    let created = false;
     let paymentLists = 0;
     const { db } = createReconciliationDb({
       paymentById: () => projectedPayment,
       activePaymentIdsForOrder: async () => {
+        if (!created) return [];
         if (delivery === "before-with-unavailable-lookup") throw new Error("payment lookup unavailable");
         paymentLists += 1;
         if (delivery === "during-recheck" && paymentLists === 2) await deliverCapture();
@@ -5080,6 +5082,7 @@ describe("payment runtime", () => {
       currencyCode: payment.currency_code,
       occurredAt: "2026-04-29T01:00:00.000Z",
     };
+    created = true;
     if (delivery === "never") activePaymentIds = [payment.payment_id];
     else projectedPayment = payment;
 
@@ -5284,10 +5287,14 @@ describe("payment runtime", () => {
       };
       const status = await services.getCheckoutStatus(input);
       const start = async () => {
+        // Leaves an earlier declined payment open, as a release that did not close it could.
+        const earlier = paymentIds;
+        paymentIds = [];
         const payment = await services.createAccountPayment(
           { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
           context,
         );
+        paymentIds = earlier;
         paymentsById.set(payment.payment_id, payment);
         if (!paymentIds.includes(payment.payment_id)) paymentIds.push(payment.payment_id);
         return payment;
