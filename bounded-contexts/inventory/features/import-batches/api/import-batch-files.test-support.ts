@@ -4,7 +4,7 @@ import {
   type Data,
   type ImportJobs,
   type SavedListRequest,
-} from "./import-batch-jobs-native-parity-test-harness";
+} from "../../../tests/import-batch-jobs-native-parity-test-harness";
 
 // What the import lane's parity specs ask it to import: files of every source, and
 // the Catalog, links and shelves that their rows are matched to. All of it is made up.

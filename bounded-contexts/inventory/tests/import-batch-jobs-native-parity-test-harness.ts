@@ -25,13 +25,13 @@ import type { InventoryDraftListingReceipt } from "@chase-sets/inventory-draft-l
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
-import { module as inventoryModule } from "../../../index";
+import { module as inventoryModule } from "../index";
 import {
   inventoryMutationAttemptFromSource,
   withInventoryMutationAttempt,
-} from "../../../support/runtime-support/mutation-attempt";
-import { createInventoryJobRunners } from "../../../support/runtime-support/worker-jobs";
-import type { InventoryDraftListingDelivery } from "./draft-listing-delivery";
+} from "../support/runtime-support/mutation-attempt";
+import { createInventoryJobRunners } from "../support/runtime-support/worker-jobs";
+import type { InventoryDraftListingDelivery } from "../features/import-batches/api/draft-listing-delivery";
 
 /** The fixture of the import lane's parity specs: two copies of Inventory's
  * database, the native lane over one and the worker's own over the other. */

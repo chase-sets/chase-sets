@@ -1315,7 +1315,9 @@ describe("native scheduled jobs", () => {
     )!;
     expect(pendingSql).toContain(` OR EXISTS (SELECT 1 ${due}) OR `);
     // The proof keeps a copy, since a bounded context imports nothing of a deployable.
-    const asked = /const PENDING =([^;]*);/u.exec(read("api/import-batch-jobs-native-parity-test-harness.ts"))![1]!;
+    const asked = /const PENDING =([^;]*);/u.exec(
+      read("../../tests/import-batch-jobs-native-parity-test-harness.ts"),
+    )![1]!;
     expect([...asked.matchAll(/"([^"]*)"/gu)].map((match) => match[1]).join("")).toBe(pendingSql);
   });
 

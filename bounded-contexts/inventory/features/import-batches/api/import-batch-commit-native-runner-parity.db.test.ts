@@ -23,7 +23,7 @@ import {
   withImportJobs,
   type Asked,
   type CreateRequest,
-} from "./import-batch-jobs-native-parity-test-harness";
+} from "../../../tests/import-batch-jobs-native-parity-test-harness";
 
 const config = parityConfiguration();
 
