@@ -1,37 +1,20 @@
-export type {
-  MarketplaceBulkListingPriceUpdateInput,
-  ListingRecovery,
-  ListingRecoveryPreparation,
-  ListingRecoveryPreparationResult,
-  ListingRecoveryReference,
-  MarketplaceBulkListingPriceUpdateOutcome,
-  MarketplaceItemListing,
-  MarketplaceListingBatchFamily,
-  MarketplaceListingBatchItem,
-  MarketplaceListingBatchOutcome,
-  MarketplaceListingBatchResult,
-  MarketplaceListingDetail,
-  MarketplaceListingEvidenceReadiness,
-  MarketplaceListingFeeLockReportEntry,
-  MarketplaceListingInventoryItemOption,
-  MarketplaceAnonymousListingDraftIntent,
-  MarketplaceAnonymousListingDraftInput,
-  MarketplaceCreateListingInput,
-  MarketplaceListingAttemptInput,
-  MarketplaceListingListItem,
-  MarketplaceListingFeeHistoryEntry,
-  MarketplaceSellerListingAvailability,
-  MarketplaceSellerOrderCapacity,
-  MarketplaceSellerListingStatusCounts,
-  MarketplaceListingTermsPreview,
-  MarketplaceUpdateListingPriceInput,
-  MarketplacePublicStandardTermsPreview,
-  MarketplaceMarketSummary,
-  MarketplaceListingEvidenceCoverage,
-} from "../ui/contracts";
-export { ambiguousListingRecovery } from "../ui/contracts";
-export type {
-  MarketplaceListingPhoto,
-  MarketplaceListingPhotoAssetSet,
-  MarketplaceListingPhotoAssetVariant,
-} from "../domain/domain";
+/** The shipped Listing carrier every browser, MCP, Discovery, Checkout and Pricing command sends. */
+export interface MarketplaceListingAttemptInput {
+  idempotencyKey: string;
+  requestHash?: string;
+}
+
+export interface MarketplaceCreateListingInput extends MarketplaceListingAttemptInput {
+  inventoryItemId: string;
+  priceAmount: string;
+  priceCurrencyCode: string;
+  /** Null offers everything in stock, including stock added later. */
+  quantityCap: number | null;
+  purchaseLimits?: Readonly<{
+    maxUnitsPerOrder?: number | null;
+    maxUnitsPerDay?: number | null;
+    maxUnitsPerCustomerAccount?: number | null;
+  }> | null;
+  inventorySnapshot?: unknown;
+  listingIdOverride?: string;
+}
