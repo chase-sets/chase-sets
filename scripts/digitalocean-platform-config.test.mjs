@@ -2754,7 +2754,7 @@ describe("Platform Deploy staging recovery", () => {
       "node ./scripts/release-dispatch-contract.mjs",
     );
     expect(resolve.steps.find((step) => step.name === "Validate release checks").run).toContain(
-      'required_check="PR Required"',
+      "node ./scripts/wait-for-release-checks.mjs",
     );
     expect(resolve.steps.find((step) => step.name === "Known Failure Guard").run).toContain(
       '--circuit-reason "$DELIVERY_CIRCUIT_REASON"',

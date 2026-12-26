@@ -433,36 +433,7 @@ jobs:
       - name: Validate release checks
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          required_check="PR Required"
-          release_commit="${{ steps.release.outputs.release_commit }}"
-          deadline=$((SECONDS + 1800))
-
-          while true; do
-            completed_checks="$(gh api --paginate "repos/${{ github.repository }}/commits/${release_commit}/check-runs?per_page=100" \
-              --jq ".check_runs[] | select(.name == \"${required_check}\" and .status == \"completed\") | [.conclusion, .html_url] | @tsv")"
-            successful_check_url="$(printf '%s\n' "$completed_checks" | awk -F '\t' '$1 == "success" { print $2; exit }')"
-
-            if [ -n "$successful_check_url" ]; then
-              echo "Validated ${required_check}: ${successful_check_url}"
-              break
-            fi
-
-            failed_check_url="$(printf '%s\n' "$completed_checks" | awk -F '\t' '$1 != "success" { print $2; exit }')"
-            if [ -n "$failed_check_url" ]; then
-              echo "Release commit ${release_commit} has a completed non-success '${required_check}' check: ${failed_check_url}" >&2
-              exit 1
-            fi
-
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "Timed out waiting for '${required_check}' on ${release_commit}." >&2
-              exit 1
-            fi
-
-            echo "Waiting for '${required_check}' on ${release_commit}..."
-            sleep 30
-          done
+        run: node ./scripts/wait-for-release-checks.mjs --release-commit "${{ steps.release.outputs.release_commit }}"
 
       - uses: ./.github/actions/setup-pnpm-workspace
 
