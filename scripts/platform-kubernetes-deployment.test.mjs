@@ -5120,6 +5120,28 @@ describe("platform Kubernetes deployment", () => {
     expect(checked).toEqual(captured);
   });
 
+  it("prints a check's pending repair and writes no record or step output", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "platform-rollback-check-"));
+    const record = join(directory, "production-rollback-target.json");
+    const output = join(directory, "github-output");
+    const calls = [];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const code = await platformKubernetesDeployment.runPlatformKubernetesDeploymentCli(
+        ["--", "capture-rollback-target", "--check-only"],
+        { PLATFORM_KUBERNETES_ROLLBACK_TARGET_OUT: record, GITHUB_OUTPUT: output },
+        failedRollbackCaptureOptions(calls, failedRollbackAdmissionCompletions()),
+      );
+      expect(code).toBe(0);
+      expect(JSON.parse(log.mock.calls.flat().join(""))).toEqual({ repairPending: { targetRevision: 413 } });
+      expect(calls.some((call) => call.args[0] === "rollback")).toBe(false);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      log.mockRestore();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("refuses failed-rollback recovery on any mismatch and stops on a failed heal", async () => {
     const admission = failedRollbackAdmissionCompletions();
     const refusals = [

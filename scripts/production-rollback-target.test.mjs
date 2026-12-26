@@ -192,7 +192,7 @@ describe("production rollback target", () => {
 });
 
 describe("the production rollback target steps", () => {
-  it("checks before the restore point and captures directly before the first production change", () => {
+  it("checks before the restore point and captures directly before Terraform apply", () => {
     const position = (name) => job.steps.findIndex((candidate) => candidate.name === name);
     const check = position("Check production rollback target");
     expect(check).toBeGreaterThan(position("Configure production marker recovery context"));

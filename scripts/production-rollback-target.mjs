@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Proves what a failed production release would be rolled back to: the release the production marker names, its image
-// and the Helm revision that serves it. "capture" records that target directly before the first production change.
-// "check" asks the same questions earlier and changes nothing. It imports only Node built-ins because Platform Deploy
+// and the Helm revision that serves it. "capture" records that target directly before `Terraform apply`. "check" asks
+// the same questions before the restore point and changes nothing. It imports only Node built-ins because Platform Deploy
 // extracts this one file from the workflow's commit; the deployment tool comes from the release in the workspace.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";

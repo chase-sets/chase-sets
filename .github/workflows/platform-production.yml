@@ -2588,7 +2588,19 @@ jobs:
       - name: Record production start
         id: production_started
         if: env.SHOULD_DEPLOY != 'false'
-        run: echo "started_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          echo "started_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+          # The smoke evidence upload always runs, so a release refused before the smoke needs this file.
+          if [ "${TF_VAR_production_marketplace_served:-false}" = "true" ] && [ "${TF_VAR_production_marketplace_public_enabled:-false}" != "true" ]; then
+            evidence_path="artifacts/release-health/served-marketplace-smoke.json"
+            mkdir -p "$(dirname "$evidence_path")"
+            jq -n \
+              --arg checkedAt "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+              --arg baseUrl "https://marketplace.chasesets.com" \
+              '{schemaVersion:"served-marketplace-smoke/v1",checkedAt:$checkedAt,baseUrl:$baseUrl,result:"incomplete",root:null,registration:null,malformedInvitation:null}' \
+              > "$evidence_path"
+          fi
 
       - name: Evaluate production release lock
         id: release_lock
@@ -2923,15 +2935,6 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          if [ "${TF_VAR_production_marketplace_served:-false}" = "true" ] && [ "${TF_VAR_production_marketplace_public_enabled:-false}" != "true" ]; then
-            evidence_path="artifacts/release-health/served-marketplace-smoke.json"
-            mkdir -p "$(dirname "$evidence_path")"
-            jq -n \
-              --arg checkedAt "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
-              --arg baseUrl "https://marketplace.chasesets.com" \
-              '{schemaVersion:"served-marketplace-smoke/v1",checkedAt:$checkedAt,baseUrl:$baseUrl,result:"incomplete",root:null,registration:null,malformedInvitation:null}' \
-              > "$evidence_path"
-          fi
           node ./scripts/doks-cluster-addons.mjs --environment production
 
           if [ "$ARGO_ROLLOUTS_ENABLED" = "true" ]; then
