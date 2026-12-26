@@ -22409,7 +22409,8 @@ async fn a_checkout_that_ordered_nothing_can_be_cancelled_and_lets_its_stock_go(
     assert_eq!(html.matches(r#"value="cancel-checkout" formnovalidate"#).count(), 1, "{html}");
     // Not while Pay now may still be placing the orders, nor where Verify email stands for Pay now:
     // a link sends no form, so Enter would cancel.
-    let (status, _, html) = pilot.send(send("chk_held_unsure", "confirm-checkout")).await;
+    let pay_now = format!("confirm-checkout&{CARD_TOKEN}");
+    let (status, _, html) = pilot.send(send("chk_held_unsure", &pay_now)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"id="checkout-confirmation-result""#) && !html.contains("cancel-checkout"), "{html}");
     let (_, _, html) = pilot.send(get("/checkout/buy/session/chk_held", Some("unverified"))).await;
