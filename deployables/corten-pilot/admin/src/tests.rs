@@ -3174,22 +3174,16 @@ impl Pilot {
     }
 }
 
-/// A stacked table's row action (a scope's, catalog list's or item's View, a policy's Open) is a 44px
-/// touch target below the wide breakpoint, where the table stacks into cards, as admin-web's card
-/// actions are; wider, the compact button stays.
+/// A row's action (a scope's, a catalog list's or an item's View, a policy's Open) is the kit's small
+/// Button, which is a 44px touch target at every width.
 #[tokio::test]
-async fn a_stacked_rows_action_is_a_44px_touch_target_at_phone_width() {
+async fn a_rows_action_is_the_small_button_and_a_44px_touch_target() {
     let pilot = Pilot::new().await;
-    let cases = [
-        ("/catalog/scopes", "staff", "scope-row-view__view"),
-        ("/catalog/dimensions", "staff", "list-page__view"),
-        ("/catalog/catalog-items", "staff", "item-form__view"),
-        ("/commerce/postage-policies", "staff", "policy-table__open"),
-    ];
-    for (path, who, class) in cases {
-        let (status, _, html) = pilot.send(get(path, Some(who))).await;
+    for path in ["/catalog/scopes", "/catalog/dimensions", "/catalog/catalog-items", "/commerce/postage-policies"] {
+        let (status, _, html) = pilot.send(get(path, Some("staff"))).await;
         assert_eq!(status, StatusCode::OK, "{path}: {html}");
-        assert!(html.contains(class), "{path} draws {class}: {html}");
+        let rows = html.split("<tbody").nth(1).and_then(|rest| rest.split("</tbody>").next()).expect("the list's rows");
+        assert!(rows.contains(r#"<a class="button__button button__outline button__sm" href="#), "{path}: {rows}");
         let mut css = String::new();
         for (at, _) in html.match_indices(".css\"") {
             let start = html[..at].rfind("href=\"").unwrap() + 6;
@@ -3197,11 +3191,9 @@ async fn a_stacked_rows_action_is_a_44px_touch_target_at_phone_width() {
             assert_eq!(status, StatusCode::OK, "{}", &html[start..at + 4]);
             css.push_str(&sheet);
         }
-        let stacked = css.split("@media").skip(1).any(|block| {
-            let block = &block[..block.find("}}").or_else(|| block.find("}\n}")).unwrap_or(block.len())];
-            block.contains("not") && block.contains(&format!(".{class}")) && block.contains("2.75rem")
-        });
-        assert!(stacked, "{path}: .{class} has no 44px rule below the wide breakpoint: {css}");
+        for size in ["--control-height-sm:2.75rem;", ".button__sm{min-height:var(--control-height-sm);"] {
+            assert!(css.contains(size), "{path} has no {size}: {css}");
+        }
     }
 }
 /// The admin's small buttons and button links take the theme's small control height (44px, the design
@@ -3487,7 +3479,10 @@ async fn the_list_asks_the_api_as_admin_web_does_and_pages() {
     let calls = pilot.catalog_calls();
     assert_eq!(calls[0].path, "/api/catalog/dimensions?search=cond&status=active&limit=50&offset=50", "{calls:?}");
     assert_eq!(calls[0].headers["chase-sets-read-target-context"], "catalog");
-    assert!(html.contains(r#"<a class="list-page__view" href="/catalog/dimensions/dim_seed">View</a>"#), "{html}");
+    assert!(
+        html.contains(r#"<a class="button__button button__outline button__sm" href="/catalog/dimensions/dim_seed">View</a>"#),
+        "{html}"
+    );
     assert!(html.contains(r#"href="/catalog/dimensions?search=cond&amp;status=active" rel="prev""#), "{html}");
     assert!(html.contains(r#"href="/catalog/dimensions?search=cond&amp;status=active&amp;page=3" rel="next""#), "{html}");
     assert!(html.contains("Page 2 of 3"), "{html}");

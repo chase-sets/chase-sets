@@ -10044,7 +10044,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert!(html.contains("Find trading cards worth "), "the landing's headline: {html}");
     assert!(html.contains(">Featured categories</h2>"), "{html}");
     assert!(html.contains(">Raw and graded single cards.</p>") && html.contains(">12 items</p>"), "{html}");
-    let category = html.split(r#"href="/categories/singles-x1">"#).nth(1).expect("the category's tile");
+    let featured = html.split(">Featured categories</h2>").nth(1).expect("the featured categories");
+    let category = featured.split(r#"href="/categories/singles-x1">"#).nth(1).expect("the category's tile");
     assert!(category.split("</a>").next().unwrap().contains(">Singles</h3>"), "the whole tile is the link: {html}");
     assert!(
         !html.contains(r#"href="/categories/singles-x1" data-no-prefetch"#),
@@ -12170,7 +12171,7 @@ async fn a_buyers_shipment_says_where_it_is_and_only_what_helps_them_receive_it(
     assert!(shown.contains("1 × Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box"), "{shown}");
     assert!(shown.contains("1 × Charizard Raw Near Mint"), "{shown}");
     assert!(!html.contains("data-many"), "one of each is not marked: {html}");
-    assert!(html.contains(r#"href="/account/shipments">Back to shipments</a>"#), "{html}");
+    assert_eq!(hrefs(&html, "Back to shipments"), ["/account/shipments"], "{html}");
     // The label and what the seller paid for it are the seller's.
     for seller_only in ["Print packing slip", "Label", "Postage", "$5.99", "lbl_1", "Other actions", "Problems", "Ship to"] {
         assert!(!shown.contains(seller_only), "a buyer sees no {seller_only}: {shown}");
@@ -12196,7 +12197,7 @@ async fn a_sale_shipment_folds_its_label_history_and_a_delivered_one_offers_no_a
         html.contains(r#"href="/account/sales/shipments/packing-slips?shipmentIds=shp_done&amp;format=letter" target="_blank""#),
         "{html}"
     );
-    assert!(html.contains(r#"href="/account/sales/shipments">Back to shipments</a>"#), "the command center: {html}");
+    assert_eq!(hrefs(&html, "Back to shipments"), ["/account/sales/shipments"], "the command center: {html}");
     // What the seller reads: the label and its refund in words, what the order needs, the problem.
     assert!(shown.contains("We couldn’t buy this label No rate for this package."), "{shown}");
     assert!(shown.contains("Label refund We asked the carrier to refund this label. Reference rfd_9"), "{shown}");
@@ -13391,7 +13392,7 @@ async fn the_packing_page_shows_the_lock_progress_lines_and_finish_only_once_eve
     let (status, _, html) = pilot.send(get("/account/sales/shipments/shp_pack/packing", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Seller Pack shipment Order ORD-D116ACF7 for Collector Zero."), "{shown}");
+    assert!(shown.contains("Back to shipments Pack shipment Order ORD-D116ACF7 for Collector Zero."), "{shown}");
     assert!(shown.contains("Order changes are locked Started Oct 24, 2026, 3:00 PM UTC."), "{shown}");
     assert!(shown.contains("2 of 3 items packed 67%"), "{shown}");
     assert!(shown.contains("Charizard Raw Near Mint ×2 1 of 2 packed"), "{shown}");
@@ -13413,7 +13414,7 @@ async fn the_packing_page_shows_the_lock_progress_lines_and_finish_only_once_eve
     assert!(html.contains(r#"<span id="ship-to" hidden>Collector Zero"#), "{html}");
     assert!(html.contains(r#"ui.copy_button.copy($t,"ship-to""#), "{html}");
     // The command center.
-    assert!(html.contains(r#"href="/account/sales/shipments">Back to shipments</a>"#), "{html}");
+    assert_eq!(hrefs(&html, "Back to shipments"), ["/account/sales/shipments"], "{html}");
 
     let (_, _, html) = pilot.send(get("/account/sales/shipments/shp_full/packing", Some("shipper"))).await;
     let shown = text(&html);
@@ -14433,7 +14434,7 @@ async fn a_session_shows_its_details_and_offers_only_what_auth_would_do() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("Sign-in details One browser or device you signed in on."), "{shown}");
-    assert!(html.contains(r#"href="/account/sessions">All sign-ins</a>"#), "the way back to the list: {html}");
+    assert_eq!(hrefs(&html, "All sign-ins"), ["/account/sessions"], "the way back to the list: {html}");
     assert!(html.contains(r#"action="/account/sessions/ses_one/switch""#), "{html}");
     assert!(
         html.contains(r#"<option value="acc_two">"#) && !html.contains(r#"<option value="acc_seller">"#),
@@ -15181,11 +15182,11 @@ async fn the_addresses_page_shows_each_address_with_its_actions() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(
-        shown.contains("Account Shipping addresses Save where you want orders sent, then choose one at checkout."),
+        shown.contains("Back to account Shipping addresses Save where you want orders sent, then choose one at checkout."),
         "{shown}"
     );
     assert!(shown.contains("Home Default Synthetic Collector 1 Test Way Austin, TX 78701 United States"), "{shown}");
-    assert!(html.contains(r#"href="/account">Back to account</a>"#), "the pilot's account page: {html}");
+    assert_eq!(hrefs(&html, "Back to account"), ["/account"], "the pilot's account page: {html}");
     assert!(html.contains(r#"action="/account/shipping-addresses/adr_work/default""#), "Work may be made the default");
     assert!(!html.contains(r#"action="/account/shipping-addresses/adr_home/default""#), "Home is the default already");
     assert!(html.contains(r#"action="/account/shipping-addresses/adr_home/archive""#), "{html}");
@@ -18331,7 +18332,7 @@ async fn a_match_from_inventory_lists_the_item_at_the_offers_price_and_has_no_li
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for words in [
-        "Offer from a buyer Pikachu List this item first, then you can accept or decline the offer.",
+        "Back to offer matches Pikachu List this item first, then you can accept or decline the offer.",
         "The offer Open From your stock $17.75 each",
         "Quantity requested 2 Available to sell 3 List it to fill this offer",
     ] {
@@ -18379,7 +18380,7 @@ async fn an_offer_matchs_page_shows_its_terms_and_an_unknown_one_is_not_found() 
     assert_eq!(post_write_outcomes(), [("read_data", "none", "fresh", String::new())]);
     let page = text(&html);
     for words in [
-        "Offer from a buyer Pikachu",
+        "Back to offer matches Pikachu A buyer wants to buy this from you.",
         "Open You have enough $17.75 each $2.24 below your price (88.79%)",
         "Buyer Collector Zero",
         "What you would be paid Offer price $17.75 each Sales fee $1.30 You get, each $16.45 After sales fees, before shipping and order protection. Fees checked ",
@@ -23509,7 +23510,7 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(elsewhere.contains("trusted-types corten;") || elsewhere.ends_with("trusted-types corten"), "{elsewhere}");
     assert!(headers["permissions-policy"].to_str().unwrap().contains("payment=()"), "elsewhere payment is denied");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Complete your payment Your order is waiting for payment."), "{page}");
+    assert!(page.contains("Back to purchases Complete your payment Your order is waiting for payment."), "{page}");
     assert!(!page.contains("Payment pay_1"), "the payment's id is the system's, not the buyer's: {page}");
     assert!(page.contains("Pay by Oct 25, 2099, 3:10 PM UTC to keep this order."), "Ordering's deadline: {page}");
     // The total and the fee in it, then how it is paid.
@@ -23729,7 +23730,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Choose how to pay"), "{page}");
+    assert!(page.contains("Back to purchases Choose how to pay"), "{page}");
     assert!(page.contains("This payment covers 1 purchase."), "{page}");
     // The summary: what the total due is made of, and what of it the wallet pays.
     for shown in [
@@ -30337,7 +30338,7 @@ async fn an_offers_page_shows_its_overview_and_the_changes_its_status_allows() {
     let (status, _, html) = pilot.send(get("/account/offers/submitted/off_open", Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Pikachu Jungle 60/64 Back to your offers"), "{shown}");
+    assert!(shown.contains("Back to your offers Pikachu Jungle 60/64"), "{shown}");
     assert!(
         shown.contains(
             "Open to sellers Any seller with this item can accept it. You pay only if a seller accepts and you complete checkout. Pause Withdraw"
@@ -30429,7 +30430,7 @@ async fn an_offer_whose_read_has_not_caught_up_says_it_is_preparing_and_reads_ag
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(post_write_outcomes(), [("read_pending", "refreshable-catching-up", "fresh-write-read-transient", String::new())]);
     let shown = text(&html);
-    assert!(shown.contains("Saving your offer Back to your offers Your offer was sent."), "{shown}");
+    assert!(shown.contains("Back to your offers Saving your offer Your offer was sent."), "{shown}");
     assert!(shown.contains("Check again"), "{shown}");
     assert!(html.contains(r#"data-corten-read-again="2""#), "{html}");
     assert!(html.contains(&format!(r#"href="{}""#, to.replace('&', "&amp;"))), "Refresh keeps the receipt: {html}");
@@ -31811,11 +31812,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     let (status, _, html) = pilot.send(get(PUBLICATION, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
-    assert!(
-        words.contains("Sales Channels TCGplayer Prices and quantities on this channel follow")
-            && words.contains("Back to channel sync"),
-        "{words}"
-    );
+    assert!(words.contains("Back to channel sync TCGplayer Prices and quantities on this channel follow"), "{words}");
     assert!(
         html.contains(r#"name="titlePrefix" value="[CS] ""#) && html.contains(r#"name="publishQuantityCap" value="5""#),
         "{html}"
@@ -32009,7 +32006,7 @@ async fn syncing_a_channel_starts_with_one_choice_that_says_what_it_does() {
     // A channel Chase Sets cannot update says so instead of offering it.
     let (_, _, html) = pilot.send(get(&at("conn_later"), Some("channeler"))).await;
     let words = text(&html);
-    assert!(words.contains("Sales Channels eBay") && words.contains("Syncing to eBay is not available yet"), "{words}");
+    assert!(words.contains("Back to channel sync eBay") && words.contains("Syncing to eBay is not available yet"), "{words}");
     assert!(
         !words.contains("on this channel follow") && !words.contains("Start syncing") && !words.contains("Message buyers"),
         "{words}"
