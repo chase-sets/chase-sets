@@ -70,7 +70,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
                 </div>
                 <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>
-            <PhoneSummary title={t.total_due()} note={None} amount={&total_due}>
+            <PhoneSummary title={t.total_due()} note={None} amount={html! { <NumericValue value={&total_due} /> }}>
                 <Summary t={t} screen={screen} />
             </PhoneSummary>
             <div class={Flow}>

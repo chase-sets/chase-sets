@@ -15,7 +15,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
-    numeric_value::NumericValue,
+    numeric_value::{NumericValue, UnitValue},
     theme::gap_3,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -101,6 +101,13 @@ fn status(t: OfferMatchesMsg, offer: &OfferMatch) -> &str {
 fn price(t: OfferMatchesMsg, offer: &OfferMatch) -> String {
     let price = money(&offer.price_amount, offer.price_currency_code.as_deref(), t);
     if offer.quantity_requested > 1 { t.list_price_each(&price).to_string() } else { price }
+}
+
+/// The same price as a value of its own.
+#[component(css = OfferMatchesPage)]
+fn OfferPrice<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render {
+    let figure = money(&offer.price_amount, offer.price_currency_code.as_deref(), t);
+    html! { <UnitValue words={&price(t, offer)} figure={&figure} /> }
 }
 
 fn managed(t: OfferMatchesMsg, state: &str) -> &str {
@@ -294,7 +301,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
             <div>
                 <dt>{t.list_best_offer()}</dt>
                 <dd>
-                    <span class={Strong}><NumericValue value={&price(t, offer)} /></span>
+                    <span class={Strong}><OfferPrice t={t} offer={offer} /></span>
                     <Buyer t={t} p={p} offer={offer} />
                 </dd>
             </div>
@@ -450,7 +457,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
                         {t.source_from_inventory()}
                     </span>
                 </p>
-                <p class={Big}><NumericValue value={&price(t, offer)} /></p>
+                <p class={Big}><OfferPrice t={t} offer={offer} /></p>
                 if let Some(subtitle) = &offer.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
@@ -530,7 +537,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                         </span>
                         <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                     </p>
-                    <p class={Big}><NumericValue value={&offer_price} /></p>
+                    <p class={Big}><OfferPrice t={t} offer={offer} /></p>
                     <p class={Muted}>
                         {t.detail_offer_is_percentage_of_ask(crate::text::offer_matches_msg::DetailOfferIsPercentageOfAsk { percentage: &bps(t, offer.offer_to_listing_price_bps), gap: &gap(t, &offer.offer_price_gap_amount) })}
                     </p>
@@ -564,7 +571,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                     </dl>
                 </div>
                 if let Some(terms) = &screen.terms {
-                    <Terms t={t} p={p} clock={clock} terms={terms} offer_price={&offer_price} />
+                    <Terms t={t} p={p} clock={clock} terms={terms} offer={offer} />
                 }
                 if let Some(rate) = screen.terms.as_ref().and_then(|terms| terms.shipping_allowance_percentage_bps) {
                     <div class={Card}>
@@ -617,7 +624,7 @@ fn OfferActions<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch, price: &'a str, r
 
 /// What accepting it would be priced with (`PriceBreakdown`).
 #[component(css = OfferMatchesPage)]
-fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTerms, offer_price: &'a str) -> impl Render {
+fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTerms, offer: &'a OfferMatch) -> impl Render {
     let usd = |amount: Option<&str>| amount.map(|a| money(a, Some("USD"), t)).unwrap_or_default();
     let label = |text: &'a str| text.trim_end_matches([':', ' ']);
     html! {
@@ -626,7 +633,7 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTe
             <dl class={Facts}>
                 <div>
                     <dt>{label(t.detail_offer_price())}</dt>
-                    <dd><NumericValue value={offer_price} /></dd>
+                    <dd><OfferPrice t={t} offer={offer} /></dd>
                 </div>
                 <div>
                     <dt>{label(t.detail_marketplace_fee())}</dt>

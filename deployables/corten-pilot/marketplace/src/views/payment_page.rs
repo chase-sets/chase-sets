@@ -174,7 +174,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                     <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
                 }
             </header>
-            <PhoneSummary title={t.payment_summary()} note={None} amount={&total}>
+            <PhoneSummary title={t.payment_summary()} note={None} amount={html! { <NumericValue value={&total} /> }}>
                 <Summary t={t} payment={payment} />
             </PhoneSummary>
             <div class={Flow}>

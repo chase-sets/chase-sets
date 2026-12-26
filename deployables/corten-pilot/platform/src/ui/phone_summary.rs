@@ -9,8 +9,8 @@ use corten::prelude::*;
 
 use super::icon::Icon;
 
-/// A folded summary. `note` is read beside the title, such as how many items it covers. The app lists
-/// `Icon` with it.
+/// A folded summary. `note` is read beside the title, such as how many items it covers. `amount` is a
+/// `NumericValue`, or a `MoneyDisplay` where words can stand for it. The app lists `Icon` with it.
 #[component(css)]
 pub fn PhoneSummary<'a, A: Render, C: Render>(title: &'a str, note: Option<&'a str>, amount: A, children: C) -> impl Render {
     html! {

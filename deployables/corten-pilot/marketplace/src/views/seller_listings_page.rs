@@ -22,7 +22,7 @@ use platform::{
     callout::Callout,
     glyphs,
     ink_foil::{Density, FoilPanel},
-    numeric_value::NumericValue,
+    numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     theme::gap_3,
     ui::stack::{Gap, Stack as KitStack},
@@ -75,10 +75,10 @@ struct SellerListingRowId<'a>(&'a str);
 pub struct FeeReportId;
 
 /// An amount in its currency, or "Not set" (`formatMoney`).
-fn money(t: SellerListingsMsg, amount: Option<&str>, currency: Option<&str>) -> String {
+fn money(t: SellerListingsMsg, amount: Option<&str>, currency: Option<&str>) -> MoneyDisplay {
     match (amount.and_then(platform::money::decimal), currency.and_then(|c| Currency::parse(c.trim()))) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
-        _ => t.list_not_set().to_owned(),
+        (Some(amount), Some(currency)) => MoneyDisplay::Formatted(t.money(amount, currency).to_string()),
+        _ => MoneyDisplay::Fallback(t.list_not_set().to_owned()),
     }
 }
 
@@ -857,13 +857,21 @@ fn FilterForm<'a>(t: SellerListingsMsg, p: Pilot, filters: &'a Filters) -> impl 
         if applied {
             <p class={Chips {}}>
                 if !filters.search.is_empty() {
-                    <a class={Chip {}} href={filters.without_search()}>
+                    <a
+                        class={Chip {}}
+                        href={filters.without_search()}
+                        aria-label={p.seller_listings_remove_filter(&t.list_search_filter_chip(&filters.search).to_string()).to_string()}
+                    >
                         {t.list_search_filter_chip(&filters.search)}
                         <ChipRemove />
                     </a>
                 }
                 if filters.status.is_some() {
-                    <a class={Chip {}} href={filters.without_status()}>
+                    <a
+                        class={Chip {}}
+                        href={filters.without_status()}
+                        aria-label={p.seller_listings_remove_filter(&t.list_status_filter_chip(filter_label(t, filters.status)).to_string()).to_string()}
+                    >
                         {t.list_status_filter_chip(filter_label(t, filters.status))}
                         <ChipRemove />
                     </a>
@@ -1086,7 +1094,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                 <dd>
                     <span class={Strong}>
                         if row.price_currency_code.is_some() {
-                            <NumericValue value={&money(t, Some(&row.price_amount), row.price_currency_code.as_deref())} />
+                            {money(t, Some(&row.price_amount), row.price_currency_code.as_deref())}
                         } else {
                             {t.list_price_incomplete()}
                         }
@@ -1152,12 +1160,10 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, fees: &'a [FeeLoc
                                         <dt>{t.list_locked_fee()}</dt>
                                         <dd>
                                             <span>
-                                                <NumericValue
-                                                    value={&money(t, row.marketplace_sales_fee_unit_amount.as_deref(), row.price_currency_code.as_deref())}
-                                                />
+                                                {money(t, row.marketplace_sales_fee_unit_amount.as_deref(), row.price_currency_code.as_deref())}
                                             </span>
                                             <span class={Hint}>
-                                                {t.list_seller_net_report(&money(t, row.seller_net_unit_amount.as_deref(), row.price_currency_code.as_deref()))}
+                                                {t.list_seller_net_report(money(t, row.seller_net_unit_amount.as_deref(), row.price_currency_code.as_deref()).text())}
                                             </span>
                                         </dd>
                                     </div>

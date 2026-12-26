@@ -205,10 +205,26 @@ export function checkLocalChips(sources) {
   return violations;
 }
 
+/** The selectors of a rule: a comma inside `:is(...)` does not end one. */
+function selectorsOf(prelude) {
+  const selectors = [""];
+  let depth = 0;
+  for (const character of prelude) {
+    if (character === "(") depth += 1;
+    if (character === ")") depth -= 1;
+    if (character === "," && depth === 0) selectors.push("");
+    else selectors[selectors.length - 1] += character;
+  }
+  return selectors.map((selector) => selector.trim());
+}
+
+const chosen = /\[aria-(?:current|pressed|selected)\b|\.(?:current|chosen|selected)(?![\w-])|:has\([^)]*:checked/;
+const solidFill = /(?:^|[;\s])background(?:-color)?\s*:\s*var\(--(?:primary|color-primary|color-text|foreground)\s*[,)]/;
+
 /**
  * What is chosen is soft primary or raised. A solid fill is what a button that does something looks
  * like, so a filter or a page number filled that way reads as the page's main action. A step is
- * where someone is, not a choice.
+ * where someone is, not a choice, and a mark drawn beside a chosen name is not its fill.
  */
 export function checkChosenFill(sources) {
   const violations = [];
@@ -216,9 +232,10 @@ export function checkChosenFill(sources) {
     const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
     for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
       const [, selector, styles] = rule;
-      if (!/\[aria-(?:current|pressed|selected)\b/.test(selector) || /\[aria-current="step"\]/.test(selector)) continue;
-      const fill = /(?:^|[;\s])background(?:-color)?\s*:\s*var\(--(?:primary|color-primary|color-text|foreground)\)/;
-      if (!fill.test(styles)) continue;
+      const fills = selectorsOf(selector).some(
+        (one) => chosen.test(one) && !/\[aria-current=["']?step["']?\]/.test(one) && !/::(?:before|after)$/.test(one),
+      );
+      if (!fills || !solidFill.test(styles)) continue;
       const line = rules.slice(0, rule.index + selector.search(/\S/)).split("\n").length;
       violations.push(`${file}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`);
     }

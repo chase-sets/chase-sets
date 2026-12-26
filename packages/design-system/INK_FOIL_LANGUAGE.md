@@ -86,7 +86,8 @@ instead of in a second bordered card. A section that only groups its own cards o
   button keeps the face of the words around it. Words where a figure would stand ("Not set", "None
   scheduled") use the display face in a tile and the body face in a row, never mono.
 - In Corten, `NumericValue` draws the figure, `MoneyDisplay` keeps an amount apart from the words
-  that replace it, and `StatValue` does both in a `Stat`.
+  that replace it, `StatValue` does both in a `Stat`, and `UnitValue` keeps the unit beside a figure
+  ("$10.00 each") in the words' own face.
 - Keep catalog identity exact: game, set, printed number, condition, and grading data stay
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the

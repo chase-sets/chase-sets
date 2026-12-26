@@ -223,6 +223,8 @@ describe("Corten paint drift guard", () => {
           '.tab[aria-current="page"] { background: var(--color-primary-soft); }',
           '.option[aria-selected="true"] { background: var(--color-surface); }',
           '.steps [aria-current="step"]::before { background: var(--primary); }',
+          '.tab[aria-current="page"]::after { background: var(--color-primary); }',
+          ".pick:has(input:checked) { background: var(--color-primary-soft); }",
           ".buy { background: var(--color-primary); }",
         ].join("\n"),
       }),
@@ -234,10 +236,13 @@ describe("Corten paint drift guard", () => {
           '.tab[aria-current="page"] { color: red; background: var(--color-primary); }',
           '.page[aria-pressed="true"] { background-color: var(--primary); }',
           '.option[aria-selected="true"] { background: var(--color-text); }',
+          ".pick:has(> input:checked) { background: var(--color-primary, #333); }",
+          ".tab.current { background: var(--color-primary); }",
+          '.steps [aria-current="step"], .tab[aria-current="page"] { background: var(--color-primary); }',
         ].join("\n"),
       }),
     ).toEqual(
-      [2, 3, 4].map(
+      [2, 3, 4, 5, 6, 7].map(
         (line) => `${page}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`,
       ),
     );

@@ -10,6 +10,7 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
+    numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -194,27 +195,30 @@ fn Health<'a>(t: Ops, screen: &'a Screen) -> impl Render {
     let (label, detail, hue) = status(t, console, &attention);
     let zero = Count("0".into());
     let ops = console.operation_summary.as_ref();
-    let stats = [
-        (t.projections_attention(), t.number(attention.len() as u64).to_string()),
-        (t.projections_source_lag(), count(t, &console.summary.outstanding_event_count)),
+    let stats: [(&str, MoneyDisplay); 8] = [
+        (t.projections_attention(), t.number(attention.len() as u64).to_string().into()),
+        (t.projections_source_lag(), count(t, &console.summary.outstanding_event_count).into()),
         (
             t.projections_blocked_streams(),
-            t.number(console.projection_groups.iter().map(|g| u64::from(g.blocked_stream_count)).sum::<u64>()).to_string(),
+            t.number(console.projection_groups.iter().map(|g| u64::from(g.blocked_stream_count)).sum::<u64>()).to_string().into(),
         ),
         (
             t.projections_poison_events(),
-            t.number(console.projection_groups.iter().map(|g| u64::from(g.poison_event_count)).sum::<u64>()).to_string(),
+            t.number(console.projection_groups.iter().map(|g| u64::from(g.poison_event_count)).sum::<u64>()).to_string().into(),
         ),
-        (t.projections_failed_operations(), count(t, ops.map_or(&zero, |s| &s.failed_count))),
-        (t.projections_queued_operations(), count(t, ops.map_or(&zero, |s| &s.queued_count))),
-        (t.projections_running_operations(), count(t, ops.map_or(&zero, |s| &s.running_count))),
+        (t.projections_failed_operations(), count(t, ops.map_or(&zero, |s| &s.failed_count)).into()),
+        (t.projections_queued_operations(), count(t, ops.map_or(&zero, |s| &s.queued_count)).into()),
+        (t.projections_running_operations(), count(t, ops.map_or(&zero, |s| &s.running_count)).into()),
         (
             t.projections_active_workers(),
-            t.projections_active_worker_summary(crate::text::ops::ProjectionsActiveWorkerSummary {
-                active: console.active_worker_count,
-                stale: console.stale_worker_count,
-            })
-            .to_string(),
+            // Two counts and their words are a sentence, not a figure.
+            MoneyDisplay::Fallback(
+                t.projections_active_worker_summary(crate::text::ops::ProjectionsActiveWorkerSummary {
+                    active: console.active_worker_count,
+                    stale: console.stale_worker_count,
+                })
+                .to_string(),
+            ),
         ),
     ];
     html! {
@@ -233,7 +237,7 @@ fn Health<'a>(t: Ops, screen: &'a Screen) -> impl Render {
             }
             <dl class={KitStats { surface: StatsSurface::Cards }}>
                 for (name, value) in &stats {
-                    <Stat label={name} value={value.as_str()} note="" tone={StatTone::Neutral} />
+                    <Stat label={name} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} />
                 }
             </dl>
             <p class={Muted}>
