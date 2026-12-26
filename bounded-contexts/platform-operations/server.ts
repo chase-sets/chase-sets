@@ -7,20 +7,6 @@ export {
   platformOperationsRealtimeTopicPolicyManifest,
 } from "./features/operations-attention-queue/api/realtime-topics";
 export {
-  platformFeedbackPlacementContract,
-  platformFeedbackPlacementContracts,
-  platformFeedbackWorkflowFromSearchParams,
-} from "./features/platform-feedback/domain/placement-contract";
-export type {
-  PlatformFeedbackPlacementContract,
-  PlatformFeedbackPlacementKey,
-} from "./features/platform-feedback/domain/placement-contract";
-export type {
-  PlatformFeedbackRelatedEntity,
-  PlatformFeedbackTopic,
-  PlatformFeedbackWorkflow,
-} from "./features/platform-feedback/domain/common";
-export {
   openSupportEvidenceCanonicalizer,
   createSupportEvidenceCanonicalizationQueue,
 } from "./features/support-requests/api/evidence-canonicalization";
