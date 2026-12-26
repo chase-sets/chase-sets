@@ -310,6 +310,18 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             PREPAID_TS,
+            "/** Prepaid money a new purchase may use",
+            "\n}\n",
+            0x2609_4d9e_c3ac_bfb1,
+        ),
+        (
+            DOMAIN,
+            "export function walletSpendableBalanceAmount(",
+            "\n}\n",
+            0x12ea_11b2_7b04_72c1,
+        ),
+        (
+            PREPAID_TS,
             "/** Takes up to `amount`",
             "/**\n * Decides a refund reservation",
             0xf9d3_65c6_39e4_837c,

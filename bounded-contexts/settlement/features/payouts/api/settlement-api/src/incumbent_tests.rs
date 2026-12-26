@@ -11,7 +11,6 @@ use std::collections::BTreeSet;
 const API: &str = include_str!("../../../../../api.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
 const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
-const WALLET_DOMAIN: &str = include_str!("../../../../wallets/domain/domain.ts");
 const HOLD_ROUTES: &str = include_str!("../../../../wallets/api/payout-review-hold-route.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
 const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
@@ -96,12 +95,6 @@ fn the_typescript_is_the_one_this_follows() {
             "async getSpendableBalanceAmount(wallet) {",
             "\n    },\n",
             0xfd7d_dc3e_4975_e948,
-        ),
-        (
-            WALLET_DOMAIN,
-            "export function walletSpendableBalanceAmount(",
-            "\n}\n",
-            0x12ea_11b2_7b04_72c1,
         ),
         (
             HOLD_ROUTES,

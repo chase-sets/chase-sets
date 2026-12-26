@@ -145,6 +145,12 @@ export async function setup(bench: Bench) {
       });
 }
 
+/** Stored data that cannot be read. The two servers use different statuses for it. */
+async function unreadable({ compare }: Bench, name: string, ask: Ask) {
+  await compare.alone(name, "typescript", ask, "front", 400);
+  await compare.alone(name, "native", ask, "front", 500);
+}
+
 /** What may be asked for goes by the wallet, by what is held of it and by the bounds in force. */
 export async function quickAmounts(bench: Bench) {
   const { compare, at } = bench;
@@ -171,11 +177,7 @@ export async function quickAmounts(bench: Bench) {
     });
     await known();
   };
-  /** Stored data that cannot be read. The two servers use different statuses for it. */
-  const unread = async (name: string) => {
-    await compare.alone(name, "typescript", ask, "front", 400);
-    await compare.alone(name, "native", ask, "front", 500);
-  };
+  const unread = (name: string) => unreadable(bench, name, ask);
   const between = (minimumAmount: unknown, maximumAmount: unknown) => ({
     currencyCode: "usd",
     minimumAmount,
@@ -366,7 +368,7 @@ export async function addedFunds(bench: Bench) {
   await shown({});
   await written([...begun, event("nobody-knows", {})]);
   for (const path of ["/wallet", "/account-status"])
-    await compare.same(`${path}: a history nobody can read`, 500, at(path, "recovery"));
+    await unreadable(bench, `${path}: a history nobody can read`, at(path, "recovery"));
   await forget();
   await told("no history", "0.00");
   await shown({ prepaid: "0.00" });
