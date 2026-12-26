@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
@@ -557,6 +557,35 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
         const result = run(command);
         expect(result).toMatchObject({ status: 1, stdout: "" });
         expect(result.stderr.trim()).toBe("Could not read Terraform plan JSON.");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("never echoes the plan when terraform cannot show it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "synthetic-terraform-show-"));
+    try {
+      // Node under Terraform's name: `terraform show -json tfplan` then runs the `show` script below.
+      copyFileSync(process.execPath, join(dir, process.platform === "win32" ? "terraform.exe" : "terraform"));
+      const secret = "synthetic-secret-marker";
+      const pathName = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH");
+      const run = (command) =>
+        spawnSync(process.execPath, [resolve("scripts/terraform-plan-inspection.mjs"), command, "tfplan"], {
+          cwd: dir,
+          encoding: "utf8",
+          env: { ...process.env, [pathName]: `${dir}${delimiter}${process.env[pathName]}` },
+        });
+      for (const [exitCode, message] of [
+        [1, "terraform show -json tfplan failed: "],
+        [0, "Could not read Terraform plan JSON."],
+      ]) {
+        writeFileSync(join(dir, "show"), `process.stdout.write("${secret}"); process.exitCode = ${exitCode};`);
+        for (const command of ["postgres-cluster-id", "assert-no-destructive-changes"]) {
+          const result = run(command);
+          expect(result).toMatchObject({ status: 1, stdout: "", stderr: expect.stringContaining(message) });
+          expect(result.stderr).not.toContain(secret);
+        }
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
