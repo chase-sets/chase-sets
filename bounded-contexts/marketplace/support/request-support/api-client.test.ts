@@ -158,10 +158,10 @@ describe("the Listing commands Checkout sends", () => {
     expect(sent(fetch)[0]!.body.requestHash).toBe("0".repeat(64));
   });
 
-  it("refuses a command without a key before asking Marketplace", async () => {
+  it("refuses a key Marketplace could not use before asking it", async () => {
     const fetch = answering();
-    await expect(client().createListing(newListing as never)).rejects.toThrow();
-    await expect(client().publishListing("lst_1", {} as never)).rejects.toThrow();
+    await expect(client().createListing({ idempotencyKey: "", ...newListing })).rejects.toThrow();
+    await expect(client().publishListing("lst_1", { idempotencyKey: "" })).rejects.toThrow();
     expect(fetch).not.toHaveBeenCalled();
   });
 
