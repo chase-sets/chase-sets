@@ -17,7 +17,7 @@ promiseTable:
     tests: ["bounded-contexts/ordering/features/orders/api/runtime-order-lifecycle.test.ts", "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts"]
   - claim: A seller can cancel a paid sale self-service until packing starts; the buyer receives a full refund and the cancellation is recorded in the seller cancellation rate.
     issues: ["#6453"]
-    tests: ["bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts", "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx", "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts"]
+    tests: ["bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts", "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts"]
   - claim: Order problems run through structured support flows with evidence checklists, stamped response deadlines, and default remedies applied on seller silence.
     issues: ["#3722", "#4288"]
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/platform-operations/features/support-requests/api/runtime.test.ts"]

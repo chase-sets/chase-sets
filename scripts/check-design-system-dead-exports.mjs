@@ -188,9 +188,17 @@ const retiredAdminWebZeroConsumerExports = [
   reason: "only consumers were admin-web's pages, removed with that deployable; queued for deletion",
 }));
 
+// The React pages the Corten apps replaced were these exports' last consumers. Each goes, or gets its own
+// reason, once those pages are gone (https://github.com/chase-sets/chase-sets/issues/13963).
+const retiredPageZeroConsumerExports = ["Icon"].map((symbol) => ({
+  symbol,
+  reason: "last consumers were React pages the Corten apps replaced; settled with the last of them (#13963)",
+}));
+
 const defaultAllowedZeroConsumerExports = [
   ...canonicalReserveZeroConsumerExports,
   ...retiredAdminWebZeroConsumerExports,
+  ...retiredPageZeroConsumerExports,
   {
     symbol: "Eyebrow",
     reason:

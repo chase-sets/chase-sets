@@ -431,9 +431,6 @@ importers:
       '@chase-sets/bounded-context-module':
         specifier: workspace:*
         version: link:../../contracts/bounded-context-module
-      '@chase-sets/design-system':
-        specifier: workspace:*
-        version: link:../../packages/design-system
       '@chase-sets/event-core':
         specifier: workspace:*
         version: link:../../contracts/event-core
@@ -458,16 +455,10 @@ importers:
       hono:
         specifier: ^4.13.28
         version: 4.13.28
-      react:
-        specifier: ^19.2.5
-        version: 19.2.6
     devDependencies:
       '@chase-sets/bounded-context-runtime':
         specifier: workspace:*
         version: link:../../infrastructure/bounded-context-runtime
-      react-dom:
-        specifier: ^19.2.5
-        version: 19.2.6(react@19.2.6)
       vitest:
         specifier: ^4.1.4
         version: 4.1.12(@opentelemetry/api@1.9.1)(@types/node@25.6.2)(@vitest/coverage-v8@4.1.12)(jsdom@29.1.1)(vite@8.3.7(@types/node@25.6.2)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.8.4))
@@ -1036,9 +1027,6 @@ importers:
       '@chase-sets/checkout-order-source':
         specifier: workspace:*
         version: link:../../contracts/checkout-order-source
-      '@chase-sets/design-system':
-        specifier: workspace:*
-        version: link:../../packages/design-system
       '@chase-sets/event-core':
         specifier: workspace:*
         version: link:../../contracts/event-core

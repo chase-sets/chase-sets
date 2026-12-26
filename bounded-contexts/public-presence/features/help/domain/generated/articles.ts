@@ -1342,7 +1342,6 @@ export const helpArticles = [
         issues: ["#6453"],
         tests: [
           "bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts",
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx",
           "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts",
         ],
       },
@@ -1983,7 +1982,6 @@ export const helpArticles = [
         issues: ["#6453"],
         tests: [
           "bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts",
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx",
           "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts",
         ],
       },
