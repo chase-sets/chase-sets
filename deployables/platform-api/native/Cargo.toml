@@ -11,12 +11,13 @@ chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support
 chase-sets-collections-api = { path = "../../../bounded-contexts/collections/features/saved-lists/api/collections-api" }
 chase-sets-event-store = { path = "../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-notifications-api = { path = "../../../bounded-contexts/notifications/features/notification-center/api/notifications-api" }
+chase-sets-observability = { path = "../../../infrastructure/observability/native" }
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner" }
-# The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml.
+# The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
+# because the TypeScript API compresses nothing.
 corten = { git = "https://github.com/corten-run/corten", rev = "dc7123e645efa974d82d3dc79b02dd2c94f205da", package = "corten-run", features = ["json"] }
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
-platform = { package = "corten-pilot-platform", path = "../../corten-pilot/platform", default-features = false, features = ["otlp"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"

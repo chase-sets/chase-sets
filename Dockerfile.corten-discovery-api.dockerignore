@@ -21,6 +21,9 @@
 !infrastructure/event-core-postgres/
 !infrastructure/event-core-postgres/native/
 !infrastructure/event-core-postgres/native/**
+!infrastructure/observability/
+!infrastructure/observability/native/
+!infrastructure/observability/native/**
 **/.env
 **/.env.*
 **/.git

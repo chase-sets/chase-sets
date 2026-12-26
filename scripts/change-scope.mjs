@@ -212,16 +212,18 @@ const cortenPublicBrowserPatterns = [
 ];
 const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
 // The served Corten images build with the pilot workspace lock, which resolves these local
-// dependency manifests even though the Discovery service is packaged separately.
-const cortenReleaseCargoManifestPatterns = [
+// dependency manifests even though the Discovery service is packaged separately. The marketplace's
+// image also compiles the telemetry crate.
+const cortenReleaseCargoPatterns = [
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/Cargo\.toml$/,
   /^infrastructure\/event-core-postgres\/native\/Cargo\.toml$/,
+  /^infrastructure\/observability\/native\/(?:Cargo\.toml|src\/.*\.rs)$/,
 ];
 // The Corten pilot check is required for the apps, their build and export files, the action,
 // and the sources that feed the marketplace route and analytics exports.
 const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
-  ...cortenReleaseCargoManifestPatterns,
+  ...cortenReleaseCargoPatterns,
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/src\/.*\.rs$/,
   /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
   /^infrastructure\/event-core-postgres\/native\/src\/.*\.rs$/,
@@ -801,9 +803,7 @@ export function classifyChanges({
     ? normalizedFiles.filter((file) => file !== platformPrWorkflow)
     : normalizedFiles;
   const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles);
-  const cortenReleaseCargoManifestChanged = normalizedFiles.some((file) =>
-    matchesAny(file, cortenReleaseCargoManifestPatterns),
-  );
+  const cortenReleaseCargoChanged = normalizedFiles.some((file) => matchesAny(file, cortenReleaseCargoPatterns));
   const selectedE2eSuiteIds = new Set();
   const exposurePostureCategories = new Set();
   const integrationRisk = classifyIntegrationRisk({ changedFiles: normalizedFiles });
@@ -960,7 +960,7 @@ export function classifyChanges({
   const terraformRequired = terraformChanged || deploymentScriptChanged;
   const deployRequired =
     dockerImageRequired ||
-    cortenReleaseCargoManifestChanged ||
+    cortenReleaseCargoChanged ||
     deploymentScriptChanged ||
     previewDeployTerraformChanged ||
     helmChanged;

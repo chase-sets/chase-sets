@@ -126,6 +126,8 @@ describe("the platform image's build context", () => {
       "bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml",
       "infrastructure/event-core-postgres/native/src/lib.rs",
       "infrastructure/event-core-postgres/native/Cargo.toml",
+      "infrastructure/observability/native/src/lib.rs",
+      "infrastructure/observability/native/Cargo.toml",
       "bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json",
     ]) {
       expect(excludedFromBuildContext(standaloneRules, file), file).toBe(false);
