@@ -231,6 +231,41 @@ describe("ordering order runtime: payment deadlines", () => {
     },
   );
 
+  it("gives a payment retried after the order's own deadline time to finish", async () => {
+    const queryCalls: QueryCall[] = [];
+    const db = {
+      query: vi.fn(async (text: string, values?: readonly unknown[]) => {
+        queryCalls.push({ text, values });
+        return text.includes("SELECT order_id, pending_payment_at")
+          ? { rows: [{ order_id: "ord_1", pending_payment_at: "2026-03-31T00:00:00.000Z" }], rowCount: 1 }
+          : { rows: [], rowCount: 1 };
+      }),
+    };
+    const { eventStore } = createInMemoryEventStore();
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      shippingQuotePolicy,
+    });
+
+    await services.recordPaymentDeadlineStarted({
+      paymentId: "pay_2",
+      orderIds: ["ord_1"],
+      paymentMethodCategory: "card",
+      paymentStartedAt: "2026-03-31T01:01:00.000Z",
+    });
+
+    expect(queryCalls.at(-1)?.values).toEqual([
+      "ord_1",
+      "pay_2",
+      "card",
+      "2026-03-31T01:11:00.000Z",
+      "ordering-payment-deadline-started-payment-v1",
+      "2026-03-31T01:01:00.000Z",
+    ]);
+  });
+
   it("records terminal payment failure deadlines with the grace policy token", async () => {
     const queryCalls: QueryCall[] = [];
     const db = {

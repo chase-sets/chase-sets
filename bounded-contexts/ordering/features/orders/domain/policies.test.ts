@@ -6,6 +6,7 @@ import {
   defaultShippingQuotePolicy,
   quoteMarketplaceSalesFeeFromSnapshot,
   resolveOrderPaymentDeadline,
+  resolveStartedPaymentDeadline,
   resolveTerminalPaymentFailureDeadline,
 } from "./policies";
 import { defaultShippingRates, type ShippingRates } from "./shipping-rates";
@@ -266,6 +267,25 @@ describe("ordering payment deadline policies", () => {
       });
     },
   );
+
+  it.each([
+    ["the first payment, started at once", "card", "00:00:05", "2026-03-31T01:00:00.000Z", "card"],
+    ["one started ten minutes before the order's own deadline", "card", "00:50:00", "2026-03-31T01:00:00.000Z", "card"],
+    ["one started just before it", "card", "00:59:00", "2026-03-31T01:09:00.000Z", "started-payment"],
+    ["a retry in the grace after a failure", "card", "01:01:00", "2026-03-31T01:11:00.000Z", "started-payment"],
+    ["a bank payment, due in days", "bank-account", "01:01:00", "2026-04-05T00:00:00.000Z", "bank-account"],
+  ] as const)("gives %s time to finish", (_case, methodCategory, startedAt, paymentDeadlineAt, policy) => {
+    expect(
+      resolveStartedPaymentDeadline("2026-03-31T00:00:00.000Z", `2026-03-31T${startedAt}.000Z`, methodCategory),
+    ).toEqual({ paymentDeadlineAt, paymentDeadlinePolicy: `ordering-payment-deadline-${policy}-v1` });
+  });
+
+  it("gives a card retry days after a bank payment failed time to finish", () => {
+    expect(resolveStartedPaymentDeadline("2026-03-31T00:00:00.000Z", "2026-04-03T12:00:00.000Z", "card")).toEqual({
+      paymentDeadlineAt: "2026-04-03T12:10:00.000Z",
+      paymentDeadlinePolicy: "ordering-payment-deadline-started-payment-v1",
+    });
+  });
 
   it("uses the terminal-failure grace token for failed payment windows", () => {
     expect(resolveTerminalPaymentFailureDeadline("2026-03-31T00:00:00.000Z")).toEqual({

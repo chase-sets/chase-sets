@@ -198,6 +198,7 @@ export type OrderPaymentDeadlinePolicyToken =
   | "ordering-payment-deadline-card-v1"
   | "ordering-payment-deadline-bank-account-v1"
   | "ordering-payment-deadline-platform-credit-v1"
+  | "ordering-payment-deadline-started-payment-v1"
   | "ordering-payment-deadline-terminal-failure-grace-v1";
 
 type OrderPaymentDeadline = Readonly<{ token: OrderPaymentDeadlinePolicyToken; durationMs: number }>;
@@ -207,6 +208,7 @@ const orderPaymentDeadlines = {
   card: { token: "ordering-payment-deadline-card-v1", durationMs: 60 * 60 * 1000 },
   bankAccount: { token: "ordering-payment-deadline-bank-account-v1", durationMs: 5 * 24 * 60 * 60 * 1000 },
   platformCredit: { token: "ordering-payment-deadline-platform-credit-v1", durationMs: 15 * 60 * 1000 },
+  startedPayment: { token: "ordering-payment-deadline-started-payment-v1", durationMs: 10 * 60 * 1000 },
   terminalFailureGrace: {
     token: "ordering-payment-deadline-terminal-failure-grace-v1",
     durationMs: 5 * 60 * 1000,
@@ -241,6 +243,26 @@ export function resolveOrderPaymentDeadline(pendingPaymentAt: string, paymentMet
     paymentDeadlineAt: new Date(startedAtMs + token.durationMs).toISOString(),
     paymentDeadlinePolicy: token.token,
   };
+}
+
+/**
+ * The order's own deadline, or a short time after this payment started when that is later. A retry can start when the
+ * order's own deadline is near or over, and the buyer still needs time to finish it.
+ */
+export function resolveStartedPaymentDeadline(
+  pendingPaymentAt: string,
+  paymentStartedAt: string,
+  paymentMethodCategory?: string | null,
+) {
+  const deadline = resolveOrderPaymentDeadline(pendingPaymentAt, paymentMethodCategory);
+  const startedAtMs = Date.parse(paymentStartedAt);
+  assert(Number.isFinite(startedAtMs), "Payment deadline requires a valid payment start timestamp.");
+  const { token, durationMs } = orderPaymentDeadlines.startedPayment;
+  const finishByMs = startedAtMs + durationMs;
+
+  return finishByMs > Date.parse(deadline.paymentDeadlineAt)
+    ? { paymentDeadlineAt: new Date(finishByMs).toISOString(), paymentDeadlinePolicy: token }
+    : deadline;
 }
 
 export function resolveTerminalPaymentFailureDeadline(failedAt: string) {
