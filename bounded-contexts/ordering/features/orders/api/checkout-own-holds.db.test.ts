@@ -172,6 +172,12 @@ describeDb("a checkout's own holds on Postgres", () => {
     );
   }
 
+  const feeLock = (marketplaceSalesFeeUnitAmount: string, sellerNetUnitAmount: string, unitCount = 1) => ({
+    unitCount,
+    marketplaceSalesFeeUnitAmount,
+    sellerNetUnitAmount,
+  });
+
   const own = { holdId: "hld_own", quantity: 1 };
   const other = { holdId: "hld_other", quantity: 1 };
 
@@ -315,11 +321,6 @@ describeDb("a checkout's own holds on Postgres", () => {
   for (const locked of [true, false]) {
     for (const reached of [true, false]) {
       it(`orders its last copies from one hold when their fees differ (${locked ? "locked" : "optimized"} line, hold ${reached ? "projected" : "not projected yet"})`, async () => {
-        const feeLock = (marketplaceSalesFeeUnitAmount: string, sellerNetUnitAmount: string) => ({
-          unitCount: 1,
-          marketplaceSalesFeeUnitAmount,
-          sellerNetUnitAmount,
-        });
         await stock(2, { feeLocks: [feeLock("1.00", "149.00"), feeLock("2.00", "148.00")] });
         const both = { holdId: "hld_both", quantity: 2 };
         if (reached) await projected(both);
@@ -380,6 +381,29 @@ describeDb("a checkout's own holds on Postgres", () => {
     expect(preview.unavailableLineKeys).toEqual(["cli_0", "cli_1"].filter((key) => !ready.includes(key)));
     await orders.createOrdersFromCheckout(checkout(lines), context);
     expect(await reservationRequests()).toEqual([[{ quantity, holdId }]]);
+  });
+
+  const lockedFor = (quantity: number) => ({ quantity, locked: true });
+  it.each<[string, readonly Line[], readonly string[]]>([
+    ["one locked line", [lockedFor(3)], ["1 at 2.00", "2 at 1.00"]],
+    ["two locked lines", [lockedFor(1), lockedFor(2)], ["1 at 2.00", "2 at 1.00"]],
+    ["two locked lines that split a fee", [lockedFor(2), lockedFor(1)], ["1 at 2.00", "1 at 1.00", "1 at 1.00"]],
+    ["a locked and an optimized line", [lockedFor(1), { quantity: 2 }], ["1 at 2.00", "2 at 1.00"]],
+    ["an optimized and a locked line", [{ quantity: 2 }, lockedFor(1)], ["1 at 2.00", "2 at 1.00"]],
+    ["two optimized lines", [{ quantity: 1 }, { quantity: 2 }], ["1 at 2.00", "2 at 1.00"]],
+  ])("charges each fee of a listing for no more units than it covers: %s", async (_name, lines, expected) => {
+    await stock(3, { feeLocks: [feeLock("1.00", "149.00", 2), feeLock("2.00", "148.00")] });
+    const orders = runtime();
+    const { revision } = await orders.previewCheckoutFulfillment(checkout(lines));
+    await orders.createOrdersFromCheckout({ ...checkout(lines), fulfillmentPreviewRevision: revision }, context);
+    const created = await pools.ordering.query<{
+      payload: { lines: readonly { marketplaceSalesFeeUnitAmount: string; quantity: number }[] };
+    }>("SELECT payload FROM event_store_events WHERE event_type = 'ordering.order.created'");
+    expect(
+      created.rows.map(({ payload }) =>
+        payload.lines.map((line) => `${line.quantity} at ${line.marketplaceSalesFeeUnitAmount}`),
+      ),
+    ).toEqual([expected]);
   });
 
   const acrossListings = [
