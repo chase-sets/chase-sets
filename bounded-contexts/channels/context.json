@@ -1449,7 +1449,7 @@
     },
     "request-support": {
       "classification": "support",
-      "purpose": "Hold the connector sign-in contract and adapt request-time Marketplace capabilities at the context boundary.",
+      "purpose": "Hold the connector sign-in contract and adapt request-time Marketplace capabilities for Channels publication at the context boundary.",
       "expectedConsumers": ["manual-sync", "connector-feed"],
       "crossCuttingRuntimeComposition": true
     },
