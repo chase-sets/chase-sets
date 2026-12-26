@@ -1737,6 +1737,54 @@ async function checkoutAwaitingPayment(js, theme, forcedColors = "none") {
 }
 
 /**
+ * A buyer with two saved cards: another saved card, a new one and a bank account each stay picked
+ * through Update totals, and saving the new card leaves Pay now where it is.
+ */
+async function checkoutSavedCards(js, theme) {
+  const page = await open(js, "reduce", theme);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "card_keeper", url: origin }]);
+  await visit(page, "/checkout/buy/session/chk_1");
+  const main = page.getByRole("main");
+  const method = page.getByRole("combobox", { name: "Payment method", exact: true });
+  const saved = page.getByRole("combobox", { name: "Saved payment", exact: true });
+  const bar = page.locator(".checkout-page__bar");
+  const pay = bar.locator('[data-commit="pay"]');
+  const update = async (address) => {
+    if (js) await expect(pay).toBeHidden();
+    await bar.locator('[data-commit="refresh"]').click();
+    await page.waitForURL(address);
+    await expect(pay).toBeVisible();
+  };
+  const change = () => main.getByRole("link", { name: "Edit payment" }).click();
+
+  await expect(main.getByText("Visa ending in 4242", { exact: true })).toBeVisible();
+  await change();
+  await expect(saved).toHaveValue("ins_visa");
+  await saved.selectOption("ins_amex");
+  await update(/savedCheckoutInstrumentId=ins_amex/);
+  await expect(main.getByText("Amex ending in 0005", { exact: true })).toBeVisible();
+  await expect(main.getByText("Visa ending in 4242", { exact: true })).toHaveCount(0);
+
+  await change();
+  await expect(saved).toHaveValue("ins_amex");
+  await saved.selectOption({ label: "Use a new card" });
+  await update(/savedCheckoutInstrumentId=__new/);
+  await expect(saved).toHaveValue("__new");
+  await page.getByRole("checkbox", { name: /^Save this payment method/ }).check();
+  await expect(pay).toBeVisible();
+  await expect(page.locator("[data-checkout-stale]")).toBeHidden();
+  await saved.scrollIntoViewIfNeeded();
+  await capture(page, "checkout-saved-cards", theme, js);
+
+  await method.selectOption("bank-account");
+  await update(/paymentMethodCategory=bank-account/);
+  await expect(method).toHaveValue("bank-account");
+  await expect(saved).toHaveCount(0);
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("$623.12");
+  await page.context().close();
+}
+
+/**
  * Pay now when a seller no longer has enough stock: the answer says what ran short and is in view at
  * once, and the way to fix it stands where Pay now was.
  */
@@ -2589,6 +2637,8 @@ try {
   await checkoutAwaitingPayment(true, "light");
   await checkoutAwaitingPayment(false, "dark");
   await checkoutAwaitingPayment(true, "dark", "active");
+  await checkoutSavedCards(true, "light");
+  await checkoutSavedCards(false, "dark");
   await checkoutShortOfStock(true, "light");
   await checkoutShortOfStock(false, "dark");
   await checkoutShortOfStock(true, "dark", "active");
