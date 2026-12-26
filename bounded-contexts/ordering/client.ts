@@ -1,40 +1,57 @@
-import { createOrdersClient } from "./features/orders/api/client";
-import { createPostagePolicyClient } from "./features/postage-policies/api/client";
-import { createOrderingClientTransport, type OrderingApiClientOptions } from "./support/request-support/client";
-
-export type {
+import { hc } from "hono/client";
+import { honoClientResource } from "@chase-sets/http/hono-client";
+import { attachResponseMetadata } from "@chase-sets/http/responses";
+import type { buildOrderingApi } from "./api";
+import type {
   CheckoutFulfillmentPreview,
   CreateCheckoutOrdersRequest,
   CreateCheckoutOrdersResponse,
-  ObserveOrderCleanupAuthorityRequest,
-  OrderingCheckoutLineSnapshot,
-  OrderingCheckoutReservationInput,
-  OrderingOrderProjection,
-  OrderingOrderProjectionDetail,
-  OrderingOrderProjectionHold,
-  OrderingOrderProjectionLine,
-  OrderListSummary,
   PreviewCheckoutFulfillmentRequest,
-  PurchaseDetail,
-  PurchaseListItem,
-  SaleDetail,
-  SaleListItem,
 } from "./features/orders/api/contracts";
-export type { OrderCleanupAuthorityReport, OrderCleanupAuthorityState } from "./features/orders/api/cleanup-authority";
-export type {
-  PostagePolicyAdminRecord,
-  PostagePolicyCommandRequest,
-  PostagePolicyPreviewRequest,
-} from "./features/postage-policies/api/contracts";
-export { OrderingApiError, type OrderingApiClientOptions } from "./support/request-support/client";
 
-export function createOrderingApiClient(options?: OrderingApiClientOptions) {
-  const transport = createOrderingClientTransport(options);
+type OrderingApiApp = ReturnType<typeof buildOrderingApi>;
 
-  return {
-    ...createOrdersClient(transport),
-    ...createPostagePolicyClient(transport),
-  };
+/** Ordering's refusal as the caller reads it: the status, and the body with its code. */
+class OrderingApiError extends Error {
+  public constructor(
+    public readonly status: number,
+    public readonly body: unknown,
+  ) {
+    super(
+      typeof body === "object" &&
+        body !== null &&
+        "error" in body &&
+        typeof body.error === "object" &&
+        body.error !== null &&
+        "message" in body.error
+        ? String(body.error.message)
+        : `API error ${status}`,
+    );
+  }
 }
 
-export const orderingApi = createOrderingApiClient();
+export type OrderingApiClientOptions = Readonly<{
+  baseUrl: string;
+  fetch: typeof globalThis.fetch;
+}>;
+
+async function parseJsonResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    throw new OrderingApiError(response.status, await response.json().catch(() => null));
+  }
+  return attachResponseMetadata(await response.json(), response) as T;
+}
+
+/** What Checkout asks of Ordering: how a cart would be fulfilled, and the orders it becomes. */
+export function createOrderingApiClient({ baseUrl, fetch }: OrderingApiClientOptions) {
+  const client = honoClientResource(hc<OrderingApiApp>(baseUrl, { fetch }));
+
+  return {
+    async createCheckoutOrders(body: CreateCheckoutOrdersRequest): Promise<CreateCheckoutOrdersResponse> {
+      return parseJsonResponse(await client.account.purchases.checkout.$post({ json: body }));
+    },
+    async previewCheckoutFulfillment(body: PreviewCheckoutFulfillmentRequest): Promise<CheckoutFulfillmentPreview> {
+      return parseJsonResponse(await client.account.purchases.checkout.preview.$post({ json: body }));
+    },
+  };
+}

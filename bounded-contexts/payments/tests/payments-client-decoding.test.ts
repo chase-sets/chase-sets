@@ -75,18 +75,9 @@ function checkoutStatus(): Record<string, unknown> {
   };
 }
 
-function recoveryOptions(): Record<string, unknown> {
-  return {
-    recovery_reference_id: "rcv_1",
-    can_recover: true,
-    recommended_action: "start-payment",
-    checkout_status: checkoutStatus(),
-  };
-}
-
 const orderIds = ["ord_1"];
 
-// The six decoded endpoints, each with a valid 2xx body and a body-level mutation that plants the secret.
+// The three decoded endpoints, each with a valid 2xx body and a body-level mutation that plants the secret.
 const decodedEndpoints: readonly Readonly<{
   name: string;
   status: number;
@@ -97,13 +88,6 @@ const decodedEndpoints: readonly Readonly<{
     name: "createAccountPayment",
     status: 201,
     call: (client) => client.createAccountPayment({ orderIds }),
-    body: paymentDetail,
-  },
-  { name: "getAccountPayment", status: 200, call: (client) => client.getAccountPayment("pay_1"), body: paymentDetail },
-  {
-    name: "recoverCheckoutPayment",
-    status: 201,
-    call: (client) => client.recoverCheckoutPayment({ orderIds }),
     body: paymentDetail,
   },
   {
@@ -117,12 +101,6 @@ const decodedEndpoints: readonly Readonly<{
     status: 200,
     call: (client) => client.previewCheckoutStatus({ amount: "24.99" }),
     body: checkoutStatus,
-  },
-  {
-    name: "getCheckoutRecoveryOptions",
-    status: 200,
-    call: (client) => client.getCheckoutRecoveryOptions({ orderIds }),
-    body: recoveryOptions,
   },
 ];
 
@@ -148,12 +126,7 @@ function malformedBodies(body: Record<string, unknown>): readonly Readonly<{ lab
       text: JSON.stringify(
         "provider_events" in body
           ? { ...body, provider_events: [{ ...providerEvent, received_at: 23.49 }] }
-          : "checkout_status" in body
-            ? {
-                ...body,
-                checkout_status: { ...checkoutStatus(), payment_method_quotes: [{ ...feeQuote, total_amount: 26.05 }] },
-              }
-            : { ...body, payment_method_quotes: [{ ...feeQuote, total_amount: 26.05 }] },
+          : { ...body, payment_method_quotes: [{ ...feeQuote, total_amount: 26.05 }] },
       ),
     },
     { label: "non-JSON body", text: `{"processor_client_secret":"${clientSecret}"` },
@@ -165,8 +138,8 @@ describe("payments client decoding", () => {
     { processor_payment_kind: null, processor_payment_reference: null },
     { processor_payment_kind: "payment-intent", processor_payment_reference: "pi_attached" },
   ])("preserves Payment detail processor fields: $processor_payment_kind", async (fields) => {
-    const client = clientReturning(200, JSON.stringify({ ...paymentDetail(), ...fields }));
-    await expect(client.getAccountPayment("pay_1")).resolves.toMatchObject(fields);
+    const client = clientReturning(201, JSON.stringify({ ...paymentDetail(), ...fields }));
+    await expect(client.createAccountPayment({ orderIds })).resolves.toMatchObject(fields);
   });
 
   it("payments client rejects malformed money responses without leaking values", async () => {
