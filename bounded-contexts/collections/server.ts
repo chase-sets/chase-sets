@@ -13,13 +13,6 @@ export * from "./features/saved-list-valuation/api";
 export * from "./features/saved-lists/read-model";
 export { createSavedListAnalyticsRecorder } from "./features/saved-lists/api/analytics-telemetry";
 export type { CollectionsHostPorts } from "./support/runtime-support/services";
-export { createCollectionsRequestApiClient } from "./features/saved-lists/api/request-client";
-export {
-  CollectionsApiError,
-  collectionsApi,
-  createCollectionsApiClient,
-  type CollectionsApiClientOptions,
-} from "./features/saved-lists/api/client";
 export type {
   AddProductToSavedListRequest,
   AnonymousSavedListClaimPreparation,

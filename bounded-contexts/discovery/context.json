@@ -878,7 +878,7 @@
         "routeIds": ["search", "category", "item-detail"],
         "actions": ["Commit Saved List addition and reopen picker"],
         "command": "Collections Saved List create-and-add or add command",
-        "helperUses": ["navigateAfterWriteFromSourcesWithPlatformPostWriteToken"]
+        "helperUses": []
       },
       "destination": {
         "routeIds": ["search", "category", "item-detail"],
@@ -887,12 +887,11 @@
         "readModelTables": ["discovery_saved_list_picker"],
         "transientRecovery": {
           "kinds": ["pending-projection", "refreshable-catching-up"],
-          "behavior": "The Saved List commit returns an opaque platform token; the next recent-lists read that carries it resolves the token and forwards only the Collections receipt to Discovery's exact picker dependency."
+          "behavior": "The Saved List commit answers with its Collections receipt, which the page keeps in its own address; the next recent-lists read that carries the receipt waits on Discovery's exact picker dependency."
         }
       },
       "proof": {
         "tests": [
-          "bounded-contexts/discovery/support/request-support/saved-list-addition.test.ts",
           "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-freshness.db.test.ts"
         ]
       }
@@ -952,8 +951,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/discovery/client.ts:POST H1ae1909c0cb4#1",
-        "api-client:bounded-contexts/discovery/client.ts:POST H92ef7dabd567#1",
         "api-route:bounded-contexts/discovery/features/product-alerts/api/route.ts:POST /product-alert-intents",
         "api-route:bounded-contexts/discovery/features/product-alerts/api/route.ts:POST /product-alert-intents/:id/claim",
         "api-route:bounded-contexts/discovery/features/product-alerts/api/route.ts:POST /product-alerts",
@@ -1296,8 +1293,8 @@
     },
     "request-support": {
       "classification": "support",
-      "purpose": "Provide reusable request parsing and context-local API client assets shared by discovery-owned features and composition seams.",
-      "expectedConsumers": ["saved-list-addition", "search"],
+      "purpose": "Provide the guest Product Alert cookie and the search-session lifecycle events shared by discovery-owned features and composition seams.",
+      "expectedConsumers": ["search"],
       "crossCuttingRuntimeComposition": true
     },
     "realtime-support": {

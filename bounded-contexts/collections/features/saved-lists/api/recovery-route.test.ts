@@ -5,8 +5,6 @@ import { createSavedListRecoveryRoutes } from "./recovery-route";
 import { SavedListRecoveryError } from "./recovery-runtime";
 import { SavedListAuthorizationError } from "./runtime";
 import { savedListCanonicalIdentifier } from "./anonymous-owner";
-import { createCollectionsApiClient } from "./client";
-import { createCollectionsRequestApiClient } from "./request-client";
 import type { SavedListRecoveryServices } from "./recovery-runtime";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 
@@ -40,7 +38,7 @@ describe("recovery-route-authority-and-callers", () => {
     expect(services.list).not.toHaveBeenCalled();
     expect(services.apply).not.toHaveBeenCalled();
   });
-  it("composes receipt-only GETs through the actual client interface and captures admission Account", async () => {
+  it("answers receipt-only GETs and captures admission Account", async () => {
     let accountId = "acc_one";
     let admittedContext: {
       tenantId: EventStoreContext["tenantId"];
@@ -81,9 +79,14 @@ describe("recovery-route-authority-and-callers", () => {
       await next();
     });
     app.route("/api/collections", createSavedListRecoveryRoutes(service));
-    const client = createCollectionsApiClient({ fetch: async (input, init) => app.request(String(input), init) });
-    expect(await client.getSavedListRecovery("slo_test")).toBeNull();
-    expect(await client.listSavedListRecovery()).toEqual({ items: [], nextCursor: null });
+    const operations = "/api/collections/account/list-operations";
+    const read = async (path: string) => {
+      const response = await app.request(path);
+      expect(response.status).toBe(200);
+      return (await response.json()) as unknown;
+    };
+    expect(await read(`${operations}/slo_test`)).toBeNull();
+    expect(await read(operations)).toEqual({ items: [], nextCursor: null });
     expect(get).toHaveBeenCalledTimes(1);
     expect(list).toHaveBeenCalledTimes(1);
     expect(service.apply).not.toHaveBeenCalled();
@@ -92,18 +95,8 @@ describe("recovery-route-authority-and-callers", () => {
     // @ts-expect-error A recovery caller cannot omit the actual receipt reader contract.
     const rejectedCaller: SavedListRecoveryServices = missingCaller;
     expect("get" in rejectedCaller).toBe(false);
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
-      app.request(new URL(String(input)).pathname, init),
-    );
-    try {
-      accountId = "acc_one";
-      const requestClient = createCollectionsRequestApiClient(new Request("http://synthetic.invalid/account"));
-      expect(await requestClient.getSavedListRecovery("slo_test")).toBeNull();
-    } finally {
-      vi.unstubAllGlobals();
-    }
     get.mockRejectedValueOnce(new Error("synthetic_cookie_secret_snapshot_error_marker"));
-    const response = await app.request("/api/collections/account/list-operations/slo_test");
+    const response = await app.request(`${operations}/slo_test`);
     expect(await response.text()).not.toContain("synthetic_cookie_secret_snapshot_error_marker");
   });
 });
