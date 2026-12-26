@@ -361,8 +361,7 @@ pub fn needs(intent: &str) -> Option<&'static str> {
     }
 }
 
-/// Why a command was not done, in the closed set admin-web's `describeWalletAdjustmentFlowError`
-/// draws (`WalletAdjustmentFlowErrorKind`).
+/// Why a command was not done: the closed set of refusals the page has words for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
@@ -418,8 +417,7 @@ struct Detail {
     message: String,
 }
 
-/// `describeWalletAdjustmentFlowError`: the kind, by the API's code or its details' codes, never by
-/// the message's words.
+/// The refusal's kind, by the API's code or its details' codes, never by the message's words.
 fn classify(status: StatusCode, body: ErrorBody, fallback: &str) -> Refusal {
     let ErrorDetail { code, message, details } = body.error;
     let has = |wanted: &str| details.iter().any(|d| d.code.as_deref() == Some(wanted));
@@ -875,6 +873,10 @@ mod tests {
         );
         assert_eq!(kind(StatusCode::NOT_FOUND, body(Some("not_found"), "Gone.", &[])), Kind::NotFound);
         assert_eq!(kind(StatusCode::FORBIDDEN, body(Some("authorization_forbidden"), "No.", &[])), Kind::Forbidden);
+        assert_eq!(
+            kind(StatusCode::UNAUTHORIZED, body(Some("authentication_required"), "Sign in.", &[])),
+            Kind::AuthenticationRequired
+        );
         assert_eq!(kind(StatusCode::TOO_MANY_REQUESTS, body(Some("limit"), "Too many.", &[])), Kind::Unknown);
         let refusal = classify(StatusCode::BAD_REQUEST, body(Some("validation_failed"), "", &["invalid_amount"]), "fallback");
         assert_eq!(

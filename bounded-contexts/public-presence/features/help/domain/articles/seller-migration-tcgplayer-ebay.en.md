@@ -26,11 +26,7 @@ promiseTable:
       ]
   - claim: Inventory import review can commit accepted rows into inventory and draft listings while preserving rejected rows for review; publication remains a separate listing action.
     issues: ["#4085"]
-    tests:
-      [
-        "bounded-contexts/inventory/features/import-batches/api/runtime.test.ts",
-        "bounded-contexts/inventory/features/import-batches/ui/import-batch-page.test.tsx",
-      ]
+    tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"]
   - claim: Bulk repricing accepts seller SKU or listing ID rows, suppresses unchanged prices before Marketplace, records applied, unchanged, and failed outcomes, and exports a results CSV.
     issues: ["#4085", "#4328"]
     tests:

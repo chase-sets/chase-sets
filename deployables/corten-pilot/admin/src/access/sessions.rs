@@ -63,7 +63,7 @@ impl Session {
     }
 }
 
-/// `sessionStatusLabel`: a known status's words, else Auth's unrecognized ones.
+/// A known status's words, else Auth's unrecognized ones.
 pub fn status(t: Acc, value: &str) -> String {
     let known = match value {
         "active" => Some(t.sessions_status_filter_active()),

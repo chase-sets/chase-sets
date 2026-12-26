@@ -1,11 +1,10 @@
-import type { BulkLifecycleProgressOptions } from "../ui/bulk-lifecycle-actions";
 import { ApiError } from "./api-error";
 
 export interface CatalogAuthoringClientTransport {
   headers?: HeadersInit;
   queryFromString: (query: string) => Record<string, string>;
   parseJsonResponse: <T>(response: Response) => Promise<T>;
-  waitForBulkJobResult: <T>(response: Response, options: BulkLifecycleProgressOptions) => Promise<T>;
+  waitForBulkJobResult: <T>(response: Response, options: CatalogBulkActionProgressOptions) => Promise<T>;
 }
 
 export function headersToRecord(headers?: HeadersInit): Record<string, string> {

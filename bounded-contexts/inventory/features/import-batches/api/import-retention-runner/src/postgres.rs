@@ -176,7 +176,7 @@ pub(crate) const REVISIONS: &str = "WITH orphan AS (
   WHERE (r.account_id,r.source,r.kind,r.record_id,r.revision)=(o.account_id,o.source,o.kind,o.record_id,o.revision)";
 
 /// `removeSupersededConnectorShadows`.
-pub(crate) const SHADOWS: &str = "WITH candidates AS MATERIALIZED (
+pub const SHADOWS: &str = "WITH candidates AS MATERIALIZED (
        SELECT shadow.batch_id, shadow.account_id, shadow.job_id, shadow.input_id, shadow.superseded_at
        FROM inventory_import_connector_shadows AS shadow
        WHERE ($1::text IS NULL OR (shadow.account_id = $1 AND shadow.connection_id = $2))

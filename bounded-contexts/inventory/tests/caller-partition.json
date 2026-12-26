@@ -164,14 +164,6 @@
     "consumer": "Inventory command owner",
     "status": "cutover"
   },
-  "bounded-contexts/inventory/features/inventory-items/ui/offline-sale-form.tsx": {
-    "families": ["item-adjust"],
-    "authority": "authenticated request actor/account; checkout targets require server authority",
-    "attempt": "offline sale retained on its existing path: explicit C1 non-goal",
-    "read": "existing offline sale result",
-    "consumer": "inventory",
-    "status": "retained-family"
-  },
   "bounded-contexts/inventory/features/reservations/api/order-reservation-workflow.ts": {
     "families": ["hold-create"],
     "authority": "trusted Ordering event context and reservation owner",
@@ -226,14 +218,6 @@
     "attempt": "opaque source event identity; owner and child receipts surround planned combined append",
     "read": "private actor/requesting-account-bound mutation receipt; retained account-scoped queries",
     "consumer": "Ordering",
-    "status": "cutover"
-  },
-  "bounded-contexts/inventory/support/ui-support/mutation-recovery.tsx": {
-    "families": ["attempt-read"],
-    "authority": "authenticated acting User and requesting account; no payload scope",
-    "attempt": "exact original caller UUID; read-only restore",
-    "read": "immutable private receipt; no-store",
-    "consumer": "Inventory browser recovery",
     "status": "cutover"
   },
   "bounded-contexts/inventory/support/request-support/mutation-recovery.ts": {

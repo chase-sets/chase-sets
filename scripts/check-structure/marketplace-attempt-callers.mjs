@@ -365,7 +365,6 @@ export function unpartitionedMarketplaceOfferCallers(callers) {
 
 // Every tracked Listing command producer is assigned once; stream exemptions keep C2's complete-history proof.
 export const marketplaceListingCallerPartition = new Map([
-  ["bounded-contexts/inventory/features/inventory-items/ui/list-from-inventory-drawer.tsx", "form-attempt"],
   ["bounded-contexts/marketplace/features/listings/ui/listing-create-page.tsx", "form-attempt"],
   ["bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx", "form-attempt"],
   ["bounded-contexts/marketplace/features/listings/ui/listing-list-page.tsx", "form-attempt"],

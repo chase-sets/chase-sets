@@ -137,7 +137,7 @@ pub fn destination(req: &Req, path: &str) -> Option<Uri> {
     }
 }
 
-/// The account gate's message for where the sign-in returns to (`marketplaceAccountGateContextMessage`).
+/// What the sign-in says about where it returns to: work already saved, or an email to verify.
 pub fn context(p: Pilot, return_to: &str) -> Option<(&'static str, &'static str)> {
     let (path, query) = return_to.split_once('?').unwrap_or((return_to, ""));
     let query: Vec<(&str, &str)> = query.split('&').filter_map(|pair| pair.split_once('=').or(Some((pair, "")))).collect();

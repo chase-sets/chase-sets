@@ -242,7 +242,10 @@ pub fn CreateItemForm<'a>(
                             <input type="text" name={f.certification_number} value={&create.certification_number}>
                         </label>
                     }
-                    {e.message(f.q)}
+                    // The chosen item says this itself.
+                    if !create.catalog.inactive() {
+                        {e.message(f.q)}
+                    }
                 </div>
                 <div class={Column}>
                     <div class={Field}>
@@ -373,6 +376,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                             </p>
                         </fieldset>
                     }
+                    _ if item.status != "active" => {}
                     _ => {
                         <p class={Muted}>{t.list_this_catalog_item_does_not_require()}</p>
                     }

@@ -1015,8 +1015,9 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // Inventory's own commands (eight retained callers).
     // Its cost preview, in the API and as an MCP tool, adds two retained readers.
     // Both ways to import a row share one function that creates or adjusts its stock (four retained callers became two).
+    // Deleting the React inventory pages nothing served removed three retained callers.
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      140, 127, 13,
+      137, 124, 13,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);

@@ -781,9 +781,6 @@ importers:
       '@chase-sets/catalog-seed':
         specifier: workspace:*
         version: link:../../contracts/catalog-seed
-      '@chase-sets/design-system':
-        specifier: workspace:*
-        version: link:../../packages/design-system
       '@chase-sets/event-core':
         specifier: workspace:*
         version: link:../../contracts/event-core

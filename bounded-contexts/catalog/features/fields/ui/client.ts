@@ -1,12 +1,14 @@
 import type { HonoClientResource } from "@chase-sets/http/hono-client";
 import type { CommandResponse, ListResponse } from "@chase-sets/http/responses";
-import type { CatalogAuthoringClientTransport } from "../../../support/shell-support/api/authoring-client-transport";
+import type {
+  CatalogAuthoringClientTransport,
+  CatalogBulkActionProgressOptions,
+} from "../../../support/shell-support/api/authoring-client-transport";
 import type {
   BulkLifecyclePreview,
   BulkLifecycleResult,
   BulkSelection,
 } from "../../../support/runtime-support/bulk-lifecycle";
-import type { BulkLifecycleProgressOptions } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
 import type { ConfigureFieldCommand } from "../domain/domain";
 import type { Field } from "./contracts";
 
@@ -88,7 +90,7 @@ export function createFieldsClient({
     async confirmBulkFieldLifecycle<T = BulkLifecycleResult>(
       action: string,
       selection: BulkSelection<unknown>,
-      options: BulkLifecycleProgressOptions = {},
+      options: CatalogBulkActionProgressOptions = {},
     ): Promise<T> {
       const response = await fields["bulk-lifecycle"].confirm.$post({
         json: { action, selection },

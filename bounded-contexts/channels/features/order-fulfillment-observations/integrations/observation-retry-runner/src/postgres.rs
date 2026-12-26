@@ -53,6 +53,11 @@ pub(crate) const PAGE: &str = "SELECT e.provider_event_id,e.provider_object_refe
         LEFT JOIN channel_connector_inbound_payloads p USING (provider_event_id)
         WHERE e.connection_id=$1 AND e.event_kind=$2 AND e.admitted_sequence > $3::bigint AND e.admitted_sequence <= $4::bigint
         ORDER BY e.admitted_sequence LIMIT $5";
+/// `PAGE` without what the reads say. A bare name would order by the text the
+/// sequence is returned as.
+const PLACES: &str = "SELECT e.provider_event_id,e.admitted_sequence::text FROM channel_connector_inbound_events e
+        WHERE e.connection_id=$1 AND e.event_kind=$2 AND e.admitted_sequence > $3::bigint AND e.admitted_sequence <= $4::bigint
+        ORDER BY e.admitted_sequence LIMIT $5";
 pub(crate) const CONNECTION: &str = "SELECT account_id,clock_timestamp()::text AS now FROM channel_connections WHERE connection_id=$1 AND provider_key='tcgplayer'";
 pub(crate) const UNFINISHED: &str = "SELECT event.provider_event_id,event.provider_object_reference,event.received_at,event.admitted_sequence::text,
        payload.payload
@@ -274,7 +279,7 @@ impl Projection for Listings {
     }
 }
 
-fn stopped(stop: Stop) -> Error {
+pub fn stopped(stop: Stop) -> Error {
     match stop {
         // The incumbent stalls on the first itself, and this port does not
         // decide the other.
@@ -323,13 +328,13 @@ fn millis(at: DateTime<Utc>) -> Result<DateTime<Utc>, Error> {
 }
 
 /// `AdmittedConnectorInboundEvent`.
-struct Event {
-    id: String,
-    reference: String,
-    received: DateTime<Utc>,
-    sequence: i64,
+pub struct Event {
+    pub id: String,
+    pub reference: String,
+    pub received: DateTime<Utc>,
+    pub sequence: i64,
     /// None once retention took it.
-    payload: Option<Value>,
+    pub payload: Option<Value>,
 }
 
 fn event(row: &Row) -> Result<Event, Error> {
@@ -342,11 +347,27 @@ fn event(row: &Row) -> Result<Event, Error> {
     })
 }
 
+/// One page of a sweep over one kind.
+pub struct Page<T> {
+    pub events: Vec<T>,
+    /// Where the sweep goes on. None once it has taken every read.
+    pub next: Option<Cursor>,
+    /// The newest read when the sweep began.
+    pub horizon: i64,
+}
+
+/// A read by its id and its place in the connection's admissions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub id: String,
+    pub sequence: i64,
+}
+
 /// The connection's interpretation, and whose it is.
-struct Scope<'a> {
-    account: &'a str,
-    connection: &'a str,
-    now: DateTime<Utc>,
+pub struct Scope<'a> {
+    pub account: &'a str,
+    pub connection: &'a str,
+    pub now: DateTime<Utc>,
 }
 
 async fn consumer(handler: &Handler<'_>, connection: &str) -> Result<Option<String>, Error> {
@@ -366,10 +387,10 @@ pub async fn interpret_connection(
     page::opaque(connection).map_err(stopped)?;
     let cursor = match stored.as_deref() {
         None | Some("") => None,
-        Some(stored) => Some(Cursor::decode(stored, connection).map_err(stopped)?),
+        Some(stored) => Some(Cursor::decode(stored, connection, KIND).map_err(stopped)?),
     };
     rows(handler, PAGE_BEGIN, &[]).await?;
-    let read = read_page(handler, connection, cursor.as_ref()).await?;
+    let read = read_page(handler, connection, KIND, cursor.as_ref()).await?;
     rows(handler, PAGE_UNDO, &[]).await?;
     rows(handler, PAGE_END, &[]).await?;
     let Some((page, next)) = read else {
@@ -416,7 +437,7 @@ pub async fn interpret_connection(
     for event in events.values() {
         changed += interpret(handler, &scope, event).await?;
     }
-    let next = next.map(|next| next.encode(connection));
+    let next = next.map(|next| next.encode(connection, KIND));
     if next != stored {
         execute(handler, MOVE_CONSUMER, &[&connection, &next]).await?;
     }
@@ -429,36 +450,70 @@ fn clock(text: &str) -> Result<DateTime<Utc>, Error> {
     millis(at.with_timezone(&Utc))
 }
 
-/// `readAdmittedConnectorInboundEvents`: the sweep's next page and where it
-/// goes on, or none when its counts disagree.
-async fn read_page(
+/// `readAdmittedConnectorInboundEvents`: the next page of a sweep over one kind
+/// and where it goes on, or none when its counts disagree. It holds the kind's
+/// admission lock until the transaction or a savepoint around it ends.
+pub async fn read_page(
     handler: &Handler<'_>,
     connection: &str,
+    kind: &str,
     cursor: Option<&Cursor>,
 ) -> Result<Option<(Vec<Event>, Option<Cursor>)>, Error> {
-    let lock = js::stringify(&json!(["channels.connector-inbound", connection, KIND]));
+    let of = |row: &Row| event(row).map(|event| (event.sequence, event));
+    let page = page_of(handler, (connection, kind), cursor, PAGE, of).await?;
+    Ok(page.map(|page| (page.events, page.next)))
+}
+
+/// `read_page` without what the reads say, for a kind whose reads are too large
+/// to hold a page of.
+pub async fn read_places(
+    handler: &Handler<'_>,
+    connection: &str,
+    kind: &str,
+    cursor: Option<&Cursor>,
+) -> Result<Option<Page<Place>>, Error> {
+    let of = |row: &Row| {
+        let (id, sequence) = (get(row, 0)?, number(row, 1)?);
+        Ok((sequence, Place { id, sequence }))
+    };
+    page_of(handler, (connection, kind), cursor, PLACES, of).await
+}
+
+/// The page `sql` reads, whose rows `of` gives with their sequences.
+async fn page_of<T>(
+    handler: &Handler<'_>,
+    (connection, kind): (&str, &str),
+    cursor: Option<&Cursor>,
+    sql: &'static str,
+    of: impl Fn(&Row) -> Result<(i64, T), Error>,
+) -> Result<Option<Page<T>>, Error> {
+    let lock = js::stringify(&json!(["channels.connector-inbound", connection, kind]));
     rows(handler, SHARE, &[&lock]).await?;
-    let newest = rows(handler, HORIZON, &[&connection, &KIND]).await?;
+    let newest = rows(handler, HORIZON, &[&connection, &kind]).await?;
     let newest = number(newest.first().ok_or(Error::State)?, 0)?;
     let horizon = cursor.map_or(newest, |cursor| cursor.horizon);
     let after = cursor.map_or(0, |cursor| cursor.after);
-    let counted = rows(handler, COUNTS, &[&connection, &KIND, &horizon, &after]).await?;
+    let counted = rows(handler, COUNTS, &[&connection, &kind, &horizon, &after]).await?;
     let counted = counted.first().ok_or(Error::State)?;
     let found = rows(
         handler,
-        PAGE,
-        &[&connection, &KIND, &after, &horizon, &(LIMIT + 1)],
+        sql,
+        &[&connection, &kind, &after, &horizon, &(LIMIT + 1)],
     )
     .await?;
-    let mut events = found.iter().map(event).collect::<Result<Vec<_>, _>>()?;
-    events.truncate(LIMIT as usize);
+    let events = found.iter().take(LIMIT as usize).map(of);
+    let events = events.collect::<Result<Vec<_>, _>>()?;
     let counts = Counts {
         total: number(counted, 0)?,
         before: number(counted, 1)?,
         rows: found.len() as i64,
-        last: events.last().map(|event| event.sequence),
+        last: events.last().map(|(sequence, _)| *sequence),
     };
-    Ok(page::next(cursor, horizon, counts).map(|next| (events, next)))
+    Ok(page::next(cursor, horizon, counts).map(|next| Page {
+        events: events.into_iter().map(|(_, event)| event).collect(),
+        next,
+        horizon,
+    }))
 }
 
 /// What Channels keeps of one order.
@@ -546,7 +601,11 @@ async fn interpret(
         Lines::Refused(reason) => return reading.save(handler, "refused", Some(reason)).await,
         // The seller settled this order's stock by hand, so the sale it waits
         // for is never recorded.
-        Lines::Waiting(_) if left(handler, scope, &observation).await? => {
+        Lines::Waiting(_)
+            if seller_answer(handler, scope.connection, observation.reference)
+                .await?
+                .leave =>
+        {
             return reading
                 .save(handler, "refused", Some("settled-by-seller"))
                 .await;
@@ -846,7 +905,7 @@ async fn resolve_line(
     if line_identity(observation.reference, line) != line.identity {
         return Ok(Lines::Waiting("sale-not-found"));
     }
-    let Some(target) = sale_target(handler, scope, line, full.ordered_at).await? else {
+    let Ok(target) = sale_target(handler, scope, line.sku, full.ordered_at).await? else {
         return Ok(Lines::Waiting("unmapped"));
     };
     let found = rows(
@@ -920,27 +979,29 @@ async fn listed_item(
 }
 
 /// Where a sold card comes from.
-struct Target {
-    listing: String,
-    item: String,
-    location: String,
+pub struct Target {
+    pub listing: String,
+    pub item: String,
+    pub location: String,
 }
 
-/// `resolveTcgplayerOrderSaleTarget`: where a sale of the line's SKU at `sold`
-/// comes from, none when Chase Sets cannot say. A listing that has given the
-/// SKU's row up since the sale comes before the one that holds it now.
-async fn sale_target(
+/// `resolveTcgplayerOrderSaleTarget`: where a sale of a SKU at `sold` comes
+/// from, or the incumbent's reason when Chase Sets cannot say. A listing that
+/// has given the SKU's row up since the sale comes before the one that holds it
+/// now.
+pub async fn sale_target(
     handler: &Handler<'_>,
     scope: &Scope<'_>,
-    line: &Line<'_>,
+    sku: &str,
     sold: &str,
-) -> Result<Option<Target>, Error> {
-    let earlier = rows(handler, EARLIER, &[&scope.connection, &line.sku, &sold]).await?;
+) -> Result<Result<Target, &'static str>, Error> {
+    let earlier = rows(handler, EARLIER, &[&scope.connection, &sku, &sold]).await?;
     let found = match earlier.as_slice() {
         [] => {
-            let links = rows(handler, LINKS, &[&scope.connection, &line.sku]).await?;
-            let [link] = links.as_slice() else {
-                return Ok(None);
+            let links = rows(handler, LINKS, &[&scope.connection, &sku]).await?;
+            let link = match only(&links) {
+                Ok(link) => link,
+                Err(reason) => return Ok(Err(reason)),
             };
             let channel_listing: &str = get(link, 0)?;
             let external: &str = get(link, 1)?;
@@ -953,14 +1014,18 @@ async fn sale_target(
             let listing: &str = get(holder, 0)?;
             rows(handler, EARLIER_TARGET, &[&scope.connection, &listing]).await?
         }
-        _ => return Ok(None),
+        _ => return Ok(Err("duplicate-link")),
     };
-    let [row] = found.as_slice() else {
-        return Ok(None);
+    let row = match only(&found) {
+        Ok(row) => row,
+        Err(reason) => return Ok(Err(reason)),
     };
+    if get::<Option<&str>>(row, 3)?.is_none() {
+        return Ok(Err("item-not-found"));
+    }
     for account in [0, 1, 2, 3] {
         if get::<Option<&str>>(row, account)? != Some(scope.account) {
-            return Ok(None);
+            return Ok(Err("account-mismatch"));
         }
     }
     let location: Option<String> = get(row, 7)?;
@@ -972,42 +1037,63 @@ async fn sale_target(
                 .any(|binding| binding.get("storageLocationId").and_then(Value::as_str) == Some(id))
         })
     };
-    let Some(location) = location.filter(|id| !id.is_empty()).filter(bound) else {
-        return Ok(None);
+    let Some(location) = location.filter(|id| !id.is_empty()) else {
+        return Ok(Err("storage-location-not-found"));
     };
-    Ok(Some(Target {
+    if !bound(&location) {
+        return Ok(Err("storage-location-not-bound"));
+    }
+    Ok(Ok(Target {
         listing: get(row, 5)?,
         item: get(row, 6)?,
         location,
     }))
 }
 
-/// Whether the seller settled the order's stock by hand: `sellerOrderAnswer`'s
-/// `leave`.
-async fn left(
-    handler: &Handler<'_>,
-    scope: &Scope<'_>,
-    observation: &Observation<'_>,
-) -> Result<bool, Error> {
-    let found = rows(
-        handler,
-        ANSWERS,
-        &[&scope.connection, &observation.reference],
-    )
-    .await?;
-    for row in &found {
-        let (reason, answer): (&str, &str) = (get(row, 0)?, get(row, 1)?);
-        // A late or cancelled sale is one that was recorded.
-        if answer == "handled" && !matches!(reason, "backdated-sale" | "tcgplayer-order-cancelled")
-        {
-            return Ok(true);
-        }
+/// The one row a target needs, or why there is none.
+fn only(found: &[Row]) -> Result<&Row, &'static str> {
+    match found {
+        [] => Err("link-not-found"),
+        [row] => Ok(row),
+        _ => Err("duplicate-link"),
     }
-    Ok(false)
+}
+
+/// `SellerOrderAnswer`: what the seller already said about an order.
+#[derive(Debug, Default)]
+pub struct Answer {
+    /// The issues that never open again.
+    pub answered: Vec<String>,
+    /// The seller settled the stock of the lines without a recorded sale.
+    pub leave: bool,
+    /// A sale made while stock was being read is not in the count.
+    pub record: bool,
+}
+
+/// `readSellerOrderAnswer`.
+pub async fn seller_answer(
+    handler: &Handler<'_>,
+    connection: &str,
+    order: &str,
+) -> Result<Answer, Error> {
+    let found = rows(handler, ANSWERS, &[&connection, &order]).await?;
+    let mut said = Answer::default();
+    for row in &found {
+        let (reason, answer): (String, &str) = (get(row, 0)?, get(row, 1)?);
+        // A late or cancelled sale is one that was recorded.
+        let recorded = matches!(
+            reason.as_str(),
+            "backdated-sale" | "tcgplayer-order-cancelled"
+        );
+        said.leave |= answer == "handled" && !recorded;
+        said.record |= answer == "record";
+        said.answered.push(reason);
+    }
+    Ok(said)
 }
 
 /// `reconcileOrderAttention`: what the seller is asked about the order.
-async fn reconcile_attention(
+pub async fn reconcile_attention(
     handler: &Handler<'_>,
     scope: &Scope<'_>,
     order: &str,

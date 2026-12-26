@@ -1,0 +1,85 @@
+# Inventory channel sale recorder
+
+Records a sale a seller made on another channel, as Inventory's
+`createInventoryExternalChannelSaleRuntime` does. It is a library: the native jobs
+that read a channel's orders call `postgres::record` in a pass of their own, on the
+shared runner's `Steps`. It has no lease, checkpoint, schedule or entry point.
+
+A sale has a key: the provider, the seller's connection and the order line. One key
+is one sale. `record` answers with the committed sale, by this command or by the
+same one before, or says that the key is another sale's.
+
+The caller gives the command and nothing else. Every event is written for the
+command's account, in the tenant Inventory keeps its items in (`tnt_identity`), by
+`usr_channels_worker`.
+
+A sale takes three steps:
+
+1. In a transaction of its own, it looks for the key's stream. If there is none it
+   writes the command down as pending evidence, under the lock of the item's stock.
+   From then on no repricing request can reserve that stock before the sale is in.
+2. In a second transaction, it takes what the active holds leave out of the item's
+   stock. When they leave nothing, a claim moves the item's stream instead, so no
+   hold can take the same stock meanwhile. Units that are not there are written
+   down as a hold collision, with the orders the holds protect. The sale's own
+   event, the end of the evidence and the journal row commit with it.
+3. When the second transaction fails or is refused, it looks for the stream once
+   more, since another worker may have recorded the sale or this one's end may be
+   unconfirmed. It never writes again. A drain is the exception: it ends at once.
+
+A sale Inventory does not take as things are is `Stop::Refused` with one of these
+codes, and nothing of it is written but its evidence:
+
+- `sale-evidence-reused`: the evidence under this key is another command's. In this
+  case the earlier evidence stays.
+- `item-not-found`: Inventory has no such item for the account.
+- `stock-history-unavailable`: the history of the item or of one of its holds does
+  not read as one.
+- `storage-location-mismatch`: the item is kept at another location.
+- `protected-orders-invalid`: the orders the holds protect cannot be named.
+
+A caller that keeps no code turns a `Stop` into the shared runner's `Error`, where a
+refusal is `Error::Handler`.
+
+`postgres::stock_count` is `readInventoryStockCount`: when an item's stock was last
+counted, and last corrected by hand.
+
+## Grants
+
+The parity specs of the jobs that call it grant exactly these:
+
+- Inventory: SELECT on `inventory_items`, `inventory_item_ledger`,
+  `inventory_import_batches` and `inventory_import_batch_rows`; SELECT, INSERT and
+  UPDATE on `inventory_item_adjustment_idempotency`,
+  `event_owner_stream_inbound_evidence`, `event_owner_stream_invalidations` and
+  `event_store_streams`; SELECT and UPDATE on `event_owner_stream_reservations`;
+  SELECT and INSERT on `event_store_events`; and USAGE on
+  `event_store_events_global_position_seq`.
+- Marketplace, for how a repricing request that reserved the stock ended: SELECT on
+  `event_configuration_store_identity`; SELECT and UPDATE on
+  `event_request_terminals`.
+
+## Differences from the incumbent
+
+- A key that is another sale's and a stream whose history is not one sale are the
+  same answer. The incumbent has a different answer for each.
+- After any failure the sale is looked for again. The incumbent looks only after a
+  concurrency conflict, or once it had built the sale's event.
+- The journal row is written once, completed, in the sale's transaction. A row that
+  is there as `in_progress` is completed as the incumbent completes it.
+- Holds of the same millisecond are named in a collision in the order of their ids'
+  bytes. The incumbent's order for them is the locale's.
+- A `soldAt` before the year 1000 is refused.
+
+As with the incumbent, a sale whose item changed meanwhile is not tried again here:
+the caller gets an error, and its next pass records the sale.
+
+## Evidence
+
+The unit tests compare the key, its digest, the command's fingerprint and every
+event with the incumbent's own for the same input, and pin its statements and
+decisions. Against a database it is proven through its callers, first by
+`tcgplayer-orders-native-runner-parity.db.test.ts` in Channels. That spec includes
+sales in full, in part and of nothing left, protected orders, a key that is another
+sale's, stock that a repricing request reserved, a failure on each side of the
+sale's commit, and both runtimes selling the same orders at once.

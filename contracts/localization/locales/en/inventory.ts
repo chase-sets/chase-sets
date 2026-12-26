@@ -173,7 +173,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item.lookup.failed":
     "Catalog item lookup failed.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item.not.active":
-    "This catalog item is not active. Choose an active catalog item.",
+    "This item isn't in the catalog right now. Choose another one.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.catalog.item.options.stale":
     "The saved product options no longer match this catalog item. Choose the catalog item again to set its options.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.choose.the.visible.catalog.item":
@@ -212,7 +212,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.ui.inventoryItemListPage.seller": "Seller",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.storage.location": "Storage location",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.this.catalog.item.does.not.require":
-    "This catalog item does not require product options.",
+    "This item has no options to choose.",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.total": "In stock",
   "inventory.features.inventoryItems.ui.inventoryItemListPage.total.quantity": "Total quantity",
   "inventory.features.inventoryItems.ui.listFromInventoryDrawer.available": "{item} · {count} available to list",

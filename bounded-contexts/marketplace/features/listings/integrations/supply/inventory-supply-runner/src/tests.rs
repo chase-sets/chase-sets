@@ -125,6 +125,39 @@ fn each_statement_is_the_incumbents() {
     }
 }
 
+/// The tenant and user decide who may change the listing afterwards.
+#[cfg(feature = "native-postgres")]
+#[test]
+fn marketplace_changes_a_listing_as_the_incumbent_does() {
+    let context = crate::postgres::system("acc_seller");
+    let audit = &context.audit;
+    assert_eq!(audit.for_account_id, "acc_seller");
+    assert!(context.trace_id.is_none() && context.span_id.is_none());
+    let runtime = include_str!("../../../../api/runtime.ts");
+    for line in [
+        format!(
+            "const SELLER_LISTING_TENANT_ID = \"{}\" as TenantId;\n",
+            audit.tenant_id
+        ),
+        format!(
+            "const MARKETPLACE_SYSTEM_USER_ID = \"{}\" as UserId;\n",
+            audit.performed_by_user_id
+        ),
+        "function createMarketplaceSystemContext(accountId: string): EventStoreContext {
+  return {
+    tenantId: SELLER_LISTING_TENANT_ID,
+    audit: {
+      performedByUserId: MARKETPLACE_SYSTEM_USER_ID,
+      forAccountId: accountId as AccountId,
+    },
+  };
+}
+"
+        .into(),
+    ] {
+        assert!(runtime.contains(&line), "{line}");
+    }
+}
 #[test]
 fn a_location_is_written_with_its_address_as_json() {
     let data = json!({

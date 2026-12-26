@@ -13,10 +13,10 @@ import type { LedgerEntryDirection } from "../../../../support/runtime-support/c
 /**
  * Customer-safe Wallet Adjustment reason-category copy for account notices
  * and the account-facing ledger detail surface. Deliberately separate from
- * the operator-facing labels in `ui/wallet-adjustment-copy.ts`: this file
- * owns its own translation keys so account-facing wording can evolve without
- * touching the platform-admin workbench, matching how the Notifications
- * context's own intent mappers never reuse another context's UI copy.
+ * the operator-facing labels of the platform-admin workbench: this file owns
+ * its own translation keys so account-facing wording can evolve without
+ * touching them, matching how the Notifications context's own intent mappers
+ * never reuse another context's UI copy.
  */
 const CUSTOMER_REASON_CATEGORY_LABEL_KEYS: Record<WalletAdjustmentReasonCode, string> = {
   "transaction-correction":
