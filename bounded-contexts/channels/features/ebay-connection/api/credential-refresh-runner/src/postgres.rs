@@ -4,8 +4,8 @@ use chase_sets_channels_connection_health_runner::{
     postgres::{Health, Seen},
 };
 use chase_sets_channels_ebay::{
-    Custody, Ebay, Keyring, TokenSet,
-    postgres::{CHANNELS, current, replace},
+    Closed, Custody, Ebay, Keyring, TokenSet,
+    postgres::{CHANNELS, Credential, current, replace},
 };
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
@@ -97,8 +97,9 @@ pub(crate) const RECORD: &str = "INSERT INTO channels_ebay_credential_refresh_ou
 /// an application there is no such job, as in the incumbent.
 ///
 /// Of the pass it returns, `due` counts the refreshes that were due, `ran` those of
-/// which an attempt was recorded and `acted` those whose new tokens were stored.
-/// `failed` names the Connections that need someone to look, or another pass.
+/// which an attempt was recorded, other than for a damaged credential, and `acted` those
+/// whose new tokens were stored. `failed` names the Connections that need someone to
+/// look, or another pass.
 pub async fn run_credential_refresh(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -139,12 +140,14 @@ enum Settled {
     Tried,
     /// eBay's new tokens are stored.
     Stored,
-    /// Nothing is recorded, and why.
+    /// It needs another pass or someone to look, and why.
     Failed(&'static str),
 }
 
 /// The credential cannot be read with the keys that are here.
 const UNREADABLE: &str = "credential-unreadable";
+/// No key reads the credential. Its seller is asked to renew access.
+const DAMAGED: &str = "credential-damaged";
 /// eBay answered, and the answer could not be stored.
 const LOST: &str = "answer-lost";
 /// The database could not be asked, or refused for now.
@@ -278,9 +281,10 @@ async fn schedule(
         return Ok(Settled::Left);
     }
     let envelope = &credential.envelope;
-    let keyring = custody.keyring.as_ref();
-    let Some(tokens) = keyring.and_then(|keys| keys.open(envelope, &credential.sealed)) else {
-        return Ok(Settled::Failed(UNREADABLE));
+    let (due, settled) = match open(custody, &credential) {
+        Ok((_, tokens)) => (first_due(&tokens).map(iso).transpose()?, Settled::Left),
+        Err(Closed::Damaged) => (None, Settled::Failed(DAMAGED)),
+        Err(Closed::Unavailable) => return Ok(Settled::Failed(UNREADABLE)),
     };
     let first = Attempt {
         connection: of.connection.clone(),
@@ -289,8 +293,8 @@ async fn schedule(
         cycle: 1,
         number: 1,
     };
-    let due = first_due(&tokens).map(iso).transpose()?;
-    // Tokens that end too soon are never refreshed, which health hears of first.
+    // Damaged tokens and those that end too soon are never refreshed, which health
+    // hears of first.
     if due.is_none() {
         let at = iso(clock()?)?;
         let health = Health::open(handler, &of.account, &of.connection, &at).await?;
@@ -319,7 +323,7 @@ async fn schedule(
             ],
         )
         .await?;
-    Ok(Settled::Left)
+    Ok(settled)
 }
 
 /// Makes one attempt at each refresh that is due. False when the pass ends before
@@ -481,19 +485,24 @@ async fn take<'a>(
     let Some(mut health) = Health::open(handler, account, connection, &at).await? else {
         return left;
     };
-    // eBay cannot be asked, which says nothing about what the seller granted.
-    let keyring = custody.keyring.as_ref();
-    let opened = keyring.and_then(|keys| Some((keys, keys.open(envelope, &credential.sealed)?)));
-    let Some((keyring, tokens)) = opened else {
-        return Ok(Taken::Not(Settled::Failed(UNREADABLE)));
-    };
-    if row.try_get(2).map_err(|_| Error::State)? {
-        // Its worker may have asked eBay, and never said what came of it.
-        return Ok(Taken::Not(
-            failed(handler, &mut health, &attempt, now).await?,
-        ));
+    let lapsed: bool = row.try_get(2).map_err(|_| Error::State)?;
+    if !lapsed {
+        attempt.number += 1;
     }
-    attempt.number += 1;
+    let (keyring, tokens) = match open(custody, &credential) {
+        Ok(opened) => opened,
+        Err(Closed::Damaged) => {
+            let settled = failed(handler, &mut health, &attempt, now, true).await?;
+            return Ok(Taken::Not(settled));
+        }
+        // eBay cannot be asked, which says nothing about what the seller granted.
+        Err(Closed::Unavailable) => return Ok(Taken::Not(Settled::Failed(UNREADABLE))),
+    };
+    if lapsed {
+        // Its worker may have asked eBay, and never said what came of it.
+        let settled = failed(handler, &mut health, &attempt, now, false).await?;
+        return Ok(Taken::Not(settled));
+    }
     let rows = handler
         .rows(
             CLAIM,
@@ -506,6 +515,16 @@ async fn take<'a>(
         lease: lease.map_err(|_| Error::State)?,
     };
     Ok(Taken::Claimed(keyring, claim, Box::new(tokens)))
+}
+
+/// Reads a credential with the keys that are here.
+fn open<'a>(
+    custody: &'a Custody,
+    credential: &Credential,
+) -> Result<(&'a Keyring, TokenSet), Closed> {
+    let keyring = custody.keyring.as_ref().ok_or(Closed::Unavailable)?;
+    let tokens = keyring.open(&credential.envelope, &credential.sealed)?;
+    Ok((keyring, tokens))
 }
 
 /// Records that an attempt got nothing, unless it is no longer this worker's or the
@@ -526,7 +545,7 @@ async fn fail(handler: &mut Handler<'_>, claim: &Claim) -> Result<Settled, Error
     }
     let now = clock()?;
     match Health::open(handler, account, connection, &iso(now)?).await? {
-        Some(mut health) => failed(handler, &mut health, attempt, now).await,
+        Some(mut health) => failed(handler, &mut health, attempt, now, false).await,
         None => Ok(Settled::Left),
     }
 }
@@ -544,22 +563,22 @@ async fn claimed(handler: &Handler<'_>, claim: &Claim) -> Result<bool, Error> {
     Ok(!rows.is_empty())
 }
 
-/// Records a failed attempt and when the next is due (`schedule.fail`). Where health
-/// does not take it, nothing is recorded.
+/// Records a failed attempt and when the next is due, which is never for a damaged
+/// credential (`schedule.fail`). Where health does not take it, nothing is recorded.
 async fn failed(
     handler: &mut Handler<'_>,
     health: &mut Health,
     attempt: &Attempt,
     now: i64,
+    damaged: bool,
 ) -> Result<Settled, Error> {
     if !report(handler, health, attempt, Outcome::Failure).await? {
         return Ok(Settled::Left);
     }
-    let due = again(attempt.number, now).map(iso).transpose()?;
-    let outcome = if due.is_some() {
-        "retryable"
-    } else {
-        "exhausted"
+    let (due, outcome) = match again(attempt.number, now) {
+        _ if damaged => (None, "terminal"),
+        Some(due) => (Some(iso(due)?), "retryable"),
+        None => (None, "exhausted"),
     };
     let Attempt {
         connection,
@@ -570,7 +589,11 @@ async fn failed(
     handler
         .run(FAIL, &[connection, generation, number, &outcome, &due])
         .await?;
-    Ok(Settled::Tried)
+    Ok(if damaged {
+        Settled::Failed(DAMAGED)
+    } else {
+        Settled::Tried
+    })
 }
 
 /// Stores what eBay gave for `before`, whatever became of the attempt meanwhile. Only
@@ -596,7 +619,7 @@ async fn store(
     };
     let envelope = &credential.envelope;
     let stored = keyring.open(envelope, &credential.sealed);
-    if stored.and_then(|tokens| tokens.encode()) == answer.encode() {
+    if stored.ok().and_then(|tokens| tokens.encode()) == answer.encode() {
         // An earlier try was kept after all.
         return Ok(Settled::Stored);
     }

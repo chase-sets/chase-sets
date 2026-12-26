@@ -129,7 +129,7 @@ pub async fn grant(
     if !custody.issued(&credential.envelope) || !credential.allows(SELLER_SETUP) {
         return Ok(None);
     }
-    let Some(tokens) = keyring.open(&credential.envelope, &credential.sealed) else {
+    let Ok(tokens) = keyring.open(&credential.envelope, &credential.sealed) else {
         return Ok(None);
     };
     let since = SystemTime::now().duration_since(UNIX_EPOCH);

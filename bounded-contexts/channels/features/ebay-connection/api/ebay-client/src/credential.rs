@@ -150,7 +150,8 @@ impl TokenSet {
         self.access_token != from.access_token || refresh(self) != refresh(from)
     }
 
-    /// `decodeTokenSet`. None for anything but the exact bytes `encode` writes.
+    /// `decodeTokenSet`. None for anything but the exact bytes `encode` writes. A stored
+    /// credential that this refuses is damaged, and its seller is asked to renew access.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let tokens: Self = serde_json::from_slice(bytes).ok()?;
         (tokens.encode()?.as_slice() == bytes).then_some(tokens)
