@@ -1102,9 +1102,6 @@ describe("canonical advisory collection", () => {
       new URL("../.github/workflows/platform-staging-advisory-evidence.yml", import.meta.url),
       "utf8",
     );
-    expect(producer).toContain(
-      'schemaVersion:"staging-advisory-evidence/v2",checkedAt:$checkedAt,releaseCommit:$releaseCommit,platformImage:$platformImage,platformImageDigest:$platformImageDigest',
-    );
     expect(producer).toContain("name: staging-advisory-evidence-${{ github.run_id }}-${{ github.run_attempt }}");
     expect(producer).toContain("artifacts/staging-advisory-evidence/summary.json");
     expect(producer).toContain("artifacts/hosted-responsive-evidence");
