@@ -164,7 +164,7 @@ pub(super) async fn curves(
     if candidates.is_empty() {
         return Ok(Vec::new());
     }
-    let since = before(at, policies.demand_curve.history_days)?;
+    let since = before(at, policies.demand_curve.history_days as f64)?;
     let (items, ids) = keys(products);
     let shared = names(&rows(handler, SHARED_NAMES, &[&items, &ids, &since, &at]).await?)?;
 

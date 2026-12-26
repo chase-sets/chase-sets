@@ -1150,7 +1150,14 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                                 <tr>
                                     <th scope="row" class={Code} data-label={t.editor_preview_listing()}>{&trace.listing_id}</th>
                                     <td data-label={t.editor_preview_result()}>{result(t, trace)}</td>
-                                    <td data-label={t.editor_anchor()}>{anchor(t, trace)}</td>
+                                    <td data-label={t.editor_anchor()}>
+                                        <StartingPrice
+                                            t={t}
+                                            clock={clock}
+                                            trace={trace}
+                                            currency={rule_currency(run, trace.rule_index)}
+                                        />
+                                    </td>
                                     <td class={Number} data-label={t.editor_preview_price()}>
                                         {money(t, trace.target_price_amount.as_deref().unwrap_or(&trace.current_price_amount), rule_currency(run, trace.rule_index))}
                                         if let Some(reason) = shipping_benefit(t, trace, rule_currency(run, trace.rule_index)) {
@@ -1829,7 +1836,14 @@ fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> 
                                         }
                                     }
                                 </td>
-                                <td data-label={t.activity_column_anchor()}>{anchor(t, &row.trace)}</td>
+                                <td data-label={t.activity_column_anchor()}>
+                                    <StartingPrice
+                                        t={t}
+                                        clock={clock}
+                                        trace={&row.trace}
+                                        currency={currency(row.trace.rule_index)}
+                                    />
+                                </td>
                                 <td class={Number} data-label={t.activity_column_price()}>
                                     {price(t, &row.trace, currency(row.trace.rule_index))}
                                     if let Some(reason) = shipping_benefit(t, &row.trace, currency(row.trace.rule_index)) {
@@ -1852,6 +1866,29 @@ fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> 
                 </p>
             }
         </section>
+    }
+}
+
+/// What a result's price started from, and beneath a last sold price the sales it is the middle of.
+#[component(css = RepricingPage)]
+fn StartingPrice<'a>(t: RepricingMsg, clock: Clock, trace: &'a RepricingTrace, currency: Option<&'a str>) -> impl Render {
+    let sales: Vec<String> = trace
+        .anchor
+        .iter()
+        .flat_map(|anchor| &anchor.sales)
+        .map(|sale| {
+            t.activity_anchor_sale(crate::text::repricing_msg::ActivityAnchorSale {
+                amount: &money(t, &sale.amount, currency),
+                date: &clock.day(&sale.sold_at),
+            })
+            .to_string()
+        })
+        .collect();
+    html! {
+        {anchor(t, trace)}
+        for sale in &sales {
+            <span class={Hint} data-repricing-sale="true">{sale}</span>
+        }
     }
 }
 

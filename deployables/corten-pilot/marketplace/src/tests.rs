@@ -19621,6 +19621,8 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
             { "listingId": "lst_2", "ruleIndex": 0, "outcome": "skipped", "skipReason": "terminal-hold", "anchor": null,
               "exhaustedAnchors": [{ "source": "lowest-competing-ask" }], "flags": [], "clamps": {},
               "targetPriceAmount": null, "currentPriceAmount": "4.00" },
+            { "listingId": "lst_3", "ruleIndex": 0, "outcome": "changed", "skipReason": null, "anchor": last_sold_stand(),
+              "exhaustedAnchors": [], "flags": [], "clamps": {}, "targetPriceAmount": "21.50", "currentPriceAmount": "20.00" },
         ]))
         .into_response(),
         ("GET", "/dry-runs/repricing-dry-run:new/events") => (
@@ -19673,6 +19675,13 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
             let page = |rows: Vec<Value>, next: Value| Json(json!({ "rows": rows, "next": next, "filterCounts": counts })).into_response();
             if query.contains("filter=command-error") {
                 refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "Try later.")
+            } else if query.contains("after=lst_unsold") {
+                let mut sold = row("lst_1", "changed", Value::Null, 0);
+                sold["trace"]["anchor"] = last_sold_stand();
+                // As Pricing recorded it before it kept the sales.
+                let mut before = row("lst_3", "changed", Value::Null, 0);
+                before["trace"]["anchor"] = json!({ "source": "last-sold", "stratum": "last-sold" });
+                page(vec![sold, before], Value::Null)
             } else if query.contains("after=lst_2") {
                 let mut priced = row("lst_3", "changed", Value::Null, 0);
                 priced["trace"]["currentPriceAmount"] = json!("5.10");
@@ -19773,6 +19782,15 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("POST", _) => refusal(StatusCode::CONFLICT, "policy_not_found", "That policy is gone."),
         _ => return None,
     })
+}
+
+/// A last sold price as Pricing records it: the middle of three sales, newest first.
+fn last_sold_stand() -> Value {
+    json!({ "source": "last-sold", "stratum": "last-sold", "amount": "21.50", "contributingListingCount": 0, "sales": [
+        { "amount": "90.00", "soldAt": "2026-10-28T08:00:00.000Z" },
+        { "amount": "21.50", "soldAt": "2026-10-20T02:00:00.000Z" },
+        { "amount": "19.00", "soldAt": "2026-10-11T08:00:00.000Z" },
+    ] })
 }
 
 /// `pol_1` as Pricing folds it: two rules, the first with conditions, an anchor chain and one
@@ -20620,6 +20638,46 @@ async fn shipping_costs_show_the_sellers_coverage_and_do_not_post_estimates_as_o
         serde_json::from_str::<Value>(&body).unwrap(),
         json!({"ruleIndex":0,"revision":1,"enabled":true,"threshold":"5.00"})
     );
+}
+
+/// A last sold price shows the sales it is the middle of, in the activity and in a preview, and the editor says how it
+/// is worked out.
+#[tokio::test]
+async fn a_last_sold_price_shows_its_sales_and_the_editor_says_how_it_is_worked_out() {
+    const SALES: &str = "Middle of the last 3 sales $90.00 on Oct 28, 2026 $21.50 on Oct 20, 2026 $19.00 on Oct 11, 2026";
+    const HELP: &str = "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price. If there are also sales in a different or unknown currency, your price stays the same instead.";
+    let words = |html: &str| text(html).split_whitespace().collect::<Vec<_>>().join(" ").replace("&#39;", "'");
+    let pilot = Pilot::new().await;
+    let page = "/account/desk/repricing/pol_1";
+
+    let (status, _, html) = pilot.send(get(&format!("{page}?after=lst_unsold"), Some("pricer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = words(&html);
+    assert!(shown.contains(SALES), "{shown}");
+    assert_eq!(html.matches("data-repricing-sale=").count(), 3, "a price recorded without its sales shows none: {html}");
+    assert_eq!(shown.matches("Middle of the last 3 sales").count(), 2, "{shown}");
+    let (_, _, html) = pilot.send(get_in(&format!("{page}?after=lst_unsold"), "pricer", "America/Chicago")).await;
+    assert!(words(&html).contains("$21.50 on Oct 19, 2026"), "a sale's day is the reader's: {html}");
+
+    let (_, headers, _) = pilot.send(post(REPRICING_SCREEN, "pricer", &format!("intent=preview&{BEAT}"), false)).await;
+    let (_, _, html) = pilot.send(get(headers[header::LOCATION].to_str().unwrap(), Some("pricer"))).await;
+    assert!(words(&html).contains(SALES), "{html}");
+
+    let (_, _, html) = pilot.send(get(&format!("{page}?edit=open"), Some("pricer"))).await;
+    assert!(!words(&html).contains(HELP), "no rule starts from it");
+    let body = drawn_body(&html).to_string();
+    let fields = [
+        ("intent", "apply"),
+        ("tier", "advanced"),
+        ("name", "Track"),
+        ("body", body.as_str()),
+        ("rules[0].anchors[1].source", "last-sold"),
+    ];
+    for patched in [false, true] {
+        let (status, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), patched)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_eq!(words(&html).matches(HELP).count(), 1, "{html}");
+    }
 }
 
 #[tokio::test]

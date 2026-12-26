@@ -8,6 +8,7 @@ mod evaluate;
 mod goals;
 mod guardrails;
 mod input;
+mod last_sold;
 mod market;
 mod matching;
 mod money;
@@ -38,6 +39,7 @@ pub use guardrails::{
     GuardrailKind, ShippingThresholdTrace, Slot, SnapOutcome, SnapReason, Valuation, guardrails,
 };
 pub use input::*;
+pub use last_sold::CountedSale;
 pub use market::InputState;
 pub use portfolio::{Counts, Plan, PlanListing, PlanOutcome, PlanStatus, ReachableRange, sha256};
 pub use round::{Planned, plan_round, reads_demand_curve, requires_goal_economics};

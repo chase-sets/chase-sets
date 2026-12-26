@@ -40,6 +40,7 @@ import type {
   GuardrailDefinition,
 } from "../../repricing-policies/domain/guardrails/registry";
 import { filterCompetingAskOutliers } from "./competing-ask-outliers";
+import { resolveLastSold, type RepricingRecentSale } from "./last-sold";
 import {
   usesShippingThreshold,
   type ShippingBaskets,
@@ -67,7 +68,8 @@ export type RepricingMarketInputSnapshot = Readonly<{
   capturedAt: string;
   hardAskOutlierPriceRatio: number;
   marketEstimate: Readonly<{ amount: string; currencyCode?: string | null; freshUntil: string }> | null;
-  lastSold: Readonly<{ amount: string; currencyCode?: string | null; freshUntil: string }> | null;
+  /** Newest first, within the engine's last-sold window. */
+  recentSales: readonly RepricingRecentSale[];
   competingAsks: readonly Readonly<{
     listingId: string;
     sellerAccountId: string;
@@ -120,12 +122,14 @@ export type RepricingAnchorTrace = Readonly<{
   stratum: "market-estimate" | "hard-ask" | "any-ask" | "last-sold" | "curve-objective";
   contributingListingCount: number;
   goal?: RepricingGoalTrace;
+  /** The sales a last-sold anchor took the middle price of, newest first. */
+  sales?: readonly Readonly<{ amount: string; soldAt: string }>[];
 }>;
 
 export type RepricingExhaustedAnchor = Readonly<{
   source: string;
   state: RepricingInputState;
-  reason?: "economics-unavailable" | "goal-retired" | `curve-feature-missing:${GoalCurveFeature}`;
+  reason?: "economics-unavailable" | "goal-retired" | "too-few-sales" | `curve-feature-missing:${GoalCurveFeature}`;
 }>;
 
 export type RepricingListingEvaluation = Readonly<{
@@ -575,29 +579,20 @@ function resolveAnchor(
         break;
       }
       case "last-sold": {
-        const lastSold = snapshot.lastSold;
-        const state: RepricingInputState =
-          lastSold === null
-            ? "absent"
-            : !lastSold.currencyCode
-              ? "currency-incomplete"
-              : lastSold.currencyCode !== targetCurrencyCode
-                ? "currency-mismatch"
-                : Date.parse(lastSold.freshUntil) < Date.parse(snapshot.capturedAt)
-                  ? "stale"
-                  : "present";
-        if (state === "present") {
+        const lastSold = resolveLastSold(snapshot.recentSales, { sellerAccountId, currencyCode: targetCurrencyCode });
+        if (lastSold.state === "present") {
           return {
             anchor: {
               source: candidate.source,
-              amount: lastSold!.amount,
+              amount: lastSold.amount,
               stratum: "last-sold",
               contributingListingCount: 0,
+              sales: lastSold.sales,
             },
             exhaustedAnchors,
           };
         }
-        exhaustedAnchors.push({ source: candidate.source, state });
+        exhaustedAnchors.push({ source: candidate.source, ...lastSold });
         break;
       }
       case "curve-objective": {

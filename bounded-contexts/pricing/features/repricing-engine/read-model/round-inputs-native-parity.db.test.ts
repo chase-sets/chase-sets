@@ -192,7 +192,8 @@ const outcomes = [
   "ask hard",
   "ask derived",
   "estimate",
-  "last sale",
+  "recent sales",
+  "sale of unknown currency",
   "curve",
   "curve absent",
   "curve not read",
@@ -233,12 +234,13 @@ const outcomes = [
 
 function* reached(rounds: readonly Planned[]): Generator<string> {
   for (const planned of rounds) {
-    const { listings, competingAsks, marketEstimate, lastSold, demandCurve } = planned.inputs;
+    const { listings, competingAsks, marketEstimate, recentSales, demandCurve } = planned.inputs;
     const { sellerMarketCurves, sellerMarketSources } = planned.inputs;
     for (const { code } of planned.withheld) yield `withheld for ${code}${listings.length > 0 ? " beside others" : ""}`;
     if (listings.length === 0 && planned.withheld.length === 0) yield "no listing";
     if (marketEstimate) yield "estimate";
-    if (lastSold) yield "last sale";
+    if (recentSales.length > 0) yield "recent sales";
+    if (recentSales.some((sale) => sale.currencyCode === null)) yield "sale of unknown currency";
     yield* competingAsks.map((ask) => `ask ${ask.pricingMode}`);
     for (const listing of listings) {
       yield `listing ${listing.listingStatus}`;

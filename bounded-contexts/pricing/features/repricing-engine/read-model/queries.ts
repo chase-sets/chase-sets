@@ -15,6 +15,7 @@ import {
 } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
 import { candidateAssignmentSql } from "../../repricing-policies/read-model/schema";
 import type { RepricingListingEconomics } from "../domain/evaluate";
+import type { RepricingRecentSale } from "../domain/last-sold";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE, type RepricingEnginePolicyValue } from "../domain/policy";
 import { readsDemandCurve, requiresGoalEconomics } from "../domain/round";
 import { readShippingEvidencePage } from "../../market-trades/read-model/shipping-evidence";
@@ -92,7 +93,8 @@ export type RepricingRoundInputs = Readonly<{
     pricingMode: "hard" | "derived";
   }>[];
   marketEstimate: Readonly<{ amount: string; currencyCode: string; freshUntil: string }> | null;
-  lastSold: Readonly<{ amount: string; currencyCode: string | null; soldAt: string }> | null;
+  /** Newest first, within the last-sold window: enough of them to resolve the last-sold anchor for any seller. */
+  recentSales: readonly RepricingRecentSale[];
   /** Read only when a listing's rules read the curve; null when none does or none is served at capture. */
   demandCurve: DemandCurveWithPoints | null;
   healthDemandCurve?: DemandCurveWithPoints | null;
@@ -160,6 +162,38 @@ const eligibleListingSql = `(listing.status = 'active'
 
 type ProductRow = { catalog_catalog_item_id: string; product_id: string };
 
+/**
+ * The sales `resolveLastSold` may need, whichever seller it is asked for, and few more however busy the product is. The
+ * limits follow from three buyers: a seller's own sales and purchases are passed over, so a needed sale is at most the
+ * second newest to its buyer, the fourth newest by its seller and the eleventh newest of those that remain.
+ */
+const recentSalesSql = `WITH ${productKeysCte},
+pairs AS (
+  SELECT DISTINCT ON (trade.catalog_catalog_item_id, trade.product_id, trade.currency_code,
+      trade.seller_account_id, trade.buyer_account_id)
+    trade.catalog_catalog_item_id, trade.product_id, trade.unit_price_amount, trade.currency_code, trade.sold_at,
+    trade.seller_account_id, trade.buyer_account_id, trade.order_id, trade.line_id, trade.updated_at
+  FROM products JOIN pricing_market_trades AS trade USING (catalog_catalog_item_id, product_id)
+  WHERE trade.sold_at >= $3::timestamptz AND trade.excluded = false
+  ORDER BY trade.catalog_catalog_item_id, trade.product_id, trade.currency_code,
+    trade.seller_account_id, trade.buyer_account_id, trade.sold_at DESC, trade.order_id DESC, trade.line_id DESC
+), accounts AS (
+  SELECT pairs.*,
+    row_number() OVER (PARTITION BY catalog_catalog_item_id, product_id, currency_code, buyer_account_id
+      ORDER BY sold_at DESC, order_id DESC, line_id DESC) AS buyer_rank,
+    row_number() OVER (PARTITION BY catalog_catalog_item_id, product_id, currency_code, seller_account_id
+      ORDER BY sold_at DESC, order_id DESC, line_id DESC) AS seller_rank
+  FROM pairs
+), newest AS (
+  SELECT accounts.*, row_number() OVER (PARTITION BY catalog_catalog_item_id, product_id, currency_code
+      ORDER BY sold_at DESC, order_id DESC, line_id DESC) AS sale_rank
+  FROM accounts WHERE buyer_rank <= 2 AND seller_rank <= 4
+)
+SELECT catalog_catalog_item_id, product_id, unit_price_amount::text, currency_code, sold_at::text,
+  seller_account_id, buyer_account_id, order_id, line_id, updated_at::text
+FROM newest WHERE sale_rank <= 11
+ORDER BY catalog_catalog_item_id, product_id, sold_at DESC, order_id DESC, line_id DESC`;
+
 export async function loadRepricingRoundInputs(
   db: PgQueryable,
   input: RepricingRoundCapture & Readonly<{ product: RepricingProductKey; candidate?: RepricingCandidate }>,
@@ -180,7 +214,7 @@ export async function loadRepricingRoundInputsPage(
       listings: [],
       competingAsks: [],
       marketEstimate: null,
-      lastSold: null,
+      recentSales: [],
       demandCurve: null,
     });
   }
@@ -273,20 +307,16 @@ export async function loadRepricingRoundInputsPage(
           unit_price_amount: string;
           currency_code: string | null;
           sold_at: string;
+          seller_account_id: string;
+          buyer_account_id: string;
           order_id: string;
           line_id: string;
           updated_at: string;
         }
-      >(
-        `WITH ${productKeysCte}
-       SELECT DISTINCT ON (trade.catalog_catalog_item_id, trade.product_id)
-         trade.catalog_catalog_item_id, trade.product_id, trade.unit_price_amount::text,
-         NULL::text AS currency_code, trade.sold_at::text, trade.order_id, trade.line_id, trade.updated_at::text
-       FROM products JOIN pricing_market_trades AS trade USING (catalog_catalog_item_id, product_id)
-       WHERE trade.sold_at IS NOT NULL AND trade.excluded = false
-       ORDER BY trade.catalog_catalog_item_id, trade.product_id, trade.sold_at DESC, trade.order_id DESC, trade.line_id DESC`,
-        keys,
-      ),
+      >(recentSalesSql, [
+        ...keys,
+        new Date(Date.parse(input.capturedAt) - input.policy.lastSoldFreshForDays * 86_400_000).toISOString(),
+      ]),
     ),
   ] as const;
   const [listings, asks, estimates, sales] = await Promise.all(reads).catch(async (error: unknown) => {
@@ -344,11 +374,13 @@ export async function loadRepricingRoundInputsPage(
       freshUntil: row.fresh_until,
     };
   for (const row of sales.rows)
-    partition(row).lastSold = {
+    partition(row).recentSales.push({
       amount: row.unit_price_amount,
       currencyCode: row.currency_code,
-      soldAt: row.sold_at,
-    };
+      soldAt: new Date(row.sold_at).toISOString(),
+      sellerAccountId: row.seller_account_id,
+      buyerAccountId: row.buyer_account_id,
+    });
   const privateCandidates = [
     ...listings.rows.map((row) => ({
       listing_id: row.listing_id,
@@ -452,7 +484,7 @@ type PageRound = {
   listings: RepricingRoundListing[];
   competingAsks: Array<RepricingRoundInputs["competingAsks"][number]>;
   marketEstimate: RepricingRoundInputs["marketEstimate"];
-  lastSold: RepricingRoundInputs["lastSold"];
+  recentSales: RepricingRecentSale[];
   demandCurve: RepricingRoundInputs["demandCurve"];
   healthDemandCurve?: NonNullable<RepricingRoundInputs["demandCurve"]>;
   healthEconomics?: Map<string, EconomicsResolution>;
