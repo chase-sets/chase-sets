@@ -37,9 +37,6 @@ import { createPrivateKey } from "node:crypto";
  * others take milliseconds. One that keeps its contexts open holds a session on each
  * until its pass ends, where the others that share the projections' admission open one
  * further context at a time. A lane of durable work has its TypeScript runner's name,
- * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`; one
- * that says `lane` instead has a name of its own and stands in for its workflow's only lane.
-  }),
  * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`, or its
  * own context's question if its work is in no table of durable jobs; one that says `lane`
  * instead has a name of its own and stands in for its workflow's only lane.
@@ -242,6 +239,19 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "pricing",
     furtherContextNames: Object.freeze(["catalog", "inventory", "marketplace"] as const),
     intervalMs: 60_000,
+  }),
+  // Pricing: recommends prices and new listings to a seller, and has Marketplace make those the seller
+  // chose, on the fees Commercial Terms has for them.
+  "job:pricing.recommendation-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.recommendation-jobs.lane-1", {
+      jobs: "pricing_recommendation_jobs",
+      kinds: ["refresh", "apply", "apply-approved"],
+      units: { table: "pricing_recommendation_work_units", kinds: ["dismiss"] },
+    }),
+    long: true,
   }),
   // Customer Feedback: tells each owner, and the team, which feedback cases need attention.
   "customer-feedback.attention-digest": Object.freeze({

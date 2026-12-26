@@ -1,0 +1,14 @@
+{
+  "dir": "bounded-contexts/marketplace/features/listings/api/listing-command-runner",
+  "holds": "Decides and writes one listing command of another context's job in one Marketplace transaction under that job's claim: a listing's price with the attempt that gave it, or a draft listing with its item's registry, fee lock and evidence requirements. The job is first shown the listing as it is. A command sent before is answered with what it did.",
+  "manifest": "e2ec43a750f6325ddcf16c99727a737213e0b35696173a1d0287c790f4d7756c",
+  "consumers": {
+    "src/address.rs": "21ccf8ad5bd5be7711dd6ee4b4e5d7eb1fe7dcbe7fa34ae550675c49386aefa0",
+    "src/attempt.rs": "29b73d5f3f55d77351decb3469aa4d1ff6c357dad74c0a576ceb1983a6162f64",
+    "src/create.rs": "49eb6a5ba3e0c6af961997b9227000483d6a7ec2d4fc285d3e2ff868fe9dab32",
+    "src/lib.rs": "96ef48550eadd87282106000811107513b013338f3c4ff633138c4a2d718524f",
+    "src/postgres.rs": "401286f90749684bf5010cf846615445c76cc83cdc29f3cb82af5c3cf04df001",
+    "src/price.rs": "ed5058721dc9f50aea1600bf0389bb1adffbcdff50d8d89bb266810fc389c633",
+    "src/tests.rs": "3176d5df9405117144b327fa4099a105e92e9e3c560fdb5eca45979d5671bfa6"
+  }
+}

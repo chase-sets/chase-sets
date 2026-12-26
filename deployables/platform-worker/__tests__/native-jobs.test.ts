@@ -33,6 +33,7 @@ import {
 } from "../src/discovery-category-host";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "../src/native-discovery-jobs";
 import {
+  durableLaneWork,
   loadNativeJobs,
   NATIVE_JOBS,
   nativeEbayEnvironment,
@@ -80,6 +81,7 @@ const LIABILITY = "settlement.liability-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
 const REMATCH = "inventory.channel-sku-rematch";
 const IMPORTS = "job:inventory.import-batch-jobs.lane-1";
+const RECOMMENDATIONS = "job:pricing.recommendation-jobs.lane-1";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
 const SUPPORT = "fulfillment.support-return-labels";
@@ -1074,6 +1076,8 @@ describe("native scheduled jobs", () => {
       "pricing.forecast-grading",
       "pricing.market-estimates-closer",
       "pricing.demand-curve-closer",
+      // As many of a seller's listings as fit in its seconds.
+      RECOMMENDATIONS,
       CLEANUP,
       SWEEP,
       PURCHASES,
@@ -1319,6 +1323,30 @@ describe("native scheduled jobs", () => {
       read("../../tests/import-batch-jobs-native-parity-test-harness.ts"),
     )![1]!;
     expect([...asked.matchAll(/"([^"]*)"/gu)].map((match) => match[1]).join("")).toBe(pendingSql);
+  });
+
+  it("asks for recommendation work of every kind the TypeScript lane claims", () => {
+    const own = readFileSync(
+      new URL("../../../bounded-contexts/pricing/features/recommendations/api/runtime.ts", import.meta.url),
+      "utf8",
+    );
+    // What each action is queued as. An apply without approved prices has an earlier release's kind.
+    const [, queued] = /const JOB_KINDS[^=]*= \{([^}]*)\}/u.exec(own)!;
+    const kinds = Object.fromEntries(
+      [...queued!.matchAll(/(\w+): "([^"]+)"/gu)].map(([, action, kind]) => [action, kind!]),
+    );
+    const [, whole] = /jobKinds: \[("refresh"[^\]]*)\]/u.exec(own)!;
+    const claimed = whole!.split(", ").map((kind) => (kind === "JOB_KINDS.apply" ? kinds.apply! : JSON.parse(kind)));
+    expect(claimed).toEqual(["refresh", "apply", "apply-approved"]);
+    expect([...claimed, kinds.dismiss]).toEqual(expect.arrayContaining(Object.values(kinds)));
+    const { pendingSql } = NATIVE_JOBS[RECOMMENDATIONS];
+    expect(pendingSql).toBe(
+      durableLaneWork(RECOMMENDATIONS, {
+        jobs: "pricing_recommendation_jobs",
+        kinds: claimed,
+        units: { table: "pricing_recommendation_work_units", kinds: [kinds.dismiss!] },
+      }),
+    );
   });
 
   it("gives the host a job's socket, interval and wake decision with its context, or refuses", () => {
