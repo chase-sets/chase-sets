@@ -86,9 +86,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS payments_payment_creation_reservations_order_s
   ON payments_payment_creation_reservations (buyer_account_id, order_set_key)
   WHERE status = 'active';
 
-CREATE INDEX IF NOT EXISTS payments_creation_reservations_buyer_idx
-  ON payments_payment_creation_reservations (buyer_account_id);
-
 CREATE TABLE IF NOT EXISTS payments_provider_idempotency_keys (
   operation_key text PRIMARY KEY,
   provider_name text NOT NULL,
