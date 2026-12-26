@@ -224,6 +224,7 @@ export const contextManifest = {
         "inventory.hold.extended",
         "inventory.hold.released",
         "inventory.hold.expired",
+        "inventory.hold.consumed",
       ],
       order: 20,
       projectionHandlerSetNames: ["pricing-inventory-input-projection"],

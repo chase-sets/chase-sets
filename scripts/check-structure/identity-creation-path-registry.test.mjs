@@ -153,22 +153,27 @@ describe("identity creation path registry", () => {
     const text = readFileSync(path.join(repoRoot, file), "utf8");
     const violations = (...replacements) =>
       collectMarketplaceSubmissionViolations(parseMutant(file, text, replacements));
-    const submission =
-      /\n\s*registrationConsent: \{\s*resolution: await api\.getRegistrationConsent\(\),\s*affirmed: false,\s*\},/;
+    const submission = /\n\s*"registrationConsent": \{ "resolution": resolution, "affirmed": false \},/;
+    const missing = ["the registered body must carry one registrationConsent object"];
+    const unread = ["the registered body must be built from the registration consent just read"];
 
     expect(violations()).toEqual([]);
-    expect(violations([submission, ""])).toEqual(["api.register must forward a registrationConsent object"]);
-    // Resolving first and dropping the value keeps the route's fetch order but forwards nothing.
+    // Reading the consent and dropping it keeps the route's fetch order but forwards nothing.
+    expect(violations([submission, ""])).toEqual(missing);
     expect(
-      violations(
-        [submission, ""],
-        ["authResult = await api.register<", "await api.getRegistrationConsent();\nauthResult = await api.register<"],
-      ),
-    ).toEqual(["api.register must forward a registrationConsent object"]);
-    expect(violations(["affirmed: false", "affirmed: true"])).toEqual(["affirmed must be false"]);
+      violations([submission, '\n// "registrationConsent": { "resolution": resolution, "affirmed": false },\n']),
+    ).toEqual(missing);
+    expect(violations(['"affirmed": false', '"affirmed": true'])).toEqual(["affirmed must be false"]);
+    expect(violations(['"affirmed": false', '"affirmed": false, "bundleKey": "registration"'])).toEqual([
+      "registrationConsent must carry only resolution and affirmed, found affirmed, bundleKey, resolution",
+    ]);
+    expect(violations(['"resolution": resolution,', '"resolution": form.resolution,'])).toEqual([
+      "resolution must be the registration consent just read",
+    ]);
+    expect(violations(['"/api/auth/registration-consent"', '"/api/auth/consents"'])).toEqual(unread);
     expect(
-      violations(["resolution: await api.getRegistrationConsent()", 'resolution: { bundleKey: "registration" }']),
-    ).toEqual(["resolution must be the awaited api.getRegistrationConsent() result"]);
+      violations(["Ok(resolution) => {", 'Ok(_) => {\nlet resolution = json!({ "bundleKey": "registration" });']),
+    ).toEqual(unread);
   });
 
   it("keeps guest checkout start and claim off the registration consent mint and submission", () => {
@@ -483,6 +488,40 @@ function seedStep(aggregate, fixture) {
   };
 }
 
+// The marketplace app is Rust, which the TypeScript parser cannot read. A Rust
+// source is its text beside two copies with the same offsets: `uncommented`
+// blanks the comments, and `code` blanks the string bodies too, so a call named
+// in a comment or a string is no call.
+function parseSource(file, text) {
+  if (!file.endsWith(".rs")) return ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const trivia = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\br(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[^\n]|[^'\\\n])'/g;
+  const blank = (token) => token.replace(/[^\n]/g, " ");
+  return {
+    text,
+    code: text.replace(trivia, blank),
+    uncommented: text.replace(trivia, (token) => (/^\/[/*]/.test(token) ? blank(token) : token)),
+    parseDiagnostics: [],
+    getLineAndCharacterOfPosition: (position) => ({ line: text.slice(0, position).split("\n").length - 1 }),
+  };
+}
+
+// A call of `callee` in the top-level function `workflow` whose arguments name
+// `endpoint`, shaped as the few members of a TypeScript call the pins read.
+function rustCall(callee, workflow, endpoint) {
+  return (source) =>
+    [...source.code.matchAll(new RegExp(`\\b${callee}(?:::<[^>]*>)?\\(`, "g"))].flatMap(({ index, 0: opening }) => {
+      const enclosing = [
+        ...source.code.slice(0, index).matchAll(/^(?:pub(?:\([^)]*\))? )?(?:async )?fn (\w+)|^\}/gm),
+      ].at(-1);
+      let end = index + opening.length;
+      for (let depth = 1; depth > 0 && end < source.code.length; end += 1)
+        depth += { "(": 1, ")": -1 }[source.code[end]] ?? 0;
+      const strings = source.uncommented.slice(index, end).match(/"(?:\\.|[^"\\])*"/g) ?? [];
+      if (enclosing?.[1] !== workflow || !strings.includes(`"${endpoint}"`)) return [];
+      return [{ workflow, from: enclosing.index, end, getStart: () => index, expression: { getText: () => callee } }];
+    });
+}
+
 const personalIdentity = (workflow, method, route) =>
   call("identityMutations.createPersonalIdentity", workflow, (node) => inRoute(node, method, route));
 const postOptions = (node) => literal(value(node.arguments[1], "method")) === "POST";
@@ -510,7 +549,7 @@ const landingSelectors = {
   "passkey-registration": [personalIdentity("registerPasskeyRoutes", "post", "/passkeys/register")],
   "phone-code-registration": [personalIdentity("registerPhoneCodeRoutes", "post", "/phone-code/consume")],
   "social-login-first-use": [personalIdentity("registerSocialLoginRoutes", "get", "/social/:provider/callback")],
-  "marketplace-register-route-action": [call("api.register", "createRegisterAction")],
+  "marketplace-register-route-action": [rustCall("call_written", "write", "/api/auth/register")],
   // The Corten marketplace's kept browser specs carry the helper.
   "marketplace-e2e-auth-helper": [
     call("fetch", "registerSyntheticAccount", (node) => registrationEndpoint(node.arguments[0]) && postOptions(node)),
@@ -596,32 +635,36 @@ function parseMutant(file, text, replacements) {
     if (matches !== 1) throw new Error(`${file}: expected one ${pattern} anchor, found ${matches}`);
     return current.replace(pattern, replacement);
   }, text);
-  return ts.createSourceFile(file, mutated, ts.ScriptTarget.Latest, true);
+  return parseSource(file, mutated);
 }
 
-// The register form renders no affirmation control yet, so the route action
-// must hand Identity exactly the resolution it just fetched, unaffirmed.
+// The register form renders no affirmation control yet, so the form's handler
+// must hand Identity exactly the resolution it just read, unaffirmed. The app's
+// own test pins the body Auth receives; this pins where the resolution is from.
 function collectMarketplaceSubmissionViolations(source) {
-  const registers = call("api.register", "createRegisterAction")(source);
-  if (registers.length !== 1) return [`expected one api.register call, found ${registers.length}`];
-  const submission = value(registers[0].arguments[0], "registrationConsent");
-  if (!submission || !ts.isObjectLiteralExpression(submission)) {
-    return ["api.register must forward a registrationConsent object"];
-  }
-  const members = submission.properties.map((member) => member.name?.getText()).toSorted();
-  const resolution = value(submission, "resolution");
-  const fetched =
-    resolution &&
-    ts.isAwaitExpression(resolution) &&
-    ts.isCallExpression(resolution.expression) &&
-    resolution.expression.expression.getText() === "api.getRegistrationConsent" &&
-    resolution.expression.arguments.length === 0;
+  const registers = landingSelectors["marketplace-register-route-action"][0](source);
+  if (registers.length !== 1) return [`expected one register call, found ${registers.length}`];
+  const [register] = registers;
+  const built = source.uncommented
+    .slice(register.from, register.getStart())
+    .match(
+      /match caller\.read::<Value>\("\/api\/auth\/registration-consent", AUTH\)\.await \{\s*Ok\((\w+)\) => \{\s*let body = json!\(\{((?:(?!\}\);)[\s\S])*)\}\);\s*$/,
+    );
+  if (!built || !/, body\)$/.test(source.uncommented.slice(register.getStart(), register.end)))
+    return ["the registered body must be built from the registration consent just read"];
+  const [, read, body] = built;
+  const submissions = [...body.matchAll(/"registrationConsent": \{([^{}]*)\}/g)];
+  if (submissions.length !== 1) return ["the registered body must carry one registrationConsent object"];
+  const submission = new Map(
+    [...submissions[0][1].matchAll(/"(\w+)":\s*([^,]+)/g)].map(([, name, expression]) => [name, expression.trim()]),
+  );
+  const members = [...submission.keys()].toSorted();
   return [
     ...(members.join() === "affirmed,resolution"
       ? []
       : [`registrationConsent must carry only resolution and affirmed, found ${members.join(", ")}`]),
-    ...(fetched ? [] : ["resolution must be the awaited api.getRegistrationConsent() result"]),
-    ...(value(submission, "affirmed")?.kind === ts.SyntaxKind.FalseKeyword ? [] : ["affirmed must be false"]),
+    ...(submission.get("resolution") === read ? [] : ["resolution must be the registration consent just read"]),
+    ...(submission.get("affirmed") === "false" ? [] : ["affirmed must be false"]),
   ];
 }
 
@@ -680,7 +723,7 @@ function parseRegisteredSources(candidate) {
   return new Map(
     [...new Set(registrySlots(candidate).map(({ site }) => site.file))].map((file) => [
       file,
-      ts.createSourceFile(file, readFileSync(path.join(repoRoot, file), "utf8"), ts.ScriptTarget.Latest, true),
+      parseSource(file, readFileSync(path.join(repoRoot, file), "utf8")),
     ]),
   );
 }
@@ -703,6 +746,7 @@ function lineOf(source, node) {
 
 // The enclosing workflows, outermost first, named as inWorkflow matches them.
 function workflowSymbol(node) {
+  if (node.workflow) return node.workflow;
   const names = [];
   for (let parent = node.parent; parent; parent = parent.parent) {
     if ((ts.isFunctionDeclaration(parent) || ts.isMethodDeclaration(parent)) && parent.name)
@@ -947,7 +991,13 @@ describe("identity creation pin landing", () => {
       ],
       [
         "marketplace-register-route-action",
-        ["function createRegisterAction() { other.register<InteractiveAuthResult>({}); }"],
+        [
+          '// call_written(&caller, client, "/api/auth/register", body)',
+          'fn write() { let misleading = r#"call_written(&caller, client, "/api/auth/register", body)"#; }',
+          'fn write() { call_written(&caller, client, "/api/auth/passkeys/register", body /* "/api/auth/register" */); }',
+          'fn write() { other(&caller, client, "/api/auth/register", body); }',
+          'fn unrelated() { call_written(&caller, client, "/api/auth/register", body); }',
+        ],
       ],
       [
         "development-scenario-seed",
@@ -963,10 +1013,7 @@ describe("identity creation pin landing", () => {
       const slot = landings.find(({ entry }) => entry.id === id);
       const source = sources.get(slot.site.file);
       const withDecoys = (text) =>
-        new Map(sources).set(
-          slot.site.file,
-          ts.createSourceFile(slot.site.file, `${text}\n${decoys.join("\n")}\n`, ts.ScriptTarget.Latest, true),
-        );
+        new Map(sources).set(slot.site.file, parseSource(slot.site.file, `${text}\n${decoys.join("\n")}\n`));
       const decoyed = withDecoys(source.text);
       expect(collectPinLandingViolations(registry, decoyed), `${id} control baseline`).toEqual([]);
       expect(
@@ -1062,7 +1109,7 @@ describe("identity creation pin landing", () => {
       // Insert below a shebang, which must stay the first line.
       const at = source.text.startsWith("#!") ? source.text.indexOf("\n") + 1 : 0;
       const moved = `${source.text.slice(0, at)}// unrelated moved line\n${source.text.slice(at)}`;
-      const shifted = new Map(sources).set(file, ts.createSourceFile(file, moved, ts.ScriptTarget.Latest, true));
+      const shifted = new Map(sources).set(file, parseSource(file, moved));
       expect(collectPinLandingViolations(registry, shifted), file).toEqual([]);
       expect(
         discoverLandingTargets(registry, shifted).map(({ line, site, wholeFile }) =>

@@ -38,7 +38,6 @@
   ],
   "allowedSupportDirectories": [
     "request-support",
-    "route-support",
     "runtime-support",
     "seed-support",
     "shell-support",
@@ -636,7 +635,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/auth/support/route-support/auth-host.test.ts",
+          "deployables/corten-pilot/marketplace/src/tests.rs a_password_registration_resolves_consent_first_and_lands_on_the_account_read_after_the_write",
           "deployables/platform-api/__tests__/read-after-write-live-waits.test.ts"
         ]
       }
@@ -1124,11 +1123,11 @@
         "description": "User Preferences writes atomically commit a hashed User-scoped attempt receipt with the preference version guard. The immutable first receipt is returned separately from the current authoritative preferences; replay never re-applies an earlier choice or waits on the projection."
       },
       "proof": {
-        "authoritativeResponse": "userPreferencesRoutes calls services.writeUserPreferences with the authenticated User and Idempotency-Key; it returns the validated first receipt, replay flag, current aggregate version and current authoritative preferences. The account menu confirms uncertain delivery with one GET and no automatic PUT.",
+        "authoritativeResponse": "userPreferencesRoutes calls services.writeUserPreferences with the authenticated User and Idempotency-Key; it returns the validated first receipt, replay flag, current aggregate version and current authoritative preferences. The Corten apps send a choice once, with the form's own attempt as its key, and say so when it was not confirmed.",
         "tests": [
           "bounded-contexts/identity/features/preferences/api/route.test.ts proves closed request validation and authenticated User isolation.",
           "bounded-contexts/identity/features/preferences/api/runtime.db.test.ts proves atomic receipt/business writes, complete-history replay and bounded concurrency.",
-          "bounded-contexts/identity/support/shell-support/api/client.test.ts proves identity-preference-write-caller-inventory over tracked and unignored production callers, separately from the shipped app.put census."
+          "bounded-contexts/identity/features/preferences/api/preference-writers.test.ts proves identity-preference-write-caller-inventory over tracked and unignored production callers, separately from the shipped app.put census."
         ]
       }
     },
@@ -1795,11 +1794,6 @@
       "purpose": "Provide reusable request-support assets shared by identity-owned features and composition seams.",
       "expectedConsumers": ["account-management", "consents", "shipping-addresses", "users"],
       "crossCuttingRuntimeComposition": true
-    },
-    "route-support": {
-      "classification": "support",
-      "purpose": "Provide reusable route-support assets shared by identity-owned features and composition seams.",
-      "expectedConsumers": ["access-hub"]
     },
     "runtime-support": {
       "classification": "support",

@@ -257,11 +257,6 @@
       "purpose": "Identity's Membership-aggregate operator authority, exposed on Auth's identity port; native MCP admits operator capabilities only when it grants, and an absent port denies."
     },
     {
-      "portName": "readGuestPaymentClaimability",
-      "providedBy": "marketplace-web",
-      "purpose": "Payments access and captured eligibility for the Auth-owned guest payment claim route."
-    },
-    {
       "portName": "revokeAgentGrantPaymentInstruments",
       "providedBy": "platform-api",
       "purpose": "Payments-owned saved payment instrument cleanup during agent grant revocation."
@@ -906,7 +901,7 @@
     "route-support": {
       "classification": "support",
       "purpose": "Provide reusable route-support assets shared by auth-owned features and composition seams.",
-      "expectedConsumers": ["registration"]
+      "expectedConsumers": ["Auth social sign-in routes", "The marketplace's sign-in host settings export"]
     },
     "runtime-support": {
       "classification": "support",
@@ -1050,9 +1045,7 @@
         "status": "not-post-write-read",
         "owner": "auth",
         "reviewBy": "2026-09-30",
-        "reason": "The shared Auth host carries browser authentication write receipts into the account redirect. Auth owns the current-session fresh read separately; Identity owns the projection-backed account and current-actor-display destination reads and declares their exact freshness dependencies.",
-        "files": ["bounded-contexts/auth/support/route-support/auth-host.ts"],
-        "helperUses": ["navigateAfterWrite"]
+        "reason": "The Corten marketplace's sign-in and register handlers (deployables/corten-pilot/marketplace/src/sign_in.rs and register.rs) carry browser authentication write receipts into the account redirect. Auth owns the current-session fresh read separately; Identity owns the projection-backed account and current-actor-display destination reads and declares their exact freshness dependencies."
       }
     },
     {
@@ -1088,7 +1081,7 @@
       },
       "proof": {
         "tests": [
-          "bounded-contexts/auth/tests/guest-payment-claim-route.test.ts"
+          "deployables/corten-pilot/marketplace/src/tests.rs a_paid_guest_order_is_saved_to_an_account_with_a_passkey_or_a_claim_link proves the Corten marketplace reads the payment before it offers a claim, says an unpaid order can be saved after payment without asking Auth, and lands on the account's payment read after the claim."
         ]
       }
     }
@@ -1137,13 +1130,12 @@
         "post-form:bounded-contexts/auth/features/registration/ui/register-page.tsx:H7e42342e53be#1"
       ],
       "visibleDestination": {
-        "description": "Browser Auth route actions use command-local InteractiveAuthResult, challenge notice, selected account, or sign-out snapshots to set and clear cookies, render challenge feedback, and redirect to the safe return path without waiting on an Auth projection."
+        "description": "The marketplace's sign-in, register, account-choice and sign-out handlers use command-local InteractiveAuthResult, challenge notice, selected account, or sign-out snapshots to set and clear cookies, render challenge feedback, and redirect to the safe return path without waiting on an Auth projection."
       },
       "proof": {
-        "authoritativeResponse": "defineAuthHost route actions consume API-returned authResult, account-selection, challenge, and sign-out snapshots in the same request that performs the write; guest checkout exit clears guest cookies from the returned command result before continuing.",
+        "authoritativeResponse": "The marketplace's handlers consume API-returned authResult, account-selection, challenge, and sign-out snapshots in the same request that performs the write, and signing out clears the session, selection and guest cookies before continuing.",
         "tests": [
-          "bounded-contexts/auth/support/route-support/auth-host.test.ts",
-          "bounded-contexts/auth/support/request-support/api-client.test.ts"
+          "deployables/corten-pilot/marketplace/src/tests.rs a_password_registration_resolves_consent_first_and_lands_on_the_account_read_after_the_write, a_magic_link_registration_sends_the_link_and_a_phone_code_registration_sends_the_name_with_the_code, a_phone_code_is_sent_then_entered, an_account_that_may_act_for_two_chooses_one_then_goes_back and signing_out_ends_the_session_and_clears_the_cookies prove the Corten marketplace sets, replaces and clears its cookies and redirects from the answer to each write."
         ]
       }
     },
@@ -1153,8 +1145,7 @@
       "risk": "critical",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/auth/client.ts:POST Ha615f0cf623c#1",
-        "api-client:bounded-contexts/auth/client.ts:POST H261f5b34da27#1",
+        "api-client:bounded-contexts/auth/support/request-support/api-client.ts:POST H6f5065b58b80#1",
         "api-route:bounded-contexts/auth/support/api-support/account-selection-routes.ts:POST /account-selection/complete",
         "api-route:bounded-contexts/auth/support/api-support/account-selection-routes.ts:POST /account-selection/resolve",
         "api-route:bounded-contexts/auth/support/api-support/guest-checkout-routes.ts:POST /guest-checkout/claim-context",
@@ -1245,8 +1236,7 @@
         "api-route:bounded-contexts/auth/support/ucp-support/oauth.ts:POST /introspect",
         "api-route:bounded-contexts/auth/support/ucp-support/oauth.ts:POST /register",
         "api-route:bounded-contexts/auth/support/ucp-support/oauth.ts:POST /revoke",
-        "api-route:bounded-contexts/auth/support/ucp-support/oauth.ts:POST /token",
-        "api-client:bounded-contexts/auth/client.ts:PUT Hbc5f03363dca#1"
+        "api-route:bounded-contexts/auth/support/ucp-support/oauth.ts:POST /token"
       ],
       "visibleDestination": {
         "description": "UCP OAuth dynamic client registration, token, introspection, revoke, spending-mandate, and webhook-registration mutations return protocol snapshots from the client registration, authorization/token, agent-grant consent, and webhook-registration stores in the request that performs the write, without a user-visible projected read path."

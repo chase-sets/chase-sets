@@ -18,7 +18,7 @@ pub const PROJECTION: &str = "checkout-inventory-supply-projection";
 pub const CHECKPOINT: &str = "checkout-inventory-supply-projection:inventory:v1";
 pub const LEASE: &str = "projection-group:checkout.checkout-inventory-supply-projection";
 /// The subscription's manifest event types, in its order.
-pub const EVENT_TYPES: [&str; 10] = [
+pub const EVENT_TYPES: [&str; 11] = [
     "inventory.item.created",
     "inventory.item.adjusted",
     "inventory.hold.placed",
@@ -26,6 +26,7 @@ pub const EVENT_TYPES: [&str; 10] = [
     "inventory.hold.extended",
     "inventory.hold.released",
     "inventory.hold.expired",
+    "inventory.hold.consumed",
     "inventory.storage-location.created",
     "inventory.storage-location.updated",
     "inventory.storage-location.archived",
@@ -142,7 +143,7 @@ pub const HOLD_TOUCHED: &str = "UPDATE checkout_supply_holds
          WHERE hold_id = $1
            AND last_stream_version < $3";
 
-/// `markCheckoutSupplyHoldTerminal`, for a released or expired hold.
+/// `markCheckoutSupplyHoldTerminal`, for a released, expired or consumed hold.
 pub const HOLD_TERMINAL: &str = "UPDATE checkout_supply_holds
      SET status = $2,
          released_at = $3,
@@ -318,6 +319,17 @@ pub fn plan(
                 member("holdId")?,
                 Some("released".to_owned()),
                 member("releasedAt")?,
+                recorded,
+                version,
+            ],
+            Then::RecomputeReturned,
+        ),
+        "inventory.hold.consumed" => (
+            HOLD_TERMINAL,
+            vec![
+                member("holdId")?,
+                Some("consumed".to_owned()),
+                member("consumedAt")?,
                 recorded,
                 version,
             ],

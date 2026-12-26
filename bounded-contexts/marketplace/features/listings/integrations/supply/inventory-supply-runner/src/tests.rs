@@ -219,6 +219,24 @@ fn an_item_is_reconciled_once_it_is_written() {
 }
 
 #[test]
+fn shipped_units_reconcile_when_their_hold_ends() {
+    let shipped = json!({ "itemId": "inv_1", "quantityDelta": -2, "reasonCode": "sale-consumed" });
+    let shipped = planned("inventory.item.adjusted", shipped);
+    assert_eq!(shipped.first.values, some(&["inv_1", "-2", AT, "7"]));
+    assert_eq!(shipped.then, Then::Nothing);
+    for reason in [
+        json!(null),
+        json!(5),
+        json!(["sale-consumed"]),
+        json!("count"),
+    ] {
+        let other = json!({ "itemId": "inv_1", "quantityDelta": -2, "reasonCode": reason });
+        let other = planned("inventory.item.adjusted", other);
+        assert_eq!(other.then, Then::Reconcile(Some("inv_1".into())));
+    }
+}
+
+#[test]
 fn a_hold_without_a_purpose_has_one_from_its_reason() {
     let data = json!({
         "holdId": "hold_1", "accountId": "acc_1", "itemId": "inv_1", "quantity": 2,
@@ -252,19 +270,26 @@ fn a_hold_without_a_purpose_has_one_from_its_reason() {
 
 #[test]
 fn an_ended_hold_reconciles_the_item_it_held() {
-    let data =
-        json!({ "holdId": "hold_1", "releasedAt": "r", "expiredAt": "e", "releaseReason": "why" });
+    let data = json!({
+        "holdId": "hold_1", "releasedAt": "r", "expiredAt": "e", "consumedAt": "c",
+        "releaseReason": "why",
+    });
     let released = planned("inventory.hold.released", data.clone());
     assert_eq!(
         released.first.values,
         some(&["hold_1", "released", "r", "why", AT, "7"])
     );
-    let expired = planned("inventory.hold.expired", data);
+    let expired = planned("inventory.hold.expired", data.clone());
     assert_eq!(
         expired.first.values,
         some(&["hold_1", "expired", "e", "checkout-expired", AT, "7"])
     );
-    for plan in [released, expired] {
+    let consumed = planned("inventory.hold.consumed", data);
+    let mut values = some(&["hold_1", "consumed", "c"]);
+    values.push(None);
+    values.extend(some(&[AT, "7"]));
+    assert_eq!(consumed.first.values, values);
+    for plan in [released, expired, consumed] {
         assert_eq!(plan.first.sql, HOLD_TERMINAL);
         assert_eq!(plan.then, Then::ReconcileReturned);
     }

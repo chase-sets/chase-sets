@@ -6354,9 +6354,9 @@ impl SessionCalls for Caller<'_> {
     }
 }
 
-/// Auth's UCP OAuth routes, which the connected agents pages call (marketplace's
-/// `createUcpOAuthRequestApiClient`). Each needs an interactive session and answers a refusal
-/// with `{ "error": .. }` or `{ "state": .. }`, so a refusal is read by its status.
+/// Auth's UCP OAuth routes, which the connected agents pages call. Each needs an interactive
+/// session and answers a refusal with `{ "error": .. }` or `{ "state": .. }`, so a refusal is read
+/// by its status.
 const UCP_OAUTH: &str = "/ucp/oauth";
 
 /// What a grant may spend (`AgentGrantSpendingMandate`): each cap in cents, none for no cap.
@@ -6482,9 +6482,9 @@ pub enum RevokeAnswer {
     Receipt(serde_json::Value),
 }
 
-/// An OAuth consent request (`GET /consent`, `AgentOAuthConsent`): who asks, where the answer goes,
-/// the account it would act for and the user's other accounts, and the authorize address that
-/// asks again (after Use another account).
+/// An OAuth consent request (`GET /consent`): who asks, where the answer goes, the account it would
+/// act for and the user's other accounts, and the authorize address that asks again (after Use
+/// another account).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentConsent {
