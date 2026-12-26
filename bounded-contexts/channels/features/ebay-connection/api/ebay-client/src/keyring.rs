@@ -17,6 +17,15 @@ pub struct Keyring {
     keys: Vec<(String, LessSafeKey)>,
 }
 
+/// Why a stored credential gives no tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Closed {
+    /// No key cures it: the seller has to give access again.
+    Damaged,
+    /// A key that is missing or wrong here could explain it.
+    Unavailable,
+}
+
 /// Every field is asked for and no other is taken, and serde refuses a name that
 /// is given twice, as the incumbent does.
 #[derive(Deserialize)]
@@ -108,19 +117,30 @@ impl Keyring {
         Some((after, sealed))
     }
 
-    /// The tokens a stored credential holds. None when its key is not here, or it
-    /// is not exactly what was sealed for this row.
-    pub fn open(&self, envelope: &Envelope, sealed: &Sealed) -> Option<TokenSet> {
-        let key = self.key(&envelope.key_id)?;
-        let nonce = Nonce::try_assume_unique_for_key(&sealed.iv).ok()?;
-        if sealed.tag.len() != TAG || !(1..=LARGEST).contains(&sealed.ciphertext.len()) {
-            return None;
+    /// The tokens a stored credential holds (`decrypt`), or why it gives none. It is
+    /// damaged where its length is impossible, or where it opens and holds no tokens.
+    pub fn open(&self, envelope: &Envelope, sealed: &Sealed) -> Result<TokenSet, Closed> {
+        if !(1..=LARGEST).contains(&sealed.ciphertext.len()) {
+            return Err(Closed::Damaged);
         }
         let mut bytes = Zeroizing::new([sealed.ciphertext.as_slice(), &sealed.tag].concat());
-        let plain = key
-            .open_in_place(nonce, Aad::from(envelope.aad()), &mut bytes)
-            .ok()?;
-        TokenSet::decode(plain)
+        let plain = self.unseal(envelope, sealed, &mut bytes);
+        TokenSet::decode(plain.ok_or(Closed::Unavailable)?).ok_or(Closed::Damaged)
+    }
+
+    fn unseal<'a>(
+        &self,
+        envelope: &Envelope,
+        sealed: &Sealed,
+        bytes: &'a mut [u8],
+    ) -> Option<&'a [u8]> {
+        let key = self.key(&envelope.key_id)?;
+        let nonce = Nonce::try_assume_unique_for_key(&sealed.iv).ok()?;
+        if sealed.tag.len() != TAG {
+            return None;
+        }
+        let plain = key.open_in_place(nonce, Aad::from(envelope.aad()), bytes);
+        plain.ok().map(|plain| &*plain)
     }
 }
 

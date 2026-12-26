@@ -196,6 +196,16 @@ mod job {
                 "await schedule.fail(db, claim, \"tokens\" in result || result.terminal);",
                 &refresh,
             ),
+            (
+                "if (isDamagedCredential(error)) retained = \"damaged\";",
+                &refresh,
+            ),
+            ("retained === \"damaged\" ? { terminal: true } :", &refresh),
+            (
+                "if (!isDamagedCredential(error)) throw error; const settled = await withPgTransaction(deps.db, (db) => deps.currentEnvelope(target, generation, (db, envelope) => admit(db, envelope, null), db), );",
+                &refresh,
+            ),
+            ("const dueAt = !tokens ? null :", &schedule),
         ] {
             assert!(incumbent.contains(rule), "{rule}");
         }

@@ -209,6 +209,7 @@ export interface CurrencyInputProps extends BaseInputProps {
   "aria-label"?: string;
 }
 
+/** Labelled amount field with its currency symbol and step buttons, reporting a decimal string rather than a number. */
 export const CurrencyInput = forwardRef<HTMLInputElement, CurrencyInputProps>(function CurrencyInput(
   {
     id,

@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { projectSupportOperatorPolicy } from "../read-model/queries";
-import type { SupportRequestDetail } from "./contracts";
+import type { SupportRequestPartyDetailRow } from "./party-request";
+import { projectSupportOperatorPolicy } from "./queries";
 
-function detail(overrides: Partial<SupportRequestDetail> = {}): SupportRequestDetail {
+function detail(overrides: Partial<SupportRequestPartyDetailRow> = {}): SupportRequestPartyDetailRow {
   return {
     affected_line_items: [],
     offers: [],
     pending_offer: null,
     ...overrides,
-  } as SupportRequestDetail;
+  } as SupportRequestPartyDetailRow;
 }
 
-function policy(request: SupportRequestDetail) {
+function policy(request: SupportRequestPartyDetailRow) {
   return projectSupportOperatorPolicy(
     {
       ...request,
@@ -25,7 +25,7 @@ function policy(request: SupportRequestDetail) {
   );
 }
 
-describe("adjudication refund helpers", () => {
+describe("the operator policy's refund cap and prefill", () => {
   it("caps the refund at the summed affected-line amounts", () => {
     expect(
       policy({

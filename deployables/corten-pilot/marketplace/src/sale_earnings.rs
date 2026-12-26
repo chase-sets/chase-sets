@@ -1,17 +1,36 @@
 //! What the seller's TCGplayer and eBay sales earned. The Channels API adds everything up; a part it
 //! does not know is named here and never shown as zero.
 use crate::{
-    app::{Shared, read_failed, url},
-    auth::OrderSeller,
+    api::{ApiError, Method},
+    app::{CHANNELS_MANAGE, ORDERS_MANAGE, Shared, read_failed, url},
+    auth::{OrderSeller, Viewer},
     clock::Clock,
     text::{Pilot, pilot},
     views::Layout,
 };
-use corten::{http::HeaderMap, i18n::Currency, prelude::*};
-use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
+use corten::{
+    form::Errors,
+    http::{HeaderMap, StatusCode},
+    i18n::Currency,
+    prelude::*,
+};
+use platform::{
+    fold::Fold,
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
+        field::Field,
+        input::Input,
+    },
+};
 use serde::Deserialize;
+use serde_json::json;
 
 const EARNINGS: &str = "/api/channels/sale-earnings";
+const STAMP_COST: &str = "/api/channels/sale-earnings/stamp-cost";
+/// The most Channels takes for one letter, in cents.
+const MAX_STAMP_COST: i64 = 1_000;
 const PERIODS: [u32; 3] = [7, 30, 90];
 const PERIOD: u32 = 30;
 
@@ -20,6 +39,14 @@ const PERIOD: u32 = 30;
 pub struct Place {
     pub days: Option<u32>,
     pub offset: Option<u32>,
+    /// A save of the stamped letter's cost returned here.
+    pub saved: Option<u8>,
+}
+
+#[derive(Clone, Debug, Default, Fields)]
+#[serde(default)]
+pub struct StampCost {
+    pub amount: String,
 }
 
 #[derive(Deserialize)]
@@ -37,6 +64,12 @@ pub struct Earnings {
     cost: String,
     earned: String,
     estimated: bool,
+    /// What the seller says one stamped letter costs. An API from before it names neither.
+    #[serde(default)]
+    stamp_cost: Option<String>,
+    /// Shipped sales with no label from here that fit in one letter.
+    #[serde(default)]
+    stamp_count: u64,
     items: Vec<Sale>,
     next: Option<u32>,
     previous: Option<u32>,
@@ -86,20 +119,95 @@ pub(crate) async fn page(
     headers: HeaderMap,
     Params(route): Params<url::SaleEarnings>,
 ) -> HtmlResult {
-    let clock = Clock::of(&req);
-    let days = route.place.days.filter(|days| PERIODS.contains(days)).unwrap_or(PERIOD);
+    show(&req, &viewer, &config, &headers, &route.place, None).await
+}
+
+/// Keeps what one stamped letter costs the seller. An empty answer stops counting them.
+pub(crate) async fn save(
+    req: Req,
+    Caller(OrderSeller(viewer)): Caller<OrderSeller>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<url::SaleEarnings>,
+    Form(typed): Form<StampCost>,
+) -> HtmlResult {
+    if !can_save(&viewer) {
+        return read_failed(&req, Some(&viewer), refused(StatusCode::FORBIDDEN), None);
+    }
+    let t: Pilot = req.t();
+    let mut errors = Errors::new();
+    let amount = typed.amount.trim();
+    let cents = platform::money::cents(amount.strip_prefix('$').unwrap_or(amount));
+    let cost = cents.filter(|cents| (1..=MAX_STAMP_COST).contains(cents));
+    if cost.is_none() && !amount.is_empty() {
+        errors.add(StampCost::FIELDS.amount, t.earnings_stamp_range());
+        return show(&req, &viewer, &config, &headers, &route.place, Some((&typed, &errors))).await;
+    }
+    let body = json!({ "amount": cost.map(|cents| format!("{}.{:02}", cents / 100, cents % 100)) });
     let caller = config.platform.caller(&headers, config.proto, None);
-    let read = format!("{EARNINGS}?days={days}&offset={}", route.place.offset.unwrap_or(0));
+    match caller.request(Method::PUT, STAMP_COST, "channels").json(&body).send().await.map(|answer| answer.status()) {
+        Ok(status) if status.is_success() => {
+            let mut place = at(period(&route.place), route.place.offset);
+            place.place.saved = Some(1);
+            return req.redirect(&place);
+        }
+        Ok(status) if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
+            return read_failed(&req, Some(&viewer), refused(status), None);
+        }
+        Ok(StatusCode::BAD_REQUEST) => errors.add(StampCost::FIELDS.amount, t.earnings_stamp_range()),
+        // The same cost sent again changes nothing, so an answer that never came is safe to repeat.
+        _ => errors.add_form(t.earnings_stamp_unconfirmed()),
+    }
+    show(&req, &viewer, &config, &headers, &route.place, Some((&typed, &errors))).await
+}
+
+fn refused(status: StatusCode) -> ApiError {
+    ApiError::Status { status, code: None, message: String::new() }
+}
+
+fn can_save(viewer: &Viewer) -> bool {
+    viewer.actor.can(CHANNELS_MANAGE) && viewer.actor.can(ORDERS_MANAGE)
+}
+
+fn period(place: &Place) -> u32 {
+    place.days.filter(|days| PERIODS.contains(days)).unwrap_or(PERIOD)
+}
+
+/// The page, with what the seller typed and why it was not saved when `refusal` says so.
+async fn show(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    place: &Place,
+    refusal: Option<(&StampCost, &Errors)>,
+) -> HtmlResult {
+    let clock = Clock::of(req);
+    let caller = config.platform.caller(headers, config.proto, None);
+    let read = format!("{EARNINGS}?days={}&offset={}", period(place), place.offset.unwrap_or(0));
     let earnings = match caller.read::<Earnings>(&read, "channels").await {
         Ok(earnings) => earnings,
-        Err(error) => return read_failed(&req, Some(&viewer), error, None),
+        Err(error) => return read_failed(req, Some(viewer), error, None),
     };
     let t: Pilot = req.t();
-    req.page(html! {
-        <Layout req={&req} viewer={Some(&viewer)} title={t.earnings_title()} head="">
-            <EarningsPage t={t} clock={clock} earnings={&earnings} />
+    let saved = StampCost { amount: earnings.stamp_cost.clone().unwrap_or_default() };
+    let none = Errors::new();
+    let (typed, errors) = refusal.unwrap_or((&saved, &none));
+    let page = html! {
+        <Layout req={req} viewer={Some(viewer)} title={t.earnings_title()} head="">
+            <EarningsPage
+                t={t}
+                clock={clock}
+                earnings={&earnings}
+                typed={typed}
+                errors={errors}
+                offset={place.offset}
+                saved={place.saved.is_some() && refusal.is_none()}
+                can_save={can_save(viewer)}
+            />
         </Layout>
-    })
+    };
+    if refusal.is_none() { req.page(page) } else { req.page_with_status(StatusCode::UNPROCESSABLE_ENTITY, page) }
 }
 
 fn dollars(t: Pilot, amount: &str) -> String {
@@ -152,11 +260,68 @@ fn sold(clock: Clock, t: Pilot, sale: &Sale) -> String {
 }
 
 fn at(days: u32, offset: Option<u32>) -> url::SaleEarnings {
-    url::SaleEarnings { place: Place { days: (days != PERIOD).then_some(days), offset: offset.filter(|offset| *offset > 0) } }
+    let place = Place { days: (days != PERIOD).then_some(days), offset: offset.filter(|offset| *offset > 0), saved: None };
+    url::SaleEarnings { place }
+}
+
+#[derive(Id, Clone, Copy)]
+struct StampFormId;
+
+/// The one field for what a stamped letter costs, posting to the page it is on.
+#[component]
+fn StampForm<'a>(t: Pilot, typed: &'a StampCost, errors: &'a Errors, action: url::SaleEarnings) -> impl Render {
+    let f = StampCost::FIELDS;
+    let e = errors.within(StampFormId);
+    html! {
+        <form id={StampFormId} method="post" action={action}>
+            <FormAlert errors={errors} emphasis={AlertEmphasis::Soft} />
+            <Field
+                id={e.id(f.amount)}
+                label={t.earnings_stamp_label()}
+                hint={t.earnings_stamp_hint()}
+                error={e.message(f.amount)}
+            >
+                <input
+                    class={Input {}}
+                    type="text"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    placeholder="0.78"
+                    value={&typed.amount}
+                    autofocus={!errors.is_empty()}
+                    {..e.control(f.amount).hint()}
+                >
+            </Field>
+            <p>
+                <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                    {t.earnings_stamp_save()}
+                </button>
+            </p>
+        </form>
+    }
+}
+
+/// It takes the focus, which also brings it into view: a phone shows the page's top first.
+#[component]
+fn Saved<'a>(says: &'a str) -> impl Render {
+    html! {
+        <div tabindex="-1" autofocus>
+            <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}><p>{says}</p></Alert>
+        </div>
+    }
 }
 
 #[component(css)]
-pub fn EarningsPage<'a>(t: Pilot, clock: Clock, earnings: &'a Earnings) -> impl Render {
+pub fn EarningsPage<'a>(
+    t: Pilot,
+    clock: Clock,
+    earnings: &'a Earnings,
+    typed: &'a StampCost,
+    errors: &'a Errors,
+    offset: Option<u32>,
+    saved: bool,
+    can_save: bool,
+) -> impl Render {
     let days = earnings.days;
     let left_out = earnings.order_count.saturating_sub(earnings.complete_count);
     let missing = &earnings.missing;
@@ -232,6 +397,31 @@ pub fn EarningsPage<'a>(t: Pilot, clock: Clock, earnings: &'a Earnings) -> impl 
                         <p>{t.earnings_how_estimate()}</p>
                     </details>
                 </div>
+                if let Some(cost) = &earnings.stamp_cost {
+                    <section class={Panel}>
+                        <h2>{t.earnings_stamp_title()}</h2>
+                        if saved { <Saved says={t.earnings_stamp_saved()} /> }
+                        <p>
+                            {t.earnings_stamp_counted(pilot::EarningsStampCounted {
+                                count: earnings.stamp_count,
+                                amount: dollars(t, cost),
+                            })}
+                        </p>
+                        if can_save {
+                            <Fold title={t.earnings_stamp_change()} note={None} open={!errors.is_empty()}>
+                                <StampForm t={t} typed={typed} errors={errors} action={at(days, offset)} />
+                                <p class={Muted}>{t.earnings_stamp_change_note()}</p>
+                            </Fold>
+                        }
+                    </section>
+                } else if can_save && (earnings.stamp_count > 0 || saved || !errors.is_empty()) {
+                    <section class={Panel}>
+                        <h2>{t.earnings_stamp_title()}</h2>
+                        if saved { <Saved says={t.earnings_stamp_stopped()} /> }
+                        if earnings.stamp_count > 0 { <p>{t.earnings_stamp_ask(earnings.stamp_count)}</p> }
+                        <StampForm t={t} typed={typed} errors={errors} action={at(days, offset)} />
+                    </section>
+                }
                 <h2>{t.earnings_sales()}</h2>
                 <ul class={Sales}>
                     for sale in &earnings.items {

@@ -1,4 +1,3 @@
-export { createPublicPresenceRequestApiClient } from "./support/request-support/api-client";
 export { loadPublicPolicyValues } from "./features/help/integrations/public-policy-values-client";
 export { resolveArticlePolicyValues } from "./features/help/domain/resolve-article-policy-values";
 export { resolvePublicPolicyArticle } from "./features/help/integrations/resolve-public-policy-article";

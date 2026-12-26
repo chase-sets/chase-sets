@@ -1,5 +1,6 @@
 import { useId, type SVGAttributes } from "react";
 
+/** The Chase Sets mark as a standalone SVG file that follows the reader's color scheme by itself. */
 export const chaseSetsLogoSvg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1254" height="1254" viewBox="0 0 1254 1254">
   <style>
@@ -49,6 +50,7 @@ export interface ChaseSetsLogoProps extends Omit<
   title?: string;
 }
 
+/** The Chase Sets mark as a React component, in the page's own colors or a fixed light or dark palette. */
 export function ChaseSetsLogo({
   colorMode = "auto",
   decorative = false,

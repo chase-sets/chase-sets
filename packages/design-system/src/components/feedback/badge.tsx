@@ -16,6 +16,7 @@ export interface BadgeProps extends Omit<HTMLAttributes<HTMLSpanElement>, "class
   variant?: BadgeVariant;
 }
 
+/** Short status or category label beside a title or value; it is text, never a control. */
 export function Badge({ children, tone = "neutral", variant = "soft", ...rest }: BadgeProps) {
   return (
     <span

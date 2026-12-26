@@ -310,6 +310,7 @@ import { createEbayDeletionKeyAuthority } from "./features/ebay-account-deletion
 import type { EbayAccountDeletionConfiguration } from "./features/ebay-account-deletion/domain/configuration";
 import { createSaleEarningsMcpHandlers } from "./features/sale-earnings/api/mcp";
 import { createSaleEarnings, type SaleEarningsPorts } from "./features/sale-earnings/api/runtime";
+import { createStampCost } from "./features/sale-earnings/api/stamp-cost";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
 
 const channelsContextManifest = contextManifest as BcContextManifest;
@@ -610,6 +611,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       marketplaceClamp: ports?.marketplaceChannelInboundClamp ?? { kind: "not-mounted" },
     });
     const ebayAccountDeletionReceipts = createEbayAccountDeletionRuntime(pool, ports.channelCredentialKeyring);
+    const stampCost = createStampCost(eventStore);
     const ebayOrders = createEbayOrderRuntime({
       db: pool,
       eventStore,
@@ -683,7 +685,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
         askShipTo: ebayOrders.shippingAddresses,
       }),
-      saleEarnings: createSaleEarnings(pool, ports),
+      saleEarnings: { ...createSaleEarnings(pool, ports, stampCost), saveStampCost: stampCost.save },
       tcgplayerOrders: createTcgplayerOrderRuntime({
         db: pool,
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),

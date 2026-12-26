@@ -45,6 +45,7 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   trailingIcon?: IconName;
 }
 
+/** Native button with the shared tones, sizes and icons; `loading` disables it, keeps its width and marks it busy. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   {
     children,
@@ -109,6 +110,7 @@ export interface LinkButtonProps extends Omit<AnchorHTMLAttributes<HTMLAnchorEle
   reloadDocument?: boolean;
 }
 
+/** Link that looks like a button, using the link component of `ChaseRoot` unless `reloadDocument` asks for a full page load. */
 export const LinkButton = forwardRef<HTMLAnchorElement, LinkButtonProps>(function LinkButton(
   { children, tone = "secondary", size = "md", leadingIcon, trailingIcon, block = false, reloadDocument, ...rest },
   ref,
@@ -147,6 +149,7 @@ export interface ButtonGroupProps extends Omit<HTMLAttributes<HTMLDivElement>, "
   children?: ReactNode;
 }
 
+/** Wrapping row of related buttons, exposed to assistive technology as one group. */
 export function ButtonGroup({ children, ...rest }: ButtonGroupProps) {
   return (
     <div {...rest} role="group" className="inline-flex flex-wrap items-center gap-3">
