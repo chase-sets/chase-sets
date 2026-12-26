@@ -208,7 +208,7 @@ fn credentials(headers: &HeaderMap) -> Credentials {
 /// The trace of the request being answered, for the events it stores: `attachActiveTraceContext`.
 fn trace() -> Option<Trace> {
     let mut trace = Trace::default();
-    for (name, value) in platform::telemetry::inject() {
+    for (name, value) in chase_sets_observability::inject() {
         match name {
             "traceparent" => {
                 let mut parts = value.split('-').skip(1).map(str::to_owned);
