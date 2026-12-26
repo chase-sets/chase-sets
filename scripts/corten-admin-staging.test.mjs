@@ -68,7 +68,8 @@ describe("Corten admin staging deployment", () => {
       // Then for reading eBay's application keys under the names GitHub holds them by (#8618).
       // Then for checking its rollback target before the restore point, through the same tested script as the capture.
       // Then for collecting its deploy's runtime values with the tested script staging uses.
-      "deploy-production": "a19db19cbda10ed9f717be461e8728571dd95a53b1994631b4c4ea71cf8d569f",
+      // Then for reporting its automated rollback through one tested script.
+      "deploy-production": "643a2f8807c42e53577473233cf92b13421a56026d1e922e18d39847d646c464",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.

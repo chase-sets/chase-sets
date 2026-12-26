@@ -291,7 +291,9 @@ type AttachPaymentProviderSessionCommand = Pick<PaymentCreatedEvent["data"], Pro
   Readonly<{
     type: "AttachPaymentProviderSession";
     attachedAt: string;
-    outcome: "pending" | "authorized" | "captured";
+    outcome: "pending" | "authorized" | "captured" | "failed" | "cancelled";
+    failureCode: string | null;
+    failureMessage: string | null;
   }>;
 
 type RejectPaymentProviderCreationCommand = Readonly<{
@@ -1028,29 +1030,33 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
         recipe,
         ...facts
       } = state.creation;
-      const { type, outcome, attachedAt, ...provider } = command;
+      const { type, outcome, attachedAt, failureCode, failureMessage, ...provider } = command;
       const attached: PaymentProviderSessionAttachedEvent = {
         type: "payments.payment.provider-session-attached.v1",
         data: { ...provider, paymentId: facts.paymentId, attachedAt },
       };
       const created: PaymentCreatedEvent = { type: "payments.payment-created", data: { ...facts, ...provider } };
       const next = evolvePayment(state, attached);
-      return [
-        attached,
-        created,
-        ...(outcome === "pending"
-          ? []
-          : decidePayment(
-              next,
-              outcome === "captured"
-                ? { type: "RecordPaymentCapture", processorStatus: provider.processorStatus, capturedAt: attachedAt }
-                : {
-                    type: "RecordPaymentAuthorization",
-                    processorStatus: provider.processorStatus,
-                    authorizedAt: attachedAt,
-                  },
-            )),
-      ];
+      const { processorStatus } = provider;
+      const attachedWith = (result: PaymentCommand) => [attached, created, ...decidePayment(next, result)];
+      switch (outcome) {
+        case "pending":
+          return [attached, created];
+        case "authorized":
+          return attachedWith({ type: "RecordPaymentAuthorization", processorStatus, authorizedAt: attachedAt });
+        case "captured":
+          return attachedWith({ type: "RecordPaymentCapture", processorStatus, capturedAt: attachedAt });
+        case "failed":
+          return attachedWith({
+            type: "RecordPaymentFailure",
+            processorStatus,
+            failureCode,
+            failureMessage,
+            failedAt: attachedAt,
+          });
+        case "cancelled":
+          return attachedWith({ type: "CancelPayment", cancelledAt: attachedAt });
+      }
     }
     case "RejectPaymentProviderCreation":
       assert(state.status === "provider-pending" && state.paymentId, "Payment creation is not pending.");
