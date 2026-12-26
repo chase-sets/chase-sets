@@ -918,11 +918,11 @@ async function executeAdmittedProductRound(
     const changed = plan.commandEntries.filter(
       (entry) => outcomesByListingId.get(entry.listing.listingId)?.outcome === "applied",
     ).length;
-    const unusedChanges = [...plan.allowedIds].filter((listingId) => {
-      const outcome = outcomesByListingId.get(listingId)?.outcome;
-      // An earlier run of this round may have changed a listing it reserved for, unless Marketplace says nothing did.
-      return plan.heldIds.has(listingId) ? outcome === "no_op" : outcome !== "applied";
-    }).length;
+    // What an earlier run of this round reserved stays used: that run may have changed the listing or put it back on
+    // sale, and no answer to this run rules that out.
+    const unusedChanges = [...plan.allowedIds].filter(
+      (listingId) => !plan.heldIds.has(listingId) && outcomesByListingId.get(listingId)?.outcome !== "applied",
+    ).length;
 
     const sourceFor = (listingId: string): RepricingPolicyListingTrace["marketSource"] => {
       const listing = plan.entries.find(({ listing }) => listing.listingId === listingId)?.listing;

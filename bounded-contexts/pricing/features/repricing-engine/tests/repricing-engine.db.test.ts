@@ -1583,18 +1583,18 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       expect(await changesUsed(pool)).toEqual([{ day: expect.any(String), changes: 1 }]);
     });
 
-    it("gives back only what Marketplace says did not change", async () => {
+    it("gives back nothing the first run reserved, whatever Marketplace answers the second", async () => {
       const pool = pools.pricing;
       await seedRound(pool, { listingPrices: ["8.00", "9.00", "10.00"] });
       await runAndStop(pool, "evt_synthetic_give_back", "after Marketplace changed the prices");
-      // A conflict or an error can hide the change the first run made.
+      // Each answer can hide a change the first run made; "no_op" hides a listing it put back on sale.
       const outcomes = { lst_policy_1: "no_op", lst_policy_2: "conflict", lst_policy_3: "error" } as const;
       await runAgain(
         pool,
         gateway((listingId) => outcomes[listingId as keyof typeof outcomes]),
       );
 
-      expect(await changesUsed(pool)).toEqual([{ day: expect.any(String), changes: 2 }]);
+      expect(await changesUsed(pool)).toEqual([{ day: expect.any(String), changes: 3 }]);
     });
 
     it("counts against the day it runs on when the first run was the day before", async () => {
