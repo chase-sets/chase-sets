@@ -19,6 +19,7 @@ import {
 } from "./platform-kubernetes-deployment.mjs";
 import { classifyChanges } from "./change-scope.mjs";
 import { assertRegistryWritable } from "./digitalocean-registry-gc-gate.mjs";
+import { CORTEN_HEALTH_URLS } from "./staging-live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -358,19 +359,16 @@ describe("Corten admin staging deployment", () => {
     const wait = steps.find(({ name }) => name === "Wait for staging ingress URLs");
     const smoke = steps.find(({ name }) => name === "Smoke check");
     // admin-corten serves admin.staging on every deploy, so neither check is gated.
-    expect(wait.run).toContain(`  "${url}"\n`);
-    expect(wait.run.split(url)).toHaveLength(2);
-    expect(smoke.run).toContain(
-      `node ./scripts/platform-ingress-wait.mjs \\\n  --attempts 1 \\\n  --expect-status 200 \\\n  --url "${url}"\n`,
-    );
-    expect(smoke.run.split(url)).toHaveLength(2);
+    // staging-live-hosts.test.mjs covers what the script does with this address in each step.
+    expect(CORTEN_HEALTH_URLS).toContain(url);
+    expect(wait.run).toContain('node scripts/staging-live-hosts.mjs wait "$GITHUB_WORKSPACE"');
+    expect(smoke.run).toContain('node scripts/staging-live-hosts.mjs smoke "$GITHUB_WORKSPACE"');
     for (const step of [wait, smoke]) {
       expect(step.env).not.toHaveProperty("ADMIN_APP");
       expect(step.run).not.toMatch(/ADMIN_APP/);
     }
     // The enforcing smoke runs the authenticated admin smoke against admin.staging.
     expect(smoke.env.SMOKE_REQUIRE_ADMIN).toBe("true");
-    expect(smoke.run).toContain('"https://${admin_domain}"');
     // The advisory step only reported which app served admin.staging, so it is gone with the switch.
     expect(steps.map(({ name }) => name)).not.toContain("Advisory Corten admin smoke");
   });
