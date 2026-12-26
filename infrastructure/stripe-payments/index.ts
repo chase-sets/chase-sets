@@ -1456,7 +1456,8 @@ export function createStripePaymentProcessorGateway(
     try {
       body = parseStripeResponse<T>(response, answer, options.paymentCreate ?? false, !!options.creationDispatch);
     } catch (error) {
-      // A refund creation that Stripe answered with an error keeps the closed fields of that answer.
+      // A refund creation that Stripe answered with an error keeps the closed fields of that answer,
+      // and the provider code the first error already carries.
       if (init.method === "POST" && path === "/v1/refunds" && error instanceof ProviderAdapterError) {
         throw new ProcessorRefundRejectedError(
           error.category,
