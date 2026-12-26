@@ -10,6 +10,7 @@ use corten::{Href, Local};
 use platform::callout::Callout;
 use platform::{
     glyphs,
+    heading::SubTitle,
     ink_foil::{Density, FoilPanel},
     theme::gap_4,
     ui::{
@@ -1720,8 +1721,8 @@ fn ConflictResolution<'a>(t: Cat, row: &'a Candidate, manage: bool, action: &'a 
     let version = row.resolvable().filter(|_| manage);
     let count = t.wb_merge_conflicts_blocking(row.conflicts.blocking).to_string();
     html! {
-        <section class={(Edit, Resolve)} aria-labelledby={heading} data-catalog-merge-candidate-conflicts={&row.candidate_id}>
-            <h3 id={heading}>{t.wb_merge_conflict_resolution_title()}</h3>
+        <section class={Edit} aria-labelledby={heading} data-catalog-merge-candidate-conflicts={&row.candidate_id}>
+            <h3 id={heading} class={SubTitle {}}>{t.wb_merge_conflict_resolution_title()}</h3>
             <p class={Muted}>{t.wb_merge_conflict_resolution_description()}</p>
             <p><Pill text={&count} tone="danger" /></p>
             if !others.is_empty() {
@@ -2260,7 +2261,7 @@ fn EvidenceBody<'a>(t: Cat, detail: &'a EvidenceDetail) -> impl Render {
 fn EvidenceList<'a>(title: &'a str, items: &'a [String], empty: &'a str) -> impl Render {
     html! {
         <section class={EvidenceList}>
-            <h3>{title}</h3>
+            <h3 class={SubTitle {}}>{title}</h3>
             if items.is_empty() {
                 <p class={Muted}>{empty}</p>
             } else {

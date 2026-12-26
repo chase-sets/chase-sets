@@ -15,7 +15,7 @@ use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
-use platform::receipt::Receipt;
+use platform::{heading::PageTitle, receipt::Receipt};
 use serde::Serialize;
 
 use crate::{
@@ -287,7 +287,7 @@ async fn render(
                 <ReadAgain after={std::time::Duration::from_secs(2)} />
             };
             let view = html! {
-                <h1>{p.inventory_item_pending_title()}</h1>
+                <h1 class={PageTitle {}}>{p.inventory_item_pending_title()}</h1>
                 <p role="status">{p.inventory_item_pending()}</p>
             };
             return req.page(html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> });

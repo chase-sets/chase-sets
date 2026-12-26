@@ -15,7 +15,7 @@ use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
-    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -1604,7 +1604,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
             <ol class={Rules} data-repricing-policy-rules="true">
                 for (index, rule) in policy.rules.iter().enumerate() {
                     <li class={Card}>
-                        <h3 class={Strong}>{t.body_rule(&(index + 1).to_string())}</h3>
+                        <h3 class={SubTitle {}}>{t.body_rule(&(index + 1).to_string())}</h3>
                         <dl class={Pairs}>
                             for (key, value) in rule_summary(t, p, rule, screen.categories.as_deref()) {
                                 <div>

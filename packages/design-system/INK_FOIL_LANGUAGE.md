@@ -103,7 +103,8 @@ a card, which is the box already. Its rows stack under their own headings on a p
   such as a sheet or the state an order is in. `PartTitle` names a part, a panel or a list, and
   `SubTitle` a group inside one or an item of a list. `ReadingTitle` is the title of a public page
   that is read rather than worked in. In Corten they are classes from `platform::heading`. The
-  landing and Browse headlines are the brand's voice and keep a size of their own.
+  landing and Browse headlines are the brand's voice and keep a size of their own, so the guard's
+  count of page-sized headings goes down but never reaches zero.
 - A page's head is one part everywhere: an `Eyebrow` that says which area the page belongs to and
   never repeats the title, the title, and one short line on what the page is for, in a `HeadStack`.
   Its actions sit beside it in a `HeadRow` and drop below it on a phone. A work page's head has no

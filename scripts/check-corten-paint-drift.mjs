@@ -415,10 +415,18 @@ export function countLocalNotices(source) {
   ).length;
 }
 
-/** Counts the rules in which a page sets words in the headings' face itself, at a size of its own. */
+/**
+ * Counts the rules in which a page sizes a heading itself: they name the headings' face, or give a size
+ * to an `h1` to `h4`, which has that face already.
+ */
 export function countLocalHeadings(source) {
   const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
-  return [...rules.matchAll(/\{([^{}]*)\}/g)].filter(([, styles]) => /var\(--font-display\b/.test(styles)).length;
+  return [...rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+    ([, selector, styles]) =>
+      /var\(--font-display\b/.test(styles) ||
+      (/(?:^|[\s>+~])h[1-4](?![\w-])[^\s>+~,]*\s*(?:,|$)/.test(selector) &&
+        /(?:^|[;\s])font(?:-size)?\s*:/.test(styles)),
+  ).length;
 }
 
 /** Counts the rules in which a page mixes a gradient of its own instead of taking a surface role's. */

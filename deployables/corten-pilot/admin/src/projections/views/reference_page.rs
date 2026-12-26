@@ -3,7 +3,7 @@
 //! console read's diagnostics, each filtered as the console is, and the selected record's sheet.
 //! Read-only but for the sheet's repairs, which come back here. On a phone each table row is a block.
 use corten::prelude::*;
-use platform::ui::table::CellLabel;
+use platform::{heading::SubTitle, ui::table::CellLabel};
 use serde_json::{Map, Value};
 
 use super::{
@@ -366,7 +366,7 @@ fn Diagnostics<'a>(t: Ops, console: &'a Snapshot) -> impl Render {
         <div class={Panels}>
             for (title, rows) in [(t.projections_snapshot_diagnostics(), &snapshot), (t.projections_operation_diagnostics(), &operations)] {
                 <section class={Panel} aria-label={title}>
-                    <h3>{title}</h3>
+                    <h3 class={SubTitle {}}>{title}</h3>
                     <dl>
                         for (key, value) in rows {
                             <div>

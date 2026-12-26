@@ -394,16 +394,16 @@ describe("Corten paint drift guard", () => {
     const page = "deployables/corten-pilot/marketplace/src/views/page.css";
     const counts = collectLocalHeadingCounts({
       [page]:
-        "/* font: 600 1rem var(--font-display) */\n.title { font: 600 1.3rem/1.2 var(--font-display); }\n@media (width < 48rem) {\n  .name { font-family: var(--font-display, serif); }\n}\n.price { font-family: var(--font-mono); }",
+        "/* font: 600 1rem var(--font-display) */\n.title { font: 600 1.3rem/1.2 var(--font-display); }\n@media (width < 48rem) {\n  .name { font-family: var(--font-display, serif); }\n}\n.price { font-family: var(--font-mono); }\n.panel > h3 { margin: 0; font-size: 1rem; }\n.panel h3 { margin: 0; }\n.panel h3 small { font-size: 1rem; }",
       "deployables/corten-pilot/platform/src/page_title.css": ".page-title { font-family: var(--font-display); }",
     });
-    expect(counts).toEqual({ [page]: 2 });
-    expect(compareLocalHeadingCounts(counts, { [page]: 2 })).toEqual([]);
-    expect(compareLocalHeadingCounts(counts, { [page]: 3 })).toEqual([
-      `${page}: 2 heading rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    expect(counts).toEqual({ [page]: 3 });
+    expect(compareLocalHeadingCounts(counts, { [page]: 3 })).toEqual([]);
+    expect(compareLocalHeadingCounts(counts, { [page]: 4 })).toEqual([
+      `${page}: 3 heading rules, 4 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
     ]);
     expect(compareLocalHeadingCounts(counts, {})).toEqual([
-      `${page}: 2 heading rules, 0 allowed; use a size from platform::heading.`,
+      `${page}: 3 heading rules, 0 allowed; use a size from platform::heading.`,
     ]);
   });
 

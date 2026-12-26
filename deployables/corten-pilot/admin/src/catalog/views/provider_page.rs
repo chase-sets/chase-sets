@@ -8,7 +8,7 @@
 //! row a block of labelled lines.
 use corten::prelude::*;
 use platform::{
-    heading::{Eyebrow, HeadStack, SubTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, SubTitle},
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -170,7 +170,7 @@ pub fn ProviderPage<'a>(
             <header>
                 <div class={HeadStack {}}>
                     <p class={Eyebrow {}}>{t.pd_eyebrow()}</p>
-                    <h1 class={Words}>{key}</h1>
+                    <h1 class={PageTitle {}}>{key}</h1>
                     <p class={Muted}>{t.pd_description()}</p>
                 </div>
             </header>

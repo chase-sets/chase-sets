@@ -16,7 +16,7 @@ use corten_ui::{CopyButton, Tab as UiTab, TabGroup};
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{self, destructive, outline, primary},
-    heading::PartTitle,
+    heading::{PageTitle, PartTitle},
     theme::gap_3,
     ui::{
         badge::BadgeTone,
@@ -993,7 +993,7 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
             <span aria-current="page">{user}</span>
         </nav>
         <div class={Head}>
-            <h1>{&title}</h1>
+            <h1 class={PageTitle {}}>{&title}</h1>
         </div>
         <p class={Pills}>
             if active {

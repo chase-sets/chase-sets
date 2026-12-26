@@ -13,12 +13,15 @@
 //! The source options' Reload, Force refresh and Refresh all are forms that post to the pilot,
 //! which reads the options with that intent and lands back on the working set without it.
 use corten::prelude::*;
-use platform::ui::{
-    accordion::Accordion,
-    button::{Button, ButtonSize, ButtonVariant},
-    input::Input,
-    motion::{Effect, Motion},
-    select::Select,
+use platform::{
+    heading::SubTitle,
+    ui::{
+        accordion::Accordion,
+        button::{Button, ButtonSize, ButtonVariant},
+        input::Input,
+        motion::{Effect, Motion},
+        select::Select,
+    },
 };
 
 use super::integrations_page::Pill;
@@ -236,7 +239,7 @@ fn OptionsPanel<'a>(t: Cat, options: &'a SourceOptions, refresh: &'a str) -> imp
         <section class={Options} aria-labelledby="ctx-options" data-catalog-source-options-status={&options.status}>
             <div class={OptionsHead}>
                 <div>
-                    <h3 id="ctx-options">{t.wb_options_title()}</h3>
+                    <h3 id="ctx-options" class={SubTitle {}}>{t.wb_options_title()}</h3>
                     <p class={Muted}>{&line}</p>
                 </div>
                 <div class={Controls}>
