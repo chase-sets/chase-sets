@@ -48,10 +48,9 @@ const reviewedSites = {
   // Both calls read the literal main ref; the production workflow cannot create issues.
   ".github/workflows/platform-production-cluster-addons.yml": 2,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
-  ".github/workflows/platform-production.yml": 3,
+  ".github/workflows/platform-production.yml": 2,
   ".github/workflows/platform-registry-cleanup.yml": 1,
   ".github/workflows/platform-seed-packs-apply.yml": 2,
-  ".github/workflows/platform-staging-reset.yml": 1,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
   // Reads the production ref and the kept picture artifacts; its token cannot write.
   ".github/workflows/release-route-pictures.yml": 2,
@@ -109,10 +108,9 @@ const reviewedSiteContexts = {
     "75613c8838d7cdc0ec6d2326677e3740f3a88d38b01b98575a73e438a5fdf60e",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "e8c8db0eed7f72dcb661a9fc8545863eff4faa39346a53957b96164f57d821c4",
-  ".github/workflows/platform-production.yml": "d40d01011a7dbf17a393b5681a7d1edf783aaeb9d737da0851dc971846ec4762",
+  ".github/workflows/platform-production.yml": "cffe105373a5058ca478cd26e37ffd43eb23c0cf51ced76357c3439737406a7f",
   ".github/workflows/platform-registry-cleanup.yml": "c500979160961b98da3ecc8db439bba5370f5e3914f8ab784bebb2c88f562e71",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
-  ".github/workflows/platform-staging-reset.yml": "faba2302a5172c8c9b901b226c759a64cc28c51f54fb9d429be81565e877d6fe",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
   ".github/workflows/release-route-pictures.yml": "6a20472415d9f6ff1ea6f291615cf00f8879b00cc53e2a745c39760a0c863c3f",
