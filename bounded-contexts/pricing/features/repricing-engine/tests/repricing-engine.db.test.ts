@@ -2427,6 +2427,35 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     expect(marketplace.calls).toHaveLength(1);
   });
 
+  it("records the price freeze on every listing of a round too large for one event", async () => {
+    const pool = pools.pricing;
+    const { listingIds } = await seedRound(pool, { listingPrices: Array<string>(200).fill("8.00") });
+    const startedAt = new Date().toISOString();
+    for (let round = 1; round <= 2; round += 1)
+      await recordProductRoundDirection(pool, product, "up", launch, startedAt);
+    await runSignalRound(
+      pool,
+      "evt_large_freeze",
+      gateway(() => "applied"),
+    );
+
+    const { frozen_until: frozenAt } = (await readProductRoundState(pool, product))!;
+    expect(frozenAt).not.toBeNull();
+    const frozenUntil = new Date(frozenAt!).toISOString();
+    const evaluations = (await evaluationFacts(pool)).map(
+      ({ payload }) => payload as RepricingPolicyEvaluatedEvent["data"],
+    );
+    expect(evaluations.length).toBeGreaterThan(1);
+    for (const evaluation of evaluations) {
+      expect(evaluation.spiralBreaker).toEqual({ tripped: true, frozenUntil });
+      for (const trace of evaluation.listings)
+        expect(trace).toMatchObject({ flags: expect.arrayContaining(["spiral-breaker"]), frozenUntil });
+    }
+    expect(evaluations.flatMap(({ listings }) => listings.map(({ listingId }) => listingId)).sort()).toEqual(
+      [...listingIds].sort(),
+    );
+  });
+
   it("does not react to an unchanged daily estimate and enqueues each quiet product only once per drift-sweep day", async () => {
     const pool = pools.pricing;
     await seedRound(pool, { listingPrices: ["8.00"] });
