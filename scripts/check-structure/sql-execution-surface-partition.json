@@ -369,6 +369,7 @@
     "bounded-contexts/inventory/features/hold-collisions/api/runtime.ts",
     "bounded-contexts/inventory/features/hold-collisions/read-model/projection.ts",
     "bounded-contexts/inventory/features/holds/api/cleanup-authority.ts",
+    "bounded-contexts/inventory/features/holds/api/order-dispatch-workflow.ts",
     "bounded-contexts/inventory/features/holds/api/runtime.ts",
     "bounded-contexts/inventory/features/holds/read-model/projection.ts",
     "bounded-contexts/inventory/features/holds/read-model/queries.ts",

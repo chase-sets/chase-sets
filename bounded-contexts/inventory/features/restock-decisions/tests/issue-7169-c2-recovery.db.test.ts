@@ -187,7 +187,8 @@ describeDb("issue-7169-ac8-atomic-restock: PostgreSQL stock/decision/receipt", (
     }
     const workflow = subscriptions.find(
       (subscription) =>
-        subscription.handlers[producer === "cancelled" ? "ordering.order.cancelled" : "fulfillment.shipment.returned"],
+        subscription.projectionName ===
+        (producer === "cancelled" ? "inventory-order-reservation-workflow" : "inventory-fulfillment-restock-workflow"),
     )!;
     if (producer === "returned")
       await workflow.handlers["fulfillment.shipment.created"]!(

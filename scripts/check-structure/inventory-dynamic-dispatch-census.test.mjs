@@ -1017,8 +1017,9 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // Both ways to import a row share one function that creates or adjusts its stock (four retained callers became two).
     // Deleting the React inventory pages nothing served removed three retained callers.
     // Deleting the React channel pages removed their reader of a seller's storage locations (retained reader).
+    // A shipped order takes its units out of stock (retained hold reader).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      136, 123, 13,
+      137, 124, 13,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);

@@ -60,6 +60,14 @@
     "consumer": "Inventory command owner",
     "status": "cutover"
   },
+  "bounded-contexts/inventory/features/holds/api/order-dispatch-workflow.ts": {
+    "families": ["hold-read"],
+    "authority": "trusted Fulfillment event context; the seller comes from the shipment's own creation",
+    "attempt": "no mutation receipt; only an active order Hold is consumed, so a repeat changes nothing",
+    "read": "the Hold's own stream, scoped to the seller's account",
+    "consumer": "Fulfillment",
+    "status": "cutover"
+  },
   "bounded-contexts/inventory/features/holds/api/route.ts": {
     "families": ["hold-create", "hold-read", "hold-release"],
     "authority": "authenticated request actor/account; checkout targets require server authority",
