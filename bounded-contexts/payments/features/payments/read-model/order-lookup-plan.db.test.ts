@@ -99,6 +99,7 @@ describeDb("payment order lookup plan", () => {
       "pay_4244",
       "pay_4245",
       "pay_4246",
+      "pay_failed",
       "pay_unprojected",
     ]);
   });

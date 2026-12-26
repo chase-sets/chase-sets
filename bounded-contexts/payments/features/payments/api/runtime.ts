@@ -1625,7 +1625,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
   async function findCheckoutRecovery(params: Parameters<typeof checkoutRecoveryReference>[0]) {
     const firstReference = checkoutRecoveryReference(params);
     let reference = firstReference;
-    let ended: PaymentId | null = null;
     for (;;) {
       const named =
         (await getPaymentBySource(deps.db, checkoutRecoverySource, reference, params.accountId)) ??
@@ -1634,10 +1633,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         ? await loadExistingPaymentSnapshot(named.payment_id as PaymentId, params.accountId)
         : undefined;
       if (!payment || (payment.status !== "failed" && payment.status !== "cancelled")) {
-        return { reference, payment: payment ?? null, ended };
+        return { reference, payment: payment ?? null };
       }
-      ended = payment.payment_id as PaymentId;
-      reference = `${firstReference}:after:${ended}`;
+      reference = `${firstReference}:after:${payment.payment_id}`;
     }
   }
 
@@ -1646,12 +1644,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
    * money after the next payment did. Refuses while the processor cannot say that one is over.
    */
   async function closeDeclinedPayments(
-    params: Readonly<{ accountId: AccountId; orderIds: readonly OrderId[]; ended: PaymentId | null }>,
+    params: Readonly<{ accountId: AccountId; orderIds: readonly OrderId[]; buyerInline: boolean }>,
     context: EventStoreContext,
   ) {
-    const paymentIds = new Set<string>(params.ended ? [params.ended] : []);
+    const unknown = () => paymentCreationInProgress(params.buyerInline);
+    const paymentIds = new Set<string>();
     for (const orderId of params.orderIds) {
-      for (const id of await listPaymentIdsForOrderDeadline(deps.db, orderId, params.accountId)) paymentIds.add(id);
+      for (const id of await listPaymentIdsForOrderDeadline(deps.db, orderId, params.accountId, true))
+        paymentIds.add(id);
     }
     for (const id of paymentIds) {
       const { state } = await readPaymentState(id);
@@ -1663,12 +1663,10 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       if (!reference || payment.processor_payment_kind === "balance-credit") continue;
       const closure = await deps.processorGateway.closePayment(reference).catch(() => null);
       const result = closure && verifiedProviderResult(payment, closure.result);
-      if (!result) throw paymentCreationInProgress(false);
+      if (!result) throw unknown();
       if (hasNothingLeftToRecord(payment, result)) continue;
-      if (!closure.closed && result.outcome !== "captured") throw paymentCreationInProgress(false);
-      if ((await applyProviderPaymentResult(payment, result, context)).attention) {
-        throw paymentCreationInProgress(false);
-      }
+      if (!closure.closed && result.outcome !== "captured") throw unknown();
+      if ((await applyProviderPaymentResult(payment, result, context)).attention) throw unknown();
     }
   }
 
@@ -2720,6 +2718,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       }
       const retry = await findRetry();
       if (retry) return retry;
+      // A retried checkout payment closed them before it chose its name.
+      if (sourceContext !== checkoutRecoverySource) {
+        await closeDeclinedPayments({ accountId, orderIds, buyerInline: Boolean(confirmationTokenId) }, context);
+        const paidSince = await findRetry();
+        if (paidSince) return paidSince;
+      }
 
       const currencyCode = normalizeCurrencyCode(requestedCurrencyCode);
       const orders = await loadOrdersForNewPayment(deps.db, orderIds, accountId);
@@ -3069,7 +3073,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       };
       let recovery = await findCheckoutRecovery(names);
       if (!recovery.payment) {
-        await closeDeclinedPayments({ accountId: params.accountId, orderIds, ended: recovery.ended }, context);
+        await closeDeclinedPayments({ accountId: params.accountId, orderIds, buyerInline: false }, context);
         // One of them can turn out to be paid.
         recovery = await findCheckoutRecovery(names);
       }

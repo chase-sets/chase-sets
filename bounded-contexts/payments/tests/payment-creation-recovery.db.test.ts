@@ -209,6 +209,9 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     readIntent = () => {
       throw new Error("Unexpected PaymentIntent read");
     },
+    cancelIntent = () => {
+      throw new Error("Unexpected PaymentIntent cancellation");
+    },
     retrySession = () => {
       throw new Error("Unexpected retried Session request");
     },
@@ -226,6 +229,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     listSessions?: (query: URLSearchParams) => Response | Promise<Response>;
     readSession?: () => Response | Promise<Response>;
     readIntent?: () => Response | Promise<Response>;
+    cancelIntent?: () => Response | Promise<Response>;
     retrySession?: (id: string, expire: boolean) => Response | Promise<Response>;
     loopback?: string;
     balanceCreditResolver?: BalanceCreditResolver;
@@ -244,6 +248,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       if (init.method === "GET" && url.includes("/checkout/sessions?")) return listSessions(new URL(url).searchParams);
       if (init.method === "GET" && url.endsWith("/checkout/sessions/cs_synthetic_creation")) return readSession();
       if (init.method === "GET" && url.endsWith("/payment_intents/pi_syntheticCreation")) return readIntent();
+      if (url.endsWith("/payment_intents/pi_syntheticCreation/cancel")) return cancelIntent();
       const retried = /\/checkout\/sessions\/(cs_synthetic_retry_\d+)(\/expire)?$/.exec(url);
       if (retried) return retrySession(retried[1]!, Boolean(retried[2]));
       if (init.method === "GET" && url.endsWith("/charges/ch_synthetic_refunded"))
@@ -1131,6 +1136,8 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
 
   it.each(["alone", "after another payment started"] as const)("captures a declined payment %s", async (scenario) => {
     const failed = "payments.payment-failed";
+    let declinedStatus = "requires_payment_method";
+    const declinedIntent = () => Response.json({ id: "pi_syntheticCreation", status: declinedStatus });
     const { input, posts, services } = fixture({
       reply: (request) =>
         Response.json(
@@ -1140,7 +1147,11 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
             posts.length === 1 ? "pi_syntheticCreation" : "pi_syntheticNext",
           ),
         ),
-      readIntent: () => Response.json({ id: "pi_syntheticCreation", status: "requires_payment_method" }),
+      readIntent: declinedIntent,
+      cancelIntent: () => {
+        declinedStatus = "canceled";
+        return declinedIntent();
+      },
     });
     const reservations = async () =>
       (
@@ -1173,11 +1184,13 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       context,
     );
     expect(next).not.toBe(id);
+    // The next payment closed the declined one, so the processor has nothing left to capture for it.
+    expect(declinedStatus).toBe("canceled");
     await expect(services.processWebhook(signedCapture(id), context)).resolves.toMatchObject({
       ignored: true,
       failure_class: "handler-failure",
     });
-    expect(await history(id)).toEqual([created, attached, published, failed]);
+    expect(await history(id)).toEqual([created, attached, published, failed, "payments.payment-cancelled"]);
     expect(await reservations()).toEqual([
       { payment_id: id, status: "failed" },
       { payment_id: next, status: "active" },
@@ -1349,7 +1362,11 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       expect(posts).toHaveLength(1);
     });
 
-    it.each(["checkout-recovery", "checkout"])("closes a declined %s payment before making another", async (from) => {
+    it.each([
+      ["checkout-recovery", "shown"],
+      ["checkout", "shown"],
+      ["checkout", "not shown yet"],
+    ])("closes a declined %s payment before making another: %s", async (from, page) => {
       const { input, posts, services } = fixture({
         reply: (request) => {
           for (const session of sessions.values()) expect(session.status).toBe("expired");
@@ -1363,7 +1380,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
           ? await services.createAccountPayment(request, context)
           : await services.recoverCheckoutPayment(request, context);
       await decline(services, first);
-      await projectPayment(first);
+      if (page === "shown") await projectPayment(first);
       const { payment_id: next } = await services.recoverCheckoutPayment(request, context);
       expect(next).not.toBe(first);
       expect(posts).toHaveLength(2);
@@ -1393,6 +1410,30 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       else await expect(retry).resolves.toMatchObject({ payment_id: first.payment_id, status: "captured" });
       expect(posts).toHaveLength(1);
       expect(await history(first.payment_id)).toEqual([created, attached, published, failed, captured]);
+    });
+
+    it.each(["declined", "paid since"])("settles a payment that was %s when its buyer pays again", async (now) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => {
+          for (const session of sessions.values()) expect(session.status).toBe("expired");
+          return nextSession(request, posts.length);
+        },
+        retrySession,
+      });
+      const { sourceContext: _context, sourceReferenceId: _reference, ...request } = await input("0.00");
+      const first = await services.createAccountPayment(request, context);
+      await decline(services, first.payment_id);
+      if (now === "paid since")
+        Object.assign(sessions.get("cs_synthetic_retry_1")!, {
+          status: "complete",
+          payment_status: "paid",
+          amount_total: Math.round(Number(first.processor_amount) * 100),
+        });
+      const next = await services.createAccountPayment(request, context);
+      if (now === "declined") expect(next.payment_id).not.toBe(first.payment_id);
+      else expect(next).toMatchObject({ payment_id: first.payment_id, status: "captured" });
+      expect(posts).toHaveLength(now === "declined" ? 2 : 1);
+      expect((await history(first.payment_id)).at(-1)).toBe(now === "declined" ? cancelled : captured);
     });
 
     it.each([

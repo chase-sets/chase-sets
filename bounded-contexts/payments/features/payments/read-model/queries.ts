@@ -342,7 +342,7 @@ export async function getPaymentById(db: PgQueryable, paymentId: string): Promis
 
 /**
  * Payments of the order that were captured or that the processor could still capture, a declined one included.
- * `includeEnded` adds the cancelled ones and the ones whose creation was rejected.
+ * `includeEnded` adds the cancelled ones, the ones whose creation was rejected and a declined one without a page yet.
  */
 export async function listPaymentIdsForOrderDeadline(
   db: PgQueryable,
@@ -353,7 +353,8 @@ export async function listPaymentIdsForOrderDeadline(
   const result = await db.query<{ payment_id: string }>(
     `SELECT payment_id
      FROM payments_payment_creation_reservations
-     WHERE status = 'active' AND buyer_account_id = $2 AND order_ids ? $1
+     WHERE (status = 'active' OR ($4::boolean AND status = 'failed'))
+       AND buyer_account_id = $2 AND order_ids ? $1
      UNION
      SELECT payment.payment_id
      FROM payments_payment_orders AS link

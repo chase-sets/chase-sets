@@ -47,9 +47,11 @@ Stripe runtime configuration, webhook setup, smoke tests, and incident workflows
 `POST /api/marketplace/account/checkout/recover` names a payment after the buyer, orders, currency, wallet credit
 and payment method. If that payment is open, paid or its creation is uncertain, repeating the request finds it.
 If it failed, was refused or was cancelled, the next request starts one new payment named after the one that ended,
-so a buyer can retry while the orders can still be paid and the limits below allow it. Before it does, Payments closes
-the declined payments of those orders at the processor, because the buyer may still have one of their pages open. If the
-processor cannot say that one is over, the retry answers `payment_creation_in_progress` and starts nothing.
+so a buyer can retry while the orders can still be paid and the limits below allow it.
+
+Before Payments starts another payment for orders that already had one, here or through `POST .../account/payments`, it
+closes their declined payments at the processor, because the buyer may still have one of those pages open. If the
+processor cannot say that one is over, the request answers `payment_creation_in_progress` and starts nothing.
 
 ### Card-Decline Admission
 
