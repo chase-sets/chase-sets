@@ -4,7 +4,7 @@
 
 use std::f64::consts::LN_2;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
@@ -98,7 +98,7 @@ fn median_sell_days(
 }
 
 impl Views {
-    fn new(points: &[CurvePoint]) -> Result<Option<Self>> {
+    pub(crate) fn new(points: &[CurvePoint]) -> Result<Option<Self>> {
         let mut by_percentile = Vec::with_capacity(points.len());
         for point in points {
             let price = number::decimal(&point.price_amount)?;
@@ -215,7 +215,7 @@ pub struct Forecast {
     pub status: ForecastStatus,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ForecastStatus {
     Interpolated,

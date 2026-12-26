@@ -38,6 +38,10 @@ impl Cents {
         let cents = format!("{whole}{fraction:0<2}").parse();
         Self::new(cents.map_err(|_| Stop::Poison)?)
     }
+
+    pub fn count(self) -> i128 {
+        self.0
+    }
 }
 
 impl fmt::Display for Cents {
