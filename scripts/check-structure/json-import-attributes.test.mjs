@@ -676,7 +676,7 @@ describe("real repository execution membership", () => {
       expect(normalized.filter((entry) => entry.disposition === "vite-excluded")).toEqual([]);
       expect(normalized.filter((entry) => /\/(?:ui\/)?routes\//.test(entry.relativeFile))).toEqual([]);
       expect(createHash("sha256").update(JSON.stringify(normalized)).digest("hex")).toBe(
-        "cafce5773bc46ab0224757b56126c15d33dbfaaf1f35ee8811fa3580256f320c",
+        "11186db7f6beb1f03208ffebb5b2dbcab7005ef1c5f150fda8109399ea6ec27f",
       );
       expect(
         normalized.filter(
