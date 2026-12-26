@@ -1527,7 +1527,7 @@
     "runtime-support": {
       "classification": "support",
       "purpose": "Own the context-level Channels runtime service composition contract.",
-      "expectedConsumers": ["ebay-connection", "manual-sync", "tcgplayer-orders"]
+      "expectedConsumers": ["ebay-connection", "live-export-snapshot", "manual-sync", "tcgplayer-orders"]
     },
     "seed-support": {
       "classification": "support",

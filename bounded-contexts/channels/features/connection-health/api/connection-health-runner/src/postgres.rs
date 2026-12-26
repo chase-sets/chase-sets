@@ -1,3 +1,7 @@
+mod drift;
+
+pub use drift::{Standing, Told, submit_drift};
+
 use crate::{
     Connection, Invalid,
     health::{
@@ -104,6 +108,13 @@ pub(crate) const RESOLVE_ATTENTION: &str = "UPDATE channel_connection_attention 
       AND resolved_at IS NULL AND resolution_reason IS NULL
       AND EXISTS (SELECT 1 FROM channel_connection_health AS health WHERE health.connection_id=$1 AND health.account_id=$2
         AND health.reasons @> $7::text::jsonb) RETURNING connection_id";
+/// Why the differences that a `drift` reason was about are over, as their run
+/// recorded it.
+pub(crate) const DRIFT_OVER: &str =
+    "SELECT resolution FROM channel_reconciliation_attention_resolutions AS resolution
+     JOIN channel_reconciliation_state AS run ON run.connection_id=resolution.connection_id
+     WHERE run.account_id=$1 AND run.connection_id=$2 AND resolution.fingerprint=$3
+     ORDER BY resolution.run_generation DESC LIMIT 1";
 const HEAD: &str =
     "SELECT current_version FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
 
@@ -164,7 +175,7 @@ impl Job for ConnectorLiveness {
             return Err(Error::State);
         }
         let authority = authority(handler, connection).await?;
-        let policy = resolve(handler, &due.now).await?;
+        let policy = resolve(handler, &due.now).await?.ok_or(Error::Handler)?;
         let stored = health(handler, connection).await?;
         let open = stored.as_ref().and_then(|health| {
             let open = |r: &&Reason| r.reason_code == LIVENESS && r.state != State::Closed;
@@ -177,46 +188,50 @@ impl Job for ConnectorLiveness {
         else {
             return Ok(false);
         };
-        let opened = rows(handler, OPENED_FOR, &[&stream]).await?;
-        let Some(opened) = opened.first() else {
+        let Some((current, context)) = admitted(handler, connection, &stream).await? else {
             return Ok(false);
         };
-        let context = Context {
-            audit: Audit {
-                performed_by_user_id: "usr_system".into(),
-                for_account_id: opened.try_get(1).map_err(state)?,
-                tenant_id: opened.try_get(0).map_err(state)?,
-            },
-            trace_id: None,
-            span_id: None,
-            parent_span_id: None,
-            trace_state: None,
-        };
-        // The stream owns admission: its projection may still be behind it.
-        let current = Connection::fold(&handler.target_stream(&stream).await?)?;
-        if current.id != *connection
-            || current.account != context.audit.for_account_id
-            || !identity(&current.id)
-            || !identity(&current.account)
-        {
-            return Err(Error::Handler);
-        }
         if !happened(&observation, now_ms)? || !observed(current.status) {
             return Ok(false);
         }
-        let mut submission = Submission {
-            now: &due.now,
-            connection: &current,
-            context: &context,
-            policy: &policy,
-            health: match stored {
-                Some(health) => health,
-                None => Health::create(handler, &current, &policy.revision).await?,
-            },
-        };
-        submission.reevaluate(handler).await?;
-        submission.submit(handler, &observation).await
+        let mut health =
+            Health::judged(handler, current, context, policy, stored, &due.now).await?;
+        health.submit(handler, &observation).await
     }
+}
+
+/// The Connection its locked stream tells of, and whom its facts are for. None for a
+/// stream without any.
+async fn admitted(
+    handler: &Handler<'_>,
+    connection: &str,
+    stream: &str,
+) -> Result<Option<(Connection, Context)>, Error> {
+    let opened = rows(handler, OPENED_FOR, &[&stream]).await?;
+    let Some(opened) = opened.first() else {
+        return Ok(None);
+    };
+    let context = Context {
+        audit: Audit {
+            performed_by_user_id: "usr_system".into(),
+            for_account_id: opened.try_get(1).map_err(state)?,
+            tenant_id: opened.try_get(0).map_err(state)?,
+        },
+        trace_id: None,
+        span_id: None,
+        parent_span_id: None,
+        trace_state: None,
+    };
+    // The stream owns admission: its projection may still be behind it.
+    let current = Connection::fold(&handler.target_stream(stream).await?)?;
+    if current.id != connection
+        || current.account != context.audit.for_account_id
+        || !identity(&current.id)
+        || !identity(&current.account)
+    {
+        return Err(Error::Handler);
+    }
+    Ok(Some((current, context)))
 }
 
 struct Resolved {
@@ -224,32 +239,41 @@ struct Resolved {
     revision: String,
 }
 
+/// Whether the health policy in force at `at` can be read. Where it cannot, nothing
+/// can be told to health, which `Health::open` refuses.
+pub async fn policy_readable(handler: &Handler<'_>, at: &str) -> Result<bool, Error> {
+    Ok(resolve(handler, at).await?.is_some())
+}
+
 /// `resolveChannelHealthPolicy`. The table's lock keeps the document in force
-/// from changing before the decision made with it commits.
-async fn resolve(handler: &Handler<'_>, at: &str) -> Result<Resolved, Error> {
+/// from changing before the decision made with it commits. None for a document that
+/// is refused.
+async fn resolve(handler: &Handler<'_>, at: &str) -> Result<Option<Resolved>, Error> {
     let lock = handler.prepare(LOCK_POLICY).await?;
     handler.execute(&lock, &[]).await?;
     let Some(document) = handler.active_document(Policy::KEY, at).await? else {
-        return Ok(Resolved {
+        return Ok(Some(Resolved {
             policy: Policy::LAUNCH,
             revision: revision(None, &Policy::LAUNCH),
-        });
+        }));
     };
     let found = rows(handler, POLICY_SOURCE, &[&document.id]).await?;
     let row = found.first().ok_or(Error::State)?;
     let event: Option<String> = row.try_get(2).map_err(state)?;
-    let policy = Policy::decode(document.value)?;
+    let (Ok(policy), Some(event)) = (Policy::decode(document.value), event) else {
+        return Ok(None);
+    };
     let source = Source {
         document: document.id,
         from: document.effective_from,
         until: row.try_get(0).map_err(state)?,
         updated: row.try_get(1).map_err(state)?,
-        event: event.ok_or(Error::Handler)?,
+        event,
     };
-    Ok(Resolved {
+    Ok(Some(Resolved {
         policy,
         revision: revision(Some(&source), &policy),
-    })
+    }))
 }
 
 async fn authority(handler: &Handler<'_>, connection: &str) -> Result<Authority, Error> {
@@ -277,14 +301,14 @@ async fn authority(handler: &Handler<'_>, connection: &str) -> Result<Authority,
 }
 
 /// A connection's stored health. Its state follows from its reasons.
-struct Health {
+struct Stored {
     policy_revision: String,
     evaluation_generation: i64,
     reasons: Vec<Reason>,
     observed_at: Option<String>,
 }
 
-impl Health {
+impl Stored {
     async fn create(
         handler: &Handler<'_>,
         connection: &Connection,
@@ -326,13 +350,13 @@ impl Health {
     }
 }
 
-async fn health(handler: &Handler<'_>, connection: &str) -> Result<Option<Health>, Error> {
+async fn health(handler: &Handler<'_>, connection: &str) -> Result<Option<Stored>, Error> {
     let found = rows(handler, HEALTH, &[&connection]).await?;
     let Some(row) = found.first() else {
         return Ok(None);
     };
     let reasons: String = row.try_get(2).map_err(state)?;
-    let health = Health {
+    let health = Stored {
         policy_revision: row.try_get(0).map_err(state)?,
         evaluation_generation: row.try_get(1).map_err(state)?,
         reasons: Reason::list(&reasons)?,
@@ -344,23 +368,114 @@ async fn health(handler: &Handler<'_>, connection: &str) -> Result<Option<Health
     Ok(Some(health))
 }
 
-/// One observation of a connection whose stream and health are locked.
-struct Submission<'a> {
-    now: &'a str,
-    connection: &'a Connection,
-    context: &'a Context,
-    policy: &'a Resolved,
-    health: Health,
+/// The health of a connection, which this transaction holds together with the
+/// connection's stream (`transact`).
+pub struct Health {
+    now: String,
+    connection: Connection,
+    context: Context,
+    policy: Resolved,
+    stored: Stored,
 }
 
-impl Submission<'_> {
+/// What another job of Channels learned about a connection.
+pub struct Seen<'a> {
+    /// The reason it opens or closes, which is also the kind of its source. Never
+    /// `drift`.
+    pub reason: &'a str,
+    pub work: String,
+    pub attempt: i64,
+    pub fingerprint: String,
+    pub outcome: Outcome,
+}
+
+impl Health {
+    /// Takes the health of an account's connection at `now`. None while it may not
+    /// change: the connection is paused or ended (`healthTransitionAllowed`).
+    pub async fn open(
+        handler: &mut Handler<'_>,
+        account: &str,
+        connection: &str,
+        now: &str,
+    ) -> Result<Option<Self>, Error> {
+        let stream = format!("channels.connection-{connection}");
+        rows(handler, LOCK_STREAM, &[&stream]).await?;
+        let found = admitted(handler, connection, &stream).await?;
+        let (current, context) = found
+            .filter(|(current, _)| current.account == account)
+            .ok_or(Error::Handler)?;
+        if !observed(current.status) {
+            return Ok(None);
+        }
+        let policy = resolve(handler, now).await?.ok_or(Error::Handler)?;
+        let stored = health(handler, connection).await?;
+        Self::judged(handler, current, context, policy, stored, now)
+            .await
+            .map(Some)
+    }
+
+    /// Its stored health, which it is given if it has none, under the policy in force.
+    async fn judged(
+        handler: &mut Handler<'_>,
+        connection: Connection,
+        context: Context,
+        policy: Resolved,
+        stored: Option<Stored>,
+        now: &str,
+    ) -> Result<Self, Error> {
+        let stored = match stored {
+            Some(stored) => stored,
+            None => Stored::create(handler, &connection, &policy.revision).await?,
+        };
+        let mut health = Self {
+            now: now.into(),
+            connection,
+            context,
+            policy,
+            stored,
+        };
+        health.reevaluate(handler).await?;
+        Ok(health)
+    }
+
+    /// What it was last told about one reason.
+    pub fn reason(&self, code: &str) -> Option<&Reason> {
+        self.stored.reasons.iter().find(|r| r.reason_code == code)
+    }
+
+    /// Submits the one result an attempt has (`submitObservation`), as of the time
+    /// this was opened. None where it is refused, which changes nothing: health knows
+    /// of a result of this attempt or a later one, or of something that happened later.
+    pub async fn observe(
+        &mut self,
+        handler: &mut Handler<'_>,
+        seen: Seen<'_>,
+    ) -> Result<Option<Observation>, Error> {
+        let observation = Observation {
+            schema_version: "ChannelHealthObservation/v1".into(),
+            source_kind: seen.reason.into(),
+            source_work_id: seen.work,
+            source_attempt: seen.attempt,
+            result_ordinal: 1,
+            policy_revision: self.stored.policy_revision.clone(),
+            evaluation_generation: self.stored.evaluation_generation,
+            connection_id: self.connection.id.clone(),
+            reason_code: seen.reason.into(),
+            fingerprint: seen.fingerprint,
+            outcome: seen.outcome,
+            occurred_at: self.now.clone(),
+        };
+        let accepted = self.submit(handler, &observation).await?;
+        Ok(accepted.then_some(observation))
+    }
+
     /// Judges the open reasons again once the policy has changed.
     async fn reevaluate(&mut self, handler: &mut Handler<'_>) -> Result<(), Error> {
-        if self.health.policy_revision == self.policy.revision {
+        if self.stored.policy_revision == self.policy.revision {
             return Ok(());
         }
         let failures = self.failures(handler).await?;
-        let before = std::mem::take(&mut self.health.reasons);
+        let before = std::mem::take(&mut self.stored.reasons);
         let judge = |reason: &Reason| {
             Reason {
                 trailing_failures: trailing(&failures, &reason.reason_code, reason.generation),
@@ -368,13 +483,13 @@ impl Submission<'_> {
             }
             .evaluate(&self.policy.policy)
         };
-        self.health.reasons = before.iter().map(judge).collect();
-        self.health.policy_revision = self.policy.revision.clone();
-        self.health.evaluation_generation += 1;
-        self.health.save(handler, &self.connection.id).await?;
-        for (before, after) in before.iter().zip(&self.health.reasons) {
+        self.stored.reasons = before.iter().map(judge).collect();
+        self.stored.policy_revision = self.policy.revision.clone();
+        self.stored.evaluation_generation += 1;
+        self.stored.save(handler, &self.connection.id).await?;
+        for (before, after) in before.iter().zip(&self.stored.reasons) {
             if before.state != after.state {
-                self.publish(handler, after, self.now).await?;
+                self.publish(handler, after, &self.now).await?;
             }
         }
         Ok(())
@@ -404,8 +519,7 @@ impl Submission<'_> {
             }
         }
         let code = &seen.reason_code;
-        let previous = self.health.reasons.iter().find(|r| r.reason_code == *code);
-        let previous = previous.cloned();
+        let previous = self.reason(code).cloned();
         if let Some(previous) = &previous {
             let moved = previous.fingerprint != seen.fingerprint;
             if millis(&seen.occurred_at)? < millis(&previous.last_occurred_at)?
@@ -445,19 +559,19 @@ impl Submission<'_> {
         let failures = trailing(&self.failures(handler).await?, code, generation);
         let reason = Reason::observe(previous.as_ref(), seen, failures, policy);
 
-        self.health.reasons.retain(|r| r.reason_code != *code);
-        self.health.reasons.push(reason.clone());
-        self.health
+        self.stored.reasons.retain(|r| r.reason_code != *code);
+        self.stored.reasons.push(reason.clone());
+        self.stored
             .reasons
             .sort_by(|a, b| a.reason_code.cmp(&b.reason_code));
-        let later = match &self.health.observed_at {
+        let later = match &self.stored.observed_at {
             Some(at) => millis(at)? > millis(&seen.occurred_at)?,
             None => false,
         };
         if !later {
-            self.health.observed_at = Some(seen.occurred_at.clone());
+            self.stored.observed_at = Some(seen.occurred_at.clone());
         }
-        self.health.save(handler, &self.connection.id).await?;
+        self.stored.save(handler, &self.connection.id).await?;
         let same = |before: &Reason| {
             before.generation == reason.generation && before.state == reason.state
         };
@@ -482,17 +596,22 @@ impl Submission<'_> {
         .map_err(state)
     }
 
-    /// `recordAttentionHealthTransition`, then the health fact. A reason closes
-    /// here only because its connector came back or its pairing changed.
+    /// `recordAttentionHealthTransition`, then the health fact.
     async fn publish(
         &self,
         handler: &mut Handler<'_>,
         reason: &Reason,
         at: &str,
     ) -> Result<(), Error> {
-        let Connection { id, account, .. } = self.connection;
+        let Connection { id, account, .. } = &self.connection;
         let holds = text(&[reason])?;
-        let resolution = "recovered-automatically";
+        let mut resolution = "recovered-automatically".to_owned();
+        if reason.state == State::Closed && reason.reason_code == "drift" {
+            let over: [&(dyn ToSql + Sync); 3] = [account, id, &reason.fingerprint];
+            if let Some(row) = rows(handler, DRIFT_OVER, &over).await?.first() {
+                resolution = row.try_get(0).map_err(state)?;
+            }
+        }
         let fact = |kind, version: &str, resolution: Option<&str>, resolved: Option<&str>| {
             let payload = json!({
                 "schemaVersion": version,
@@ -536,7 +655,7 @@ impl Submission<'_> {
                 let event = fact(
                     kind,
                     "ChannelAttentionResolved/v1",
-                    Some(resolution),
+                    Some(&resolution),
                     Some(&reason.last_occurred_at),
                 );
                 self.append(handler, &attention, event).await?;
@@ -575,7 +694,9 @@ impl Submission<'_> {
             Some(row) => row.try_get(0).map_err(state)?,
             None => 0,
         };
-        handler.append(self.context, stream, loaded, &[event]).await
+        handler
+            .append(&self.context, stream, loaded, &[event])
+            .await
     }
 }
 

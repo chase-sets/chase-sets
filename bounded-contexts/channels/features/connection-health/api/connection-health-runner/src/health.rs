@@ -108,7 +108,16 @@ pub fn revision(source: Option<&Source>, policy: &Policy) -> String {
         policy.consecutive_failure_threshold,
         policy.failure_budget_count,
     );
-    let hash = Sha256::digest(hashed.as_bytes());
+    hashed_as(&hashed)
+}
+
+/// `healthDigest`: the name of some work, or of what failed, that health knows it by.
+pub fn health_digest(of: &Value) -> String {
+    hashed_as(&js::stringify(of))
+}
+
+fn hashed_as(text: &str) -> String {
+    let hash = Sha256::digest(text.as_bytes());
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

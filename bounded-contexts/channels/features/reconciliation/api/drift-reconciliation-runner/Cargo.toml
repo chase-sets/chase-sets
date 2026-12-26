@@ -1,0 +1,45 @@
+[package]
+name = "chase-sets-channels-drift-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-connection-health-runner/native-postgres",
+  "chase-sets-channels-desired-state-runner/native-postgres",
+  "chase-sets-channels-live-export-snapshot-runner/native-postgres",
+  "chase-sets-channels-observation-retry-runner/native-postgres",
+  "chase-sets-channels-sync-run-runner/native-postgres",
+  "chase-sets-channels-tcgplayer-order-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chrono",
+  "dep:tokio",
+  "dep:tokio-postgres",
+  "dep:url",
+]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# Records whether a connection's Live evidence can be used, and says whether its health holds it.
+chase-sets-channels-connection-health-runner = { path = "../../../connection-health/api/connection-health-runner" }
+# What each listing's channel should show now, and one more operation to send it.
+chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner" }
+# The identity a TCGplayer listing goes by.
+chase-sets-channels-live-export-snapshot-runner = { path = "../../../live-export-snapshot/api/live-export-snapshot-runner" }
+chase-sets-channels-observation-retry-runner = { path = "../../../order-fulfillment-observations/integrations/observation-retry-runner" }
+# Checks that a stored sync run still has the members it was recorded with.
+chase-sets-channels-sync-run-runner = { path = "../../../tcgplayer-csv/read-model/sync-run-runner" }
+# Reads the orders the seller's extension sent.
+chase-sets-channels-tcgplayer-order-runner = { path = "../../../tcgplayer-orders/api/tcgplayer-order-runner" }
+serde = { version = "1", features = ["derive"] }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1", "with-chrono-0_4"] }
+tokio = { version = "1", features = ["rt", "macros"], optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "channels_drift_reconciliation_parity"
+required-features = ["native-postgres"]

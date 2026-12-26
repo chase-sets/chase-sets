@@ -606,6 +606,10 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("support-evidence-operation-cleanup", true)).toBe(2);
     // And the grants.
     expect(nativeDispatchPassSessions("auth.agent-webhook-dispatcher", true)).toBe(3);
+    // Channels, control, Inventory and Marketplace. The drift job works in Channels alone.
+    expect(nativeDispatchPassSessions("channels-tcgplayer-orders", true)).toBe(4);
+    expect(nativeDispatchPassSessions("channels-live-export-snapshots", true)).toBe(4);
+    expect(nativeDispatchPassSessions("channels-drift-reconciliation", true)).toBe(2);
     // The recovery shares the projections' admission.
     expect(nativeDispatchPassSessions("auth.agent-grant-revocation-recovery", true)).toBe(0);
     // These only queue work for Google, so they pass under the host's own admission.
