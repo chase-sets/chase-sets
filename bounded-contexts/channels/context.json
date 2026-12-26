@@ -1071,27 +1071,21 @@
       "surfaces": [
         "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST H37d33f864e3f#1",
         "api-client:bounded-contexts/channels/features/ebay-connection/api/provider.ts:POST Hf6e71f145cf7#1",
-        "api-client:bounded-contexts/channels/features/ebay-connection/ui/api-client.ts:POST H547d4165826d#1",
         "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /callback",
         "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /declined",
         "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /start",
-        "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/setup",
-        "post-form:bounded-contexts/channels/features/ebay-connection/ui/connection-journey.tsx:Hb08a81ecfd73#1",
-        "post-form:bounded-contexts/channels/features/ebay-connection/ui/connection-journey.tsx:Hb08a81ecfd73#2",
-        "post-form:bounded-contexts/channels/features/ebay-connection/ui/seller-setup.tsx:Hb08a81ecfd73#1"
+        "api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/setup"
       ],
       "visibleDestination": {
         "routeId": "channels-ebay-connection",
-        "description": "OAuth callbacks return only the committed connection identity. Seller setup returns its committed selection and active status. The journey reads locked binding, current selection and event-stream state directly, not an asynchronous projection."
+        "description": "OAuth callbacks return only the committed connection identity. Seller setup returns its committed selection and active status. The connection page reads locked binding, current selection and event-stream state directly, not an asynchronous projection."
       },
       "proof": {
-        "authoritativeResponse": "Start returns a single-use consent redirect, not connected status. Callback and composed disconnect commit before the journey can render pending setup or terminal disconnected. Setup selection, baseline event and guarded activation commit together before returning active. Failed commits return failure, never success.",
+        "authoritativeResponse": "Start returns a single-use consent redirect, not connected status. Callback and composed disconnect commit before the page can render pending setup or terminal disconnected. Setup selection, baseline event and guarded activation commit together before returning active. Failed commits return failure, never success.",
         "tests": [
           "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-seller-binding.db.test.ts",
           "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-credential-custody-law.db.test.ts",
-          "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-connection-journey.test.tsx",
-          "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-setup-selection.db.test.ts",
-          "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-setup-page.test.tsx"
+          "bounded-contexts/channels/features/ebay-connection/tests/ebay-sandbox-setup-selection.db.test.ts"
         ]
       }
     },
@@ -1174,8 +1168,7 @@
       "risk": "important",
       "strategy": "fresh-read",
       "surfaces": [
-        "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /",
-        "post-form:bounded-contexts/channels/features/connections/ui/connection-pages.tsx:Hb08a81ecfd73#1"
+        "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /"
       ],
       "visibleDestination": {
         "routeId": "channels-connection-detail",
@@ -1184,7 +1177,7 @@
         "readModelTables": ["channel_connections"],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "The create receipt follows the redirect; the detail loader renders loading while the connection projection catches up."
+          "behavior": "The create receipt follows the redirect; the connection page says it is still updating while the connection projection catches up."
         }
       }
     },
@@ -1196,15 +1189,14 @@
       "surfaces": [
         "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/drift/:channelListingId/accept",
         "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/drift/:channelListingId/repush",
-        "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/listing-differences",
-        "post-form:bounded-contexts/channels/features/reconciliation/ui/drift-panel.tsx:Hb08a81ecfd73#1"
+        "api-route:bounded-contexts/channels/features/reconciliation/api/route.ts:POST /:connectionId/listing-differences"
       ],
       "visibleDestination": {
         "routeId": "channels-connection-detail",
-        "description": "The existing detail child shows the committed decision snapshot and reloads account-qualified rows, attention and operation log."
+        "description": "The decision returns its committed snapshot, and the listing differences page says what was decided."
       },
       "proof": {
-        "authoritativeResponse": "The real decision transaction returns its revision and operation identity. The form stays disabled during submission and revalidation; uncertainty retains the exact request, and conflicts require explicit refresh. Accepted/requested copy never asserts enqueue, application or health.",
+        "authoritativeResponse": "The real decision transaction returns its revision and operation identity, and a stale revision is refused. The answer never asserts enqueue, application or health.",
         "tests": [
           "bounded-contexts/channels/features/reconciliation/tests/channel-reconciliation-runtime.db.test.ts"
         ]
@@ -1216,42 +1208,16 @@
       "risk": "important",
       "strategy": "optimistic-with-correction",
       "surfaces": [
-        "api-route:bounded-contexts/channels/features/connection-attention/api/route.ts:POST /:connectionId/attention/resolve",
-        "post-form:bounded-contexts/channels/features/connection-attention/ui/health-panel.tsx:H1abed2c1c746#1"
+        "api-route:bounded-contexts/channels/features/connection-attention/api/route.ts:POST /:connectionId/attention/resolve"
       ],
       "visibleDestination": {
         "routeId": "channels-connection-detail",
-        "description": "Attention resolution redirects to the account-scoped combined query without changing manual or health producer state."
+        "description": "Attention resolution changes neither manual nor health producer state; no page offers it today."
       },
       "proof": {
-        "correction": "The form retains its generation until the guarded write succeeds; stale writes return 409 and a visible error. Successful redirects revalidate the same query. No optimistic dismissal is made.",
+        "correction": "The write is guarded by the generation it was made at; stale writes return 409, and the next read shows what stands. No optimistic dismissal is made.",
         "tests": [
-          "bounded-contexts/channels/features/connection-attention/tests/channel-attention-lifecycle.db.test.ts",
-          "bounded-contexts/channels/features/connection-attention/tests/channel-connection-health-panel-states.test.tsx"
-        ]
-      }
-    },
-    {
-      "id": "channels.connector-pairing-command-snapshots",
-      "owner": "channels",
-      "risk": "critical",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "post-form:bounded-contexts/channels/features/connector-feed/ui/pairing-panel.tsx:Hb08a81ecfd73#1",
-        "post-form:bounded-contexts/channels/features/connector-feed/ui/pairing-panel.tsx:Hb08a81ecfd73#2",
-        "route-action:bounded-contexts/channels/features/connections/ui/account-channels-connection-route-adapter.tsx"
-      ],
-      "visibleDestination": {
-        "routeId": "channels-connection-detail",
-        "description": "Pairing actions return the committed one-use code or redirect to a current authority read; no optimistic paired status or last-seen is invented."
-      },
-      "proof": {
-        "authoritativeResponse": "Code creation returns the committed pairing identity and expiry. Unpair compares identity/revision before cleanup and the loader revalidates from the locked connection and pairing state. Malformed pairing DTOs render unavailable.",
-        "tests": [
-          "bounded-contexts/channels/features/connector-feed/tests/connector-pairing-lifecycle.db.test.ts",
-          "bounded-contexts/channels/features/connector-feed/tests/connector-pairing-surface.test.tsx",
-          "bounded-contexts/channels/features/connector-feed/tests/connector-contracts.test.ts",
-          "deployables/platform-api/__tests__/connector-mount-gate-isolation.db.test.ts"
+          "bounded-contexts/channels/features/connection-attention/tests/channel-attention-lifecycle.db.test.ts"
         ]
       }
     },
@@ -1331,20 +1297,14 @@
       "surfaces": [
         "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /:id/pause",
         "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /:id/activate",
-        "post-form:bounded-contexts/channels/features/connections/ui/connection-pages.tsx:Hb08a81ecfd73#2",
         "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /:id/resume",
-        "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /:id/disconnect",
-        "api-client:bounded-contexts/channels/support/request-support/api-client.ts:POST H542755c24d1e#1",
-        "api-client:bounded-contexts/channels/support/request-support/api-client.ts:POST H376260d5a0a2#1",
-        "api-client:bounded-contexts/channels/support/request-support/api-client.ts:POST Hbf9d7d3f0bab#1",
-        "post-form:bounded-contexts/channels/features/connections/ui/connection-pages.tsx:Hbd7dd2c17dad#1",
-        "route-action:bounded-contexts/channels/features/connections/ui/account-channels-connection-route-adapter.tsx"
+        "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /:id/disconnect"
       ],
       "visibleDestination": {
         "description": "Each public Channel Connection mutation returns the committed aggregate snapshot without waiting for or rereading the asynchronous projection. The seller connection list/detail UI renders only that committed snapshot: no optimistic status or action-set change is invented before the response resolves."
       },
       "proof": {
-        "authoritativeResponse": "The route maps CommandExecutionResult.state directly to the closed public DTO for writes and accepted no-ops; the detail route action returns the same committed connection to the page, which re-renders its status badge and allowed-action set from that value alone.",
+        "authoritativeResponse": "The route maps CommandExecutionResult.state directly to the closed public DTO for writes and accepted no-ops; the connection page draws its status badge and allowed-action set from that value alone.",
         "tests": [
           "bounded-contexts/channels/features/connections/tests/channel-connection-http-contract.test.ts",
           "bounded-contexts/channels/features/connections/tests/channel-connection-command-snapshot-responses.test.ts"
@@ -1352,26 +1312,22 @@
       }
     },
     {
-      "id": "channels.publication-configuration-optimistic-correction",
+      "id": "channels.publication-configuration-command-snapshots",
       "owner": "channels",
       "risk": "important",
-      "strategy": "optimistic-with-correction",
+      "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/channels/features/listing-composition/api/request-client.ts:POST H129678891adc#1",
-        "api-client:bounded-contexts/channels/features/listing-composition/api/request-client.ts:PUT H16a1fa6d9680#1",
         "api-route:bounded-contexts/channels/features/listing-composition/api/route.ts:POST /:connectionId/mappings/:dimension/:sourceKey/decision",
         "api-route:bounded-contexts/channels/features/listing-composition/api/route.ts:PUT /:connectionId/settings",
-        "api-route:bounded-contexts/channels/features/listing-composition/api/route.ts:PUT /:connectionId/shipped-message",
-        "post-form:bounded-contexts/channels/features/listing-composition/ui/publication-pages.tsx:H8d7b1af0483d#1",
-        "post-form:bounded-contexts/channels/features/listing-composition/ui/publication-pages.tsx:Hdedc9988f2e2#1"
+        "api-route:bounded-contexts/channels/features/listing-composition/api/route.ts:PUT /:connectionId/shipped-message"
       ],
       "visibleDestination": {
-        "description": "Publication settings and mapping forms retain submitted values in disabled forms with a pending notice while the real data-router revalidates; a changed configuration stream version remounts the forms from authoritative loader data, while conflicts and command errors remain visible."
+        "description": "Publication settings, shipped message and mapping writes return the configuration stream version they reached. The channel sync page keeps its forms off with a pending notice until its read reaches that version; conflicts and refusals stay visible beside what was typed."
       },
       "proof": {
-        "correction": "Both forms keep loader-owned expectedStreamVersion. The post-write action-data handoff retains the command streamVersion and latest submitted settings or matching mapping target for display only. A lower projection version retains disabled detail forms under the pending notice and bounded revalidation until the account-scoped API result reaches the written version; the applied-version render identity remounts uncontrolled forms, and conflicts and command failures remain visible.",
+        "authoritativeResponse": "Each write is made at the expectedStreamVersion the page read and returns the streamVersion it committed; a stale version is refused with 409 and writes nothing.",
         "tests": [
-          "bounded-contexts/channels/features/listing-composition/tests/channel-publication-blocking-reason-surface.test.tsx"
+          "bounded-contexts/channels/features/listing-composition/tests/channel-publication-configuration-commands.db.test.ts"
         ]
       }
     },
@@ -1401,33 +1357,6 @@
         "tests": [
           "bounded-contexts/channels/features/manual-sync/api/manual-sync-route.test.ts",
           "bounded-contexts/channels/features/manual-sync/api/manual-sync-runtime.test.ts",
-          "bounded-contexts/channels/features/manual-sync/domain/manual-sync-contracts.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "channels.manual-sync-panel-optimistic-correction",
-      "owner": "channels",
-      "risk": "critical",
-      "strategy": "optimistic-with-correction",
-      "surfaces": [
-        "post-form:bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx:H1abed2c1c746#1",
-        "post-form:bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx:Hb08a81ecfd73#1",
-        "post-form:bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx:Hb08a81ecfd73#2",
-        "post-form:bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx:Hb08a81ecfd73#3",
-        "post-form:bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx:Hb08a81ecfd73#4",
-        "post-form:bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx:Hb08a81ecfd73#5",
-        "route-action:bounded-contexts/channels/features/connections/ui/account-channels-connection-route-adapter.tsx"
-      ],
-      "visibleDestination": {
-        "routeId": "channels-connection-detail",
-        "description": "The connection page exposes only actions admitted by the exact loaded run revision, keeps action errors visible, and revalidates the account-scoped panel after successful writes."
-      },
-      "proof": {
-        "correction": "Successful run actions redirect to the same connection route so its authenticated loader replaces the panel with the latest producer revision; ingest returns its bounded receipt as action data while the route revalidates the panel; Staged-basis Compose refusals render ingest guidance, other failures render a canonical error banner, and stale or unlisted actions write nothing.",
-        "tests": [
-          "bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.test.tsx",
-          "bounded-contexts/channels/features/manual-sync/api/manual-sync-route.test.ts",
           "bounded-contexts/channels/features/manual-sync/domain/manual-sync-contracts.test.ts"
         ]
       }

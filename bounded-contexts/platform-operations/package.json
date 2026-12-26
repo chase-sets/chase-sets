@@ -16,7 +16,6 @@
     "./context": "./context.json",
     "./seed-support/*": "./support/seed-support/*.ts",
     "./server": "./server.ts",
-    "./web": "./web.ts",
     "./integration/link-intents": "./support/runtime-support/link-intents.ts"
   },
   "types": "./index.ts",
@@ -25,7 +24,6 @@
     "@chase-sets/bounded-context-module": "workspace:*",
     "@chase-sets/bounded-context-runtime": "workspace:*",
     "@chase-sets/customer-feedback": "workspace:*",
-    "@chase-sets/design-system": "workspace:*",
     "@chase-sets/event-core": "workspace:*",
     "@chase-sets/event-core-postgres": "workspace:*",
     "@chase-sets/http": "workspace:*",
@@ -42,16 +40,12 @@
     "@chase-sets/public-docs": "workspace:*",
     "@chase-sets/settlement": "workspace:*",
     "hono": "^4.13.28",
-    "react": "^19.2.5",
-    "react-router": "^7.18.5",
     "sharp": "^0.35.5"
   },
   "devDependencies": {
     "@chase-sets/typescript-compiler-api": "workspace:*",
-    "@testing-library/react": "^16.3.2",
-    "@testing-library/user-event": "^14.6.1",
-    "@vitejs/plugin-react": "^6.0.1",
-    "jsdom": "^29.0.2",
+    "react": "^19.2.5",
+    "react-router": "^7.18.5",
     "vitest": "^4.1.4"
   },
   "chaseSets": {

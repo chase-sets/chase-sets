@@ -98,7 +98,6 @@
     "bounded-contexts/platform-operations/features/platform-feedback/read-model/projection.ts": 4,
     "bounded-contexts/platform-operations/features/platform-feedback/read-model/queries.ts": 5,
     "bounded-contexts/platform-operations/features/platform-feedback/read-model/schema.ts": 1,
-    "bounded-contexts/platform-operations/features/platform-feedback/ui/platform-feedback-prompt.tsx": 5,
     "bounded-contexts/platform-operations/support/runtime-support/seed.ts": 4,
     "bounded-contexts/pricing/context.source.mjs": 1,
     "bounded-contexts/public-presence/context.source.mjs": 1,

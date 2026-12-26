@@ -111,7 +111,7 @@ the connector-client slice). `/account/channels` lists
 every Channel Connection and its status. After pairing completes elsewhere,
 confirm activation here: the connection's status reads `active` in the list
 rendered by
-`bounded-contexts/channels/features/connections/ui/connection-pages.tsx`. The
+`deployables/corten-pilot/marketplace/src/views/channels_page.rs`. The
 only connection actions exposed on this surface are `pause`, `resume`, and
 `disconnect` (the Channels API `allowedActions` response),
 posted as `intent` form values to `POST /api/channels/connections/:id/pause`,
@@ -266,7 +266,7 @@ substitute a scheduled pull, generic connector claim, or direct ingest.
 ### Manual-Sync Round Trip
 
 The Manual Sync Panel
-(`bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx`)
+(`ManualSync` in `deployables/corten-pilot/marketplace/src/views/channels_page.rs`)
 exposes the actions gated by `resolveManualSyncActions` in
 `bounded-contexts/channels/features/manual-sync/domain/contracts.ts`, keyed
 on the run's current state:
