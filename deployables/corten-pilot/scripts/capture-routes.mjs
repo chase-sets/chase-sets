@@ -79,12 +79,33 @@ async function visit(page, address, status = 200) {
   await settle(page);
 }
 
+/** Amounts that stand alone in a face other than the one figures have. One in a sentence or a control keeps its words' face. */
+function plainAmounts(page) {
+  return page.evaluate(() => {
+    const texts = document.createTreeWalker(document.querySelector("main"), NodeFilter.SHOW_TEXT);
+    const found = [];
+    while (texts.nextNode()) {
+      const text = texts.currentNode.data.trim();
+      if (!/^[-+\u2212]?\$\d[\d,]*(?:\.\d+)?$/.test(text)) continue;
+      const own = texts.currentNode.parentElement;
+      let box = own;
+      while (getComputedStyle(box).display === "inline") box = box.parentElement;
+      if (box.textContent.trim() !== text || own.closest("a, button, label, option, summary") || !own.checkVisibility())
+        continue;
+      if (!/mono/i.test(getComputedStyle(own).fontFamily.split(",")[0]))
+        found.push(`${text} in ${box.className || box.localName}`);
+    }
+    return found;
+  });
+}
+
 /** What must hold on every page, whatever it says. */
 async function checkFrame(page) {
   await expect(page.locator("main")).toHaveCount(1);
   await expect(page.locator("h1:visible")).toHaveCount(1);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert(overflow <= 1, `scrolls sideways by ${overflow}px`);
+  assert.deepEqual(await plainAmounts(page), [], "an amount on its own is in the design system's figure face");
 }
 
 const control = (page, name) =>

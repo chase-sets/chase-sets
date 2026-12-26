@@ -26,7 +26,7 @@ Do not rebuild `deployables/design-system-showcase` as the default answer to com
 - Primitive behavior layer: Base UI Shadcn-compatible primitives
 - Theme model: Chase Sets marketplace theme with light, dark, and system semantic tokens
 - Embedded surfaces: `embedded-surface-theme/v1` is the closed 34-slot neutral theme input; `resolveEmbeddedSurfaceTheme`, `embeddedSurfaceThemeSnapshot`, and `observeEmbeddedSurfaceTheme` read the nearest theme scope. The contract and host chrome do not promise provider theme parity or require provider-specific appearance mapping.
-- Typography: IBM Plex Sans with tabular numerals for price, rating, quantity, fee, and total displays
+- Typography: Space Grotesk for headings, IBM Plex Sans for text and controls, and IBM Plex Mono with tabular numerals for a price, rating, quantity, fee, or total that stands alone ([Ink & Foil Language](./INK_FOIL_LANGUAGE.md#typography-and-data))
 - Motion runtime: Motion for React, configured centrally through `ChaseRoot`
 
 ## Prop Vocabulary
@@ -197,6 +197,8 @@ No page of the Corten apps may write a raw color: `check:corten-paint-drift`
 refuses one in admin, marketplace, and public views. Only the platform's copies
 of the kit still hold some, in a budget that may only go down. The same check
 keeps the surface roles in React, Corten, and `INK_FOIL_LANGUAGE.md` the same.
+It also counts the rules in which a page draws its own button, notice or heading
+size; `CORTEN_PAINT_BUDGET.json` holds those counts, and they may only go down too.
 
 ## Motion
 

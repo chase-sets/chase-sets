@@ -50,29 +50,6 @@
   min-height: 2.75rem;
   width: auto;
 }
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height);
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 0.875rem;
-  text-decoration: none;
-}
-.remove {
-  margin-left: var(--space-2);
-}
 /* The game before a category's name: read first, but the name is what stands out. */
 .lead {
   color: var(--color-text-secondary);
@@ -84,18 +61,6 @@
 }
 .choose p {
   margin: 0;
-}
-.chip[aria-current] {
-  border-color: var(--color-primary);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-@media (hover: hover) {
-  .chip:hover {
-    border-color: var(--color-primary);
-    background: var(--color-primary-soft);
-    color: var(--color-primary);
-  }
 }
 .filter-bar {
   display: flex;
@@ -266,26 +231,16 @@
   gap: var(--space-4);
   min-width: 0;
 }
-.hero .chips {
+/* The games are one row that scrolls, so the picture under them stays in the first screen. */
+.hero > ul {
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: thin;
   padding: var(--space-1);
   margin: calc(-1 * var(--space-1));
 }
-.hero .chip {
-  gap: var(--space-2);
-  min-height: var(--control-height);
-  font-weight: 600;
-  border: 0;
-  background: var(--color-surface-2);
-  padding-inline: var(--space-4);
+.hero > ul a {
   white-space: nowrap;
-}
-.hero .chip[aria-current] {
-  background: var(--color-text);
-  color: var(--color-background);
-  box-shadow: var(--shadow-sm);
 }
 .badges {
   display: flex;
@@ -426,10 +381,6 @@
   align-content: start;
   min-width: 0;
 }
-.results-title {
-  margin: 0;
-  font: 600 1.25rem/1.2 var(--font-display);
-}
 
 /* A bottom sheet on phones, a full tablet dialog and an in-page desktop rail. */
 .filters {
@@ -463,8 +414,6 @@
   .filters-head .filters-title {
     align-self: center;
     grid-row: 2;
-    font-size: 1.375rem;
-    letter-spacing: -0.035em;
   }
   .filters-head .close {
     grid-column: 2;
@@ -510,10 +459,6 @@
   padding: var(--space-4);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
-}
-.filters-title {
-  margin: 0;
-  font: 600 1.125rem/1.2 var(--font-display);
 }
 .close {
   justify-self: start;
@@ -722,10 +667,6 @@
   gap: var(--space-3);
   justify-items: start;
   padding: var(--space-6) 0;
-}
-.empty-title {
-  margin: 0;
-  font: 600 1.25rem/1.2 var(--font-display);
 }
 .actions {
   display: flex;

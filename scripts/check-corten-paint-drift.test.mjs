@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkChosenFill,
+  checkFigureFace,
   checkLocalBadges,
+  checkLocalChips,
   checkLocalPhoneSummaries,
   checkQuietOpeners,
   checkSemanticPaintFiles,
@@ -9,9 +12,11 @@ import {
   checkSurfaceRoles,
   checkTouchHover,
   collectLocalButtonCounts,
+  collectLocalHeadingCounts,
   collectLocalNoticeCounts,
   compareCortenPaintCounts,
   compareLocalButtonCounts,
+  compareLocalHeadingCounts,
   compareLocalNoticeCounts,
   countPaintLiterals,
 } from "./check-corten-paint-drift.mjs";
@@ -199,6 +204,72 @@ describe("Corten paint drift guard", () => {
     ]);
   });
 
+  it("holds a page's filter pills to the platform's chip", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/search_page.css";
+    expect(
+      checkLocalChips({
+        [page]: ".chips {\n  display: flex;\n}\n/* .chip is the platform's */",
+        "deployables/corten-pilot/platform/src/ui/chip.css": ".chip { display: inline-flex; }",
+      }),
+    ).toEqual([]);
+    expect(checkLocalChips({ [page]: ".row {\n  gap: 0;\n}\n.chip:hover {\n  color: green;\n}" })).toEqual([
+      `${page}:4: draw .chip with platform::ui::chip::Chip instead of a page's own rule.`,
+    ]);
+  });
+
+  it("keeps a button's solid fill off what is only chosen", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/search_page.css";
+    expect(
+      checkChosenFill({
+        [page]: [
+          '.tab[aria-current="page"] { background: var(--color-primary-soft); }',
+          '.option[aria-selected="true"] { background: var(--color-surface); }',
+          '.steps [aria-current="step"]::before { background: var(--primary); }',
+          '.step[aria-current="step"] .number { background: var(--color-primary); }',
+          '.tab[aria-current="page"]::after { background: var(--color-primary); }',
+          ".pick:has(input:checked) { background: var(--color-primary-soft); }",
+          ".buy { background: var(--color-primary); }",
+        ].join("\n"),
+      }),
+    ).toEqual([]);
+    expect(
+      checkChosenFill({
+        [page]: [
+          ".row { gap: 0; }",
+          '.tab[aria-current="page"] { color: red; background: var(--color-primary); }',
+          '.page[aria-pressed="true"] { background-color: var(--primary); }',
+          '.option[aria-selected="true"] { background: var(--color-text); }',
+          ".pick:has(> input:checked) { background: var(--color-primary, #333); }",
+          ".tab.current { background: var(--color-primary); }",
+          '.steps [aria-current="step"], .tab[aria-current="page"] { background: var(--color-primary); }',
+        ].join("\n"),
+      }),
+    ).toEqual(
+      [2, 3, 4, 5, 6, 7].map(
+        (line) => `${page}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`,
+      ),
+    );
+  });
+
+  it("sets figures in the figure face and leaves words to the headings'", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/search_page.css";
+    expect(
+      checkFigureFace({
+        [page]: [
+          ".total { font: 600 1rem/1 var(--font-mono); font-variant-numeric: tabular-nums; }",
+          ".title { font: 600 1rem/1 var(--font-display); /* tabular-nums */ }",
+          ".facts { font-variant-numeric: tabular-nums; }",
+        ].join("\n"),
+      }),
+    ).toEqual([]);
+    const rule = ".total { font: 600 1rem/1 var(--font-display); font-variant-numeric: tabular-nums; }";
+    expect(checkFigureFace({ [page]: [rule, ".row { gap: 0; }", rule].join("\n") })).toEqual(
+      [1, 3].map(
+        (line) => `${page}:${line}: set a figure in --font-mono; words in --font-display need no tabular-nums.`,
+      ),
+    );
+  });
+
   it("holds the public site's statuses and tags to the kit's badge", () => {
     const page = "deployables/corten-pilot/public/src/views/home_page.css";
     expect(checkLocalBadges({ [page]: ".chip {\n  display: grid;\n}" })).toEqual([]);
@@ -289,6 +360,23 @@ describe("Corten paint drift guard", () => {
     ]);
     expect(compareLocalNoticeCounts(counts, {})).toEqual([
       `${page}: 2 notice rules, 0 allowed; use platform::callout::Callout.`,
+    ]);
+  });
+
+  it("lets the headings pages size themselves only go down", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/page.css";
+    const counts = collectLocalHeadingCounts({
+      [page]:
+        "/* font: 600 1rem var(--font-display) */\n.title { font: 600 1.3rem/1.2 var(--font-display); }\n@media (width < 48rem) {\n  .name { font-family: var(--font-display, serif); }\n}\n.price { font-family: var(--font-mono); }",
+      "deployables/corten-pilot/platform/src/page_title.css": ".page-title { font-family: var(--font-display); }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalHeadingCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalHeadingCounts(counts, { [page]: 3 })).toEqual([
+      `${page}: 2 heading rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    ]);
+    expect(compareLocalHeadingCounts(counts, {})).toEqual([
+      `${page}: 2 heading rules, 0 allowed; use a size from platform::heading.`,
     ]);
   });
 });

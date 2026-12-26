@@ -2,7 +2,7 @@
 //! the element defaults and the fonts.
 use corten::{Component, prelude::*};
 use corten_ui::{Toast, Toaster};
-use platform::{buttons::primary, chart::TimeSeries, surface::Surface, theme, ui::toasts::Toasts};
+use platform::{buttons::primary, chart::TimeSeries, heading::PageTitle, surface::Surface, theme, ui::toasts::Toasts};
 
 use crate::{app::url, text::MarketMsg};
 
@@ -41,6 +41,7 @@ pub use welcome_page::{WaveStatus, WelcomePage};
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::numeric_value::NumericValue,
+    platform::heading::PageTitle,
     platform::ink_foil::FoilPanel,
     Surface,
     theme::PageCanvas,
@@ -49,6 +50,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::icon::Icon,
     platform::ui::button::Button,
     platform::ui::badge::Badge,
+    platform::ui::chip::Chip,
     platform::ui::alert::Alert,
     platform::callout::Callout,
     platform::ui::orientation::OrientationRail,
@@ -256,7 +258,7 @@ fn NotFound<'a>(t: MarketMsg, title: &'a str, text: &'a str, detail: Option<&'a 
     html! {
         <div class={Narrow}>
             <div class={Empty}>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{text}</p>
                 if let Some(detail) = detail {
                     <pre class={Detail}>{detail}</pre>

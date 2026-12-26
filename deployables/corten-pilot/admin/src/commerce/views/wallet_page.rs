@@ -11,9 +11,11 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::PartTitle,
     ui::{
         badge::BadgeTone,
         button::Button,
+        chip::{Chip, Chips},
         table::{CellLabel, Table as KitTable, TableLayout, TableNumeric},
     },
 };
@@ -162,7 +164,7 @@ fn Ask<'a, C: Render>(
                 if !adjustment.is_empty() {
                     <input type="hidden" name={f.adjustment_id} value={adjustment}>
                 }
-                <h3>{title}</h3>
+                <h3 class={PartTitle {}}>{title}</h3>
                 <p class={Muted}>{description}</p>
                 {children}
                 <div class={Buttons}>
@@ -313,11 +315,11 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
         let reasons = REASONS.map(|r| (r, reason_label(t, r)));
         let explanation = if form.reason() == DETAIL_REQUIRED { t.wa_flow_explanation_required() } else { t.wa_flow_explanation_optional() };
         <section class={Card} aria-labelledby="wallet-request">
-            <h2 class={Heading} id="wallet-request">{t.ww_request_adjustment()}</h2>
+            <h2 class={PartTitle {}} id="wallet-request">{t.ww_request_adjustment()}</h2>
             <ol class={Steps}>
                 for (number, (step, description, state)) in steps.iter().enumerate() {
                     if *state == "current" {
-                        <li class={(Step, Current)} aria-current="step">
+                        <li class={Step} aria-current="step">
                             <span class={Number}>{number + 1}</span>
                             <span><span class={Strong}>{*step}</span><span class={Muted}>{*description}</span></span>
                         </li>
@@ -531,7 +533,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
         <div class={Page}>
             <crate::views::PageHeader eyebrow={t.ww_settlement()} title={title} description={&reference} />
             <section class={Card} aria-labelledby="wallet-balance">
-                <h2 class={Heading} id="wallet-balance">{t.ww_balance()}</h2>
+                <h2 class={PartTitle {}} id="wallet-balance">{t.ww_balance()}</h2>
                 <div class={Figures}>
                     <Figure label={t.ww_available()} value={money_display(t, &w.available_balance_amount, &w.currency_code)} />
                     <Figure label={t.ww_pending()} value={money_display(t, &w.pending_balance_amount, &w.currency_code)} />
@@ -556,7 +558,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                 <Request t={t} screen={screen} sign_in={&sign_in} />
             }
             <section class={Card} aria-labelledby="wallet-history">
-                <h2 class={Heading} id="wallet-history">{t.ww_adjustment_history()}</h2>
+                <h2 class={PartTitle {}} id="wallet-history">{t.ww_adjustment_history()}</h2>
                 if screen.catching_up {
                     <div class={Callout::INFO} role="status">
                         <p class={Strong}>{t.ww_projection_catching_up_title()}</p>
@@ -566,13 +568,9 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                 if let Some(refusal) = unlisted {
                     <Refused t={t} refusal={refusal} sign_in={&sign_in} />
                 }
-                <nav class={Filters} aria-label={t.ww_status()}>
+                <nav class={Chips {}} aria-label={t.ww_status()}>
                     for (status, href, on) in &filters {
-                        if *on {
-                            <a class={small::primary()} href={href} aria-current="page">{status_label(t, status)}</a>
-                        } else {
-                            <a class={small::outline()} href={href}>{status_label(t, status)}</a>
-                        }
+                        <a class={Chip {}} href={href} aria-current={on.then_some("page")}>{status_label(t, status)}</a>
                     }
                 </nav>
                 if screen.adjustments.is_empty() {
@@ -687,7 +685,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                 <Pager t={t} label={t.ww_adjustment_history()} previous={previous} next={next} />
             </section>
             <section class={Card} aria-labelledby="wallet-ledger">
-                <h2 class={Heading} id="wallet-ledger">{t.ww_ledger()}</h2>
+                <h2 class={PartTitle {}} id="wallet-ledger">{t.ww_ledger()}</h2>
                 if screen.ledger.is_empty() {
                     <div class={Empty}>
                         <p class={Strong}>{t.ww_no_ledger_title()}</p>

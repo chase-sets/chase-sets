@@ -35,6 +35,7 @@ use crate::{
 use platform::{
     callout::Callout,
     glyphs,
+    heading::{PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -155,7 +156,7 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                         <Icon glyph={glyphs::STORE} />
                         {t.page_seller()}
                     </p>
-                    <h1 class={Title}>{t.page_inventory_import()}</h1>
+                    <h1 class={PageTitle {}}>{t.page_inventory_import()}</h1>
                     if detail.is_none() {
                         <p class={Muted}>{t.page_upload_review_and_commit_csv()}</p>
                         <img class={Sorter} src={req.asset(crate::app::Static::SORTER_SVG)} width="520" height="340" alt="">
@@ -390,7 +391,7 @@ fn Summary<'a>(
             data-surface-role="imports-summary"
         >
             <div class={BatchHead}>
-                <h2 id="import-summary-title" class={PartTitle}>{t.page_batch_summary()}</h2>
+                <h2 id="import-summary-title" class={PartTitle {}}>{t.page_batch_summary()}</h2>
                 <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{state}</span>
             </div>
             <dl class={Figures}>
@@ -440,7 +441,7 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
             aria-labelledby="import-upload-title"
             data-surface-role="imports-upload"
         >
-            <h2 id="import-upload-title" class={PartTitle}>{t.page_upload_csv()}</h2>
+            <h2 id="import-upload-title" class={PartTitle {}}>{t.page_upload_csv()}</h2>
             <form class={Upload} method="post" action={url::Imports::default()} enctype="multipart/form-data">
                 {SubmitKey::field(f.attempt)}
                 <div class={Pair}>
@@ -550,7 +551,7 @@ fn Review<'a>(
             aria-labelledby="import-review-title"
             data-surface-role="imports-review"
         >
-            <h2 id="import-review-title" class={PartTitle}>{t.page_review_batch()}</h2>
+            <h2 id="import-review-title" class={PartTitle {}}>{t.page_review_batch()}</h2>
             if let Some(first) = open.first() {
                 <div class={(Callout::WARNING, Attention)}>
                     <p class={Strong}>
@@ -862,7 +863,7 @@ fn LiveCheck<'a>(
             data-surface-role="imports-check"
         >
             <div class={BatchHead}>
-                <h2 id="import-check-title" class={PartTitle}>{p.imports_shadow_title()}</h2>
+                <h2 id="import-check-title" class={PartTitle {}}>{p.imports_shadow_title()}</h2>
                 <span class={Small}>{p.imports_shadow_checked(&clock.moment(&shadow.captured_at))}</span>
             </div>
             <div class={Callout::INFO}>
@@ -1019,7 +1020,7 @@ fn Recent<'a>(t: ImportsMsg, p: Pilot, clock: Clock, batches: &'a [ImportBatch])
             aria-labelledby="import-recent-title"
             data-surface-role="imports-recent"
         >
-            <h2 id="import-recent-title" class={PartTitle}>{t.page_recent_imports()}</h2>
+            <h2 id="import-recent-title" class={PartTitle {}}>{t.page_recent_imports()}</h2>
             if batches.is_empty() {
                 <EmptyState title={t.page_no_imports_yet()}>
                     <p class={Muted}>{t.page_upload_csv_to_start()}</p>
@@ -1144,7 +1145,7 @@ fn FixDialog<'a>(
             on:corten:error={corten_ui::dialog::failed(event, target, said)}
         >
             <div class={DialogHead}>
-                <h2 id="import-fix-title" class={PartTitle}>{t.page_resolve_import_row(row.row_number)}</h2>
+                <h2 id="import-fix-title" class={PartTitle {}}>{t.page_resolve_import_row(row.row_number)}</h2>
                 <a ref={back} class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }} href={&close}>
                     {t.page_close()}
                 </a>

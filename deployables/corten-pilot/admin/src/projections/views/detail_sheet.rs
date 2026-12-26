@@ -10,6 +10,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::{LeadTitle, PartTitle},
     ui::table::{CellLabel, Table as KitTable, TableLayout},
 };
 use serde_json::Value;
@@ -322,7 +323,7 @@ pub(crate) fn DetailSheet<'a>(
         >
             <header class={Head}>
                 <div>
-                    <h2 id={ProjectionSheetTitleId}>{&shown.title}</h2>
+                    <h2 class={LeadTitle {}} id={ProjectionSheetTitleId}>{&shown.title}</h2>
                     <p>{t.projections_drawer_description()}</p>
                 </div>
                 <a ref={back} class={Close} href={&close} aria-label={t.projections_close_detail()}>"×"</a>
@@ -357,7 +358,7 @@ pub(crate) fn DetailSheet<'a>(
                 let problems = group_problems(console, group);
                 if !problems.is_empty() {
                     <section class={Problems} aria-labelledby="projections-group-problems">
-                        <h3 id="projections-group-problems">
+                        <h3 class={PartTitle {}} id="projections-group-problems">
                             {t.projections_blocked_streams()}" / "{t.projections_poison_events()}
                         </h3>
                         <ul>
@@ -414,7 +415,9 @@ fn Repairs<'a>(
                     </button>
                 </div>
                 <dialog id={RebuildGroupId} class={Confirm} aria-labelledby="projections-rebuild-group-title">
-                    <h3 id="projections-rebuild-group-title">{t.projections_confirm_rebuild_group_title()}</h3>
+                    <h3 class={PartTitle {}} id="projections-rebuild-group-title">
+                        {t.projections_confirm_rebuild_group_title()}
+                    </h3>
                     <p>
                         {t.projections_confirm_rebuild_group_description(crate::text::ops::ProjectionsConfirmRebuildGroupDescription { context: &g.target_context_name, projection: &g.projection_name })}
                     </p>
@@ -431,7 +434,9 @@ fn Repairs<'a>(
                     </form>
                 </dialog>
                 <dialog id={RebuildContextId} class={Confirm} aria-labelledby="projections-rebuild-context-title">
-                    <h3 id="projections-rebuild-context-title">{t.projections_confirm_rebuild_context_title()}</h3>
+                    <h3 class={PartTitle {}} id="projections-rebuild-context-title">
+                        {t.projections_confirm_rebuild_context_title()}
+                    </h3>
                     <p>{t.projections_confirm_rebuild_context_description(&g.target_context_name)}</p>
                     <p class={Muted}>{t.projections_confirm_rebuild_context_impact()}</p>
                     <form method="post" action={&rebuild_context}>

@@ -143,7 +143,7 @@ export const paymentsTermsPolicyArtifact: PublicPolicyArtifact<"payments-terms",
             assertion:
               "Checkout creates and records Orders before requesting Payment; neither Order creation nor Payment creation proves nonzero capture.",
             evidenceRef:
-              "bounded-contexts/checkout/features/sessions/api/route.ts:1430-1519; bounded-contexts/payments/features/payments/domain/domain.ts:1602-1616",
+              "bounded-contexts/checkout/features/sessions/api/route.ts:1430-1519; bounded-contexts/payments/features/payments/domain/domain.ts:1608-1622",
           },
         ],
         canonicalClaims: [

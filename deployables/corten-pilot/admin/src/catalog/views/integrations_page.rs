@@ -8,6 +8,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    heading::PageTitle,
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -1611,7 +1612,7 @@ pub(super) fn Shell<'a, C: Render>(t: Cat, back: Option<String>, counts: Counts<
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.wb_eyebrow()}</p>
-                    <h1>{t.wb_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.wb_title()}</h1>
                     <p class={Muted}>{t.wb_description()}</p>
                 </div>
                 if let Some(back) = &back {

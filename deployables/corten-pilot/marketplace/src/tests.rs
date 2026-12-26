@@ -6974,7 +6974,7 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
         "the market summary styles only its price: {html}"
     );
     assert!(page.contains("Best available listing $389.00 Card Vault \u{b7} 2 available"), "{page}");
-    assert!(html.contains("intent-links"), "the market intent rail has a named hierarchy hook: {html}");
+    assert!(html.contains("data-market-intents"), "the market intent rail has a named hierarchy hook: {html}");
     assert!(html.contains(r#"id="item-choice-intent-buy""#), "the current buy intent remains addressable: {html}");
     // The book: the buyable listings in the API's order, the lowest marked, the limit shown.
     assert!(page.contains("3 active listings"), "{page}");
@@ -9905,7 +9905,7 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
         assert!(!html.contains("Save search") && !html.contains("Save this search"), "{path}: {html}");
     }
     let chip = html
-        .split_once(r#"<a class="search-page__chip" href="/categories/singles-x1">"#)
+        .split_once(r#"<a class="chip__chip" href="/categories/singles-x1">"#)
         .and_then(|(_, rest)| rest.split_once("</a>"))
         .map(|(contents, _)| contents)
         .expect("the landing links to Singles");
@@ -17538,6 +17538,9 @@ async fn the_filters_and_pages_are_links_that_keep_each_other() {
     assert!(page.contains("Title: Base Set") && page.contains("Status: Paused") && page.contains("Page 2 of 3"), "{page}");
     assert_eq!(hrefs(&html, "Title: Base Set"), ["/account/listings?status=paused"]);
     assert_eq!(hrefs(&html, "Status: Paused"), ["/account/listings?search=Base%20Set"]);
+    for name in ["Remove Title: Base Set", "Remove Status: Paused"] {
+        assert_eq!(html.matches(&format!(r#"aria-label="{name}""#)).count(), 1, "{name}: {html}");
+    }
     assert_eq!(hrefs(&html, "Previous page"), ["/account/listings?status=paused&amp;search=Base%20Set"]);
     assert_eq!(hrefs(&html, "Next page"), ["/account/listings?status=paused&amp;search=Base%20Set&amp;offset=200"]);
     // The tiles choose the status and keep the search. The search has no second status control: it
@@ -18253,6 +18256,8 @@ async fn the_offer_matches_show_the_snapshot_and_each_match_with_its_actions() {
     ] {
         assert!(page.contains(words), "{words:?} in {page}");
     }
+    // The price has the figure's face and its unit the words'.
+    assert!(html.contains(r#"<span class="numeric-value__amount">$17.75</span> each"#), "{html}");
     // The title and Open (labelled with the buyer and the item) link each match.
     let mut links = hrefs(&html, "Pikachu");
     links.dedup();

@@ -11,7 +11,8 @@ use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
     chart::{self, Chart, TimeSeries},
-    numeric_value::MoneyDisplay,
+    heading::{PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -441,7 +442,7 @@ pub fn ItemDetail<'a>(
                     if let Some(blueprint) = &item.blueprint {
                         <p class={Eyebrow}>{&blueprint.name}</p>
                     }
-                    <h1 class={Title}>{&item.title}</h1>
+                    <h1 class={PageTitle {}}>{&item.title}</h1>
                     if let Some(subtitle) = &item.subtitle {
                         <p class={Subtitle}>{subtitle}</p>
                     }
@@ -648,7 +649,7 @@ fn Gallery<'a>(shots: &'a [Shot]) -> impl Render {
 fn Similar<'a>(t: ItemMsg, items: &'a [SimilarItem]) -> impl Render {
     html! {
         <section class={SimilarSection} aria-labelledby="similar-items">
-            <h2 class={CardTitle} id="similar-items">{t.similar_title()}</h2>
+            <h2 class={PartTitle {}} id="similar-items">{t.similar_title()}</h2>
             <ul class={SimilarGrid}>
                 for item in items {
                     <SimilarCard t={t} item={item} />
@@ -831,7 +832,12 @@ fn SalesRead<'a>(
     let label = t.panel_chart_label(title).to_string();
     html! {
         <dl class={KitStats { surface: StatsSurface::Cards }}>
-            <Stat label={t.panel_spread_label()} value={&spread} note={spread_note.as_deref()} tone={StatTone::Neutral} />
+            <Stat
+                label={t.panel_spread_label()}
+                value={html! { <StatValue value={&spread} /> }}
+                note={spread_note.as_deref()}
+                tone={StatTone::Neutral}
+            />
         </dl>
         for group in &groups {
             <section class={SalesGroup}>
@@ -841,19 +847,19 @@ fn SalesRead<'a>(
                 <dl class={KitStats { surface: StatsSurface::Cards }}>
                     <Stat
                         label={t.panel_last_sold_label()}
-                        value={&group.sold.0}
+                        value={html! { <StatValue value={&group.sold.0} /> }}
                         note={group.sold.1.as_deref()}
                         tone={StatTone::Neutral}
                     />
                     <Stat
                         label={t.panel_median30d_label()}
-                        value={&group.m30.0}
+                        value={html! { <StatValue value={&group.m30.0} /> }}
                         note={group.m30.1.as_str()}
                         tone={StatTone::Neutral}
                     />
                     <Stat
                         label={t.panel_median90d_label()}
-                        value={&group.m90.0}
+                        value={html! { <StatValue value={&group.m90.0} /> }}
                         note={group.m90.1.as_str()}
                         tone={StatTone::Neutral}
                     />
@@ -1077,7 +1083,11 @@ fn Intent<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
         analytics::railIntent(changed, market.as_str(), workflow, selection, screen.rail_viewer(), "desktop_rail")
     };
     html! {
-        <nav class={(SegmentedLinks { width: SegmentedWidth::Fill }, IntentLinks)} aria-label={t.page_choose_market_intent()}>
+        <nav
+            class={SegmentedLinks { width: SegmentedWidth::Fill }}
+            aria-label={t.page_choose_market_intent()}
+            data-market-intents
+        >
             <a
                 id={(ItemChoiceId, "-intent-buy")}
                 data-keep-place
@@ -1137,7 +1147,7 @@ fn Selector<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
     html! {
         if let Some(schema) = schema {
             <section class={Card} id={SelectOptionsId} aria-labelledby="choose-options">
-                <h2 class={CardTitle} id="choose-options">{t.page_choose_options()}</h2>
+                <h2 class={PartTitle {}} id="choose-options">{t.page_choose_options()}</h2>
                 for dimension in active_dimensions(schema, picks) {
                     <DimensionChoice t={t} screen={screen} address={address} slug={slug} dimension={dimension} />
                 }
@@ -1407,7 +1417,7 @@ fn Rail<'a>(
     };
     html! {
         <section class={(Card, RailCard)} aria-labelledby="rail-title">
-            <h2 class={CardTitle} id="rail-title">{title}</h2>
+            <h2 class={PartTitle {}} id="rail-title">{title}</h2>
             if let Some(l) = listing {
                 <p class={Price}>{&listing_price(t, l)}</p>
                 <p class={Muted}>
@@ -2329,7 +2339,7 @@ fn MarketBook<'a>(t: ItemMsg, clock: Clock, screen: &'a ItemScreen, address: &'a
     });
     html! {
         <section class={BookSection} id="market-book-section" aria-labelledby={MarketBookId}>
-            <h2 class={CardTitle} id={MarketBookId}>{t.page_market_book()}</h2>
+            <h2 class={PartTitle {}} id={MarketBookId}>{t.page_market_book()}</h2>
             <BookLinks t={t} address={address} slug={slug} />
             match book {
                 Book::Listings => {
@@ -2680,7 +2690,7 @@ fn RefDialog<'a>(t: ItemMsg, reference: &'a Reference) -> impl Render {
         <dialog class={RefDialog} id={&id} aria-labelledby={&title}>
             <div class={RefHead}>
                 <div>
-                    <h2 class={CardTitle} id={&title}>{&reference.name}</h2>
+                    <h2 class={PartTitle {}} id={&title}>{&reference.name}</h2>
                     <p class={Muted}>{&kind}</p>
                 </div>
                 <button type="button" class={(outline(), RefClose)} command="close" commandfor={&id}>

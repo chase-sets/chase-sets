@@ -4,10 +4,13 @@
 //! JavaScript; its list and page buttons keep the prices typed.
 use corten::{i18n::Currency, prelude::*};
 use platform::{
+    buttons::outline,
     callout::Callout,
     glyphs,
+    heading::{PageTitle, PartTitle, SubTitle},
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
+        chip::{Chip, Chips},
         icon::Icon,
     },
 };
@@ -70,7 +73,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
                     <Icon glyph={glyphs::CHEVRON_LEFT} />
                     {p.unlisted_stock_back()}
                 </a>
-                <h1 class={Title}>{p.unlisted_stock_title()}</h1>
+                <h1 class={PageTitle {}}>{p.unlisted_stock_title()}</h1>
             </header>
             <div role="status">
                 match screen.notice {
@@ -111,7 +114,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
                 }
                 (Some(StockReviewStatus::Completed), Some(review)) => {
                     <div class={Summary}>
-                        <h2 class={PartTitle}>{p.unlisted_stock_done(review.views.listed.items)}</h2>
+                        <h2 class={PartTitle {}}>{p.unlisted_stock_done(review.views.listed.items)}</h2>
                         <p><a href={url::SellerListings::default()}>{p.unlisted_stock_see_listings()}</a></p>
                     </div>
                     <NotKept p={p} screen={screen} />
@@ -127,7 +130,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
                 }
                 _ => {
                     <div class={Summary}>
-                        <h2 class={PartTitle}>{p.unlisted_stock_count(unlisted)}</h2>
+                        <h2 class={PartTitle {}}>{p.unlisted_stock_count(unlisted)}</h2>
                         if screen.manage {
                             <Start hint={p.unlisted_stock_start_hint()} label={p.unlisted_stock_start()} quiet={false} />
                         } else {
@@ -145,7 +148,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
 fn Working<'a>(p: Pilot, title: &'a str, done: u64, total: u64) -> impl Render {
     html! {
         <div class={Summary}>
-            <h2 class={PartTitle}>{title}</h2>
+            <h2 class={PartTitle {}}>{title}</h2>
             if done > 0 && done <= total {
                 <p>{p.unlisted_stock_progress(pilot::UnlistedStockProgress { done: p.number(done), total: p.number(total) })}</p>
             }
@@ -177,7 +180,7 @@ fn Ready<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen, review: &'a StockR
     let priced = review.priced_at.as_deref().and_then(|at| clock.known_moment(at));
     html! {
         <div class={Summary}>
-            <h2 class={PartTitle}>
+            <h2 class={PartTitle {}}>
                 if ready > 0 {
                     {p.unlisted_stock_ready_count(ready)}
                 } else {
@@ -262,7 +265,7 @@ fn Unsaved<'a>(p: Pilot, screen: &'a StockScreen, hint: &'a str) -> impl Render 
     html! {
         if !unsaved.is_empty() {
             <div class={Summary} data-unsaved>
-                <h2 class={PartTitle}>{unsaved_title(p, screen, unsaved.len())}</h2>
+                <h2 class={PartTitle {}}>{unsaved_title(p, screen, unsaved.len())}</h2>
                 <p class={Muted}>{hint}</p>
                 <ul class={List}>
                     for (at, typed) in unsaved.into_iter().enumerate() {
@@ -270,7 +273,7 @@ fn Unsaved<'a>(p: Pilot, screen: &'a StockScreen, hint: &'a str) -> impl Render 
                         // Clearing a new price drops it. One already cleared leaves its item out until it is typed back.
                         let was = if typed.text.is_empty() { typed.was.as_str() } else { "" };
                         <li class={Listing}>
-                            <h3 class={Name}>{name}</h3>
+                            <h3 class={SubTitle {}}>{name}</h3>
                             <div class={Price}>
                                 <PriceField
                                     p={p}
@@ -323,7 +326,7 @@ fn NotKept<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
     html! {
         if !unsaved.is_empty() {
             <div class={Summary} data-unsaved>
-                <h2 class={PartTitle}>{unsaved_title(p, screen, unsaved.len())}</h2>
+                <h2 class={PartTitle {}}>{unsaved_title(p, screen, unsaved.len())}</h2>
                 <p class={Muted}>
                     {if screen.unconfirmed() {
                         p.unlisted_stock_unsure_too_late()
@@ -337,7 +340,7 @@ fn NotKept<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
                 <ul class={List}>
                     for typed in unsaved {
                         <li class={Listing}>
-                            <h3 class={Name}>
+                            <h3 class={SubTitle {}}>
                                 {if typed.name.is_empty() { p.unlisted_stock_untitled() } else { typed.name.as_str() }}
                             </h3>
                             <p class={Amount}>
@@ -357,15 +360,16 @@ fn NotKept<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
     }
 }
 
-/// To another list or page: a button that keeps the prices typed first, or a link when there is
-/// nothing to keep.
+/// To another list (a chip, `current` for the one shown) or another page of this one: a button that
+/// keeps the prices typed first, or a link when there is nothing to keep.
 #[component(css = UnlistedStockPage)]
-fn Go<'a>(screen: &'a StockScreen, view: StockView, offset: u64, current: bool, label: &'a str) -> impl Render {
-    let current = current.then_some("page");
+fn Go<'a>(screen: &'a StockScreen, view: StockView, offset: u64, list: Option<bool>, label: &'a str) -> impl Render {
+    let current = (list == Some(true)).then_some("page");
+    let look = (list.is_none().then(outline), list.is_some().then_some(Chip {}));
     html! {
         if screen.editable() {
             <button
-                class={Tab}
+                class={look}
                 type="submit"
                 name={StockForm::FIELDS.go}
                 value={format!("{}.{offset}", view.param())}
@@ -374,7 +378,7 @@ fn Go<'a>(screen: &'a StockScreen, view: StockView, offset: u64, current: bool, 
                 {label}
             </button>
         } else {
-            <a class={Tab} href={url::UnlistedStock { place: Place::of(view, offset) }} aria-current={current}>{label}</a>
+            <a class={look} href={url::UnlistedStock { place: Place::of(view, offset) }} aria-current={current}>{label}</a>
         }
     }
 }
@@ -383,11 +387,11 @@ fn Go<'a>(screen: &'a StockScreen, view: StockView, offset: u64, current: bool, 
 fn Tabs<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl Render {
     let views = StockView::ALL.into_iter().filter(|view| review.views.of(*view).items > 0);
     html! {
-        <nav class={Lists} aria-label={p.unlisted_stock_lists()}>
+        <nav class={Chips {}} aria-label={p.unlisted_stock_lists()}>
             for view in views {
                 let count = p.number(review.views.of(view).items);
                 let label = p.unlisted_stock_list(pilot::UnlistedStockList { name: view_name(p, view), count }).to_string();
-                <Go screen={screen} view={view} offset={0} current={view == screen.view} label={&label} />
+                <Go screen={screen} view={view} offset={0} list={Some(view == screen.view)} label={&label} />
             }
         </nav>
     }
@@ -404,7 +408,7 @@ fn Pages<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl
                         screen={screen}
                         view={screen.view}
                         offset={offset.saturating_sub(PAGE)}
-                        current={false}
+                        list={None}
                         label={p.inventory_previous()}
                     />
                 }
@@ -416,7 +420,7 @@ fn Pages<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl
                     })}
                 </span>
                 if offset + PAGE < total {
-                    <Go screen={screen} view={screen.view} offset={offset + PAGE} current={false} label={p.inventory_next()} />
+                    <Go screen={screen} view={screen.view} offset={offset + PAGE} list={None} label={p.inventory_next()} />
                 }
             </nav>
         }
@@ -485,7 +489,7 @@ fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: us
     html! {
         <li class={Listing}>
             <div class={About}>
-                <h3 class={Name}>{name}</h3>
+                <h3 class={SubTitle {}}>{name}</h3>
                 if !about.is_empty() { <p class={Muted}>{about}</p> }
                 <p class={(Muted, Count)}>{p.unlisted_stock_quantity(item.quantity)}</p>
                 if let Some(code) = &item.reason { <p class={Why}>{reason(p, code, item.listing_id.is_some())}</p> }

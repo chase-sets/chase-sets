@@ -10,6 +10,8 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         phone_summary::PhoneSummary,
@@ -51,7 +53,7 @@ fn method(t: PaymentStartMsg, category: &str) -> &'static str {
 #[component(css)]
 pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScreen) -> impl Render {
     let fee = &screen.quote.marketplace_checkout_fee;
-    let total_due = money(t, &fee.total_amount);
+    let total_due = MoneyDisplay::from(money(t, &fee.total_amount));
     // The wallet alone is a choice in the form, not a method to compare with the others.
     let quotes = screen
         .quote
@@ -64,7 +66,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{t.start_payment()}</h1>
+                    <h1 class={PageTitle {}}>{t.start_payment()}</h1>
                     <p class={Muted}>{t.review_the_purchases_created_by_checkout()}</p>
                 </div>
                 <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
@@ -77,7 +79,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
                     <StartCard t={t} screen={screen} />
                     if !quotes.is_empty() {
                         <section class={Section} aria-labelledby="start-quotes-title">
-                            <h2 id="start-quotes-title" class={PartTitle}>{t.payment_method_fee_preview()}</h2>
+                            <h2 id="start-quotes-title" class={PartTitle {}}>{t.payment_method_fee_preview()}</h2>
                             <ul class={Quotes}>
                                 for quote in quotes {
                                     <Quote t={t} quote={quote} />
@@ -86,7 +88,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
                         </section>
                     }
                     <section class={Section} aria-labelledby="start-purchases-title">
-                        <h2 id="start-purchases-title" class={PartTitle}>{t.purchases()}</h2>
+                        <h2 id="start-purchases-title" class={PartTitle {}}>{t.purchases()}</h2>
                         <ul class={Rows}>
                             for order in &screen.orders {
                                 <Purchase t={t} p={p} order={order} />
@@ -256,31 +258,35 @@ fn Summary<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
             <dl class={Breakdown}>
                 <div>
                     <dt>{t.purchases()}</dt>
-                    <dd>{money(t, &amount(totals.total - totals.tax))}</dd>
+                    <dd><NumericValue value={&money(t, &amount(totals.total - totals.tax))} /></dd>
                 </div>
                 if totals.tax > 0 {
                     <div>
                         <dt>{t.sales_tax()}</dt>
-                        <dd>{money(t, &amount(totals.tax))}</dd>
+                        <dd><NumericValue value={&money(t, &amount(totals.tax))} /></dd>
                     </div>
                 }
                 <div>
                     <dt>{t.marketplace_checkout_fee()}</dt>
-                    <dd>{money(t, &fee.marketplace_checkout_fee_amount)}</dd>
+                    <dd><NumericValue value={&money(t, &fee.marketplace_checkout_fee_amount)} /></dd>
                 </div>
                 <div class={Total}>
                     <dt>{t.total_due()}</dt>
-                    <dd>{money(t, &fee.total_amount)}</dd>
+                    <dd><NumericValue value={&money(t, &fee.total_amount)} /></dd>
                 </div>
                 if screen.wallet_shown() {
                     <div>
                         <dt>{Pilot::default().cart_wallet_used()}</dt>
-                        <dd>{money(t, &amount(if screen.wallet_withheld() { 0 } else { screen.wallet_credit().0 }))}</dd>
+                        <dd>
+                            <NumericValue
+                                value={&money(t, &amount(if screen.wallet_withheld() { 0 } else { screen.wallet_credit().0 }))}
+                            />
+                        </dd>
                     </div>
                     if charged {
                         <div>
                             <dt>{t.payment_method_charge(method(t, &fee.payment_method_category))}</dt>
-                            <dd>{money(t, &fee.processor_amount)}</dd>
+                            <dd><NumericValue value={&money(t, &fee.processor_amount)} /></dd>
                         </div>
                     }
                 }
@@ -350,7 +356,7 @@ fn Purchase<'a>(t: PaymentStartMsg, p: Pilot, order: &'a PaymentOrder) -> impl R
             </div>
             <div class={Tight}>
                 <p class={Muted}>{t.total()}</p>
-                <p class={Strong}>{money(t, &order.total_amount)}</p>
+                <p class={Strong}><NumericValue value={&money(t, &order.total_amount)} /></p>
             </div>
             <p>
                 <a class={outline()} href={url::Purchase { id: &order.order_id, after: Default::default() }}>
@@ -369,7 +375,7 @@ pub fn PaymentStartMissing(t: PaymentStartMsg) -> impl Render {
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{t.purchase_not_found()}</h1>
+                    <h1 class={PageTitle {}}>{t.purchase_not_found()}</h1>
                 </div>
                 <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>

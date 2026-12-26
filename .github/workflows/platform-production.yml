@@ -1824,11 +1824,11 @@ jobs:
             --status-out artifacts/agent-grant-revocation/staging/prepare-status.json
 
           # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
-          runtime_env_reader="$RUNNER_TEMP/staging-runtime-env"
+          runtime_env_reader="$RUNNER_TEMP/deploy-runtime-env"
           mkdir -p "$runtime_env_reader"
-          git archive "$GITHUB_SHA" scripts/staging-runtime-env.mjs | tar -x -C "$runtime_env_reader"
+          git archive "$GITHUB_SHA" scripts/deploy-runtime-env.mjs | tar -x -C "$runtime_env_reader"
           cd "$runtime_env_reader"
-          node scripts/staging-runtime-env.mjs "$GITHUB_WORKSPACE" > options
+          node scripts/deploy-runtime-env.mjs staging "$GITHUB_WORKSPACE" > options
           mapfile -d '' -t runtime_env < options
 
           # Keep the deploy-critical pre-upgrade hook aligned with production:
@@ -3161,123 +3161,29 @@ jobs:
             --commit "$ADMISSION_RETRY_ROLLBACK_COMMIT"; then
             admission_retry_args=(--admission-retry-rollback-target "artifacts/release-health/production-rollback-target.json")
           fi
-          catalog_asset_public_base_url="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_public_base_url)"
-          catalog_asset_s3_bucket="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_bucket)"
-          catalog_asset_s3_endpoint="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_endpoint)"
-          catalog_asset_s3_region="$(terraform -chdir=infrastructure/digitalocean/platform output -raw catalog_asset_s3_region)"
-          if [ -z "$catalog_asset_public_base_url" ] || [ -z "$catalog_asset_s3_bucket" ] || [ -z "$catalog_asset_s3_endpoint" ] || [ -z "$catalog_asset_s3_region" ]; then
-            echo "Production catalog asset runtime env outputs are required before Kubernetes deploy." >&2
-            exit 1
-          fi
 
-          # Per-domain base URLs come from Terraform's environment-domain
-          # outputs and are threaded into the DOKS runtime.
-          landing_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -raw landing_domain)"
-          marketplace_domain="$(terraform -chdir=infrastructure/digitalocean/platform output -json marketplace_domains | jq -r 'first(.[]) // empty')"
-          if [ -z "$landing_domain" ]; then
-            echo "Production landing domain output is required before Kubernetes deploy." >&2
-            exit 1
-          fi
+          # The release can be older than this script, so it comes from the workflow's commit.
+          runtime_env_reader="$RUNNER_TEMP/deploy-runtime-env"
+          mkdir -p "$runtime_env_reader"
+          git archive "$GITHUB_SHA" scripts/deploy-runtime-env.mjs | tar -x -C "$runtime_env_reader"
+          cd "$runtime_env_reader"
+          node scripts/deploy-runtime-env.mjs production "$GITHUB_WORKSPACE" > options
+          mapfile -d '' -t runtime_env < options
 
-          # Optional provider endpoint/origin overrides are only passed when set:
-          # the deploy script fails closed on empty --runtime-env values, and the
-          # Helm chart env defaults carry the canonical posture when a repository
-          # variable is unset (mirrors platform-pr.yml).
-          # A landing-only production has no public marketplace domain, so
-          # CHASE_SETS_MARKETPLACE_ORIGIN stays unset for landing-only production.
-          optional_runtime_env=()
-          add_optional_runtime_env() {
-            if [ -n "$2" ]; then
-              optional_runtime_env+=(--runtime-env "$1=$2")
-            fi
-          }
-          add_optional_runtime_env "CHASE_SETS_MARKETPLACE_ORIGIN" "${marketplace_domain:+https://${marketplace_domain}}"
-          add_optional_runtime_env "PRODUCTION_WALLET_FUNDING_APPROVED" "${PRODUCTION_WALLET_FUNDING_APPROVED:-false}"
-          add_optional_runtime_env "PRODUCTION_WALLET_FUNDING_REFERENCE" "${PRODUCTION_WALLET_FUNDING_REFERENCE:-}"
-          add_optional_runtime_env "PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST" "${PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST:-}"
-          add_optional_runtime_env "CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE" "${CATALOG_INTEGRATION_MAGIC_PRODUCTION_SIGNOFF_REFERENCE:-}"
-          add_optional_runtime_env "CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE" "${CATALOG_INTEGRATION_ONE_PIECE_PRODUCTION_SIGNOFF_REFERENCE:-}"
-          add_optional_runtime_env "CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE" "${CATALOG_INTEGRATION_POKEMON_PRODUCTION_SIGNOFF_REFERENCE:-}"
-          add_optional_runtime_env "CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE" "${CATALOG_INTEGRATION_YUGIOH_PRODUCTION_SIGNOFF_REFERENCE:-}"
-          add_optional_runtime_env "CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE" "${CATALOG_INTEGRATION_LORCANA_PRODUCTION_SIGNOFF_REFERENCE:-}"
-          add_optional_runtime_env "SES_AWS_REGION" "${TF_VAR_ses_aws_region:-}"
-          add_optional_runtime_env "SES_FROM_EMAIL" "${TF_VAR_ses_from_email:-}"
-          add_optional_runtime_env "SES_CONFIGURATION_SET_NAME" "${TF_VAR_ses_configuration_set_name:-}"
-          add_optional_runtime_env "STRIPE_API_BASE_URL" "${TF_VAR_stripe_api_base_url:-}"
-          add_optional_runtime_env "EASYPOST_API_BASE_URL" "${TF_VAR_easypost_api_base_url:-}"
-
-          # The Corten apps believe X-Forwarded-For only from the ingress pods in PROXIES. A discovery failure
-          # leaves PROXIES empty, and the deploy script then refuses before Helm, because admin-corten,
-          # marketplace-corten and public-corten serve admin.chasesets.com, marketplace.chasesets.com, and
-          # chasesets.com with www.chasesets.com.
-          ingress_pod_cidrs=""
-          if ingress_nodes="$(kubectl -n ingress-nginx get pods -l app.kubernetes.io/component=controller -o json \
-            | jq -ce '[.items[] | select(.status.phase == "Running") | .spec.nodeName] | unique | select(length > 0)')" \
-            && ingress_pod_cidrs="$(kubectl get nodes -o json | jq -er --argjson nodes "$ingress_nodes" \
-            '.items as $items | [
-              $nodes[] as $name
-              | ($items | map(select(.metadata.name == $name)) | first)
-              | (.spec.podCIDRs // [] | map(select(type == "string" and length > 0))) as $cidrs
-              | .metadata.annotations["network.cilium.io/ipv4-pod-cidr"] as $cilium_cidr
-              | if ($cidrs | length) > 0 then $cidrs[]
-                elif ($cilium_cidr | type == "string" and length > 0) then $cilium_cidr
-                else error("Missing pod CIDR for ingress node: \($name)")
-                end
-            ] | unique | select(length > 0) | join(",")')"; then
-            echo "Ingress pod CIDRs for PROXIES: ${ingress_pod_cidrs}"
-          else
-            ingress_pod_cidrs=""
-            echo "::warning title=Corten admin PROXIES::The ingress pod CIDRs could not be read; PROXIES is not set."
-          fi
-          add_optional_runtime_env "PROXIES" "$ingress_pod_cidrs"
-
-          # Production deploys the Corten admin image that Deploy Staging deployed and smoked. admin-corten serves
-          # admin.chasesets.com, so the script refuses a missing image.
-          corten_image_args=()
-          if [ -n "$CORTEN_ADMIN_IMAGE" ]; then
-            corten_image_args+=(--corten-admin-image "$CORTEN_ADMIN_IMAGE")
-          fi
-          # The same for the Corten marketplace, which serves marketplace.chasesets.com: the script refuses a
-          # missing image.
-          if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then
-            corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")
-          fi
-          # The same for the Corten public app, which serves chasesets.com and www.chasesets.com: the script
-          # refuses a missing image.
-          if [ -n "${CORTEN_PUBLIC_IMAGE:-}" ]; then
-            corten_image_args+=(--corten-public-image "$CORTEN_PUBLIC_IMAGE")
-          fi
-
-          # Application pods send to the in-cluster Collector Service; the
-          # in-cluster Collector Service; the deployment helper owns that
-          # endpoint and the production Kubernetes resource identity.
-          observability_exporter_endpoint="${TF_VAR_observability_otlp_endpoint:-https://otel.chasesets.com}"
-          if [ "${TF_VAR_observability_enabled:-true}" != "false" ] && [ -z "$observability_exporter_endpoint" ]; then
-            echo "Production observability requires a non-empty OTLP exporter endpoint." >&2
-            exit 1
-          fi
-
+          # The Corten images are the ones Deploy Staging deployed and smoked. An empty one is left out, so that the
+          # script refuses with its recovery.
+          cd "$GITHUB_WORKSPACE"
           pnpm run platform:kubernetes-deployment -- deploy \
             --image "$PLATFORM_IMAGE_REF" \
-            "${corten_image_args[@]}" \
+            ${CORTEN_ADMIN_IMAGE:+--corten-admin-image "$CORTEN_ADMIN_IMAGE"} \
+            ${CORTEN_MARKETPLACE_IMAGE:+--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE"} \
+            ${CORTEN_PUBLIC_IMAGE:+--corten-public-image "$CORTEN_PUBLIC_IMAGE"} \
             --github-summary "$GITHUB_STEP_SUMMARY" \
             --image-pull-secret chase-sets \
-            --observability-exporter-endpoint "$observability_exporter_endpoint" \
+            --observability-exporter-endpoint "${TF_VAR_observability_otlp_endpoint:-https://otel.chasesets.com}" \
             --runtime-env "DEPLOYMENT_ENVIRONMENT=production" \
-            --runtime-env "OBSERVABILITY_ENABLED=${TF_VAR_observability_enabled:-true}" \
-            --runtime-env "CHASE_SETS_RUNTIME_PROFILE=${TF_VAR_production_runtime_profile:-landing}" \
             --runtime-env "PLATFORM_DATA_PROFILES=critical-bootstrap,catalog-integration-bootstrap" \
-            --runtime-env "ADMIN_GOOGLE_WORKSPACE_HOSTED_DOMAINS=${TF_VAR_admin_google_workspace_hosted_domains:-}" \
-            --runtime-env "CHASE_SETS_PUBLIC_ORIGIN=https://${landing_domain}" \
-            --runtime-env "NOTIFICATION_EMAIL_PROVIDER=${TF_VAR_notification_email_provider:-noop}" \
-            --runtime-env "STRIPE_CONNECT_ACCOUNTS_API=${TF_VAR_stripe_connect_accounts_api:-v2}" \
-            --runtime-env "EASYPOST_MODE=${TF_VAR_easypost_mode:-test}" \
-            --runtime-env "TAX_PROVIDER_BACKED_QUOTES_REQUIRED=${TF_VAR_tax_provider_backed_quotes_required:-false}" \
-            --runtime-env "CATALOG_ASSET_PUBLIC_BASE_URL=${catalog_asset_public_base_url}" \
-            --runtime-env "CATALOG_ASSET_S3_BUCKET=${catalog_asset_s3_bucket}" \
-            --runtime-env "CATALOG_ASSET_S3_ENDPOINT=${catalog_asset_s3_endpoint}" \
-            --runtime-env "CATALOG_ASSET_S3_REGION=${catalog_asset_s3_region}" \
-            "${optional_runtime_env[@]}" \
+            "${runtime_env[@]}" \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release "$CHASE_SETS_HELM_RELEASE" \
             --rollouts-enabled "$ARGO_ROLLOUTS_ENABLED" \
@@ -3622,19 +3528,24 @@ jobs:
       - name: Roll back production Kubernetes release
         id: production_rollback
         if: failure() && env.SHOULD_DEPLOY != 'false' && steps.rollback_readiness.outputs.result == 'success'
+        env:
+          ROLLBACK_TARGET_COMMIT: ${{ steps.rollback_target.outputs.last_known_good_commit }}
+          ROLLBACK_RELEASE_TAG: ${{ steps.rollback_target.outputs.rollback_release_tag }}
+          ROLLBACK_COMPONENTS: ${{ steps.rollback_target.outputs.rollback_components }}
+          ROLLBACK_REFERENCE: github-${{ github.run_id }}-${{ github.run_attempt }}-automated-production-rollback
         run: |
           set -euo pipefail
           node ./scripts/agent-grant-revocation-release.mjs check-rollback \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --commit "${{ steps.rollback_target.outputs.last_known_good_commit }}"
+            --commit "$ROLLBACK_TARGET_COMMIT"
 
-          started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          echo "started_at=${started_at}" >> "$GITHUB_OUTPUT"
-          rollback_record="artifacts/release-health/production-rollback.json"
-          rollback_reference="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-automated-production-rollback"
-          rollback_target_commit="${{ steps.rollback_target.outputs.last_known_good_commit }}"
-          mkdir -p "$(dirname "$rollback_record")"
-          set +e
+          # Written first, so that the release record names the restored release even when the report below fails.
+          {
+            echo "rollback_reference=$ROLLBACK_REFERENCE"
+            echo "rollback_target_commit=$ROLLBACK_TARGET_COMMIT"
+          } >> "$GITHUB_OUTPUT"
+          mkdir -p artifacts/release-health
+          rollback_exit=0
           pnpm run platform:kubernetes-deployment -- rollback \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --release "$CHASE_SETS_HELM_RELEASE" \
@@ -3643,64 +3554,16 @@ jobs:
             --rollouts-enabled "$ARGO_ROLLOUTS_ENABLED" \
             --runtime-env DEPLOYMENT_ENVIRONMENT=production \
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT" \
-            --out "$rollback_record" \
-            --github-output "$GITHUB_OUTPUT"
-          rollback_command_exit=$?
-          set -e
-          if [ ! -f "$rollback_record" ]; then
-            node - "$rollback_record" "$rollback_command_exit" <<'NODE'
-          const { writeFileSync } = require("node:fs");
-          const [outputPath, exitCode] = process.argv.slice(2);
-          writeFileSync(outputPath, `${JSON.stringify({
-            schemaVersion: "platform-kubernetes-deployment/v1",
-            action: "rollback",
-            release: process.env.CHASE_SETS_HELM_RELEASE,
-            namespace: process.env.CHASE_SETS_KUBERNETES_NAMESPACE,
-            result: "failure",
-            reason: `rollback command exited with code ${exitCode}`,
-          }, null, 2)}\n`);
-          NODE
-          fi
-          completed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          rollback_result="$(jq -r '.result // "unknown"' "$rollback_record")"
-          rollback_reason="$(jq -r '.reason // empty' "$rollback_record")"
-          rollback_source_revision="$(jq -r '.rollbackIdentity.sourceRevision // empty' "$rollback_record")"
-          rollback_resulting_revision="$(jq -r '.rollbackIdentity.resultingRevision // empty' "$rollback_record")"
-          rollback_observed_tag="$(jq -r '.rollbackIdentity.observedTag // empty' "$rollback_record")"
-          rollback_observed_digest="$(jq -r '.rollbackIdentity.observedDigest // empty' "$rollback_record")"
-          {
-            echo "completed_at=${completed_at}"
-            echo "result=${rollback_result}"
-            echo "rollback_reference=${rollback_reference}"
-            echo "rollback_target_commit=${rollback_target_commit}"
-          } >> "$GITHUB_OUTPUT"
-          if [ "$rollback_result" = "success" ]; then
-            {
-              echo "## Automated production rollback"
-              echo
-              echo "A post-cutover production verification step failed. Helm restored the captured successful production revision and every application workload matched its image identity."
-              echo
-              echo "- Target commit: ${{ steps.rollback_target.outputs.last_known_good_commit }}"
-              echo "- Source Helm revision: ${rollback_source_revision}"
-              echo "- Resulting Helm revision: ${rollback_resulting_revision}"
-              echo "- Release tag: ${{ steps.rollback_target.outputs.rollback_release_tag }}"
-              echo "- Observed image tag: ${rollback_observed_tag}"
-              echo "- Observed image digest: ${rollback_observed_digest}"
-              echo "- Workloads: ${{ steps.rollback_target.outputs.rollback_components }}"
-              echo "- Reference: ${rollback_reference}"
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            {
-              echo "## Automated production rollback failed"
-              echo
-              echo "A production verification step failed and the automated Helm rollback did not restore the target revision."
-              echo
-              echo "- Result: ${rollback_result}"
-              echo "- Reason: ${rollback_reason:-unknown}"
-              echo "- Target commit: ${rollback_target_commit}"
-              echo "- Reference: ${rollback_reference}"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+            --out "artifacts/release-health/production-rollback.json" \
+            --github-output "$GITHUB_OUTPUT" || rollback_exit=$?
+
+          # The release can be older than this script, so it comes from the workflow's commit. That comes after the
+          # rollback, which must not wait for its own report.
+          reporter="$RUNNER_TEMP/production-rollback-report"
+          mkdir -p "$reporter"
+          git archive "$GITHUB_SHA" scripts/production-rollback-report.mjs | tar -x -C "$reporter"
+          cd "$reporter"
+          node scripts/production-rollback-report.mjs "$GITHUB_WORKSPACE" "$rollback_exit"
 
       # Support step: a failed mint leaves the marker without push authority, which it refuses before any push,
       # so the marker step stays the job's only failure for retry and marker-only admission.

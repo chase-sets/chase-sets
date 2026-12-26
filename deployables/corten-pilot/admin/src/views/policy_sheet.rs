@@ -1,5 +1,8 @@
 use corten::prelude::*;
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    heading::{LeadTitle, PartTitle},
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 use super::{Draft, FlagsNoLongerOffered, Lifecycle, ReviseForm, StatusBadge};
 use crate::{
@@ -51,13 +54,13 @@ pub fn PolicySheet<'a>(
         >
             <header class={Head}>
                 <div>
-                    <h2 id={SheetTitleId}>{&policy.label}</h2>
+                    <h2 class={LeadTitle {}} id={SheetTitleId}>{&policy.label}</h2>
                     <p>{t.detail_description()}</p>
                 </div>
                 <a ref={back} class={Close} href={close} aria-label={t.detail_close()}>"×"</a>
             </header>
             <section class={Part}>
-                <h3>{t.detail_state()}</h3>
+                <h3 class={PartTitle {}}>{t.detail_state()}</h3>
                 <div class={Card}>
                     <StatusBadge status={&policy.status} />
                     <p>{t.detail_policy_id(&policy.policy_id)}</p>
@@ -66,7 +69,7 @@ pub fn PolicySheet<'a>(
                 </div>
             </section>
             <section class={Part}>
-                <h3>{t.detail_active_comparison()}</h3>
+                <h3 class={PartTitle {}}>{t.detail_active_comparison()}</h3>
                 <div class={Card}>
                     <p>{comparison}</p>
                     if !policy.active_comparison.is_empty() {
@@ -103,17 +106,17 @@ pub fn PolicySheet<'a>(
                 </div>
             </section>
             <section class={Part}>
-                <h3>{t.detail_lifecycle()}</h3>
+                <h3 class={PartTitle {}}>{t.detail_lifecycle()}</h3>
                 <Lifecycle t={t} policy={policy} activate={activate} retire={retire} clone={clone} />
             </section>
             <section class={Part}>
-                <h3>{t.detail_revise_policy()}</h3>
+                <h3 class={PartTitle {}}>{t.detail_revise_policy()}</h3>
                 <FlagsNoLongerOffered t={t} policy={&policy.payload} />
                 <div class={Card}><ReviseForm t={t} id={&policy.policy_id} form={revise} /></div>
                 <PreviewResult t={t} plan={preview} />
             </section>
             <section class={Part}>
-                <h3>{t.detail_history()}</h3>
+                <h3 class={PartTitle {}}>{t.detail_history()}</h3>
                 if policy.history.is_empty() {
                     <div class={Card}>
                         <p><strong>{t.detail_no_history()}</strong></p>

@@ -69,9 +69,6 @@
     padding: var(--space-4);
     padding-right: 7rem;
   }
-  .heading:has(.sorter) .title {
-    font-size: 1.5rem;
-  }
   .heading:has(.sorter) .muted {
     font-size: 0.8125rem;
   }
@@ -110,15 +107,6 @@
 }
 .eyebrow svg {
   width: 1rem;
-}
-.title {
-  letter-spacing: -0.04em;
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-}
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
 }
 .muted {
   margin: 0;
@@ -329,8 +317,7 @@
 }
 .value {
   margin: 0;
-  font: 600 clamp(1.375rem, 3vw, 2rem)/1.1 var(--font-display);
-  letter-spacing: -0.04em;
+  font: 600 clamp(1.375rem, 3vw, 2rem)/1.1 var(--font-mono);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }

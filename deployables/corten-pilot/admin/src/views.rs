@@ -58,7 +58,8 @@ pub use status_badge::{StatusBadge, toned, toned_by_name};
 /// every area's side sheets, and corten-ui's `MenuButton` the account menu. The layout's
 /// toaster is the kit's `Toasts` around corten-ui's `Toaster`. The home's (`IndexPage`) is here
 /// because no area can be at `/`, and the error page's (`RecoveryState`, its `Button` and mark)
-/// because any address can fail. Its `Badge` is every area's statuses and tags (`toned`).
+/// because any address can fail. Its `Badge` is every area's statuses and tags (`toned`), and
+/// `Chip` its lists' status filters.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::ui::motion::Motion,
@@ -66,6 +67,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
+    platform::heading::PageTitle,
     theme::PageCanvas,
     platform::ui::nav_bar::NavBar,
     platform::ui::table::Table,
@@ -78,6 +80,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::brand_mark::BrandMark,
     Button,
     Badge,
+    platform::ui::chip::Chip,
     platform::ui::alert::Alert,
     platform::callout::Callout,
     RecoveryState,

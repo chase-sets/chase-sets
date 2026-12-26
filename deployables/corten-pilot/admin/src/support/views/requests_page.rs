@@ -5,11 +5,14 @@
 //! `dialog::modalClosedBy` makes it modal and sends Escape to that link. Each case and remedy action
 //! is its own form, so none needs a script; the remedy lifecycle, Other actions and the full case
 //! context are `<details>`.
-use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{destructive, outline, primary},
+    callout::{Callout, CalloutApart},
+    heading::{LeadTitle, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
+        badge::BadgeTone,
+        chip::{Chip, Chips},
         stack::{Gap, StackStart},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -28,7 +31,7 @@ use crate::{
         RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
-    views::toned_by_name,
+    views::{toned, toned_by_name},
 };
 
 /// The sheet's title, which names it.
@@ -228,7 +231,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
     }
     html! {
         <header class={Header}>
-            <h1>{t.ops_title()}</h1>
+            <h1 class={PageTitle {}}>{t.ops_title()}</h1>
             <p class={Muted}>{t.ops_description()}</p>
         </header>
         if screen.unavailable {
@@ -260,16 +263,12 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
             <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <section class={Part}>
-            <h2 class={Heading}>{t.ops_queue_title()}</h2>
+            <h2 class={PartTitle {}}>{t.ops_queue_title()}</h2>
             <p class={Muted}>{t.ops_queue_description()}</p>
-            <nav class={Tabs} aria-label={t.ops_status()}>
+            <nav class={Chips {}} aria-label={t.ops_status()}>
                 for value in STATUSES {
                     let href = url::Requests { queue: f.at(Some(value), Some(0)), notice: url::Notice::default() };
-                    if value == f.status {
-                        <a class={(Tab, Current)} href={&href} aria-current="page">{status(t, value)}</a>
-                    } else {
-                        <a class={Tab} href={&href}>{status(t, value)}</a>
-                    }
+                    <a class={Chip {}} href={&href} aria-current={(value == f.status).then_some("page")}>{status(t, value)}</a>
                 }
             </nav>
             <form class={Filters} method="get" action={url::Requests::default()}>
@@ -317,9 +316,9 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                 </div>
             </form>
             if !chips.is_empty() {
-                <ul class={Chips} aria-label={t.ops_filters()}>
+                <ul class={Chips {}} aria-label={t.ops_filters()}>
                     for chip in &chips {
-                        <li>{chip}</li>
+                        <li class={toned(BadgeTone::Neutral)}>{chip}</li>
                     }
                 </ul>
             }
@@ -457,7 +456,7 @@ fn RequestSheet<'a>(
         >
             <header class={Head}>
                 <div>
-                    <h2 id={RequestSheetTitleId} class={Words}>{row.reference()}</h2>
+                    <h2 id={RequestSheetTitleId} class={LeadTitle {}}>{row.reference()}</h2>
                     <p>{t.ops_drawer_description()}</p>
                 </div>
                 <a ref={back} class={Close} href={&close} aria-label={t.ops_drawer_close()}>"×"</a>
@@ -533,14 +532,14 @@ fn RequestSheet<'a>(
             }
             if !detail.terminal() {
                 <section class={Part}>
-                    <h3 class={Subheading}>{t.ops_recommended_action()}</h3>
+                    <h3 class={SubTitle {}}>{t.ops_recommended_action()}</h3>
                     <div class={Card}>
                         <CaseForm t={t} action={recommended} detail={detail} href={&action} />
                     </div>
                 </section>
             }
             <section class={Part}>
-                <h3 class={Subheading}>{t.ops_checklist()}</h3>
+                <h3 class={SubTitle {}}>{t.ops_checklist()}</h3>
                 <ul class={List}>
                     for item in &row.checklist {
                         <li class={Line}>
@@ -558,7 +557,7 @@ fn RequestSheet<'a>(
                 </ul>
             </section>
             <section class={Part}>
-                <h3 class={Subheading}>{t.ops_notes()}</h3>
+                <h3 class={SubTitle {}}>{t.ops_notes()}</h3>
                 if notes.is_empty() {
                     <div class={Empty}>
                         <p class={EmptyTitle}>{t.ops_notes_empty()}</p>
@@ -577,7 +576,7 @@ fn RequestSheet<'a>(
             </section>
             if !detail.offers.is_empty() {
                 <section class={Part}>
-                    <h3 class={Subheading}>{t.ops_offers()}</h3>
+                    <h3 class={SubTitle {}}>{t.ops_offers()}</h3>
                     <ul class={List}>
                         for offer in &detail.offers {
                             <OfferEntry t={t} offer={offer} />
@@ -586,7 +585,7 @@ fn RequestSheet<'a>(
                 </section>
             }
             <section class={Part}>
-                <h3 class={Subheading}>{t.ops_audit_trail()}</h3>
+                <h3 class={SubTitle {}}>{t.ops_audit_trail()}</h3>
                 <AuditTrail t={t} detail={detail} />
             </section>
             if detail.has_remedy() {
@@ -1152,7 +1151,7 @@ fn Adjudication<'a>(t: Sup, detail: &'a Detail) -> impl Render {
         !detail.responses.is_empty() || !detail.evidence.is_empty() || !detail.offers.is_empty() || detail.escalated_at.is_some();
     html! {
         <section class={(Part, Card)}>
-            <h3 class={Subheading}>{t.ops_adjudication_title()}</h3>
+            <h3 class={SubTitle {}}>{t.ops_adjudication_title()}</h3>
             <p class={Muted}>{t.ops_adjudication_description()}</p>
             if any {
                 <div class={Positions}>

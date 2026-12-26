@@ -1184,6 +1184,7 @@
     "catalog_picture_alt": "Catalog picture of {title}, not a photo of your item",
     "one_fee_lock": "1 listing",
     "net_each": "You get {net} each",
+    "remove_filter": "Remove {filter}",
     "net_note": "What you get is after the sales fee, before shipping and order protection.",
     "select_all": "Select all on this page",
     "bulk_hint": "Check listings to pause or withdraw them together.",

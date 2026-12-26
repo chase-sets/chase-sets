@@ -136,11 +136,6 @@
 .part[data-standing="held"] {
   border-color: var(--color-warning);
 }
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-  overflow-wrap: anywhere;
-}
 @media (min-width: 64rem) {
   .overview {
     grid-template-columns: repeat(2, minmax(0, 1fr));

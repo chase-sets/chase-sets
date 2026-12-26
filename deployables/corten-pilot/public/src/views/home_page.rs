@@ -374,7 +374,7 @@ fn HeroCopy(t: HomeMsg, p: Pilot, variant: Variant, shown: bool) -> impl Render 
             <div class={Highlights} role="group" aria-label={p.home_highlights()}>
                 for (glyph, label, value) in highlights {
                     <div class={Highlight}>
-                        <span class={Chip}><KitIcon glyph={glyph} /></span>
+                        <span class={Mark}><KitIcon glyph={glyph} /></span>
                         <div class={HighlightLabel}>{label}</div>
                         <div class={HighlightValue}>{value}</div>
                     </div>

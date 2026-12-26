@@ -82,12 +82,6 @@
   letter-spacing: 0.09em;
   font-weight: 600;
 }
-.title {
-  margin: 0;
-  font: 600 2rem/1.15 var(--font-display);
-  letter-spacing: -0.04em;
-  overflow-wrap: anywhere;
-}
 .subtitle {
   margin: 0;
   color: var(--color-text-secondary);
@@ -210,9 +204,6 @@
   .crumbs ol {
     margin-bottom: var(--space-2);
   }
-  .title {
-    font-size: clamp(1.5rem, 7vw, 2rem);
-  }
   .detail {
     gap: var(--space-4);
   }
@@ -258,30 +249,6 @@
 @media (--md) {
   .no-image {
     grid-template-columns: minmax(0, 14rem);
-  }
-}
-.market-col > .intent-links > a[aria-current="page"] {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
-}
-.market-col > .intent-links > a:not([aria-current="page"]) {
-  background: var(--background);
-  border: 1px solid var(--border);
-  color: var(--muted-foreground);
-}
-@media (hover: hover) {
-  .market-col > .intent-links > a:not([aria-current="page"]):hover {
-    background: var(--accent);
-    color: var(--foreground);
-  }
-}
-/* The others keep a 1px border here, so the chosen one needs more than the kit's 1px outline. */
-@media (forced-colors: active) {
-  .market-col > .intent-links > a[aria-current="page"]:not(:focus-visible) {
-    outline: 3px solid Highlight;
-    outline-offset: -3px;
   }
 }
 .market-col {
@@ -337,7 +304,6 @@
   margin: 0;
   font: 600 1.125rem/1.1 var(--font-display);
   letter-spacing: -0.035em;
-  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .dock-actions {
@@ -403,11 +369,6 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-sm);
-}
-.card-title {
-  margin: 0;
-  font: 600 1.25rem/1.15 var(--font-display);
-  letter-spacing: -0.04em;
 }
 .market-col > .card {
   border-radius: var(--radius-xl);
