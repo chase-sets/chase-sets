@@ -197,8 +197,9 @@ No page of the Corten apps may write a raw color: `check:corten-paint-drift`
 refuses one in admin, marketplace, and public views. Only the platform's copies
 of the kit still hold some, in a budget that may only go down. The same check
 keeps the surface roles in React, Corten, and `INK_FOIL_LANGUAGE.md` the same.
-It also counts the rules in which a page draws its own button, notice or heading
-size; `CORTEN_PAINT_BUDGET.json` holds those counts, and they may only go down too.
+It also counts the rules in which a page draws its own button, notice, heading
+size or gradient; `CORTEN_PAINT_BUDGET.json` holds those counts, and they may only
+go down too.
 
 ## Motion
 

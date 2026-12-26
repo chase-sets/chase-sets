@@ -9,15 +9,18 @@ import {
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
+  checkStorySurfaces,
   checkSurfaceRoles,
   checkTouchHover,
   collectLocalButtonCounts,
   collectLocalHeadingCounts,
   collectLocalNoticeCounts,
+  collectLocalWashCounts,
   compareCortenPaintCounts,
   compareLocalButtonCounts,
   compareLocalHeadingCounts,
   compareLocalNoticeCounts,
+  compareLocalWashCounts,
   countPaintLiterals,
 } from "./check-corten-paint-drift.mjs";
 
@@ -378,5 +381,36 @@ describe("Corten paint drift guard", () => {
     expect(compareLocalHeadingCounts(counts, {})).toEqual([
       `${page}: 2 heading rules, 0 allowed; use a size from platform::heading.`,
     ]);
+  });
+
+  it("lets the gradients pages mix themselves only go down", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/page.css";
+    const counts = collectLocalWashCounts({
+      [page]:
+        "/* linear-gradient(red) */\n.a { background: linear-gradient(120deg, var(--a), var(--b)); }\n@media (--md) {\n  .b { background-image: repeating-radial-gradient(circle, var(--a), var(--b)), linear-gradient(var(--a), var(--b)); }\n}\n.gradient { color: var(--a); }",
+      "deployables/corten-pilot/platform/src/surface.css": ".editorial { background: linear-gradient(var(--a), var(--b)); }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalWashCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalWashCounts(counts, {})).toEqual([
+      `${page}: 2 gradient rules, 0 allowed; use a role from platform::surface.`,
+    ]);
+  });
+
+  it("keeps the story surfaces off work screens", () => {
+    const loud = (role) => `html! {\n<section class={(Panel, Surface { elevation: Elevation::${role} })}></section>\n}`;
+    const page = "deployables/corten-pilot/marketplace/src/views/imports_page.rs";
+    expect(
+      checkStorySurfaces({
+        "deployables/corten-pilot/public/src/views/home_page.rs": loud("Editorial"),
+        "deployables/corten-pilot/marketplace/src/views/search_page.rs": loud("Spotlight"),
+        [page]: loud("Elevated") + loud("Process"),
+      }),
+    ).toEqual([]);
+    for (const role of ["Editorial", "Spotlight"]) {
+      expect(checkStorySurfaces({ [page]: loud(role) })).toEqual([
+        `${page}:2: ${role} is for a page that tells a story; use Elevated for the step a person acts on, or Process, Outlined, Tinted or Flush.`,
+      ]);
+    }
   });
 });

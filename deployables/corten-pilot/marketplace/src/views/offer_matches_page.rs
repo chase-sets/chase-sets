@@ -129,13 +129,13 @@ fn inventory_listing_href(offer: &OfferMatch) -> String {
 }
 
 /// List to fill this Offer, or that there is not enough stock to (`InventoryOfferMatchAction`);
-/// nothing once the offer is no longer submitted.
+/// nothing once the offer is no longer submitted. It leads on the offer's own page, not in a row.
 #[component(css = OfferMatchesPage)]
-fn InventoryAction<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render {
+fn InventoryAction<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch, variant: ButtonVariant) -> impl Render {
     html! {
         if offer.status == "submitted" {
             if offer.inventory_available_quantity >= offer.quantity_requested {
-                <a class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }} href={&inventory_listing_href(offer)}>
+                <a class={Button { variant, size: ButtonSize::Md }} href={&inventory_listing_href(offer)}>
                     {t.source_list_to_fill_offer()}
                 </a>
             } else {
@@ -331,9 +331,9 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
         </dl>
         if inventory {
             <div class={Row}>
-                <InventoryAction t={t} offer={offer} />
+                <InventoryAction t={t} offer={offer} variant={ButtonVariant::Outline} />
                 <a
-                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                    class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
                     href={&open}
                     aria-label={p.offer_matches_open_for(crate::text::pilot::OfferMatchesOpenFor { buyer: who, title }).to_string()}
                 >
@@ -346,7 +346,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
                     <input type="hidden" name={f.intent} value="add-selected-offer">
                     {SubmitKey::field(f.attempt_id)}
                     <button
-                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
                         type="submit"
                         disabled={!offer.can_fulfill || !submitted}
                         aria-label={p.offer_matches_add_for(crate::text::pilot::OfferMatchesAddFor { buyer: who, title }).to_string()}
@@ -355,7 +355,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
                     </button>
                 </form>
                 <a
-                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                    class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Md }}
                     href={&open}
                     aria-label={p.offer_matches_open_for(crate::text::pilot::OfferMatchesOpenFor { buyer: who, title }).to_string()}
                 >
@@ -481,7 +481,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
                         <dd>{offer.inventory_available_quantity}</dd>
                     </div>
                 </dl>
-                <div class={Actions}><InventoryAction t={t} offer={offer} /></div>
+                <div class={Actions}><InventoryAction t={t} offer={offer} variant={ButtonVariant::Primary} /></div>
             </div>
         </section>
     }

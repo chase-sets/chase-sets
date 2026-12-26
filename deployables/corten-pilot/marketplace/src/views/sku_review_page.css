@@ -52,11 +52,6 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
   gap: var(--space-2);
   padding: var(--space-3);
-  background: linear-gradient(
-    110deg,
-    color-mix(in srgb, var(--color-primary) 10%, var(--color-surface)),
-    var(--color-surface)
-  );
 }
 .counts div {
   display: flex;
@@ -79,11 +74,6 @@
 .page .card {
   gap: var(--space-2);
   font-size: 0.9375rem;
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--color-primary) 9%, var(--color-surface-elevated)),
-    var(--color-surface-elevated) 70%
-  );
 }
 .waiting {
   color: var(--color-text-secondary);

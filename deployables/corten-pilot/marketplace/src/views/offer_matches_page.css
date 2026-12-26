@@ -1,4 +1,4 @@
-/* Mobile first: one column; a match's facts beside it from 64rem. Every control is at least
+/* Mobile first: one column; from 64rem a match is one row, its facts in columns the rows share. Every control is at least
    --control-height tall, and nothing is wider than the screen. */
 .header {
   display: flex;
@@ -65,6 +65,7 @@
   margin: 0;
 }
 .row form {
+  display: grid;
   margin: 0;
 }
 .card {
@@ -118,7 +119,7 @@
 .lines > div {
   display: grid;
   gap: var(--space-1);
-  grid-template-columns: minmax(6rem, auto) minmax(0, 1fr);
+  grid-template-columns: 7.5rem minmax(0, 1fr);
 }
 .lines dt {
   color: var(--color-text-secondary);
@@ -139,8 +140,22 @@
 }
 @media (min-width: 64rem) {
   .match {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 5fr) 10.5rem;
     align-items: start;
+  }
+  .lines {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .lines > div {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+  /* A match from inventory has no price to compare, so its last two facts keep their columns. */
+  .lines > :nth-last-child(2) {
+    grid-column: 4;
+  }
+  .lines > :last-child {
+    grid-column: 5;
   }
   .row {
     flex-direction: column;

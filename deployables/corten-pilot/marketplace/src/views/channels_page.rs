@@ -450,7 +450,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel
                 } else if panel.offers_pairing() {
                     <div class={Row}>
                         <form class={Inline} method="post" action={&action} data-patch>
-                            <button type="submit" class={primary()}>{p.extension_pairing_pair()}</button>
+                            <button type="submit" class={outline()}>{p.extension_pairing_pair()}</button>
                         </form>
                     </div>
                 }

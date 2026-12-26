@@ -170,7 +170,7 @@ fn UnlistedBanner<'a>(p: Pilot, stock: &'a UnlistedStock, can_list: bool) -> imp
                     </a>
                 } else if can_list {
                     <form method="post" action={url::UnlistedStock::default()}>
-                        <button class={primary()} type="submit" name={StockForm::FIELDS.intent} value="start">
+                        <button class={outline()} type="submit" name={StockForm::FIELDS.intent} value="start">
                             {p.unlisted_stock_banner_start()}
                         </button>
                     </form>
@@ -298,7 +298,7 @@ pub fn CreateItemForm<'a>(
                         </label>
                     </div>
                     <p class={Row}>
-                        <button class={primary()} type="submit" disabled={create.ready().is_none()}>
+                        <button class={outline()} type="submit" disabled={create.ready().is_none()}>
                             {t.list_create_inventory_item_2()}
                         </button>
                         if screen.locations.is_empty() && !screen.locations_unread {

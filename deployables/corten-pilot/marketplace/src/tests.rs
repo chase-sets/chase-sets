@@ -5827,6 +5827,15 @@ fn shell_of(html: &str) -> String {
     format!("{before}{after}")
 }
 
+/// The words of every filled button in `<main>`, in order.
+fn filled(html: &str) -> Vec<String> {
+    let words = |rest: &str| {
+        let shown = &rest[rest.find('>').expect("a tag's end") + 1..];
+        text(&shown[..shown.find("</").expect("the button's end")])
+    };
+    main_content_of(html).split("button__primary").skip(1).map(words).collect()
+}
+
 /// A page's `<main>`'s content.
 fn main_content_of(html: &str) -> &str {
     let rest = html.split_once("<main").expect("a <main>").1;
@@ -12957,6 +12966,8 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     // The next action: dispatch is a form, packing opens the packing page.
     assert!(html.contains(r#"name="intent" value="dispatch">Mark shipped</button>"#), "{html}");
     assert!(html.contains(r#"href="/account/sales/shipments/shp_new/packing">Pack shipment</a>"#), "{html}");
+    // The page has one filled button: the problem offers no action, so the channel orders lead.
+    assert_eq!(filled(&html), ["Mark 2 packages shipped"], "{html}");
     assert!(html.contains(r#"<input type="hidden" name="shipment" value="shp_rtd">"#), "{html}");
     assert!(html.contains(ATTEMPT_INPUT), "every form carries an attempt: {html}");
     // The rest under More actions; one the pilot does not know is not drawn.
@@ -13011,6 +13022,7 @@ async fn the_shipping_home_says_what_the_sales_channel_orders_need_after_any_pro
     assert!(at("Orders SHOP-73, SHOP-74") < at("Orders SHOP-71, SHOP-72"), "{shown}");
     assert!(at("1 of 2 labels bought") < at("1 order needs a fix before it ships"), "{shown}");
     assert!(link(&html, list, "See what to fix") && link(&html, list, "Pick list"), "{html}");
+    assert_eq!(filled(&html).len(), 1, "one step leads: {html}");
     assert!(!shown.contains("Nothing needs you right now") && !shown.contains("ready to ship"), "{shown}");
 
     // Someone who may only look is offered nothing they cannot do.
@@ -13018,6 +13030,7 @@ async fn the_shipping_home_says_what_the_sales_channel_orders_need_after_any_pro
     assert!(shown.contains("1 order ready to ship 1 item to pick Pick orders"), "{shown}");
     assert!(!shown.contains("Mark 2 packages shipped") && !shown.contains("Buy labels"), "{shown}");
     assert!(link(&html, &format!("{labels}?batch={CHECK_DOWN}"), "Open batch"), "{html}");
+    assert_eq!(filled(&html), ["Open batch"], "{html}");
 
     // An unanswered read is said, and never reads as nothing to do.
     let (html, shown) = home("channel_dark").await;
@@ -18258,6 +18271,8 @@ async fn the_offer_matches_show_the_snapshot_and_each_match_with_its_actions() {
     }
     // The price has the figure's face and its unit the words'.
     assert!(html.contains(r#"<span class="numeric-value__amount">$17.75</span> each"#), "{html}");
+    // A row's Add is one of several alike, so none is filled; the offer's own page fills its one.
+    assert!(filled(&html).is_empty(), "{html}");
     // The title and Open (labelled with the buyer and the item) link each match.
     let mut links = hrefs(&html, "Pikachu");
     links.dedup();
@@ -18315,6 +18330,7 @@ async fn a_match_from_inventory_lists_the_item_at_the_offers_price_and_has_no_li
         assert!(page.contains(words), "{words:?} in {page}");
     }
     assert!(!page.contains("Add to Sell List") && !page.contains("Decline"), "{page}");
+    assert_eq!(filled(&html), ["List it to fill this offer"], "{html}");
     assert!(list_calls(&pilot, "/api/marketplace/account/offers/matches/off_stock/terms-preview").is_empty());
     let (_, _, html) = pilot.send(get("/account/offers/matches/off_thin", Some("trader"))).await;
     assert!(text(&html).contains("Available to sell 1 Not enough stock"), "{html}");
