@@ -1780,6 +1780,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-draft-listing-delivery-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-inventory-draft-listing-message"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-inventory-fulfillment-workflow-runner"
 version = "0.1.0"
 dependencies = [
@@ -1814,6 +1833,20 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-import-batch-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-inventory-draft-listing-delivery-runner",
+ "chase-sets-inventory-draft-listing-message",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio-postgres",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2009,6 +2042,19 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-marketplace-inventory-draft-consumer-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-identity-account-state",
+ "chase-sets-inventory-draft-listing-message",
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-marketplace-listing-stock-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
  "tokio-postgres",
 ]
 
@@ -2753,6 +2799,7 @@ dependencies = [
  "chase-sets-inventory-fulfillment-workflow-runner",
  "chase-sets-inventory-hold-collision-runner",
  "chase-sets-inventory-hold-runner",
+ "chase-sets-inventory-import-batch-jobs-runner",
  "chase-sets-inventory-import-retention-runner",
  "chase-sets-inventory-item-ledger-runner",
  "chase-sets-inventory-item-runner",
@@ -2766,6 +2813,7 @@ dependencies = [
  "chase-sets-marketplace-account-page-runner",
  "chase-sets-marketplace-catalog-item-runner",
  "chase-sets-marketplace-collections-pause-runner",
+ "chase-sets-marketplace-inventory-draft-consumer-runner",
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-moderation-runner",
  "chase-sets-marketplace-listing-runner",

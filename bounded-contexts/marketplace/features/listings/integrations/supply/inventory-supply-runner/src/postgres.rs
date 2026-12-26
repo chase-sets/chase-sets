@@ -1,5 +1,5 @@
 use crate::listing::{self, COMMITTED, Listing, PAUSED, PUBLISHED, REFRESHED, REGISTERED, Status};
-use crate::policy::{self, Document, Facts, Policy};
+use crate::policy::{self, Document, Facts, Policy, Snapshot};
 use crate::{Plan, REPLAY, Statement as Planned, Stop, Then, launch, readiness, statement};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -124,7 +124,7 @@ impl ToSql for TextBind<'_> {
 
 /// Runs one planned statement and returns its rows (none for a statement
 /// without RETURNING).
-async fn run(handler: &Handler<'_>, planned: &Planned) -> Result<Vec<Row>, Error> {
+pub async fn run(handler: &Handler<'_>, planned: &Planned) -> Result<Vec<Row>, Error> {
     let stmt = handler.prepare(planned.sql).await?;
     if stmt.params().len() != planned.values.len() || !stmt.params().iter().all(TextBind::accepts) {
         return Err(Error::State);
@@ -139,12 +139,12 @@ async fn run(handler: &Handler<'_>, planned: &Planned) -> Result<Vec<Row>, Error
 }
 
 /// The rows one read keyed by a text returns.
-async fn read(handler: &Handler<'_>, sql: &'static str, key: &str) -> Result<Vec<Row>, Error> {
+pub async fn read(handler: &Handler<'_>, sql: &'static str, key: &str) -> Result<Vec<Row>, Error> {
     let stmt = handler.prepare(sql).await?;
     handler.query(&stmt, &[&key]).await
 }
 
-fn column<'a, T: tokio_postgres::types::FromSql<'a>>(
+pub fn column<'a, T: tokio_postgres::types::FromSql<'a>>(
     row: &'a Row,
     index: usize,
 ) -> Result<T, Error> {
@@ -429,33 +429,20 @@ pub async fn evidence(
     let Parsed::Ms(at) = time::parse(now) else {
         return Err(Error::State);
     };
-    let catalog = read(handler, CATALOG, &catalog_item).await?;
-    let (blueprint, categories) = match catalog.first() {
-        Some(row) => (
-            column::<Option<String>>(row, 0)?,
-            strings(&column::<Value>(row, 1)?),
-        ),
-        None => (None, Vec::new()),
-    };
-    let account = read(handler, ACCOUNT, &listing.account).await?;
-    let (reviews, badges) = match account.first() {
-        Some(row) => (column::<i64>(row, 0)?, strings(&column::<Value>(row, 1)?)),
-        None => (0, Vec::new()),
-    };
-    let (policy, document) = current(handler, at).await?;
     let options = listing.options().map_err(stopped)?;
-    let facts = Facts {
+    let offered = Offered {
+        account: &listing.account,
         catalog_item: &catalog_item,
         product: &product,
-        blueprint: blueprint.as_deref(),
-        categories: &categories,
         options: options.as_deref(),
         graded: listing.graded(),
         price,
-        reviews,
-        badges: &badges,
     };
-    let snapshot = policy.snapshot(&document, &facts, now).map_err(stopped)?;
+    let Required {
+        snapshot,
+        reviews,
+        badges,
+    } = required(handler, &offered, now, at).await?;
     let Some(snapshot) = snapshot else {
         return Ok(None);
     };
@@ -465,6 +452,67 @@ pub async fn evidence(
         requirements: snapshot.stored,
         ready: ready.map_err(stopped)?,
     }))
+}
+
+/// A listing as the evidence policy selects on it.
+pub struct Offered<'a> {
+    pub account: &'a str,
+    pub catalog_item: &'a str,
+    pub product: &'a str,
+    /// `None` for a listing that never recorded them.
+    pub options: Option<&'a [(&'a str, &'a str)]>,
+    pub graded: bool,
+    pub price: &'a str,
+}
+
+/// What the policy asks of a listing, and the seller's standing it was asked
+/// with.
+pub struct Required {
+    /// `None` where the incumbent throws (see `Policy::snapshot`).
+    pub snapshot: Option<Snapshot>,
+    pub reviews: i64,
+    pub badges: Vec<String>,
+}
+
+/// The policy in force at `now`, which is `at` in milliseconds, applied to the
+/// listing with what Marketplace knows of its Catalog Item and its seller.
+pub async fn required(
+    handler: &Handler<'_>,
+    offered: &Offered<'_>,
+    now: &str,
+    at: i64,
+) -> Result<Required, Error> {
+    let catalog = read(handler, CATALOG, offered.catalog_item).await?;
+    let (blueprint, categories) = match catalog.first() {
+        Some(row) => (
+            column::<Option<String>>(row, 0)?,
+            strings(&column::<Value>(row, 1)?),
+        ),
+        None => (None, Vec::new()),
+    };
+    let account = read(handler, ACCOUNT, offered.account).await?;
+    let (reviews, badges) = match account.first() {
+        Some(row) => (column::<i64>(row, 0)?, strings(&column::<Value>(row, 1)?)),
+        None => (0, Vec::new()),
+    };
+    let (policy, document) = current(handler, at).await?;
+    let facts = Facts {
+        catalog_item: offered.catalog_item,
+        product: offered.product,
+        blueprint: blueprint.as_deref(),
+        categories: &categories,
+        options: offered.options,
+        graded: offered.graded,
+        price: offered.price,
+        reviews,
+        badges: &badges,
+    };
+    let snapshot = policy.snapshot(&document, &facts, now).map_err(stopped)?;
+    Ok(Required {
+        snapshot,
+        reviews,
+        badges,
+    })
 }
 
 /// `resolvePolicy` at `at`, in milliseconds: the first active document whose

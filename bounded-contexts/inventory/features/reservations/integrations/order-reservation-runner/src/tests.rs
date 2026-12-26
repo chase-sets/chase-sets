@@ -354,7 +354,22 @@ fn a_receipt_is_named_and_fingerprinted_as_the_incumbent_does() {
         );
         assert_eq!(
             (child.family, child.target, child.intent),
-            (attempt.family, attempt.target, attempt.intent)
+            (
+                attempt.family,
+                attempt.target.clone(),
+                attempt.intent.clone()
+            )
+        );
+        // A step of another family is a child with its own target and intent.
+        let other = json!({ "accountId": "acc_1" });
+        let step = attempt.step("item", "item-adjust", "inv_1", &other);
+        assert_eq!(
+            step.key,
+            "dd434072671755ae7a08cd363bd42705ed4063a159b5cf71f41f288682a1f22e"
+        );
+        assert_eq!(
+            (step.family, step.target.as_str(), step.intent),
+            ("item-adjust", "inv_1", fingerprint(&other))
         );
     });
     with_cancelled(json!({}), |request| {

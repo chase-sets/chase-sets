@@ -77,6 +77,32 @@ fn covers((start, end): &(Option<String>, Option<String>), at: &str) -> Result<b
     Ok(ms(start)? <= at && ms(end)? > at)
 }
 
+/// What Commercial Terms has for a seller at one moment.
+#[derive(Clone, Debug, Default)]
+pub struct Terms {
+    /// `None` for an account Commercial Terms does not have yet.
+    pub account: Option<Account>,
+    pub schedules: Vec<Policy>,
+    pub agreements: Vec<Policy>,
+}
+
+impl Terms {
+    /// `tranche` for `seller`. Overlapping terms are refused.
+    pub fn tranche(
+        &self,
+        units: i64,
+        price: &str,
+        seller: &Account,
+        at: &str,
+    ) -> Result<Value, Stop> {
+        if self.schedules.len() > 1 || self.agreements.len() > 1 {
+            return Err(Stop::Poison);
+        }
+        let (schedule, agreement) = (self.schedules.first(), self.agreements.first());
+        tranche(units, price, seller, schedule, agreement, at)
+    }
+}
+
 /// `addedUnitsFeeLock`: `units` at the terms in force `at`, for a listing at
 /// `price`. An agreement comes before the schedule, one value at a time.
 pub fn tranche(
