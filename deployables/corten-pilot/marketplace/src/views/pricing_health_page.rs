@@ -843,7 +843,7 @@ fn Each(w: Words, waits: bool, values: Vec<String>) -> impl Render {
                 if waits {
                     {value}
                 } else {
-                    <NumericValue value={&value} />
+                    <NumericValue value={value} />
                 }
             </span>
         }

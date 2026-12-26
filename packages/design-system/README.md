@@ -127,13 +127,7 @@ export function ContactForm({ refused }: { refused?: { email?: string; _form?: s
       validationSummaryId={errors.length > 0 ? "contact-errors" : undefined}
     >
       <ValidationSummary id="contact-errors" errors={errors} />
-      <TextInput
-        id="email"
-        name="email"
-        label="Email"
-        description="Used for receipts."
-        error={fieldErrors.email?.[0]}
-      />
+      <TextInput id="email" name="email" label="Email" description="Used for receipts." error={fieldErrors.email?.[0]} />
       <Button type="submit">Save</Button>
     </Form>
   );
