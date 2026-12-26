@@ -150,7 +150,19 @@ Failures remain visible here and through the deduplicated advisory incident; the
 
   it("still records a run that was refused before it collected anything", () => {
     const { status, stderr, evidence, report } = summarize({
-      advisory_preflight: { outcome: "failure", outputs: { admission_outcome: "refused", error: "staging is busy" } },
+      advisory_preflight: {
+        outcome: "failure",
+        // What admission saw says nothing about the evidence window, so none of it may appear as the window's result.
+        outputs: {
+          admission_outcome: "refused",
+          error: "staging is busy",
+          freshness_status: "stale",
+          freshness_reason: "staging is busy",
+          observed_release_commit: "c".repeat(40),
+          observed_platform_image: "admission-image",
+          observed_platform_image_digest: `sha256:${"d".repeat(64)}`,
+        },
+      },
       scenario_seed: skipped,
       marketplace_e2e: skipped,
       post_window: skipped,
@@ -265,11 +277,14 @@ describe("the advisory's summary step", () => {
     git("checkout", "--quiet", "--detach", applied);
     expect(existsSync(join(workspace, script))).toBe(false);
 
-    const { status, stderr, evidence } = summarize(passed, {
-      command: ["bash", "-e", "-c", step.run],
-      cwd: workspace,
-      env: { GITHUB_SHA: workflowCommit, GITHUB_WORKSPACE: workspace, RUNNER_TEMP: root },
-    });
+    const run = (env) =>
+      summarize(passed, {
+        command: ["bash", "-e", "-c", step.run],
+        cwd: workspace,
+        env: { GITHUB_SHA: workflowCommit, GITHUB_WORKSPACE: workspace, RUNNER_TEMP: root, ...env },
+      });
+    expect(run({ RELEASE_COMMIT: "main" })).toMatchObject({ status: 1, output: "", report: "", evidence: "" });
+    const { status, stderr, evidence } = run();
     expect(status, stderr).toBe(0);
     expect(validateStagingAdvisorySummary(evidence)).toEqual([]);
   });

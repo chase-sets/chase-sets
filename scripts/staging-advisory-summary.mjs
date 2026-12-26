@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Records what a staging advisory run found: the evidence summary that delivery health reads, the step summary, and the
-// seed's own error for the incident comment. It runs whatever happened before it. It imports only Node built-ins because
-// the workflow extracts this one file from its own commit; the evidence belongs to the workspace.
+// seed's own error for the incident comment. After the checkout it runs whatever else failed. It imports only Node
+// built-ins because the workflow extracts this one file from its own commit; the evidence belongs to the workspace.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export function summarizeStagingAdvisory(env, { seedError = "", checkedAt }) {
+function summarizeStagingAdvisory(env, { seedError, checkedAt }) {
   const requested = {
     releaseCommit: env.RELEASE_COMMIT,
     platformImage: env.PLATFORM_IMAGE,
@@ -71,7 +71,7 @@ function main(env, workspace) {
   // The seed command writes this record on failure too, so the pod's bootstrap error survives its continue-on-error step.
   const seedRecord = join(directory, "scenario-seed.json");
   const seedText = existsSync(seedRecord) ? readFileSync(seedRecord, "utf8").trim() : "";
-  const seedError = seedText ? (JSON.parse(seedText).bootstrapError ?? "").trimEnd() : "";
+  const seedError = seedText ? (JSON.parse(seedText).bootstrapError ?? "") : "";
   const delimiter = "SCENARIO_SEED_ERROR_EOF";
   appendFileSync(env.GITHUB_OUTPUT, `scenario_seed_error<<${delimiter}\n${seedError}\n${delimiter}\n`);
 
