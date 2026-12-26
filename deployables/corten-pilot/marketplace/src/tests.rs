@@ -22743,6 +22743,11 @@ async fn a_repeat_pay_now_on_orders_waiting_for_payment_is_quoted_from_the_kept_
     assert!(page.contains("Check the total again, or pay from your purchases."), "{page}");
     assert!(!page.contains("Update totals") && !html.contains(r#"data-commit="pay""#), "nothing it cannot do: {page}");
     assert!(html.contains(r#"data-commit="refresh""#), "the way to ask again: {html}");
+    // A guest has no purchases to pay from.
+    let other = "/checkout/buy/session/chk_ordered_other";
+    let (_, _, html) = pilot.send(as_guest_with("gst_bound", Method::GET, other, "")).await;
+    let page = text(&html);
+    assert!(page.contains("If it still doesn’t show, contact support.") && !page.contains("your purchases"), "{page}");
 }
 
 /// Checkout refuses every shipping, address and preview change once the orders exist
@@ -22787,6 +22792,8 @@ async fn orders_waiting_for_payment_show_their_address_and_shipping_and_offer_no
                 "shippingCity",
                 "shippingState",
                 "shippingPostalCode",
+                "fulfillmentPreviewRevision",
+                "acknowledgedMaterialChanges",
             ]
             .map(field)
             .join("&");
@@ -22809,6 +22816,7 @@ async fn orders_waiting_for_payment_show_their_address_and_shipping_and_offer_no
         assert_eq!(writes.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["confirm"], "{guest}");
         let sent = &writes[0].1;
         assert_eq!(sent["fulfillmentPreviewRevision"], "lowest-total#lst_seed_lugia#620.00", "{guest} {sent}");
+        assert_eq!(sent["acknowledgedMaterialChanges"], true, "{guest} {sent}");
         assert_eq!(sent["shippingAddress"]["line1"], "7 Kept Street", "{guest} {sent}");
     }
 }
@@ -23328,6 +23336,8 @@ async fn orders_waiting_for_payment_go_to_the_payment_payments_recorded_or_hold_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("We could not confirm whether your order went through."), "{html}");
     assert!(!html.contains("card-entry-part") && !html.contains(r#"data-commit="pay">"#), "{html}");
+    let page = text(&html);
+    assert!(!page.contains("waiting for payment") && !page.contains("nothing was charged"), "it cannot tell: {page}");
 
     // No orders yet: Payments is not asked.
     let (_, _, _) = pilot.send(get(CHECKOUT_SCREEN, Some("payer"))).await;
