@@ -274,7 +274,7 @@ export function buildPlatformSecretBundle(options = {}) {
     throw new Error(`Missing Kubernetes secret environment value(s): ${requiredMissing.join(", ")}.`);
   }
 
-  refuseUnusableEbayApplicationKeys(resolvedEnv);
+  refuseUnusableEbayApplicationKeys({ env: resolvedEnv, values, environmentComponents });
 
   const runtimeSecret = {
     apiVersion: "v1",
@@ -304,13 +304,24 @@ export function buildPlatformSecretBundle(options = {}) {
 }
 
 // platform-api refuses to start on an eBay application key it cannot send, and a rolled back release would
-// read the same Secret, so a malformed key stops here. Same rule as parseEbayApplicationKeyAuthorityConfiguration.
-function refuseUnusableEbayApplicationKeys(env) {
-  for (const key of ["EBAY_APPLICATION_CLIENT_ID", "EBAY_APPLICATION_CLIENT_SECRET"]) {
-    const value = env[key];
-    if (!value) continue;
-    if (!/^[\x21-\x7e]{1,2048}$/.test(value) || (key === "EBAY_APPLICATION_CLIENT_ID" && value.includes(":"))) {
-      throw new Error(`${key} is not a usable eBay application key. The Kubernetes Secret was not changed.`);
+// read the same Secret, so a malformed or half-set pair stops here. The rule is that of
+// parseEbayApplicationKeyAuthorityConfiguration, applied to the Secret keys each component reads.
+function refuseUnusableEbayApplicationKeys({ env, values, environmentComponents }) {
+  const components = values.components ?? {};
+  for (const id of new Set([...Object.keys(components), ...Object.keys(environmentComponents)])) {
+    const entries = environmentComponents[id]?.env ?? components[id]?.env ?? [];
+    const keyFor = (name) => {
+      const entry = entries.find((candidate) => candidate.name === name && candidate.secret);
+      return entry && (entry.secretKey ?? entry.name);
+    };
+    const idKey = keyFor("EBAY_APPLICATION_CLIENT_ID");
+    const secretKey = keyFor("EBAY_APPLICATION_CLIENT_SECRET");
+    if (!idKey || !secretKey || (!env[idKey] && !env[secretKey])) continue;
+    const usable = (value) => /^[\x21-\x7e]{1,2048}$/.test(value ?? "");
+    if (!usable(env[idKey]) || env[idKey].includes(":") || !usable(env[secretKey])) {
+      throw new Error(
+        `${idKey} and ${secretKey} are not a usable eBay application key pair. The Kubernetes Secret was not changed.`,
+      );
     }
   }
 }

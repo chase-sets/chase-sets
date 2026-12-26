@@ -92,6 +92,8 @@ describe("ebay-account-deletion-key-config", () => {
     ["an ID with a colon", "synthetic:app", "PRD-synthetic", false],
     ["a secret with a space", "synthetic-app-PRD-1", "PRD synthetic", false],
     ["a secret that is too long", "synthetic-app-PRD-1", "x".repeat(2049), false],
+    ["an ID without its secret", "synthetic-app-PRD-1", "", false],
+    ["a secret without its ID", "", "PRD-synthetic", false],
   ])("writes the Secret for %s only when the API can start on it", (_label, clientId, clientSecret, usable) => {
     const values = buildPlatformHelmValues();
     const env = {
@@ -107,17 +109,32 @@ describe("ebay-account-deletion-key-config", () => {
       return;
     }
     expect(parse).toThrow("ebay_application_key_authority_configuration_invalid");
-    expect(build).toThrow(/^EBAY_APPLICATION_CLIENT_(ID|SECRET) is not a usable eBay application key\./);
+    expect(build).toThrow(/^EBAY_APPLICATION_CLIENT_ID and EBAY_APPLICATION_CLIENT_SECRET are not a usable eBay/);
+  });
+  it("checks the keys staging's pods read, not the pair only previews and production read", () => {
+    const keys = collectPlatformSecretKeys(undefined, { deploymentEnvironment: "staging", env: {} });
+    const build = (overrides) =>
+      buildPlatformSecretManifest({
+        deploymentEnvironment: "staging",
+        observabilityEnabled: false,
+        env: { ...Object.fromEntries(keys.map((key) => [key, ""])), ...overrides },
+      });
+    expect(() => build({ EBAY_SANDBOX_APP_ID: "synthetic app", EBAY_SANDBOX_CERT_ID: "SBX-synthetic" })).toThrow(
+      /^EBAY_SANDBOX_APP_ID and EBAY_SANDBOX_CERT_ID are not a usable eBay/,
+    );
+    expect(() => build({ EBAY_APPLICATION_CLIENT_ID: "synthetic app" })).not.toThrow();
   });
   it.each(names)("withholds %s without leaking values or preventing Secret construction", (name) => {
     const values = buildPlatformHelmValues();
     const keys = collectPlatformSecretKeys(values);
     expect(keys).toEqual(expect.arrayContaining(names));
     const env = Object.fromEntries(keys.map((key) => [key, ""]));
-    env[name] = "synthetic-private-marker";
+    const applicationKeys = Object.keys(productionSecretNames);
+    const pair = applicationKeys.includes(name) ? applicationKeys : [name];
+    for (const key of pair) env[key] = "synthetic-private-marker";
     expect(Buffer.from(buildPlatformSecretManifest({ values, env }).data[name], "base64").toString()).toBe(env[name]);
     expect(JSON.stringify(summarizePlatformSecret({ values }))).not.toContain(env[name]);
-    env[name] = "";
+    for (const key of pair) env[key] = "";
     expect(buildPlatformSecretManifest({ values, env }).data[name]).toBe("");
     const local = buildPlatformHelmLocalBootValues({ values });
     for (const id of ["platform-api", "platform-worker"]) {
