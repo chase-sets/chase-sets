@@ -213,7 +213,8 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                 <div class={HeaderText}>
                     <p class={Eyebrow}>{t.page_secure_checkout()}</p>
                     <h1 class={Title}>{t.page_checkout()}</h1>
-                    if screen.session.payment_id.is_none() && !screen.cancelled {
+                    // Orders waiting for payment take no change, so nothing here invites one.
+                    if screen.session.payment_id.is_none() && !screen.cancelled && !screen.settled {
                         <p class={Muted}>
                             {if screen.offer {
                                 t.page_confirm_shipping_place_purchase_intent()
@@ -225,7 +226,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         </p>
                     }
                 </div>
-                // Once a payment has started, the way back is to the account's purchases, not the cart.
+                // Once the orders exist, the way back is to the account's purchases, not the cart.
                 // It lets held stock go only when Pay now is withheld: a form's first submit is what
                 // Enter in a field presses, which must not cancel a checkout that can still be paid.
                 if !screen.can_confirm && screen.releases_for_cart() {
@@ -239,7 +240,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     >
                         {t.page_back_to_cart()}
                     </button>
-                } else if screen.session.payment_id.is_none() {
+                } else if screen.session.payment_id.is_none() && !screen.settled {
                     <a class={outline()} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
                 } else if !screen.guest {
                     <a class={outline()} href={url::Purchases::default()}>{p.recorded_payment_purchases()}</a>
@@ -277,7 +278,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                                 <p class={Strong}>{t.recovery_checkout_handoff_expired()}</p>
                                 <p>{t.recovery_checkout_handoff_expired_description()}</p>
                             </div>
-                        } else if screen.preview_missing {
+                        } else if screen.preview_missing && !screen.settled {
                             <div class={Callout::DANGER} role="alert" data-checkout-error>
                                 <p class={Strong}>{t.page_checkout_issue()}</p>
                                 <p>{t.route_fulfillment_preview_temporarily_unavailable()}</p>
@@ -441,6 +442,11 @@ fn PageNotice<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
             (t.page_payment_quote_required(), t.page_payment_quote_required_description().to_owned(), Callout::INFO)
         }
         Notice::ReviewUpdated => (t.page_review_updated(), t.page_review_updated_description().to_owned(), Callout::SUCCESS),
+        Notice::AwaitingPayment if screen.needs_quote => {
+            let text = if screen.guest { p.checkout_no_total_guest() } else { p.checkout_no_total_text() };
+            (p.checkout_no_total(), text.to_owned(), Callout::WARNING)
+        }
+        Notice::AwaitingPayment => (p.checkout_awaiting_payment(), p.checkout_awaiting_payment_text().to_owned(), Callout::INFO),
         Notice::FastCheckout { address, method } => (
             t.page_fast_checkout_ready(),
             t.page_fast_checkout_ready_description(crate::text::checkout_msg::PageFastCheckoutReadyDescription {
@@ -495,8 +501,13 @@ fn PageNotice<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
         }
         if !screen.offer && !blocked {
             <div class={(Callout::WARNING, StaleOnly)} role="status" data-checkout-stale>
-                <p class={Strong}>{t.page_totals_need_refresh()}</p>
-                <p>{t.page_totals_need_refresh_description()}</p>
+                if screen.settled {
+                    <p class={Strong}>{p.checkout_method_changed()}</p>
+                    <p>{p.checkout_method_changed_text()}</p>
+                } else {
+                    <p class={Strong}>{t.page_totals_need_refresh()}</p>
+                    <p>{t.page_totals_need_refresh_description()}</p>
+                }
             </div>
         }
     }
@@ -522,7 +533,9 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             .unwrap_or_else(|| "0.00".into())
     };
     let option = s.shipping_option.as_deref().unwrap_or("standard");
-    let picked = a.shipping_address_id.clone().unwrap_or_else(|| MANUAL.into());
+    // Orders are paid with the address they were made for, word for word: the saved one it came from
+    // may read differently by now.
+    let picked = a.shipping_address_id.clone().filter(|_| !screen.settled).unwrap_or_else(|| MANUAL.into());
     let text = |v: &Option<String>| v.clone().unwrap_or_default();
     let steps = &screen.steps;
     html! {
@@ -726,7 +739,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             <PaymentPart t={t} pm={pm} screen={screen} />
             <div class={CommitRow}>
                 // When a cart's line cannot be bought, the way on beside this is the cart itself.
-                if screen.can_confirm || screen.buy_now().is_some() {
+                if !screen.settled && (screen.can_confirm || screen.buy_now().is_some()) {
                     <a class={outline()} href={url::Cart::default()}>{t.page_back_to_cart()}</a>
                 }
                 <Commit t={t} p={p} screen={screen} in_form />
@@ -834,7 +847,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl R
                     </label>
                 }
                 // With a quote the total is on the page, so there is nothing more to say.
-                if screen.payment.is_none() {
+                if screen.payment.is_none() && !screen.settled {
                     <div class={Callout::INFO}>
                         <p class={Strong}>{t.page_payment_review_next()}</p>
                         if let Some(w) = &screen.wallet {
@@ -906,6 +919,8 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
     };
     let option = shipping_label(t, screen.session.shipping_option.as_deref().unwrap_or("standard"));
     let fast = screen.instrument.as_ref().is_some_and(|i| i.confirmation_experience == "off-session-token");
+    // Orders keep their shipping even while the quote that dates it cannot be read.
+    let arrives = estimate(t, screen).or_else(|| screen.settled.then(|| t.page_pending().to_owned()));
     html! {
         <section class={(Part, Rows)} aria-labelledby="checkout-details">
             <h2 class={PartTitle} id="checkout-details">{t.page_saved_checkout_details()}</h2>
@@ -917,7 +932,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         detail={screen.bound_contact().map_or(contact_text.as_str(), |(email, _)| email)}
                         ready={t.page_ready()}
                         status={BadgeTone::Success}
-                        edit={(!s.show_contact && !screen.guest).then(|| (edit(Edit::Contact).href(), t.page_edit_contact()))}
+                        edit={(!s.show_contact && !screen.guest && !screen.settled).then(|| (edit(Edit::Contact).href(), t.page_edit_contact()))}
                     />
                 }
                 if s.delivery {
@@ -927,17 +942,17 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         detail={&place}
                         ready={t.page_ready()}
                         status={BadgeTone::Success}
-                        edit={(!s.show_delivery).then(|| (edit(Edit::Delivery).href(), t.page_edit_delivery()))}
+                        edit={(!s.show_delivery && !screen.settled).then(|| (edit(Edit::Delivery).href(), t.page_edit_delivery()))}
                     />
                 }
-                if let Some(summary) = estimate(t, screen).filter(|_| s.shipping) {
+                if let Some(summary) = arrives.filter(|_| s.shipping) {
                     <SavedRow
                         label={t.page_shipping()}
                         value={option}
                         detail={&summary}
                         ready={t.page_ready()}
                         status={BadgeTone::Success}
-                        edit={(!s.show_shipping).then(|| (edit(Edit::Shipping).href(), t.page_edit_shipping()))}
+                        edit={(!s.show_shipping && !screen.settled).then(|| (edit(Edit::Shipping).href(), t.page_edit_shipping()))}
                     />
                 }
                 if let Some(i) = screen.instrument.as_ref().filter(|_| s.payment) {
@@ -990,6 +1005,8 @@ fn SavedRow<'a>(
 fn Commit<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_form: bool) -> impl Render {
     let f = CheckoutForm::FIELDS;
     let form = (!in_form).then_some(CheckoutFormId);
+    // The orders keep their totals; only the payment method can still change what is charged.
+    let refresh = if screen.settled { p.checkout_check_total() } else { t.page_update_totals() };
     let pay = if screen.accelerated {
         let label = screen.instrument.as_ref().map_or_else(|| screen.method.replace('-', " "), |i| i.display_label.clone());
         t.page_pay_now_with_saved_payment(&label).to_string()
@@ -1028,7 +1045,7 @@ fn Commit<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_form: bool) -> im
                 data-commit="refresh"
                 disabled={screen.ambiguous}
             >
-                {t.page_update_totals()}
+                {refresh}
             </button>
         } else {
             <button
@@ -1051,7 +1068,7 @@ fn Commit<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_form: bool) -> im
                 data-commit="refresh"
                 disabled={screen.ambiguous}
             >
-                {t.page_update_totals()}
+                {refresh}
             </button>
         }
     }
@@ -1391,7 +1408,9 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
             </dl>
             if !started && !intent {
                 <p class={StepDescription}>
-                    {if screen.needs_quote {
+                    {if screen.needs_quote && screen.settled {
+                        names.checkout_no_total()
+                    } else if screen.needs_quote {
                         t.page_payment_quote_required_description()
                     } else {
                         t.page_secure_payment_confirmed_caption()
