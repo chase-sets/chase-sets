@@ -231,6 +231,48 @@ describeDb("a checkout's own holds on Postgres", () => {
     expect(await reservationRequests()).toEqual([[{ quantity: 1, holdId: "hld_own" }]]);
   });
 
+  it("finds the orders a checkout became, for its buyer only", async () => {
+    await stock(1);
+    const orders = runtime();
+    const asked = { buyerAccountId: buyer, checkoutSessionId: "chk_own", sourceType: "cart-checkout" as const };
+    expect(await orders.findCheckoutOrderIds(asked)).toEqual([]);
+
+    const { orderIds } = await orders.createOrdersFromCheckout(checkout(), context);
+    expect(orderIds).toHaveLength(1);
+    expect(await orders.findCheckoutOrderIds(asked)).toEqual(orderIds);
+    for (const elsewhere of [
+      { buyerAccountId: "acc_elsewhere" as AccountId },
+      { checkoutSessionId: "chk_other" },
+      { sourceType: "buy-now" as const },
+    ]) {
+      expect(await orders.findCheckoutOrderIds({ ...asked, ...elsewhere })).toEqual([]);
+    }
+
+    // The orders were written and the answer was lost before the claim was completed.
+    const claimIs = (status: string) =>
+      pools.ordering.query("UPDATE ordering_order_source_claims SET status = $1", [status]);
+    await claimIs("pending");
+    expect(await orders.findCheckoutOrderIds(asked)).toEqual(orderIds);
+    await claimIs("compensating");
+    expect(await orders.findCheckoutOrderIds(asked)).toEqual([]);
+  });
+
+  it("finds no order while a checkout's orders are still being created", async () => {
+    await claimOrderSource(pools.ordering, {
+      sourceType: "cart-checkout",
+      sourceReferenceId: "chk_own",
+      buyerAccountId: buyer,
+      orderIds: ["ord_pending" as OrderId],
+    });
+    expect(
+      await runtime().findCheckoutOrderIds({
+        buyerAccountId: buyer,
+        checkoutSessionId: "chk_own",
+        sourceType: "cart-checkout",
+      }),
+    ).toEqual([]);
+  });
+
   it.each<[string, number, readonly Hold[], readonly Hold[], number, string | null | "refused"]>([
     ["another checkout's hold on the last copy", 1, [other], [], 1, "refused"],
     ["both holds projected on one copy", 1, [own, other], [own], 1, "refused"],

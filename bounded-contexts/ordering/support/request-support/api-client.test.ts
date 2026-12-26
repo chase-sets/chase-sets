@@ -39,10 +39,10 @@ function sent(fetch: ReturnType<typeof answering>) {
   const [url, init] = fetch.mock.calls[0]!;
   const headers = new Headers(init?.headers);
   expect(headers.get("cookie")).toBe("chase_sets_session=tok_1");
-  expect(headers.get("content-type")).toBe("application/json");
+  expect(headers.get("content-type")).toBe(init?.body ? "application/json" : null);
   expect(headers.get(CHASE_SETS_READ_TARGET_CONTEXT_HEADER)).toBe("ordering");
   expect(init?.credentials).toBe("include");
-  return { url: String(url), method: init?.method, body: JSON.parse(String(init?.body)) };
+  return { url: String(url), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : null };
 }
 
 beforeEach(() => {
@@ -83,6 +83,23 @@ describe("what Checkout asks of Ordering", () => {
     expect(created).toEqual({ orderIds: ["ord_1"] });
     expect(getMutationResultCommandReceipt(created)).toMatchObject({ commitPosition: "42" });
     expect(sent(fetch)).toEqual({ url: `${API}/account/purchases/checkout`, method: "POST", body: checkout });
+  });
+
+  it("asks which orders a checkout already became", async () => {
+    const fetch = answering(() => Response.json({ orderIds: ["ord_1"] }));
+
+    await expect(
+      createOrderingRequestApiClient(request(), { fetch }).findCheckoutOrders({
+        checkoutSessionId: "chk_1",
+        sourceType: "buy-now",
+      }),
+    ).resolves.toEqual({ orderIds: ["ord_1"] });
+
+    expect(sent(fetch)).toEqual({
+      url: `${API}/account/purchases/checkout/orders?checkoutSessionId=chk_1&sourceType=buy-now`,
+      method: "GET",
+      body: null,
+    });
   });
 
   it("hands the caller Ordering's status, body and sentence when it refuses", async () => {

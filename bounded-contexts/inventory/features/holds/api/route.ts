@@ -193,7 +193,8 @@ export function inventoryCheckoutReservationRoutes(
             };
           }
 
-          if (existing.status === "active") {
+          // A hold whose time is up holds nothing, even while the read model still lists it as active.
+          if (checkoutReservationIsCurrent(existing, now.getTime())) {
             throw new InventoryDomainError("Checkout reservation already exists for different stock.");
           }
         }
