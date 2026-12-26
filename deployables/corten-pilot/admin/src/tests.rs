@@ -718,14 +718,19 @@ fn identity_api(method: &Method, rest: &str, body: &str) -> Response {
         };
     }
     match rest {
-        "access-hub/accounts/acc_1" => {
+        "access-hub/accounts/acc_1" | "access-hub/accounts/acc_closed" => {
+            let mut shown = account("acc_1", "active");
+            if rest.ends_with("acc_closed") {
+                shown = account("acc_closed", "closed");
+                shown["badges"] = json!(["founding-account", "manual-payout-review"]);
+            }
             let mut user = user.clone();
             user["contact_methods"] =
                 json!([{ "contactMethodId": "ctm_1", "type": "email", "value": "dana@example.test", "verifiedAt": null }]);
             let mut key = key.clone();
             key["account_id"] = json!("acc_1");
             Json(json!({
-                "account": account("acc_1", "active"),
+                "account": shown,
                 "users": [user],
                 "memberships": [membership],
                 "invitations": [invitation],
@@ -6899,6 +6904,41 @@ async fn an_accounts_workspace_draws_each_tab_from_one_read() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let writes = pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method != Method::GET).count();
     assert_eq!(writes, 0, "a refused or unknown form writes nothing");
+}
+
+/// Identity gives the founding account's badge itself and refuses to assign or remove the manual
+/// payout review one, which is a payout review hold in Settlement now. An account that has it
+/// still says so.
+#[tokio::test]
+async fn an_accounts_workspace_offers_only_the_badge_an_admin_can_change() {
+    let pilot = Pilot::new().await;
+    let offered = |html: &str| {
+        html.matches(r#"value="assign-account-badge""#).count() + html.matches(r#"value="remove-account-badge""#).count()
+    };
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
+    assert!(html.contains("Assign Trusted Seller badge"), "{html}");
+    assert_eq!(offered(&html), 1, "one badge to change: {html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
+    assert!(html.contains("Manual Payout Review"), "a badge from before is still named: {html}");
+    assert_eq!(offered(&html), 0, "a closed account can be given no badge: {html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-staff"))).await;
+    assert_eq!(offered(&html), 0, "only a platform admin changes badges: {html}");
+
+    for (intent, key) in [
+        ("assign-account-badge", "manual-payout-review"),
+        ("remove-account-badge", "manual-payout-review"),
+        ("remove-account-badge", "founding-account"),
+    ] {
+        let body = format!("intent={intent}&badgeKey={key}");
+        let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let body = "intent=assign-account-badge&badgeKey=trusted-seller";
+    let (status, _, _) = pilot.send(post_as("access-admin", "/access/accounts/acc_1", body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let writes: Vec<Call> = pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method != Method::GET).collect();
+    assert_eq!(writes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["/api/identity/accounts/acc_1/badges"]);
+    assert_eq!(serde_json::from_str::<Value>(&writes[0].body).unwrap(), json!({ "badgeKey": "trusted-seller" }));
 }
 
 /// Closing an account first says what it still has to ship, for a viewer who may close it. The

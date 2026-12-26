@@ -83,14 +83,6 @@ fn contact_type(t: Acc, value: &str) -> String {
     access::machine(t, known, t.family_contact_method_type(), value)
 }
 
-fn badge_label(t: Acc, key: &str) -> &'static str {
-    match key {
-        "manual-payout-review" => t.badges_manual_payout_review(),
-        "trusted-seller" => t.badges_trusted_seller(),
-        _ => t.badges_founding_account(),
-    }
-}
-
 /// The workspace.
 #[component(css)]
 pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScreen, tab: Tab) -> impl Render {
@@ -300,6 +292,12 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: O
     let f = HubForm::FIELDS;
     let name = account.display_name.as_str();
     let badges = access::badges(t, account);
+    let assigned = account.badges.iter().any(|b| b == account::ASSIGNABLE_BADGE);
+    let badge = if assigned {
+        t.account_detail_remove_account_badge(t.badges_trusted_seller()).to_string()
+    } else {
+        t.account_detail_assign_account_badge(t.badges_trusted_seller()).to_string()
+    };
     let to_ship = html! { <ToShip p={p} orders={unshipped} /> };
     html! {
         <section class={Card}>
@@ -392,24 +390,17 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: O
                     }
                 </p>
             }
-            if admin {
-                <div class={Actions} role="group" aria-label={p.access_assignable_badges()}>
-                    for key in account::ASSIGNABLE_BADGES {
-                        let assigned = account.badges.iter().any(|b| b == key);
-                        let label = if assigned {
-                            t.account_detail_remove_account_badge(badge_label(t, key)).to_string()
-                        } else {
-                            t.account_detail_assign_account_badge(badge_label(t, key)).to_string()
-                        };
-                        <Act
-                            id={id}
-                            intent={if assigned { "remove-account-badge" } else { "assign-account-badge" }}
-                            hidden={&[(f.badge_key.as_str(), key)]}
-                            label={&label}
-                            primary={false}
-                            small={false}
-                        />
-                    }
+            // Identity gives a closed account no badge.
+            if admin && (assigned || account.status != "closed") {
+                <div class={Actions}>
+                    <Act
+                        id={id}
+                        intent={if assigned { "remove-account-badge" } else { "assign-account-badge" }}
+                        hidden={&[(f.badge_key.as_str(), account::ASSIGNABLE_BADGE)]}
+                        label={&badge}
+                        primary={false}
+                        small={false}
+                    />
                 </div>
             }
         </section>
