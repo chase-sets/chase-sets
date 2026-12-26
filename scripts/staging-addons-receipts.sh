@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Records what the staging cluster runs before and after an add-on apply, as receipts in EVIDENCE_DIR. Changes nothing
 # in the cluster. For an ingress-only apply, "after" succeeds only if the receipts prove a new rollout, or that a failed
-# apply left the ingress as it was.
-# Usage: staging-addons-receipts.sh before|after, from the root of the release checkout. Only an ingress-only run may use
-# other files of that checkout: a full run's release can be older than they are.
+# apply left the ingress unchanged or rolled it back.
+# Usage: staging-addons-receipts.sh before|after <release checkout>. Only an ingress-only run may use files of that
+# checkout: a full run's release can be older than they are.
 set -euo pipefail
 
 record_releases() {
@@ -265,8 +265,8 @@ capture_after() {
   fi
 }
 
-case "${1:-}" in
-  before) capture_before ;;
-  after) capture_after ;;
-  *) echo 'Usage: staging-addons-receipts.sh before|after' >&2; exit 64 ;;
+case "$#,${1:-}" in
+  2,before) cd "$2"; capture_before ;;
+  2,after) cd "$2"; capture_after ;;
+  *) echo 'Usage: staging-addons-receipts.sh before|after <release checkout>' >&2; exit 64 ;;
 esac

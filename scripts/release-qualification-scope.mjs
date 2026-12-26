@@ -260,6 +260,8 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "scripts/merge-qualification.mjs",
     "scripts/release-qualification-scope.mjs",
     "scripts/staging-bootstrap-hook-drill.mjs",
+    "scripts/staging-ingress-controller-template.mjs",
+    "scripts/staging-ingress-helm-payload.mjs",
     "scripts/staging-projection-operations.mjs",
     "scripts/staging-refresh-preflight-config.mjs",
     "scripts/staging-refresh-preflight.mjs",

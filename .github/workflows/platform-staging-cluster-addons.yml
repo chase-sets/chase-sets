@@ -221,7 +221,8 @@ jobs:
           receipts="$RUNNER_TEMP/staging-addons-receipts"
           mkdir -p "$receipts"
           git archive "$GITHUB_SHA" scripts/staging-addons-receipts.sh | tar -x -C "$receipts"
-          "$receipts/scripts/staging-addons-receipts.sh" before
+          cd "$receipts"
+          bash scripts/staging-addons-receipts.sh before "$GITHUB_WORKSPACE"
 
       - name: Prepare staging ingress maintenance candidate
         id: candidate-preflight
@@ -300,7 +301,10 @@ jobs:
         if: always() && inputs.ingress_restore == false && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')
         env:
           APPLY_OUTCOME: ${{ steps.apply.outcome }}
-        run: '"$RUNNER_TEMP/staging-addons-receipts/scripts/staging-addons-receipts.sh" after'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/staging-addons-receipts"
+          bash scripts/staging-addons-receipts.sh after "$GITHUB_WORKSPACE"
 
       - name: Write staging cluster add-on evidence
         id: evidence

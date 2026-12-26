@@ -30,7 +30,7 @@ const read = (file) => readFileSync(path.join(repoRoot, file), "utf8");
 const source = read(workflowFile);
 const receiptsFile = "scripts/staging-addons-receipts.sh";
 const receiptsSource = read(receiptsFile);
-const receiptsCommand = (command) => `set -- ${command}\n${receiptsSource}`;
+const receiptsCommand = (command) => `set -- ${command} .\n${receiptsSource}`;
 
 const CONFIRM = "apply staging cluster addons";
 const CONFIRM_INGRESS = "apply staging ingress nginx";
@@ -604,7 +604,9 @@ function assertBoundedEvidence(raw, receipts = receiptsSource) {
   expect(before.run).toContain(`receipts="$RUNNER_TEMP/staging-addons-receipts"
 mkdir -p "$receipts"
 git archive "$GITHUB_SHA" ${receiptsFile} | tar -x -C "$receipts"
-"$receipts/${receiptsFile}" before`);
+cd "$receipts"
+bash ${receiptsFile} before "$GITHUB_WORKSPACE"
+`);
   expect(receipts).toContain('record_releases "$EVIDENCE_DIR/helm-releases-before.json"');
   expect(receipts).toContain('.name == "ingress-nginx"))');
   expect(receipts).toContain(
@@ -619,7 +621,10 @@ git archive "$GITHUB_SHA" ${receiptsFile} | tar -x -C "$receipts"
   expect(after.if).toBe(
     "always() && inputs.ingress_restore == false && (steps.apply.outcome == 'success' || steps.apply.outcome == 'failure')",
   );
-  expect(after.run).toBe(`"$RUNNER_TEMP/staging-addons-receipts/${receiptsFile}" after`);
+  expect(after.run).toBe(`set -euo pipefail
+cd "$RUNNER_TEMP/staging-addons-receipts"
+bash ${receiptsFile} after "$GITHUB_WORKSPACE"
+`);
   expect(after.env).toEqual({ APPLY_OUTCOME: "${{ steps.apply.outcome }}" });
   expect(receipts).toContain('record_releases "$EVIDENCE_DIR/helm-releases-after.json"');
   expect(receipts).toContain('if [ "$INGRESS_NGINX_ONLY" = "true" ]; then');
@@ -1914,12 +1919,15 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
     expect(runHelmInventory(command, "v4.2.3", 7)).toEqual({ status: 7, stdout: "" });
   });
 
-  it("refuses an unknown receipts command", () => {
-    const result = spawnSync(bashLauncher, [receiptsFile, "during"], { cwd: repoRoot, encoding: "utf8" });
+  it.each([
+    ["an unknown command", ["during", "."]],
+    ["no release checkout", ["before"]],
+  ])("refuses to record receipts with %s", (_name, args) => {
+    const result = spawnSync(bashLauncher, [receiptsFile, ...args], { cwd: repoRoot, encoding: "utf8" });
     expect(result).toMatchObject({
       status: 64,
       stdout: "",
-      stderr: "Usage: staging-addons-receipts.sh before|after\n",
+      stderr: "Usage: staging-addons-receipts.sh before|after <release checkout>\n",
     });
   });
 
@@ -1939,6 +1947,10 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
   it("is registered with every repository guard that inventories staging mutators", () => {
     expect(releaseQualificationScopeRegistry.workflows["platform-staging-cluster-addons.yml"]).toBe("release");
     expect(stagingRefreshOverlapWorkflowFiles).toContain(workflowFile);
+    // Only the receipts script names these, so the release scope cannot find them in a workflow.
+    expect(releaseQualificationScopeRegistry.operationalScriptPaths).toEqual(
+      expect.arrayContaining(receiptsSource.match(/scripts\/staging-ingress-[a-z-]+\.mjs/g)),
+    );
     const workflow = parseYaml(source);
     const expectedGrants = applySteps(workflow).flatMap((step, index) =>
       Object.values(step.env ?? {})
@@ -2203,7 +2215,7 @@ describe("Platform Staging Cluster Add-ons workflow contract (#10045)", () => {
       [
         "bounded evidence",
         "receipts from the release checkout",
-        (raw) => replaceOnce(raw, `"$receipts/${receiptsFile}" before`, `./${receiptsFile} before`),
+        (raw) => replaceOnce(raw, 'cd "$receipts"\n', 'cd "$GITHUB_WORKSPACE"\n'),
       ],
     ];
 
