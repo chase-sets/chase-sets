@@ -142,7 +142,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
     let f = url::View::FIELDS;
     let s = &screen.summary;
     let n = |v: u64| o.number(v).to_string();
-    let na = || MoneyDisplay::Fallback(o.od_not_available().to_owned());
+    let na = move || MoneyDisplay::Fallback(o.od_not_available().to_owned());
     let when = |at: &str| {
         parse_timestamp(at).map_or_else(|| at.to_owned(), |w| o.date_time(w, DateStyle::Medium, TimeStyle::Short).to_string())
     };

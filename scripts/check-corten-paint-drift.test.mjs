@@ -235,7 +235,11 @@ describe("Corten paint drift guard", () => {
           '.option[aria-selected="true"] { background: var(--color-text); }',
         ].join("\n"),
       }),
-    ).toEqual([2, 3, 4].map((line) => `${page}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`));
+    ).toEqual(
+      [2, 3, 4].map(
+        (line) => `${page}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`,
+      ),
+    );
   });
 
   it("holds the public site's statuses and tags to the kit's badge", () => {

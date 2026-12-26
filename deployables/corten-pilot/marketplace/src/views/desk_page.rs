@@ -327,9 +327,9 @@ fn earned(t: DeskMsg, p: Pilot, earnings: &EarningsFigure) -> (MoneyDisplay, Str
 /// The seller's figures; the money only for a seller who may see payouts.
 #[component(css = DeskPage)]
 fn Glance<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, kpis: &'a Kpis) -> impl Render {
-    let unknown = || MoneyDisplay::Fallback(t.kpis_unavailable().to_owned());
-    let count = |value: Option<u64>| value.map_or_else(unknown, |n| t.number(n).to_string().into());
-    let balance = |held: &DeskMoney| {
+    let unknown = move || MoneyDisplay::Fallback(t.kpis_unavailable().to_owned());
+    let count = move |value: Option<u64>| value.map_or_else(unknown, |n| t.number(n).to_string().into());
+    let balance = move |held: &DeskMoney| {
         held.wallet.as_ref().map_or_else(unknown, |w| money(m, &w.available_balance_amount, &w.currency_code).into())
     };
     html! {
