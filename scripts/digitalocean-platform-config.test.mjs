@@ -7040,8 +7040,7 @@ cat "$GITHUB_OUTPUT"`,
       "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
     );
     expect(platformStagingRollbackDrillWorkflow).toContain("run: ./scripts/use-staging-cluster.sh");
-    expect(revisionsStep).toContain('helm history "$CHASE_SETS_HELM_RELEASE"');
-    expect(revisionsStep).toContain("original_revision=${current.revision}");
+    expect(revisionsStep).toContain("run: node ./scripts/staging-rollback-drill.mjs revisions");
     expect(rollbackStep).toContain("platform:kubernetes-deployment -- rollback");
     expect(rollbackStep).toContain('--revision "$ROLLBACK_REVISION"');
     expect(rollbackStep).toContain("--runtime-env DEPLOYMENT_ENVIRONMENT=staging");
