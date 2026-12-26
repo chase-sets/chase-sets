@@ -6911,8 +6911,13 @@ cat "$GITHUB_OUTPUT"`,
     expect(rollbackStep).toContain('--rollback-target "artifacts/release-health/production-rollback-target.json"');
     expect(rollbackStep).toContain("--runtime-env DEPLOYMENT_ENVIRONMENT=production");
     expect(rollbackStep).not.toContain("Helm rolled the production Kubernetes release back to the previous revision");
-    expect(releaseStateStep).toContain('terminal_commit="$ROLLBACK_TARGET_COMMIT"');
-    expect(releaseStateStep).toContain('terminal_digest="$ROLLBACK_OBSERVED_DIGEST"');
+    // production-release-outcome.test.mjs covers how a completed rollback names the release now serving.
+    for (const [name, output] of [
+      ["ROLLBACK_TARGET_COMMIT", "rollback_target_commit"],
+      ["ROLLBACK_OBSERVED_DIGEST", "rollback_observed_digest"],
+    ]) {
+      expect(releaseStateStep).toContain(`${name}: \${{ steps.production_rollback.outputs.${output} || '' }}`);
+    }
     expect(releaseHealthStep).toContain(
       "ROLLBACK_SOURCE_REVISION: ${{ steps.production_rollback.outputs.rollback_source_revision || '' }}",
     );

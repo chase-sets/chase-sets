@@ -6,6 +6,7 @@ import {
   encodeFreshWriteReceipt,
 } from "@chase-sets/http/responses";
 import { CHASE_SETS_INTERNAL_API_ORIGIN_ENV } from "@chase-sets/platform-runtime/http";
+import { createPaymentsApiClient } from "../../client";
 import {
   createPaymentsRequestApiHeaders,
   createPaymentsRequestApiClient,
@@ -49,6 +50,48 @@ describe("payments request API client support", () => {
       expect(headers.get(CHASE_SETS_READ_TARGET_CONTEXT_HEADER)).toBe("payments");
       expect(init?.credentials).toBe("include");
     }
+  });
+
+  it("sends the receipt of the write it follows on the request itself", async () => {
+    vi.stubEnv(CHASE_SETS_INTERNAL_API_ORIGIN_ENV, "https://api.internal.test");
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ state: "not-started" }));
+    const client = createPaymentsRequestApiClient(new Request("https://app.test/checkout/chk_1"), {
+      fetch,
+      afterWriteSource: {
+        commandReceipt: {
+          mode: "eventual",
+          commitPosition: "42",
+          commitEventIds: ["evt_order_created"],
+          commitPositions: [
+            { sourceContextName: "ordering", maxGlobalPosition: "42", eventIds: ["evt_order_created"] },
+          ],
+        },
+      },
+    });
+
+    await client.getCheckoutPaymentStart("chk_1");
+
+    const headers = new Headers(fetch.mock.calls[0]?.[1]?.headers);
+    expect(headers.get(CHASE_SETS_READ_TARGET_CONTEXT_HEADER)).toBe("payments");
+    expect(decodeFreshWriteReceipt(headers.get(CHASE_SETS_READ_AFTER_WRITE_HEADER))).toMatchObject({
+      commitPosition: "42",
+      sources: [{ sourceContextName: "ordering", maxGlobalPosition: "42", eventIds: ["evt_order_created"] }],
+    });
+  });
+
+  it.each([
+    ["a record", { "X-Probe": "yes" }],
+    ["a Headers instance", new Headers({ "X-Probe": "yes" })],
+    ["a list of pairs", [["X-Probe", "yes"]] as [string, string][]],
+  ] satisfies [string, HeadersInit][])("payments client sends headers given as %s", async (_form, headers) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ state: "not-started" }));
+    const client = createPaymentsApiClient({ baseUrl: "https://api.internal.test/api/marketplace", fetch, headers });
+
+    await client.getCheckoutPaymentStart("chk_1");
+
+    const sent = new Headers(fetch.mock.calls[0]?.[1]?.headers);
+    expect(sent.get("x-probe")).toBe("yes");
+    expect(sent.has("0")).toBe(false);
   });
 
   it("encodes after-write source metadata as Payments fresh-read headers", () => {

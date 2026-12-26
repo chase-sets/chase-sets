@@ -61,6 +61,8 @@ export type InventoryHoldPlacementPlan =
     }>;
 
 export type InventoryHoldConversionPlan =
+  /** The hold cannot become this order's: it was never placed, has ended, serves another order or keeps other stock. */
+  | Readonly<{ kind: "unavailable" }>
   | Readonly<{
       kind: "already-converted";
       holdId: InventoryHoldId;
@@ -332,7 +334,7 @@ export function createInventoryHoldRuntime(deps: InventoryRuntimeDeps): Inventor
     };
 
     if (existing.state.id === null) {
-      throw new InventoryDomainError("Checkout inventory hold not found.");
+      return { kind: "unavailable" };
     }
 
     if (
@@ -358,7 +360,7 @@ export function createInventoryHoldRuntime(deps: InventoryRuntimeDeps): Inventor
       existing.state.quantity !== params.quantity ||
       existing.state.purpose !== "checkout"
     ) {
-      throw new InventoryDomainError("Checkout inventory hold cannot be converted for this order.");
+      return { kind: "unavailable" };
     }
 
     const events = decideInventoryHold(existing.state, {

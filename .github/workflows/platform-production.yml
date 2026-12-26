@@ -4102,48 +4102,12 @@ jobs:
           ROLLBACK_OBSERVED_DIGEST: ${{ steps.production_rollback.outputs.rollback_observed_digest || '' }}
         run: |
           set -euo pipefail
-          if [ "$PRODUCTION_ROLLBACK_RESULT" = "success" ]; then
-            terminal="rolled-back"
-            terminal_commit="$ROLLBACK_TARGET_COMMIT"
-            terminal_digest="$ROLLBACK_OBSERVED_DIGEST"
-          elif [ "$PRODUCTION_MARKER_UPDATED" = "true" ]; then
-            terminal="promoted"
-            terminal_commit="$RELEASE_COMMIT"
-            terminal_digest="$RELEASE_IMAGE_DIGEST"
-          else
-            terminal="failed"
-            terminal_commit="$RELEASE_COMMIT"
-            terminal_digest="$RELEASE_IMAGE_DIGEST"
-          fi
-
-          pending_commit=""
-          coalesced_count=0
-          if [ "$AUTOMATIC_RELEASE" = "true" ]; then
-            git fetch origin main
-            latest_main="$(git rev-parse origin/main)"
-            if [ "$latest_main" != "$RELEASE_COMMIT" ]; then
-              pending_commit="$latest_main"
-              coalesced_count="$(git rev-list --count "${RELEASE_COMMIT}..${latest_main}")"
-            fi
-          fi
-
-          transitions="$(jq -cn \
-            --arg commit "$RELEASE_COMMIT" \
-            --arg digest "$RELEASE_IMAGE_DIGEST" \
-            --arg mode "$RELEASE_STATE_MODE" \
-            --arg terminal "$terminal" \
-            --arg terminalCommit "$terminal_commit" \
-            --arg terminalDigest "$terminal_digest" \
-            --arg pending "$pending_commit" \
-            --argjson count "$coalesced_count" \
-            '[{type:"active", commit:$commit, imageDigest:$digest, mode:$mode}]
-              + (if $pending == "" then [] else [
-                  {type:"pending", commit:$pending, mode:"automatic"},
-                  {type:"coalesced", commit:$pending, count:$count}
-                ] end)
-              + [{type:$terminal, commit:$terminalCommit, imageDigest:$terminalDigest, mode:$mode}]')"
-          echo "transitions=${transitions}" >> "$GITHUB_OUTPUT"
-          echo "Terminal release outcome: ${terminal}; pending latest: ${pending_commit:-none}; coalesced commits: ${coalesced_count}."
+          # The release can be older than this script, so it comes from the workflow's commit.
+          outcome="$RUNNER_TEMP/production-release-outcome"
+          mkdir -p "$outcome"
+          git archive "$GITHUB_SHA" scripts/production-release-outcome.mjs | tar -x -C "$outcome"
+          cd "$outcome"
+          node scripts/production-release-outcome.mjs "$GITHUB_WORKSPACE"
 
       - name: Resolve release health metadata
         id: release_health_metadata
