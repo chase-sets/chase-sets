@@ -15196,6 +15196,16 @@ async fn an_item_the_catalog_no_longer_offers_cannot_be_listed_or_stocked() {
     assert_eq!((text(&html).matches(says).count(), create_calls(&pilot)), (1, 0), "said once: {html}");
     let alert = html.split_once(r#"role="alert">"#).expect("the refusal is announced").1.split_once("</p>").unwrap().0;
     assert!(text(alert).contains(says), "the refusal at the top gives the reason: {html}");
+    let box_at = html.find(r#"<div id="listing-form-refusal""#).expect("the refusal's box");
+    assert!(html[box_at..].split_once("<p").unwrap().0.contains("autofocus"), "it takes the focus: {html}");
+    // Refused for something else, the item still says it cannot be sold.
+    let other: Vec<(&str, &str)> =
+        fields.iter().map(|(name, value)| (*name, if *name == "attempt" { "bad" } else { *value })).collect();
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &other, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!((text(&html).matches(says).count(), create_calls(&pilot)), (1, 0), "beside the item: {html}");
+    let alert = html.split_once(r#"role="alert">"#).expect("the refusal is announced").1.split_once("</p>").unwrap().0;
+    assert!(!text(alert).contains(says), "the top gives its own reason: {html}");
 
     let (_, _, html) = pilot.send(get("/account/inventory?choose=cat_retired", Some("seller"))).await;
     assert!(text(&html).contains(says), "{html}");
