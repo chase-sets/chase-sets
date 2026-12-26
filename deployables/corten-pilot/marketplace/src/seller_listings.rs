@@ -350,7 +350,13 @@ async fn render(
             let (here, clear) = (action.href(), filters.here().href());
             let t: SellerListingsMsg = req.t();
             let view = html! {
-                <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={Some(clear.as_str())} />
+                <views::ListingRecoveryNotice
+                    t={req.t()}
+                    recovery={recovery}
+                    names={&[]}
+                    here={&here}
+                    clear={Some(clear.as_str())}
+                />
             };
             return req.page(html! {
                 <Layout req={req} viewer={Some(viewer)} title={t.route_listings_marketplace()} head={()}>{view}</Layout>
