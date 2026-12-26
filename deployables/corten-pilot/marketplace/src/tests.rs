@@ -702,7 +702,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // The Seller Desk's repricing: `pricer` may change policies, `price_reader` may only
             // read them (and its halt is engaged).
             // `pricer_unplaced` is one whose categories Pricing could not read the games of.
-            "pricer" | "pricer_empty" | "pricer_unplaced" => actor(&["pricing.view", "pricing.manage"]),
+            "pricer" | "pricer_empty" | "pricer_failed" | "pricer_unplaced" => actor(&["pricing.view", "pricing.manage"]),
             "price_reader" => actor(&["pricing.view"]),
             // The channel screens: `channeler` may connect and change connections, `channel_reader`
             // may only see them.
@@ -15288,6 +15288,16 @@ async fn an_item_the_catalog_no_longer_offers_cannot_be_listed_or_stocked() {
     assert_eq!((text(&html).matches(says).count(), create_calls(&pilot)), (1, 0), "said once: {html}");
     let alert = html.split_once(r#"role="alert">"#).expect("the refusal is announced").1.split_once("</p>").unwrap().0;
     assert!(text(alert).contains(says), "the refusal at the top gives the reason: {html}");
+    let box_at = html.find(r#"<div id="listing-form-refusal""#).expect("the refusal's box");
+    assert!(html[box_at..].split_once("<p").unwrap().0.contains("autofocus"), "it takes the focus: {html}");
+    // Refused for something else, the item still says it cannot be sold.
+    let other: Vec<(&str, &str)> =
+        fields.iter().map(|(name, value)| (*name, if *name == "attempt" { "bad" } else { *value })).collect();
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &other, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert_eq!((text(&html).matches(says).count(), create_calls(&pilot)), (1, 0), "beside the item: {html}");
+    let alert = html.split_once(r#"role="alert">"#).expect("the refusal is announced").1.split_once("</p>").unwrap().0;
+    assert!(!text(alert).contains(says), "the top gives its own reason: {html}");
 
     let (_, _, html) = pilot.send(get("/account/inventory?choose=cat_retired", Some("seller"))).await;
     assert!(text(&html).contains(says), "{html}");
@@ -19967,6 +19977,48 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("GET", "/pol_4") => Json(repricing_preset_stand()).into_response(),
         ("GET", "/pol_5") => Json(repricing_suggested_stand()).into_response(),
         ("GET", "/pol_6") => Json(repricing_category_stand()).into_response(),
+        ("GET", "/pol_7") => {
+            let mut policy = repricing_policy_stand();
+            policy["policyId"] = json!("pol_7");
+            policy["rules"][1]["directive"]["anchorChain"][0]["goalId"] = json!("next-gen");
+            Json(policy).into_response()
+        }
+        // A row for each way a price can start, and for the outcomes and limits no other row has.
+        ("GET", "/pol_7/activity") => {
+            let ask = json!([{ "source": "lowest-competing-ask", "state": "absent" }]);
+            let starts = [
+                ("lowest-competing-ask", "hard-ask", json!([]), json!([])),
+                ("comp-percentile", "hard-ask", json!([]), json!([])),
+                ("lowest-competing-ask", "any-ask", json!([]), json!([])),
+                ("lowest-competing-ask", "any-ask", json!([]), json!(["band-binding"])),
+                ("market-estimate", "market-estimate", ask, json!([])),
+                ("last-sold", "last-sold", json!([]), json!([])),
+                ("curve-objective", "curve-objective", json!([]), json!([])),
+            ];
+            let rows: Vec<Value> = starts
+                .into_iter()
+                .enumerate()
+                .map(|(at, (source, stratum, exhausted, flags))| {
+                    let (outcome, skip) = match at {
+                        0 => ("pause-requested", Value::Null),
+                        1 => ("skipped", json!("hopeless-forecast-hold")),
+                        _ => ("changed", Value::Null),
+                    };
+                    let id = format!("lst_{at}");
+                    json!({
+                        "listingId": id, "listing": { "status": "unavailable" }, "evaluationId": format!("ev_{id}"),
+                        "policyId": "pol_7", "productKey": { "catalogItemId": "ci_1", "productId": "p_1" },
+                        "evaluatedAt": "2026-10-29T08:00:00.000Z",
+                        "trace": { "listingId": id, "ruleIndex": 1, "outcome": outcome, "skipReason": skip,
+                                   "anchor": { "source": source, "stratum": stratum }, "exhaustedAnchors": exhausted,
+                                   "flags": flags, "clamps": { "evidenceFloor": at == 0 }, "targetPriceAmount": "9.80",
+                                   "currentPriceAmount": "10.00" },
+                        "floorBindingSince": null, "frozenUntil": null, "affectedListingCount": 0,
+                    })
+                })
+                .collect();
+            Json(json!({ "rows": rows, "next": null, "filterCounts": { "changed": 5 } })).into_response()
+        }
         ("GET", "/pol_2") if waits_for(headers).as_deref() == Some("43") => refusal(StatusCode::NOT_FOUND, "not_found", "Not yet."),
         ("GET", "/pol_1/activity") => {
             let query = uri.query().unwrap_or_default();
@@ -20350,8 +20402,14 @@ fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, bo
         ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
             Json(json!({ "items": [], "total": 0 })).into_response()
         }
-        ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
-            Json(json!({ "items": [], "total": 0 })).into_response()
+        // One that failed, and one whose item left the catalog.
+        ("GET", "/api/marketplace/account/recommendations") if session == "pricer_failed" => {
+            let mut failed = row("rec_6", "Gengar", "failed", "active-listing-price-update", "competition");
+            failed["last_error"] = json!("The listing was withdrawn.");
+            let mut gone = row("rec_7", "", "proposed", "active-listing-price-update", "competition");
+            gone["catalog_item_title"] = json!(null);
+            gone["catalog_item_status"] = json!("archived");
+            Json(json!({ "items": [failed, gone], "total": 2 })).into_response()
         }
         ("GET", "/api/marketplace/account/recommendations") => {
             let mut items = vec![
@@ -20452,6 +20510,23 @@ async fn recommendations_are_for_a_seller_with_pricing_view_and_their_actions_ne
     assert!(html.contains("Charizard") && !html.contains("refresh-recommendations") && !html.contains("recommendationId"));
     let (status, _, _) = pilot.send(post(RECS_SCREEN, "price_reader", "intent=refresh-recommendations", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_failed_recommendation_says_why_and_one_out_of_the_catalog_says_so() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(RECS_SCREEN, Some("pricer_failed"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let row = |id: &str| {
+        let row = &html[html.find(&format!(r#"data-recommendation="{id}""#)).unwrap()..];
+        text(&row[..row.find("</tr>").unwrap()])
+    };
+    let failed = row("rec_6");
+    assert!(failed.contains("Failed") && failed.contains("The listing was withdrawn."), "{failed}");
+    assert!(!failed.contains("Not in the catalog right now"), "{failed}");
+    let gone = row("rec_7");
+    assert!(gone.contains("Not in the catalog right now") && gone.contains("Listing name unavailable"), "{gone}");
+    assert!(!gone.contains("Failed") && !html.contains("ci_rec_7"), "{html}");
 }
 
 #[tokio::test]
@@ -20907,6 +20982,32 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, _) = pilot.send(get("/account/desk/repricing/pol_9", Some("pricer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// Pricing answers with codes for the goal, the starting price and the outcome. The page says each in words.
+#[tokio::test]
+async fn a_policys_goal_and_activity_are_words_and_never_pricings_codes() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/desk/repricing/pol_7", Some("pricer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html).replace("&#39;", "'");
+    for expected in [
+        "Pricing goal: Market-evidence pricing goal",
+        "Lowest listing priced by hand",
+        "A percentile of listings priced by hand",
+        "Lowest listing, raised to your limit",
+        "Market estimate, as no listings are priced by hand",
+        "Middle of the last 3 sales",
+        "Priced from your pricing goal",
+        "Pause requested",
+        "Price kept: a sale looks unlikely soon",
+        "Raised to the market limit",
+    ] {
+        assert!(words.contains(expected), "{expected}: {words}");
+    }
+    for code in ["next-gen", "hard-ask", "any-ask", "band-binding", "curve-objective", "hopeless", "pause-requested"] {
+        assert!(!words.contains(code), "{code}: {words}");
+    }
 }
 
 /// A row is about a listing, so it says what the listing sells and opens it, and never its id.

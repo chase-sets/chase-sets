@@ -61,8 +61,9 @@ carries the listing's own version; Pricing's stored version lags behind changes 
 accepted offers. A listing that did change gets a version it has moved past, so Marketplace refuses the command and the
 listing is recorded as `manual-edit-conflict`, unless it already has the target price or an earlier run of the same
 round already made the write. A listing that cannot be read gets Pricing's stored version. The same version guards
-putting a listing back on sale, so a round never replaces or lifts a pause the seller made while it ran. One listing's
-conflict does not end the round for the others.
+putting a listing back on sale, so a round never replaces or lifts a pause the seller made while it ran. A pause that
+fails for another reason is recorded as `command-error` and logged, and a later round tries again. Neither ends the round
+for the product's other listings.
 
 Candidate Repricing Dry Runs use the same `planRepricingRound` as preview and live execution.
 The page loader captures listings, competing asks, estimates, and recent sales in four set-based queries,
@@ -260,9 +261,8 @@ body a preset's controls compile to (`compilePresetBody`), with its authoring in
 answers `validation_failed` for an unknown preset, a knob or age outside its range, or a floor or
 scope of no known kind. Amounts, the currency and the scope's members are checked when the body is
 previewed or saved, so a half-written policy still compiles. It reads and writes nothing.
-Marketplace-web's editor still compiles in the browser through the same domain function
-(`compileRepricingPreset` in `ui/presets.ts`), so both clients write the same body; the endpoint
-serves clients that do not load the domain module, such as the Corten pilot.
+The marketplace's editor compiles through this endpoint, because the page does not load the domain
+module.
 
 Intentional domain assertion messages reach the editor through `validation_failed` error details.
 `details[].message` is untranslated server text; a future additional locale must account for this

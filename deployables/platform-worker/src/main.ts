@@ -635,6 +635,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // The binding this worker's own evidence cleanup runs under and the bucket it deletes from; the
   // host is told only with the job that takes its place. Without them that job stays here.
   ...(nativeJobEvidence ? { evidence: nativeJobEvidence } : {}),
+  // This worker's application at eBay and the keys of sellers' credentials, or that it has none;
+  // the host is told only with a job that works with sellers' eBay accounts.
+  ebay: { application: config.ebayOAuthConfiguration, keyring: config.channelCredentialKeyring },
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,

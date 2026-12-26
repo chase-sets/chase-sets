@@ -517,6 +517,27 @@ export function buildPricingMarketplaceInputProjectionHandlers(db: PgQueryable):
       );
     };
 
+  // A listing removed after reports or by an operator is off sale without a pause reason, as in Marketplace.
+  const projectListingOffSale: ProjectorHandlerMap[string] = async (event) => {
+    const reason =
+      event.type === "marketplace.listing.paused" ? ((event.data as { reason?: string }).reason ?? "seller") : null;
+    await db.query(
+      `UPDATE pricing_market_listing_inputs
+         SET status = 'paused',
+             pause_reason = $4,
+             updated_at = $2,
+             last_stream_version = $3
+         WHERE listing_id = $1
+           AND last_stream_version < $3`,
+      [
+        extractIdFromStreamId(event.streamId, "marketplace.listing-"),
+        event.timing.recordedAt,
+        event.streamVersion,
+        reason,
+      ],
+    );
+  };
+
   return {
     "marketplace.offer.paused": projectBuyerOfferStatus("paused"),
     "marketplace.offer.resumed": projectBuyerOfferStatus("submitted"),
@@ -630,24 +651,9 @@ export function buildPricingMarketplaceInputProjectionHandlers(db: PgQueryable):
         [extractIdFromStreamId(event.streamId, "marketplace.listing-"), event.timing.recordedAt, event.streamVersion],
       );
     },
-    "marketplace.listing.paused": async (event) => {
-      const data = event.data as { reason?: string };
-      await db.query(
-        `UPDATE pricing_market_listing_inputs
-         SET status = 'paused',
-             pause_reason = $4,
-             updated_at = $2,
-             last_stream_version = $3
-         WHERE listing_id = $1
-           AND last_stream_version < $3`,
-        [
-          extractIdFromStreamId(event.streamId, "marketplace.listing-"),
-          event.timing.recordedAt,
-          event.streamVersion,
-          data.reason ?? "seller",
-        ],
-      );
-    },
+    "marketplace.listing.paused": projectListingOffSale,
+    "marketplace.listing.auto-unlisted": projectListingOffSale,
+    "marketplace.listing.operator-unlisted": projectListingOffSale,
     "marketplace.listing.withdrawn": async (event) => {
       await db.query(
         `UPDATE pricing_market_listing_inputs

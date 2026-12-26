@@ -7,7 +7,6 @@ import {
 } from "../domain/authoring-intent";
 import { dryRunBody } from "../../repricing-engine/tests/dry-run-fixture";
 import { validateRepricingDryRunBody } from "../../repricing-engine/api/dry-run";
-import { openRepricingPreset } from "../ui/presets";
 import { resolvePricingGoal } from "../domain/domain";
 
 describe("authoring intent compatibility", () => {
@@ -35,7 +34,6 @@ describe("authoring intent compatibility", () => {
   it("keeps legacy and custom policies editable without inferring a preset or goal", () => {
     const legacy = { ...dryRunBody, name: "Legacy" };
     expect(recognizeAuthoringIntent(legacy)).toBeNull();
-    expect(openRepricingPreset(legacy).tier).toBe("structured");
     const edited = { ...legacy, maxChangesPerDay: 17 };
     expect(validateRepricingDryRunBody(edited, "acc_7910").maxChangesPerDay).toBe(17);
     expect(recognizeAuthoringIntent(edited)).toBeNull();
@@ -67,7 +65,7 @@ describe("authoring intent compatibility", () => {
     );
     expect(recognizeAuthoringIntent(goal)?.source.kind).toBe("goal");
     const preview = validateRepricingDryRunBody(goal, "acc_7910");
-    expect(openRepricingPreset({ ...JSON.parse(JSON.stringify(preview)), name: "Goal" }).tier).toBe("goal");
+    expect(recognizeAuthoringIntent(JSON.parse(JSON.stringify(preview)))?.source.kind).toBe("goal");
     expect(preview.rules).toEqual(goal.rules);
   });
 

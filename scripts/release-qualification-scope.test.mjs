@@ -1059,8 +1059,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // native runner that compares sellers' TCGplayer listings added fourteen, all persistent.
       // The restock recovery browser seed left with the React page it was for.
       // So did the React panel that listed a channel's differences, under features/reconciliation/.
-      discovered: 194,
-      persistentCount: 190,
+      // The script that ends the staging advisory's scenario seed is persistent too.
+      discovered: 195,
+      persistentCount: 191,
       ruledCount: 4,
     });
   });

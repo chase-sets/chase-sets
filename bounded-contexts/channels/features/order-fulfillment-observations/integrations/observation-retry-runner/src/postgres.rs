@@ -27,8 +27,9 @@ use tokio_postgres::{
 
 pub mod due;
 
-const ACCEPTED: &str = "channels.order-fulfillment-observation.accepted";
-const STATUS_CHANGED: &str = "channels.order-fulfillment-observation.status-changed";
+pub const ACCEPTED: &str = "channels.order-fulfillment-observation.accepted";
+pub const STATUS_CHANGED: &str = "channels.order-fulfillment-observation.status-changed";
+const TCGPLAYER: &str = "tcgplayer";
 /// Reads older than this may have lost their payload to retention.
 const RETENTION_MS: i64 = 7_776_000_000;
 /// How long a read waits for its sale before the seller is asked.
@@ -367,6 +368,7 @@ pub struct Place {
 pub struct Scope<'a> {
     pub account: &'a str,
     pub connection: &'a str,
+    /// In whole milliseconds.
     pub now: DateTime<Utc>,
 }
 
@@ -720,6 +722,7 @@ impl Reading<'_> {
             publish(
                 handler,
                 self.scope,
+                TCGPLAYER,
                 observation.reference,
                 STATUS_CHANGED,
                 says,
@@ -815,7 +818,7 @@ async fn accept_order(
     if full.channel_label {
         payload["label"] = "channel".into();
     }
-    publish(handler, scope, observation.reference, ACCEPTED, payload).await
+    publish(handler, scope, TCGPLAYER, order, ACCEPTED, payload).await
 }
 
 /// `stopWaiting`: an accepted order leaves nothing for its earlier reads to
@@ -831,10 +834,12 @@ async fn stop_waiting(
     Ok(())
 }
 
-/// `publishOrderFulfillment`: the order's identity and `says`.
-async fn publish(
+/// `publishOrderFulfillment`: the order's identity and `says`. The eBay order
+/// job tells Fulfillment through it too.
+pub async fn publish(
     handler: &mut Handler<'_>,
     scope: &Scope<'_>,
+    provider: &str,
     order: &str,
     kind: &'static str,
     mut says: Value,
@@ -842,7 +847,7 @@ async fn publish(
     let identity = json!({
         "accountId": scope.account,
         "connectionId": scope.connection,
-        "providerKey": "tcgplayer",
+        "providerKey": provider,
         "externalOrderReference": order,
     });
     let stream = format!("channels.order-fulfillment-{}", hash(&identity));
@@ -1092,7 +1097,8 @@ pub async fn seller_answer(
     Ok(said)
 }
 
-/// `reconcileOrderAttention`: what the seller is asked about the order.
+/// `reconcileOrderAttention`: what the seller is asked about the order. The
+/// eBay order job asks through it too.
 pub async fn reconcile_attention(
     handler: &Handler<'_>,
     scope: &Scope<'_>,
