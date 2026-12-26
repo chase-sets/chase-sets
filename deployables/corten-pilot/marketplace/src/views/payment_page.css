@@ -12,6 +12,7 @@
   max-width: 40rem;
 }
 .page:has(.bar) {
+  --page-bar-height: 7rem;
   padding-block-end: 9rem;
 }
 .header {
@@ -347,6 +348,7 @@
 
 @media (--md) {
   .page:has(.bar) {
+    --page-bar-height: 0px;
     padding-block-end: 0;
   }
   .bar {

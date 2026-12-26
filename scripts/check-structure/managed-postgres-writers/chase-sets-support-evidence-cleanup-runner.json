@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/platform-operations/features/support-requests/api/evidence-cleanup-runner",
+  "holds": "The Support evidence cleanup runner holds the read of the listed attachment operations and the stream locks a claim is stored under, appends the cleanup's events through the shared runner, and binds the job to it.",
+  "manifest": "58eaf1a4dbfa4cf6aff31e199fdaa70c944b1abea5b729dd6d6885b933305237",
+  "consumers": {
+    "examples/support_evidence_cleanup_runner_parity.rs": "0f8a16d0f0e96978b8526b3d8584c640f19a2cfcce85a9852896eecc3e840b79",
+    "src/lib.rs": "d10d0d3f57ebdb683bd2635d0a784af14191e7cbc0fd22d4502bc319d0584e4b",
+    "src/postgres.rs": "6957b0c84daa2ebb2deaa1ce032bbe0ffd9c4ed5bca232d36d2eb53f708bcdec",
+    "src/tests.rs": "a9ac95cf61d62ff4ad5b5f06cb2ddcbcc628ebf285da6a655483b25eedeebd8e"
+  }
+}

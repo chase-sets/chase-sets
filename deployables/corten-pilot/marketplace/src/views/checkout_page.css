@@ -8,21 +8,29 @@
   min-width: 0;
 }
 .checkout:has(> .bar) {
+  --page-bar-height: 5rem;
   padding-block-end: 7rem;
 }
 /* A bar with a second row (an offer's sentence, or both buttons where no script puts one away)
    is taller, so the page leaves more room under its last line. */
 .checkout:has(> .bar > .step-description) {
+  --page-bar-height: 9rem;
   padding-block-end: 10rem;
 }
 @media (scripting: none) {
   .checkout:has(> .bar) {
+    --page-bar-height: 9rem;
     padding-block-end: 10rem;
+  }
+  .checkout:has(> .bar > .step-description) {
+    --page-bar-height: 11rem;
+    padding-block-end: 12rem;
   }
 }
 @media (--md) {
   .checkout:has(> .bar),
   .checkout:has(> .bar > .step-description) {
+    --page-bar-height: 0px;
     padding-block-end: 0;
   }
 }

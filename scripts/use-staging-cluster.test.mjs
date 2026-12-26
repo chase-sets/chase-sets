@@ -58,7 +58,7 @@ describe.skipIf(process.platform === "win32")("use-staging-cluster.sh", () => {
 });
 
 const reachesCluster =
-  /\bkubectl\b|\bhelm (?:status|history|get)\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate)\.mjs|staging-evidence-window\.mjs (?!inputs)/;
+  /\bkubectl\b|\bhelm (?:status|history|get)\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate|staging-bootstrap-hook-drill)\.mjs|staging-evidence-window\.mjs (?!inputs)/;
 
 describe("staging cluster lookup in workflows", () => {
   it("uses the cluster name that the reviewed Terraform plan must keep", () => {
@@ -70,7 +70,7 @@ describe("staging cluster lookup in workflows", () => {
     );
   });
 
-  it("installs doctl before each lookup and reaches the cluster only after it", () => {
+  it("installs doctl before each lookup, reaches the cluster after it and uses this commit's script", () => {
     const configured = [];
     for (const file of readdirSync(workflows).filter((name) => name.endsWith(".yml"))) {
       for (const [id, job] of Object.entries(parse(readFileSync(join(workflows, file), "utf8")).jobs)) {
@@ -83,11 +83,19 @@ describe("staging cluster lookup in workflows", () => {
         expect(doctl, name).toBeGreaterThan(-1);
         expect(lookup, name).toBeGreaterThan(doctl);
         expect(use, name).toBeGreaterThan(lookup);
-        const terraform = steps.some((step) => step.uses?.startsWith("hashicorp/setup-terraform@"));
-        configured.push(terraform ? `${name} (Terraform for database access)` : name);
+        const otherRelease = steps.findIndex((step) =>
+          /resolve-release-commit\.mjs[^;]*--checkout true/.test(step.run),
+        );
+        if (otherRelease !== -1) expect(otherRelease, name).toBeGreaterThan(lookup);
+        const notes = [
+          steps.some((step) => step.uses?.startsWith("hashicorp/setup-terraform@")) && "keeps Terraform",
+          otherRelease !== -1 && "then checks out a release",
+        ].filter(Boolean);
+        configured.push(notes.length ? `${name} (${notes.join(", ")})` : name);
       }
     }
     expect(configured).toEqual([
+      "platform-preview-cleanup-worker#destroy-preview (keeps Terraform)",
       "platform-preview-cleanup#discover-preview-cleanup",
       "platform-preview-cleanup#discover-stale-verification",
       "platform-preview-cleanup#destroy-stale-verification",
@@ -96,10 +104,12 @@ describe("staging cluster lookup in workflows", () => {
       "platform-preview-cleanup#retire-idle-draft-previews",
       "platform-preview-pool-census#census",
       "platform-preview-wildcard-tls#restore-preview-wildcard-tls",
-      "platform-staging-evidence-window-cleanup#evidence-window-cleanup (Terraform for database access)",
-      "platform-staging-evidence-window#staging-evidence-window (Terraform for database access)",
+      "platform-staging-bootstrap-hook-drill#staging-bootstrap-hook-drill (keeps Terraform, then checks out a release)",
+      "platform-staging-evidence-window-cleanup#evidence-window-cleanup (keeps Terraform)",
+      "platform-staging-evidence-window#staging-evidence-window (keeps Terraform)",
       "platform-staging-helm-recovery#staging-helm-recovery",
       "platform-staging-rollback-drill#staging-rollback-drill",
+      "platform-staging-wake-drills#staging-wake-drill (keeps Terraform, then checks out a release)",
     ]);
   });
 

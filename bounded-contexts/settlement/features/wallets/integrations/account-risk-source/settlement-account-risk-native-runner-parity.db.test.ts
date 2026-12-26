@@ -708,6 +708,33 @@ it.skipIf(!config)(
         note("g-after", await probe());
         console.info("g: an operator rebuild replays the four subscriptions");
 
+        // A list too long for one event arrives as consecutive events in one append, each with the kept instruments and
+        // a part of the removed ones. Every removed instrument is in one of them, so each becomes inactive.
+        await affordances("acc_split", [card("pi_1", "k8"), card("pi_2", "k3"), card("pi_3", "k8")]);
+        await createPostgresEventStore({ pool: sources.payments }).appendToStream({
+          streamId: "payments.checkout-affordances-acc_split",
+          expectedVersion: "any",
+          context,
+          events: [card("pi_2", "k3", "removed"), card("pi_3", "k8", "removed")].map((gone) => ({
+            eventType: "payments.checkout-affordances-published",
+            payload: {
+              accountId: "acc_split",
+              savedCheckoutInstruments: [card("pi_1", "k8"), gone],
+              publishedAt: at(9),
+            },
+          })),
+        });
+        note("p", await probe());
+        await ts();
+        await parity();
+        expect((await rows(native)).instruments.filter((row) => row.account_id === "acc_split")).toMatchObject([
+          { instrument_id: "pi_1", active: true },
+          { instrument_id: "pi_2", active: false },
+          { instrument_id: "pi_3", active: false },
+        ]);
+        expect(await risk("acc_split")).toMatchObject({ shared_instrument_cluster_count: 0 });
+        console.info("p: a publication split over two events makes every removed instrument inactive");
+
         // Settlement, the last member: a hold without an account is rejected by PostgreSQL on both, and a later fact on
         // that stream is deferred.
         await append("settlement", "settlement.payout-review-hold-acc_q", "settlement.payout-review-hold.placed", {});
@@ -824,8 +851,9 @@ const RECEIPTS = [
   "f-after=applied 23:0:0 1035:0:0 2022:0:0 3006:0:0",
   "g-steps=reset,completed 23:23:0 1035:35:0 2022:21:0 3006:6:0",
   "g-after=applied 23:0:0 1035:0:0 2022:0:0 3006:0:0",
-  "c=applied 23:0:0 1035:0:0 2022:0:0 3008:2:1",
-  "d=applied 23:0:0 1035:0:0 2029:7:5",
+  "p=applied 23:0:0 1035:0:0 2025:3:0 3006:0:0",
+  "c=applied 23:0:0 1035:0:0 2025:0:0 3008:2:1",
+  "d=applied 23:0:0 1035:0:0 2032:7:5",
   "e=applied 23:0:0 1043:8:5",
   "i=applied 29:6:4",
   'i-blocked=[["identity.account-acc_n3",1],["identity.shipping-address-acc_n1_adr_1",0],["identity.shipping-address-acc_n2_adr_1",0],["identity.user-usr_1",0],["marketplace.review-order-ord_r2",0],["marketplace.review-order-ord_r3",0],["marketplace.review-order-ord_r4",0],["marketplace.review-order-ord_r8",0],["marketplace.review-r9",1],["payments.checkout-affordances-acc_w1",0],["payments.checkout-affordances-acc_w2",0],["payments.checkout-affordances-acc_w3",0],["payments.checkout-affordances-acc_w4",0],["payments.payment-pay_w",1],["settlement.payout-review-hold-acc_q",1]]',
