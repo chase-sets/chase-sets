@@ -4107,7 +4107,7 @@ describe("DigitalOcean platform configuration", () => {
       "Smoke check",
       "Stage 1 production canary",
     ]) {
-      const step = workflowStep(platformProductionWorkflow, stepName);
+      const step = workflowStep(productionJob, stepName);
       expect(step).toContain("marketplace_domains");
       expect(step).not.toContain("TF_VAR_production_marketplace_served");
       expect(step).not.toContain("TF_VAR_production_marketplace_public_enabled");

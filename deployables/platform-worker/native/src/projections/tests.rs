@@ -3016,6 +3016,12 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
             return Some(MERCHANT[i].into());
         }
+        if s == jobs::EBAY_ENVIRONMENT {
+            return Some("off".into());
+        }
+        if s == jobs::EBAY_KEYRING {
+            return Some(String::new());
+        }
         if jobs::catalog_providers().any(|name| name == s) {
             let windows = s.ends_with("_WINDOW_ENABLED");
             return Some(if windows { "false" } else { "" }.into());
@@ -3131,6 +3137,9 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_drift_runner::postgres as channel_drift;
+    use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
+    use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
+    use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
@@ -3329,6 +3338,18 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 channel_drift::DriftReconciliation::SCHEDULE.name,
                 "channels-drift-reconciliation.run"
+            ),
+            (
+                ebay_credentials::CredentialRefresh::SCHEDULE.name,
+                "channels.ebay-credential-refresh.run"
+            ),
+            (
+                ebay_deletions::DeletionConsumer::SCHEDULE.name,
+                "channels.ebay-account-deletion-consumer.run"
+            ),
+            (
+                ebay_orders::Orders::SCHEDULE.name,
+                "channels-ebay-orders.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
@@ -3622,6 +3643,86 @@ fn only_the_jobs_that_ask_easypost_come_with_its_account() {
         Some("https://easypost.example.test/v2"),
     ));
     assert!(config(&edits).is_none());
+}
+
+/// A keyring as the worker writes it, of one new key.
+fn keyring() -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut drawn = [0; 42];
+    getrandom::fill(&mut drawn).unwrap();
+    let key: String = drawn
+        .iter()
+        .map(|b| char::from(DIGITS[usize::from(b % 64)]))
+        .collect();
+    // The last of 32 bytes leaves two bits of its digit unused.
+    format!(r#"{{"activeKeyId":"one","keys":[{{"keyId":"one","keyBase64":"{key}A="}}]}}"#)
+}
+
+#[test]
+fn only_the_jobs_that_work_with_ebay_come_with_the_application_and_the_keyring() {
+    let registered = |name: &&str| jobs::JOBS.iter().any(|j| j.name() == *name);
+    assert!(jobs::SELLING.iter().all(registered));
+    let [id, secret, ru_name] = jobs::EBAY;
+    let ring = keyring();
+    // A worker that has neither says so of both.
+    let neither = job_config(&[]).unwrap().ebay.unwrap();
+    assert!(neither.ebay.is_none() && neither.keyring.is_none());
+    let application = [
+        (jobs::EBAY_ENVIRONMENT, Some("sandbox")),
+        (id, Some("fixture-client")),
+        (secret, Some("SBX-fixture")),
+        (ru_name, Some("fixture-name")),
+        (jobs::EBAY_KEYRING, Some(ring.as_str())),
+    ];
+    let whole = job_config(&application).unwrap().ebay.unwrap();
+    assert_eq!(
+        whole.ebay.unwrap().environment(),
+        chase_sets_channels_ebay::Environment::Sandbox
+    );
+    assert!(whole.keyring.is_some());
+    let with = |setting: &str, value: Option<&str>| {
+        let edits =
+            application.map(|(name, own)| (name, if name == setting { value } else { own }));
+        job_config(&edits).is_some()
+    };
+    assert!(with(jobs::EBAY_KEYRING, Some("")));
+    for (setting, bad) in [
+        (jobs::EBAY_ENVIRONMENT, Some("off")),
+        (jobs::EBAY_ENVIRONMENT, Some("live")),
+        // The secret is the sandbox's.
+        (jobs::EBAY_ENVIRONMENT, Some("production")),
+        (jobs::EBAY_ENVIRONMENT, None),
+        (id, Some(" ")),
+        (id, None),
+        (secret, Some("PRD-fixture")),
+        (secret, None),
+        (ru_name, Some("a\nb")),
+        (ru_name, None),
+        (jobs::EBAY_KEYRING, Some("{}")),
+        (jobs::EBAY_KEYRING, None),
+    ] {
+        assert!(!with(setting, bad), "{setting} {bad:?}");
+    }
+    // It comes with any of the jobs, and not without them all.
+    let off: Vec<[String; 3]> = jobs::SELLING
+        .iter()
+        .map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s)))
+        .collect();
+    let without = |names: &[String], more: &[(&'static str, Option<&'static str>)]| {
+        let gone = names.iter().map(|name| (name.as_str(), None));
+        job_config(&gone.chain(more.iter().copied()).collect::<Vec<_>>())
+    };
+    for one in &off {
+        assert!(without(one, &[]).unwrap().ebay.is_some());
+    }
+    let all = off.concat();
+    let (environment, ring) = ((jobs::EBAY_ENVIRONMENT, None), (jobs::EBAY_KEYRING, None));
+    for left in [&[][..], &[environment], &[ring]] {
+        assert!(without(&all, left).is_none());
+    }
+    assert!(without(&all, &[environment, ring]).unwrap().ebay.is_none());
+    let one = (id, Some("fixture-client"));
+    assert!(without(&all, &[environment, ring, one]).is_none());
 }
 
 #[test]

@@ -147,10 +147,30 @@
 .tight {
   display: grid;
   gap: var(--space-1);
+  align-content: start;
   min-width: 0;
 }
 .tight > p {
   margin: 0;
+}
+/* The listings' side of time away and the offers', beside each other where both fit. */
+.sides {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.effects {
+  align-content: start;
+  align-self: start;
+}
+.effects ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-5);
 }
 .notes {
   display: grid;
@@ -211,6 +231,8 @@
   margin: 0;
 }
 .form {
+  /* A choice's row is already as tall as a finger needs. */
+  --choice-list-gap: 0;
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -225,6 +247,7 @@
 .field {
   display: grid;
   gap: var(--space-1);
+  align-content: start;
   min-width: 0;
 }
 .label {

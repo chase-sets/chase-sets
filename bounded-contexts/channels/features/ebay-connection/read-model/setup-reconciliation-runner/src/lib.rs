@@ -7,7 +7,7 @@
 use chase_sets_channels_connection_runner::{activated, connection_only};
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js};
 use serde_json::{Map, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
@@ -96,6 +96,11 @@ pub fn connection_stream(connection: &str) -> String {
     format!("channels.connection-{connection}")
 }
 
+/// The stream of what its seller chose, whose version is the setup's generation.
+pub fn selection_stream(connection: &str) -> String {
+    format!("channels.ebay-seller-setup-{connection}")
+}
+
 /// The incumbent handler's work for a stored fact. `None`: another type, a
 /// fact on a stream its data does not name, or a selection whose generation is
 /// not its stream version.
@@ -107,11 +112,11 @@ pub fn plan(row: &Fact) -> Result<Option<Work>, Stop> {
     let data = row.payload.as_object().ok_or(Stop::Data)?;
     Ok(match kind {
         SELECTED => {
-            let (id, generation) = selection(data).ok_or(Stop::Poison)?;
-            (row.stream == format!("channels.ebay-seller-setup-{id}") && row.version == generation)
-                .then(|| Work::Selected {
-                    connection: id.to_owned(),
-                    generation,
+            let chosen = Selection::read(&row.payload).ok_or(Stop::Poison)?;
+            (row.stream == selection_stream(&chosen.connection) && row.version == chosen.generation)
+                .then_some(Work::Selected {
+                    connection: chosen.connection,
+                    generation: chosen.generation,
                 })
         }
         ACTIVATED => {
@@ -132,61 +137,89 @@ pub fn plan(row: &Fact) -> Result<Option<Work>, Stop> {
 /// `Number.MAX_SAFE_INTEGER`
 const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 
-/// `parseSetupSelection`: the connection and its setup generation. `None` is a
-/// throw.
-fn selection(data: &Map<String, Value>) -> Option<(&str, i64)> {
-    closed(
-        data,
-        &[
-            "connectionId",
-            "setupGeneration",
-            "policies",
-            "locationPairs",
-        ],
-    )?;
-    let connection = id(data, "connectionId")?;
-    let generation = data
-        .get("setupGeneration")?
-        .as_f64()
-        .filter(|n| n.fract() == 0.0 && (1.0..=MAX_SAFE).contains(n))?;
-    let policies = data.get("policies")?.as_array()?;
-    let mut types = BTreeSet::new();
-    for policy in policies {
-        let policy = policy.as_object()?;
-        closed(policy, &["policyType", "policyId", "materialFingerprint"])?;
-        fingerprint(policy)?;
-        id(policy, "policyId")?;
-        types.insert(
-            policy
-                .get("policyType")?
-                .as_str()
-                .filter(|v| matches!(*v, "fulfillment" | "payment" | "return"))?,
-        );
-    }
-    let locations = data.get("locationPairs")?.as_array()?;
-    let mut pairs = BTreeSet::new();
-    for pair in locations {
-        let pair = pair.as_object()?;
+/// What a seller chose at eBay (`SetupSelection`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selection {
+    pub connection: String,
+    pub generation: i64,
+    /// One policy of each of eBay's three kinds, by its kind.
+    pub policies: BTreeMap<String, Chosen>,
+    /// The eBay location of each storage location. Two may share one.
+    pub locations: Vec<Chosen>,
+}
+
+/// One thing a seller chose, and the fingerprint of what eBay said of it then.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    pub id: String,
+    pub fingerprint: String,
+}
+
+impl Selection {
+    /// `parseSetupSelection`. `None` is a throw.
+    pub fn read(selection: &Value) -> Option<Self> {
+        let data = selection.as_object()?;
         closed(
-            pair,
+            data,
             &[
-                "storageLocationId",
-                "merchantLocationKey",
-                "materialFingerprint",
+                "connectionId",
+                "setupGeneration",
+                "policies",
+                "locationPairs",
             ],
         )?;
-        fingerprint(pair)?;
-        pairs.insert((
-            id(pair, "storageLocationId")?,
-            id(pair, "merchantLocationKey")?,
-        ));
+        let connection = id(data, "connectionId")?;
+        let generation = data
+            .get("setupGeneration")?
+            .as_f64()
+            .filter(|n| n.fract() == 0.0 && (1.0..=MAX_SAFE).contains(n))?;
+        let listed = data.get("policies")?.as_array()?;
+        let mut policies = BTreeMap::new();
+        for policy in listed {
+            let policy = policy.as_object()?;
+            closed(policy, &["policyType", "policyId", "materialFingerprint"])?;
+            let kind = policy
+                .get("policyType")?
+                .as_str()
+                .filter(|v| matches!(*v, "fulfillment" | "payment" | "return"))?;
+            policies.insert(kind.to_owned(), chosen(policy, "policyId")?);
+        }
+        let paired = data.get("locationPairs")?.as_array()?;
+        let mut pairs = BTreeSet::new();
+        let mut locations = Vec::with_capacity(paired.len());
+        for pair in paired {
+            let pair = pair.as_object()?;
+            closed(
+                pair,
+                &[
+                    "storageLocationId",
+                    "merchantLocationKey",
+                    "materialFingerprint",
+                ],
+            )?;
+            let location = chosen(pair, "merchantLocationKey")?;
+            pairs.insert((id(pair, "storageLocationId")?, location.id.clone()));
+            locations.push(location);
+        }
+        let valid = listed.len() == 3
+            && policies.len() == 3
+            && (1..=200).contains(&locations.len())
+            && pairs.len() == locations.len();
+        valid.then(|| Self {
+            connection: connection.to_owned(),
+            // A whole number up to MAX_SAFE_INTEGER is exact in both types.
+            generation: generation as i64,
+            policies,
+            locations,
+        })
     }
-    let valid = policies.len() == 3
-        && types.len() == 3
-        && (1..=200).contains(&locations.len())
-        && pairs.len() == locations.len();
-    // A whole number up to MAX_SAFE_INTEGER is exact in both types.
-    valid.then_some((connection, generation as i64))
+}
+
+fn chosen(data: &Map<String, Value>, name: &str) -> Option<Chosen> {
+    Some(Chosen {
+        id: id(data, name)?.to_owned(),
+        fingerprint: fingerprint(data)?.to_owned(),
+    })
 }
 
 /// The selection's `closed`: exactly these fields.
@@ -202,14 +235,12 @@ fn id<'a>(data: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
 }
 
 /// `/^v1:[a-f0-9]{64}$/`
-fn fingerprint(data: &Map<String, Value>) -> Option<()> {
-    let digits = data
-        .get("materialFingerprint")?
-        .as_str()?
-        .strip_prefix("v1:")?;
+fn fingerprint(data: &Map<String, Value>) -> Option<&str> {
+    let text = data.get("materialFingerprint")?.as_str()?;
+    let digits = text.strip_prefix("v1:")?;
     (digits.len() == 64
         && digits
             .bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')))
-    .then_some(())
+    .then_some(text)
 }
