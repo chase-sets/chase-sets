@@ -1,5 +1,6 @@
 import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module";
 import {
+  outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
   parseEbayOAuthConfiguration,
   type ChannelCredentialKeyring,
@@ -36,8 +37,9 @@ import { createPrivateKey } from "node:crypto";
  * others take milliseconds. One that keeps its contexts open holds a session on each
  * until its pass ends, where the others that share the projections' admission open one
  * further context at a time. A lane of durable work has its TypeScript runner's name,
- * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`; one
- * that says `lane` instead has a name of its own and stands in for its workflow's only lane.
+ * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`, or its
+ * own context's question if its work is in no table of durable jobs; one that says `lane`
+ * instead has a name of its own and stands in for its workflow's only lane.
  *
  * Both runtimes take the lease `job:<name>`, so while a job moves between them only one
  * of them works at a time. A scheduled one also claims the same schedule row, so only one
@@ -396,6 +398,17 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "channels",
     furtherContextNames: Object.freeze(["inventory", "marketplace"] as const),
     intervalMs: 60_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: sends the listing changes a seller's channel is owed, and settles what a stopped worker or a
+  // seller's extension left open. It changes listings on eBay.
+  "job:channels.outbound-operations.lane-1": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: outboundWorkWaitingSql,
+    long: true,
     asksOutside: true,
     usesEbay: true,
   }),

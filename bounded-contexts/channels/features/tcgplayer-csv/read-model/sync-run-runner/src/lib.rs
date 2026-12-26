@@ -104,6 +104,34 @@ pub const MOVE_SQL: &str = r#"UPDATE channel_sync_runs SET state='awaiting-live-
 /// The stored version a change that wrote nothing must already have reached.
 pub const VERSION_SQL: &str = "SELECT last_stream_version FROM channel_sync_runs WHERE run_id=$1";
 
+/// A stored run's members as `mapMember` reads them, a page at a time in the
+/// order of their ordinals (`readRun`).
+pub const READ_MEMBERS_SQL: &str = "SELECT jsonb_build_object('operationId',operation_id,'attemptId',attempt_id,
+       'claimGeneration',claim_generation,'reservationId',reservation_id,'channelListingId',channel_listing_id,
+       'listingId',listing_id,'desiredStateSequence',desired_state_sequence,'listingRevision',listing_revision,
+       'payloadDigest',payload_digest,'ordinal',ordinal,'memberKind',member_kind,'externalKey',external_key,
+       'conditionText',condition_text,'basisSnapshotId',basis_snapshot_id,
+       'basisSnapshotGeneration',basis_snapshot_generation,'basisTotalQuantity',basis_total_quantity,
+       'basisPriceAmountMinor',basis_price_amount_minor,'targetQuantity',target_quantity,
+       'targetPriceAmountMinor',target_price_amount_minor,'csvRow',csv_row_json,'refusalReason',refusal_reason,
+       'mappingDimension',CASE WHEN member_kind='refused' THEN mapping_dimension END,
+       'mappingSourceKey',CASE WHEN member_kind='refused' THEN mapping_source_key END)
+       || CASE WHEN member_kind='already-satisfied'
+          THEN jsonb_build_object('providerAction',provider_action) ELSE '{}'::jsonb END
+     FROM channel_sync_run_rows WHERE run_id=$1 AND ordinal>$2 ORDER BY ordinal LIMIT $3";
+
+/// Whether `mapMember` accepts a stored member, beyond what its table lets in.
+pub fn member_reads(member: &Value) -> bool {
+    let text = |key: &str| member[key].as_str();
+    let refused = text("memberKind") == Some("refused");
+    match (text("refusalReason"), member["csvRow"].as_object()) {
+        (Some(reason), None) => refused && REFUSAL_REASONS.contains(&reason),
+        (None, Some(cells)) => !refused && cells.values().all(Value::is_string),
+        (None, None) => text("memberKind") == Some("already-satisfied"),
+        _ => false,
+    }
+}
+
 /// The statement and its binds: `None` is SQL NULL, otherwise the text
 /// node-postgres sends for the incumbent's value.
 #[derive(Clone, Debug, PartialEq, Eq)]

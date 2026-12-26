@@ -27,3 +27,7 @@ url = { version = "2", optional = true }
 [[example]]
 name = "channels_connection_health_runner_parity"
 required-features = ["native-postgres"]
+
+[[example]]
+name = "channels_connection_health_paused_parity"
+required-features = ["native-postgres"]

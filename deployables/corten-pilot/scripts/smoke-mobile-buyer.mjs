@@ -1635,6 +1635,76 @@ async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
 }
 
 /**
+ * Pay now when a seller no longer has enough stock: the answer says what ran short and is in view at
+ * once, and the way to fix it stands where Pay now was.
+ */
+async function checkoutShortOfStock(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
+  // One whose earlier Pay now still holds stock offers to let it go, below Pay now.
+  await visit(page, "/checkout/buy/session/chk_held");
+  const release = page.getByRole("button", { name: "Cancel checkout" });
+  await expect(release).toHaveAttribute("value", "cancel-checkout");
+  await assertCheckoutRouteWidths(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await release.scrollIntoViewIfNeeded();
+  await expect(release).toBeInViewport({ ratio: 1 });
+  await capture(page, "checkout-held", theme, js);
+  // The cart's checkout ends cancelled, so each run has one of its own.
+  const cart = ["chk_short_cart", js ? "script" : "plain", forcedColors].join("_");
+  for (const [name, session, wayOn, address] of [
+    ["short-cart", cart, "Review buy cart", "/account/cart"],
+    ["short", "chk_short", "Find another listing", "/search?q=Lugia"],
+  ]) {
+    await visit(page, "/checkout/buy/session/" + session);
+    const answered = page.waitForResponse((response) => response.request().method() === "POST");
+    // Stripe's fields cannot load here, so send the form as Pay now sends it once they have.
+    await page.locator("form:has([data-commit])").evaluate((form) => {
+      for (const [field, value] of [
+        ["intent", "confirm-checkout"],
+        ["confirmationTokenId", "ctoken_stand1"],
+      ]) {
+        const input = form.querySelector(`input[name="${field}"]`) ?? form.appendChild(document.createElement("input"));
+        Object.assign(input, { type: "hidden", name: field, value });
+      }
+      form.noValidate = true;
+      form.requestSubmit();
+    });
+    assert.equal((await answered).status(), 409, name);
+    const notice = page.locator("[data-checkout-notice]");
+    await expect(notice).toBeFocused();
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    await expect(notice).toContainText("Not enough left in stock");
+    await expect(notice.getByRole("listitem").first()).toHaveText("Lugia \u00b7 Neo Genesis 9/111 Holo Rare");
+    await expect(page.locator("[data-commit]")).toHaveCount(0);
+    const bar = page.locator(".checkout-page__bar");
+    const onward = bar.getByText(wayOn, { exact: true });
+    if (name === "short") await expect(onward).toHaveAttribute("href", address);
+    else await expect(onward).toHaveAttribute("value", "review-cart");
+    const [says, below] = [await notice.boundingBox(), await bar.boundingBox()];
+    assert(says.y + says.height <= below.y, "the bar does not cover why Pay now was refused");
+    await assertCheckoutRouteFrame(page, wayOn);
+    await assertCheckoutRouteWidths(page);
+    if (forcedColors === "active") await assertCheckoutForcedColors(page, wayOn);
+    await capture(page, "checkout-" + name, theme, js);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await capture(page, "checkout-" + name + "-1280", theme, js);
+    await page.setViewportSize({ width: 390, height: 844 });
+    if (name === "short-cart") {
+      // What Pay now held for the other lines is let go on the way to the cart.
+      await onward.click();
+      await page.waitForURL(origin + address);
+      await visit(page, "/checkout/buy/session/" + session);
+      await expect(page.getByRole("heading", { name: "Checkout cancelled" })).toBeVisible();
+      await expect(page.locator('main [name="intent"]')).toHaveCount(0);
+      await assertCheckoutRouteWidths(page);
+      await capture(page, "checkout-cancelled", theme, js);
+    }
+  }
+  await page.context().close();
+}
+
+/**
  * The summary every page that ends in money folds above its work: shut it says the amount, open it
  * draws one frame, and from 64rem the page's own column says it instead.
  */
@@ -2414,6 +2484,9 @@ try {
   await checkoutAwaitingQuote(true, "dark");
   await checkoutAwaitingQuote(false, "light");
   await checkoutAwaitingQuote(true, "dark", "active");
+  await checkoutShortOfStock(true, "light");
+  await checkoutShortOfStock(false, "dark");
+  await checkoutShortOfStock(true, "dark", "active");
   await reviewMatches(false, "dark");
   await reviewMatches(true, "dark");
   await reviewMatches(true, "light");

@@ -353,6 +353,26 @@ describe("ebay-credential-refresh paused completion", () => {
     expect(r.provider.refresh).toHaveBeenCalledOnce();
   });
 
+  it("asks for renewed access for a damaged credential only once the seller resumes the connection", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const r = f.runtime();
+    const { connectionId } = await f.connect(r);
+    await lifecycle(r, connectionId, "activated");
+    await lifecycle(r, connectionId, "paused");
+    await f.damage(connectionId);
+    f.advance(5400);
+    expect(await r.maintenance.sweep()).toBe(0);
+    expect(await f.rows()).toMatchObject([{ attempt: 1, last_outcome: "never" }]);
+    expect(await f.observations()).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    await lifecycle(r, connectionId, "resumed");
+    f.advance(60);
+    expect(await r.maintenance.sweep()).toBe(1);
+    expect(await f.rows()).toMatchObject([{ attempt: 1, due_at: null, last_outcome: "terminal" }]);
+    expect(await f.observations()).toMatchObject([{ outcome: "failure", sourceAttempt: 1 }]);
+    expect(r.provider.refresh).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
   it("attempt-6 refusal on a paused connection does not finalize; resume recovers the same attempt with credential failure and reconnect attention, without duplicate observation", async () => {
     const r = f.runtime();
     const { connectionId } = await f.connect(r);
