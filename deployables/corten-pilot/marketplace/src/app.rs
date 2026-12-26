@@ -1764,7 +1764,7 @@ pub mod url {
 
         /// What the seller's sales earned after fees, postage and cost.
         #[derive(Clone, Debug, Default)]
-        #[route("/account/sales/earnings", get = crate::sale_earnings::page)]
+        #[route("/account/sales/earnings", get = crate::sale_earnings::page, post = crate::sale_earnings::save)]
         pub struct SaleEarnings {
             #[route(query)]
             pub place: crate::sale_earnings::Place,

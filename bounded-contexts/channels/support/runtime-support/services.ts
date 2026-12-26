@@ -215,6 +215,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     isObject(Reflect.get(value, "tcgplayerOrders")) &&
     isObject(Reflect.get(value, "saleEarnings")) &&
     typeof Reflect.get(Reflect.get(value, "saleEarnings"), "read") === "function" &&
+    typeof Reflect.get(Reflect.get(value, "saleEarnings"), "saveStampCost") === "function" &&
     isObject(liveExportSnapshots) &&
     typeof Reflect.get(liveExportSnapshots, "consumeConnection") === "function" &&
     typeof Reflect.get(liveExportSnapshots, "consumeDueConnections") === "function" &&

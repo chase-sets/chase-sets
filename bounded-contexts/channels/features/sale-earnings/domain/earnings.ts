@@ -29,11 +29,13 @@ export type SoldLine = Readonly<{ itemId: string; eventId: string; complete: boo
 export type SaleEarnings = ChannelSale &
   Readonly<{
     postage: number | null;
+    /** The postage is what the seller says a stamped letter costs, not a label's price. */
+    stamped: boolean;
     cost: number | null;
     /** What is left after every part that is known. Null when the channel did not say what the order came to. */
     earned: number | null;
     missing: readonly EarningsPart[];
-    /** A cost the seller estimated, or a refund, whose fees the channel may have returned since. */
+    /** A cost or postage the seller estimated, or a refund, whose fees the channel may have returned since. */
     estimated: boolean;
     uncostedItemId: string | null;
   }>;
@@ -56,16 +58,27 @@ export function saleCost(
   return { cents, estimated: cents !== null && estimated, uncostedItemId };
 }
 
-export function saleEarnings(sale: ChannelSale, postage: number | null, cost: SaleCost): SaleEarnings {
+/** TCGplayer and eBay both ask for tracking from here, which a stamp does not have. */
+const trackedFromCents = 5_000;
+/** The most cards that fit the thickness of one letter. */
+const maxLetterCards = 20;
+
+/** Whether an order could have gone out as one stamped letter. */
+export function fitsStampedLetter({ gross, quantity }: ChannelSale): boolean {
+  return gross !== null && gross < trackedFromCents && quantity <= maxLetterCards;
+}
+
+export function saleEarnings(sale: ChannelSale, postage: number | null, cost: SaleCost, stamped = false): SaleEarnings {
   const { gross, fees, refund } = sale;
   const known = { total: gross, refund, fees, postage, cost: cost.cents };
   return {
     ...sale,
     postage,
+    stamped,
     cost: cost.cents,
     earned: gross === null ? null : gross - (refund ?? 0) - (fees ?? 0) - (postage ?? 0) - (cost.cents ?? 0),
     missing: earningsParts.filter((part) => known[part] === null),
-    estimated: cost.estimated || (refund ?? 0) > 0,
+    estimated: cost.estimated || stamped || (refund ?? 0) > 0,
     uncostedItemId: cost.uncostedItemId,
   };
 }

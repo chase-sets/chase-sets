@@ -313,10 +313,16 @@ describe("eBay sales", () => {
         inventoryAdjustmentEventId: "evt-1",
       } as never,
     }));
-    const earnings = createSaleEarnings(shop.db, {
-      readSoldStockCosts: async () => new Map([["evt-1", { cents: "700", estimated: false }]]),
-      readOrderPostage: async ({ orders: asked }) => asked.map(() => 501),
-    });
+    const labels = new Map<string, "none">();
+    const earnings = createSaleEarnings(
+      shop.db,
+      {
+        readSoldStockCosts: async () => new Map([["evt-1", { cents: "700", estimated: false }]]),
+        readOrderPostage: async ({ orders: asked }) =>
+          asked.map(({ externalOrderReference }) => labels.get(externalOrderReference) ?? 501),
+      },
+      { read: async () => 78 },
+    );
     const read = (accountId = owner) => earnings.read({ tenantId: context().tenantId, accountId, days: 30, offset: 0 });
     await shop.service.readDueOrders();
     const whole = { channel: "ebay", orderNumber: "whole", gross: "19.50", fees: "2.58", missing: [] };
@@ -334,6 +340,15 @@ describe("eBay sales", () => {
     await shop.later();
     await shop.service.readDueOrders();
     expect((await read()).items).toMatchObject([{ ...whole, refund: "4.50", earned: "0.41", estimated: true }, mixed]);
+
+    // Without a label from here, a stamped letter counts only once eBay says the order was sent.
+    labels.set("whole", "none");
+    expect((await read()).items[0]).toMatchObject({ postage: null, stamped: false, missing: ["postage"] });
+    orders[0]!.orderFulfillmentStatus = "FULFILLED";
+    await shop.later();
+    await shop.service.readDueOrders();
+    expect(await read()).toMatchObject({ stampCost: "0.78", stampCount: 1 });
+    expect((await read()).items[0]).toMatchObject({ postage: "0.78", stamped: true, missing: [], earned: "4.64" });
   });
 
   it("finds a refund made long after the sale in the daily read", async () => {
