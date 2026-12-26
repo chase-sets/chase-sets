@@ -182,6 +182,7 @@ describe("Smoke served marketplace invitation gate", () => {
           cwd: release,
           env: {
             PATH: `${bin}:${process.env.PATH}`,
+            GITHUB_WORKSPACE: release,
             GITHUB_SHA: "a".repeat(40),
             RUNNER_TEMP: folder,
             STUB_COMMIT: resolve("."),

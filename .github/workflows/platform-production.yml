@@ -3279,8 +3279,9 @@ jobs:
           smoke="${RUNNER_TEMP}/served-marketplace-smoke"
           mkdir -p "$smoke"
           git archive "$GITHUB_SHA" scripts/served-marketplace-smoke.mjs | tar -x -C "$smoke"
-          node "$smoke/scripts/served-marketplace-smoke.mjs" \
-            "https://marketplace.chasesets.com" artifacts/release-health/served-marketplace-smoke.json
+          cd "$smoke"
+          node scripts/served-marketplace-smoke.mjs "https://marketplace.chasesets.com" \
+            "$GITHUB_WORKSPACE/artifacts/release-health/served-marketplace-smoke.json"
 
       # Post-deploy readiness gate (#1237): derive direct production database
       # URLs for the audited wave contexts from Terraform state (same pattern

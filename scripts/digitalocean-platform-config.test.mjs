@@ -3984,7 +3984,8 @@ describe("DigitalOcean platform configuration", () => {
     expect(evidenceInit).toContain('result:"incomplete"');
     expect(evidenceInit).toContain('> "$evidence_path"');
     // What the smoke asks and accepts is tested in served-marketplace-smoke.test.mjs.
-    expect(smoke).toContain(`"https://marketplace.chasesets.com" ${evidencePath}`);
+    expect(smoke).toContain('scripts/served-marketplace-smoke.mjs "https://marketplace.chasesets.com"');
+    expect(smoke).toContain(`"$GITHUB_WORKSPACE/${evidencePath}"`);
     expect(smoke).not.toMatch(/PROMOTION_APPROVED|_APPROVAL|_REFERENCE/);
     expect(servedMarketplaceSmokeUploadViolations(smokeUpload)).toEqual([]);
     expect(smokeUpload).toContain("uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a");
