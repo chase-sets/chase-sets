@@ -15,6 +15,7 @@ use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
 use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
+use chase_sets_channels_outbound_operations_runner::postgres::pass as channel_outbound;
 use chase_sets_channels_tcgplayer_order_runner::postgres as tcgplayer_orders;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
@@ -142,6 +143,7 @@ jobs! {
     "channels.ebay-credential-refresh" => ebay_credentials::run_credential_refresh, CredentialRefresh;
     "channels.ebay-account-deletion-consumer" => ebay_deletions::run_deletion_consumer, DeletionConsumer, FURTHER;
     "channels-ebay-orders" => ebay_orders::run_orders, Orders, FURTHER;
+    "job:channels.outbound-operations.lane-1" => channel_outbound::run_outbound_operations, OutboundOperations, FURTHER;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
@@ -251,6 +253,7 @@ pub const SELLING: &[&str] = &[
     "channels.ebay-credential-refresh",
     "channels.ebay-account-deletion-consumer",
     "channels-ebay-orders",
+    "job:channels.outbound-operations.lane-1",
 ];
 /// `sandbox` or `production`, or `off` for a worker without an application.
 pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";

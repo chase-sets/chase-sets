@@ -636,6 +636,8 @@ fn the_policy_is_read_as_the_incumbent_decodes_it() {
         (CONNECTOR, "integer(pollWindowSeconds, 1, 3600);"),
         (CONNECTOR, "connectorMaxOperations = 1_000_000;"),
         (CONNECTOR, "integer(liveExportIntervalSeconds, 60, 86_400);"),
+        (CONNECTOR, "  leaseMs: 1_800_000,\n"),
+        (CONNECTOR, "  liveExportIntervalSeconds: 21_600,\n"),
         (ingest, "bytes: Object.freeze([1_048_576, 134_217_728])"),
         (ingest, "rows: Object.freeze([1, 1_000_000])"),
         (ingest, "maxBytes: 33_554_432,"),
@@ -644,6 +646,10 @@ fn the_policy_is_read_as_the_incumbent_decodes_it() {
         assert!(source.contains(fixed), "{fixed}");
     }
     assert_eq!(policy::limits(None), Some(policy::DEFAULT));
+    let schedule = |document: Option<&Value>| {
+        policy::exports(document).map(|exports| (exports.lease_ms, exports.interval_seconds))
+    };
+    assert_eq!(schedule(None), Some((1_800_000, 21_600)));
 
     let mut document = json!({});
     for (name, least, _) in policy::MEMBERS {
@@ -653,6 +659,9 @@ fn the_policy_is_read_as_the_incumbent_decodes_it() {
     let limits = |records, bytes| Some(Limits { records, bytes });
     assert_eq!(read(&document), limits(1, 1_048_576));
     let set = |name: &str, to| with(&document, &format!("/{name}"), to);
+    assert_eq!(schedule(Some(&document)), Some((60_000, 60)));
+    let older = set("liveExportIntervalSeconds", None);
+    assert_eq!(schedule(Some(&older)), Some((60_000, 21_600)));
     for (name, least, most) in policy::MEMBERS {
         // Older documents say nothing of the interval, and leave nothing else out.
         let without = read(&set(name, None)).is_some();

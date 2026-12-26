@@ -292,7 +292,8 @@ impl Answered {
         }
     }
 
-    pub(crate) fn read(status: u16, answer: Value) -> Self {
+    /// An answer as `Ebay::send` gives it, which a stand-in for eBay can give too.
+    pub fn read(status: u16, answer: Value) -> Self {
         let mut answered = Self::bare(status);
         let errors = &answer["errors"];
         answered.ids = error_ids(errors);

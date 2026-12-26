@@ -1121,20 +1121,38 @@ pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: Option<
 /// Orders eBay will not show until the seller renews access, with the one button that does it.
 #[component(css = ChannelsPage)]
 fn EbaySalesAccess<'a>(t: ChannelsMsg, panel: &'a EbaySalesScreen) -> impl Render {
-    let f = EbayForm::FIELDS;
     html! {
         <div class={Callout::WARNING} role="status">
             <p class={Strong}>{t.ebay_sales_access_title()}</p>
             <p>{if panel.sales.access { t.ebay_sales_access_refused() } else { t.ebay_sales_access_needed() }}</p>
-            if panel.renewable {
-                <form class={Row} method="post" action={url::EbayConnect { place: EbayPlace::connection(&panel.id) }}>
-                    <input type="hidden" name={f.intent} value="authorize">
-                    <input type="hidden" name={f.connection_id} value={&panel.id}>
-                    <input type="hidden" name={f.publication} value="true">
-                    <button type="submit" class={primary()}>{t.ebay_reauthorize()}</button>
-                </form>
-            }
+            if panel.renewable { <EbayRenewButton t={t} id={&panel.id} /> }
         </div>
+    }
+}
+
+/// A live connection whose access Channels stopped renewing: what that costs, and the button.
+#[component(css = ChannelsPage)]
+fn EbayRenewalNeeded<'a>(t: ChannelsMsg, p: Pilot, id: &'a str) -> impl Render {
+    html! {
+        <div class={Callout::WARNING} role="status">
+            <p class={Strong}>{p.ebay_access_title()}</p>
+            <p>{p.ebay_access_why()}</p>
+            <EbayRenewButton t={t} id={id} />
+        </div>
+    }
+}
+
+/// Goes to eBay's consent for connection `id`, keeping what it may do.
+#[component(css = ChannelsPage)]
+fn EbayRenewButton<'a>(t: ChannelsMsg, id: &'a str) -> impl Render {
+    let f = EbayForm::FIELDS;
+    html! {
+        <form class={Row} method="post" action={url::EbayConnect { place: EbayPlace::connection(id) }}>
+            <input type="hidden" name={f.intent} value="authorize">
+            <input type="hidden" name={f.connection_id} value={id}>
+            <input type="hidden" name={f.publication} value="true">
+            <button type="submit" class={primary()}>{t.ebay_reauthorize()}</button>
+        </form>
     }
 }
 
@@ -1243,6 +1261,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
                     </p>
                 }
             </header>
+            if let Some(id) = screen.to_renew() { <EbayRenewalNeeded t={t} p={p} id={id} /> }
             <EbaySalesPanel t={t} p={p} clock={clock} panel={screen.sales.as_ref()} />
             if let (Some(setup), Some(id)) = (&screen.setup, screen.connection_id.as_deref()) {
                 <EbaySetupPart t={t} setup={setup} connection_id={id} here={&here} test_account={screen.test_account} />

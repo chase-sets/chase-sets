@@ -407,6 +407,10 @@
     "see_listings": "See your listings",
     "more_hint": "Added stock or fixed something? Work out prices for what isn’t for sale yet."
   },
+  "ebay_access": {
+    "title": "Chase Sets needs access to your eBay account again",
+    "why": "We can’t renew it ourselves. Until you do, your eBay listings and orders may stop updating."
+  },
   "ebay_new": {
     "title": "List on eBay",
     "intro": "Put cards you already sell here on eBay too. Chase Sets creates each listing from your photos, price and condition, then keeps its price and quantity up to date.",
@@ -681,6 +685,15 @@
     "update": "Update quantity",
     "fee": "Marketplace Checkout Fee",
     "wallet_used": "Wallet balance used"
+  },
+  "checkout": {
+    "short_title": "Not enough left in stock",
+    "short_cart": "You haven’t been charged and nothing was ordered. Fix this in your cart, then check out again.",
+    "short_buy_now": "You haven’t been charged and nothing was ordered. Another listing may still have it.",
+    "listing_gone": "This listing can’t be bought right now",
+    "listing_gone_text": "You haven’t been charged. Another listing may still have it.",
+    "find_another": "Find another listing",
+    "cancelled_text": "Nothing was ordered or charged. Other buyers can get any items that were held for you."
   },
   "listing": {
     "price": "Price",

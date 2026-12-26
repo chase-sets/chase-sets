@@ -2,7 +2,9 @@ use super::*;
 use chase_sets_platform_worker::{dispatchers, durable_jobs, retention, work_signals};
 use chase_sets_projection_runner::postgres::sweeps::{CONTROL, Failed};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tokio::sync::Notify;
 
 /// A listener for one test, under a name unique to this process.
@@ -2974,88 +2976,101 @@ fn multi_source_replies_name_each_member_that_ran() {
 
 /// A host with every registered job on, on sockets named by their order.
 fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
+    // Each setting is worked out once: a host reads hundreds, and the tests load many hosts.
+    static KNOWN: Mutex<BTreeMap<String, Option<String>>> = Mutex::new(BTreeMap::new());
     config::Config::load(|s| {
         if let Some((_, value)) = edits.iter().find(|(key, _)| *key == s) {
             return value.map(String::from);
         }
-        if s == "DISCOVERY_CATEGORY_SOCKET" {
-            return Some(CATEGORY_SOCKET.into());
+        let mut known = KNOWN.lock().unwrap();
+        if let Some(value) = known.get(s) {
+            return value.clone();
         }
-        for (i, job) in jobs::JOBS.iter().enumerate() {
-            if s == jobs::variable(job.name(), "SOCKET") {
-                return Some(job_socket(i));
-            }
-            if s == jobs::variable(job.name(), "INTERVAL_MS") {
-                return Some("60000".into());
-            }
-            if s == jobs::variable(job.name(), "WAKES") {
-                return Some("off".into());
-            }
-            if job.name() == jobs::ADDRESSED && s == jobs::variable(job.name(), "RECIPIENTS") {
-                return Some("usr_b,usr_a".into());
-            }
+        let value = job_setting(s);
+        known.insert(s.to_owned(), value.clone());
+        value
+    })
+}
+
+/// What `job_config` gives a host for one setting.
+fn job_setting(s: &str) -> Option<String> {
+    if s == "DISCOVERY_CATEGORY_SOCKET" {
+        return Some(CATEGORY_SOCKET.into());
+    }
+    for (i, job) in jobs::JOBS.iter().enumerate() {
+        if s == jobs::variable(job.name(), "SOCKET") {
+            return Some(job_socket(i));
         }
-        if s == jobs::STRIPE_KEY {
-            return Some("fixture-key".into());
+        if s == jobs::variable(job.name(), "INTERVAL_MS") {
+            return Some("60000".into());
         }
-        if s == jobs::EASYPOST_KEY {
-            return Some("fixture-key".into());
-        }
-        if s == jobs::EASYPOST_MODE {
-            return Some("test".into());
-        }
-        if let Some(i) = jobs::VOYAGE.iter().position(|name| *name == s) {
-            return Some(EMBEDS[i].into());
-        }
-        if let Some(i) = jobs::GOOGLE_SHOPPING.iter().position(|name| *name == s) {
-            return Some(QUEUES[i].into());
-        }
-        if s == jobs::MERCHANT_REACH {
-            return Some("dry-run".into());
-        }
-        if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
-            return Some(MERCHANT[i].into());
-        }
-        if s == jobs::EBAY_ENVIRONMENT {
+        if s == jobs::variable(job.name(), "WAKES") {
             return Some("off".into());
         }
-        if s == jobs::EBAY_KEYRING {
-            return Some(String::new());
+        if job.name() == jobs::ADDRESSED && s == jobs::variable(job.name(), "RECIPIENTS") {
+            return Some("usr_b,usr_a".into());
         }
-        if jobs::catalog_providers().any(|name| name == s) {
-            let windows = s.ends_with("_WINDOW_ENABLED");
-            return Some(if windows { "false" } else { "" }.into());
-        }
-        if s == jobs::EMAIL_PROVIDER {
-            return Some("amazon-ses".into());
-        }
-        if let Some(i) = jobs::SES.iter().position(|name| *name == s) {
-            return Some(ACCOUNT[i].into());
-        }
-        let evidence = jobs::EVIDENCE_BINDING.iter().chain(&jobs::EVIDENCE_BUCKET);
-        if let Some((_, value)) = evidence
-            .zip(BINDING.iter().chain(&BUCKET))
-            .find(|(name, _)| **name == s)
-        {
-            return Some((*value).into());
-        }
-        let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
-        let (group, key) = rest.rsplit_once('_')?;
-        let mut contexts = jobs::JOBS
-            .iter()
-            .flat_map(jobs::HostedJob::contexts)
-            .chain(["control"]);
-        if !contexts.any(|c| c.to_ascii_uppercase().replace('-', "_") == group) {
-            return None;
-        }
-        let name = group.to_ascii_lowercase();
-        Some(match key {
-            "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
-            "ROLE" => format!("{name}_role"),
-            "DATABASE" => format!("{name}_db"),
-            "SCHEMA" => name,
-            _ => return None,
-        })
+    }
+    if s == jobs::STRIPE_KEY {
+        return Some("fixture-key".into());
+    }
+    if s == jobs::EASYPOST_KEY {
+        return Some("fixture-key".into());
+    }
+    if s == jobs::EASYPOST_MODE {
+        return Some("test".into());
+    }
+    if let Some(i) = jobs::VOYAGE.iter().position(|name| *name == s) {
+        return Some(EMBEDS[i].into());
+    }
+    if let Some(i) = jobs::GOOGLE_SHOPPING.iter().position(|name| *name == s) {
+        return Some(QUEUES[i].into());
+    }
+    if s == jobs::MERCHANT_REACH {
+        return Some("dry-run".into());
+    }
+    if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
+        return Some(MERCHANT[i].into());
+    }
+    if s == jobs::EBAY_ENVIRONMENT {
+        return Some("off".into());
+    }
+    if s == jobs::EBAY_KEYRING {
+        return Some(String::new());
+    }
+    if jobs::catalog_providers().any(|name| name == s) {
+        let windows = s.ends_with("_WINDOW_ENABLED");
+        return Some(if windows { "false" } else { "" }.into());
+    }
+    if s == jobs::EMAIL_PROVIDER {
+        return Some("amazon-ses".into());
+    }
+    if let Some(i) = jobs::SES.iter().position(|name| *name == s) {
+        return Some(ACCOUNT[i].into());
+    }
+    let evidence = jobs::EVIDENCE_BINDING.iter().chain(&jobs::EVIDENCE_BUCKET);
+    if let Some((_, value)) = evidence
+        .zip(BINDING.iter().chain(&BUCKET))
+        .find(|(name, _)| **name == s)
+    {
+        return Some((*value).into());
+    }
+    let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
+    let (group, key) = rest.rsplit_once('_')?;
+    let mut contexts = jobs::JOBS
+        .iter()
+        .flat_map(jobs::HostedJob::contexts)
+        .chain(["control"]);
+    if !contexts.any(|c| c.to_ascii_uppercase().replace('-', "_") == group) {
+        return None;
+    }
+    let name = group.to_ascii_lowercase();
+    Some(match key {
+        "URL" => format!("postgresql://{name}_role:fixture@localhost:5433/{name}_db"),
+        "ROLE" => format!("{name}_role"),
+        "DATABASE" => format!("{name}_db"),
+        "SCHEMA" => name,
+        _ => return None,
     })
 }
 
@@ -3143,6 +3158,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
+    use chase_sets_channels_outbound_operations_runner::postgres::pass as channel_outbound;
     use chase_sets_channels_tcgplayer_order_runner::postgres as tcgplayer_orders;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
     use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
@@ -3350,6 +3366,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_orders::Orders::SCHEDULE.name,
                 "channels-ebay-orders.run"
+            ),
+            (
+                channel_outbound::OutboundOperations::SCHEDULE.name,
+                "job:channels.outbound-operations.lane-1.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,

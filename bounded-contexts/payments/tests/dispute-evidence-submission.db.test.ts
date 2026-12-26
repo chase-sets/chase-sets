@@ -12,7 +12,10 @@ import {
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { ProviderAdapterError, ProviderTimeoutError } from "@chase-sets/http/provider-errors";
-import type { SubmitProcessorDisputeEvidenceInput } from "@chase-sets/payment-processing";
+import type {
+  ProcessorDisputeClosedWithoutEvidence,
+  SubmitProcessorDisputeEvidenceInput,
+} from "@chase-sets/payment-processing";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { module as paymentsModule } from "../index";
@@ -45,7 +48,7 @@ const streamFor = (name: string) => `payments.payment-${paymentIdFor(name)}`;
 describe("dispute evidence reaches a processor that fails or does not answer (synthetic isolated fixtures)", () => {
   let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
   let sends: SubmitProcessorDisputeEvidenceInput[];
-  let answer: (input: SubmitProcessorDisputeEvidenceInput) => Promise<void>;
+  let answer: (input: SubmitProcessorDisputeEvidenceInput) => Promise<ProcessorDisputeClosedWithoutEvidence | void>;
   const accept = async () => {};
   const noAnswer = async () => {
     throw new ProviderTimeoutError(10_000);
@@ -75,8 +78,10 @@ describe("dispute evidence reaches a processor that fails or does not answer (sy
       ...createFakePaymentProcessorGateway(),
       submitDisputeEvidence: async (input: SubmitProcessorDisputeEvidenceInput) => {
         sends.push(input);
-        await answer(input);
+        const closed = await answer(input);
+        if (closed) return closed;
         return {
+          outcome: "submitted" as const,
           processorName: "stripe" as const,
           providerDisputeId: input.providerDisputeId,
           processorStatus: "under_review",
@@ -302,6 +307,61 @@ describe("dispute evidence reaches a processor that fails or does not answer (sy
     await retry("a");
     expect(await blocked()).toEqual([]);
     expect(await evidenceEvents("a")).toEqual(["submitted"]);
+  });
+
+  it("ends the work for a dispute that closed without evidence, also when its stream was already blocked", async () => {
+    await shipWithTracking("a");
+    await shipWithTracking("b");
+    await openDispute("a");
+    await openDispute("b");
+    const { pass, retry } = mount();
+    const closedWithoutEvidence = async (input: SubmitProcessorDisputeEvidenceInput) => ({
+      outcome: "closed-without-evidence" as const,
+      providerDisputeId: input.providerDisputeId,
+      processorStatus: "lost",
+    });
+    const refuse = async () => {
+      throw new ProviderAdapterError("configuration", "Synthetic provider text.", 400);
+    };
+
+    answer = (input) => (input.providerDisputeId === disputeIdFor("a") ? refuse() : closedWithoutEvidence(input));
+    await pass();
+    expect((await blocked()).map((stream) => stream.stream_id)).toEqual([streamFor("a")]);
+
+    answer = closedWithoutEvidence;
+    await retry("a");
+    expect(await blocked()).toEqual([]);
+    for (const name of ["a", "b"]) expect(await evidenceEvents(name)).toEqual([]);
+    // Neither is left pending, which reconciliation could later take for sent.
+    expect(await operations()).toEqual([
+      { payment_id: paymentIdFor("a"), status: "failed" },
+      { payment_id: paymentIdFor("b"), status: "failed" },
+    ]);
+
+    // Another report on the closed dispute ends the same way, and one that reopened gets its evidence.
+    const report = (id: string) => {
+      const event = disputed("b", "updated");
+      return { ...event, payload: { ...event.payload, providerEventId: id } };
+    };
+    await append("b", [report("evt_still_closed")]);
+    await pass();
+    expect(await blocked()).toEqual([]);
+    expect(await evidenceEvents("b")).toEqual([]);
+    expect(await operations()).toContainEqual({ payment_id: paymentIdFor("b"), status: "failed" });
+    answer = accept;
+    await append("b", [report("evt_reopened")]);
+    await pass();
+    expect(await evidenceEvents("b")).toEqual(["submitted"]);
+    expect(await operations()).toContainEqual({ payment_id: paymentIdFor("b"), status: "succeeded" });
+
+    // A later dispute of the same payment is still answered.
+    const later = disputed("a", "created");
+    await append("a", [
+      { ...later, payload: { ...later.payload, providerEventId: "evt_later", providerDisputeId: "dp_later" } },
+    ]);
+    await pass();
+    expect(await evidenceEvents("a")).toEqual(["submitted"]);
+    expect(sends.at(-1)?.providerDisputeId).toBe("dp_later");
   });
 
   it("stops holding up other disputes an hour after one that never gets an answer", async () => {

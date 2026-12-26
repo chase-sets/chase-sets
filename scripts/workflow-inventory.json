@@ -16036,8 +16036,8 @@
               "name": "Report registry cleanup recovery",
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
-              "if": "${{ success() }}",
-              "outputReferences": [],
+              "if": "${{ success() && steps.deploy_lane.outputs.deferred != 'true' && env.DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN == 'false' }}",
+              "outputReferences": ["steps.deploy_lane.outputs.deferred"],
               "artifact": null
             }
           ],
