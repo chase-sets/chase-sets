@@ -492,7 +492,7 @@ test("the workflow's only protected job uses existing production authority and g
   expect(workflow.on.workflow_dispatch.inputs.preflight_only.default).toBe(true);
   expect(workflow.permissions).toEqual({ contents: "read" });
   expect(workflow.concurrency).toBeUndefined();
-  expect(deploy.concurrency.group).toContain("platform-registry-mutation");
+  expect(deploy.concurrency.group).toBe("platform-registry-mutation");
   expect(deploy.concurrency.queue).toBeUndefined(); // The incumbent's scheduling policy did not change.
   expect(Object.keys(workflow.jobs)).toEqual(["admit", "maintain"]);
   expect(workflow.jobs.admit.environment).toBeUndefined();
