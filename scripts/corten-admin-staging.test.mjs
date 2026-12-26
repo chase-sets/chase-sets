@@ -63,7 +63,8 @@ describe("Corten admin staging deployment", () => {
       "deploy-production": "c3a816e2c885d60d3da60fbcf0c0c8146e1866d7fcbbadcb03195f92b2131cd4",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
-      "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",
+      // Then for skipping superseded releases instead of closing incidents nothing opens.
+      "notify-production-deploy-incident": "bdc8a8449d1ef807fd9b05bafc78bbaee70a8cfabff646c8289829dc23ba0310",
       // Moved for filing through one tested script, which needs the repository checked out.
       "notify-production-rollback-incident": "4759e60fa9e67fbf075b3f2549f8776bfcb45163aec23ede9030be8ea6de4850",
     };

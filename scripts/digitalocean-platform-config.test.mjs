@@ -2129,11 +2129,6 @@ describe("Platform Deploy staging recovery", () => {
       "DEPLOY_STAGING_RESULT",
       "DEPLOY_PRODUCTION_RESULT",
       "BUILD_IMAGE_RESULT",
-      "RESOLVE_RELEASE_RESULT",
-      "RECORD_STAGING_HEALTH_RESULT",
-      "STAGING_APPLIED",
-      "STAGING_DEPLOYED",
-      "STAGING_SUPERSEDED",
     ];
     const env = Object.fromEntries(names.map((name) => [name, evalExpression(classify.env[name], inputs, results)]));
     return classifyPlatformDeployRun(parsePlatformDeployIncidentOptions([], env));
@@ -2176,8 +2171,6 @@ describe("Platform Deploy staging recovery", () => {
       expect(admitted("notify-production-deploy-incident", inputs, reported)).toBe(true);
       expect(admitted("notify-production-deploy-incident", recovery, reported)).toBe(false);
       expect(classifyDeploy(reported)).toMatchObject({
-        action: "create-or-update",
-        noOp: false,
         rootCauseCode: "unknown",
         affectedComponent: "corten-images",
         phase: "corten-image-receipts",
@@ -2219,12 +2212,25 @@ describe("Platform Deploy staging recovery", () => {
     }
     expect(admitted(guard, recovery, recovered)).toBe(false);
     expect(admitted(guard, inputs, deferred)).toBe(false);
-    expect(admitted("notify-production-deploy-incident", inputs, deferred)).toBe(true);
-    expect(classifyDeploy(deferred)).toMatchObject({
-      action: "close",
-      noOp: true,
-      rootCauseCode: "superseded-pre-mutation",
+    expect(admitted("notify-production-deploy-incident", inputs, deferred)).toBe(false);
+  });
+
+  it("reports a staging release that ended unapplied without being superseded, or whose record failed", () => {
+    const unapplied = (superseded, record = "success") => ({
+      ...needs,
+      "deploy-staging": jobResult("success", { deployed: "false", applied: "false", superseded }),
+      "deploy-production": jobResult("skipped"),
+      "record-staging-release-health": jobResult(record),
     });
+    for (const [results, reported] of [
+      [unapplied("true"), false],
+      [unapplied("false"), true],
+      [unapplied("true", "failure"), true],
+      [unapplied("true", "cancelled"), true],
+    ]) {
+      expect(admitted("notify-production-deploy-incident", inputs, results)).toBe(reported);
+    }
+    expect(classifyDeploy(unapplied("false"))).toMatchObject({ rootCauseCode: "unknown" });
   });
 
   it("passes admission evidence from any failed Corten leg to the incident classifier", () => {

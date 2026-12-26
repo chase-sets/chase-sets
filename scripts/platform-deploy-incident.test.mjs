@@ -27,150 +27,31 @@ const rootCauseFixtures = readdirSync(fixtureDirectory)
   .map((name) => JSON.parse(readFileSync(resolve(fixtureDirectory, name), "utf8")));
 
 describe("platform deploy incident classification", () => {
-  it("closes a superseded production run with successful dependencies", () => {
-    expect(
-      classifyPlatformDeployRun({
-        resolveReleaseResult: "success",
-        buildImageResult: "success",
-        deployStagingResult: "success",
-        deployProductionResult: "success",
-        productionSuperseded: "true",
-        recordStagingHealthResult: "success",
-      }),
-    ).toMatchObject({ action: "close", kind: "superseded-no-op", noOp: true });
-  });
-
-  it("closes an explicitly superseded staging run that was never applied", () => {
-    expect(
-      classifyPlatformDeployRun({
-        resolveReleaseResult: "success",
-        buildImageResult: "success",
-        deployStagingResult: "success",
-        stagingApplied: "false",
-        stagingSuperseded: "true",
-        deployProductionResult: "skipped",
-        recordStagingHealthResult: "success",
-      }),
-    ).toMatchObject({ action: "close", reason: "superseded-pre-mutation", noOp: true });
-  });
-
-  it.each([undefined, "false"])("does not infer supersession from an unapplied staging run (%s)", (stagingApplied) => {
-    expect(
-      classifyPlatformDeployRun({
-        resolveReleaseResult: "success",
-        buildImageResult: "success",
-        deployStagingResult: "success",
-        stagingApplied,
-        deployProductionResult: "skipped",
-        recordStagingHealthResult: "success",
-      }).noOp,
-    ).toBe(false);
-  });
-
-  it("leaves a real staging failure open even when production was skipped", () => {
-    expect(
-      classifyPlatformDeployRun({
-        resolveReleaseResult: "success",
-        buildImageResult: "success",
-        deployStagingResult: "failure",
-        stagingApplied: "false",
-        stagingSuperseded: "true",
-        deployProductionResult: "skipped",
-        recordStagingHealthResult: "success",
-      }),
-    ).toMatchObject({ action: "create-or-update", kind: "deploy-failure", noOp: false });
-  });
-
   it("maps legacy staging bootstrap classifications into the stable public taxonomy", () => {
     expect(
       classifyPlatformDeployRun({
-        resolveReleaseResult: "success",
         buildImageResult: "success",
         deployStagingResult: "failure",
         deployProductionResult: "skipped",
-        recordStagingHealthResult: "success",
         stagingRootCauseCode: "staging-bootstrap-schema-lock-timeout",
       }),
     ).toMatchObject({
-      action: "create-or-update",
       reason: "doks-bootstrap-or-migration",
       rootCauseCode: "doks-bootstrap-or-migration",
     });
   });
 
-  it("leaves an applied successful run open only when another dependency failed", () => {
-    expect(
-      classifyPlatformDeployRun({
-        resolveReleaseResult: "success",
-        buildImageResult: "success",
-        deployStagingResult: "success",
-        stagingApplied: "true",
-        stagingSuperseded: "true",
-        deployProductionResult: "failure",
-        productionSuperseded: "false",
-        recordStagingHealthResult: "success",
-      }).action,
-    ).toBe("create-or-update");
-  });
-
-  it("recognizes historical superseded no-op incident issues", () => {
-    expect(
-      classifySupersededNoOpIncident({
-        title: "Incident: Platform Deploy superseded before production for 54219d973a71",
-        body: [
-          "Automated production deploy incident signal.",
-          "- Kind: production-superseded",
-          "- Deploy Staging: success",
-          "- Deploy Production: success",
-          "- Superseded by commit: f0690eb170721742a7244d150318b2c411f201ef",
-        ].join("\n"),
-      }),
-    ).toMatchObject({ action: "close", noOp: true });
-  });
-
-  it("does not classify a failed incident as a superseded no-op", () => {
-    expect(
-      classifySupersededNoOpIncident({
-        title: "Incident: Platform Deploy failed for b7a7d831c859",
-        body: "- Kind: production-deploy-failure\n- Deploy Staging: failure\n- Deploy Production: skipped",
-      }),
-    ).toMatchObject({ action: "leave-open", noOp: false });
-  });
-
-  it("builds an evidence-bearing resolution comment", () => {
-    expect(
-      buildSupersededNoOpResolutionComment({
-        runUrl: "https://github.com/chase-sets/chase-sets/actions/runs/123",
-        releaseCommit: "a".repeat(40),
-        supersededByCommit: "b".repeat(40),
-        reason: "staging-superseded-before-apply",
-      }),
-    ).toContain("This is not evidence that the newer release deployed");
-    expect(
-      buildSupersededNoOpResolutionComment({
-        runUrl: "run",
-        releaseCommit: "release",
-        supersededByCommit: "replacement",
-        reason: "reason",
-      }),
-    ).toMatch(/run[\s\S]*release[\s\S]*replacement[\s\S]*reason/);
-  });
-
   it("reads classifier inputs from the workflow environment", () => {
     expect(
       parsePlatformDeployIncidentOptions([], {
-        RESOLVE_RELEASE_RESULT: "success",
-        DEPLOY_STAGING_RESULT: "success",
-        STAGING_APPLIED: "false",
-        STAGING_SUPERSEDED: "true",
+        BUILD_IMAGE_RESULT: "success",
+        DEPLOY_STAGING_RESULT: "failure",
         STAGING_FAILURE_CLASSIFICATION: "staging-bootstrap-timeout",
       }),
     ).toMatchObject({
       command: "classify-run",
-      resolveReleaseResult: "success",
-      deployStagingResult: "success",
-      stagingApplied: "false",
-      stagingSuperseded: "true",
+      buildImageResult: "success",
+      deployStagingResult: "failure",
       stagingRootCauseCode: "staging-bootstrap-timeout",
     });
   });
@@ -374,15 +255,12 @@ describe("deployment root-cause taxonomy", () => {
   it("carries a build-image registry refusal through classify-run", () => {
     expect(
       classifyPlatformDeployRun({
-        resolveReleaseResult: "success",
         buildImageResult: "failure",
         buildRootCauseCode: "registry-gc-read-only",
         deployStagingResult: "skipped",
         deployProductionResult: "skipped",
-        recordStagingHealthResult: "success",
       }),
     ).toMatchObject({
-      action: "create-or-update",
       reason: "registry-gc-read-only",
       rootCauseCode: "registry-gc-read-only",
     });
@@ -393,16 +271,13 @@ describe("deployment root-cause taxonomy", () => {
     ["", "unknown", "corten-image-build", "corten-images"],
   ])("reports a Corten image failure with admission evidence %j", (refusal, code, phase, component) => {
     const options = parsePlatformDeployIncidentOptions([], {
-      RESOLVE_RELEASE_RESULT: "success",
       BUILD_IMAGE_RESULT: "success",
       CORTEN_IMAGE_RESULT: "failure",
       CORTEN_GC_REFUSAL: refusal,
       DEPLOY_STAGING_RESULT: "skipped",
       DEPLOY_PRODUCTION_RESULT: "skipped",
-      RECORD_STAGING_HEALTH_RESULT: "success",
     });
     expect(classifyPlatformDeployRun(options)).toMatchObject({
-      action: "create-or-update",
       rootCauseCode: code,
       phase,
       affectedComponent: component,
@@ -579,11 +454,9 @@ describe("incident named by the failed step", () => {
     { name: "Deploy Production", conclusion: "skipped", steps: [] },
   ];
   const stagingFailure = {
-    resolveReleaseResult: "success",
     buildImageResult: "success",
     deployStagingResult: "failure",
     deployProductionResult: "skipped",
-    recordStagingHealthResult: "success",
     stagingRootCauseCode: "unknown",
     // What the staging classifier made of the first diagnostics line in that run.
     providerReason: "Staging PostgreSQL writability verified.",
@@ -638,7 +511,6 @@ describe("incident named by the failed step", () => {
     const failedStep = firstFailedDeployStep(convergenceFailure);
     const incident = classifyPlatformDeployRun({ ...stagingFailure, failedStep });
     expect(incident).toMatchObject({
-      action: "create-or-update",
       reason: "blocking-staging-verification",
       rootCauseSummary: 'Deploy Staging failed at "Await staging projection convergence".',
       affectedComponent: "Deploy Staging",
@@ -667,7 +539,7 @@ describe("incident named by the failed step", () => {
     const failedStep = { job: "Deploy Staging", step: "Terraform apply" };
     const known = { ...stagingFailure, stagingRootCauseCode: "staging-dns", rootCausePhase: "staging-dns" };
     expect(classifyPlatformDeployRun({ ...known, failedStep })).toEqual(classifyPlatformDeployRun(known));
-    const corten = { resolveReleaseResult: "success", buildImageResult: "success", cortenImageResult: "failure" };
+    const corten = { buildImageResult: "success", cortenImageResult: "failure" };
     expect(classifyPlatformDeployRun({ ...corten, failedStep })).toEqual(classifyPlatformDeployRun(corten));
     expect(classifyPlatformDeployRun({ ...stagingFailure, failedStep: null })).toEqual(
       classifyPlatformDeployRun(stagingFailure),
@@ -712,7 +584,6 @@ describe("incident named by the failed step", () => {
             GITHUB_REPOSITORY: "chase-sets/chase-sets",
             GITHUB_RUN_ID: "51447237091",
             GITHUB_RUN_ATTEMPT: "1",
-            RESOLVE_RELEASE_RESULT: "success",
             BUILD_IMAGE_RESULT: "success",
             DEPLOY_STAGING_RESULT: "failure",
             STAGING_ROOT_CAUSE_CODE: "unknown",
@@ -741,7 +612,6 @@ describe("incident named by the failed step", () => {
       const { status, stdout, stderr, output } = runStep(gh);
       expect(status, stderr).toBe(0);
       expect(stdout).toContain("::warning title=Failed step not read::");
-      expect(output).toContain("action=create-or-update\n");
       expect(output).toContain("root_cause_code=unknown\n");
       expect(output).toContain("provider_reason=Staging PostgreSQL writability verified.\n");
     });
@@ -893,7 +763,7 @@ describe("admission webhook root cause", () => {
     });
     expect(
       classifyPlatformDeployRun({ deployProductionResult: "failure", productionRootCauseCode: result.rootCauseCode }),
-    ).toMatchObject({ reason: "doks-admission-webhook-unreachable", action: "create-or-update" });
+    ).toMatchObject({ reason: "doks-admission-webhook-unreachable" });
   });
 
   it("trusts the recorded code for a bounded line cut before `No agent available`", () => {
@@ -1006,11 +876,10 @@ describe("Agent Grant revocation activation root cause", () => {
   it("keeps the code stable through the run-level incident classification", () => {
     expect(
       classifyPlatformDeployRun({
-        resolveReleaseResult: "success",
         buildImageResult: "success",
         deployStagingResult: "failure",
         stagingRootCauseCode: "agent-grant-revocation-activation-refused",
       }),
-    ).toMatchObject({ action: "create-or-update", reason: "agent-grant-revocation-activation-refused" });
+    ).toMatchObject({ reason: "agent-grant-revocation-activation-refused" });
   });
 });
