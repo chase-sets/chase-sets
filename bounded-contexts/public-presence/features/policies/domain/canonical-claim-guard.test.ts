@@ -1181,7 +1181,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // roles, with its evidence range. No other entry changed; C1-C7 normalization is unchanged.
   // Repinned when the unused design-system exports were deleted: the component index and export coverage entries'
   // evidence ranges follow the shorter files. No rule or path changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "652262086357520dfae7613621505a9b4a2d49a5246b3d707a5b705fda56b5d9",
+  // Repinned when the component index generator lost its placeholder purposes, which moved its evidence range. No rule
+  // or path changed; C1-C7 normalization is unchanged.
+  [citationFencePaths.staticSurfaces]: "e44a6bf824927af8a5c5c9b50a82486ac8cd8104b9390f4261d8c0c32bf9a3d9",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
