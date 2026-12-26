@@ -642,7 +642,14 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // Accounts with no orders yet; `first_sale_channels` may see its channels too.
             "first_sale" => actor(&["orders.view", "listings.view"]),
             "first_sale_channels" => actor(&["orders.view", "listings.view", "channels.view"]),
-            "earner" => actor(&["orders.view", "listings.view", "channels.view", "inventory.view", "payouts.view"]),
+            // `earner_idle` sold nothing lately, nothing of `earner_waiting`'s is complete, and Channels does
+            // not answer `earner_down` or answers `earner_slow` too late.
+            // `earner_full` has more sales than are added up, and `earner_out`'s session ends meanwhile.
+            "earner" | "earner_idle" | "earner_waiting" | "earner_down" | "earner_slow" | "earner_full" | "earner_out" => {
+                actor(&["orders.view", "listings.view", "channels.view", "inventory.view", "payouts.view"])
+            }
+            // The API would answer it, but a sale's pages need `listings.view` too.
+            "earner_no_listings" => actor(&["orders.view", "channels.view", "inventory.view", "payouts.view"]),
             // Who may also say what a stamped letter costs: not said yet, said, or saving gets no answer.
             "stamp_new" | "stamp_set" | "stamp_dark" => actor(&[
                 "orders.view", "orders.manage", "listings.view", "channels.view", "channels.manage", "inventory.view", "payouts.view",
@@ -970,6 +977,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return answer;
     }
     if uri.path() == "/api/channels/sale-earnings" && method == Method::GET {
+        if session == "earner_slow" {
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        }
         return sale_earnings_api(session, uri.query().unwrap_or_default());
     }
     if uri.path() == "/api/channels/sale-earnings/stamp-cost" && method == Method::PUT {
@@ -12477,15 +12487,17 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
 fn sale_earnings_api(session: &str, query: &str) -> Response {
     // What a stamped letter costs, and how many sales it fits. An API from before it names neither.
     let (stamp_cost, stamp_count) = match session {
-        "earner" => (Value::Null, Value::Null),
+        "earner" | "earner_idle" | "earner_waiting" | "earner_slow" | "earner_full" => (Value::Null, Value::Null),
+        "earner_out" => return refusal(StatusCode::UNAUTHORIZED, "authentication_required", "authentication_required"),
+        "earner_down" => return refusal(StatusCode::BAD_GATEWAY, "upstream", "upstream"),
         "stamp_new" | "stamp_dark" => (Value::Null, json!(41)),
         "stamp_set" => (json!("0.78"), json!(1)),
         _ => return refusal(StatusCode::FORBIDDEN, "authorization_forbidden", "authorization_forbidden"),
     };
     let none = json!({"total":0,"fees":0,"postage":0,"cost":0});
     let days = if query.contains("days=7&") { 7 } else { 30 };
-    if days == 7 {
-        return Json(json!({"days":7,"limited":false,"orderCount":0,"completeCount":0,"missing":none,"gross":"0.00","refund":"0.00",
+    if days == 7 || session == "earner_idle" {
+        return Json(json!({"days":days,"limited":false,"orderCount":0,"completeCount":0,"missing":none,"gross":"0.00","refund":"0.00",
             "fees":"0.00","postage":"0.00","cost":"0.00","earned":"0.00","estimated":false,"items":[],"next":null,"previous":null}))
         .into_response();
     }
@@ -12506,6 +12518,17 @@ fn sale_earnings_api(session: &str, query: &str) -> Response {
             sale(None, "SHOP-3", json!("18.70"), json!(["postage","cost"]), false),
             sale(Some("later"), "NEW-4", json!(null), json!(["total","refund","postage"]), false),
         ],"next":40,"previous":0});
+    if session == "earner_waiting" {
+        page["completeCount"] = json!(0);
+        page["earned"] = json!("0.00");
+    }
+    if session == "earner_full" {
+        page["limited"] = json!(true);
+        page["orderCount"] = json!(2);
+        page["completeCount"] = json!(1);
+        page["earned"] = json!("6.69");
+        page["estimated"] = json!(false);
+    }
     if !stamp_count.is_null() {
         page["stampCost"] = stamp_cost;
         page["stampCount"] = stamp_count;
@@ -20211,6 +20234,56 @@ async fn a_desk_whose_reads_fail_says_so_and_never_blanks() {
     assert_eq!(figures[0].1, "Unavailable", "a failed count is its figure only: {html}");
     assert_eq!(figures[1].1, "2", "{html}");
     assert!(page.contains("Jump to") && page.contains("Sales"), "the rest of the page still works: {page}");
+}
+
+#[tokio::test]
+async fn the_desk_says_what_the_last_30_days_earned_to_someone_who_may_see_it() {
+    let pilot = Pilot::new().await;
+    let read = "/api/channels/sale-earnings?days=30&offset=0";
+    let asked = |pilot: &Pilot| pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path == read).count();
+    let label = "TCGplayer and eBay, last 30 days";
+    let figure = |html: &str| desk_figures(html).into_iter().find(|(name, _)| name == label).map(|(_, value)| value);
+    let link = r#"href="/account/sales/earnings""#;
+
+    let (_, _, html) = pilot.send(get(DESK, Some("earner"))).await;
+    assert_eq!(figure(&html).as_deref(), Some("Lost $8.12"), "{html}");
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("From 2 sales. 42 sales are left out. This is an estimate."), "{page}");
+    assert!(html.contains(link), "{html}");
+    assert_eq!(asked(&pilot), 1);
+
+    // Nothing known is never zero, and a period without sales has no figure.
+    let (_, _, html) = pilot.send(get(DESK, Some("earner_waiting"))).await;
+    assert_eq!(figure(&html).as_deref(), Some("Not known yet"), "{html}");
+    let page = text(&html).replace("&#39;", "'");
+    assert!(page.contains("44 sales are left out.") && !page.contains("From 0") && !page.contains("an estimate"), "{page}");
+    let (_, _, html) = pilot.send(get(DESK, Some("earner_idle"))).await;
+    assert_eq!(figure(&html), None, "{html}");
+    assert!(html.contains(link), "{html}");
+
+    let (_, _, html) = pilot.send(get(DESK, Some("earner_full"))).await;
+    assert_eq!(figure(&html).as_deref(), Some("Earned $6.69"), "{html}");
+    let page = text(&html);
+    assert!(page.contains("Only the newest 2 sales in this period are counted. From 1 sale. 1 sale is left out."), "{page}");
+    assert!(!page.contains("an estimate"), "{page}");
+
+    // A read that fails or takes too long costs its own figure only.
+    for who in ["earner_down", "earner_slow"] {
+        let (status, _, html) = pilot.send(get(DESK, Some(who))).await;
+        assert_eq!((status, figure(&html).as_deref()), (StatusCode::OK, Some("Unavailable")), "{who}: {html}");
+        assert!(html.contains(link) && text(&html).contains("Needs you"), "{who}: {html}");
+    }
+
+    let (status, headers, _) = pilot.send(get(DESK, Some("earner_out"))).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().contains("/sign-in"), "a session that ended signs in again");
+
+    let before = asked(&pilot);
+    for who in ["banker", "merchant", "history_seller", "earner_no_listings"] {
+        let (_, _, html) = pilot.send(get(DESK, Some(who))).await;
+        assert!(figure(&html).is_none() && !html.contains(link), "{who}: {html}");
+    }
+    assert_eq!(asked(&pilot), before, "nobody else causes the read");
 }
 
 #[tokio::test]

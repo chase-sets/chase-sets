@@ -1,8 +1,11 @@
 //! What the seller's TCGplayer and eBay sales earned. The Channels API adds everything up; a part it
 //! does not know is named here and never shown as zero.
 use crate::{
-    api::{ApiError, Method},
-    app::{CHANNELS_MANAGE, ORDERS_MANAGE, Shared, read_failed, url},
+    api::{self, ApiError, Method},
+    app::{
+        CHANNELS_MANAGE, CHANNELS_VIEW, LISTINGS_VIEW, ORDERS_MANAGE, ORDERS_VIEW, PAYOUTS_VIEW, Shared, VIEW as INVENTORY_VIEW,
+        read_failed, url,
+    },
     auth::{OrderSeller, Viewer},
     clock::Clock,
     text::{Pilot, pilot},
@@ -24,7 +27,7 @@ use platform::{
         input::Input,
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 const EARNINGS: &str = "/api/channels/sale-earnings";
@@ -73,6 +76,29 @@ pub struct Earnings {
     items: Vec<Sale>,
     next: Option<u32>,
     previous: Option<u32>,
+}
+
+/// What the last 30 days earned, for the Seller Desk: the same read's totals, without its sales.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recent {
+    pub days: u32,
+    pub limited: bool,
+    pub order_count: u64,
+    pub complete_count: u64,
+    pub earned: String,
+    pub estimated: bool,
+}
+
+/// Whether this member may see what sales earned: it shows costs and fees together, so each part's
+/// permission is needed, and a sale's pages need the first two.
+pub(crate) fn may_view(viewer: &Viewer) -> bool {
+    [ORDERS_VIEW, LISTINGS_VIEW, CHANNELS_VIEW, INVENTORY_VIEW, PAYOUTS_VIEW].iter().all(|need| viewer.actor.can(need))
+}
+
+/// The totals the page opens on.
+pub(crate) async fn recent(caller: &api::Caller<'_>) -> Result<Recent, ApiError> {
+    caller.read(&format!("{EARNINGS}?days={PERIOD}&offset=0"), "channels").await
 }
 
 /// How many sales lack each part.
@@ -218,7 +244,7 @@ fn dollars(t: Pilot, amount: &str) -> String {
 }
 
 /// "Earned $6.69", or "Lost $4.81".
-fn result(t: Pilot, amount: &str) -> String {
+pub(crate) fn result(t: Pilot, amount: &str) -> String {
     match amount.strip_prefix('-') {
         Some(lost) => t.earnings_lost(&dollars(t, lost)).to_string(),
         None => t.earnings_earned(&dollars(t, amount)).to_string(),
