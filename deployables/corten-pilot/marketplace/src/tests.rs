@@ -15181,6 +15181,8 @@ async fn an_item_the_catalog_no_longer_offers_cannot_be_listed_or_stocked() {
     let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert_eq!((text(&html).matches(says).count(), create_calls(&pilot)), (1, 0), "said once: {html}");
+    let alert = html.split_once(r#"role="alert">"#).expect("the refusal is announced").1.split_once("</p>").unwrap().0;
+    assert!(text(alert).contains(says), "the refusal at the top gives the reason: {html}");
 
     let (_, _, html) = pilot.send(get("/account/inventory?choose=cat_retired", Some("seller"))).await;
     assert!(text(&html).contains(says), "{html}");
@@ -28681,6 +28683,7 @@ async fn an_import_whose_answer_was_lost_is_looked_up_and_never_sent_again() {
         assert_eq!(status, StatusCode::CONFLICT, "{html}");
         let shown = text(&html);
         assert!(shown.contains("We couldn’t confirm your upload") && !shown.contains("Import failed"), "{shown}");
+        assert_eq!(html.matches(" autofocus").count(), 1, "the warning takes the focus: {html}");
         assert!(shown.contains("Recent imports") && html.contains(r#"href="/account/inventory/imports" data-reload"#), "{html}");
         assert!(html.contains("sku\nlost</textarea>"), "the pasted rows are kept: {html}");
 
@@ -28688,6 +28691,7 @@ async fn an_import_whose_answer_was_lost_is_looked_up_and_never_sent_again() {
         assert_eq!(status, StatusCode::CONFLICT, "{html}");
         let shown = text(&html);
         assert!(shown.contains("We couldn’t confirm this import") && !shown.contains("Import failed"), "{shown}");
+        assert_eq!(html.matches(" autofocus").count(), 1, "the warning takes the focus: {html}");
         assert!(html.contains(r#"href="/account/inventory/imports/imb_big" data-reload"#), "{html}");
         let form =
             html.split_once(r#"action="/account/inventory/imports/imb_big/commit""#).unwrap().1.split_once("</form>").unwrap().0;
@@ -28897,7 +28901,8 @@ async fn a_row_cannot_be_fixed_with_an_item_the_catalog_no_longer_offers() {
     let (status, _, html) = pilot.send(post(&format!("{IMPORTS_SCREEN}/imb_1/rows/row_2/resolve"), "seller", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("in the catalog right now.") && !shown.contains("Choose every product option"), "{shown}");
+    assert_eq!(shown.matches("in the catalog right now.").count(), 1, "said once: {shown}");
+    assert!(!shown.contains("Choose every product option"), "{shown}");
     assert!(!import_calls(&pilot).iter().any(|c| c.path.ends_with("/resolve")), "not sent");
 }
 

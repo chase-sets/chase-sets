@@ -1,0 +1,10 @@
+{
+  "dir": "bounded-contexts/inventory/features/import-batches/api/live-export-checker",
+  "holds": "Queues the import check Inventory runs by itself on a captured TCGplayer Live export, on a calling job's sessions of the shared runner.",
+  "manifest": "d759deeb630f1c2fe4050a8e147b50183d893e4850094903eae8ed85e08627ec",
+  "consumers": {
+    "src/lib.rs": "39dd7443373179a1582a8f5c10ca80c7fa98a7894604099a341c97fd2e118732",
+    "src/postgres.rs": "54354a5de6fcfc23d7eb70fe7c752822acaddb75f59d806dbe2fa303f2386c71",
+    "src/tests.rs": "9f7115d379cac7f7cf6f05d12e4b53de82acbca20e5cc45d518a972df0e0d1dd"
+  }
+}

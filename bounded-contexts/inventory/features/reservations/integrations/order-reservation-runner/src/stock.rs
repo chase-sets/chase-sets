@@ -19,6 +19,8 @@ pub struct Stored {
     pub head: Option<i64>,
     pub kind: String,
     pub payload: Value,
+    /// `recordedAt`, in milliseconds.
+    pub recorded: i64,
     /// Whether it is stored for the tenant the command runs for.
     pub ours: bool,
     /// The tenant and the account it is stored for.
@@ -31,6 +33,8 @@ pub struct Stored {
 pub struct Item {
     pub version: i64,
     pub total: i64,
+    /// Where it is stored. No later event moves it.
+    pub location: Option<String>,
 }
 
 /// The seller's item, or none if the stream does not hold one: the incumbent
@@ -57,6 +61,7 @@ pub fn item(events: &[Stored], id: &str, seller: &str) -> Result<Option<Item>, S
     }
     envelope(events, |event| sellers(event, seller))?;
     let mut total = 0;
+    let mut location = None;
     for (index, event) in events.iter().enumerate() {
         let data = &event.payload;
         require(data["itemId"] == id)?;
@@ -64,6 +69,7 @@ pub fn item(events: &[Stored], id: &str, seller: &str) -> Result<Option<Item>, S
             "inventory.item.created" => {
                 require(index == 0)?;
                 total = quantity(&data["totalQuantity"])?;
+                location = data["storageLocationId"].as_str().map(str::to_owned);
             }
             _ if index == 0 => return Err(Stop::Poison),
             "inventory.item.adjusted" => {
@@ -85,14 +91,23 @@ pub fn item(events: &[Stored], id: &str, seller: &str) -> Result<Option<Item>, S
         require(total >= 0 && total as f64 <= SAFE_INTEGER_MAX)?;
     }
     let version = events.last().map_or(0, |event| event.version);
-    Ok(Some(Item { version, total }))
+    Ok(Some(Item {
+        version,
+        total,
+        location,
+    }))
 }
 
 /// A hold as the stock it keeps is counted.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Held {
+    pub id: String,
     pub quantity: i64,
     pub active: bool,
+    /// The order and the reservation request it is for, if it is an order's.
+    pub order: Option<[String; 2]>,
+    /// `committedAt`: when it was placed or became an order's, in milliseconds.
+    pub since: i64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -149,7 +164,7 @@ pub fn hold(events: &[Stored], item: &str, seller: &str) -> Result<Held, Stop> {
         }
         _ => return Err(Stop::Poison),
     };
-    let (mut active, mut extensions) = (true, 0);
+    let (mut active, mut extensions, mut since) = (true, 0, first.recorded);
     for event in rest {
         require(active)?;
         let data = &event.payload;
@@ -178,6 +193,7 @@ pub fn hold(events: &[Stored], item: &str, seller: &str) -> Result<Held, Stop> {
                 instant(&data["convertedAt"])?;
                 source = Some(order(&data["sourceRef"])?);
                 (purpose, expires) = (Purpose::Order, None);
+                since = event.recorded;
             }
             "inventory.hold.released" => {
                 closed(data, &["holdId", "releasedAt", "releaseReason"])?;
@@ -205,7 +221,13 @@ pub fn hold(events: &[Stored], item: &str, seller: &str) -> Result<Held, Stop> {
             _ => return Err(Stop::Poison),
         }
     }
-    Ok(Held { quantity, active })
+    Ok(Held {
+        id: id.to_owned(),
+        quantity,
+        active,
+        order: source.map(|source| source.map(str::to_owned)),
+        since,
+    })
 }
 
 /// `inventoryHoldReleaseReasons`.
@@ -219,20 +241,27 @@ pub const RELEASE_REASONS: [&str; 7] = [
     "superseded",
 ];
 
-/// What the active holds of an item keep. `streams` holds each hold's whole
-/// history, one after another.
-pub fn held(events: &[Stored], item: &str, seller: &str) -> Result<i64, Stop> {
-    let mut total: i64 = 0;
+/// The active holds on an item. `events` holds each hold's whole history, one
+/// after another.
+pub fn active(events: &[Stored], item: &str, seller: &str) -> Result<Vec<Held>, Stop> {
+    let mut holds = Vec::new();
     for stream in events.chunk_by(|a, b| a.stream == b.stream) {
         let head = stream.last().and_then(|event| event.head);
         require(head.is_some() && head == i64::try_from(stream.len()).ok())?;
         let held = hold(stream, item, seller)?;
         if held.active {
-            total += held.quantity;
-            require(total as f64 <= SAFE_INTEGER_MAX)?;
+            holds.push(held);
         }
     }
-    Ok(total)
+    Ok(holds)
+}
+
+/// What they keep between them.
+pub fn held(holds: &[Held]) -> Result<i64, Stop> {
+    holds.iter().try_fold(0_i64, |total, hold| {
+        let total = total + hold.quantity;
+        require(total as f64 <= SAFE_INTEGER_MAX).map(|()| total)
+    })
 }
 
 fn contiguous(events: &[Stored]) -> bool {

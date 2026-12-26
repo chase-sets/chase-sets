@@ -1,10 +1,12 @@
+mod repair;
+
 use crate::compose::{
     self, Buffer, Composed, Connection, EBAY, Facts, Listing, Quantity, Reference, Settings, Stock,
 };
-use crate::link::{self, Link};
+use crate::link::{self, Link, Report, Verdict};
 use crate::policy::{self, Candidate};
 use crate::run::{self, LIMIT, Run, Scope};
-use crate::shape::normal;
+use crate::shape::{bounded, is_digest, normal, safe};
 use crate::{
     CATALOG, CATALOG_ORDER, CHANNELS, CHANNELS_ORDER, INVENTORY, INVENTORY_ORDER, MARKETPLACE,
     MARKETPLACE_ORDER, Stop, Work, allocation, id, outbound, work,
@@ -22,6 +24,9 @@ use chase_sets_projection_runner::{
     recovery::Reset,
 };
 use chrono::{DateTime, Datelike, Utc};
+#[cfg(test)]
+pub(crate) use repair::{CURRENT, EXPECTED, LATEST, REPAIR, REPUSH};
+pub use repair::{Wanted, enqueue_repair, enqueue_repush, wanted, wanted_after};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -150,6 +155,17 @@ pub(crate) const ENQUEUE: &str = "INSERT INTO channel_outbound_operations (
                  source_occurred_at, enqueued_at
                ) VALUES ($1,$2,$3,$4,$5,'desired-state',$6,$7,$8::jsonb,$9,'pending',1,$10,$11,$12,$13,$14,$15,$16,$10)";
 
+/// Holds a link's stream until the transaction ends.
+const HEAD: &str =
+    "SELECT current_version FROM event_store_streams WHERE stream_id = $1 FOR UPDATE";
+/// `reservePublicationOperation`: the desired state an operation reports on, once.
+pub(crate) const RESERVE: &str = "INSERT INTO channels_channel_publication_operations
+       (operation_id,channel_listing_id,desired_state_sequence,listing_revision,desired_state_hash,bound_at)
+     VALUES ($1,$2,$3,$4,$5,now()) ON CONFLICT (operation_id) DO NOTHING";
+pub(crate) const RESERVED: &str =
+    "SELECT channel_listing_id,desired_state_sequence,listing_revision,desired_state_hash
+     FROM channels_channel_publication_operations WHERE operation_id=$1";
+
 /// The group's source endpoints, one per member in its order.
 #[derive(Clone, Copy)]
 pub struct Sources<'a> {
@@ -275,8 +291,97 @@ fn strings(value: &Value) -> Vec<String> {
     items.filter_map(Value::as_str).map(Into::into).collect()
 }
 
-/// One fact's application. What it reads more than once stays for the fact: its
-/// own transaction alone could change it.
+/// A listing the seller already had on a channel without separate offers, and
+/// the listing here that is to manage it. None ends what that one manages.
+pub struct Existing<'a> {
+    pub connection: &'a str,
+    pub listing: &'a str,
+    pub inventory_item: &'a str,
+    pub external_listing: Option<&'a str>,
+}
+
+/// `linkExistingChannelListing` on a calling job's transaction: records what the
+/// listing manages from now on, with what it should show then. Returns whether
+/// that changed anything.
+pub async fn link_existing(
+    handler: &mut Handler<'_>,
+    context: Context,
+    existing: &Existing<'_>,
+) -> Result<bool, Error> {
+    let Existing {
+        connection,
+        listing,
+        inventory_item,
+        external_listing,
+    } = *existing;
+    for named in [connection, listing, inventory_item] {
+        id(named).map_err(stopped)?;
+    }
+    if let Some(external) = external_listing {
+        bounded(external, 512).map_err(stopped)?;
+    }
+    let channel_listing = compose::channel_listing(connection, listing);
+    let stream = link::stream(&channel_listing);
+    let mut session = Session::new(handler, Some(context));
+    // Whoever writes it next waits, so what is decided here still holds when it
+    // is appended.
+    session.rows(HEAD, &[&stream]).await?;
+    let mut link = session.link(&stream).await?;
+    let loaded = link.version;
+    let ids = [connection, channel_listing.as_str(), listing];
+    let managed = link.manage(ids, inventory_item, external_listing);
+    let mut events = managed.map_err(stopped)?;
+    if events.is_empty() {
+        return Ok(false);
+    }
+    events.extend(session.decide(connection, listing, &link).await?);
+    session.write(&stream, loaded, events).await?;
+    Ok(true)
+}
+
+/// `recordChannelListingPublicationOutcomeInTransaction` on a calling job's
+/// transaction: records what came of an operation, with what the listing should
+/// show after a success. Returns whether the link stands by it, which it does
+/// not when it now wants something else. `context` is the one of the event the
+/// operation was sent for.
+pub async fn record_outcome(
+    handler: &mut Handler<'_>,
+    context: Context,
+    connection: &str,
+    report: &Report,
+) -> Result<bool, Error> {
+    for named in [connection, &report.channel_listing] {
+        id(named).map_err(stopped)?;
+    }
+    bounded(&report.operation, 512).map_err(stopped)?;
+    for number in [report.sequence, report.revision] {
+        safe(number).map_err(stopped)?;
+    }
+    if !is_digest(&report.hash) {
+        return Err(Error::Handler);
+    }
+    let stream = link::stream(&report.channel_listing);
+    let mut session = Session::new(handler, Some(context));
+    let mut link = session.link(&stream).await?;
+    let loaded = link.version;
+    let verdict = link.outcome(connection, report).map_err(stopped)?;
+    if verdict == Verdict::Refused || !session.reserve(report).await? {
+        return Ok(false);
+    }
+    let Verdict::Records { event, recompose } = verdict else {
+        return Ok(true);
+    };
+    link.evolve(link::RECORDED, &event).map_err(stopped)?;
+    let mut events = vec![(link::RECORDED, event)];
+    if recompose && let Some([_, _, listing]) = link.ids.clone() {
+        events.extend(session.decide(connection, &listing, &link).await?);
+    }
+    session.write(&stream, loaded, events).await?;
+    Ok(true)
+}
+
+/// One fact's application, or one command of a calling job. What it reads more
+/// than once stays for it: its own transaction alone could change it.
 struct Session<'s, 'h> {
     handler: &'s mut Handler<'h>,
     statements: HashMap<&'static str, Statement>,
@@ -293,13 +398,7 @@ struct Channel {
 
 async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
     let work = work(row).map_err(stopped)?;
-    let mut session = Session {
-        handler,
-        statements: HashMap::new(),
-        context: None,
-        buffer: None,
-        connections: HashMap::new(),
-    };
+    let mut session = Session::new(handler, None);
     match &work {
         Work::Nothing => Ok(()),
         Work::Listing(listing) => {
@@ -334,7 +433,18 @@ async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
     }
 }
 
-impl Session<'_, '_> {
+impl<'s, 'h> Session<'s, 'h> {
+    /// Without a context, what it appends has the fact's.
+    fn new(handler: &'s mut Handler<'h>, context: Option<Context>) -> Self {
+        Self {
+            handler,
+            statements: HashMap::new(),
+            context,
+            buffer: None,
+            connections: HashMap::new(),
+        }
+    }
+
     async fn prepare(&mut self, sql: &'static str) -> Result<Statement, Error> {
         if let Some(statement) = self.statements.get(sql) {
             return Ok(statement.clone());
@@ -369,7 +479,7 @@ impl Session<'_, '_> {
         found.iter().map(id).collect()
     }
 
-    /// One event with the fact's tenant, audit and trace.
+    /// One event with the context's tenant, audit and trace.
     async fn append(
         &mut self,
         stream: &str,
@@ -377,11 +487,23 @@ impl Session<'_, '_> {
         kind: &'static str,
         payload: Value,
     ) -> Result<(), Error> {
+        self.write(stream, loaded, vec![(kind, payload)]).await
+    }
+
+    async fn write(
+        &mut self,
+        stream: &str,
+        loaded: i64,
+        events: Vec<(&'static str, Value)>,
+    ) -> Result<(), Error> {
         let context = match self.context.take() {
             Some(context) => context,
             None => self.handler.source_context().await?,
         };
-        let events = [Decided { kind, payload }];
+        let events = events.into_iter();
+        let events: Vec<_> = events
+            .map(|(kind, payload)| Decided { kind, payload })
+            .collect();
         let appended = self.handler.append(&context, stream, loaded, &events).await;
         self.context = Some(context);
         appended
@@ -480,10 +602,53 @@ impl Session<'_, '_> {
             return Ok(());
         }
         let stream = link::stream(&named);
-        let history = self.handler.target_stream(&stream).await?;
-        let link = Link::load(&history).map_err(stopped)?;
+        let link = self.link(&stream).await?;
+        match self.decide(connection, listing, &link).await? {
+            Some((kind, payload)) => self.append(&stream, link.version, kind, payload).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn link(&mut self, stream: &str) -> Result<Link, Error> {
+        let history = self.handler.target_stream(stream).await?;
+        Link::load(&history).map_err(stopped)
+    }
+
+    /// `reservePublicationOperation`: whether the operation is for the desired
+    /// state it reports on.
+    async fn reserve(&mut self, report: &Report) -> Result<bool, Error> {
+        let Report {
+            operation,
+            channel_listing,
+            sequence,
+            revision,
+            hash,
+            ..
+        } = report;
+        let values: [&(dyn ToSql + Sync); 5] =
+            [operation, channel_listing, sequence, revision, hash];
+        self.execute(RESERVE, &values).await?;
+        let reserved = self.rows(RESERVED, &[operation]).await?;
+        let Some(row) = reserved.first() else {
+            return Ok(false);
+        };
+        Ok(get::<&str>(row, "channel_listing_id")? == channel_listing
+            && get::<i64>(row, "desired_state_sequence")? == *sequence
+            && get::<i64>(row, "listing_revision")? == *revision
+            && get::<&str>(row, "desired_state_hash")? == hash)
+    }
+
+    /// `decideDesiredState`: the event that says what the listing should show
+    /// now. None when its link says so already, or when the connection has no
+    /// facts here.
+    async fn decide(
+        &mut self,
+        connection: &str,
+        listing: &str,
+        link: &Link,
+    ) -> Result<Option<(&'static str, Value)>, Error> {
         let Some(channel) = self.channel(connection).await? else {
-            return Ok(());
+            return Ok(None);
         };
         let Channel {
             connection: seller,
@@ -492,7 +657,7 @@ impl Session<'_, '_> {
         // eBay listings are the seller's own until they are linked.
         let ebay = seller.provider == EBAY;
         if ebay && link.external_listing.is_none() {
-            return Ok(());
+            return Ok(None);
         }
         let found = self.listing(seller, settings.as_ref(), listing).await?;
         let reference = match &found {
@@ -513,15 +678,13 @@ impl Session<'_, '_> {
             listing: found.as_ref(),
             reference,
             current,
-            link: &link,
+            link,
         };
         let composed: Composed = compose::compose(&facts).map_err(stopped)?;
         let revision = found.as_ref().map_or(0, |found| found.revision);
+        let named = compose::channel_listing(connection, listing);
         let ids = [connection, named.as_str(), listing];
-        match link.decide(ids, revision, composed) {
-            Some((kind, payload)) => self.append(&stream, link.version, kind, payload).await,
-            None => Ok(()),
-        }
+        Ok(link.decide(ids, revision, composed))
     }
 
     async fn channel(&mut self, id: &str) -> Result<Option<Arc<Channel>>, Error> {

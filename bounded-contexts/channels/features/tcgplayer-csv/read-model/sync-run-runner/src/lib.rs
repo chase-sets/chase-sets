@@ -226,7 +226,7 @@ const MEMBER_COLUMNS: [(&str, &str); 23] = [
 ];
 
 /// `tcgplayerLocalRefusalReasons`.
-const REFUSAL_REASONS: [&str; 11] = [
+pub const REFUSAL_REASONS: [&str; 11] = [
     "provider-catalog-item-reference-unlinked",
     "provider-catalog-item-reference-ambiguous",
     "provider-product-reference-unlinked",
@@ -328,10 +328,11 @@ fn hex64(text: &str) -> bool {
 }
 
 fn sha256(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex(Sha256::digest(text.as_bytes()).as_slice())
+}
+
+fn hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn text(value: &str) -> Option<String> {
@@ -685,10 +686,34 @@ fn member_rows(members: &[&Map<String, Value>]) -> Value {
 }
 
 /// `digestChannelSyncRunMembers`.
-fn member_digest(members: &Value) -> String {
+pub fn member_digest(members: &Value) -> String {
     let mut out = String::new();
     canonical(members, &mut out);
     sha256(&out)
+}
+
+/// `member_digest` of members given one at a time, in the order of their
+/// ordinals, so that a run need not be held whole.
+#[derive(Default)]
+pub struct MemberDigest {
+    given: Sha256,
+    members: usize,
+}
+
+impl MemberDigest {
+    pub fn push(&mut self, member: &Value) {
+        let mut out = String::from(if self.members == 0 { "[" } else { "," });
+        canonical(member, &mut out);
+        self.given.update(out);
+        self.members += 1;
+    }
+
+    /// How many members there were, and their digest.
+    pub fn finish(mut self) -> (usize, String) {
+        self.given
+            .update(if self.members == 0 { "[]" } else { "]" });
+        (self.members, hex(self.given.finalize().as_slice()))
+    }
 }
 
 /// `JSON.stringify(canonicalize(value))`. The incumbent adds keys in code point

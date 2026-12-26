@@ -3,7 +3,7 @@ use crate::{
     created,
     receipt::{Attempt, fingerprint},
     reservation,
-    stock::{self, Stored},
+    stock::{self, Held, Item, Stored},
 };
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -45,7 +45,8 @@ const CANDIDATES: &str = "SELECT DISTINCT stream_id FROM event_store_events
                AND NOT (payload ? 'itemId')))
          ORDER BY stream_id";
 /// Whole histories, each with its stream's version as of the same snapshot.
-const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.current_version, event.event_type, event.payload, event.metadata, event.tenant_id = $2, event.tenant_id, event.for_account_id
+const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.current_version, event.event_type, event.payload, event.metadata, event.tenant_id = $2, event.tenant_id, event.for_account_id,
+       floor(extract(epoch FROM event.recorded_at) * 1000)::bigint
      FROM event_store_events AS event
      LEFT JOIN event_store_streams AS stream ON stream.stream_id = event.stream_id
      WHERE event.stream_id = ANY($1::text[])
@@ -300,10 +301,11 @@ async fn resolve(
         hold_stream = format!("inventory.hold-{hold}");
         let history = handler.target_stream(&hold_stream).await?;
         if !request.placed(&history).map_err(stopped)? {
-            let item = available(handler, context, request, &item_stream).await?;
-            match request.place(&hold, item.map(|(_, available)| available)) {
+            let tenant = &context.audit.tenant_id;
+            let stock = snapshot(handler, tenant, request.seller, request.item).await?;
+            match request.place(&hold, stock.as_ref().map(Stock::available)) {
                 Ok(Place::Append { claim, placed }) => {
-                    let loaded = item.map_or(0, |(version, _)| version);
+                    let loaded = stock.map_or(0, |stock| stock.item.version);
                     appends.push((&item_stream, loaded, [decided(claim)]));
                     appends.push((&hold_stream, version(&history), [decided(placed)]));
                 }
@@ -330,38 +332,52 @@ async fn resolve(
     Ok("confirmed")
 }
 
-/// `loadAuthoritativeInventoryStockSnapshot`: the item's version and what is
-/// available of it, or none when the seller has no such item.
-async fn available(
+/// A seller's item, and the active holds on it.
+pub struct Stock {
+    pub item: Item,
+    pub holds: Vec<Held>,
+    /// What they keep, which is no more than there is.
+    pub held: i64,
+}
+
+impl Stock {
+    pub fn available(&self) -> i64 {
+        self.item.total - self.held
+    }
+}
+
+/// `loadAuthoritativeInventoryStockSnapshot`: the item's stock as its own stream
+/// and its holds' record it for the tenant, or none when the seller has no such
+/// item. The channel sale recorder reads it too.
+pub async fn snapshot(
     handler: &Handler<'_>,
-    context: &Context,
-    request: &Asked<'_>,
-    stream: &str,
-) -> Result<Option<(i64, i64)>, Error> {
-    let tenant = &context.audit.tenant_id;
-    let events = histories(handler, tenant, &[stream.to_owned()]).await?;
-    let Some(item) = stock::item(&events, request.item, request.seller).map_err(stopped)? else {
+    tenant: &str,
+    seller: &str,
+    item: &str,
+) -> Result<Option<Stock>, Error> {
+    let events = histories(handler, tenant, &[format!("inventory.item-{item}")]).await?;
+    let Some(found) = stock::item(&events, item, seller).map_err(stopped)? else {
         return Ok(None);
     };
-    let found = rows(
-        handler,
-        CANDIDATES,
-        &[tenant, &request.seller, &request.item],
-    )
-    .await?;
-    let streams: Vec<String> = found
+    let streams = rows(handler, CANDIDATES, &[&tenant, &seller, &item]).await?;
+    let streams: Vec<String> = streams
         .iter()
         .map(|row| column(row, 0))
         .collect::<Result<_, _>>()?;
-    let mut held = 0;
+    let mut holds = Vec::new();
     for streams in streams.chunks(STREAMS) {
         let events = histories(handler, tenant, streams).await?;
-        held += stock::held(&events, request.item, request.seller).map_err(stopped)?;
+        holds.extend(stock::active(&events, item, seller).map_err(stopped)?);
     }
-    if held > item.total {
+    let held = stock::held(&holds).map_err(stopped)?;
+    if held > found.total {
         return Err(Error::Handler);
     }
-    Ok(Some((item.version, item.total - held)))
+    Ok(Some(Stock {
+        item: found,
+        holds,
+        held,
+    }))
 }
 
 /// Whole histories, one stream after another. A row the incumbent's mapping
@@ -390,6 +406,7 @@ async fn histories(
                 ours: column(row, 6)?,
                 tenant: column(row, 7)?,
                 account: column(row, 8)?,
+                recorded: column(row, 9)?,
             })
         })
         .collect()

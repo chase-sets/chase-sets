@@ -3129,8 +3129,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
     use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
+    use chase_sets_channels_drift_runner::postgres as channel_drift;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+    use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
+    use chase_sets_channels_tcgplayer_order_runner::postgres as tcgplayer_orders;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
     use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
     use chase_sets_discovery_google_shopping_sync_runner::postgres::{
@@ -3313,6 +3316,18 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <order_observations::OrderObservations as Job>::SCHEDULE.name,
                 "channels-order-fulfillment-observations.run"
+            ),
+            (
+                tcgplayer_orders::TcgplayerOrders::SCHEDULE.name,
+                "channels-tcgplayer-orders.run"
+            ),
+            (
+                live_exports::LiveExportSnapshots::SCHEDULE.name,
+                "channels-live-export-snapshots.run"
+            ),
+            (
+                channel_drift::DriftReconciliation::SCHEDULE.name,
+                "channels-drift-reconciliation.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,

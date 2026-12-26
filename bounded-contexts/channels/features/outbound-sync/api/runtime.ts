@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { assertConnectorRunSettlement } from "../../connector-feed/domain/run-settlement";
-import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
+import { isPgConnectionLevelError, withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type {
   ChannelProviderRegistry,
   ChannelPublicationRejectionCode,
@@ -149,7 +149,7 @@ export function createOutboundSyncRuntime(
           return { claim, result, terminalAt: now() };
         }),
       );
-      if (attempted.length > 0) await settleInlineOperationBatch(dependencies, attempted);
+      if (attempted.length > 0) await settleInlineAttempts(dependencies, attempted);
       return batch.configurationBlocked + batch.claims.length;
     },
 
@@ -425,71 +425,24 @@ export function createOutboundSyncRuntime(
       });
       const endedWork = await endWorkOfDisconnectedConnections(dependencies, currentInstant);
       const expiredCanaries = await expireReadyToShipCanaries(dependencies.db, currentInstant);
-      const recoveredInline = dependencies.recordOutcome
+      const inline = dependencies.recordOutcome
         ? await recoverExpiredInlineAttempts(dependencies, currentInstant)
-        : 0;
-      if (dependencies.claimedReservationRunSettlement) {
-        if (!dependencies.recordOutcome) {
-          throw new OutboundSyncError("invalid-input", "The canonical publication outcome writer is not bound.");
-        }
-        return (
-          recoveredPulls +
-          recoveredExports +
-          expiredTracking +
-          endedWork +
-          expiredCanaries +
-          recoveredInline +
-          (await recoverExpiredReservationsWithBoundRuns(dependencies, currentInstant))
-        );
+        : { recovered: 0, failures: [] };
+      if (dependencies.claimedReservationRunSettlement && !dependencies.recordOutcome) {
+        throw new OutboundSyncError("invalid-input", "The canonical publication outcome writer is not bound.");
       }
+      const recoveredReservations = dependencies.claimedReservationRunSettlement
+        ? await recoverExpiredReservationsWithBoundRuns(dependencies, currentInstant)
+        : await releaseExpiredReservations(dependencies, currentInstant);
+      if (inline.failures.length > 0) throw inline.failures[0];
       return (
         recoveredPulls +
         recoveredExports +
         expiredTracking +
         endedWork +
         expiredCanaries +
-        recoveredInline +
-        (await withPgTransaction(dependencies.db, async (db) => {
-          const table = await db.query<{ run_table: string | null }>(
-            "SELECT to_regclass('channel_sync_runs')::text AS run_table",
-          );
-          const hasRunTable = table.rows[0]?.run_table === "channel_sync_runs";
-          const superseded = await db.query(
-            `DELETE FROM channel_outbound_operations AS expired
-           WHERE expired.status = 'in-flight'
-             AND expired.claimant_kind IN ('connector', 'manual')
-             AND expired.claimed_until <= $1
-             AND EXISTS (
-               SELECT 1 FROM channel_outbound_operations AS pending
-               WHERE pending.connection_id = expired.connection_id
-                 AND pending.channel_listing_id = expired.channel_listing_id
-                 AND pending.status = 'pending'
-                 AND pending.source_desired_state_sequence > expired.source_desired_state_sequence
-             )
-             ${
-               hasRunTable
-                 ? "AND NOT EXISTS (SELECT 1 FROM channel_sync_runs AS run WHERE run.reservation_id = expired.reservation_id)"
-                 : ""
-             }`,
-            [currentInstant],
-          );
-          const result = await db.query(
-            `UPDATE channel_outbound_operations AS operation
-           SET status = 'pending', revision = operation.revision + 1, attempt_id = NULL,
-               claimant_kind = NULL, claim_owner_id = NULL, reservation_id = NULL,
-               claimed_until = NULL, next_attempt_at = $1
-           WHERE operation.status = 'in-flight'
-             AND operation.claimant_kind IN ('connector', 'manual')
-             AND operation.claimed_until <= $1
-             ${
-               hasRunTable
-                 ? "AND NOT EXISTS (SELECT 1 FROM channel_sync_runs AS run WHERE run.reservation_id = operation.reservation_id)"
-                 : ""
-             }`,
-            [currentInstant],
-          );
-          return Number(superseded.rowCount ?? 0) + Number(result.rowCount ?? 0);
-        }))
+        inline.recovered +
+        recoveredReservations
       );
     },
 
@@ -529,26 +482,90 @@ export function createOutboundSyncRuntime(
   };
 }
 
+/** Settles each expired attempt alone, so one that cannot be settled does not hold back the others. */
 async function recoverExpiredInlineAttempts(
+  dependencies: OutboundSyncRuntimeDependencies,
+  currentInstant: string,
+): Promise<Readonly<{ recovered: number; failures: readonly unknown[] }>> {
+  const failures: unknown[] = [];
+  const failed: string[] = [];
+  let recovered = 0;
+  while (recovered + failed.length < 64) {
+    let operationId: string | undefined;
+    try {
+      await withPgTransaction(dependencies.db, async (db) => {
+        const expired = await db.query<OperationRow>(
+          `SELECT ${outboundOperationSqlColumns}
+           FROM channel_outbound_operations
+           WHERE status = 'in-flight' AND claimant_kind = 'inline' AND claimed_until <= $1
+             AND operation_id <> ALL($2::text[])
+           ORDER BY claimed_until, operation_id
+           LIMIT 1
+           FOR UPDATE SKIP LOCKED`,
+          [currentInstant, failed],
+        );
+        if (!expired.rows[0]) return;
+        const operation = mapOutboundOperationRow(expired.rows[0]);
+        operationId = operation.operationId;
+        const linkState = await dependencies.recordOutcome!(db, operation, { kind: "outcome-unknown" });
+        await terminalize(db, operation, "failed", "outcome-unknown", null, linkState, currentInstant, true);
+      });
+    } catch (error) {
+      if (operationId === undefined || isPgConnectionLevelError(error)) throw error;
+      failures.push(error);
+      failed.push(operationId);
+      continue;
+    }
+    if (operationId === undefined) break;
+    recovered += 1;
+  }
+  return { recovered, failures };
+}
+
+async function releaseExpiredReservations(
   dependencies: OutboundSyncRuntimeDependencies,
   currentInstant: string,
 ): Promise<number> {
   return withPgTransaction(dependencies.db, async (db) => {
-    const expired = await db.query<OperationRow>(
-      `SELECT ${outboundOperationSqlColumns}
-       FROM channel_outbound_operations
-       WHERE status = 'in-flight' AND claimant_kind = 'inline' AND claimed_until <= $1
-       ORDER BY claimed_until, operation_id
-       LIMIT 64
-       FOR UPDATE SKIP LOCKED`,
+    const table = await db.query<{ run_table: string | null }>(
+      "SELECT to_regclass('channel_sync_runs')::text AS run_table",
+    );
+    const hasRunTable = table.rows[0]?.run_table === "channel_sync_runs";
+    const superseded = await db.query(
+      `DELETE FROM channel_outbound_operations AS expired
+           WHERE expired.status = 'in-flight'
+             AND expired.claimant_kind IN ('connector', 'manual')
+             AND expired.claimed_until <= $1
+             AND EXISTS (
+               SELECT 1 FROM channel_outbound_operations AS pending
+               WHERE pending.connection_id = expired.connection_id
+                 AND pending.channel_listing_id = expired.channel_listing_id
+                 AND pending.status = 'pending'
+                 AND pending.source_desired_state_sequence > expired.source_desired_state_sequence
+             )
+             ${
+               hasRunTable
+                 ? "AND NOT EXISTS (SELECT 1 FROM channel_sync_runs AS run WHERE run.reservation_id = expired.reservation_id)"
+                 : ""
+             }`,
       [currentInstant],
     );
-    for (const row of expired.rows) {
-      const operation = mapOutboundOperationRow(row);
-      const linkState = await dependencies.recordOutcome!(db, operation, { kind: "outcome-unknown" });
-      await terminalize(db, operation, "failed", "outcome-unknown", null, linkState, currentInstant, true);
-    }
-    return expired.rows.length;
+    const result = await db.query(
+      `UPDATE channel_outbound_operations AS operation
+           SET status = 'pending', revision = operation.revision + 1, attempt_id = NULL,
+               claimant_kind = NULL, claim_owner_id = NULL, reservation_id = NULL,
+               claimed_until = NULL, next_attempt_at = $1
+           WHERE operation.status = 'in-flight'
+             AND operation.claimant_kind IN ('connector', 'manual')
+             AND operation.claimed_until <= $1
+             ${
+               hasRunTable
+                 ? "AND NOT EXISTS (SELECT 1 FROM channel_sync_runs AS run WHERE run.reservation_id = operation.reservation_id)"
+                 : ""
+             }`,
+      [currentInstant],
+    );
+    return Number(superseded.rowCount ?? 0) + Number(result.rowCount ?? 0);
   });
 }
 
@@ -991,17 +1008,39 @@ function persistedRevision(value: string): boolean {
   return /^(?:[1-9]\d*)$/.test(value) && BigInt(value) <= 9_223_372_036_854_775_807n;
 }
 
+type InlineAttempt = Readonly<{
+  claim: Readonly<{
+    operation: OutboundOperationRecord;
+    providerIdentity: Readonly<{ providerKey: string; environment: "sandbox" | "production" }>;
+    budget: OutboundOperationBudget;
+  }>;
+  result: ChannelPublicationResult | Readonly<{ kind: "outcome-unknown" }>;
+  terminalAt: string;
+}>;
+
+/**
+ * Settles what the channel answered in one transaction. If that fails, settles each attempt alone, so
+ * one that cannot be settled does not lose the answers for the others.
+ */
+async function settleInlineAttempts(
+  dependencies: OutboundSyncRuntimeDependencies,
+  attempted: readonly InlineAttempt[],
+): Promise<void> {
+  try {
+    await settleInlineOperationBatch(dependencies, attempted);
+  } catch (error) {
+    if (attempted.length === 1 || isPgConnectionLevelError(error)) throw error;
+    const failures: unknown[] = [];
+    for (const attempt of attempted) {
+      await settleInlineOperationBatch(dependencies, [attempt]).catch((failure: unknown) => failures.push(failure));
+    }
+    if (failures.length > 0) throw failures[0];
+  }
+}
+
 async function settleInlineOperationBatch(
   dependencies: OutboundSyncRuntimeDependencies,
-  attempted: readonly {
-    claim: Readonly<{
-      operation: OutboundOperationRecord;
-      providerIdentity: Readonly<{ providerKey: string; environment: "sandbox" | "production" }>;
-      budget: OutboundOperationBudget;
-    }>;
-    result: ChannelPublicationResult | Readonly<{ kind: "outcome-unknown" }>;
-    terminalAt: string;
-  }[],
+  attempted: readonly InlineAttempt[],
 ): Promise<void> {
   await withPgTransaction(dependencies.db, async (db) => {
     const lockedAttempts = await lockOperationAttempts(
@@ -1052,6 +1091,11 @@ async function settleInlineOperationBatch(
       const locked = lockedAttempts.get(operation.operationId)!;
       if (result.kind === "rejected") {
         const disposition = resolveInlineRejectionDisposition(result.code, locked.attemptCount, budget);
+        const retryable = disposition.kind === "retry" || disposition.reason === "attempts-exhausted";
+        if (retryable && (await endReplacedAttempt(db, locked, result.code, terminalAt))) {
+          await recordRateResult(db, claim.providerIdentity, result, budget, terminalAt);
+          continue;
+        }
         if (disposition.kind === "retry") {
           const updated = await db.query(
             `UPDATE channel_outbound_operations
@@ -1108,6 +1152,41 @@ async function settleInlineOperationBatch(
       await recordRateResult(db, claim.providerIdentity, result, budget, terminalAt);
     }
   });
+}
+
+/**
+ * Ends a refused attempt that a newer change to the same listing has replaced: that change is sent next,
+ * with its own retries. Answers false when nothing replaced it.
+ */
+async function endReplacedAttempt(
+  db: PgQueryable,
+  operation: OutboundOperationRecord,
+  rejectionCode: ChannelPublicationRejectionCode,
+  terminalAt: string,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE channel_outbound_operations AS operation
+     SET status = 'failed', revision = operation.revision + 1, claimed_until = NULL,
+         terminal_reason = 'superseded-by-newer-desired-state', last_rejection_code = $5, terminal_at = $6
+     WHERE operation.operation_id = $1 AND operation.status = 'in-flight' AND operation.revision = $2
+       AND operation.attempt_id = $3 AND operation.claim_generation = $4
+       AND EXISTS (
+         SELECT 1 FROM channel_outbound_operations AS newer
+         WHERE newer.connection_id = operation.connection_id
+           AND newer.channel_listing_id = operation.channel_listing_id
+           AND newer.status = 'pending'
+           AND newer.source_desired_state_sequence > operation.source_desired_state_sequence
+       )`,
+    [
+      operation.operationId,
+      operation.revision,
+      operation.attemptId,
+      operation.claimGeneration,
+      rejectionCode,
+      terminalAt,
+    ],
+  );
+  return Number(result.rowCount ?? 0) === 1;
 }
 
 async function terminalizeSuccessfulBatch(

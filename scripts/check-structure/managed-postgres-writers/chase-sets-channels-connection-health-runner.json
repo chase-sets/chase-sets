@@ -4,10 +4,11 @@
   "manifest": "53edfdf02f86b64bf2e26f5336f3975df68a5089dd7826a87c6b49f07699edc9",
   "consumers": {
     "examples/channels_connection_health_runner_parity.rs": "16655417b09882cd118d05581b2e7dde6e67cdf0eca65864e1a20b3c8f287c5a",
-    "src/health.rs": "44226d8367188b06f8be4d74676641d800cb5a25a72a612b50207dfcaa364381",
+    "src/health.rs": "9b852ce6d2c1bd5e94bae363477e0d643c70d9e596b96f0fa79bd054bebc57f5",
     "src/lib.rs": "23518843fb2fd630868220082a26bc964ff9031e536958438174d3e33c4f84d7",
     "src/liveness.rs": "e0a4a514107218debbd5066f6b4bce6a1b0378fb8a7d4115739843c60a2439ae",
-    "src/postgres.rs": "eaa18bf2a8ed0ffe773e103686290104ba2673738e2b920d4305d0601802def3",
-    "src/tests.rs": "63b344b9cf0bf6c564787d50545adfa44794e168c3f73571c02834a1f61957d4"
+    "src/postgres.rs": "60a082107cd1b0dd6bfc35d4a4b94cc19df4eab4f903b0390c4cc48cb2d5452b",
+    "src/postgres/drift.rs": "b9c00f8880e6a7fea637ea0a41770cc016bf31162ca08745a78fbc87bc0b4e1a",
+    "src/tests.rs": "479e9a22245f9fc2ae39beb9d4f3091b14f2358a3ad79982b8c575be100b7868"
   }
 }
