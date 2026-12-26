@@ -1,8 +1,9 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  checkWorkflowIdleTerraformCredentials,
   checkWorkflowProviderCredentials,
   checkWorkflowSpacesEvidenceCredentials,
   nodeScriptInvocations,
@@ -50,6 +51,72 @@ function stripStepEnvKey(source, stepName, envKey) {
   expect(strippedStep, `expected '${envKey}' in workflow step '${stepName}'`).not.toBe(step);
   return source.slice(0, stepStart) + strippedStep + source.slice(stepEnd);
 }
+
+function workflowAndActionFiles() {
+  const files = readdirSync(resolve(".github/workflows"))
+    .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+    .map((name) => `.github/workflows/${name}`);
+  for (const entry of readdirSync(resolve(".github/actions"), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    for (const manifest of ["action.yml", "action.yaml"]) {
+      const file = `.github/actions/${entry.name}/${manifest}`;
+      if (existsSync(resolve(file))) files.push(file);
+    }
+  }
+  return files;
+}
+
+describe("Terraform provider credentials in steps that never use them", () => {
+  const step = (lines) => `jobs:
+  test:
+    steps:
+      - name: Example
+        env:
+          TF_VAR_digitalocean_token: test-token
+          TF_VAR_spaces_secret_key: test-key
+${lines}
+`;
+  const idle = (lines, options) => checkWorkflowIdleTerraformCredentials(step(lines), options).violations;
+
+  it("finds none in any workflow or composite action", () => {
+    const results = workflowAndActionFiles().map((file) =>
+      checkWorkflowIdleTerraformCredentials(readFileSync(resolve(file), "utf8"), { workflowFile: file }),
+    );
+    expect(results.flatMap(({ violations }) => violations)).toEqual([]);
+    expect(results.flatMap(({ checkedSteps }) => checkedSteps).length).toBeGreaterThan(0);
+  });
+
+  it("refuses them where Terraform configures no provider, and where no command runs at all", () => {
+    const refusal = "step 'Example' never uses step env: TF_VAR_digitalocean_token, TF_VAR_spaces_secret_key";
+    for (const lines of [
+      "        run: terraform -chdir=infrastructure init",
+      "        run: terraform output -raw cluster_id",
+      "        run: terraform state pull",
+      "        run: node scripts/report.mjs",
+      "        uses: actions/checkout@v6",
+    ]) {
+      expect(idle(lines, { readScript: () => 'terraform(["state", "pull"])' }), lines).toEqual([
+        expect.stringContaining(refusal),
+      ]);
+    }
+    const envFirst = step("        run: terraform fmt").replace("- name: Example\n        env:", "- env:");
+    expect(checkWorkflowIdleTerraformCredentials(envFirst).violations).toHaveLength(1);
+  });
+
+  it("allows them where Terraform plans, applies or imports, directly or inside a script", () => {
+    for (const command of ["plan", "apply -auto-approve", "import a.b id", "destroy", "refresh"]) {
+      expect(idle(`        run: terraform -chdir=infrastructure ${command}`), command).toEqual([]);
+    }
+    const readScript = (path) => (path === "scripts/destroy.mjs" ? 'await terraform(["plan", "-destroy"])' : null);
+    expect(idle("        run: node scripts/destroy.mjs", { readScript })).toEqual([]);
+  });
+
+  it("allows only the credentials a step's own commands name", () => {
+    expect(idle('        run: test -n "$TF_VAR_digitalocean_token"')).toEqual([
+      expect.stringMatching(/never uses step env: TF_VAR_spaces_secret_key$/),
+    ]);
+  });
+});
 
 function workflowStepSource(source, stepName) {
   const stepStart = source.indexOf(`      - name: ${stepName}`);
@@ -327,22 +394,7 @@ ${envLines}        run: |
   });
 
   it("every real workflow and composite action threads the dedicated evidence credentials wherever they are used", () => {
-    const workflowDir = resolve(".github/workflows");
-    const candidateFiles = readdirSync(workflowDir)
-      .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
-      .map((name) => `.github/workflows/${name}`);
-    const actionsDir = resolve(".github/actions");
-    for (const entry of readdirSync(actionsDir, { withFileTypes: true })) {
-      if (!entry.isDirectory()) continue;
-      for (const candidate of ["action.yml", "action.yaml"]) {
-        try {
-          readFileSync(resolve(actionsDir, entry.name, candidate), "utf8");
-          candidateFiles.push(`.github/actions/${entry.name}/${candidate}`);
-        } catch {
-          // action manifest under the other extension
-        }
-      }
-    }
+    const candidateFiles = workflowAndActionFiles();
     expect(candidateFiles.length).toBeGreaterThan(20);
     expect(candidateFiles).toContain(".github/actions/setup-pnpm-workspace/action.yml");
 

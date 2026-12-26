@@ -28,7 +28,11 @@ const providerToolRequirements = [
   },
 ];
 
-const terraformProviderOperationPattern = /(?:^|[\s;&|$(])terraform\s+(?:-[^\s]+\s+)*(?:plan|apply)(?=\s|$)/m;
+// Terraform configures its providers, and so reads these variables, only for these commands. init, output, state, show,
+// fmt and validate do without them.
+const terraformProviderOperationPattern =
+  /(?:^|[\s;&|$(])terraform\s+(?:-[^\s]+\s+)*(?:plan|apply|import|destroy|refresh)(?=\s|$)/m;
+const scriptTerraformProviderOperationPattern = /\bterraform\(\s*\[\s*["'](?:plan|apply|import|destroy|refresh)["']/;
 const terraformDigitalOceanProviderEnv = [
   "TF_VAR_digitalocean_token",
   "TF_VAR_spaces_access_id",
@@ -83,7 +87,7 @@ function stepRunBlock(stepSource, indent = 6) {
 
 function stepEnvKeys(stepSource, indent = 6) {
   const lines = stepSource.split("\n");
-  const envLine = new RegExp(`^ {${indent + 2}}env:\\s*$`);
+  const envLine = new RegExp(`^(?: {${indent}}- | {${indent + 2}})env:\\s*$`);
   const envIndex = lines.findIndex((line) => envLine.test(line));
   if (envIndex < 0) return new Set();
 
@@ -252,6 +256,38 @@ export function checkWorkflowProviderCredentials(
           .map(({ tool }) => tool)
           .join("/")} but does not declare step env: ${missingEnv.join(", ")}`,
       );
+    }
+  }
+
+  return { passed: violations.length === 0, checkedSteps, violations };
+}
+
+// The reverse of the rule above: a step that never plans, applies or imports has no use for Terraform's provider
+// credentials, so it must not hold them unless its own commands name them.
+export function checkWorkflowIdleTerraformCredentials(
+  source,
+  { workflowFile = "workflow", readScript = defaultReadScript } = {},
+) {
+  const checkedSteps = [];
+  const violations = [];
+  const indent = stepItemIndent(source);
+
+  for (const step of stepBlocks(source, indent)) {
+    const envKeys = stepEnvKeys(step.source, indent);
+    const held = terraformDigitalOceanProviderEnv.filter((key) => envKeys.has(key));
+    if (held.length === 0) continue;
+
+    const name = stepName(step.source, indent);
+    checkedSteps.push({ name, line: step.startLine });
+    const run = stepRunBlock(step.source, indent) ?? "";
+    const configuresProviders =
+      terraformProviderOperationPattern.test(run) ||
+      nodeScriptInvocations(run).some((scriptPath) =>
+        scriptTerraformProviderOperationPattern.test(resolveInvokedScript(scriptPath, readScript) ?? ""),
+      );
+    const idle = configuresProviders ? [] : held.filter((key) => !run.includes(key));
+    if (idle.length > 0) {
+      violations.push(`${workflowFile}:${step.startLine} step '${name}' never uses step env: ${idle.join(", ")}`);
     }
   }
 

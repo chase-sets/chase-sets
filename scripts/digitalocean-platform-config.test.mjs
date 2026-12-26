@@ -6386,21 +6386,6 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("gives Terraform's provider credentials only to release steps that plan, apply or name them", () => {
-    const names = ["TF_VAR_digitalocean_token", "TF_VAR_spaces_access_id", "TF_VAR_spaces_secret_key"];
-    const holders = Object.values(parse(platformProductionWorkflow).jobs)
-      .flatMap(({ steps = [] }) => steps)
-      .filter(({ env = {} }) => names.some((name) => name in env));
-    expect(holders.length).toBeGreaterThan(0);
-    // Terraform reads these variables only to plan or apply; init, output and state use the AWS_* pair.
-    const idle = holders.filter(
-      ({ env, run = "" }) =>
-        !/\bterraform\s+(?:-\S+\s+)*(?:plan|apply)\b/.test(run) &&
-        names.some((name) => name in env && !run.includes(name)),
-    );
-    expect(idle.map(({ name, uses }) => name ?? uses)).toEqual([]);
-  });
-
   it("uses scoped DigitalOcean tokens for advisory and cleanup workflows", () => {
     expect(platformDigitalOceanDriftDigestWorkflow).toContain(
       "DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_READONLY_TOKEN }}",
