@@ -28,8 +28,9 @@ pub const HOLD_CONVERTED: &str = "inventory.hold.converted";
 pub const HOLD_EXTENDED: &str = "inventory.hold.extended";
 pub const HOLD_RELEASED: &str = "inventory.hold.released";
 pub const HOLD_EXPIRED: &str = "inventory.hold.expired";
+pub const HOLD_CONSUMED: &str = "inventory.hold.consumed";
 /// The manifest subscription's order, which the event page binds.
-pub const EVENT_TYPES: [&str; 9] = [
+pub const EVENT_TYPES: [&str; 10] = [
     ITEM_CREATED,
     ITEM_ADJUSTED,
     AUTHORITY_CLAIMED,
@@ -39,6 +40,7 @@ pub const EVENT_TYPES: [&str; 9] = [
     HOLD_EXTENDED,
     HOLD_RELEASED,
     HOLD_EXPIRED,
+    HOLD_CONSUMED,
 ];
 /// The group's `ownedTables`. Its reset is replay-only.
 pub const OWNED_TABLES: &[&str] = &[
@@ -70,7 +72,7 @@ pub const REPLAY: Replay = Replay {
 // The incumbent's statement templates, verbatim: node-postgres sends the
 // template text as written.
 
-/// `markOrderingInventoryHoldTerminal`, for a release or an expiry.
+/// `markOrderingInventoryHoldTerminal`, for a released, expired or consumed hold.
 pub const HOLD_TERMINAL_SQL: &str = r#"UPDATE ordering_inventory_hold_inputs
      SET status = $2,
          released_at = $3,
@@ -308,6 +310,7 @@ pub fn plan(row: &Fact) -> Result<Option<Plan>, Stop> {
             one(HOLD_TOUCHED_SQL, vec![member("holdId")?, recorded, version])
         }
         HOLD_RELEASED => terminal("released", "releasedAt")?,
+        HOLD_CONSUMED => terminal("consumed", "consumedAt")?,
         _ => terminal("expired", "expiredAt")?,
     }))
 }

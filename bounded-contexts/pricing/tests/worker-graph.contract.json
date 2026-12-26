@@ -250,6 +250,7 @@
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
         "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>",
         "inventory.external-channel-sale.recorded": "<function>",
         "inventory.item.offline-sale-recorded": "<function>"
       },
@@ -268,7 +269,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "order": 20
@@ -899,6 +901,7 @@
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
         "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>",
         "inventory.external-channel-sale.recorded": "<function>",
         "inventory.item.offline-sale-recorded": "<function>"
       },
@@ -911,7 +914,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
