@@ -56,12 +56,9 @@ export type PaymentsApiClientOptions = Readonly<{
   headers?: HeadersInit;
 }>;
 
-/**
- * Hono's client spreads a header object into each request, which reads only own enumerable keys (a `Headers`
- * instance contributes none). Handing it that same view keeps every payments request's headers unchanged.
- */
+/** Hono's client spreads the headers it is given, and a `Headers` instance or a list of pairs loses its names that way. */
 function honoHeaderValues(headers: HeadersInit | undefined): Record<string, string> {
-  return Object.fromEntries(Object.entries(headers ?? {}));
+  return Object.fromEntries(new Headers(headers));
 }
 
 type PaymentsApiResponse = Pick<Response, "ok" | "status" | "headers" | "json">;
