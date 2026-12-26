@@ -269,7 +269,8 @@ failure itself cannot be recorded, that is logged too, the account is tried agai
 without a wait, and the pass goes on to other accounts.
 
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
-is on or off. Payments records it for its own operators and the lot is corrected by hand.
+is on or off. Payments records it for its own operators. No command edits
+a lot, so the operator posts a debit Wallet Adjustment for the refunded amount.
 
 ### Turning it off again
 
