@@ -1,6 +1,6 @@
 use crate::{
-    Cancelled, Decision, Fact, Kept, Place, REPLAY, Replay, Request as Asked, Stop, cancelled,
-    created,
+    Cancelled, Convert, Decision, Fact, Kept, Place, REPLAY, Replay, Request as Asked, Stop,
+    cancelled, created,
     receipt::{Attempt, fingerprint},
     reservation,
     stock::{self, Held, Item, Stored},
@@ -286,15 +286,26 @@ async fn resolve(
     if let Some(reservation) = reservation(&history).map_err(stopped)? {
         return Ok(reservation.status);
     }
+    let mut kept = None;
+    if let Some(checkout) = request.checkout() {
+        let stream = format!("inventory.hold-{checkout}");
+        let history = handler.target_stream(&stream).await?;
+        kept = match request.convert(&history, &now()?).map_err(stopped)? {
+            Convert::Converted => Some((checkout, stream, None)),
+            Convert::Append(converted) => {
+                Some((checkout, stream, Some((version(&history), converted))))
+            }
+            Convert::Unavailable => None,
+        };
+    }
     let (hold, hold_stream);
     let item_stream = format!("inventory.item-{}", request.item);
     let mut appends = Vec::new();
-    if let Some(checkout) = request.checkout() {
+    if let Some((checkout, stream, converted)) = kept {
         hold = checkout.to_owned();
-        hold_stream = format!("inventory.hold-{hold}");
-        let history = handler.target_stream(&hold_stream).await?;
-        if let Some(converted) = request.convert(&history, &now()?).map_err(stopped)? {
-            appends.push((&hold_stream, version(&history), [decided(converted)]));
+        hold_stream = stream;
+        if let Some((loaded, converted)) = converted {
+            appends.push((&hold_stream, loaded, [decided(converted)]));
         }
     } else {
         hold = request.derived().map_err(stopped)?;
