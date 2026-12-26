@@ -38,7 +38,6 @@
   ],
   "allowedSupportDirectories": [
     "request-support",
-    "route-support",
     "runtime-support",
     "seed-support",
     "shell-support",
@@ -1795,11 +1794,6 @@
       "purpose": "Provide reusable request-support assets shared by identity-owned features and composition seams.",
       "expectedConsumers": ["account-management", "consents", "shipping-addresses", "users"],
       "crossCuttingRuntimeComposition": true
-    },
-    "route-support": {
-      "classification": "support",
-      "purpose": "Provide reusable route-support assets shared by identity-owned features and composition seams.",
-      "expectedConsumers": ["access-hub"]
     },
     "runtime-support": {
       "classification": "support",
