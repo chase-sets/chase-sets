@@ -225,7 +225,8 @@ Provider Scope Mappings are keyed by `scope_record_id`, `provider_key`, and `uni
 
 Owns the provider-unit evidence returned by scope option syncs before it becomes a Provider Scope Mapping.
 
-- Persists provider, unit, scope kind, external id, label, parent coordinates, language, metadata, and a deterministic observation hash
+- Persists provider, unit, scope kind, external id, label, parent coordinates, language, metadata, and a deterministic observation hash. The hash leaves out the version and date of the provider's own file, so a newer file alone changes no scope
+- Scheduled and manual refreshes write each observation in the transaction that writes its mapping, so a mapping that fails is proposed again on the next run
 - Matches exact canonical ids/codes, normalized names, and accepted set/series aliases; release-date proximity only breaks otherwise ambiguous ties
 - Auto-accepts unique exact canonical matches, keeps ambiguous matches proposed, and creates a reviewable canonical Scope Record proposal when no record matches
 - Re-running the same evidence is idempotent and never overwrites accepted, rejected, or revoked mapping disposition

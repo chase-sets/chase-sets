@@ -749,30 +749,6 @@
       }
     },
     {
-      "id": "ordering.purchase-cancel-fresh-read",
-      "owner": "ordering",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/ordering/features/orders/ui/order-detail-page.tsx:H2df726441e2a#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-purchase",
-        "apiContextName": "ordering",
-        "apiRoutePath": "/account/purchases/:id",
-        "readModelTables": ["ordering_order_pages", "ordering_order_line_pages", "ordering_order_hold_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Purchase cancellation redirects back to purchase detail with afterWrite; the loader forwards the receipt to Ordering and retries fresh-write not-found until the order projection catches up or the token expires."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx"
-        ]
-      }
-    },
-    {
       "id": "ordering.postage-policy-command-snapshots",
       "owner": "ordering",
       "risk": "important",

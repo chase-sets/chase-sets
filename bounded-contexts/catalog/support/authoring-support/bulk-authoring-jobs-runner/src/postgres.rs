@@ -9,7 +9,7 @@ use crate::{
     lifecycle::SUBJECTS,
     progress,
     publication::PUBLISH_NONE,
-    selection::{ITEMS, List},
+    selection::{ITEMS, List, total},
     unique,
 };
 pub use chase_sets_projection_runner::postgres::{
@@ -40,8 +40,8 @@ const REMOVE_FAILED: &str = "Catalog Item removal failed.";
 const MARKETPLACE: &str = "marketplace";
 /// The contexts the lane works on beside Catalog.
 pub const FURTHER: &[&str] = &[MARKETPLACE];
-/// Of a job whose units were never written, as whoever asked for it stopped between
-/// the two.
+/// Of a job whose units were never written. Only an earlier release, which wrote the two
+/// apart, can have left one.
 const UNWRITTEN: &str = "Catalog authoring bulk job is missing enumerated work units.";
 /// The kinds of the jobs that are served whole.
 pub(crate) const WHOLE: [&str; SUBJECTS.len() + 1] = {
@@ -193,9 +193,15 @@ impl Lane for Authoring {
         Ok(Reconciled::Failed { progress, message })
     }
 
-    /// As it was before it began, whatever it had saved since.
-    fn failed(&self, _: &Record, _: &str) -> Value {
-        progress("failed", 0, 1)
+    /// How far it had come, which is nowhere until it says that it is running.
+    fn failed(&self, job: &Record, _: &str) -> Value {
+        let count = |member: &str| job.progress.get(member)?.as_i64();
+        let running = job.progress.get("phase") == Some(&json!("running"));
+        let come = count("completed").zip(count("total")).filter(|_| running);
+        // One without a context is not looked at.
+        let named = job.context().map_or(1, |_| total(&job.payload));
+        let (completed, total) = come.unwrap_or((0, named));
+        progress("failed", completed, total)
     }
 
     fn unit_failed(&self, unit: &Unit, message: &str) -> Option<Value> {
@@ -410,12 +416,19 @@ mod tests {
     const JOBS: &str = include_str!("../../bulk-authoring-jobs.ts");
 
     #[test]
-    fn claims_whole_the_kinds_the_incumbent_does() {
-        let start = "const CATALOG_AUTHORING_PARENT_CLAIM_KINDS: readonly CatalogAuthoringBulkJobKind[] = [";
-        let kinds = JOBS.split_once(start).unwrap().1.split_once(']').unwrap().0;
-        let kinds: Vec<_> = kinds.split('"').skip(1).step_by(2).collect();
-        assert_eq!(kinds, WHOLE);
-        assert!(JOBS.contains(&format!("jobKinds: [\"{PUBLISH}\", \"{REMOVE}\"]")));
+    fn claims_the_kinds_the_incumbent_does() {
+        let listed = |list: &str| {
+            let start = format!("const {list}: readonly CatalogAuthoringBulkJobKind[] = [");
+            let kinds = JOBS.split_once(&start).unwrap().1;
+            let kinds = kinds.split_once(']').unwrap().0.split('"');
+            kinds.skip(1).step_by(2).collect::<Vec<_>>()
+        };
+        assert_eq!(listed("CATALOG_AUTHORING_PARENT_CLAIM_KINDS"), WHOLE);
+        let units = "CATALOG_AUTHORING_WORK_UNIT_KINDS";
+        assert_eq!(listed(units), [PUBLISH, REMOVE]);
+        for asked in ["jobKinds: ", "listActive({ jobKinds: "] {
+            assert!(JOBS.contains(&format!("{asked}{units}")), "{asked}");
+        }
     }
 
     #[test]

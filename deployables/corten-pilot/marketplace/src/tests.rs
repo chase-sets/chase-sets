@@ -2023,6 +2023,21 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             payment["failure_message"] = json!("Your card was declined.");
             payment["failed_at"] = json!("2026-10-28T17:05:00.000Z");
         }
+        // Payments has no Stripe payment to name while it asks for one, nor after Stripe refused to
+        // make one: the kind, the reference and the secret are null.
+        "pay_creating" | "pay_rejected" => {
+            for field in ["processor_payment_kind", "processor_payment_reference", "processor_client_secret"] {
+                payment[field] = json!(null);
+            }
+            payment["status"] = json!("provider-pending");
+            payment["processor_status"] = json!("provider-pending");
+            if id == "pay_rejected" {
+                payment["status"] = json!("failed");
+                payment["processor_status"] = json!("creation-rejected");
+                payment["failure_code"] = json!("payment_creation_rejected");
+                payment["failed_at"] = json!("2026-10-28T17:05:00.000Z");
+            }
+        }
         "pay_slow" if waits_for(headers).is_some() => {
             return Some(refusal(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -10583,7 +10598,9 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 /// refused), `ord_new`'s shipment is not set up yet, `ord_unshipped`'s was cancelled, `ord_part` arrived in part and `ord_arrived` whole with its review still to write,
 /// `ord_lost`'s cancellation fails, `ord_dropped` is cancelled already and `ord_gone` is not found. A read after
 /// a cancellation at 42 has caught up (the purchase is cancelled); one at 43 has not. The sale
-/// `ord_sold` has a held case and a refund.
+/// `ord_sold` has a held case and a refund. The seller's review is too late, except that `ord_paid`'s
+/// cannot be read, `ord_packed`'s is held, `ord_new`'s is written and not public yet and `ord_part`'s
+/// is still to write.
 ///
 /// Payments (`account_payments`): `ord_paid`, `ord_free` and, with others, `ord_packed` and
 /// `ord_free_pair` were paid with theirs; `ord_new`'s has not been taken, `ord_part`'s cannot be read
@@ -10736,10 +10753,20 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             _ => Value::Null,
         } });
     } else {
-        detail["reviewOutcome"] = json!({ "status": "ready", "opportunity": {
-            "author_role": "seller", "active_review_id": null, "active_review_revealed_at": null,
-            "submission_state": "expired", "window_expired": true, "revealed": false,
-        } });
+        let (written, state) = match rest {
+            "ord_packed" => (None, "held"),
+            "ord_new" => (Some("rev_2"), "allowed"),
+            "ord_part" => (None, "allowed"),
+            _ => (None, "expired"),
+        };
+        detail["reviewOutcome"] = if rest == "ord_paid" {
+            json!({ "status": "unavailable", "opportunity": null })
+        } else {
+            json!({ "status": "ready", "opportunity": {
+                "author_role": "seller", "active_review_id": written, "active_review_revealed_at": null,
+                "submission_state": state, "window_expired": state == "expired", "revealed": false,
+            } })
+        };
     }
     Some(Json(detail).into_response())
 }
@@ -11312,6 +11339,45 @@ async fn a_cancellable_sale_asks_in_a_dialog_before_it_posts() {
     let (status, headers, _) = pilot.send(post("/account/sales/ord_open/cancel", "merchant", "", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers["location"].to_str().unwrap().starts_with("/account/sales/ord_open?after_write="));
+}
+
+#[tokio::test]
+async fn a_paid_sale_can_be_cancelled_until_packing_starts() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/sales/ord_paid", Some("merchant"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="cancel-dialog""#), "{html}");
+    assert!(html.contains(r#"action="/account/sales/ord_paid/cancel""#), "{html}");
+    // Once it is being packed there is no Cancel, only the support case for a sale that cannot be sent.
+    let (status, _, html) = pilot.send(get("/account/sales/ord_packed", Some("merchant"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("cancel-dialog") && !html.contains("/cancel\""), "{html}");
+    assert_eq!(
+        hrefs(&html, "Report a problem"),
+        ["/account/support?orderId=ord_packed&amp;flow=seller-cannot-fulfill"],
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn an_orders_review_says_why_it_cannot_be_written_or_where_it_stands() {
+    let pilot = Pilot::new().await;
+    for (id, said) in [
+        ("ord_paid", "Review Review status is temporarily unavailable Refresh this page to try again."),
+        ("ord_packed", "Review Review paused You can write it once the problem with this order is resolved."),
+        ("ord_new", "Review You reviewed this order. Not public yet Open your review"),
+        ("ord_part", "Review How was the buyer? Review this sale to help others. Leave a review"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/sales/{id}"), Some("merchant"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(said), "{id}: {shown}");
+        // Only a review that may be written is offered, and only a written one is linked.
+        let new = if id == "ord_part" { vec!["/account/sales/ord_part/review"] } else { vec![] };
+        assert_eq!(hrefs(&html, "Leave a review"), new, "{id}: {html}");
+        let written = if id == "ord_new" { vec!["/account/reviews/rev_2"] } else { vec![] };
+        assert_eq!(hrefs(&html, "Open your review"), written, "{id}: {html}");
+    }
 }
 
 const BUYER_SHIPMENTS: &str = "/api/marketplace/account/shipments";
@@ -21951,6 +22017,7 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     // The provider's own codes are for staff.
     assert!(!page.contains("requires_payment_method") && !page.contains("Processor"), "{page}");
     assert!(page.contains("Purchase ord_pay"), "{page}");
+    assert!(!page.contains("589.00") && !page.contains("31.00"), "the seller's payout and fee are not the buyer's: {page}");
     assert!(html.contains(r#"href="/account/purchases/ord_pay""#), "the pilot's purchase: {html}");
     assert!(!page.contains("Support Details"), "a buyer is not staff: {page}");
     // Stripe's step: the key, the secret and the buyer's details for the script, Confirm off until
@@ -22042,6 +22109,40 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     let (_, _, html) = pilot.send(get("/account/payments/pay_noemail", Some("payer"))).await;
     assert!(text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
     assert!(!html.contains("data-payment-confirm"), "{html}");
+}
+
+#[tokio::test]
+async fn a_payment_stripe_has_not_made_or_refused_to_make_still_has_its_page() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/payments/pay_rejected", Some("payer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Payment did not go through"), "{page}");
+    assert!(page.contains("Try again or use another payment method."), "{page}");
+    assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_pay""#), "Retry payment: {html}");
+    assert!(!html.contains("data-payment-confirm"), "{html}");
+    // Staff see why, and no line for a reference there is not.
+    let (_, _, html) = pilot.send(get("/account/payments/pay_rejected", Some("payment_staff"))).await;
+    let page = text(&html);
+    assert!(page.contains("Failure code payment_creation_rejected"), "{page}");
+    assert!(!page.contains("Processor reference"), "{page}");
+    let (_, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payment_staff"))).await;
+    assert!(text(&html).contains("Processor reference pi_1"), "{html}");
+
+    // Still being made: nothing to pay or retry yet, and the page looks again by itself.
+    let mine = pilot.send(get("/account/payments/pay_creating", Some("payer"))).await;
+    let guests = pilot.send(as_guest(Method::GET, "/checkout/payments/pay_creating", "")).await;
+    for (status, _, html) in [mine, guests] {
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains("Payment in progress"), "{html}");
+        assert!(!html.contains("data-payment-confirm"), "{html}");
+        assert!(!html.contains("/account/payments/new") && !html.contains("retry-payment"), "{html}");
+        assert!(html.contains("pay_creating/status?since=provider-pending"), "{html}");
+    }
+    // A guest's page reads the same payment.
+    let (status, _, html) = pilot.send(as_guest(Method::GET, "/checkout/payments/pay_rejected", "")).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"value="retry-payment""#), "{html}");
 }
 
 #[tokio::test]
@@ -33048,6 +33149,7 @@ async fn a_guest_payment_is_the_pilots_page_with_retry_and_save() {
     assert!(html.contains(r#"method="get" action="/checkout/payments/pay_1/status" data-patch hidden>"#), "{html}");
     assert!(!html.contains(r#"href="/account/purchases""#), "no Back to purchases: {html}");
     assert!(!html.contains(r#"href="/account/purchases/ord_pay""#), "no Open purchase: {html}");
+    assert!(!html.contains("589.00") && !html.contains("31.00"), "the seller's payout and fee are not the guest's: {html}");
     let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 60;
     let mut part =
         as_guest(Method::GET, &format!("/checkout/payments/pay_1/status?since=pending-confirmation&until={until}"), "");

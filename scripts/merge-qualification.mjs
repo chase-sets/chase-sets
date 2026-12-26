@@ -1367,6 +1367,18 @@ function validateProducerRun(run, repository) {
   return null;
 }
 
+function readPolicyHistory({ defaultBranch, execFile }) {
+  const ref = defaultBranch.startsWith("origin/")
+    ? defaultBranch
+    : `origin/${defaultBranch.replace(/^refs\/heads\//u, "")}`;
+  return execFile("git", ["log", "--format=%H%x09%cI", ref, "--", MERGE_QUALIFICATION_POLICY_PATH], {
+    encoding: "utf8",
+    timeout: 30_000,
+    maxBuffer: 65_536,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
 export async function readHistoricalProducerPolicy({
   run,
   repository,
@@ -1382,17 +1394,9 @@ export async function readHistoricalProducerPolicy({
   const at = run.run_started_at;
   const startMs = parseTimezoneInstantMs(at);
   if (startMs === null) throw new Error("producer_policy_time_invalid");
-  const ref = defaultBranch.startsWith("origin/")
-    ? defaultBranch
-    : `origin/${defaultBranch.replace(/^refs\/heads\//u, "")}`;
   const history = readHistory
     ? await readHistory({ repository, defaultBranch })
-    : execFile("git", ["log", "--format=%H%x09%cI", ref, "--", MERGE_QUALIFICATION_POLICY_PATH], {
-        encoding: "utf8",
-        timeout: 30_000,
-        maxBuffer: 65_536,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+    : readPolicyHistory({ defaultBranch, execFile });
   if (typeof history !== "string" || Buffer.byteLength(history) > 65_536)
     throw new Error("producer_policy_history_invalid");
   const candidates = history
@@ -1499,6 +1503,9 @@ export async function inventoryMergeQualificationProducerAttempts({
   // An absent or invalid index settles nothing: every producer stays pending.
   const settledAttempts = settledLookup(settledIndex, repository);
   const landingCache = new Map();
+  // Most producers share one policy revision, so each Git read runs once per inventory.
+  const policyCache = new Map();
+  let policyHistory;
   try {
     const [producerRuns, advisoryRuns] = await Promise.all([
       inventoryWorkflowRuns({
@@ -1534,7 +1541,6 @@ export async function inventoryMergeQualificationProducerAttempts({
     const producers = [...latestProducers.values()].filter(
       (run) => run.event === "merge_group" && run.status === "completed",
     );
-    if (producers.length > 256) return refused("producer_worker_capacity_exceeded");
     const advisoryByProducer = new Map();
     for (const run of advisoryRuns) {
       const title = ADVISORY_RUN_TITLE.exec(String(run?.display_title ?? ""));
@@ -1580,8 +1586,11 @@ export async function inventoryMergeQualificationProducerAttempts({
               run,
               repository,
               defaultBranch,
-              execFile,
-              readPolicy,
+              readHistory: () => (policyHistory ??= readPolicyHistory({ defaultBranch, execFile })),
+              readPolicy: async (revision) => {
+                if (!policyCache.has(revision)) policyCache.set(revision, await readPolicy(revision));
+                return policyCache.get(revision);
+              },
               readLandingEvidence: async ({ revision }) => {
                 if (!landingCache.has(revision))
                   landingCache.set(revision, await requestJson(`repos/${repository}/commits/${revision}/pulls`));
@@ -1652,6 +1661,8 @@ export async function inventoryMergeQualificationProducerAttempts({
         eligibleAfterTick,
       });
     }
+    // The same matrix cap as the advisory inventory: it limits pending legs, not completed producers.
+    if (attempts.length > 256) return refused("producer_worker_capacity_exceeded");
     return { attempts, settled, errors: [] };
   } catch (error) {
     return refused(error instanceof Error ? error.message : "producer_authority_unavailable");

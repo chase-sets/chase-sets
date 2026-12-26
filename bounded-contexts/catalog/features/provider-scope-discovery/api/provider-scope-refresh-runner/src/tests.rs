@@ -4,7 +4,7 @@ use crate::{
     matching::{Matcher, ScopeRecord},
     observation::{Listed, Observation, ProviderScope, Target},
     options::{self, Key},
-    profile::{self, Question, Row},
+    profile::{self, Asking, Question, Row},
     proposal::{Proposal, Proposing, Review},
     rollout::{self, Access, Rollout},
     scope::{Domain, Kind},
@@ -208,7 +208,7 @@ fn an_observation_is_normalized_and_hashed_as_the_incumbent_does() {
     let observation = Observation::of(&target, &option);
     assert_eq!(
         observation.hash,
-        "ecc12d24ef8b2e15f6e09eb8abadb6e94bbdd50719d816362b43a04420c3eb11"
+        "34f6cfe6f17b17ff86ac4bf68d898285b121c54c1b13c1cf11552944fd63671a"
     );
     assert_eq!(
         observation.identity(),
@@ -220,6 +220,19 @@ fn an_observation_is_normalized_and_hashed_as_the_incumbent_does() {
     );
     assert_eq!(observation.codes(), ["LEA"]);
     assert_eq!(observation.released(), Some("1993-08-05"));
+    assert_eq!(observation.metadata, option.metadata);
+
+    // What describes only the file changes no option, unless it is nested.
+    let with = |name: &str, value: Value| {
+        let mut option = option.clone();
+        option.metadata[name] = value;
+        Observation::of(&target, &option).hash
+    };
+    for name in ["mtgjsonVersion", "formatVersion", "generatedOn"] {
+        assert_eq!(with(name, json!("another")), observation.hash, "{name}");
+        assert_ne!(with("nested", json!({ name: "another" })), observation.hash);
+    }
+    assert_ne!(with("type", json!("expansion")), observation.hash);
 }
 
 #[test]
@@ -691,7 +704,14 @@ fn questions(printed: &Value, provider_key: &str) -> Vec<Question> {
         })
         .collect();
     assert!(!rows.is_empty(), "{provider_key}");
-    profile::questions(provider_key, &rows).unwrap()
+    ask(provider_key, &rows).unwrap()
+}
+
+/// What a provider is asked while no stop is set.
+fn ask(provider_key: &str, rows: &[Row]) -> Result<Vec<Question>, String> {
+    let asking = profile::questions(provider_key, rows, &Rollout::default())?;
+    assert_eq!((asking.left_out(), asking.stopped), (None, Vec::new()));
+    Ok(asking.questions)
 }
 
 fn url(question: &Question) -> Option<String> {
@@ -895,7 +915,7 @@ fn a_provider_is_asked_for_each_list_of_a_unit_once() {
         // As a JSON string, as older rows keep it.
         &json!(profiled(json!([sets()])).to_string()),
     );
-    let asked = profile::questions("mtgjson", &[first, second, other]).unwrap();
+    let asked = ask("mtgjson", &[first, second, other]).unwrap();
     let asked: Vec<_> = asked
         .iter()
         .map(|question| {
@@ -920,7 +940,7 @@ fn a_profile_with_no_list_to_discover_asks_for_nothing() {
     let with = |change: fn(&mut Value)| {
         let mut profile = profiled(json!([sets()]));
         change(&mut profile);
-        profile::questions("mtgjson", &[row("a", UNIT, &profile)]).unwrap()
+        ask("mtgjson", &[row("a", UNIT, &profile)]).unwrap()
     };
     assert_eq!(with(|_| {}).len(), 1);
     assert!(with(|profile| profile["capabilities"] = json!([])).is_empty());
@@ -933,25 +953,78 @@ fn a_profile_with_no_list_to_discover_asks_for_nothing() {
         "mtgjson:supplies:sealed-product:reference-data",
         &profiled(json!([sets()])),
     );
-    assert!(
-        profile::questions("mtgjson", &[supplies])
-            .unwrap()
-            .is_empty()
+    assert!(ask("mtgjson", &[supplies]).unwrap().is_empty());
+}
+
+#[test]
+fn a_stopped_unit_is_left_out_and_named_with_the_reason() {
+    let other = "mtgjson:mtg:single-card:reference-data";
+    let supplies = "mtgjson:supplies:sealed-product:reference-data";
+    let mut later = sets();
+    later["queryKind"] = json!("later");
+    let mut unknown = later.clone();
+    unknown["operation"] = json!("mtgjson-list-cards");
+    let rows = [
+        row("a", UNIT, &profiled(json!([sets(), later]))),
+        row("b", other, &profiled(json!([sets()]))),
+        row("c", supplies, &profiled(json!([sets()]))),
+    ];
+    let asking = |set: &[(usize, &str)], rows: &[Row]| {
+        profile::questions("mtgjson", rows, &stops(set).unwrap()).unwrap()
+    };
+    let units = |asking: &Asking| {
+        let units = asking.questions.iter().map(|of| of.target.unit_key.clone());
+        units.collect::<Vec<_>>()
+    };
+
+    let disabled = "Provider option queries are disabled for the configured ingestion-unit scope.";
+    let one = asking(&[(6, UNIT)], &rows);
+    assert_eq!(units(&one), [other]);
+    assert_eq!(one.stopped, [(UNIT.to_owned(), disabled)]);
+    assert_eq!(
+        one.left_out(),
+        Some(format!("{disabled} Not refreshed: {UNIT}."))
     );
+
+    // One reason is told once, and a unit without lists to ask for is not named.
+    let provider = "Provider option queries are disabled for the configured provider scope.";
+    let every = asking(&[(5, "mtgjson"), (6, UNIT)], &rows);
+    assert_eq!(units(&every), [""; 0]);
+    assert!(!every.is_empty());
+    assert_eq!(
+        every.left_out(),
+        Some(format!("{provider} Not refreshed: {UNIT}, {other}."))
+    );
+    let adapter = "Provider adapter access is disabled for the configured ingestion-unit scope.";
+    assert_eq!(
+        asking(&[(1, other), (6, UNIT)], &rows).left_out(),
+        Some(format!(
+            "{disabled} {adapter} Not refreshed: {UNIT}, {other}."
+        ))
+    );
+
+    // Stored options are still read, and a stopped unit's queries are not looked at.
+    assert_eq!(asking(&[(8, UNIT)], &rows).stopped, []);
+    let odd = [
+        row("a", UNIT, &profiled(json!([unknown]))),
+        row("b", other, &profiled(json!([sets()]))),
+    ];
+    assert_eq!(units(&asking(&[(6, UNIT)], &odd)), [other]);
 }
 
 #[test]
 fn a_profile_that_cannot_be_asked_by_fails_its_provider_and_says_why() {
     let malformed = "Catalog provider profile mtgjson/a is malformed.";
+    let unread = |says: &str| format!("An active provider profile could not be read: {says}");
     let refused = |change: fn(&mut Value)| {
         let mut profile = profiled(json!([sets()]));
         change(&mut profile);
-        profile::questions("mtgjson", &[row("a", UNIT, &profile)]).unwrap_err()
+        ask("mtgjson", &[row("a", UNIT, &profile)]).unwrap_err()
     };
-    assert_eq!(refused(|profile| *profile = json!([])), malformed);
+    assert_eq!(refused(|profile| *profile = json!([])), unread(malformed));
     assert_eq!(
         refused(|profile| profile["optionQueries"] = json!({})),
-        malformed
+        unread(malformed)
     );
     assert_eq!(
         refused(|profile| profile["optionQueries"][0]["output"] = json!({})),
@@ -1002,8 +1075,13 @@ fn a_profile_that_cannot_be_asked_by_fails_its_provider_and_says_why() {
         ),
     ] {
         let row = row("a", unit_key, &profiled(json!([sets()])));
-        assert_eq!(profile::questions("mtgjson", &[row]), Err(says.into()));
+        assert_eq!(ask("mtgjson", &[row]), Err(unread(says)));
     }
+    // One that cannot be read is told of first, wherever it stands.
+    let mut draft = profiled(json!([sets()]));
+    draft["status"] = json!("draft");
+    let rows = [row("b", UNIT, &draft), row("a", UNIT, &json!([]))];
+    assert_eq!(ask("mtgjson", &rows), Err(unread(malformed)));
 }
 
 #[test]
@@ -1032,7 +1110,7 @@ fn tcgdex_is_reached_by_its_one_active_profile() {
         change(&mut profile);
         row("a", unit, &profile)
     };
-    let asked = profile::questions("tcgdex", &[profile(|_| {})]).unwrap();
+    let asked = ask("tcgdex", &[profile(|_| {})]).unwrap();
     let urls: Vec<_> = asked.iter().filter_map(url).collect();
     assert_eq!(
         urls,
@@ -1060,7 +1138,7 @@ fn tcgdex_is_reached_by_its_one_active_profile() {
             "Catalog provider 'tcgdex' does not use the TCGdex JSON connector.",
         ),
     ] {
-        assert_eq!(profile::questions("tcgdex", &rows), Err(says.into()));
+        assert_eq!(ask("tcgdex", &rows), Err(says.into()));
     }
 }
 
@@ -1119,6 +1197,18 @@ fn a_stop_covers_whom_it_names_and_only_cache_only_ones_leave_stored_options() {
         Access::Open
     );
     assert_eq!(access(&[(6, "x,*")]), Access::Closed(unit));
+    // A provider's own stop says why before its unit's, which is set before it.
+    let provider = "Provider option queries are disabled for the configured provider scope.";
+    let adapter = "Provider adapter access is disabled for the configured ingestion-unit scope.";
+    assert_eq!(access(&[(1, UNIT)]), Access::Closed(adapter));
+    assert_eq!(
+        access(&[(1, UNIT), (5, "mtgjson")]),
+        Access::Closed(provider)
+    );
+    assert_eq!(
+        access(&[(1, UNIT), (7, "mtgjson")]),
+        Access::Closed(adapter)
+    );
 }
 
 #[test]
@@ -1195,7 +1285,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             "a provider's refresh",
             section(
                 runtime,
-                "  async function refreshProvider(input: {",
+                "  async function writeObservations(input: {",
                 "\n  return {\n",
             ),
         ),
@@ -1211,7 +1301,7 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
             "a target's options",
             section(
                 runtime,
-                "function groupTargetsByProvider(",
+                "async function collectTargetOptions(",
                 "function extensionSetNameTarget(",
             ),
         ),
@@ -1295,13 +1385,13 @@ fn the_incumbent_s_code_is_the_code_this_port_follows() {
     assert_eq!(
         pins,
         [
-            ("a provider's refresh", 3769, 0xb1f3_d3ae_f88c_5616),
-            ("the providers due", 1432, 0xa340_0d39_a10a_28d2),
-            ("a target's options", 4350, 0x89a1_78ab_562a_51b0),
+            ("a provider's refresh", 6492, 0x6e1b_e3a9_1511_4ac6),
+            ("the providers due", 1458, 0xae3a_be52_95a3_685c),
+            ("a target's options", 4462, 0xfb51_a9bf_3b5d_93ef),
             ("what is proposed of them", 874, 0x80e3_3482_54a3_9ffa),
             ("the targets", 5040, 0x35b9_ac6e_45e8_90fd),
             ("the cadences", 3887, 0x0509_4c0a_2832_2b6e),
-            ("schedules and observations", 16077, 0x32a6_c0b3_4cd8_665f),
+            ("schedules and observations", 16692, 0x3b09_5ecb_3cae_eaed),
             ("the matches", 22916, 0xe4a9_4978_86bb_7285),
             ("proposed scope records", 9639, 0x223e_f262_d23f_60ad),
             ("a mapping", 8574, 0x5270_6b91_824b_aed5),

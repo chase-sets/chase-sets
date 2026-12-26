@@ -1,5 +1,4 @@
-//! A buyer's payment (Payments' `AccountPaymentPage`, its `StripeConfirmationCard` and
-//! `account-payment-display`): a heading that says where the payment stands, with Back to
+//! A buyer's payment: a heading that says where the payment stands, with Back to
 //! purchases, the payment summary (folded above the page on a phone, beside it from 64rem), a failed
 //! or closed payment's notice with Retry payment, the deadline while it waits, the secure payment
 //! step, the payment's history, staff's support details, and the purchases. A guest checkout's page
@@ -145,7 +144,7 @@ fn term(label: &str) -> &str {
     label.trim_end_matches(": ")
 }
 
-/// The page (`AccountPaymentPage`): its content, which the status part redraws.
+/// The page: its content, which the status part redraws.
 #[component(css)]
 pub fn PaymentPage<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a PaymentScreen) -> impl Render {
     html! { <PaymentContent t={t} p={p} clock={clock} screen={screen} /> }
@@ -332,7 +331,7 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
     }
 }
 
-/// The secure payment step (`StripeConfirmationCard`, or the provider's own page by address):
+/// The secure payment step (or the provider's own page, by address):
 /// Stripe's fields, mounted by the script, Confirm payment (off until they are ready), and on a
 /// phone the bar with the total and Confirm payment. Once Stripe confirms, the script sends the
 /// step's hidden status form (a `GET` of the status part, `data-patch`), so the runtime reads the
@@ -463,10 +462,12 @@ fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) 
                         <dt>{term(t.account())}</dt>
                         <dd>{&payment.buyer_account_id}</dd>
                     </div>
-                    <div>
-                        <dt>{term(t.processor_reference())}</dt>
-                        <dd>{&payment.processor_payment_reference}</dd>
-                    </div>
+                    if let Some(reference) = &payment.processor_payment_reference {
+                        <div>
+                            <dt>{term(t.processor_reference())}</dt>
+                            <dd>{reference}</dd>
+                        </div>
+                    }
                     <div>
                         <dt>{term(t.processor_status())}</dt>
                         <dd>{&payment.processor_status}</dd>

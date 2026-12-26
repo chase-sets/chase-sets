@@ -534,9 +534,9 @@ pub struct Screen {
     pub place: Place,
 }
 
-/// What the payment step's card entry mounts with (marketplace's `DeferredStripePayment`):
-/// Stripe's publishable key, what the provider charges in cents and its currency, the quote it is
-/// for (another quote mounts new fields), and the buyer's details Stripe's fields start with.
+/// What the payment step's card entry mounts with: Stripe's publishable key, what the provider
+/// charges in cents and its currency, the quote it is for (another quote mounts new fields), and
+/// the buyer's details Stripe's fields start with.
 #[derive(Clone, Debug, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct DeferredCard {

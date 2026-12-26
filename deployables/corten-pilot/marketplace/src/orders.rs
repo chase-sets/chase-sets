@@ -37,12 +37,12 @@ use crate::{
     views::{self, Layout},
 };
 
-/// A page's length when the address names none (`orderListPage`'s `DEFAULT_LIMIT`), and the most.
+/// A page's length when the address names none, and the most.
 const DEFAULT_LIMIT: u32 = 100;
 const MAX_LIMIT: u32 = 250;
 
-/// Which page of the list the address asks for (`orderListPageQuery`): `limit` from 1 to 250, 100
-/// when it is missing, zero or not a number; `offset` from 0.
+/// Which page of the list the address asks for: `limit` from 1 to 250, 100 when it is missing, zero
+/// or not a number; `offset` from 0.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Paging {

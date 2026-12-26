@@ -82,6 +82,10 @@ pub struct Observation {
     pub hash: String,
 }
 
+/// `PROVIDER_FILE_METADATA_KEYS`: what describes the file a provider publishes. A newer
+/// file alone changes no option.
+const OF_THE_FILE: [&str; 3] = ["mtgjsonVersion", "formatVersion", "generatedOn"];
+
 impl Observation {
     /// What `collectTargetOptions` makes of an option, through
     /// `normalizeProviderScopeObservation`.
@@ -108,6 +112,10 @@ impl Observation {
     }
 
     fn hashed(&self) -> String {
+        let mut metadata = self.metadata.clone();
+        if let Value::Object(members) = &mut metadata {
+            members.retain(|name, _| !OF_THE_FILE.contains(&name.as_str()));
+        }
         text::sha256(&text::object([
             ("providerKey", text::quoted(&self.provider_key)),
             ("unitKey", text::quoted(&self.unit_key)),
@@ -117,7 +125,7 @@ impl Observation {
             ("parents", text::array(&self.parents)),
             ("languageCode", text::quoted(&self.language_code)),
             ("imageUrl", text::quoted_or_null(self.image_url.as_deref())),
-            ("metadata", text::collated(&self.metadata)),
+            ("metadata", text::collated(&metadata)),
         ]))
     }
 

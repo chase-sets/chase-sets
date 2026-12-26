@@ -1,6 +1,5 @@
-//! Starting a payment for a buyer's orders (Payments' `account-payment-new`, marketplace's
-//! `payments/routes/marketplace/account-payment-new.tsx`): `/account/payments/new?orderIds=..`,
-//! where a purchase's Pay now and a failed or closed payment's Retry payment go.
+//! Starting a payment for a buyer's orders: `/account/payments/new?orderIds=..`, where a purchase's
+//! Pay now and a failed or closed payment's Retry payment go.
 //!
 //! The page reads the orders (Payments' order inputs) and the wallet, then Payments' quote for
 //! paying them by card with as much of the wallet as covers them, as marketplace's loader does. It
