@@ -626,6 +626,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // none until its ship-from setup is saved. `lister_ended`'s session ends before its bulk
             // change is sent.
             "lister" | "starter" | "lister_ended" | "empty_shop" => actor(&["listings.view", "listings.manage", "offers.view"]),
+            // Sellers with time away: from offers alone, from both sides, and scheduled (`listing_list`).
+            "away_offers" | "away_listings" | "away_both" | "away_planned" => {
+                actor(&["listings.view", "listings.manage", "offers.view"])
+            }
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
             "lookout" | "lookout_pending" | "lookout_restricted" => actor(&["listings.view"]),
@@ -15752,7 +15756,11 @@ fn attention_queue(session: &str) -> Value {
 /// order count fail; a read that waits for 43 is still catching up. Turning listings off with
 /// the reason `bogus` is refused, as is an order capacity of 1000; one of 999 is another
 /// attempt's (409 `attempt_conflict`), and one of 998 has no confirmed result (409
-/// `history_incomplete`). Every write applies at 51.
+/// `history_incomplete`). Time away whose day is in 2020 is rejected. `away_offers` is away from its
+/// offers alone and has no order capacity; `away_listings` from its listings, until the start of
+/// November 2 in Tokyo; `away_both` is away from both sides, its listings with a
+/// day but no instant to come back at, and its offers with neither; `away_planned` has offers alone
+/// scheduled, until it ends that itself. Every write applies at 51.
 fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     const ACCOUNT: &str = "/api/marketplace/account";
     let path = uri.path().strip_prefix(ACCOUNT)?;
@@ -15849,15 +15857,39 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
         }], "total": 1, "count": 1 }))
         .into_response(),
         ("GET", "/listing-availability") if waiting => catching_up(),
-        ("GET", "/listing-availability") => Json(json!({
-            "account_id": "acc_seller", "status": "available", "disabled_reason_category": null, "available_again_on": null,
-            "available_again_at": null, "disabled_at": null, "enabled_at": null, "away_window_starts_at": null,
-            "away_window_ends_at": null, "away_window_reason_category": null, "updated_at": "2026-10-20T12:00:00.000Z",
-        }))
-        .into_response(),
+        ("GET", "/listing-availability") => {
+            let mut now = json!({
+                "account_id": "acc_seller", "status": "available", "disabled_reason_category": null, "available_again_on": null,
+                "available_again_at": null, "disabled_at": null, "enabled_at": null, "away_window_starts_at": null,
+                "away_window_ends_at": null, "away_window_reason_category": null, "away_window_scope": "listings",
+                "offers_status": "available", "offers_available_again_at": null, "offers_reason_category": null,
+                "updated_at": "2026-10-20T12:00:00.000Z",
+            });
+            let set = match session {
+                "away_offers" => json!({
+                    "offers_status": "unavailable", "offers_reason_category": "travel",
+                    "offers_available_again_at": "2026-11-09 06:00:00+00",
+                }),
+                "away_both" => json!({
+                    "status": "unavailable", "disabled_reason_category": "audit", "available_again_on": "2026-11-12",
+                    "offers_status": "unavailable",
+                }),
+                "away_listings" => json!({
+                    "status": "unavailable", "available_again_on": "2026-11-01", "available_again_at": "2026-11-01 15:00:00+00",
+                }),
+                "away_planned" => json!({
+                    "away_window_starts_at": "2026-12-01 06:00:00+00", "away_window_reason_category": "travel",
+                    "away_window_scope": "offers",
+                }),
+                _ => json!({}),
+            };
+            now.as_object_mut().unwrap().extend(set.as_object().unwrap().clone());
+            Json(now).into_response()
+        }
         ("GET", "/order-capacity") if waiting => catching_up(),
         ("GET", "/order-capacity") => {
-            Json(json!({ "account_id": "acc_seller", "max_open_orders": 5, "updated_at": "2026-10-20T12:00:00.000Z" }))
+            let cap = if session == "away_offers" { Value::Null } else { json!(5) };
+            Json(json!({ "account_id": "acc_seller", "max_open_orders": cap, "updated_at": "2026-10-20T12:00:00.000Z" }))
                 .into_response()
         }
         ("GET", "/seller-metrics") if session == "lookout" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -15880,6 +15912,11 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             "listing_availability_reason_invalid",
             "Seller listing availability reason is invalid.",
         ),
+        ("POST", "/listing-availability/disable" | "/listing-availability/away-window")
+            if ["availableAgainAt", "startsAt"].iter().any(|at| sent[at].as_str().is_some_and(|at| at.starts_with("2020-"))) =>
+        {
+            refusal(StatusCode::BAD_REQUEST, "listing_command_rejected", "Away window start must be in the future.")
+        }
         ("POST", "/order-capacity") if sent["maxOpenOrders"] == 1000 => {
             refusal(StatusCode::BAD_REQUEST, "order_capacity_invalid", "Order capacity must be a whole number of at least 1.")
         }
@@ -16906,9 +16943,11 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     let page = text(&html);
     for words in [
         "Seller Listings Set prices, publish, pause or withdraw what you sell.",
-        "Listings available Account-wide listing control",
-        "Before you turn off listings 2 active listings will be hidden from buyers",
-        "Schedule away window",
+        "Listings visible Buyers can see your active listings. Offers visible Sellers can see the offers you&#39;ve made.",
+        "What does your time away cover? Listings and offers you&#39;ve made Only listings Only offers you&#39;ve made",
+        "Listings: buyers can&#39;t see or buy them, and you can&#39;t accept offers.",
+        "Orders you already have don&#39;t change.",
+        "Schedule time away",
         "Current cap: 5 open orders Open orders right now: 3 of 5 Counted live from your orders.",
         "Active 2 Visible to buyers Draft 1 Not visible yet Paused 1 Hidden from buyers until resumed Withdrawn 0 No longer for sale",
         "Seller reliability The last 90 days. Only you can see this.",
@@ -17050,9 +17089,9 @@ async fn the_filters_and_pages_are_links_that_keep_each_other() {
 #[tokio::test]
 async fn a_setting_that_applies_goes_back_to_the_list_saying_what_it_set() {
     let pilot = Pilot::new().await;
-    // Turn off listings: the day's start where the browser is (Chicago, after daylight saving time).
+    // Start time away: the day's start where the browser is (Chicago, after daylight saving time).
     let body = &format!(
-        "intent=disable-listing-availability&reasonCategory=travel&availableAgainOn=2026-11-02&zone=America%2FChicago&attempt={}",
+        "intent=disable-listing-availability&scope=both&reasonCategory=travel&availableAgainOn=2026-11-02&zone=America%2FChicago&attempt={}",
         new_attempt()
     );
     let (status, headers, html) = pilot.send(post_in("/account/listings?status=active", "lister", body, "America/Chicago")).await;
@@ -17062,11 +17101,12 @@ async fn a_setting_that_applies_goes_back_to_the_list_saying_what_it_set() {
     assert!(to.starts_with("/account/listings?status=active&"), "{to}");
     assert!(q.contains_key("afterWrite") && q.contains_key("listingRecovery"), "after the write, naming the change: {to}");
     assert_eq!(q.get("availabilityAction").map(String::as_str), Some("disabled"), "{to}");
+    assert_eq!(q.get("awayScope").map(String::as_str), Some("both"), "{to}");
     let sent = list_calls(&pilot, "/api/marketplace/account/listing-availability/disable");
     assert_eq!(
         sent,
         [
-            r#"POST /api/marketplace/account/listing-availability/disable {"availableAgainAt":"2026-11-02T06:00:00.000Z","availableAgainOn":"2026-11-02","reasonCategory":"travel"}"#
+            r#"POST /api/marketplace/account/listing-availability/disable {"availableAgainAt":"2026-11-02T06:00:00.000Z","availableAgainOn":"2026-11-02","reasonCategory":"travel","scope":"both"}"#
         ]
     );
     assert!(list_calls(&pilot, "/api/identity/preferences").is_empty(), "the browser's zone needs no read");
@@ -17079,7 +17119,7 @@ async fn a_setting_that_applies_goes_back_to_the_list_saying_what_it_set() {
     );
     assert_eq!(list_calls(&pilot, "/api/identity/preferences").len(), 1);
     let body = &format!(
-        "intent=disable-listing-availability&reasonCategory=&availableAgainOn=2026-11-02&zone=America%2FNew_York&attempt={}",
+        "intent=disable-listing-availability&scope=listings&reasonCategory=&availableAgainOn=2026-11-02&zone=America%2FNew_York&attempt={}",
         new_attempt()
     );
     let (status, _, _) = pilot.send(post(LISTINGS, "lister", body, false)).await;
@@ -17099,13 +17139,14 @@ async fn a_setting_that_applies_goes_back_to_the_list_saying_what_it_set() {
     let (_, _, html) = pilot.send(get(LISTINGS, Some("lister; corten-zone=Mars/Olympus"))).await;
     assert!(html.contains(r#"name="zone" value="America/New_York""#), "{html}");
     // A day without the form's zone did not come from this page.
-    let unzoned = &format!("intent=disable-listing-availability&availableAgainOn=2026-11-02&attempt={}", new_attempt());
+    let unzoned =
+        &format!("intent=disable-listing-availability&scope=both&availableAgainOn=2026-11-02&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", unzoned, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("did not say which time zone"), "{html}");
     // The away window and the capacity, each saying what it set for the read that catches up.
     let body = &format!(
-        "intent=schedule-away-window&awayWindowReasonCategory=audit&awayWindowStartsOn=2026-12-01&awayWindowEndsOn=\
+        "intent=schedule-away-window&scope=offers&awayWindowReasonCategory=audit&awayWindowStartsOn=2026-12-01&awayWindowEndsOn=\
          &zone=America%2FChicago&attempt={}",
         new_attempt()
     );
@@ -17119,6 +17160,12 @@ async fn a_setting_that_applies_goes_back_to_the_list_saying_what_it_set() {
         "{to}"
     );
     assert!(!to.contains("awayWindowEndsAt"), "an indefinite window: {to}");
+    assert!(to.contains("&awayScope=offers"), "{to}");
+    let scheduled = sent_to(&pilot, "/api/marketplace/account/listing-availability/away-window");
+    assert_eq!(
+        scheduled,
+        [json!({ "scope": "offers", "reasonCategory": "audit", "startsAt": "2026-12-01T06:00:00.000Z", "endsAt": "" })]
+    );
     for (body, action) in [
         ("intent=cancel-away-window", "settingsAction=cancel-away-window"),
         ("intent=set-order-capacity&maxOpenOrders=12", "settingsAction=set-order-capacity&maxOpenOrders=12"),
@@ -17128,7 +17175,19 @@ async fn a_setting_that_applies_goes_back_to_the_list_saying_what_it_set() {
         let (status, headers, _) =
             pilot.send(post(LISTINGS, "lister", &format!("{body}&attempt={}", new_attempt()), false)).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-        assert!(headers[header::LOCATION].to_str().unwrap().contains(action), "{body}: {:?}", headers[header::LOCATION]);
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.contains(action), "{body}: {to}");
+        // Saved, so the page's forms take the next change without another step, and post to the list
+        // that no longer names this one.
+        let (_, _, html) = pilot.send(get(to, Some("lister"))).await;
+        assert!(text(&html).contains("Your change is saved.") && !html.contains("Make another change"), "{body}: {html}");
+        assert!(html.contains(r#"value="set-order-capacity""#) && !html.contains(" disabled>"), "{body}: {html}");
+        assert!(!html.contains("listingRecovery="), "{body}: {html}");
+        // One posted to the address that still names it is not sent, and the page says so.
+        let next = format!("intent=set-order-capacity&maxOpenOrders=7&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(to, "lister", &next, false)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(text(&html).contains("Your latest change wasn&#39;t made"), "{body}: {html}");
     }
     let writes: Vec<String> =
         list_calls(&pilot, "/api/marketplace/account/").into_iter().filter(|c| !c.starts_with("GET")).collect();
@@ -17158,6 +17217,9 @@ async fn a_setting_that_applies_goes_back_to_the_list_saying_what_it_set() {
     // Each was prepared with its fields in marketplace's names.
     let prepared = preparations(&pilot);
     assert!(prepared.iter().any(|p| p["intent"] == "set-order-capacity" && p["fields"] == json!({ "maxOpenOrders": "12" })));
+    // Marketplace compares a change with its preparation, so what it covers is in both.
+    let covers = |intent: &str, scope: &str| prepared.iter().any(|p| p["intent"] == intent && p["fields"]["scope"] == scope);
+    assert!(covers("disable-listing-availability", "both") && covers("schedule-away-window", "offers"), "{prepared:?}");
     assert!(prepared.iter().all(|p| p["listingId"].is_null() && p["listingIds"] == json!([])), "{prepared:?}");
     // The zone that is not one resent the second form, so it is that form's attempt again.
     assert_eq!(keys[1], keys[2], "{keys:?}");
@@ -17179,11 +17241,35 @@ async fn a_setting_refused_is_the_list_again_with_the_words_by_its_field() {
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let page = text(&html);
-    assert!(page.contains("Choose a reason for the away window."), "{page}");
+    assert!(page.contains("Choose a reason for your time away."), "{page}");
+    assert!(
+        page.contains("Choose what your time away covers.") && html.contains("away-form-scope-error"),
+        "never assumed: {page}"
+    );
+    assert_eq!(page.matches("Choose what your time away covers.").count(), 1, "by the form that was sent alone: {page}");
     assert!(page.contains("Enter a date as YYYY-MM-DD."), "the end that is not a day: {page}");
     assert!(html.contains(r#"name="awayWindowStartsOn" value="2026-12-01""#), "the form as sent: {html}");
     assert!(html.contains(r#"name="zone" value="Asia/Tokyo""#), "drawn again in the zone it was drawn in: {html}");
     assert!(html.contains("awayWindowEndsOn-error") && !html.contains("awayWindowStartsOn-error"), "{html}");
+    // The other form with a scope, sent without one: by that form alone, and neither is assumed for it.
+    let body = &format!("intent=disable-listing-availability&attempt={}", new_attempt());
+    let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(text(&html).matches("Choose what your time away covers.").count(), 1, "{html}");
+    assert!(html.contains("disable-form-scope-error") && !html.contains("away-form-scope-error"), "{html}");
+    assert_eq!(chosen_scopes(&html), ["both"], "only the form that was not sent starts with one: {html}");
+    // Time away sent from a page drawn before it was scheduled, or began: there is no form to say it by.
+    for (session, words) in [
+        ("away_planned", "You already have time away scheduled. Cancel it before you schedule another."),
+        ("away_offers", "You&#39;re away now. End this time away before you schedule another."),
+    ] {
+        let body = &format!("intent=schedule-away-window&scope=both&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(LISTINGS, session, body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}");
+        assert!(!html.contains(r#"id="away-form""#), "{session}: {html}");
+        let notice = html.split("</h1>").nth(1).unwrap().split("<h3").next().unwrap();
+        assert!(text(notice).contains(words), "{session}: {html}");
+    }
     // An order capacity that is not a whole number of at least 1.
     let body = &format!("intent=set-order-capacity&maxOpenOrders=0&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
@@ -17197,10 +17283,29 @@ async fn a_setting_refused_is_the_list_again_with_the_words_by_its_field() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Enter a whole-number order capacity of at least 1."), "{html}");
     assert!(html.contains("maxOpenOrders-error"), "{html}");
-    let body = &format!("intent=disable-listing-availability&reasonCategory=bogus&attempt={}", new_attempt());
+    let body = &format!("intent=disable-listing-availability&scope=offers&reasonCategory=bogus&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(text(&html).contains("Choose a valid availability reason."), "{html}");
+    assert_eq!(chosen_scopes(&html), ["offers", "both"], "the form as sent, and the other as it starts: {html}");
+    // A day that has passed: the API says no more than that it is rejected, so the page says what to change.
+    for (fields, words, field) in [
+        (
+            "intent=disable-listing-availability&scope=both&availableAgainOn=2020-01-02",
+            "Choose a day after today.",
+            "availableAgainOn-error",
+        ),
+        (
+            "intent=schedule-away-window&scope=both&awayWindowReasonCategory=travel&awayWindowStartsOn=2020-01-02",
+            "We couldn&#39;t schedule this. It has to start after today",
+            "awayWindowStartsOn-error",
+        ),
+    ] {
+        let body = &format!("{fields}&zone=America%2FChicago&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(text(&html).contains(words) && html.contains(field), "{html}");
+    }
     // A Listing attempt the API refuses as sent before with other details
     // (`listingErrorContract`): marketplace's words, on the form, kept as a conflict.
     let body = &format!("intent=set-order-capacity&maxOpenOrders=999&attempt={}", new_attempt());
@@ -17245,10 +17350,40 @@ async fn while_a_setting_catches_up_the_list_shows_what_was_set() {
     let (status, _, html) = pilot.send(get(&to, Some("lister"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("Current cap: 9 open orders"), "{html}");
-    let to = format!("/account/listings?afterWrite={}&availabilityAction=disabled", receipt_at("43"));
-    let (_, _, html) = pilot.send(get(&to, Some("lister"))).await;
+    let away = |what: &str| format!("/account/listings?afterWrite={}&availabilityAction={what}", receipt_at("43"));
+    let (_, _, html) = pilot
+        .send(get(
+            &away("disabled&awayScope=offers&reasonCategory=travel&availableAgainAt=2026-11-20T05:00:00.000Z"),
+            Some("lister"),
+        ))
+        .await;
     let page = text(&html);
-    assert!(page.contains("Listings unavailable") && page.contains("Turn on listings"), "{page}");
+    assert!(page.contains("Your offers are hidden") && page.contains("Listings visible"), "{page}");
+    assert!(
+        page.contains("They come back on Nov 20, 2026, 12:00 AM EST. Reason: Travel.") && page.contains("End time away"),
+        "{page}"
+    );
+    // Listings are what an address from before the choice means.
+    let (_, _, html) = pilot.send(get(&away("disabled"), Some("lister"))).await;
+    let page = text(&html);
+    assert!(page.contains("Your listings are hidden") && page.contains("Offers visible"), "{page}");
+    // Narrowed to one side with no new date, that side keeps the return it had and the other is back.
+    let (_, _, html) = pilot.send(get(&away("disabled&awayScope=listings"), Some("away_both"))).await;
+    let page = text(&html);
+    assert!(page.contains("You planned to be back on Nov 12, 2026.") && page.contains("Offers visible"), "{page}");
+    // A new date replaces the one it had.
+    let (_, _, html) =
+        pilot.send(get(&away("disabled&awayScope=listings&availableAgainAt=2026-12-20T05:00:00.000Z"), Some("away_both"))).await;
+    let page = text(&html);
+    assert!(page.contains("They come back on Dec 20, 2026, 5:00 AM UTC") && !page.contains("Nov 12, 2026"), "{page}");
+    // Going away now cancels the time away that was scheduled.
+    let (_, _, html) = pilot.send(get(&away("disabled&awayScope=listings"), Some("away_planned"))).await;
+    let page = text(&html);
+    assert!(page.contains("Your listings are hidden"), "{page}");
+    assert!(!page.contains("Dec 1, 2026") && !page.contains("Cancel scheduled time away"), "{page}");
+    let (_, _, html) = pilot.send(get(&away("enabled"), Some("away_both"))).await;
+    let page = text(&html);
+    assert!(page.contains("You&#39;re not away") && !page.contains("End time away"), "{page}");
     // The metrics and the open orders never wait for a write, and their failure shows them
     // unavailable, not the page's error.
     let (status, _, html) = pilot.send(get(LISTINGS, Some("lookout"))).await;
@@ -17262,6 +17397,89 @@ async fn while_a_setting_catches_up_the_list_shows_what_was_set() {
 fn sent_to(pilot: &Pilot, path: &str) -> Vec<Value> {
     let calls = pilot.stand.calls.lock().unwrap();
     calls.iter().filter(|c| c.path == path).map(|c| serde_json::from_str(&c.body).unwrap_or_default()).collect()
+}
+
+/// The time away choices that are checked, in the page's order.
+fn chosen_scopes(html: &str) -> Vec<&str> {
+    html.split(r#"name="scope" value=""#)
+        .skip(1)
+        .filter_map(|rest| {
+            let (scope, rest) = rest.split_once('"')?;
+            rest.split_once('>')?.0.contains(" checked").then_some(scope)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn time_away_says_which_side_is_hidden_until_when_and_ends_from_either() {
+    let pilot = Pilot::new().await;
+    // Not away: both are chosen to start with, and nothing says that something ends.
+    let (_, _, html) = pilot.send(get(LISTINGS, Some("lister"))).await;
+    let page = text(&html);
+    assert_eq!(chosen_scopes(&html), ["both", "both"], "{html}");
+    assert!(page.contains("Time away &amp; order capacity You&#39;re not away"), "{page}");
+    assert!(!page.contains("End time away") && !html.contains(r#"value="enable-listing-availability""#), "{page}");
+    // Offers alone: the listings stay up, and time away can still be ended. The form starts as it is.
+    let (_, _, html) = pilot.send(get(LISTINGS, Some("away_offers"))).await;
+    let page = text(&html);
+    for words in [
+        "Your offers are hidden",
+        "Listings visible Buyers can see your active listings.",
+        "Offers away Sellers can&#39;t see or accept the offers you&#39;ve made, and you can&#39;t make new ones. They come back on Nov 9, 2026, 6:00 AM UTC. Reason: Travel.",
+        "End time away",
+        "leaving the date blank keeps the return date it has now",
+        "You&#39;re away now. End this time away before you schedule another.",
+        "No cap set",
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    // Nothing tells the account when offers alone come back.
+    assert!(!page.contains("notify you") && !page.contains("Remove cap"), "{page}");
+    assert_eq!(chosen_scopes(&html), ["offers"], "no second form while away: {html}");
+    assert!(html.contains(r#"name="availableAgainOn" value="2026-11-09""#), "{html}");
+    let day = html.split(r#"name="availableAgainOn""#).nth(1).unwrap().split_once('>').unwrap().0;
+    assert!(day.contains(r#"aria-describedby="away-keep-date""#) && html.contains(r#"id="away-keep-date""#), "{html}");
+    // Listings alone, for a seller whose day starts on the day before in UTC: the form keeps their day.
+    let (_, _, html) = pilot.send(get(LISTINGS, Some("away_listings; corten-zone=Asia/Tokyo"))).await;
+    let page = text(&html);
+    assert!(page.contains("They come back on Nov 2, 2026, 12:00 AM") && page.contains("and we&#39;ll notify you."), "{page}");
+    assert!(html.contains(r#"name="availableAgainOn" value="2026-11-02""#), "{html}");
+    assert_eq!(chosen_scopes(&html), ["listings"], "{html}");
+    // Both, one with a day only the seller keeps, the other with none.
+    let (_, _, html) = pilot.send(get(LISTINGS, Some("away_both"))).await;
+    let page = text(&html);
+    for words in [
+        "Your listings and offers are hidden",
+        "You planned to be back on Nov 12, 2026. They stay hidden until you end your time away. Reason: Audit.",
+        "you can&#39;t make new ones. They stay hidden until you end your time away. End time away",
+    ] {
+        assert!(page.contains(words), "{words}: {page}");
+    }
+    assert_eq!(chosen_scopes(&html), ["both"], "{html}");
+    assert_eq!(html.matches(r#"value="enable-listing-availability""#).count(), 1, "one button ends both: {html}");
+    // Scheduled: what it covers and that it has no end, with Cancel and no second schedule.
+    let (_, _, html) = pilot.send(get(LISTINGS, Some("away_planned"))).await;
+    let page = text(&html);
+    assert!(
+        page.contains(
+            "Only offers you&#39;ve made Hidden from Dec 1, 2026, 6:00 AM UTC until you end your time away. Reason: Travel. Cancel scheduled time away"
+        ),
+        "{page}"
+    );
+    assert!(page.contains("Time away is scheduled") && !html.contains(r#"value="schedule-away-window""#), "{page}");
+    // While it catches up, what was scheduled, with its end and the notice listings have.
+    let to = format!(
+        "/account/listings?afterWrite={}&settingsAction=schedule-away-window&awayScope=both&awayWindowReasonCategory=other&awayWindowStartsAt=2026-12-01T05:00:00.000Z&awayWindowEndsAt=2026-12-08T05:00:00.000Z",
+        receipt_at("43")
+    );
+    let (_, _, html) = pilot.send(get(&to, Some("lister"))).await;
+    let page = text(&html);
+    assert!(
+        page.contains(
+            "Listings and offers you&#39;ve made Hidden from Dec 1, 2026, 12:00 AM EST until Dec 8, 2026, 12:00 AM EST. Reason: Other. We&#39;ll notify you when your listings come back."
+        ),
+        "{page}"
+    );
 }
 
 const RETRY: &str = "/api/marketplace/account/listings/batch/retry";
@@ -17340,6 +17558,12 @@ async fn pause_selected_prepares_the_checked_listings_as_one_change_and_the_list
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(text(&html).contains("We couldn&#39;t confirm your change yet."), "{html}");
     assert_eq!(sent_to(&pilot, RETRY).len(), 2);
+    // One that applied to every listing leaves nothing to do, so the next can be made from the same page.
+    let body = format!("intent=bulk-pause-listings&attempt={}&listingIds=lst_active", new_attempt());
+    let (_, headers, _) = pilot.send(post(LISTINGS, "lister", &body, false)).await;
+    let (_, _, html) = pilot.send(get(headers[header::LOCATION].to_str().unwrap(), Some("lister"))).await;
+    assert!(text(&html).contains("Your change is saved. Charizard: changed"), "{html}");
+    assert!(html.contains(r#"value="bulk-pause-listings">"#) && !html.contains("listingRecovery="), "{html}");
 }
 
 #[tokio::test]

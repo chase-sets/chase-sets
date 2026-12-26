@@ -478,7 +478,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await expect(health).toHaveCSS("flex-direction", "column");
   await expect(health).toHaveCSS("display", "flex");
   await expect(health.getByRole("link")).toHaveCount(4);
-  await expect(page.locator("summary").filter({ hasText: "Listings available" })).toBeVisible();
+  await expect(page.locator("summary").filter({ hasText: "You're not away" })).toBeVisible();
   await expect(page.locator('[name="listingIds"]')).toHaveCount(2);
   if (js) await capture(page, "listings", theme);
   if (js && (width === 390 || width === 1280)) await audit(page, page.locator("main"), theme);
@@ -608,6 +608,47 @@ async function seller(width, theme, js, forcedColors = "none") {
   await page.getByRole("button", { name: "Set capacity" }).click();
   await expect(page).toHaveURL(/settingsAction=set-order-capacity&maxOpenOrders=12/);
   await expect(page.getByLabel("Maximum open orders")).toBeVisible();
+  // Time away covers what the seller chooses, and both to start with. What was chosen is on the address.
+  const away = page.locator("[data-time-away]");
+  const start = away.locator("form").filter({ has: page.getByRole("button", { name: "Start time away" }) });
+  await expect(start.getByRole("radio", { name: "Listings and offers you've made" })).toBeChecked();
+  await start.getByText("Only offers you've made", { exact: true }).click();
+  await expect(start.getByRole("radio", { name: "Only offers you've made" })).toBeChecked();
+  if (width < 600) {
+    const short = await away
+      .locator("input:not([type=hidden]), select, button")
+      .evaluateAll((controls) =>
+        controls
+          .map(
+            (control) => (control.type === "radio" ? control.closest("label") : control).getBoundingClientRect().height,
+          )
+          .filter((height) => height < 40),
+      );
+    assert.deepEqual(short, [], "time away's controls are at least 40px tall");
+  }
+  if (js) await capture(page, "time-away", theme);
+  if (js && (width === 390 || width === 1280)) await audit(page, away, theme);
+  const [reason, day] = await Promise.all(
+    ["select", "input[type=date]"].map((control) => start.locator(control).boundingBox()),
+  );
+  assert.ok(Math.abs(reason.height - day.height) <= 1, `a date is drawn like the select beside it at ${width}`);
+  if (width === 1280) assert.ok(Math.abs(reason.y - day.y) <= 1, "the reason and the day share a line");
+  await start.getByRole("button", { name: "Start time away" }).click();
+  await expect(page).toHaveURL(/availabilityAction=disabled.*&awayScope=offers/);
+  for (const [session, note, words] of [
+    ["away_offers", "Your offers are hidden", "They come back on Nov 9, 2026"],
+    ["away_both", "Your listings and offers are hidden", "You planned to be back on Nov 12, 2026."],
+    ["away_planned", "Time away is scheduled", "Hidden from Dec 1, 2026"],
+  ]) {
+    await account(session);
+    await visit(page, "/account/listings");
+    await expect(away.locator("summary").filter({ hasText: note })).toBeVisible();
+    await expect(away).toContainText(words);
+    await expect(away.getByRole("button", { name: "End time away" })).toHaveCount(session === "away_planned" ? 0 : 1);
+    if (js) await capture(page, session.replace("away_", "time-away-"), theme);
+    if (js && width === 390) await audit(page, away, theme);
+  }
+  await account("lister");
   if (width < 600) {
     await account("shop_floor");
     await visit(page, imports);

@@ -418,6 +418,7 @@ pub const SELLER_LISTING: &[Component] = &[
     ListingRecoveryNotice,
     Fold,
     platform::ui::dialog::Dialog,
+    platform::ui::radio_group::RadioGroup,
     platform::ui::select::Select,
     NewListingPage,
 ];

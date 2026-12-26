@@ -130,6 +130,7 @@ input[type="tel"],
 input[type="number"],
 input[type="url"],
 input[type="password"],
+input[type="date"],
 select,
 textarea {
   /* The kit's controls read these, so its Select matches the text fields beside it. */
@@ -143,6 +144,11 @@ textarea {
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
+  /* The page's line height would make a date taller than a text field, and both taller than a select. */
+  line-height: 1.25rem;
+}
+textarea {
+  line-height: inherit;
 }
 input[aria-invalid="true"] {
   border-color: var(--color-danger);

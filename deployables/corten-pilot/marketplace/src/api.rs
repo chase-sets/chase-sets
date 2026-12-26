@@ -6817,6 +6817,11 @@ impl ListingRecovery {
         matches!(self.phase, RecoveryPhase::Conflict | RecoveryPhase::FailedSafe)
     }
 
+    /// Whether the recorded change applied to everything it was for, so nothing of it is left to do.
+    pub fn saved(&self) -> bool {
+        self.identity.is_some() && self.phase == RecoveryPhase::Succeeded
+    }
+
     /// Whether the page's changes are off while it shows this (`ListingRecoveryScope`'s
     /// `blocked`): nothing is confirmed, or a recorded change has no form to enter again.
     pub fn blocks(&self) -> bool {
@@ -7176,23 +7181,75 @@ struct FeeLockReport {
     items: Vec<FeeLockRow>,
 }
 
-/// Whether the account's listings are on, and its away window (`MarketplaceSellerListingAvailability`).
+/// What an account's time away covers (Marketplace's `AwayScope`): its listings, the offers it has
+/// made as a buyer, or both. Each side is on or away by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AwayScope {
+    /// What Marketplace reads when nothing is said: time away from before offers had one.
+    #[default]
+    Listings,
+    Offers,
+    Both,
+}
+
+impl AwayScope {
+    pub const ALL: [AwayScope; 3] = [AwayScope::Both, AwayScope::Listings, AwayScope::Offers];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AwayScope::Listings => "listings",
+            AwayScope::Offers => "offers",
+            AwayScope::Both => "both",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|scope| scope.as_str() == name)
+    }
+
+    pub fn listings(self) -> bool {
+        self != AwayScope::Offers
+    }
+
+    pub fn offers(self) -> bool {
+        self != AwayScope::Listings
+    }
+}
+
+/// Whether the account's listings and its offers are on, and the time away it has scheduled
+/// (`MarketplaceSellerListingAvailability`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Availability {
-    /// `available` or `unavailable`.
+    /// The listings: `available` or `unavailable`.
     pub status: String,
     pub disabled_reason_category: Option<String>,
     pub available_again_on: Option<String>,
     pub available_again_at: Option<String>,
+    /// The offers the account has made: `available` or `unavailable`.
+    #[serde(default)]
+    pub offers_status: String,
+    #[serde(default)]
+    pub offers_reason_category: Option<String>,
+    #[serde(default)]
+    pub offers_available_again_at: Option<String>,
     /// The pending away window's start; none when no window is scheduled.
     pub away_window_starts_at: Option<String>,
     pub away_window_ends_at: Option<String>,
     pub away_window_reason_category: Option<String>,
+    #[serde(default)]
+    pub away_window_scope: AwayScope,
 }
 
 impl Availability {
-    pub fn available(&self) -> bool {
-        self.status != "unavailable"
+    /// What is away now, if anything is.
+    pub fn away(&self) -> Option<AwayScope> {
+        match (self.status == "unavailable", self.offers_status == "unavailable") {
+            (true, true) => Some(AwayScope::Both),
+            (true, false) => Some(AwayScope::Listings),
+            (false, true) => Some(AwayScope::Offers),
+            (false, false) => None,
+        }
     }
 }
 
@@ -7238,16 +7295,19 @@ struct OpenOrders {
 /// The account-wide listing settings marketplace's list of listings changes (its intents).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SellerSetting {
-    /// Turn listings off: the reason, the date they come back and that date's start in the
-    /// seller's time zone (empty when the page's script did not run: the date is then only shown).
+    /// Start time away, or change it: what it covers (a side it leaves out comes back on), the
+    /// reason, the date it ends and that date's start in the seller's time zone.
     Disable {
+        scope: AwayScope,
         reason: String,
         on: String,
         at: String,
     },
+    /// End time away, for whatever it covers.
     Enable,
-    /// An away window from `starts_at` to `ends_at` (none: until turned back on).
+    /// Time away from `starts_at` to `ends_at` (none: until the seller ends it).
     Schedule {
+        scope: AwayScope,
         reason: String,
         starts_at: String,
         ends_at: String,
@@ -7307,16 +7367,16 @@ impl SellerListingList for Caller<'_> {
         let availability = format!("{ACCOUNT}/listing-availability");
         let capacity = format!("{ACCOUNT}/order-capacity");
         let (method, path, body) = match setting {
-            SellerSetting::Disable { reason, on, at } => (
+            SellerSetting::Disable { scope, reason, on, at } => (
                 Method::POST,
                 format!("{availability}/disable"),
-                json!({ "reasonCategory": reason, "availableAgainOn": on, "availableAgainAt": at }),
+                json!({ "scope": scope, "reasonCategory": reason, "availableAgainOn": on, "availableAgainAt": at }),
             ),
             SellerSetting::Enable => (Method::POST, format!("{availability}/enable"), json!({})),
-            SellerSetting::Schedule { reason, starts_at, ends_at } => (
+            SellerSetting::Schedule { scope, reason, starts_at, ends_at } => (
                 Method::POST,
                 format!("{availability}/away-window"),
-                json!({ "reasonCategory": reason, "startsAt": starts_at, "endsAt": ends_at }),
+                json!({ "scope": scope, "reasonCategory": reason, "startsAt": starts_at, "endsAt": ends_at }),
             ),
             SellerSetting::CancelWindow => (Method::DELETE, format!("{availability}/away-window"), serde_json::Value::Null),
             SellerSetting::Capacity(max) => (Method::POST, capacity, json!({ "maxOpenOrders": max })),

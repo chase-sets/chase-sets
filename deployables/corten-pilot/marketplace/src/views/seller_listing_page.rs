@@ -219,7 +219,7 @@ fn Said<'a>(t: SellerListingMsg, p: Pilot, r: ListingRecoveryMsg, id: &'a str, s
     html! {
         <div class={Notes} role="status" aria-live="polite">
             if let Some(recovery) = open {
-                <ListingRecoveryNotice t={r} recovery={recovery} names={&[]} here={&here} clear={&clear} />
+                <ListingRecoveryNotice t={r} recovery={recovery} names={&[]} here={&here} clear={Some(clear.as_str())} />
             }
             if let Some(saved) = saved {
                 <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}><strong>{saved}</strong></Alert>
