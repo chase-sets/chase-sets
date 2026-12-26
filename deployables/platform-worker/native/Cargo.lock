@@ -712,6 +712,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-ebay-listing-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-setup-check-runner",
+ "chase-sets-channels-ebay-setup-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-channels-outbound-operations-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "form_urlencoded",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "unicode-normalization",
+ "zeroize",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-orders-runner"
 version = "0.1.0"
 dependencies = [
@@ -734,6 +757,20 @@ name = "chase-sets-channels-ebay-receipt-expiry-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-setup-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-setup-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -2730,6 +2767,7 @@ dependencies = [
  "chase-sets-channels-ebay",
  "chase-sets-channels-ebay-credential-refresh-runner",
  "chase-sets-channels-ebay-deletion-consumer-runner",
+ "chase-sets-channels-ebay-listing-check-runner",
  "chase-sets-channels-ebay-orders-runner",
  "chase-sets-channels-ebay-receipt-expiry-runner",
  "chase-sets-channels-ebay-setup-runner",

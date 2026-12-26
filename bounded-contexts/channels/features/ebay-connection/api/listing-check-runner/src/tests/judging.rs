@@ -1,0 +1,472 @@
+//! A card eBay does not have yet, as `new-listing.test.ts` has it.
+use super::{Asked, IDS_TS, Reply, asking, nothing_found, replies};
+use crate::{
+    condition::Condition,
+    draft::{self, Found, offers, publish, save},
+    judge::{Facts, New, Scope, judge},
+    matching::{Assignment, Link},
+};
+use chase_sets_channels_desired_state_runner::compose::{Connection, Listing, Quantity, Settings};
+use chase_sets_channels_ebay_setup_runner::{Chosen, Pair, Selection};
+use chase_sets_channels_outbound_operations_runner::offer::Refusal;
+use serde_json::{Value, json};
+
+const RAW: [(&str, &str); 2] = [
+    ("dim_seed_form", "chc_seed_form_raw"),
+    ("dim_seed_condition", "chc_seed_condition_excellent"),
+];
+const SLAB: [(&str, &str); 3] = [
+    ("dim_seed_form", "chc_seed_form_graded"),
+    ("dim_seed_grading_company", "chc_seed_grading_company_psa"),
+    ("dim_seed_grade", "chc_seed_grade_mint_9"),
+];
+const PHOTO: &str = "https://photos.example/1.webp";
+
+fn scope() -> Scope {
+    let chosen = |id: &str| Chosen {
+        id: id.into(),
+        fingerprint: String::new(),
+    };
+    let policy = |kind: &str| (kind.to_owned(), chosen(&format!("{kind}-1")));
+    Scope {
+        connection: Connection {
+            id: "conn".into(),
+            account: "acc".into(),
+            provider: "ebay".into(),
+            active: true,
+        },
+        settings: Settings::default(),
+        setup: Selection {
+            connection: "conn".into(),
+            generation: 1,
+            policies: ["fulfillment", "payment", "return"].map(policy).into(),
+            locations: vec![Pair {
+                storage: "storage-1".into(),
+                location: chosen("warehouse-1"),
+            }],
+        },
+        scan: nothing_found(),
+    }
+}
+
+fn choose(listing: &mut Listing, options: &[(&str, &str)]) {
+    let named = |(id, option): &(&str, &str)| json!({ "dimensionId": id, "optionId": option });
+    listing.options = options.iter().map(named).collect();
+    let mut pairs: Vec<_> = options
+        .iter()
+        .map(|(id, it)| format!("{id}:{it}"))
+        .collect();
+    pairs.sort_unstable();
+    listing.option_key = pairs.join("|");
+}
+
+fn facts(change: impl FnOnce(&mut Facts)) -> Facts {
+    let mut listing = Listing {
+        revision: 7,
+        status: "active".into(),
+        pause: None,
+        available: true,
+        catalog_item: "cat-1".into(),
+        options: Value::Null,
+        option_key: String::new(),
+        categories: vec!["ctg_seed_singles".into()],
+        texts: ["Dragonite 4/62", "Fossil Holofoil Rare", "Excellent"].map(|t| Some(t.into())),
+        graded: None,
+        price: Some(("20.00".into(), "USD".into())),
+        quantity: Quantity::Units(3),
+    };
+    choose(&mut listing, &RAW);
+    let mut facts = Facts {
+        listing_id: "listing-synthetic".into(),
+        listing,
+        item_id: "itm_01-A".into(),
+        storage: Some("storage-1".into()),
+        products: vec!["567".into()],
+    };
+    change(&mut facts);
+    facts
+}
+
+fn ready(change: impl FnOnce(&mut Facts)) -> New {
+    judge(&scope(), &facts(change)).unwrap()
+}
+
+fn card() -> New {
+    ready(|_| {})
+}
+
+fn graded(certificate: &Value) -> New {
+    ready(|it| {
+        choose(&mut it.listing, &SLAB);
+        it.listing.graded = Some(json!({
+            "gradingCompany": "PSA",
+            "grade": "9",
+            "certificationNumber": certificate,
+            "population": null,
+            "conditionDescriptors": [],
+        }));
+    })
+}
+
+fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = |(a, b): &(&str, &str)| ((*a).to_owned(), (*b).to_owned());
+    pairs.iter().map(owned).collect()
+}
+
+#[test]
+fn a_card_is_described_from_what_chase_sets_knows() {
+    let known = New {
+        sku: "itm01A".into(),
+        title: "Dragonite 4/62 Fossil Holofoil Rare".into(),
+        description: "<p>Dragonite 4/62</p><p>Fossil Holofoil Rare</p><p>Excellent</p>".into(),
+        game: "Pok\u{e9}mon TCG",
+        card: "Dragonite".into(),
+        number: Some("4/62".into()),
+        condition: Condition {
+            condition: "USED_VERY_GOOD".into(),
+            descriptors: pairs(&[("40001", "400015")]),
+        },
+        certificate: None,
+        quantity: 3,
+        price: 2_000,
+        location: "warehouse-1".into(),
+        policies: ["fulfillment-1", "payment-1", "return-1"].map(str::to_owned),
+    };
+    assert_eq!(card(), known);
+}
+
+#[test]
+fn a_slab_names_its_grade_and_a_certificate_that_identifies_it() {
+    let slab = graded(&json!(" 1234 5678 "));
+    assert_eq!(slab.title, "PSA 9 Dragonite 4/62 Fossil Holofoil Rare");
+    assert_eq!(slab.condition.condition, "LIKE_NEW");
+    assert_eq!(
+        slab.condition.descriptors,
+        pairs(&[("27501", "275010"), ("27502", "275022")])
+    );
+    assert_eq!(slab.certificate.as_deref(), Some("12345678"));
+    for unknown in [Value::Null, json!("N/A"), json!("1".repeat(31))] {
+        assert_eq!(graded(&unknown).certificate, None, "{unknown}");
+    }
+    let longest = graded(&json!("1".repeat(30)));
+    assert_eq!(longest.certificate, Some("1".repeat(30)));
+}
+
+#[test]
+fn the_sellers_own_price_rule_is_followed() {
+    let mut scope = scope();
+    scope.settings.percent = Some(10);
+    let listing = judge(&scope, &facts(|_| {})).unwrap();
+    assert_eq!(listing.price, 2_200);
+}
+
+#[test]
+fn a_long_title_keeps_whole_words_and_names_are_shown_as_text() {
+    let named = |name: String, subtitle: &str| {
+        let subtitle = Some(subtitle.to_owned());
+        ready(|it| {
+            it.listing.texts[0] = Some(name);
+            it.listing.texts[1] = subtitle;
+        })
+    };
+    let sea = "Okina of the Hidden Sea ".repeat(3);
+    let long = named(format!("{sea}12"), "Fire & <Ice>");
+    assert_eq!(long.title, format!("{sea}12 Fire"));
+    assert_eq!(
+        long.card,
+        "Okina of the Hidden Sea Okina of the Hidden Sea Okina of the"
+    );
+    assert_eq!(long.number.as_deref(), Some("12"));
+    let shown = "<p>Fire &#38; &#60;Ice&#62;</p>";
+    assert!(long.description.contains(shown), "{}", long.description);
+
+    let plain = named("Dragonite".into(), "");
+    assert_eq!((plain.card.as_str(), plain.number), ("Dragonite", None));
+    assert_eq!(plain.title, "Dragonite");
+    assert_eq!(plain.description, "<p>Dragonite</p><p>Excellent</p>");
+
+    // One word alone is cut where it has to be, counted as JavaScript counts.
+    let word = named("\u{1f409}".repeat(41), "");
+    assert_eq!(word.title, "\u{1f409}".repeat(40));
+    let odd = named(format!("a{}", "\u{1f409}".repeat(41)), "");
+    assert_eq!(odd.title, format!("a{}\u{fffd}", "\u{1f409}".repeat(39)));
+}
+
+#[test]
+fn a_card_is_listed_under_the_game_catalog_files_it_under() {
+    let games = [
+        (
+            "ctg_seed_singles",
+            "ctg_seed_pokemon_tcg",
+            "Pok\u{e9}mon TCG",
+        ),
+        (
+            "ctg_seed_magic_card_prints",
+            "ctg_seed_magic_the_gathering",
+            "Magic: The Gathering",
+        ),
+        (
+            "ctg_seed_yugioh_card_prints",
+            "ctg_seed_yugioh",
+            "Yu-Gi-Oh! TCG",
+        ),
+        (
+            "ctg_seed_one_piece_card_prints",
+            "ctg_seed_one_piece_card_game",
+            "One Piece CCG",
+        ),
+        (
+            "ctg_seed_lorcana_card_prints",
+            "ctg_seed_lorcana",
+            "Disney Lorcana",
+        ),
+    ];
+    for (prints, whole, game) in games {
+        for category in [prints, whole] {
+            assert!(IDS_TS.contains(&format!("\"{category}\"")), "{category}");
+            let listed = ready(|it| {
+                it.listing.categories = vec!["another".into(), category.into()];
+            });
+            assert_eq!(listed.game, game);
+        }
+    }
+}
+
+fn refused(what: &str, scope: &Scope, change: impl FnOnce(&mut Facts)) {
+    assert_eq!(judge(scope, &facts(change)), None, "{what}");
+}
+
+#[test]
+fn a_card_the_seller_has_to_look_at_is_left() {
+    let within = |change: fn(&mut Scope)| {
+        let mut scope = scope();
+        change(&mut scope);
+        scope
+    };
+    let same = |_: &mut Facts| {};
+    let held = within(|it| it.scan.held_items = vec!["itm_01-A".into()]);
+    refused("a held item", &held, same);
+    let held = within(|it| it.scan.held_products = vec!["567".into()]);
+    refused("a held product", &held, same);
+    for managed in [false, true] {
+        let mut known = scope();
+        known.scan.assigned = vec![Assignment {
+            link: Link {
+                connection_id: "conn".into(),
+                binding_id: "seller".into(),
+                channel_listing_id: "cl".into(),
+                listing_id: "listing-synthetic".into(),
+                inventory_item_id: "itm_01-A".into(),
+                external_listing_id: "123".into(),
+                external_offer_id: "900".into(),
+                variation: "a".repeat(64),
+            },
+            managed,
+        }];
+        refused("one it is already sold by", &known, same);
+    }
+    let left = within(|it| it.settings.excluded = vec!["listing-synthetic".into()]);
+    refused("left out", &left, same);
+    let left = within(|it| it.settings.categories = Some(vec!["another".into()]));
+    refused("a category left out", &left, same);
+
+    let all = &scope();
+    refused("sealed", all, |it| choose(&mut it.listing, &[]));
+    refused("no game", all, |it| {
+        it.listing.categories = vec!["another".into()];
+    });
+    refused("an unknown condition", all, |it| {
+        let scale = ("dim_seed_condition", "another-scale");
+        choose(&mut it.listing, &[RAW[0], scale]);
+    });
+    for (what, amount) in [
+        ("no price", None),
+        ("below eBay's least", Some(("0.98", "USD"))),
+        ("another currency", Some(("20.00", "EUR"))),
+    ] {
+        refused(what, all, |it| {
+            it.listing.price = amount.map(|(a, c)| (a.into(), c.into()));
+        });
+    }
+    let least = ready(|it| it.listing.price = Some(("0.99".into(), "USD".into())));
+    assert_eq!(least.price, 99);
+    refused("another storage", all, |it| {
+        it.storage = Some("storage-2".into())
+    });
+    refused("no storage", all, |it| it.storage = None);
+    refused("low stock", all, |it| {
+        it.listing.quantity = Quantity::Withheld
+    });
+    refused("sold out", all, |it| {
+        it.listing.quantity = Quantity::Units(0)
+    });
+    refused("paused", all, |it| {
+        it.listing.status = "paused".into();
+        it.listing.pause = Some("seller".into());
+    });
+    refused("no name", all, |it| it.listing.texts[0] = None);
+}
+
+/// Where a request went, without what every address starts with.
+fn path(asked: &Asked) -> String {
+    asked.line.replace("/sell/inventory/v1/", "")
+}
+
+fn refusing(status: u16, body: &Value) -> impl FnMut(&Asked) -> Reply {
+    move |_| Some((status, body.to_string()))
+}
+
+#[tokio::test]
+async fn the_item_is_stored_before_its_offer_and_nothing_sells_until_it_is_published() {
+    let listing = card();
+    let photos = json!([PHOTO]);
+    let answers = replies(vec![
+        (204, Value::Null),
+        (201, json!({ "offerId": "900" })),
+        (200, json!({ "listingId": "123" })),
+    ]);
+    let (came, asked) = asking(answers, async |ebay| {
+        let offer = save(ebay, "token", &listing, &photos, None).await;
+        let offer = offer.unwrap_or_else(|_| panic!("refused"));
+        let listed = publish(ebay, "token", &offer).await;
+        (offer, listed.unwrap_or_else(|_| panic!("refused")))
+    })
+    .await;
+    assert_eq!(came, ("900".into(), "123".into()));
+    let paths: Vec<_> = asked.iter().map(path).collect();
+    assert_eq!(
+        paths,
+        [
+            "PUT inventory_item/itm01A",
+            "POST offer",
+            "POST offer/900/publish"
+        ]
+    );
+    // The incumbent's member order, so both send the same text.
+    let item = concat!(
+        r#"{"availability":{"shipToLocationAvailability":{"quantity":3}},"#,
+        r#""condition":"USED_VERY_GOOD","conditionDescriptors":[{"name":"40001","values":["400015"]}],"#,
+        r#""product":{"title":"Dragonite 4/62 Fossil Holofoil Rare","#,
+        r#""description":"<p>Dragonite 4/62</p><p>Fossil Holofoil Rare</p><p>Excellent</p>","#,
+        r#""aspects":{"Game":["Pok"#,
+        "\u{e9}",
+        r#"mon TCG"],"Card Name":["Dragonite"],"Card Number":["4/62"]},"#,
+        r#""imageUrls":["https://photos.example/1.webp"]}}"#,
+    );
+    assert_eq!(asked[0].body, item);
+    let offer = concat!(
+        r#"{"sku":"itm01A","marketplaceId":"EBAY_US","format":"FIXED_PRICE","#,
+        r#""availableQuantity":3,"categoryId":"183454","merchantLocationKey":"warehouse-1","#,
+        r#""listingDuration":"GTC","pricingSummary":{"price":{"currency":"USD","value":"20.00"}},"#,
+        r#""listingPolicies":{"fulfillmentPolicyId":"fulfillment-1","paymentPolicyId":"payment-1","#,
+        r#""returnPolicyId":"return-1"}}"#,
+    );
+    assert_eq!(asked[1].body, offer);
+    assert_eq!(asked[2].body, "");
+    let language = "content-language: en-us";
+    assert!(
+        asked[0].head.to_lowercase().contains(language),
+        "{}",
+        asked[0].head
+    );
+}
+
+#[tokio::test]
+async fn the_draft_an_earlier_try_left_is_changed_and_a_slab_states_its_certificate() {
+    let slab = graded(&json!("12345678"));
+    let photos = json!([PHOTO]);
+    let answers = replies(vec![(204, Value::Null), (204, Value::Null)]);
+    let (offer, asked) = asking(answers, async |ebay| {
+        save(ebay, "token", &slab, &photos, Some("901")).await.ok()
+    })
+    .await;
+    assert_eq!(offer.as_deref(), Some("901"));
+    let paths: Vec<_> = asked.iter().map(path).collect();
+    assert_eq!(paths, ["PUT inventory_item/itm01A", "PUT offer/901"]);
+    assert_eq!(
+        asked[0].json()["conditionDescriptors"],
+        json!([
+            { "name": "27501", "values": ["275010"] },
+            { "name": "27502", "values": ["275022"] },
+            { "name": "27503", "additionalInfo": "12345678" },
+        ])
+    );
+    let terms = asked[1].json();
+    assert_eq!(
+        (terms.get("sku"), &terms["categoryId"]),
+        (None, &json!("183454"))
+    );
+}
+
+#[tokio::test]
+async fn ebays_own_words_are_passed_on_when_it_refuses() {
+    let error = json!({ "errorId": 25002, "message": "Short", "longMessage": "Add a set name." });
+    let body = json!({ "errors": [error] });
+    let photos = json!([PHOTO]);
+    let (came, asked) = asking(refusing(400, &body), async |ebay| {
+        save(ebay, "token", &card(), &photos, None).await
+    })
+    .await;
+    let Err(refused) = came else {
+        panic!("not refused");
+    };
+    assert!(refused.refusal == Refusal::Validation && !refused.passing());
+    assert_eq!(refused.said.as_deref(), Some("Add a set name."));
+    assert_eq!(asked.len(), 1);
+
+    let body = json!({});
+    let (came, asked) = asking(refusing(500, &body), async |ebay| {
+        publish(ebay, "token", "900").await
+    })
+    .await;
+    // What was published is unknown then, and nobody asks twice here.
+    assert!(came.is_err_and(|refused| refused.passing()));
+    assert_eq!(asked.len(), 1);
+}
+
+#[tokio::test]
+async fn a_partial_answer_is_never_taken_for_no_offers() {
+    let read = async |status: u16, body: Value| {
+        let (came, asked) = asking(refusing(status, &body), async |ebay| {
+            offers(ebay, "token", "itm01A").await
+        })
+        .await;
+        assert_eq!(
+            asked.iter().map(path).collect::<Vec<_>>(),
+            ["GET offer?sku=itm01A"]
+        );
+        came
+    };
+    let offer = json!({
+        "offerId": "900",
+        "sku": "itm01A",
+        "marketplaceId": "EBAY_US",
+        "format": "FIXED_PRICE",
+    });
+    let live = json!({ "status": "PUBLISHED", "listing": { "listingId": "123" } });
+    let live = super::with(offer.clone(), &live);
+    let found = |listing: Option<&str>, managed_kind| Found {
+        offer: "900".into(),
+        listing: listing.map(str::to_owned),
+        published: listing.is_some(),
+        managed_kind,
+    };
+    let one = read(200, json!({ "total": 1, "offers": [live] })).await;
+    assert!(one.is_ok_and(|offers| offers == [found(Some("123"), true)]));
+    let auction = super::with(offer.clone(), &json!({ "format": "AUCTION" }));
+    assert_eq!(
+        draft::found(&json!({ "offers": [auction] }), "itm01A"),
+        Some(vec![found(None, false)])
+    );
+    let none = json!({ "errors": [{ "errorId": 25713, "message": "Not available" }] });
+    assert!(read(404, none).await.is_ok_and(|offers| offers.is_empty()));
+    let other = super::with(offer.clone(), &json!({ "sku": "other" }));
+    for partial in [
+        json!({}),
+        json!({ "total": 2, "offers": [offer] }),
+        json!({ "total": 1, "offers": [other] }),
+    ] {
+        let came = read(200, partial).await;
+        assert!(came.is_err_and(|refused| refused.refusal == Refusal::Unavailable));
+    }
+}
