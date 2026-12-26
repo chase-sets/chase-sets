@@ -954,7 +954,10 @@ async function panels(width, theme) {
     }
     await capture(page, name, theme);
     if (width >= 1024) {
-      const faint = await unreadableWhenHovered(page, page.locator("main"));
+      // An open dialog covers the rest of the page, so only its own buttons can be under a pointer.
+      const dialog = page.locator("dialog:modal");
+      const reachable = (await dialog.count()) > 0 ? dialog : page.locator("main");
+      const faint = await unreadableWhenHovered(page, reachable);
       assert.deepEqual(faint, [], `${name} buttons read while a pointer is over them`);
     }
   }

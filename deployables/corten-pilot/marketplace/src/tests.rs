@@ -15168,7 +15168,7 @@ async fn the_catalog_search_finds_chooses_and_asks_for_each_option_that_applies(
 #[tokio::test]
 async fn an_item_the_catalog_no_longer_offers_cannot_be_listed_or_stocked() {
     let pilot = Pilot::new().await;
-    let says = "This catalog item is not active. Choose an active catalog item.";
+    let says = "in the catalog right now. Choose another one.";
     let (_, _, html) = pilot.send(get(&format!("{LISTING_NEW}?catalogItemId=cat_retired"), Some("lister"))).await;
     assert!(text(&html).contains(says), "{html}");
     let fields = [
@@ -28887,7 +28887,7 @@ async fn a_row_cannot_be_fixed_with_an_item_the_catalog_no_longer_offers() {
     let (status, _, html) = pilot.send(post(&format!("{IMPORTS_SCREEN}/imb_1/rows/row_2/resolve"), "seller", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("This catalog item is not active.") && !shown.contains("Choose every product option"), "{shown}");
+    assert!(shown.contains("in the catalog right now.") && !shown.contains("Choose every product option"), "{shown}");
     assert!(!import_calls(&pilot).iter().any(|c| c.path.ends_with("/resolve")), "not sent");
 }
 

@@ -373,6 +373,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                             </p>
                         </fieldset>
                     }
+                    _ if item.status != "active" => {}
                     _ => {
                         <p class={Muted}>{t.list_this_catalog_item_does_not_require()}</p>
                     }
