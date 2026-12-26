@@ -193,6 +193,7 @@ fn the_deadlines_are_the_incumbent_table() {
   card: { token: "ordering-payment-deadline-card-v1", durationMs: 60 * 60 * 1000 },
   bankAccount: { token: "ordering-payment-deadline-bank-account-v1", durationMs: 5 * 24 * 60 * 60 * 1000 },
   platformCredit: { token: "ordering-payment-deadline-platform-credit-v1", durationMs: 15 * 60 * 1000 },
+  startedPayment: { token: "ordering-payment-deadline-started-payment-v1", durationMs: 10 * 60 * 1000 },
   terminalFailureGrace: {
     token: "ordering-payment-deadline-terminal-failure-grace-v1",
     durationMs: 5 * 60 * 1000,
@@ -235,6 +236,128 @@ fn the_deadlines_are_the_incumbent_table() {
         assert_eq!(grace(at), Err(stop), "{at:?}");
     }
 }
+
+/// `resolveStartedPaymentDeadline` as the incumbent compiles it.
+#[test]
+fn a_started_payment_gets_ten_minutes_when_its_order_has_less() {
+    let policies = include_str!("../../../../domain/policies.ts");
+    assert_eq!(
+        between(
+            policies,
+            "export function resolveStartedPaymentDeadline(",
+            "export function resolveTerminalPaymentFailureDeadline("
+        ),
+        r#"export function resolveStartedPaymentDeadline(
+  pendingPaymentAt: string,
+  paymentStartedAt: string,
+  paymentMethodCategory?: string | null,
+) {
+  const deadline = resolveOrderPaymentDeadline(pendingPaymentAt, paymentMethodCategory);
+  const startedAtMs = Date.parse(paymentStartedAt);
+  assert(Number.isFinite(startedAtMs), "Payment deadline requires a valid payment start timestamp.");
+  const { token, durationMs } = orderPaymentDeadlines.startedPayment;
+  const finishByMs = Math.min(startedAtMs + durationMs, Date.parse(pendingPaymentAt) + LONGEST_WAIT_FOR_PAYMENT_MS);
+
+  return finishByMs > Date.parse(deadline.paymentDeadlineAt)
+    ? { paymentDeadlineAt: new Date(finishByMs).toISOString(), paymentDeadlinePolicy: token }
+    : deadline;
+}
+
+"#
+    );
+    assert!(policies.contains("\nconst LONGEST_WAIT_FOR_PAYMENT_MS = 6 * 24 * 60 * 60 * 1000;\n"));
+    // Each order that awaits payment asks for its own.
+    let runtime = include_str!("../../../../api/runtime.ts");
+    assert_eq!(
+        between(
+            runtime,
+            "      for (const order of startedOrders.rows) {\n",
+            "        await deps.db.query("
+        ),
+        r#"      for (const order of startedOrders.rows) {
+        const deadline = resolveStartedPaymentDeadline(
+          order.pending_payment_at,
+          params.paymentStartedAt,
+          params.paymentMethodCategory,
+        );
+"#
+    );
+    // The page's time as PostgreSQL gives it, and the payment's as Payments does.
+    let since = "2026-12-01 00:00:00.123456+00";
+    for (started, category, at, policy) in [
+        (AT, None, "2026-12-01T01:00:00.123Z", CARD.0),
+        // The same time keeps the order's own deadline and policy.
+        (
+            "2026-12-01T00:50:00.123Z",
+            None,
+            "2026-12-01T01:00:00.123Z",
+            CARD.0,
+        ),
+        (
+            "2026-11-30T19:50:00.124-05:00",
+            None,
+            "2026-12-01T01:00:00.124Z",
+            STARTED_PAYMENT.0,
+        ),
+        // A retry after the order's own deadline is over.
+        (
+            "2026-12-01T01:01:00.000Z",
+            Some("card"),
+            "2026-12-01T01:11:00.000Z",
+            STARTED_PAYMENT.0,
+        ),
+        // Six days after the order began to wait, no start adds time.
+        (
+            "2026-12-06T23:50:00.122Z",
+            Some("card"),
+            "2026-12-07T00:00:00.122Z",
+            STARTED_PAYMENT.0,
+        ),
+        (
+            "2026-12-06T23:55:00.000Z",
+            Some("card"),
+            "2026-12-07T00:00:00.123Z",
+            STARTED_PAYMENT.0,
+        ),
+        (
+            "2026-12-20T00:00:00.000Z",
+            Some("bank-account"),
+            "2026-12-07T00:00:00.123Z",
+            STARTED_PAYMENT.0,
+        ),
+        (
+            "2026-12-01T01:01:00.000Z",
+            Some("bank-account"),
+            "2026-12-06T00:00:00.123Z",
+            BANK_ACCOUNT.0,
+        ),
+        (
+            "2026-12-01T00:06:00.000Z",
+            Some("platform-credit"),
+            "2026-12-01T00:16:00.000Z",
+            STARTED_PAYMENT.0,
+        ),
+    ] {
+        let at = at.to_owned();
+        assert_eq!(
+            started_deadline(since, Some(started), category),
+            Ok(Deadline { at, policy }),
+            "{started} {category:?}"
+        );
+    }
+    for (started, stop) in [
+        (None, Stop::Poison),
+        (Some(""), Stop::Poison),
+        (Some("3 December 2026"), Stop::Shape),
+    ] {
+        assert_eq!(
+            started_deadline(since, started, None),
+            Err(stop),
+            "{started:?}"
+        );
+    }
+}
+
 /// The incumbent's decisions this port follows, byte for byte, with the two
 /// helpers they call. The fold and the text helper are pinned where they are
 /// shared, in the support-cancellation runner.

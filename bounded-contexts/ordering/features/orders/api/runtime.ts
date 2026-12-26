@@ -68,7 +68,7 @@ import {
   assertSupplyAvailable,
   calculateOrderFulfillmentEconomics,
   quoteMarketplaceSalesFeeFromSnapshot,
-  resolveOrderPaymentDeadline,
+  resolveStartedPaymentDeadline,
   resolveTerminalPaymentFailureDeadline,
   type MarketplaceDemand,
   type MarketplaceSupplyCandidate,
@@ -2967,7 +2967,11 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       let recorded = 0;
 
       for (const order of startedOrders.rows) {
-        const deadline = resolveOrderPaymentDeadline(order.pending_payment_at, params.paymentMethodCategory);
+        const deadline = resolveStartedPaymentDeadline(
+          order.pending_payment_at,
+          params.paymentStartedAt,
+          params.paymentMethodCategory,
+        );
         await deps.db.query(
           `INSERT INTO ordering_payment_deadline_inputs (
              order_id,

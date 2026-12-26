@@ -104,10 +104,14 @@ const DAY: i64 = 24 * 60 * MINUTE;
 const CARD: (&str, i64) = ("ordering-payment-deadline-card-v1", 60 * MINUTE);
 const BANK_ACCOUNT: (&str, i64) = ("ordering-payment-deadline-bank-account-v1", 5 * DAY);
 const PLATFORM_CREDIT: (&str, i64) = ("ordering-payment-deadline-platform-credit-v1", 15 * MINUTE);
+const STARTED_PAYMENT: (&str, i64) = ("ordering-payment-deadline-started-payment-v1", 10 * MINUTE);
 const TERMINAL_FAILURE_GRACE: (&str, i64) = (
     "ordering-payment-deadline-terminal-failure-grace-v1",
     5 * MINUTE,
 );
+
+/// `LONGEST_WAIT_FOR_PAYMENT_MS`: no payment started later adds time.
+const LONGEST_WAIT: i64 = 6 * DAY;
 
 /// A time and the policy that set it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,14 +120,18 @@ pub struct Deadline {
     pub policy: &'static str,
 }
 
-fn deadline(from: &str, (policy, duration): (&'static str, i64)) -> Result<Deadline, Stop> {
-    match time::parse(from) {
-        Parsed::Ms(ms) => time::iso(ms + duration)
-            .map(|at| Deadline { at, policy })
-            .ok_or(Stop::Shape),
+fn instant(text: &str) -> Result<i64, Stop> {
+    match time::parse(text) {
+        Parsed::Ms(ms) => Ok(ms),
         Parsed::NaN => Err(Stop::Poison),
         Parsed::Unknown => Err(Stop::Shape),
     }
+}
+
+fn deadline(from: &str, (policy, duration): (&'static str, i64)) -> Result<Deadline, Stop> {
+    time::iso(instant(from)? + duration)
+        .map(|at| Deadline { at, policy })
+        .ok_or(Stop::Shape)
 }
 
 /// `resolveOrderPaymentDeadline`.
@@ -134,6 +142,25 @@ pub fn payment_deadline(pending: &str, category: Option<&str>) -> Result<Deadlin
         _ => CARD,
     };
     deadline(pending, policy)
+}
+
+/// `resolveStartedPaymentDeadline`: the order's own deadline, or ten minutes
+/// from the payment's start when that is later, and at most six days from when
+/// the order began to wait. A missing time is no number.
+pub fn started_deadline(
+    pending: &str,
+    started: Option<&str>,
+    category: Option<&str>,
+) -> Result<Deadline, Stop> {
+    let own = payment_deadline(pending, category)?;
+    let (policy, duration) = STARTED_PAYMENT;
+    let finish = instant(started.ok_or(Stop::Poison)?)? + duration;
+    let finish = finish.min(instant(pending)? + LONGEST_WAIT);
+    if finish <= instant(&own.at)? {
+        return Ok(own);
+    }
+    let at = time::iso(finish).ok_or(Stop::Shape)?;
+    Ok(Deadline { at, policy })
 }
 
 /// `resolveTerminalPaymentFailureDeadline`. A missing time is no number.
