@@ -1227,7 +1227,6 @@ const routeOrder = {
     {
       line_id: "line_1",
       listing_id: "lst_1",
-      inventory_item_id: "inv_1",
       catalog_catalog_item_id: "cat_1",
       product_id: "prod_1",
       item_title: "Synthetic card",
@@ -1244,7 +1243,7 @@ const routeOrder = {
   payment_id: null,
 } satisfies NonNullable<Awaited<ReturnType<OrderingOrderServices["getPurchase"]>>>;
 
-/** The same order as its seller reads it, with the fees, terms and origin a buyer is not answered. */
+/** The same order as its seller reads it, with the fees, terms, stock and origin a buyer is not answered. */
 const routeSale = {
   ...routeOrder,
   shipping_allowance_amount: "0.00",
@@ -1268,6 +1267,7 @@ const routeSale = {
   },
   lines: routeOrder.lines.map((line) => ({
     ...line,
+    inventory_item_id: "inv_1",
     marketplace_sales_fee_percentage_bps: 0,
     marketplace_sales_fee_fixed_amount: "0.00",
     marketplace_sales_fee_cap_amount: null,
