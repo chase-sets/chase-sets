@@ -232,9 +232,7 @@ describe("Corten marketplace staging, first slice", () => {
     expect(deploy.env.CORTEN_MARKETPLACE_IMAGE).toBe(
       "${{ needs.build-corten-pilot-images.outputs.corten_marketplace_image }}",
     );
-    expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")\nelse\n',
-    );
+    expect(deploy.run).toContain('  --corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE" \\\n');
     // Production takes only the image Deploy Staging deployed (corten-marketplace-production.test.mjs), never the build's.
     expect(JSON.stringify(workflow.jobs["deploy-production"])).not.toContain("build-corten-pilot-images");
   });

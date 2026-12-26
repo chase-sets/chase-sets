@@ -401,13 +401,8 @@ describe("Corten admin staging deployment", () => {
     expect(build.steps.filter(({ run }) => run?.includes("corten_${PILOT}_image="))).toEqual([publish]);
     const deploy = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
     expect(deploy.env.CORTEN_ADMIN_IMAGE).toBe("${{ needs.build-corten-pilot-images.outputs.corten_admin_image }}");
-    expect(deploy.run).toContain(
-      'if [ -n "$CORTEN_ADMIN_IMAGE" ]; then\n  corten_image_args+=(--corten-admin-image "$CORTEN_ADMIN_IMAGE")',
-    );
-    expect(deploy.run).toContain('"${corten_image_args[@]}" \\\n');
-    expect(deploy.run).toContain("PROXIES=${ingress_pod_cidrs}");
-    expect(deploy.run).toContain('metadata.annotations["network.cilium.io/ipv4-pod-cidr"]');
-    expect(deploy.run).toContain("ADMIN_WEB_ORIGIN=https://${admin_domain}");
+    // staging-runtime-env.test.mjs runs this step: the script it calls sets ADMIN_WEB_ORIGIN and PROXIES.
+    expect(deploy.run).toContain('  --corten-admin-image "$CORTEN_ADMIN_IMAGE" \\\n');
   });
 
   it("builds the required images in parallel and blocks staging on any failed pilot leg", () => {
@@ -726,65 +721,6 @@ describe("Corten admin staging deployment", () => {
         published,
       }).toEqual({ conclusion: "failure", failedSteps: [firstFailure], published: {} });
       expect(refusal).toBeUndefined();
-    });
-  });
-
-  describe("ingress pod CIDR discovery", () => {
-    const deploy = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
-    const filter = deploy.run.match(/ingress_pod_cidrs=[\s\S]*?'([^']+)'/)[1];
-    const annotation = (cidr) => ({ "network.cilium.io/ipv4-pod-cidr": cidr });
-    const node = (name, spec = {}, annotations = {}) => ({ metadata: { name, annotations }, spec });
-    const discover = (items, nodes = ["synthetic-ingress-node"]) =>
-      spawnSync("jq", ["-er", "--argjson", "nodes", JSON.stringify(nodes), filter], {
-        input: JSON.stringify({ items }),
-        encoding: "utf8",
-      });
-
-    it.each([{}, { podCIDRs: null }, { podCIDRs: [] }, { podCIDR: "", podCIDRs: [] }])(
-      "reads Cilium annotations when spec has no pod CIDRs: %j",
-      (spec) => {
-        const result = discover([node("synthetic-ingress-node", spec, annotation("192.0.2.0/25"))]);
-        expect(result.error).toBeUndefined();
-        expect(result.status, result.stderr).toBe(0);
-        expect(result.stdout.trim()).toBe("192.0.2.0/25");
-      },
-    );
-
-    it("prefers spec CIDRs, deduplicates and sorts only ingress nodes for PROXIES", () => {
-      const result = discover(
-        [
-          node(
-            "synthetic-ingress-node",
-            { podCIDRs: ["2001:db8::/64", "192.0.2.0/25"] },
-            annotation("198.51.100.0/24"),
-          ),
-          node("synthetic-ingress-node-2", {}, annotation("192.0.2.0/25")),
-          node("synthetic-other-node"),
-        ],
-        ["synthetic-ingress-node", "synthetic-ingress-node-2"],
-      );
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout.trim()).toBe("192.0.2.0/25,2001:db8::/64");
-    });
-
-    it.each([undefined, ""])("fails closed if any ingress node has no CIDR (annotation %j)", (cidr) => {
-      const result = discover(
-        [
-          node("synthetic-ingress-node", {}, annotation("192.0.2.0/25")),
-          node("synthetic-ingress-node-2", { podCIDRs: [] }, annotation(cidr)),
-        ],
-        ["synthetic-ingress-node", "synthetic-ingress-node-2"],
-      );
-      expect(result.error).toBeUndefined();
-      expect(result.status).not.toBe(0);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("Missing pod CIDR for ingress node: synthetic-ingress-node-2");
-    });
-
-    it("fails closed if an ingress node is absent from the node list", () => {
-      const result = discover([]);
-      expect(result.status).not.toBe(0);
-      expect(result.stderr).toContain("Missing pod CIDR for ingress node: synthetic-ingress-node");
     });
   });
 });
