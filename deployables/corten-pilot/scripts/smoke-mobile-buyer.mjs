@@ -1189,6 +1189,18 @@ async function guestReturns(page, js, theme) {
     await expect(dialog).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
   }
+  // Opened by its own button the dialog is modal, with or without a script: fixed in the middle.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await visit(page, "/items/charizard?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm");
+  await page.getByRole("button", { name: /^Add Charizard .* to a Saved List$/ }).click();
+  await expect(dialog).toBeVisible();
+  assert(await dialog.evaluate((el) => el.matches(":modal")), "Add to List's button opens a modal dialog");
+  await expect(dialog).toHaveCSS("position", "fixed");
+  const opened = await dialog.boundingBox();
+  assert(opened && Math.abs(opened.x + opened.width / 2 - 640) <= 10, "the modal dialog is centered");
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
   await visit(page, "/items/charizard?market=watch&claimProductAlertIntent=pai_1");
   assert(!page.url().includes("claimProductAlertIntent"), "the claimed alert leaves the page's own address");
   await expect(page.getByText("Watch alert saved", { exact: true })).toBeVisible();
