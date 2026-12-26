@@ -274,6 +274,8 @@ export function buildPlatformSecretBundle(options = {}) {
     throw new Error(`Missing Kubernetes secret environment value(s): ${requiredMissing.join(", ")}.`);
   }
 
+  refuseUnusableEbayApplicationKeys(resolvedEnv);
+
   const runtimeSecret = {
     apiVersion: "v1",
     kind: "Secret",
@@ -301,6 +303,17 @@ export function buildPlatformSecretBundle(options = {}) {
   };
 }
 
+// platform-api refuses to start on an eBay application key it cannot send, and a rolled back release would
+// read the same Secret, so a malformed key stops here. Same rule as parseEbayApplicationKeyAuthorityConfiguration.
+function refuseUnusableEbayApplicationKeys(env) {
+  for (const key of ["EBAY_APPLICATION_CLIENT_ID", "EBAY_APPLICATION_CLIENT_SECRET"]) {
+    const value = env[key];
+    if (!value) continue;
+    if (!/^[\x21-\x7e]{1,2048}$/.test(value) || (key === "EBAY_APPLICATION_CLIENT_ID" && value.includes(":"))) {
+      throw new Error(`${key} is not a usable eBay application key. The Kubernetes Secret was not changed.`);
+    }
+  }
+}
 export function buildNamespaceManifest(namespace) {
   if (!namespace) {
     return null;

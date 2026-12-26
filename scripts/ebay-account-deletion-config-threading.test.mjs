@@ -6,6 +6,7 @@ import {
   buildPlatformHelmStagingValues,
   buildPlatformHelmProductionValues,
 } from "./render-platform-helm-values.mjs";
+import { parseEbayApplicationKeyAuthorityConfiguration } from "../bounded-contexts/channels/features/ebay-account-deletion/domain/configuration.ts";
 import { buildPlatformHelmLocalBootValues } from "./platform-helm-local-boot.mjs";
 import {
   collectPlatformSecretKeys,
@@ -25,6 +26,11 @@ const workflows = [
   "platform-ephemeral-verification",
   "platform-production",
 ];
+// Production reads the eBay application keys that GitHub already holds under their own names.
+const productionSecretNames = {
+  EBAY_APPLICATION_CLIENT_ID: "EBAY_PRODUCTION_APP_ID",
+  EBAY_APPLICATION_CLIENT_SECRET: "EBAY_PRODUCTION_CERT_ID",
+};
 const read = (path) => readFileSync(path, "utf8");
 describe("ebay-account-deletion-key-config", () => {
   it("threads all four secret refs through every keyring-carrying component and environment", () => {
@@ -66,17 +72,42 @@ describe("ebay-account-deletion-key-config", () => {
           const authority = JSON.parse(read(`.github/authority/${workflow}/${jobId}.json`));
           const keyring = authority.grants.find((grant) => grant.secretName === "CHANNELS_CREDENTIAL_KEYRING_JSON");
           for (const name of names) {
-            expect(step.env[name]).toBe(`\${{ secrets.${name} || '' }}`);
+            const secretName = jobId === "deploy-production" ? (productionSecretNames[name] ?? name) : name;
+            expect(step.env[name]).toBe(`\${{ secrets.${secretName} || '' }}`);
             expect(step.run).not.toContain(name);
             expect(job.env ?? {}).not.toHaveProperty(name);
-            expect(authority.grants.filter((grant) => grant.secretName === name)).toEqual([
-              { ...keyring, secretName: name },
+            expect(authority.grants.filter((grant) => grant.secretName === secretName)).toEqual([
+              { ...keyring, secretName },
             ]);
+            if (secretName !== name) expect(authority.grants.filter((grant) => grant.secretName === name)).toEqual([]);
           }
         }
       }
     }
     expect(sinks).toBe(5);
+  });
+  it.each([
+    ["a usable pair", "synthetic-app-PRD-1", "PRD-synthetic", true],
+    ["an ID with a trailing newline", "synthetic-app-PRD-1\n", "PRD-synthetic", false],
+    ["an ID with a colon", "synthetic:app", "PRD-synthetic", false],
+    ["a secret with a space", "synthetic-app-PRD-1", "PRD synthetic", false],
+    ["a secret that is too long", "synthetic-app-PRD-1", "x".repeat(2049), false],
+  ])("writes the Secret for %s only when the API can start on it", (_label, clientId, clientSecret, usable) => {
+    const values = buildPlatformHelmValues();
+    const env = {
+      ...Object.fromEntries(collectPlatformSecretKeys(values).map((key) => [key, ""])),
+      EBAY_APPLICATION_CLIENT_ID: clientId,
+      EBAY_APPLICATION_CLIENT_SECRET: clientSecret,
+    };
+    const parse = () => parseEbayApplicationKeyAuthorityConfiguration(clientId, clientSecret, "production");
+    const build = () => buildPlatformSecretManifest({ values, env });
+    if (usable) {
+      expect(parse()).toEqual({ clientId, clientSecret, environment: "production" });
+      expect(Buffer.from(build().data.EBAY_APPLICATION_CLIENT_SECRET, "base64").toString()).toBe(clientSecret);
+      return;
+    }
+    expect(parse).toThrow("ebay_application_key_authority_configuration_invalid");
+    expect(build).toThrow(/^EBAY_APPLICATION_CLIENT_(ID|SECRET) is not a usable eBay application key\./);
   });
   it.each(names)("withholds %s without leaking values or preventing Secret construction", (name) => {
     const values = buildPlatformHelmValues();
