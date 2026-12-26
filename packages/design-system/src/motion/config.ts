@@ -83,7 +83,7 @@ function buildPreset(
   return { initial, animate, exit, transition };
 }
 
-/** Durations, easing and presets for motion, reduced to a near-instant fade when the reader asked for less. */
+/** Durations, easing and presets for motion; the presets become a near-instant fade when the reader asked for less. */
 export function resolveChaseMotion(
   theme?: ThemeOverrides,
   reducedMotionSetting: ReducedMotionSetting = "user",

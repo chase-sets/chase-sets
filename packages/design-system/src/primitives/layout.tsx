@@ -170,7 +170,7 @@ export interface ClusterProps extends InlineProps {
   justify?: ResponsiveValue<JustifyValue>;
 }
 
-/** Wrapping row that spreads its items across the full width. */
+/** Full-width wrapping row that spreads its items apart by default. */
 export function Cluster({ children, justify = "between", gap = 3, align = "center", ...rest }: ClusterProps) {
   return (
     <div

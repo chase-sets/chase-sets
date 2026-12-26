@@ -110,7 +110,7 @@ export interface LinkButtonProps extends Omit<AnchorHTMLAttributes<HTMLAnchorEle
   reloadDocument?: boolean;
 }
 
-/** Link that looks like a button, rendered through the link component `ChaseRoot` was given. */
+/** Link that looks like a button, using the link component of `ChaseRoot` unless `reloadDocument` asks for a full page load. */
 export const LinkButton = forwardRef<HTMLAnchorElement, LinkButtonProps>(function LinkButton(
   { children, tone = "secondary", size = "md", leadingIcon, trailingIcon, block = false, reloadDocument, ...rest },
   ref,

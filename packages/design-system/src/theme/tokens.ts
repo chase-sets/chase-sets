@@ -173,7 +173,7 @@ export interface ThemeOverrides {
   motion?: Partial<ThemeTokens["motion"]>;
 }
 
-/** Default theme; each token names the CSS custom property that carries its value. */
+/** Default theme; most tokens name the CSS custom property that carries their value. */
 export const chaseTheme: ThemeTokens = {
   colors: {
     background: "var(--background)",

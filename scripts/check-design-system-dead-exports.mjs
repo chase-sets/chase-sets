@@ -77,17 +77,17 @@ const defaultAllowedZeroConsumerExports = [
   {
     symbol: "embeddedSurfaceThemeSnapshot",
     reason:
-      "part of the versioned embedded-surface-theme/v1 contract, which #11183 kept when it removed the last page that used it",
+      "part of the versioned embedded-surface-theme/v1 contract, which #11183 kept when it removed the last screens that used it",
   },
   {
     symbol: "observeEmbeddedSurfaceTheme",
     reason:
-      "part of the versioned embedded-surface-theme/v1 contract, which #11183 kept when it removed the last page that used it",
+      "part of the versioned embedded-surface-theme/v1 contract, which #11183 kept when it removed the last screens that used it",
   },
   {
     symbol: "resolveEmbeddedSurfaceTheme",
     reason:
-      "part of the versioned embedded-surface-theme/v1 contract, which #11183 kept when it removed the last page that used it",
+      "part of the versioned embedded-surface-theme/v1 contract, which #11183 kept when it removed the last screens that used it",
   },
 ];
 

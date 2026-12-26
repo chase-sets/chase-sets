@@ -76,7 +76,7 @@ export function embeddedSurfaceThemeSnapshot(options: EmbeddedSurfaceThemeOption
   ].join("|");
 }
 
-/** Calls back when the theme around an embedded surface changes, and returns the function that stops it. */
+/** Calls back when the attributes that set the theme around an embedded surface change, and returns the function that stops it. */
 export function observeEmbeddedSurfaceTheme({ scope = null }: EmbeddedSurfaceThemeOptions, onChange: () => void) {
   const root = themeScope(scope);
   if (!root || typeof MutationObserver === "undefined") return () => {};

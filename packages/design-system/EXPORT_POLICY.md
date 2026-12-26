@@ -13,4 +13,5 @@ production user. `scripts/check-design-system-dead-exports.mjs` checks it.
   `scripts/check-design-system-component-docs.mjs` fails without one.
 
 The guard fails on entries for exports that are gone or that a page now uses, and on blank reasons. The
-generated [Component Index](COMPONENT_INDEX.md) lists the purpose and a current user of each export.
+generated [Component Index](COMPONENT_INDEX.md) lists the purpose of each export with a page that uses it or
+the reason it stays.
