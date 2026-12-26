@@ -679,7 +679,8 @@
     "saved_to_list": "Added to your Saved List",
     "saved_choose_list": "Choose a Saved List, or create a new one.",
     "saved_title_required": "Enter a title of 1 to 120 characters for the new Saved List.",
-    "saved_quantity_invalid": "Enter a Tracked Quantity: a whole number from 1 to 1,000,000."
+    "saved_quantity_invalid": "Enter a Tracked Quantity: a whole number from 1 to 1,000,000.",
+    "saved_lost": "We couldn't find the product you picked. Add it to your list again."
   },
   "error": {
     "forbidden_title": "You don't have access",
@@ -1885,6 +1886,10 @@
     "context_selling_about": "Sign in or create an account to finish selling, so we can pay you and set up shipping.",
     "context_listing": "Your listing draft is saved",
     "context_listing_about": "Sign in or create an account to finish it and put it on sale.",
+    "context_alert": "Your Watch alert is waiting",
+    "context_alert_about": "Sign in or create an account to turn it on.",
+    "context_product": "We kept the product you picked",
+    "context_product_about": "Sign in or create an account to add it to a list.",
     "context_cancel": "Verify your email to cancel this purchase",
     "context_pay": "Verify your email to pay for this purchase",
     "context_purchase_about": "Use the email on your account. Opening the link we send verifies it and brings you back to your purchase.",

@@ -1,0 +1,70 @@
+# Marketplace listing commands for native jobs
+
+What Pricing's recommendation jobs ask of `applyBulkListingPriceUpdates` and
+`createListing`, for a job that runs on the shared runner's `postgres::lane`:
+
+- `postgres::Prices` gives a seller's listings their prices, one after another.
+- `postgres::create` lists an item as a draft, at an id of the job's own.
+
+Each first shows the job the seller's own listing as it is, or that there is none,
+and the job may answer for itself instead. It is asked in the transaction that would
+write the command, so nothing changes in between.
+
+This is a library. It has no lease, schedule or checkpoint. The lane that uses it
+names `postgres::TARGET` as its `Lane::TERMINALS`. Each command is one
+transaction of Marketplace's database under the claim of the job that sends it,
+and is done once for its key however often it is sent: its events carry the
+incumbent's attempt ids and metadata, so either runtime finds what the other did. A
+caller learns the version the listing had, and one of four things:
+
+- `Succeeded`: it is done, by this send or an earlier one.
+- `Conflict`: its key already stands for something else.
+- `Refused`: Marketplace refuses it, in the words the incumbent uses.
+- `Unknown`: what Marketplace has does not say, or not yet, whether it can be
+  done. Nothing was written, and a later send may be decided.
+
+`src/attempt.rs` names a command, `src/price.rs` and `src/create.rs` decide, and
+`src/postgres.rs` reads and appends. The listing, its item's registry and the evidence
+policy come from
+`chase-sets-marketplace-inventory-supply-runner`, the item's description from
+`chase-sets-marketplace-inventory-draft-consumer-runner` and the fee terms from
+`chase-sets-marketplace-listing-stock-runner`.
+
+## How it behaves
+
+What is decided and refused, and in which words, comes from Marketplace's own
+runtime and domain, whose text the unit tests pin.
+
+- A listing that changes between a command's read and its append is decided again,
+  the job's own answer included, up to three times in all. After that the job is tried
+  again later. The incumbent leaves such a price as a conflict.
+- A listing that an open request has reserved is settled first. One that stays
+  reserved is tried again later with its job.
+- Each price is a transaction of its own. One the database refuses for good is
+  unknown, and the others get their price. A refusal that passes, as over a lock,
+  is tried again instead.
+- Identity is not asked for a seller Commercial Terms does not have yet. Such a
+  command is unknown until Commercial Terms has the account.
+- A listing or an item of a shape no command writes is unknown.
+- Terms that give the price no fee refuse the command in one sentence, whatever is
+  wrong with them: a closed account, none or several in force, or a fee above the
+  price.
+- No aggregate snapshot is read or stored. A snapshot is a cache.
+
+## Evidence
+
+The unit tests cover each refusal, the hashes of attempts, and what a job sees of a
+listing. `pricing-recommendation-apply-native-runner-parity.db.test.ts`,
+among the worker's tests, runs Pricing's job on these commands against the
+incumbent's own services, on PostgreSQL 18 and 16.
+
+The login needs, in Marketplace, SELECT on `marketplace_supply_items`,
+`marketplace_supply_locations`, `marketplace_catalog_items`,
+`marketplace_account_pages`, `platform_policy_documents`,
+`platform_policy_document_history` and `event_configuration_store_identity`,
+SELECT and UPDATE on `event_owner_stream_reservations` and
+`event_request_terminals`, SELECT and INSERT on `event_store_events`, SELECT,
+INSERT and UPDATE on `event_store_streams` and `event_owner_stream_invalidations`,
+and USAGE on the sequence of the events' position. In Commercial Terms it needs
+SELECT on `commercial_terms_account_pages` and `platform_policy_documents`. The
+host names both contexts with `contexts::keep` before its first pass.

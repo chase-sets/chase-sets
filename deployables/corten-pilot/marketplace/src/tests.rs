@@ -2778,24 +2778,33 @@ fn sell_confirmations(stand: &Stand, method: &Method, path: &str, headers: &Head
 
 const ACCOUNT_ALERTS: &str = "/api/marketplace/account/product-alerts";
 const GUEST_ALERT_INTENTS: &str = "/api/marketplace/guest/product-alert-intents";
+/// An account's claim of a guest's alert is `POST {ALERT_CLAIMS}{intent}/claim`.
+const ALERT_CLAIMS: &str = "/api/marketplace/account/product-alert-intents/";
 
-/// A Product Alert's create and a guest's intent, as the stand-in answers them: an alert whose
-/// threshold is `999.99` is refused as the API refuses a bad one; the rest are created at position
-/// 21, and a guest's intent (which needs its owner) is `pai_1`.
+/// A Product Alert's create, a guest's intent and an account's claim of it, as the stand-in answers
+/// them: an alert whose threshold is `999.99` is refused as the API refuses a bad one; the rest are
+/// created at position 21, and a guest's intent (which needs its owner) is `pai_1`, the only one
+/// there is to claim.
 fn product_alerts(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
-    if *method != Method::POST || (path != ACCOUNT_ALERTS && path != GUEST_ALERT_INTENTS) {
+    let claimed = path.strip_prefix(ALERT_CLAIMS).and_then(|rest| rest.strip_suffix("/claim"));
+    if *method != Method::POST || (path != ACCOUNT_ALERTS && path != GUEST_ALERT_INTENTS && claimed.is_none()) {
         return None;
     }
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     if sent["thresholdAmount"] == "999.99" {
         return Some(refusal(StatusCode::BAD_REQUEST, "validation_failed", "Price threshold is too high for this stand-in."));
     }
-    if path == GUEST_ALERT_INTENTS {
+    if path != ACCOUNT_ALERTS {
         let owner = headers.get("x-discovery-anonymous-product-alert-id").and_then(|v| v.to_str().ok());
         if !owner.is_some_and(|o| o.starts_with("anon_")) {
             return Some(refusal(StatusCode::BAD_REQUEST, "validation_failed", "Anonymous Product Alert owner is required."));
         }
+    }
+    if path == GUEST_ALERT_INTENTS {
         return Some(Json(json!({ "intent_id": "pai_1", "status": "active" })).into_response());
+    }
+    if claimed.is_some_and(|intent| intent != "pai_1") {
+        return Some(refusal(StatusCode::NOT_FOUND, "not_found", "Product Alert intent was not found."));
     }
     let receipt = r#"[{"sourceContextName":"discovery","maxGlobalPosition":"21","eventIds":["evt_alert"]}]"#;
     let receipt = percent_encoding::utf8_percent_encode(receipt, percent_encoding::NON_ALPHANUMERIC).to_string();
@@ -2806,12 +2815,14 @@ fn product_alerts(method: &Method, path: &str, headers: &HeaderMap, body: &str) 
 const RECENT_SAVED_LISTS: &str = "/api/marketplace/account/saved-lists/recent";
 const LIST_ADDITIONS: &str = "/api/collections/account/list-additions";
 const GUEST_SAVED_LIST_INTENTS: &str = "/api/collections/guest/saved-list-intents";
+/// What a guest kept is at `{LIST_CLAIMS}{intent}`, and finished at `/claim` under it.
+const LIST_CLAIMS: &str = "/api/collections/account/saved-list-intents/";
 
 /// Add to List's calls, as the stand-in answers them. `watcher`'s recent lists are "Binder"
 /// (`svl_binder`), and, for a read that waits for the addition at 31, the list it made. An
 /// addition of 13 is refused as Collections refuses one it cannot apply; the rest apply at 31, to a
 /// new list as `added` and to Binder as `merged`. A guest's intent (which needs its owner) is
-/// `sli_1`.
+/// `sli_1`, for charizard's raw Near Mint; `saved_list_kept` has the others there are to finish.
 fn saved_lists(stand: &Stand, session: &str, method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
     if path == RECENT_SAVED_LISTS {
         if session != "watcher" {
@@ -2828,19 +2839,40 @@ fn saved_lists(stand: &Stand, session: &str, method: &Method, path: &str, header
         }
         return Some(Json(json!({ "items": items, "total": items.len(), "count": items.len() })).into_response());
     }
-    if *method != Method::POST || (path != LIST_ADDITIONS && path != GUEST_SAVED_LIST_INTENTS) {
+    let kept = path.strip_prefix(LIST_CLAIMS);
+    if kept.is_none() && (*method != Method::POST || (path != LIST_ADDITIONS && path != GUEST_SAVED_LIST_INTENTS)) {
         return None;
     }
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
-    if path == GUEST_SAVED_LIST_INTENTS {
+    if path != LIST_ADDITIONS {
         let owner = headers.get("x-collections-anonymous-saved-list-id").and_then(|v| v.to_str().ok());
         if !owner.is_some_and(|o| o.starts_with("anon_")) {
             return Some(refusal(StatusCode::BAD_REQUEST, "anonymous_saved_list_required", "Save the Product again."));
         }
+    }
+    if path == GUEST_SAVED_LIST_INTENTS {
         return Some(
             (StatusCode::CREATED, Json(json!({ "intent": { "intentId": "sli_1", "status": "active" }, "analyticsLabel": "x" })))
                 .into_response(),
         );
+    }
+    match kept.map(|kept| kept.strip_suffix("/claim").ok_or(kept)) {
+        None | Some(Ok("sli_1" | "sli_cut")) => {}
+        Some(Err(intent)) => return Some(saved_list_kept(intent)),
+        Some(Ok("sli_taken")) => {
+            return Some(refusal(
+                StatusCode::CONFLICT,
+                "intent-already-claimed",
+                "This Saved List addition is no longer available. Save the Product again.",
+            ));
+        }
+        Some(Ok(_)) => {
+            return Some(refusal(
+                StatusCode::GONE,
+                "intent-expired",
+                "This Saved List addition expired. Save the Product again.",
+            ));
+        }
     }
     if sent["trackedQuantity"] == 13 {
         return Some(refusal(
@@ -2864,6 +2896,39 @@ fn saved_lists(stand: &Stand, session: &str, method: &Method, path: &str, header
     let headers = [("chase-sets-commit-position", "31".to_owned()), ("chase-sets-commit-receipt", receipt)];
     let answer = json!({ "command": {}, "listId": list, "title": title, "lineStatus": line, "alreadyClaimed": false, "analyticsLabel": "x" });
     Some((headers, Json(answer)).into_response())
+}
+
+/// What a guest kept for a list, as Collections reads it back: `sli_1`; `sli_cut`, whose claim was
+/// cut off on its way to a new list; `sli_done`, on a list; `sli_late` and `sli_taken`, which expire
+/// or go elsewhere before they are finished. No other is there.
+fn saved_list_kept(intent: &str) -> Response {
+    let (status, quantity, resume) = match intent {
+        "sli_1" | "sli_late" | "sli_taken" => ("active", Value::Null, Value::Null),
+        "sli_cut" => (
+            "claiming",
+            json!(4),
+            json!({ "kind": "new", "listId": "svl_kept", "createCommandId": "slc_keptlist", "title": "Chase cards" }),
+        ),
+        "sli_done" => ("claimed", json!(1), json!({ "kind": "existing", "listId": "svl_binder" })),
+        _ => return refusal(StatusCode::NOT_FOUND, "intent-not-found", "Saved List addition was not found."),
+    };
+    Json(json!({
+        "intent": {
+            "intentId": intent, "status": status, "claimedTrackedQuantity": quantity,
+            "productSummary": "Charizard · Raw / Near Mint",
+            "product": {
+                "catalogItemId": "cat_charizard", "productId": OFFERED,
+                "selectedOptions": [{ "dimensionId": "dim_form", "optionId": "chc_raw" }, { "dimensionId": "dim_condition", "optionId": "chc_nm" }],
+            },
+        },
+        "recentLists": [{
+            "listId": "svl_binder", "title": "Binder", "lineCount": 4, "trackedUnitCount": 9, "version": 3,
+            "changedAt": "2026-10-24T00:00:00.000Z",
+        }],
+        "tokens": { "addCommandId": "slc_kept", "lineId": "sll_kept", "newListId": "svl_kept", "newListCommandId": "slc_keptlist" },
+        "resumeDestination": resume,
+    }))
+    .into_response()
 }
 
 /// The search's category, as Discovery has it.
@@ -7841,8 +7906,8 @@ fn watch_body(side: &str, threshold: &str, currency: &str) -> String {
 
 /// The calls to the alert API, in order.
 fn alert_calls(pilot: &Pilot) -> Vec<Call> {
-    let paths = [ACCOUNT_ALERTS, GUEST_ALERT_INTENTS];
-    pilot.stand.calls.lock().unwrap().iter().filter(|c| paths.contains(&c.path.as_str())).cloned().collect()
+    let ours = |path: &str| [ACCOUNT_ALERTS, GUEST_ALERT_INTENTS].contains(&path) || path.starts_with(ALERT_CLAIMS);
+    pilot.stand.calls.lock().unwrap().iter().filter(|c| ours(&c.path)).cloned().collect()
 }
 
 #[tokio::test]
@@ -7987,7 +8052,7 @@ async fn a_guest_saves_a_watch_alert_as_an_intent_and_registers_to_claim_it() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(
         headers[header::LOCATION],
-        "http://localhost:7753/register?returnTo=%2Fitems%2Fcharizard%3Fmarket%3Dwatch%26claimProductAlertIntent%3Dpai_1"
+        "/register?returnTo=%2Fitems%2Fcharizard%3Fmarket%3Dwatch%26dimension.dim_condition%3Dchc_nm%26dimension.dim_form%3Dchc_raw%26claimProductAlertIntent%3Dpai_1"
     );
     let set = headers[header::SET_COOKIE].to_str().unwrap();
     assert!(set.starts_with("chase_sets_anonymous_product_alerts=anon_cmd_") && set.contains("Max-Age=2592000"), "{set}");
@@ -7996,7 +8061,8 @@ async fn a_guest_saves_a_watch_alert_as_an_intent_and_registers_to_claim_it() {
     assert_eq!(calls[0].path, GUEST_ALERT_INTENTS);
     assert_eq!(calls[0].headers["x-discovery-anonymous-product-alert-id"], owner.as_str());
     let sent: Value = serde_json::from_str(&calls[0].body).unwrap();
-    assert_eq!((&sent["sourcePath"], &sent["thresholdAmount"]), (&json!("/items/charizard?market=watch"), &json!("300.00")));
+    let watch = "/items/charizard?market=watch&dimension.dim_condition=chc_nm&dimension.dim_form=chc_raw";
+    assert_eq!((&sent["sourcePath"], &sent["thresholdAmount"]), (&json!(watch), &json!("300.00")));
     // The same browser keeps its owner.
     let mut again = post_signed_out(WATCH, &watch_body("offer", "", "USD"));
     again.headers_mut().insert(header::COOKIE, format!("chase_sets_anonymous_product_alerts={owner}").parse().unwrap());
@@ -8004,6 +8070,65 @@ async fn a_guest_saves_a_watch_alert_as_an_intent_and_registers_to_claim_it() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers[header::SET_COOKIE].to_str().unwrap().starts_with(&format!("chase_sets_anonymous_product_alerts={owner};")));
     assert_eq!(alert_calls(&pilot)[1].headers["x-discovery-anonymous-product-alert-id"], owner.as_str());
+}
+
+/// The page a guest's alert brings them back to, with the intent `intent`.
+fn watch_claim(intent: &str) -> String {
+    format!(
+        "/items/charizard?market=watch&dimension.dim_condition=chc_nm&dimension.dim_form=chc_raw&claimProductAlertIntent={intent}"
+    )
+}
+
+/// The request from a browser that has `cookie` too.
+fn also_with(mut req: Request<Body>, cookie: &str) -> Request<Body> {
+    let sent = req.headers().get(header::COOKIE).map(|v| format!("{}; ", v.to_str().unwrap())).unwrap_or_default();
+    req.headers_mut().insert(header::COOKIE, format!("{sent}{cookie}").parse().unwrap());
+    req
+}
+
+const GUEST_ALERTS: &str = "chase_sets_anonymous_product_alerts=anon_cmd_1";
+
+#[tokio::test]
+async fn a_guest_back_with_an_account_gets_the_alert_they_set() {
+    let pilot = Pilot::new().await;
+    let (status, headers, html) = pilot.send(also_with(get(&watch_claim("pai_1"), Some("watcher")), GUEST_ALERTS)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let calls = alert_calls(&pilot);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].path, format!("{ALERT_CLAIMS}pai_1/claim"));
+    assert_eq!(calls[0].headers["x-discovery-anonymous-product-alert-id"], "anon_cmd_1");
+    // The page's own address, so loading it again claims nothing, saying the alert was saved.
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(
+        to.starts_with("/items/charizard?market=watch&dimension.dim_condition=chc_nm&dimension.dim_form=chc_raw&watched=%7B"),
+        "{to}"
+    );
+    let (_, _, html) = pilot.send(also_with(get(to, Some("watcher")), GUEST_ALERTS)).await;
+    assert!(
+        text(&html).contains("Watch alert saved We will notify you when this product matches your alert. Manage alerts"),
+        "{html}"
+    );
+    assert_eq!(alert_calls(&pilot).len(), 1);
+}
+
+#[tokio::test]
+async fn an_alert_that_cannot_be_claimed_is_said_on_the_watch_tab() {
+    let pilot = Pilot::new().await;
+    let failed = "We could not finish saving that Watch alert. Review the criteria and try again.";
+    for (intent, session, cookie, says, calls) in [
+        ("pai_gone", Some("watcher"), GUEST_ALERTS, failed, 1),
+        // Another browser than the one the alert was set in.
+        ("pai_1", Some("watcher"), "other=1", failed, 0),
+        ("pai_1", Some("buyer"), GUEST_ALERTS, "This account cannot create Product Alerts.", 0),
+        ("pai_1", None, GUEST_ALERTS, "Sign in to finish saving this Watch alert.", 0),
+    ] {
+        let before = alert_calls(&pilot).len();
+        let (status, _, html) = pilot.send(also_with(get(&watch_claim(intent), session), cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(says), "{intent} {session:?}: {}", text(&html));
+        assert!(html.contains(r#"id="rail-title">Watch</h2>"#), "{html}");
+        assert_eq!(alert_calls(&pilot).len() - before, calls, "{intent} {session:?}");
+    }
 }
 
 const SAVE_PAGE: &str = "/items/charizard?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm";
@@ -8034,8 +8159,10 @@ async fn save_body(pilot: &Pilot, session: &str, list: &str, title: &str, quanti
 
 /// The calls to the Saved List APIs, in order.
 fn saved_list_calls(pilot: &Pilot) -> Vec<Call> {
-    let paths = [RECENT_SAVED_LISTS, LIST_ADDITIONS, GUEST_SAVED_LIST_INTENTS];
-    pilot.stand.calls.lock().unwrap().iter().filter(|c| paths.contains(&c.path.as_str())).cloned().collect()
+    let ours = |path: &str| {
+        [RECENT_SAVED_LISTS, LIST_ADDITIONS, GUEST_SAVED_LIST_INTENTS].contains(&path) || path.starts_with(LIST_CLAIMS)
+    };
+    pilot.stand.calls.lock().unwrap().iter().filter(|c| ours(&c.path)).cloned().collect()
 }
 
 #[tokio::test]
@@ -8205,7 +8332,7 @@ async fn a_guests_add_to_list_is_an_intent_they_register_to_claim() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(
         headers[header::LOCATION],
-        "http://localhost:7753/register?returnTo=%2Fitems%2Fcharizard%3Fdimension.dim_condition%3Dchc_nm%26dimension.dim_form%3Dchc_raw%26claimSavedListIntent%3Dsli_1"
+        "/register?returnTo=%2Fitems%2Fcharizard%3Fdimension.dim_condition%3Dchc_nm%26dimension.dim_form%3Dchc_raw%26claimSavedListIntent%3Dsli_1"
     );
     let set = headers[header::SET_COOKIE].to_str().unwrap();
     assert!(set.starts_with("chase_sets_anonymous_saved_lists=anon_cmd_") && set.contains("Max-Age=2592000"), "{set}");
@@ -8319,13 +8446,150 @@ async fn a_guests_add_to_list_from_a_search_result_registers_back_to_the_search(
     let pilot = Pilot::new().await;
     let (status, headers, html) = pilot.send(post_signed_out(SAVE, PREPARE)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
-    assert_eq!(
-        headers[header::LOCATION],
-        "http://localhost:7753/register?returnTo=%2Fsearch%3Fq%3Dchar%26claimSavedListIntent%3Dsli_1"
-    );
+    assert_eq!(headers[header::LOCATION], "/register?returnTo=%2Fsearch%3Fq%3Dchar%26claimSavedListIntent%3Dsli_1");
     let sent: Value = serde_json::from_str(&saved_list_calls(&pilot)[0].body).unwrap();
     assert_eq!((&sent["sourcePath"], &sent["sourceSurface"]), (&json!("/search?q=char"), &json!("search")));
     assert_eq!(sent["product"]["productId"], OFFERED);
+}
+
+const GUEST_LISTS: &str = "chase_sets_anonymous_saved_lists=anon_cmd_1";
+const OPEN_SAVE: &str = r#"id="save-to-list" aria-labelledby="save-to-list-title" open"#;
+
+/// Add to List's dialog as `html` has it.
+fn save_dialog(html: &str) -> &str {
+    html.split(r#" id="save-to-list""#).nth(1).expect("the dialog").split("</dialog>").next().unwrap()
+}
+
+/// The body of `dialog`'s form, with the list, title and quantity chosen.
+fn save_form(dialog: &str, list: &str, title: &str, quantity: &str) -> String {
+    let hidden: Vec<String> = dialog
+        .split(r#"<input type="hidden" name=""#)
+        .skip(1)
+        .map(|input| {
+            let (name, rest) = input.split_once(r#"" value=""#).unwrap();
+            let value = rest.split('"').next().unwrap().replace("&amp;", "&");
+            format!("{name}={}", crate::api::segment(&value))
+        })
+        .collect();
+    format!("{}&list={list}&title={title}&quantity={quantity}", hidden.join("&"))
+}
+
+/// What Collections was sent to put a product on a list: the path, and the body.
+fn listed(pilot: &Pilot) -> Vec<(String, Value)> {
+    saved_list_calls(pilot)
+        .into_iter()
+        .filter(|c| c.path == LIST_ADDITIONS || c.path.ends_with("/claim"))
+        .map(|c| (c.path, serde_json::from_str(&c.body).unwrap()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_guest_back_with_an_account_finishes_the_add_to_list_they_started() {
+    let pilot = Pilot::new().await;
+    for (page, surface, back) in [
+        ("/items/charizard?", "item-detail", "/items/charizard?dimension.dim_condition=chc_nm&dimension.dim_form=chc_raw&saved="),
+        ("/search?q=char&", "search", "/search?q=char"),
+    ] {
+        let before = listed(&pilot).len();
+        let (status, _, html) =
+            pilot.send(also_with(get(&format!("{page}claimSavedListIntent=sli_1"), Some("watcher")), GUEST_LISTS)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        // Open for the product they picked, whatever the page's own address chooses.
+        assert!(html.contains(OPEN_SAVE), "{page}: {html}");
+        let dialog = save_dialog(&html);
+        assert!(text(dialog).contains("Charizard · Raw / Near Mint"), "{dialog}");
+        assert!(dialog.contains(r#"name="list" value="svl_binder" checked>"#), "{dialog}");
+        assert_eq!((hidden(dialog, "product"), hidden(dialog, "add_command")), (OFFERED.into(), "slc_kept".into()));
+        assert_eq!(listed(&pilot).len(), before, "opening it adds nothing");
+
+        let body = save_form(dialog, "new", "Chase+cards", "2");
+        let (status, headers, html) = pilot.send(also_with(post(SAVE, "watcher", &body, false), GUEST_LISTS)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        assert!(headers[header::LOCATION].to_str().unwrap().starts_with(back), "{headers:?}");
+        let claimed = listed(&pilot).split_off(before);
+        let sent = json!({
+            "destination": { "kind": "new", "listId": "svl_kept", "createCommandId": "slc_keptlist", "title": "Chase cards" },
+            "trackedQuantity": 2, "sourceSurface": surface,
+        });
+        assert_eq!(claimed, [(format!("{LIST_CLAIMS}sli_1/claim"), sent)], "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_kept_product_that_expires_or_goes_elsewhere_before_add_product_is_not_lost() {
+    let pilot = Pilot::new().await;
+    let open = async |intent: &str| {
+        let page = format!("/items/charizard?claimSavedListIntent={intent}");
+        let (_, _, html) = pilot.send(also_with(get(&page, Some("watcher")), GUEST_LISTS)).await;
+        assert!(html.contains(OPEN_SAVE), "{html}");
+        save_dialog(&html).to_owned()
+    };
+    let add = async |body: &str| pilot.send(also_with(post(SAVE, "watcher", body, false), GUEST_LISTS)).await;
+    // Expired: the same addition without it, with the same ids, so it is still one.
+    let (status, _, html) = add(&save_form(&open("sli_late").await, "svl_binder", "", "2")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let sent = listed(&pilot);
+    assert_eq!(
+        sent.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(),
+        [&*format!("{LIST_CLAIMS}sli_late/claim"), LIST_ADDITIONS]
+    );
+    assert_eq!((&sent[1].1["addCommandId"], &sent[1].1["lineId"]), (&json!("slc_kept"), &json!("sll_kept")));
+    assert_eq!((&sent[1].1["product"]["productId"], &sent[1].1["trackedQuantity"]), (&json!(OFFERED), &json!(2)));
+
+    // On another list by now: said, and pressing Add Product again is an addition of its own.
+    let (status, _, html) = add(&save_form(&open("sli_taken").await, "svl_binder", "", "2")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let dialog = save_dialog(&html);
+    assert!(text(dialog).contains("This Saved List addition is no longer available."), "{dialog}");
+    assert!(!dialog.contains(r#"name="claim""#) && hidden(dialog, "add_command") != "slc_kept", "{dialog}");
+    assert_eq!(listed(&pilot).len(), 3, "nothing is added without being asked again");
+    let (status, _, _) = add(&save_form(dialog, "svl_binder", "", "2")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(listed(&pilot).last().unwrap().0, LIST_ADDITIONS);
+}
+
+#[tokio::test]
+async fn a_kept_product_opens_with_what_it_began_with_or_says_it_is_gone() {
+    let pilot = Pilot::new().await;
+    // A claim that was cut off can only go on to the list, title and quantity it began with.
+    let (_, _, html) = pilot.send(also_with(get("/search?claimSavedListIntent=sli_cut", Some("watcher")), GUEST_LISTS)).await;
+    let dialog = save_dialog(&html);
+    assert!(html.contains(OPEN_SAVE) && dialog.contains(r#"name="list" value="new" checked>"#), "{dialog}");
+    assert!(dialog.contains(r#"value="Chase cards""#) && dialog.contains(r#"value="4""#), "{dialog}");
+
+    // On a list already: the page as it is, with no dialog in front of it.
+    for (page, to) in [("/search?q=char&", "/search?q=char"), ("/items/charizard?", "/items/charizard")] {
+        let page = format!("{page}claimSavedListIntent=sli_done");
+        let (status, headers, html) = pilot.send(also_with(get(&page, Some("watcher")), GUEST_LISTS)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        assert_eq!(headers[header::LOCATION], to);
+    }
+
+    // Gone, or in another browser: the search says so; the item's page can still add its product.
+    for (intent, cookie) in [("sli_gone", GUEST_LISTS), ("sli_1", "other=1")] {
+        let page = format!("/search?q=char&claimSavedListIntent={intent}");
+        let (status, headers, html) = pilot.send(also_with(get(&page, Some("watcher")), cookie)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+        assert_eq!(headers[header::LOCATION], "/search?q=char");
+        let notice = cookies_set(&headers).remove("__Host-corten-notice").expect("the notice");
+        assert!(notice.contains("find+the+product+you+picked"), "{notice}");
+        let page = format!("{SAVE_PAGE}&claimSavedListIntent={intent}");
+        let (status, _, html) = pilot.send(also_with(get(&page, Some("watcher")), cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let dialog = save_dialog(&html);
+        assert!(html.contains(OPEN_SAVE) && !dialog.contains(r#"name="claim""#), "{dialog}");
+        assert!(text(dialog).contains("find the product you picked. Add it to your list again."), "{dialog}");
+        assert_eq!(hidden(dialog, "product"), OFFERED);
+    }
+
+    // Nothing is read for someone who has no lists to add to.
+    let before = saved_list_calls(&pilot).len();
+    for session in [None, Some("buyer")] {
+        let (status, _, html) = pilot.send(also_with(get("/search?claimSavedListIntent=sli_1", session), GUEST_LISTS)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(!html.contains(OPEN_SAVE), "{html}");
+    }
+    assert_eq!(saved_list_calls(&pilot).len(), before);
 }
 
 /// Add matching products to Buy Cart's preview and add.
@@ -11161,9 +11425,11 @@ async fn the_sign_in_says_it_verifies_the_email_to_pay_for_a_purchase() {
 }
 
 #[tokio::test]
-async fn the_sign_in_says_a_saved_sell_list_or_listing_draft_is_waiting() {
+async fn the_sign_in_says_what_a_guest_started_is_waiting() {
     let pilot = Pilot::new().await;
     let (sell_list, draft) = ("Your Sell List is saved", "Your listing draft is saved");
+    let (alert, product) = ("Your Watch alert is waiting", "We kept the product you picked");
+    let list = "Sign in or create an account to add it to a list.";
     for (back, says, about) in [
         (
             "%2Faccount%2Fsell-list%3FregistrationReturn%3Dseller-checkout",
@@ -11175,6 +11441,13 @@ async fn the_sign_in_says_a_saved_sell_list_or_listing_draft_is_waiting() {
             draft,
             "Sign in or create an account to finish it and put it on sale.",
         ),
+        (
+            "%2Fitems%2Fcharizard%3Fmarket%3Dwatch%26claimProductAlertIntent%3Dpai_1",
+            alert,
+            "Sign in or create an account to turn it on.",
+        ),
+        ("%2Fitems%2Fcharizard%3FclaimSavedListIntent%3Dsli_1", product, list),
+        ("%2Fsearch%3Fq%3Dchar%26claimSavedListIntent%3Dsli_1", product, list),
     ] {
         let (status, _, html) = pilot.send(get(&format!("/sign-in?returnTo={back}"), None)).await;
         assert_eq!(status, StatusCode::OK, "{html}");
@@ -11187,10 +11460,14 @@ async fn the_sign_in_says_a_saved_sell_list_or_listing_draft_is_waiting() {
         "%2Faccount%2Flistings%2Fnew",
         "%2Faccount%2Flistings%3FclaimListingIntent%3Dldi_1",
         "%2Fsearch%3FregistrationReturn%3Dseller-checkout",
+        "%2Fsearch%3FclaimProductAlertIntent%3Dpai_1",
+        "%2Fitems%2Fcharizard%3Fmarket%3Dwatch",
     ] {
         let (_, _, html) = pilot.send(get(&format!("/sign-in?returnTo={back}"), None)).await;
         let shown = text(&html);
-        assert!(!shown.contains(sell_list) && !shown.contains(draft), "{back}: {shown}");
+        for says in [sell_list, draft, alert, product] {
+            assert!(!shown.contains(says), "{back}: {shown}");
+        }
     }
 }
 

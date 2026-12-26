@@ -50,6 +50,7 @@ pub fn SaveDialog<'a>(
     let typed_title = input.map_or("", |i| i.title.as_str());
     let typed_quantity = input.map(|i| i.quantity.as_str()).filter(|q| !q.is_empty()).unwrap_or("1");
     let from = input.map_or("", |i| i.from.as_str());
+    let claim = input.map_or("", |i| i.claim.as_str());
     html! {
         match save {
             None => <dialog id={SaveToListId} class={Dialog}></dialog>,
@@ -81,6 +82,9 @@ pub fn SaveDialog<'a>(
                                 <input type="hidden" name={saving::field::NEW_LIST_COMMAND} value={&tokens.new_list_command}>
                                 if !from.is_empty() {
                                     <input type="hidden" name={saving::field::FROM} value={from}>
+                                }
+                                if !claim.is_empty() {
+                                    <input type="hidden" name={saving::field::CLAIM} value={claim}>
                                 }
                                 if let Some(message) = message {
                                     <div class={Callout::DANGER} role="alert">
