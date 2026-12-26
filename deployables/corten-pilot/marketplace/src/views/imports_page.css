@@ -401,16 +401,16 @@
   .table:not(.history) {
     table-layout: fixed;
   }
+  /* Wide enough for their own headings, which do not break inside a word. */
   .table:not(.history) th:first-child {
-    width: 6%;
+    width: 3.5rem;
   }
   .table:not(.history) th.end {
-    width: 10%;
+    width: 6rem;
   }
   .table:not(.history) th:last-child {
     width: 26%;
   }
-  .table th,
   .line td {
     overflow-wrap: anywhere;
   }
