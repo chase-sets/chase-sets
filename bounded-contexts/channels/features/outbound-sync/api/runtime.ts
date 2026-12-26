@@ -149,7 +149,7 @@ export function createOutboundSyncRuntime(
           return { claim, result, terminalAt: now() };
         }),
       );
-      if (attempted.length > 0) await settleInlineOperationBatch(dependencies, attempted);
+      if (attempted.length > 0) await settleInlineAttempts(dependencies, attempted);
       return batch.configurationBlocked + batch.claims.length;
     },
 
@@ -991,17 +991,38 @@ function persistedRevision(value: string): boolean {
   return /^(?:[1-9]\d*)$/.test(value) && BigInt(value) <= 9_223_372_036_854_775_807n;
 }
 
+type InlineAttempt = Readonly<{
+  claim: Readonly<{
+    operation: OutboundOperationRecord;
+    providerIdentity: Readonly<{ providerKey: string; environment: "sandbox" | "production" }>;
+    budget: OutboundOperationBudget;
+  }>;
+  result: ChannelPublicationResult | Readonly<{ kind: "outcome-unknown" }>;
+  terminalAt: string;
+}>;
+
+/**
+ * Settles what the channel answered in one transaction. If that fails, settles each attempt alone, so
+ * one that cannot be settled does not lose the answers for the others.
+ */
+async function settleInlineAttempts(
+  dependencies: OutboundSyncRuntimeDependencies,
+  attempted: readonly InlineAttempt[],
+): Promise<void> {
+  try {
+    await settleInlineOperationBatch(dependencies, attempted);
+  } catch {
+    const failures: unknown[] = [];
+    for (const attempt of attempted) {
+      await settleInlineOperationBatch(dependencies, [attempt]).catch((error: unknown) => failures.push(error));
+    }
+    if (failures.length > 0) throw failures[0];
+  }
+}
+
 async function settleInlineOperationBatch(
   dependencies: OutboundSyncRuntimeDependencies,
-  attempted: readonly {
-    claim: Readonly<{
-      operation: OutboundOperationRecord;
-      providerIdentity: Readonly<{ providerKey: string; environment: "sandbox" | "production" }>;
-      budget: OutboundOperationBudget;
-    }>;
-    result: ChannelPublicationResult | Readonly<{ kind: "outcome-unknown" }>;
-    terminalAt: string;
-  }[],
+  attempted: readonly InlineAttempt[],
 ): Promise<void> {
   await withPgTransaction(dependencies.db, async (db) => {
     const lockedAttempts = await lockOperationAttempts(
@@ -1052,6 +1073,11 @@ async function settleInlineOperationBatch(
       const locked = lockedAttempts.get(operation.operationId)!;
       if (result.kind === "rejected") {
         const disposition = resolveInlineRejectionDisposition(result.code, locked.attemptCount, budget);
+        const retryable = disposition.kind === "retry" || disposition.reason === "attempts-exhausted";
+        if (retryable && (await endReplacedAttempt(db, locked, result.code, terminalAt))) {
+          await recordRateResult(db, claim.providerIdentity, result, budget, terminalAt);
+          continue;
+        }
         if (disposition.kind === "retry") {
           const updated = await db.query(
             `UPDATE channel_outbound_operations
@@ -1108,6 +1134,41 @@ async function settleInlineOperationBatch(
       await recordRateResult(db, claim.providerIdentity, result, budget, terminalAt);
     }
   });
+}
+
+/**
+ * Ends a refused attempt that a newer change to the same listing has replaced: that change is sent next,
+ * with its own retries. Answers false when nothing replaced it.
+ */
+async function endReplacedAttempt(
+  db: PgQueryable,
+  operation: OutboundOperationRecord,
+  rejectionCode: ChannelPublicationRejectionCode,
+  terminalAt: string,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE channel_outbound_operations AS operation
+     SET status = 'failed', revision = operation.revision + 1, claimed_until = NULL,
+         terminal_reason = 'superseded-by-newer-desired-state', last_rejection_code = $5, terminal_at = $6
+     WHERE operation.operation_id = $1 AND operation.status = 'in-flight' AND operation.revision = $2
+       AND operation.attempt_id = $3 AND operation.claim_generation = $4
+       AND EXISTS (
+         SELECT 1 FROM channel_outbound_operations AS newer
+         WHERE newer.connection_id = operation.connection_id
+           AND newer.channel_listing_id = operation.channel_listing_id
+           AND newer.status = 'pending'
+           AND newer.source_desired_state_sequence > operation.source_desired_state_sequence
+       )`,
+    [
+      operation.operationId,
+      operation.revision,
+      operation.attemptId,
+      operation.claimGeneration,
+      rejectionCode,
+      terminalAt,
+    ],
+  );
+  return Number(result.rowCount ?? 0) === 1;
 }
 
 async function terminalizeSuccessfulBatch(
