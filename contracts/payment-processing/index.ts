@@ -374,10 +374,18 @@ export type SubmitProcessorDisputeEvidenceInput = Readonly<{
 }>;
 
 export type SubmittedProcessorDisputeEvidence = Readonly<{
+  outcome: "submitted";
   processorName: PaymentProcessorName;
   providerDisputeId: string;
   processorStatus: string;
   submittedAt: string;
+}>;
+
+/** The dispute ended while the processor held no evidence for it, so none can be sent any more. */
+export type ProcessorDisputeClosedWithoutEvidence = Readonly<{
+  outcome: "closed-without-evidence";
+  providerDisputeId: string;
+  processorStatus: string;
 }>;
 
 export type ProcessorWebhookEventKind =
@@ -536,7 +544,9 @@ export interface PaymentProcessorGateway {
   /** Null when the processor's answer does not settle what it holds. */
   retrievePaymentRefunds?(input: ProcessorPaymentRefundsInput): Promise<ProcessorPaymentRefunds | null>;
   retrieveWalletFundingRefund?(input: ProcessorRefundLookupInput): Promise<ProcessorRefundResult | null>;
-  submitDisputeEvidence?(input: SubmitProcessorDisputeEvidenceInput): Promise<SubmittedProcessorDisputeEvidence>;
+  submitDisputeEvidence?(
+    input: SubmitProcessorDisputeEvidenceInput,
+  ): Promise<SubmittedProcessorDisputeEvidence | ProcessorDisputeClosedWithoutEvidence>;
   parseWebhook(
     input: Readonly<{ rawBody: string; signatureHeader: string | null }>,
   ): Promise<PaymentProcessorWebhookEvent | null>;

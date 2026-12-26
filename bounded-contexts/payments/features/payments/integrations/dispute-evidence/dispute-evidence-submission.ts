@@ -18,6 +18,7 @@ import { listPaymentOrderInputs, type PaymentOrderInputRow } from "../order-inpu
 import {
   getPaymentProviderIdempotencyKey,
   recordPaymentProviderIdempotencyKey,
+  recordPaymentProviderOperationFailed,
   recordPaymentProviderOperationPending,
   recordPaymentProviderOperationSucceeded,
 } from "../../read-model/queries";
@@ -38,6 +39,10 @@ export type PaymentDisputeEvidenceSubmissionResult =
       providerDisputeId: string;
       reason: "tracking-unavailable";
       evidenceSummary: PaymentDisputeEvidenceSummary;
+    }>
+  | Readonly<{
+      status: "closed-without-evidence";
+      providerDisputeId: string;
     }>;
 
 /** How long a dispute may hold up the ones after it while the processor does not confirm its evidence. */
@@ -77,7 +82,9 @@ type SubmitPaymentDisputeEvidenceDeps = Readonly<{
 
 /**
  * Sends the evidence for a dispute and records that it was sent. The reaction runs this in one
- * transaction, so an attempt that throws leaves no operation row and no event behind.
+ * transaction, so an attempt that throws leaves no operation row and no event behind. A dispute that
+ * closed before the processor had any evidence ends the work: its operation is failed, and the
+ * payment's history does not claim that evidence was sent.
  */
 export async function submitPaymentDisputeEvidence(
   deps: SubmitPaymentDisputeEvidenceDeps,
@@ -156,6 +163,14 @@ export async function submitPaymentDisputeEvidence(
     // ours, such as no gateway.
     const fromProcessor = error instanceof ProviderAdapterError || error instanceof TypeError;
     throw fromProcessor ? new DisputeEvidenceNotConfirmedError(error) : error;
+  }
+
+  if (submitted.outcome === "closed-without-evidence") {
+    await recordPaymentProviderOperationFailed(deps.db, {
+      operationKey,
+      errorMessage: `The dispute closed (${submitted.processorStatus}) before the processor had any evidence.`,
+    });
+    return { status: "closed-without-evidence", providerDisputeId: submitted.providerDisputeId };
   }
 
   await recordPaymentProviderOperationSucceeded(deps.db, {
