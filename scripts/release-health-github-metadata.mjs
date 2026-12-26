@@ -238,6 +238,9 @@ export function validateStagingAdvisorySummary(value) {
     return ["staging-summary-invalid"];
   const census = value.freshness.windowCensus;
   const emptyCensus = closed(census, []);
+  const entryKeys = ["workflow", "runId", "job", "conclusion", "status"];
+  // The evaluator marks a job that proved it changed nothing on staging. It is the only kind fresh evidence can list.
+  const unchanged = (entry) => closed(entry, [...entryKeys, "unchanged"]) && entry.unchanged === true;
   if (
     !emptyCensus &&
     (!closed(census, ["admissionAt", "publicationAt", "overlaps"]) ||
@@ -249,7 +252,7 @@ export function validateStagingAdvisorySummary(value) {
       census.overlaps.length > 1024 ||
       census.overlaps.some(
         (entry) =>
-          !closed(entry, ["workflow", "runId", "job", "conclusion", "status"]) ||
+          !(closed(entry, entryKeys) || unchanged(entry)) ||
           typeof entry.workflow !== "string" ||
           !/^[\w.-]{1,128}\.ya?ml$/.test(entry.workflow) ||
           !Number.isSafeInteger(entry.runId) ||
@@ -274,7 +277,7 @@ export function validateStagingAdvisorySummary(value) {
   if (
     value.freshness.status === "fresh" &&
     (emptyCensus ||
-      census.overlaps.length ||
+      !census.overlaps.every(unchanged) ||
       value.postWindow.outcome !== "success" ||
       value.admission.outcome !== "admitted" ||
       value.scenarioSeed.outcome !== "success" ||
