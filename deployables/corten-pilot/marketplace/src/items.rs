@@ -982,7 +982,7 @@ pub(crate) async fn page(
             }
             Err(why) => {
                 address = address.with_market(Market::Watch);
-                notice = Some(why);
+                notice = Some(watching::unclaimed(why));
             }
         }
     } else if let Some(returned) = saving::returned(session, &unwaited, &headers, &raw, "").await {

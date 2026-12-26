@@ -169,34 +169,36 @@ fn guest_owner(headers: &HeaderMap) -> String {
 }
 
 /// Creates the alert a guest set before they had an account, for the account now signed in: the
-/// write's receipt, or what the page says when there is no alert.
+/// write's receipt, or why there is no alert (`unclaimed`).
 pub(crate) async fn claim(
     t: ItemMsg,
     session: Option<&Session>,
     caller: &Caller<'_>,
     headers: &HeaderMap,
     intent: &str,
-) -> Result<String, BuyNotice> {
-    let said = |message: &str| {
-        let input = WatchInput { side: Side::Listing, threshold: String::new(), currency: String::new() };
-        BuyNotice::WatchRefused { message: message.to_owned(), input }
-    };
+) -> Result<String, String> {
     match session {
-        None => return Err(said(t.route_sign_in_to_finish_product_alert())),
+        None => return Err(t.route_sign_in_to_finish_product_alert().to_owned()),
         Some(Session::Account(viewer)) if !viewer.actor.can(ACCOUNTS_VIEW) => {
-            return Err(said(t.route_account_cannot_create_product_alerts()));
+            return Err(t.route_account_cannot_create_product_alerts().to_owned());
         }
-        Some(Session::Unavailable) => return Err(said(t.route_product_alert_claim_failed())),
+        Some(Session::Unavailable) => return Err(t.route_product_alert_claim_failed().to_owned()),
         Some(Session::Account(_)) => {}
     }
-    let Some(owner) = kept_owner(headers) else { return Err(said(t.route_product_alert_claim_failed())) };
+    let Some(owner) = kept_owner(headers) else { return Err(t.route_product_alert_claim_failed().to_owned()) };
     match caller.claim_product_alert(owner, intent).await {
         Ok(receipt) => Ok(receipt.map(|r| r.param()).unwrap_or_default()),
         Err(error) => {
             tracing::warn!("a guest's Watch alert was not claimed: {error}");
-            Err(said(t.route_product_alert_claim_failed()))
+            Err(t.route_product_alert_claim_failed().to_owned())
         }
     }
+}
+
+/// What the Watch tab says of an alert that was not claimed, its form empty.
+pub(crate) fn unclaimed(message: String) -> BuyNotice {
+    let input = WatchInput { side: Side::Listing, threshold: String::new(), currency: String::new() };
+    BuyNotice::WatchRefused { message, input }
 }
 
 /// The page again on its Watch tab, saying in the form that sent it why nothing was saved.

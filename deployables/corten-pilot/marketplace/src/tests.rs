@@ -8417,7 +8417,7 @@ const OPEN_SAVE: &str = r#"id="save-to-list" aria-labelledby="save-to-list-title
 
 /// Add to List's dialog as `html` has it.
 fn save_dialog(html: &str) -> &str {
-    html.split(r#"<dialog id="save-to-list""#).nth(1).expect("the dialog").split("</dialog>").next().unwrap()
+    html.split(r#" id="save-to-list""#).nth(1).expect("the dialog").split("</dialog>").next().unwrap()
 }
 
 /// The body of `dialog`'s form, with the list, title and quantity chosen.
