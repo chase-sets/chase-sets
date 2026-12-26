@@ -1728,6 +1728,9 @@ pub trait ProductAlerts {
     async fn create_product_alert(&self, alert: &impl Serialize) -> Result<Option<Receipt>, ApiError>;
     /// Saves a guest's alert as an intent owned by `guest` (the same fields and `sourcePath`).
     async fn product_alert_intent(&self, guest: &str, alert: &impl Serialize) -> Result<AlertIntent, ApiError>;
+    /// Creates the account's alert from `guest`'s intent. The same account claiming it again is
+    /// answered as the first time, with no second alert. The answer is the write's receipt.
+    async fn claim_product_alert(&self, guest: &str, intent: &str) -> Result<Option<Receipt>, ApiError>;
 }
 
 impl ProductAlerts for Caller<'_> {
@@ -1742,6 +1745,15 @@ impl ProductAlerts for Caller<'_> {
             .header(ANONYMOUS_PRODUCT_ALERT_HEADER, guest)
             .json(alert);
         Ok(self.write::<AlertIntent>(req).await?.0)
+    }
+
+    async fn claim_product_alert(&self, guest: &str, intent: &str) -> Result<Option<Receipt>, ApiError> {
+        let path = format!("/api/marketplace/account/product-alert-intents/{}/claim", segment(intent));
+        let req = self
+            .request(Method::POST, &path, DISCOVERY)
+            .header(ANONYMOUS_PRODUCT_ALERT_HEADER, guest)
+            .json(&serde_json::json!({}));
+        Ok(self.write::<serde::de::IgnoredAny>(req).await?.1)
     }
 }
 
@@ -1788,6 +1800,60 @@ struct SavedListIntentBody {
     intent: SavedListIntent,
 }
 
+/// A guest's saved addition as the account that came back with it may finish it
+/// (`AnonymousSavedListClaimPreparation`): the product kept, the account's recent lists, and the ids
+/// the addition is made with.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedListClaim {
+    pub intent: KeptProduct,
+    pub recent_lists: Vec<RecentSavedList>,
+    pub tokens: ClaimTokens,
+    /// Where a claim that was cut off was putting the product, which sending it again must name.
+    pub resume_destination: Option<ClaimDestination>,
+}
+
+/// The product a guest's saved addition keeps.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptProduct {
+    pub product: KeptSelection,
+    pub product_summary: Option<String>,
+    /// `claimed` once it is on a list.
+    pub status: String,
+    pub claimed_tracked_quantity: Option<u32>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptSelection {
+    pub catalog_item_id: String,
+    pub product_id: String,
+    pub selected_options: Vec<Selected>,
+}
+
+/// The ids Collections gave the addition, and a new list if it makes one.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimTokens {
+    pub add_command_id: String,
+    pub line_id: String,
+    pub new_list_id: String,
+    pub new_list_command_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ClaimDestination {
+    Existing {
+        #[serde(rename = "listId")]
+        list_id: String,
+    },
+    New {
+        title: String,
+    },
+}
+
 /// The Saved List calls the item page's Add to List makes: Discovery's picker read, and
 /// Collections' addition and guest intent.
 pub trait SavedLists {
@@ -1798,6 +1864,16 @@ pub trait SavedLists {
     async fn add_to_saved_list(&self, addition: &impl Serialize) -> Result<(SavedListAddition, Option<Receipt>), ApiError>;
     /// Saves a guest's addition as an intent owned by `guest` (`CreateAnonymousSavedListIntentRequest`).
     async fn saved_list_intent(&self, guest: &str, intent: &impl Serialize) -> Result<SavedListIntent, ApiError>;
+    /// What the account needs to finish `guest`'s saved addition.
+    async fn saved_list_claim(&self, guest: &str, intent: &str) -> Result<SavedListClaim, ApiError>;
+    /// Finishes it (`ClaimAnonymousSavedListIntentRequest`): the kept product, added to the list
+    /// chosen once however often it is sent. The answer and its receipt.
+    async fn claim_saved_list(
+        &self,
+        guest: &str,
+        intent: &str,
+        claim: &impl Serialize,
+    ) -> Result<(SavedListAddition, Option<Receipt>), ApiError>;
 }
 
 impl SavedLists for Caller<'_> {
@@ -1816,6 +1892,23 @@ impl SavedLists for Caller<'_> {
             .header(ANONYMOUS_SAVED_LIST_HEADER, guest)
             .json(intent);
         Ok(self.write::<SavedListIntentBody>(req).await?.0.intent)
+    }
+
+    async fn saved_list_claim(&self, guest: &str, intent: &str) -> Result<SavedListClaim, ApiError> {
+        let path = format!("/api/collections/account/saved-list-intents/{}", segment(intent));
+        let req = self.request(Method::GET, &path, COLLECTIONS).header(ANONYMOUS_SAVED_LIST_HEADER, guest);
+        Ok(self.write::<SavedListClaim>(req).await?.0)
+    }
+
+    async fn claim_saved_list(
+        &self,
+        guest: &str,
+        intent: &str,
+        claim: &impl Serialize,
+    ) -> Result<(SavedListAddition, Option<Receipt>), ApiError> {
+        let path = format!("/api/collections/account/saved-list-intents/{}/claim", segment(intent));
+        let req = self.request(Method::POST, &path, COLLECTIONS).header(ANONYMOUS_SAVED_LIST_HEADER, guest).json(claim);
+        self.write::<SavedListAddition>(req).await
     }
 }
 

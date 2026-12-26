@@ -13,6 +13,10 @@
 //! | `book=listings\|offers\|sales\|details` | the market book's tab; the pilot's own, marketplace keeps it in state |
 //! | `range=30d\|90d\|1y\|all` | the Sales chart's time range |
 //!
+//! A guest who set an alert or pressed Add to List comes back from registering with
+//! `claimProductAlertIntent` or `claimSavedListIntent`, which the page finishes (`watching::claim`,
+//! `saving::returned`).
+//!
 //! Marketplace reads the same parameters (`readInitialSelectedOptions`, `readExplicitMarketSelectionId`)
 //! and keeps later choices in React state; the pilot reads every choice from the address. The
 //! rules that turn the address into a selection are marketplace's page model
@@ -967,6 +971,35 @@ pub(crate) async fn page(
         .map(|receipt| BuyNotice::Added(buying::cart_href(receipt)))
         .or_else(|| first(watching::WATCHED).map(|receipt| BuyNotice::Watched(watching::alerts_href(receipt))))
         .or_else(|| saving::saved(|key| first(key).cloned(), &save).map(BuyNotice::Saved));
+    // What a guest left to finish with an account: their alert is created and the page says so at
+    // its own address; Add to List opens for the product they picked.
+    let (mut address, mut notice) = (address, notice);
+    if let Some(intent) = first(watching::CLAIM).filter(|intent| !intent.is_empty()) {
+        match watching::claim(req.t(), session, &unwaited, &headers, intent).await {
+            Ok(receipt) => {
+                let after = After { watched: Some(receipt), ..Default::default() };
+                return req.redirect(&url::Item { slug: &id, state: address.with_market(Market::Watch), after });
+            }
+            Err(why) => {
+                address = address.with_market(Market::Watch);
+                notice = Some(why);
+            }
+        }
+    } else if let Some(returned) = saving::returned(session, &unwaited, &headers, &raw, "").await {
+        let input = match returned {
+            saving::Returned::Added => {
+                return req.redirect(&url::Item { slug: &id, state: address, after: Default::default() });
+            }
+            saving::Returned::Waiting(kept) if kept.item == item.catalog_item_id => {
+                let options = kept.options;
+                address = Address { listing: None, offer: None, filtered: !options.is_empty(), options, ..address };
+                kept.input
+            }
+            // Nothing kept to finish: the dialog opens for the product the address names.
+            saving::Returned::Waiting(_) | saving::Returned::Lost => saving::SaveInput::blank(),
+        };
+        notice = Some(BuyNotice::SaveOpen { input });
+    }
     let (terms, history) =
         tokio::join!(offer_terms(session, &caller, &item, &address), market_history(&unwaited, &item, &address));
     if !behind {

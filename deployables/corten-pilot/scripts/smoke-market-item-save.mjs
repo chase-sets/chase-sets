@@ -1,6 +1,6 @@
 // Uses the item page's Add to List in a browser, against the real platform API.
-// - As a guest, without JavaScript: Add to List saves an intent, keeps its owner in marketplace's
-//   cookie, and lands on marketplace's registration with the claim in its return address.
+// - As a guest, without JavaScript: Add to List saves an intent, keeps its owner in a cookie, and
+//   lands on registration with the claim in its return address.
 // - As the auth seed's collector, without JavaScript: Add to List opens the dialog the page drew
 //   (command="show-modal"), with the recent lists and a new list; Add Product adds the product and
 //   the page says where it went, with the list in marketplace's collection.
@@ -87,17 +87,17 @@ try {
     await page.goto(itemPage);
     check((await dialog(page).count()) === 0, "a guest's page draws no dialog");
     await addToList(page).click();
-    await page.waitForURL((u) => u.href.startsWith(`${web}/register`));
-    const back = new URL(new URL(page.url()).searchParams.get("returnTo") ?? "/", web);
+    await page.waitForURL((u) => u.href.startsWith(`${base}/register`));
+    const back = new URL(new URL(page.url()).searchParams.get("returnTo") ?? "/", base);
     const intent = back.searchParams.get("claimSavedListIntent");
     check(
       back.pathname === `/items/${slug}` && Boolean(intent),
-      `it lands on marketplace's registration, back to the item with the claim (${intent})`,
+      `it lands on registration, back to the item with the claim (${intent})`,
     );
     const owner = (await ctx.cookies()).find((c) => c.name === "chase_sets_anonymous_saved_lists")?.value;
     check(
       Boolean(owner?.startsWith("anon_cmd_")),
-      `the guest's owner is kept in marketplace's cookie (${owner?.slice(0, 9)}...)`,
+      `the guest's owner is kept in a cookie (${owner?.slice(0, 9)}...)`,
     );
     check(problems.length === 0, `no errors on the pilot's pages (${problems.join("; ")})`);
     await ctx.close();
