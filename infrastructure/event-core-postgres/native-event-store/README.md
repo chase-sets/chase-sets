@@ -1,7 +1,8 @@
 # Event store for native API commands
 
-Loads one stream, and appends to it at the version that was read. Rows, ids, locks and refusals are
-those of [`event-store.ts`](../event-store.ts), so both runtimes can write the same streams.
+Loads a stream, and appends to it, or to several at once, at the version that was read. Rows, ids,
+locks, refusals and commit wakes are those of [`event-store.ts`](../event-store.ts), so both runtimes
+can write the same streams.
 
 `Pool` holds verified connections to one context's database. Every statement is sent unnamed with
 its parameter types, so a transaction pooler can sit in between.
@@ -14,12 +15,56 @@ What a caller has to know:
 3. A gap in a stream's versions fails the read, as `readCompleteStream` does.
 
 Not here, because no native API route needs it yet: event ids chosen by the caller, a time of
-occurrence other than now, appends to several streams at once, owner predicates, configuration
-grants, request terminals, snapshots, commit wakes and projections applied inside the request.
+occurrence other than now, owner predicates, configuration grants, request terminals, snapshots and
+projections applied inside the request.
 
-Two of these are properties of a context, so look for them before its writes move:
+The last of these is a property of a context, so look for it before its writes move: one of its
+handler sets has `inlineApply`. Today only Checkout's cart has it.
 
-1. Commit wakes, if its entry in `infrastructure/platform-runtime/source-context-wake-registry/` is
-   active. Without one, consumers find an append on their next poll.
-2. Projections applied inside the request, if one of its handler sets has `inlineApply`. Today only
-   Checkout's cart has it.
+## Several streams
+
+`append_all` appends to several streams, to all of them or to none.
+
+1. An append without events writes none, but its stream must have the version it expects, and keeps it
+   until the commit.
+2. A stream is named once.
+3. The streams are locked in the order of their names, so two such appends take turns instead of
+   deadlocking. Events, positions and notices follow the order the appends are given in.
+4. On a session with an open transaction, `append` and `append_all` are part of it. Its caller
+   commits, or rolls back after an error.
+
+## Commit wakes
+
+`Pool::waking` names the context that owns the database. What its sessions append is then announced
+on `platform_event_store_commits`, in the envelope that
+[Event-Store Wake Notifications](../../../docs/architecture/event-store-wake-notifications.md)
+describes. A pool that names no context announces nothing.
+
+1. An append with a transaction of its own is announced after the commit, and stands whatever becomes
+   of the notice.
+2. In a caller's transaction the notice is one more statement. It leaves with the commit, and one the
+   server refuses ends the transaction.
+3. The notice names the context that owns the database, whatever the stream's name starts with. The
+   relay takes no other.
+4. A notice over 4 KiB is not sent. Either failure is logged, and costs only the time to the
+   projections' next poll.
+
+## Database access
+
+What appending and reading needs: `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `SELECT`
+and `INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
+
+## Proof
+
+[`native-event-store-parity.test.ts`](../native-event-store-parity.test.ts) makes the same appends
+with `event-store.ts` and with the example `event_store_parity`, on two copies of an empty database.
+It compares the answers, the rows, the notices as they were sent and what was logged. Event ids and
+times may differ, but each id has one counterpart. It is skipped without these:
+
+1. `EVENT_STORE_NATIVE_PARITY_URL`: a new, disposable PostgreSQL 16 or 18 cluster, as
+   `postgresql://event_store_native_parity:<64 hexadecimal digits>@127.0.0.1:<port>/event_store_native_parity`.
+   The user is its superuser. The spec makes databases and a role in it and leaves them there.
+2. `EVENT_STORE_NATIVE_PARITY_MARKER`: 64 hexadecimal digits. The database's comment is
+   `event-store-native-parity:` and the same digits.
+3. `EVENT_STORE_NATIVE_PARITY_PG_MAJOR`: `16` or `18`.
+4. `EVENT_STORE_NATIVE_PARITY_BINARY`: the absolute path of the built example.

@@ -26,5 +26,6 @@ About the wait:
    `caught-up`. The host reads checkpoints only, not the source's last position.
 2. A wait does not ask the workers to hurry (`platform_projection_wake_intents`). They poll every
    second, so a wait can last that long.
-3. Only plain projections can be waited for. A mount with a reaction among its projections cannot
-   move until its outputs are followed too.
+3. A reaction can be waited for by its own checkpoint, as `Waits::All` does. `Waits::On` must not
+   name one: TypeScript then also waits for what other projections make of the events it appended,
+   and that is not here.
