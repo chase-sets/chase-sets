@@ -2,8 +2,9 @@
 
 The Rust host for `deployables/platform-api`. It answers the bounded contexts it is told to and
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
-platform image holds it as `/usr/local/bin/chase-sets-platform-api`, but no chart or environment starts
-it, and without `PLATFORM_API_NATIVE_CONTEXTS` it only relays.
+platform image holds it as `/usr/local/bin/chase-sets-platform-api`. In staging and previews the
+[chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
+pod, and names no context there, so it only relays. Production does not run it.
 
 ## What a request passes
 
@@ -64,8 +65,8 @@ Per context:
    So does an app that passes its own browser's `Origin` and `Sec-Fetch-Site` on: the admin's
    Catalog operator session and Scope Sync Batches, and the marketplace's agent grants, do.
    None of them calls Collections. Nothing changes yet.
-2. The host is deployed as a relay only, and the callers of the TypeScript API are pointed at it.
-   This happens once, and undoing it is pointing them back.
+2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
+   callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
 3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging first. Both servers read and append
    to the same tables under the same locks, so requests may be split between them during a rollout.
 4. When nothing has been handed back for long enough, the TypeScript routes are removed.
@@ -86,6 +87,9 @@ misspelled hand-back cannot pass for one.
    value that is not a positive number stops the start.
 6. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
+
+At its start the host raises its limit on open files to what the container allows, since each relayed
+stream holds two. When told to stop it closes its port, and requests already accepted have 30 seconds.
 
 `/health/live` and `/health/ready` are about this process only. `/api/health` is the TypeScript
 API's and is relayed.

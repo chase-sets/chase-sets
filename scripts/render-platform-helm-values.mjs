@@ -500,8 +500,11 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 // this away hands the port back to the TypeScript API.
 //
 // On a rollout the host stops taking requests after 5 s, once the Service has let go of the pod, and
-// the TypeScript API begins its own drain of up to 30 s 5 s later.
+// the TypeScript API begins its own drain of up to 30 s 5 s later. Its command is `start:production`
+// with node in place of the container shell, as the worker's is: a shell or pnpm as the first process
+// never forwards SIGTERM, so the API would go on until it is killed.
 export const nativeApiHost = {
+  command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js",
   nativeHost: {
     enabled: true,
     command: "/usr/local/bin/chase-sets-platform-api",

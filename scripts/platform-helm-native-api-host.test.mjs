@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -91,6 +91,10 @@ describe("the platform API's native host in its pod", () => {
     expect(api.livenessProbe.httpGet).toEqual({ path: "/health/live", port: "upstream" });
     expect(native.readinessProbe.httpGet).toEqual({ path: "/health/ready", port: "http" });
     expect(native.livenessProbe.httpGet).toEqual({ path: "/health/live", port: "http" });
+
+    // node replaces the shell, so the TypeScript API hears SIGTERM and drains.
+    const { scripts } = JSON.parse(readFileSync("deployables/platform-api/package.json", "utf8"));
+    expect(api.args).toEqual([`cd deployables/platform-api && exec ${scripts["start:production"]}`]);
 
     // The host stops taking requests first, and the TypeScript API's own 30 s drain still fits.
     const delay = (container) => Number(container.lifecycle.preStop.exec.command[1]);

@@ -9,6 +9,7 @@ components:
         memory: "1408Mi"
       limits:
         memory: "1408Mi"
+    command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
     nativeHost:
       enabled: true
       command: "/usr/local/bin/chase-sets-platform-api"
