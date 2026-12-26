@@ -8,7 +8,7 @@ so the TypeScript worker still plans every round.
 It covers what a round's price depends on:
 
 - the rule of its policy that a listing matches
-- the anchors: the market estimate, the last sale, competing asks and the five
+- the anchors: the market estimate, the last sold price, competing asks and the five
   Pricing Goals (`fixed-percentile`, `target-horizon`, `profit-per-day`,
   `hold-value` and `cash-target`)
 - one Portfolio Plan for each policy, currency, goal and set of parameters
