@@ -145,7 +145,7 @@ describe("privacy product-truth partition", () => {
   it("classifies every exclusion reason by code shape rather than by owning directory", () => {
     const cases: readonly Readonly<{ path: string; reason: string | null }>[] = [
       { path: "bounded-contexts/checkout/support/request-support/guest-checkout.ts", reason: null },
-      { path: "packages/design-system/src/theme/theme-toggle.tsx", reason: null },
+      { path: "packages/design-system/src/theme/provider.tsx", reason: null },
       { path: "some/arbitrary/place/in/the/tree/production-module.ts", reason: null },
       { path: "deployables/corten-pilot/e2e/support/auth.ts", reason: null },
       { path: "contracts/public-docs/generated/privacy-policy-publication.ts", reason: null },

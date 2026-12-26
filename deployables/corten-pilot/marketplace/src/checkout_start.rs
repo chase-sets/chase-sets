@@ -1,7 +1,5 @@
-//! Checkout start (marketplace's `buy-checkout-readiness`, `/checkout/buy/readiness`:
-//! `checkout-start.tsx`, its loader and action in `support/route-support/buy-checkout-readiness`,
-//! and `features/sessions/ui/checkout-start-*`): where a checkout begins for one listing (Buy
-//! now), an offer (a purchase intent) or the cart.
+//! Checkout start (`/checkout/buy/readiness`): where a checkout begins for one listing (Buy now), an
+//! offer (a purchase intent) or the cart.
 //!
 //! The address names the entry (`sourceFromUrl`), and it is the one checkout starts from; a form's
 //! fields are read only when the address names none. The page shows the entry and the checkout's

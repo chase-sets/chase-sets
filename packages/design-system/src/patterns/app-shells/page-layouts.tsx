@@ -81,22 +81,3 @@ export function PageSection({ title, description, actions, children, ...rest }: 
     </section>
   );
 }
-
-export interface RecordPageProps {
-  header: ReactNode;
-  summary: ReactNode;
-  details: ReactNode;
-  width?: LayoutWidth;
-}
-
-export function RecordPage({ header, summary, details, width = "full" }: RecordPageProps) {
-  return (
-    <Page width={width}>
-      {header}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <div>{summary}</div>
-        <div>{details}</div>
-      </div>
-    </Page>
-  );
-}

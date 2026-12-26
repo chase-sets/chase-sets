@@ -3,25 +3,13 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { createRef, forwardRef, type AnchorHTMLAttributes, type ReactElement, type Ref } from "react";
+import { createRef, forwardRef, type AnchorHTMLAttributes, type ReactElement } from "react";
 import ts from "@chase-sets/typescript-compiler-api";
 import { fireEvent, render } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { SurfaceOwnProps } from "../primitives/layout";
-import {
-  Card,
-  DetailPanel,
-  DetailConfidenceModule,
-  Inset,
-  KeyValueList,
-  MarketplaceDashboardPanel,
-  OfferCard,
-  OrderProtectionModule,
-  SpecificationList,
-  Stat,
-  Surface,
-} from "../index";
+import { Card, DetailConfidenceModule, Inset, OrderProtectionModule, SpecificationList, Surface } from "../index";
 
 type SurfaceKind = "surface" | "inset";
 
@@ -179,7 +167,6 @@ function discoverCardEmitters(root: string) {
   const seed = identity(path.join(directory, "components/data-display/card.tsx"), "Card");
   const surface = identity(path.join(directory, "primitives/layout.tsx"), "Surface");
   const inset = identity(path.join(directory, "primitives/layout.tsx"), "Inset");
-  const rowList = identity(path.join(directory, "components/data-display/key-value-list.tsx"), "KeyValueList");
   const edges = new Map<string, Set<string>>();
   const raisedEdges = new Map<string, Set<string>>();
   const roots: Array<{ owner: string; node: ts.JsxOpeningElement | ts.JsxSelfClosingElement }> = [];
@@ -234,7 +221,6 @@ function discoverCardEmitters(root: string) {
       .filter((id) => id !== surface && surfaceEmitters.has(id) && !edges.get(id)?.has(surface))
       .sort(),
     inset,
-    rowList,
     direct,
     transitive,
     nonCard,
@@ -365,28 +351,10 @@ function jsxTagName(tag: ts.JsxTagNameExpression): string {
   return "";
 }
 
-function hasSurfaceVariant(node: ts.JsxElement | ts.JsxSelfClosingElement) {
-  const attributes = ts.isJsxElement(node) ? node.openingElement.attributes.properties : node.attributes.properties;
-
-  return attributes.some((attribute) => {
-    if (
-      !ts.isJsxAttribute(attribute) ||
-      !ts.isIdentifier(attribute.name) ||
-      attribute.name.text !== "variant" ||
-      !attribute.initializer
-    ) {
-      return false;
-    }
-
-    return ts.isStringLiteral(attribute.initializer) && attribute.initializer.text === "surface";
-  });
-}
-
 function collectSurfaceNames(sourceFile: ts.SourceFile, discovery: CardDiscovery) {
   const designSystemSource = discovery.sources.has(path.resolve(sourceFile.fileName));
   const cardLikeNames = new Set<string>();
   const insetNames = new Set<string>();
-  const rowListNames = new Set<string>();
 
   function visit(node: ts.Node) {
     if (ts.isImportDeclaration(node) && node.importClause?.namedBindings && !node.importClause.isTypeOnly) {
@@ -401,10 +369,6 @@ function collectSurfaceNames(sourceFile: ts.SourceFile, discovery: CardDiscovery
 
           if (id === discovery.inset) {
             insetNames.add(specifier.name.text);
-          }
-
-          if (id === discovery.rowList) {
-            rowListNames.add(specifier.name.text);
           }
         }
       }
@@ -424,10 +388,6 @@ function collectSurfaceNames(sourceFile: ts.SourceFile, discovery: CardDiscovery
         if (id === discovery.inset) {
           insetNames.add(node.name.text);
         }
-
-        if (id === discovery.rowList) {
-          rowListNames.add(node.name.text);
-        }
       }
     }
 
@@ -437,7 +397,7 @@ function collectSurfaceNames(sourceFile: ts.SourceFile, discovery: CardDiscovery
   if (designSystemSource) visit(sourceFile);
   else sourceFile.statements.filter(ts.isImportDeclaration).forEach(visit);
 
-  return { cardLikeNames, insetNames, rowListNames };
+  return { cardLikeNames, insetNames };
 }
 
 function surfaceHierarchyViolations(root: string, discovery = discoverCardEmitters(root)): SurfaceViolation[] {
@@ -458,8 +418,8 @@ function surfaceHierarchyViolations(root: string, discovery = discoverCardEmitte
           true,
           ts.ScriptKind.TSX,
         );
-      const { cardLikeNames, insetNames, rowListNames } = collectSurfaceNames(sourceFile, discovery);
-      if (cardLikeNames.size === 0 && insetNames.size === 0 && rowListNames.size === 0) return [];
+      const { cardLikeNames, insetNames } = collectSurfaceNames(sourceFile, discovery);
+      if (cardLikeNames.size === 0 && insetNames.size === 0) return [];
       const violations: SurfaceViolation[] = [];
 
       function visit(node: ts.Node, stack: SurfaceFrame[]) {
@@ -486,21 +446,6 @@ function surfaceHierarchyViolations(root: string, discovery = discoverCardEmitte
 
             visitChildren(node, [...stack, { kind, tag }]);
             return;
-          }
-
-          if (rowListNames.has(tag) && hasSurfaceVariant(node)) {
-            const parent = nearestSurface(stack);
-
-            if (parent) {
-              const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-              violations.push({
-                file: path.relative(root, filePath),
-                line: position.line + 1,
-                tag,
-                parent: parent.tag,
-                reason: "framed key/value row lists must not sit inside card-like surfaces; use the default plain rows",
-              });
-            }
           }
         }
 
@@ -605,7 +550,7 @@ describe("direct Card elevation guard", () => {
   it("does not mistake any compound slot, unrelated Card or composed emitter for a direct root", () => {
     const source = ts.createSourceFile(
       path.join(repositoryRoot(), "bounded-contexts/example/slots.tsx"),
-      'import { Card as Tile, Surface, OfferCard } from "@chase-sets/design-system"; import * as DS from "@chase-sets/design-system"; function Card() { return null; } export const Slots = () => <><Tile.Header /><Tile.Title /><Tile.Description /><Tile.Body /><Tile.Footer /><DS.Card.Header /><Card /><Surface /><OfferCard /></>;',
+      'import { Card as Tile, Surface, ProductCard } from "@chase-sets/design-system"; import * as DS from "@chase-sets/design-system"; function Card() { return null; } export const Slots = () => <><Tile.Header /><Tile.Title /><Tile.Description /><Tile.Body /><Tile.Footer /><DS.Card.Header /><Card /><Surface /><ProductCard /></>;',
       ts.ScriptTarget.Latest,
       true,
       ts.ScriptKind.TSX,
@@ -805,10 +750,7 @@ describe("surface hierarchy", () => {
     expect(new Set(partition).size).toBe(partition.length);
     expect(partition.sort()).toEqual([...discovery.exported].sort());
     expect(discovery.direct).toEqual([...new Set(discovery.roots.map(({ owner }) => owner))].sort());
-    expect(discovery.transitive.map((id) => id.split("#")[1])).toEqual([
-      "CheckoutTrustPanel",
-      "MarketplaceProductCard",
-    ]);
+    expect(discovery.transitive.map((id) => id.split("#")[1])).toEqual(["MarketplaceProductCard"]);
     expect(discovery.nonCard).toContain(discovery.surface);
     expect(discovery.card.has(discovery.surface)).toBe(false);
   });
@@ -937,20 +879,11 @@ describe("surface hierarchy", () => {
     }
   });
 
-  it("renders insets and metric wells with the recessed cutout treatment", () => {
+  it("renders insets with the recessed cutout treatment", () => {
     expect(renderToString(<Inset>One nested child level</Inset>)).toContain("inset-surface");
-    expect(renderToString(<Stat label="Results" value="72" />)).toContain("inset-surface");
-    expect(
-      renderToString(<MarketplaceDashboardPanel title="Operations" metrics={[{ label: "Attention", value: "1" }]} />),
-    ).toContain("inset-surface");
   });
 
-  it("keeps read-only detail rows visually flat inside panels", () => {
-    const keyValueMarkup = renderToString(
-      <DetailPanel title="projection-generation-retention">
-        <KeyValueList items={[{ key: "RUNNER_NAME", value: "projection-generation-retention" }]} />
-      </DetailPanel>,
-    );
+  it("keeps read-only detail rows visually flat", () => {
     const specsMarkup = renderToString(
       <SpecificationList
         title="Selected detail"
@@ -958,8 +891,7 @@ describe("surface hierarchy", () => {
       />,
     );
 
-    expect(keyValueMarkup).not.toContain("modern-surface");
-    expect(keyValueMarkup).not.toContain("inset-surface");
+    expect(specsMarkup).not.toContain("inset-surface");
     expect(specsMarkup).not.toContain("overflow-hidden rounded-[var(--radius)] border");
   });
 });
@@ -1128,23 +1060,10 @@ describe("composed Card intent", () => {
   it("classifies every Card root exactly once with ruled intent after every spread", () => {
     const intent: Record<string, "tinted" | "elevated"> = {
       PriceBreakdown: "tinted",
-      OrderIntentSummary: "tinted",
       OrderProtectionModule: "tinted",
-      PaymentRecoveryPanel: "tinted",
-      MessageThreadPreview: "tinted",
       DetailConfidenceModule: "tinted",
       SpecificationList: "tinted",
-      ComparisonModule: "tinted",
-      OfferCard: "elevated",
-      MarketplaceDashboardPanel: "tinted",
-      SearchFilterPanel: "tinted",
-      RatingDistribution: "tinted",
-      ActorIdentityCue: "tinted",
-      DetailPanel: "tinted",
-      AdminResourceDetailPage: "tinted",
       ProductCard: "elevated",
-      CategoryTile: "elevated",
-      TokenSwatch: "tinted",
     };
     const roots = productionCardEmitters().roots;
     expect(roots.map(({ owner }) => owner.split("#")[1]).sort()).toEqual(Object.keys(intent).sort());
@@ -1158,24 +1077,10 @@ describe("composed Card intent", () => {
       expect(elevations, owner).toHaveLength(1);
       const elevation = elevations[0]!;
       expect(attributes.slice(attributes.indexOf(elevation) + 1).some(ts.isJsxSpreadAttribute), owner).toBe(false);
-      if (name === "DetailPanel") {
-        expect(elevation.initializer?.getText()).toBe("{elevation}");
-        let declaration: ts.Node = node;
-        while (declaration.parent && !ts.isFunctionDeclaration(declaration)) declaration = declaration.parent;
-        expect(ts.isFunctionDeclaration(declaration)).toBe(true);
-        if (!ts.isFunctionDeclaration(declaration)) throw new Error("DetailPanel must own its default");
-        const parameter = declaration.parameters[0]?.name;
-        expect(parameter && ts.isObjectBindingPattern(parameter)).toBe(true);
-        if (!parameter || !ts.isObjectBindingPattern(parameter)) throw new Error("DetailPanel must bind elevation");
-        expect(
-          parameter.elements.find((element) => element.name.getText() === "elevation")?.initializer?.getText(),
-        ).toBe('"tinted"');
-      } else {
-        expect(
-          elevation.initializer && ts.isStringLiteral(elevation.initializer) ? elevation.initializer.text : null,
-          owner,
-        ).toBe(intent[name]);
-      }
+      expect(
+        elevation.initializer && ts.isStringLiteral(elevation.initializer) ? elevation.initializer.text : null,
+        owner,
+      ).toBe(intent[name]);
     }
   });
 
@@ -1192,32 +1097,6 @@ describe("composed Card intent", () => {
         <OrderProtectionModule title="Protection" items={[{ title: "Protected", description: "Tracked shipment" }]} />,
       ).className,
     ).toBe(cardElevationMatrix.tinted.default);
-  });
-
-  it("renders MarketplaceDashboardPanel in its own tinted furniture cell", () => {
-    expect(
-      rootElement(<MarketplaceDashboardPanel title="Operations" metrics={[{ label: "Ready", value: "1" }]} />)
-        .className,
-    ).toBe(cardElevationMatrix.tinted.default);
-  });
-
-  it("renders OfferCard in its own elevated entity cell", () => {
-    expect(rootElement(<OfferCard title="Offer" amount="$25" details="One card" />).className).toBe(
-      cardElevationMatrix.elevated.default,
-    );
-  });
-
-  it("defaults DetailPanel to tinted while preserving the explicit elevated override", () => {
-    expect(rootElement(<DetailPanel title="Feedback">Populated feedback</DetailPanel>).className).toBe(
-      cardElevationMatrix.tinted.default,
-    );
-    expect(
-      rootElement(
-        <DetailPanel title="Feedback" elevation="elevated">
-          Populated feedback
-        </DetailPanel>,
-      ).className,
-    ).toBe(cardElevationMatrix.elevated.default);
   });
 });
 

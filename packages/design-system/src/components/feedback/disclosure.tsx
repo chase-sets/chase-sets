@@ -3,7 +3,7 @@ import { Accordion as AccordionPrimitive } from "@base-ui/react/accordion";
 import { motion } from "motion/react";
 import { Icon, type IconName } from "../../icons";
 import { Stack } from "../../primitives/layout";
-import { Heading, Text } from "../../primitives/typography";
+import { Text } from "../../primitives/typography";
 import { useChaseMotion } from "../../theme/provider";
 import { cx } from "../../utils/cx";
 import { softToneClasses, type Tone, toneToIconTone } from "./shared";
@@ -61,19 +61,6 @@ export interface ProgressiveDisclosureItem {
   content: ReactNode;
   tone?: ProgressiveDisclosureTone;
   icon?: IconName;
-}
-
-export interface ProgressiveDisclosureGroupProps extends Omit<
-  HTMLAttributes<HTMLDivElement>,
-  "className" | "defaultValue" | "style" | "title"
-> {
-  title?: ReactNode;
-  description?: ReactNode;
-  items: ProgressiveDisclosureItem[];
-  defaultValue?: string[];
-  value?: string[];
-  onValueChange?: (value: string[]) => void;
-  multiple?: boolean;
 }
 
 function DisclosureTriggerContent({
@@ -201,47 +188,5 @@ export function ProgressiveDisclosure({
         last
       />
     </AccordionPrimitive.Root>
-  );
-}
-
-export function ProgressiveDisclosureGroup({
-  title,
-  description,
-  items,
-  defaultValue,
-  value,
-  onValueChange,
-  multiple = true,
-  ...rest
-}: ProgressiveDisclosureGroupProps) {
-  return (
-    <Stack {...rest} element="section" gap={3}>
-      {title || description ? (
-        <Stack gap={1}>
-          {title ? (
-            <Heading level={3} visualSize={5}>
-              {title}
-            </Heading>
-          ) : null}
-          {description ? (
-            <Text size="sm" tone="secondary">
-              {description}
-            </Text>
-          ) : null}
-        </Stack>
-      ) : null}
-      <AccordionPrimitive.Root<string>
-        role="group"
-        multiple={multiple}
-        value={value}
-        defaultValue={defaultValue}
-        onValueChange={(nextValue) => onValueChange?.(nextValue)}
-        className="modern-surface overflow-hidden rounded-tokenLg border border-muted shadow-tokenSm"
-      >
-        {items.map((item, index) => (
-          <DisclosureItem key={item.value} {...item} last={index === items.length - 1} />
-        ))}
-      </AccordionPrimitive.Root>
-    </Stack>
   );
 }

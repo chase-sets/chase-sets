@@ -1,7 +1,7 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { Icon } from "../../icons";
 import { cx } from "../../utils/cx";
-import { Grid, Stack, Surface } from "../../primitives/layout";
+import { Surface } from "../../primitives/layout";
 import { Image } from "../data-display/image";
 import { CheckoutStatusBadge, quietMoneyClass } from "./shared";
 import type { CheckoutPrimitiveTone, CheckoutSummaryLine } from "./shared";
@@ -38,9 +38,8 @@ export interface CheckoutSummaryItem {
   thumbnail?: ReactNode;
 }
 
-// Designed empty/placeholder state for a line thumbnail with no image. Shared by
-// `CheckoutSummaryLineItem` and `MarketplaceCartLineItem` so a missing image
-// never renders a blank square or a jarring bare icon.
+// Designed placeholder for a line thumbnail with no image, so a missing image never
+// renders a blank square or a jarring bare icon.
 function LineItemImagePlaceholder() {
   return (
     <span className="flex h-full w-full items-center justify-center bg-surface-2 text-tertiary" aria-hidden="true">
@@ -248,83 +247,5 @@ export function CheckoutSummaryPanel({
         </div>
       ) : null}
     </Surface>
-  );
-}
-
-export interface CheckoutMobileSummaryDisclosureProps extends Omit<
-  HTMLAttributes<HTMLDetailsElement>,
-  "className" | "style"
-> {
-  label: ReactNode;
-  collapsedSummary: ReactNode;
-  total: ReactNode;
-  children: ReactNode;
-  defaultOpen?: boolean;
-}
-
-export function CheckoutMobileSummaryDisclosure({
-  label,
-  collapsedSummary,
-  total,
-  children,
-  defaultOpen = false,
-  ...rest
-}: CheckoutMobileSummaryDisclosureProps) {
-  return (
-    <details
-      {...rest}
-      className="rounded-tokenLg border border-muted bg-surface shadow-tokenSm lg:hidden"
-      open={defaultOpen}
-    >
-      {/* list-none removes the native disclosure marker in WebKit; marker:hidden covers
-          other engines. The element remains keyboard-operable as <summary> and the
-          custom chevron gives the visual expand/collapse cue. focus-ring applies a
-          box-shadow outline on :focus-visible so keyboard users see a clear ring. */}
-      <summary className="focus-ring flex cursor-pointer list-none items-center justify-between gap-4 rounded-tokenLg px-4 py-3 text-left marker:hidden">
-        <span className="min-w-0">
-          <span className="block text-sm font-semibold text-accent">{label}</span>
-          <span className="block text-xs leading-5 text-secondary">{collapsedSummary}</span>
-        </span>
-        <span aria-hidden="true" className="shrink-0 text-right text-lg font-bold tabular-nums text-foreground">
-          {total}
-        </span>
-      </summary>
-      <div className="border-t border-muted p-4">{children}</div>
-    </details>
-  );
-}
-
-export interface CheckoutFlowShellProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
-  main: ReactNode;
-  desktopSummary: ReactNode;
-  mobileSummary?: ReactNode;
-  stickyAction?: ReactNode;
-  summaryLabel?: string;
-}
-
-export function CheckoutFlowShell({
-  main,
-  desktopSummary,
-  mobileSummary,
-  stickyAction,
-  summaryLabel = "Checkout summary",
-  ...rest
-}: CheckoutFlowShellProps) {
-  return (
-    <Grid {...rest} templateColumns="minmax(0,1fr) 24rem" stackUntil="lg" gap={{ base: 5, lg: 6 }}>
-      <Stack gap={5} minWidth="0">
-        {mobileSummary}
-        {/* stickyAction renders before main in the DOM so keyboard/screen-reader
-            focus order stays correct: the sticky bar is encountered naturally after
-            the mobile summary disclosure and before the step forms, matching the
-            visual reading order. CSS sticky positioning keeps it pinned visually
-            without lifting it out of the document flow. */}
-        {stickyAction}
-        {main}
-      </Stack>
-      <aside aria-label={summaryLabel} className="hidden min-w-0 lg:block">
-        <div className="sticky top-20">{desktopSummary}</div>
-      </aside>
-    </Grid>
   );
 }
