@@ -39,8 +39,6 @@ It differs from the incumbent:
   the carrier is asked, and goes behind the others. The incumbent asks first and may
   fail later.
 - An answer that cannot be read asks for no refund. The incumbent goes on to ask.
-- Settlement's readers find the wallet entry at their next poll, unless another job or
-  group on the host already wakes them for Settlement. The incumbent wakes them.
 
 A pass names each void it could not settle, by operation and a short code:
 `request-unreadable`, `carrier-unreachable`, `carrier-refused-<status>`,
