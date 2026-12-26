@@ -219,7 +219,8 @@ function selectorsOf(prelude) {
 }
 
 const chosen = /\[aria-(?:current|pressed|selected)\b|\.(?:current|chosen|selected)(?![\w-])|:has\([^)]*:checked/;
-const solidFill = /(?:^|[;\s])background(?:-color)?\s*:\s*var\(--(?:primary|color-primary|color-text|foreground)\s*[,)]/;
+const solidFill =
+  /(?:^|[;\s])background(?:-color)?\s*:\s*var\(--(?:primary|color-primary|color-text|foreground)\s*[,)]/;
 
 /**
  * What is chosen is soft primary or raised. A solid fill is what a button that does something looks
