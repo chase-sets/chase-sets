@@ -287,6 +287,21 @@ describe("ordering payment deadline policies", () => {
     });
   });
 
+  it.each([
+    ["2026-04-05T23:55:00.000Z", "2026-04-06T00:00:00.000Z"],
+    ["2026-04-20T00:00:00.000Z", "2026-04-06T00:00:00.000Z"],
+  ])("adds no time past six days, for a payment started at %s", (startedAt, paymentDeadlineAt) => {
+    expect(resolveStartedPaymentDeadline("2026-03-31T00:00:00.000Z", startedAt, "card").paymentDeadlineAt).toBe(
+      paymentDeadlineAt,
+    );
+  });
+
+  it("refuses a payment start it cannot read", () => {
+    expect(() => resolveStartedPaymentDeadline("2026-03-31T00:00:00.000Z", "soon", "card")).toThrow(
+      "valid payment start timestamp",
+    );
+  });
+
   it("uses the terminal-failure grace token for failed payment windows", () => {
     expect(resolveTerminalPaymentFailureDeadline("2026-03-31T00:00:00.000Z")).toEqual({
       paymentDeadlineAt: "2026-03-31T00:05:00.000Z",
