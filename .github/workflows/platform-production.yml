@@ -2588,7 +2588,19 @@ jobs:
       - name: Record production start
         id: production_started
         if: env.SHOULD_DEPLOY != 'false'
-        run: echo "started_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          echo "started_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+          # The smoke evidence upload always runs, so a release refused before the smoke needs this file.
+          if [ "${TF_VAR_production_marketplace_served:-false}" = "true" ] && [ "${TF_VAR_production_marketplace_public_enabled:-false}" != "true" ]; then
+            evidence_path="artifacts/release-health/served-marketplace-smoke.json"
+            mkdir -p "$(dirname "$evidence_path")"
+            jq -n \
+              --arg checkedAt "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+              --arg baseUrl "https://marketplace.chasesets.com" \
+              '{schemaVersion:"served-marketplace-smoke/v1",checkedAt:$checkedAt,baseUrl:$baseUrl,result:"incomplete",root:null,registration:null,malformedInvitation:null}' \
+              > "$evidence_path"
+          fi
 
       - name: Evaluate production release lock
         id: release_lock
@@ -2848,6 +2860,21 @@ jobs:
           spaces-access-id: ${{ secrets.SPACES_ACCESS_ID }}
           spaces-secret-key: ${{ secrets.SPACES_SECRET_KEY }}
 
+      # Refuses here, before the restore point and the add-ons, what the capture below would refuse minutes later. A
+      # retry may have to repair the marker first, so on a retry only the capture decides.
+      - name: Check production rollback target
+        if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'false'
+        env:
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The release can be older than this script, so it comes from the workflow's commit.
+          target_tool="$RUNNER_TEMP/production-rollback-target"
+          mkdir -p "$target_tool"
+          git archive "$GITHUB_SHA" scripts/production-rollback-target.mjs | tar -x -C "$target_tool"
+          cd "$target_tool"
+          node scripts/production-rollback-target.mjs check "$GITHUB_WORKSPACE"
+
       - name: Create production database restore point
         if: env.SHOULD_DEPLOY != 'false'
         id: production_restore_point
@@ -2908,15 +2935,6 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          if [ "${TF_VAR_production_marketplace_served:-false}" = "true" ] && [ "${TF_VAR_production_marketplace_public_enabled:-false}" != "true" ]; then
-            evidence_path="artifacts/release-health/served-marketplace-smoke.json"
-            mkdir -p "$(dirname "$evidence_path")"
-            jq -n \
-              --arg checkedAt "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
-              --arg baseUrl "https://marketplace.chasesets.com" \
-              '{schemaVersion:"served-marketplace-smoke/v1",checkedAt:$checkedAt,baseUrl:$baseUrl,result:"incomplete",root:null,registration:null,malformedInvitation:null}' \
-              > "$evidence_path"
-          fi
           node ./scripts/doks-cluster-addons.mjs --environment production
 
           if [ "$ARGO_ROLLOUTS_ENABLED" = "true" ]; then
@@ -2969,89 +2987,12 @@ jobs:
 
           node ./scripts/production-release-marker.mjs reconcile
           unset PRODUCTION_MARKER_PUSH_TOKEN
-          mkdir -p artifacts/release-health
-          rollback_failure_receipt="artifacts/release-health/production-rollback-target-failure.json"
-          write_rollback_failure_receipt() {
-            if [ ! -s "$rollback_failure_receipt" ]; then
-              printf '%s\n' '{"schemaVersion":"platform-deploy-step-failure/v1","phase":"production-marker","message":"rollback target capture failed before mutation"}' > "$rollback_failure_receipt"
-            fi
-          }
-          trap write_rollback_failure_receipt EXIT
-
-          git fetch origin production --tags
-          last_known_good_commit="$(git rev-parse origin/production)"
-          release_tag="$(
-            git tag --points-at "$last_known_good_commit" --list 'release-*' \
-              | sort \
-              | tail -n 1
-          )"
-          if [ -z "$release_tag" ]; then
-            echo "Production marker ${last_known_good_commit} has no release-* tag; refusing mutation without rollback identity." >&2
-            printf '%s\n' '{"schemaVersion":"platform-deploy-step-failure/v1","phase":"production-marker","message":"production marker has no release tag"}' > "$rollback_failure_receipt"
-            exit 1
-          fi
-
-          registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]' || true)"
-          if [ -z "$registry_name" ]; then
-            echo "DigitalOcean Container Registry does not exist; refusing cutover without rollback image evidence." >&2
-            exit 1
-          fi
-
-          doctl registry login --expiry-seconds 3600
-          release_image_ref="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${release_tag}"
-          rollback_digest="$(docker buildx imagetools inspect "$release_image_ref" --format '{{.Manifest.Digest}}')"
-          if ! [[ "$rollback_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Last-known-good release image ${release_image_ref} did not resolve to an immutable sha256 digest." >&2
-            exit 1
-          fi
-          rollback_index_ref="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}@${rollback_digest}"
-          rollback_index_json="$(docker buildx imagetools inspect "$rollback_index_ref" --raw)"
-          rollback_index_path="${RUNNER_TEMP}/production-rollback-index.json"
-          printf '%s' "$rollback_index_json" > "$rollback_index_path"
-
-          target_path="artifacts/release-health/production-rollback-target.json"
-          rollback_capture_error_path="${RUNNER_TEMP}/production-rollback-target-error.txt"
-          if ! node ./scripts/platform-kubernetes-deployment.mjs capture-rollback-target \
-            --registry-name="$registry_name" \
-            --repository="$PLATFORM_IMAGE_REPOSITORY" \
-            --tag="$last_known_good_commit" \
-            --digest="$rollback_digest" \
-            --index-manifest="$rollback_index_path" \
-            --platform="linux/amd64" \
-            --last-known-good-commit="$last_known_good_commit" \
-            --release-tag="$release_tag" \
-            --namespace="$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --release="$CHASE_SETS_HELM_RELEASE" \
-            --out="$target_path" \
-            --github-output="$GITHUB_OUTPUT" 2>"$rollback_capture_error_path"; then
-            if grep -Eqi 'does not match captured rollback identity|production marker.*mismatch|rollback identity.*mismatch' "$rollback_capture_error_path"; then
-              echo "Production rollback target capture refused: rollback identity mismatch." >&2
-              printf '%s\n' '{"schemaVersion":"platform-deploy-step-failure/v1","phase":"production-marker","message":"rollback identity mismatch"}' > "$rollback_failure_receipt"
-            else
-              echo "Production rollback target capture failed; refusing production mutation." >&2
-              printf '%s\n' '{"schemaVersion":"platform-deploy-step-failure/v1","phase":"production-marker","message":"rollback target capture failed"}' > "$rollback_failure_receipt"
-            fi
-            exit 1
-          fi
-
-          image_exists=true
-
-          smoke_verified=false
-          if [ -n "$release_tag" ] && git rev-parse --verify --quiet "refs/tags/${release_tag}^{commit}" >/dev/null; then
-            tag_commit="$(git rev-list -n 1 "$release_tag")"
-            if [ "$tag_commit" = "$last_known_good_commit" ]; then
-              smoke_verified=true
-            fi
-          fi
-
-          trap - EXIT
-
-          {
-            echo "image_exists=${image_exists}"
-            echo "smoke_verified=${smoke_verified}"
-            echo "last_known_good_commit=${last_known_good_commit}"
-            echo "rollback_release_tag=${release_tag}"
-          } >> "$GITHUB_OUTPUT"
+          # The release can be older than this script, so it comes from the workflow's commit.
+          target_tool="$RUNNER_TEMP/production-rollback-target"
+          mkdir -p "$target_tool"
+          git archive "$GITHUB_SHA" scripts/production-rollback-target.mjs | tar -x -C "$target_tool"
+          cd "$target_tool"
+          node scripts/production-rollback-target.mjs capture "$GITHUB_WORKSPACE"
 
       - name: Terraform apply
         if: env.SHOULD_DEPLOY != 'false'
@@ -3115,8 +3056,8 @@ jobs:
           CHANNELS_CREDENTIAL_KEYRING_JSON: ${{ secrets.CHANNELS_CREDENTIAL_KEYRING_JSON || '' }}
           EBAY_ACCOUNT_DELETION_ENDPOINT: ${{ secrets.EBAY_ACCOUNT_DELETION_ENDPOINT || '' }}
           EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN: ${{ secrets.EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN || '' }}
-          EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_APPLICATION_CLIENT_ID || '' }}
-          EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_APPLICATION_CLIENT_SECRET || '' }}
+          EBAY_APPLICATION_CLIENT_ID: ${{ secrets.EBAY_PRODUCTION_APP_ID || '' }}
+          EBAY_APPLICATION_CLIENT_SECRET: ${{ secrets.EBAY_PRODUCTION_CERT_ID || '' }}
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         if: env.SHOULD_DEPLOY != 'false'
