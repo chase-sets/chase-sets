@@ -184,7 +184,13 @@ Use `https://chasesets.com/api/fulfillment/provider/postage/webhooks` as the Eas
 
 Before production marketplace promotion, Fulfillment must approve production postage readiness with `PRODUCTION_FULFILLMENT_POSTAGE_APPROVED=true` and a non-empty `PRODUCTION_FULFILLMENT_POSTAGE_REFERENCE` in the production GitHub Environment. The reference must point to the Fulfillment-owned rehearsal record. Keep approval unset while production remains landing-profile only or until every production-mode EasyPost proof below is complete.
 
-Production cannot buy, void or look up labels yet. Its chart override keeps `EASYPOST_API_BASE_URL=https://api.easypost.com`, where EasyPost answers `404`; staging and previews use `https://api.easypost.com/v2`. The approval variable is a launch gate and does not stop a purchase at runtime, and production has a live key. Once the address is right, a member who can buy labels and the return-label worker for resolved support cases can both spend money. Remove `EASYPOST_API_BASE_URL` from `productionEnvOverrides` in `infrastructure/helm/platform/runtime-values.json` only after live postage, starting with the rehearsal below, is approved. Before that release, check production for postage operations still waiting, because the worker buys the ones that never reached EasyPost.
+Production buys real labels. It has a live key and calls `https://api.easypost.com/v2`, the same address as staging and previews. A member or connected agent who can buy labels, and the return-label worker for resolved support cases, can all spend money. Saving a shipping address also asks EasyPost to check it. Labels for TCGplayer and eBay orders still refuse a live key. The approval variable is a launch gate and does not stop a purchase at runtime.
+
+To stop live postage, add `"EASYPOST_API_BASE_URL": "https://api.easypost.com"` to `productionEnvOverrides` in `infrastructure/helm/platform/runtime-values.json`, regenerate the values and release. It takes a full release: the deploy refuses this name as a production GitHub variable. EasyPost answers `404` there, which has these effects until the override is removed:
+
+- No label is bought. A purchase that comes due is closed as not bought and is not sent again, so the seller has to buy again, and a support case's return label is recorded as failed.
+- Voids, and purchases whose outcome is unknown, stay open. The worker settles them once the address is right again.
+- Shipping addresses are saved without being checked.
 
 The rehearsal record must include:
 

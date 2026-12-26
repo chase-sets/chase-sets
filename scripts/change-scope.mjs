@@ -532,8 +532,22 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/ses-email/native",
   "infrastructure/stripe-connect/native",
 ]);
+// The api-host stage builds the platform API's native host the same way. These are the crates its
+// closure adds to the ones above.
+export const apiHostImageCrates = Object.freeze([
+  "bounded-contexts/auth/support/auth-support/request-actor",
+  "bounded-contexts/catalog/support/request-support/product-selection",
+  "bounded-contexts/collections/features/saved-lists/api/collections-api",
+  "bounded-contexts/notifications/features/notification-center/api/notifications-api",
+  "bounded-contexts/settlement/features/payouts/api/settlement-api",
+  "bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows",
+  "deployables/platform-api/native",
+  "infrastructure/bounded-context-runtime/native-api-mounts",
+  "infrastructure/event-core-postgres/native-event-store",
+  "infrastructure/observability/native",
+]);
 // Any file in those crates except build output under a target directory.
-const categoryHostImagePatterns = categoryHostImageCrates.map(
+const nativeHostImagePatterns = [...categoryHostImageCrates, ...apiHostImageCrates].map(
   (dir) => new RegExp("^" + dir.replaceAll("/", "\\/") + "\\/(?!(?:[^/]+\\/)*target\\/)"),
 );
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
@@ -784,7 +798,7 @@ export function classifyChanges({
   let previewDeployTerraformChanged = false;
   let helmChanged = false;
   let dockerChanged = false;
-  let categoryHostChanged = false;
+  let nativeHostChanged = false;
   let imageAssetChanged = false;
   let rootRuntimeChanged = false;
   let rootTestTypecheckChanged = false;
@@ -868,8 +882,8 @@ export function classifyChanges({
       );
     }
 
-    // A category host input rebuilds the platform image even where the workspace excludes Rust.
-    categoryHostChanged ||= matchesAny(filePath, categoryHostImagePatterns);
+    // A native host input rebuilds the platform image even where the workspace excludes Rust.
+    nativeHostChanged ||= matchesAny(filePath, nativeHostImagePatterns);
     const workspace = workspaceForFile(filePath, workspaces, baseDir);
     if (workspace) {
       nonDocumentationChanged = true;
@@ -956,7 +970,7 @@ export function classifyChanges({
     .filter((workspaceName) => runtimeAffectedWorkspaceSet.has(workspaceName));
 
   const runtimeChanged = runtimeAffectedWorkspaces.length > 0 || rootRuntimeChanged;
-  const dockerImageRequired = runtimeChanged || dockerChanged || imageAssetChanged || categoryHostChanged;
+  const dockerImageRequired = runtimeChanged || dockerChanged || imageAssetChanged || nativeHostChanged;
   const terraformRequired = terraformChanged || deploymentScriptChanged;
   const deployRequired =
     dockerImageRequired ||

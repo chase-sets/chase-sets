@@ -1,8 +1,9 @@
 # Platform API native host
 
 The Rust host for `deployables/platform-api`. It answers the bounded contexts it is told to and
-relays every other request to the TypeScript API, unchanged apart from per-connection headers. No
-image, chart or environment names it, and without `PLATFORM_API_NATIVE_CONTEXTS` it only relays.
+relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
+platform image holds it as `/usr/local/bin/chase-sets-platform-api`, but no chart or environment starts
+it, and without `PLATFORM_API_NATIVE_CONTEXTS` it only relays.
 
 ## What a request passes
 

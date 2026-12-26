@@ -1,5 +1,5 @@
 import type { PlatformApiContextName } from "../../src/config";
-import type { Caller, CallerName } from "./callers";
+import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
 import { createDatabases, type ContextUrls, type Databases } from "./databases";
@@ -99,24 +99,29 @@ export async function openBench(config: ParityConfig, { context, others, grants,
   }
 }
 
-type Route = readonly [method: "GET" | "POST", path: string, status: number, body?: unknown];
+type Route = readonly [
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  status: number,
+  own?: Readonly<{ needs?: Needs; body?: unknown }>,
+];
 
 /**
  * Every kind of caller on every route. `status` is what one who may use the route is answered, and
- * `open` tells which paths need no session.
+ * `needs` is what opens a route that does not name anything else. A `POST` and a `PUT` carry an
+ * empty object unless the route gives another body.
  */
-export async function everyCaller(
-  { compare, fixture, at }: Bench,
-  routes: readonly Route[],
-  open: (path: string) => boolean = () => false,
-) {
-  for (const [name, { standing }] of Object.entries(fixture.callers))
-    for (const [method, path, status, body = {}] of routes)
-      for (const verb of method === "GET" ? ["GET", "HEAD"] : ["POST"])
+export async function everyCaller({ compare, fixture, at }: Bench, needs: Needs, routes: readonly Route[]) {
+  for (const [name, caller] of Object.entries(fixture.callers))
+    for (const [method, path, status, own] of routes)
+      for (const verb of method === "GET" ? ["GET", "HEAD"] : [method])
         await compare.same(
           `${verb} ${path} by ${name}`,
-          open(path) ? status : { forbidden: 403, nobody: 401, allowed: status }[standing],
-          at(path, name as CallerName, { method: verb, ...(verb === "POST" ? { body } : {}) }),
+          refusal(caller, own?.needs ?? needs) ?? status,
+          at(path, name as CallerName, {
+            method: verb,
+            ...(verb === "POST" || verb === "PUT" ? { body: own?.body ?? {} } : {}),
+          }),
         );
 }
 
