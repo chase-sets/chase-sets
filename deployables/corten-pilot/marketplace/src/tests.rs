@@ -6215,6 +6215,19 @@ async fn check_out_brings_the_guest_cart_along_and_forgets_it() {
 }
 
 #[tokio::test]
+async fn a_cookie_that_names_no_guest_cart_is_never_presented_as_one() {
+    let pilot = Pilot::new().await;
+    let mut req = post(CHECK_OUT, "buyer", DECLINED, false);
+    req.headers_mut().insert(header::COOKIE, "chase_sets_session=buyer; chase_sets_anonymous_cart=acc_other".parse().unwrap());
+    let (status, _, body) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let calls = checkout_calls(&pilot);
+    let paths: Vec<_> = calls.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(paths, ["/api/marketplace/account/cart/readiness", "/api/marketplace/account/checkout-sessions"]);
+    assert!(calls.iter().all(|c| !c.headers.contains_key("x-checkout-anonymous-cart-id")), "{calls:?}");
+}
+
+#[tokio::test]
 async fn a_checkout_the_api_refuses_is_the_cart_with_its_reason() {
     let pilot = Pilot::new().await;
     for script in [false, true] {

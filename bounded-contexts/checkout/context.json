@@ -8,7 +8,6 @@
   "slices": ["cart", "command-attempts", "sell-list", "sessions", "support-lookup"],
   "allowedSupportDirectories": [
     "request-support",
-    "route-support",
     "runtime-support",
     "seed-support",
     "ucp-support",
@@ -873,33 +872,6 @@
   ],
   "mutationConsistencyInventory": [
     {
-      "id": "checkout.cart-ui-optimistic-correction",
-      "owner": "checkout",
-      "risk": "important",
-      "strategy": "optimistic-with-correction",
-      "surfaces": [
-        "fetcher-submit:bounded-contexts/checkout/features/cart/ui/optimistic-correction.ts:H7f1ccc11975d#1",
-        "fetcher-submit:bounded-contexts/checkout/features/cart/ui/optimistic-correction.ts:H40318e7a1ffd#1"
-      ],
-      "commandAttempt": {
-        "writes": [{ "surface": "route-action:account-cart", "kind": "cart.commands", "target": "cart" }],
-        "stream": "checkout.command-attempt-v1-<fingerprint> appended with the touched checkout.cart-<owner> streams in one appendToStreams",
-        "lookup": "GET /account|/guest/command-attempts/:attemptId?kind=&target=&requestHash=",
-        "replay": "The controller mints one attempt id per submit; an explicit resend of an ambiguous submission reuses it and the owner returns the first result with zero appends."
-      },
-      "visibleDestination": {
-        "routeId": "account-cart",
-        "description": "Buy Cart quantity, remove, and preferred-listing lock controls update visible rows, line totals, subtotal, cart count, seller context, and readiness immediately, then reconcile to the authoritative cart loader state."
-      },
-      "proof": {
-        "correction": "The cart page uses one cart-level optimistic mutation controller that submits absolute quantity targets, remove, and preferred-listing lock writes with optimisticStrategy=optimistic-with-correction and correctionSource=fresh-read:loader-revalidation; quantity writes are serialized and coalesced per line group, stale loader data cannot replace newer optimistic cart state, fresh loader truth clears the optimistic override, and route-owned errors roll back to loader truth.",
-        "tests": [
-          "bounded-contexts/checkout/features/cart/ui/optimistic-correction.test.tsx",
-          "bounded-contexts/checkout/features/cart/ui/cart-page.test.tsx"
-        ]
-      }
-    },
-    {
       "id": "checkout.cart-api-command-snapshots",
       "owner": "checkout",
       "risk": "important",
@@ -990,35 +962,6 @@
       }
     },
     {
-      "id": "checkout.sell-list-self-refresh-fresh-read-forms",
-      "owner": "checkout",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-attempt-boundary.tsx:H1abed2c1c746#1",
-        "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-line-rows.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-line-rows.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-line-rows.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-line-rows.tsx:H2df726441e2a#4",
-        "post-form:bounded-contexts/checkout/features/sell-list/ui/sell-list-page.tsx:H3e14b6cf2e85#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-sell-list",
-        "apiContextName": "checkout",
-        "apiRoutePath": "/account/sell-list",
-        "readModelTables": ["checkout_sell_list_line_pages", "checkout_sell_list_confirmation_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Sell List add/remove, evidence remediation, and readiness forms submit through the account Sell List action, which redirects to a fresh account Sell List read; the loader waits on line, confirmation, and Marketplace evidence responses, while seller checkout start revalidates checkout.sell-list-readiness.v1 before continuing."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/checkout/features/sell-list/ui/sell-list-page.test.tsx"
-        ]
-      }
-    },
-    {
       "id": "checkout.session-api-fresh-read-handoffs",
       "owner": "checkout",
       "risk": "critical",
@@ -1036,13 +979,13 @@
       "entryAttempt": {
         "writes": [
           { "surface": "POST /checkout-sessions", "kind": "checkout-entry", "target": "session" },
-          { "surface": "route-action:checkout-start", "kind": "checkout-entry", "target": "session" },
-          { "surface": "route-action:checkout-start guest", "kind": "checkout-entry", "target": "session" },
+          { "surface": "corten-marketplace:checkout-start", "kind": "checkout-entry", "target": "session" },
+          { "surface": "corten-marketplace:checkout-start guest", "kind": "checkout-entry", "target": "session" },
           { "surface": "ucp:create_checkout", "kind": "checkout-entry", "target": "session" }
         ],
         "exempt": [
           {
-            "surface": "post-form:cart-page Checkout to /checkout/buy/readiness",
+            "surface": "corten-marketplace:cart Check out",
             "reason": "Keyless cart entry keeps its server-issued readinessSnapshotId scope (#9994 Decision 2)."
           }
         ],
@@ -1068,83 +1011,6 @@
           "bounded-contexts/checkout/features/sessions/api/entry-attempt.db.test.ts",
           "bounded-contexts/checkout/features/command-attempts/api/attempt-caller-inventory.test.ts",
           "bounded-contexts/checkout/tests/checkout-confirmation-support.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "checkout.session-start-fresh-read-forms",
-      "owner": "checkout",
-      "risk": "critical",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/checkout/features/cart/ui/cart-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/checkout/features/sessions/ui/checkout-start-page.tsx:Hb08a81ecfd73#1",
-        "route-action:bounded-contexts/checkout/support/route-support/buy-checkout-readiness/checkout-start-action.ts"
-      ],
-      "visibleDestination": {
-        "routeId": "buy-checkout-session",
-        "apiContextName": "checkout",
-        "apiRoutePath": "/account/checkout-sessions/:sessionId",
-        "readModelTables": ["checkout_session_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Buy Cart and signed-in checkout-start forms redirect to the buy checkout session with a Checkout commit receipt; the session loader waits on checkout_session_pages and renders bounded preparing-checkout recovery for fresh projection lag."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/checkout/features/cart/ui/cart-page.test.tsx"
-        ]
-      }
-    },
-    {
-      "id": "checkout.session-review-fresh-read-form",
-      "owner": "checkout",
-      "risk": "critical",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/checkout/features/sessions/ui/checkout-page.tsx:H71185e66c09e#1"
-      ],
-      "visibleDestination": {
-        "routeId": "buy-checkout-session",
-        "apiContextName": "checkout",
-        "apiRoutePath": "/account/checkout-sessions/:sessionId",
-        "readModelTables": ["checkout_session_pages"],
-        "transientRecovery": {
-          "kinds": ["pending-projection", "refreshable-catching-up"],
-          "behavior": "Checkout review updates and confirmation submit through the session action with commit receipts; redirects back to session or confirmation preserve afterWrite, and loaders wait on checkout_session_pages before rendering payable state or handoff copy."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/checkout/features/sessions/ui/checkout-page.test.tsx"
-        ]
-      }
-    },
-    {
-      "id": "checkout.sell-checkout-confirmation-fresh-read-form",
-      "owner": "checkout",
-      "risk": "critical",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/checkout/features/sell-list/ui/guest-sell-checkout-page.tsx:Hd7884203e488#1",
-        "post-form:bounded-contexts/checkout/features/sell-list/ui/signed-in-sell-checkout-page.tsx:Hd7884203e488#1",
-        "route-action:bounded-contexts/checkout/support/route-support/sell-checkout-session/sell-checkout-action.ts"
-      ],
-      "visibleDestination": {
-        "routeId": "sell-checkout-confirmation",
-        "apiContextName": "checkout",
-        "apiRoutePath": "/account/sell-list/confirmations/:confirmationId",
-        "readModelTables": ["checkout_sell_list_confirmation_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Signed-in seller checkout confirmation redirects to the confirmation route with a Checkout commit receipt; the confirmation loader retries valid fresh-write 404s against checkout_sell_list_confirmation_pages and redirects only permanent missing confirmations back to Sell List recovery."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/checkout/features/sell-list/ui/guest-sell-checkout-page.test.tsx",
-          "bounded-contexts/checkout/features/sell-list/ui/signed-in-sell-checkout-page.test.tsx"
         ]
       }
     }
@@ -1429,11 +1295,6 @@
       "purpose": "Provide checkout request API clients and Checkout-owned Ordering/Payments confirmation adapters for routes and external purchase-intent entry points.",
       "expectedConsumers": ["cart", "command-attempts", "sell-list", "sessions"],
       "crossCuttingRuntimeComposition": true
-    },
-    "route-support": {
-      "classification": "support",
-      "purpose": "Provide checkout route loader/action modules for buy checkout and sell checkout route adapters.",
-      "expectedConsumers": ["sell-list", "sessions"]
     },
     "runtime-support": {
       "classification": "support",
