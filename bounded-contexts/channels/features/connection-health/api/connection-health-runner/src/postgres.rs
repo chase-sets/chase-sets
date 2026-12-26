@@ -79,6 +79,13 @@ pub(crate) const POLICY_SOURCE: &str = "SELECT
      FROM platform_policy_documents d WHERE d.document_id = $1";
 const HEALTH: &str = "SELECT policy_revision, evaluation_generation, reasons::text, observed_at
      FROM channel_connection_health WHERE connection_id = $1 FOR UPDATE";
+/// The stored state, which the incumbent reads rather than rolls up from its reasons.
+pub(crate) const HEALTH_STATE: &str =
+    "SELECT state FROM channel_connection_health WHERE connection_id = $1";
+/// `readHealthSnapshot`'s states (`channelHealthStates`).
+const STATES: [&str; 4] = ["unknown", "healthy", "degraded", "failing"];
+/// The revision a connection is given while no health policy can be read.
+const UNREADABLE: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 pub(crate) const OPENED_FOR: &str = "SELECT tenant_id,for_account_id FROM event_store_events WHERE stream_id=$1 ORDER BY stream_version LIMIT 1";
 pub(crate) const CREATE_HEALTH: &str = "INSERT INTO channel_connection_health (connection_id, account_id, policy_revision, evaluation_generation, state, reasons, observed_at)
      VALUES ($1, $2, $3, 1, 'unknown', '[]'::jsonb, NULL)";
@@ -368,6 +375,21 @@ async fn health(handler: &Handler<'_>, connection: &str) -> Result<Option<Stored
     Ok(Some(health))
 }
 
+/// A connection's stored state, which must be one the incumbent decodes. None
+/// without a row, which the incumbent reads as `unknown`.
+async fn stated(handler: &Handler<'_>, connection: &str) -> Result<Option<String>, Error> {
+    let found = rows(handler, HEALTH_STATE, &[&connection]).await?;
+    let Some(row) = found.first() else {
+        return Ok(None);
+    };
+    let value: String = row.try_get(0).map_err(state)?;
+    if STATES.contains(&value.as_str()) {
+        Ok(Some(value))
+    } else {
+        Err(Error::Handler)
+    }
+}
+
 /// The health of a connection, which this transaction holds together with the
 /// connection's stream (`transact`).
 pub struct Health {
@@ -412,6 +434,42 @@ impl Health {
         Self::judged(handler, current, context, policy, stored, now)
             .await
             .map(Some)
+    }
+
+    /// `readConnectionHealth(...).systemPaused` for an account's connection at `now`,
+    /// in this transaction: whether its health is failing. Like the incumbent it locks
+    /// the connection's stream, refuses a connection of another account or without
+    /// facts, and gives a connection that may change and has no health its first one,
+    /// under the policy in force or, where that cannot be read, none. Where the policy
+    /// can be read and has changed, the open reasons are judged again and their changes
+    /// told, before the answer is read.
+    pub async fn system_paused(
+        handler: &mut Handler<'_>,
+        account: &str,
+        connection: &str,
+        now: &str,
+    ) -> Result<bool, Error> {
+        let stream = format!("channels.connection-{connection}");
+        rows(handler, LOCK_STREAM, &[&stream]).await?;
+        let found = admitted(handler, connection, &stream).await?;
+        let (current, context) = found
+            .filter(|(current, _)| current.account == account)
+            .ok_or(Error::Handler)?;
+        let stored = health(handler, connection).await?;
+        if stored.is_some() {
+            stated(handler, connection).await?;
+        }
+        let policy = resolve(handler, now).await?;
+        match (observed(current.status), policy, stored) {
+            (true, Some(policy), stored) => {
+                Self::judged(handler, current, context, policy, stored, now).await?;
+            }
+            (true, None, None) => {
+                Stored::create(handler, &current, UNREADABLE).await?;
+            }
+            _ => {}
+        }
+        Ok(stated(handler, connection).await?.as_deref() == Some("failing"))
     }
 
     /// Its stored health, which it is given if it has none, under the policy in force.

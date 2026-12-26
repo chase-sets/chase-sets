@@ -12,7 +12,7 @@ import {
 } from "@chase-sets/platform-runtime/retention-sweep";
 import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
 import { jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
-import { parseChannelCredentialKeyring } from "@chase-sets/channels/server";
+import { outboundWorkWaitingSql, parseChannelCredentialKeyring } from "@chase-sets/channels/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import {
@@ -97,10 +97,12 @@ const AUTHORING = "job:catalog.authoring-bulk-jobs.lane-1";
 const RECOVERY = "auth.agent-grant-revocation-recovery";
 const WEBHOOKS = "auth.agent-webhook-dispatcher";
 const CLEANUP = "support-evidence-operation-cleanup";
+const OUTBOUND = "job:channels.outbound-operations.lane-1";
 const EBAY_JOBS = [
   "channels.ebay-credential-refresh",
   "channels.ebay-account-deletion-consumer",
   "channels-ebay-orders",
+  OUTBOUND,
 ] as const;
 const EBAY = {
   application: {
@@ -1130,7 +1132,9 @@ describe("native scheduled jobs", () => {
           lockScope: `job:job:${workflow}.lane-{lane}`,
         });
         expect(job, name).toMatchObject({ intervalMs: 1_000, long: true });
-        expect(job, name).toHaveProperty("pendingSql", expect.stringContaining(`'parked:${name}'`));
+        // Channels' lane finds its work in its own tables, which know of no parked job.
+        const question = name === OUTBOUND ? outboundWorkWaitingSql : expect.stringContaining(`'parked:${name}'`);
+        expect(job, name).toHaveProperty("pendingSql", question);
         expect(nativeJobIncumbent(name)).toBe(name);
         continue;
       }

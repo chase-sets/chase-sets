@@ -784,6 +784,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-outbound-operations-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-channel-tracking-writeback-runner",
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-sync-run-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "futures-util",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "chase-sets-channels-sync-run-runner"
 version = "0.1.0"
 dependencies = [
@@ -2655,6 +2677,7 @@ dependencies = [
  "chase-sets-channels-ebay-setup-runner",
  "chase-sets-channels-live-export-snapshot-runner",
  "chase-sets-channels-observation-retry-runner",
+ "chase-sets-channels-outbound-operations-runner",
  "chase-sets-channels-sync-run-runner",
  "chase-sets-channels-tcgplayer-order-runner",
  "chase-sets-checkout-cart-runner",

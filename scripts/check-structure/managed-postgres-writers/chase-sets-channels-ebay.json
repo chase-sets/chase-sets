@@ -9,7 +9,7 @@
     "src/keyring.rs": "7eb9a925afe4f5f9aaca06d988942548b078c845d605a8eafcf4a5a9a981b074",
     "src/lib.rs": "582944800c42f317f1860fe0bfaec6fabbe3bc81c85d7477b4e593db351e302b",
     "src/postgres.rs": "c98c895092742b99ce7c44cbde7bcedc40876d7401886322ad914d4b6aa7d7da",
-    "src/provider.rs": "6e3035ca24ec97ba014e4b6a617ab2f5268a6b1d4f698de8ec6ff2d21bf1e2f9",
+    "src/provider.rs": "4b192f65212598a4c1812e817b11ce3c03009edef327c17377f64270d5608457",
     "src/tests.rs": "74a1ec54e6b0e224c232631dcd51095dd5b66f1b59b69a1243cb674fd0450f0a",
     "src/tests/sending.rs": "25b38aa8736e7f2b43314da3e6ff31c58f1954453b69cc039af1d20f58de3aa2"
   }
