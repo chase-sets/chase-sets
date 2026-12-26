@@ -262,28 +262,11 @@
   background: var(--color-danger);
 }
 
-/* Staff's details, folded. */
-.fold {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.fold > summary {
-  display: grid;
-  gap: 0.125rem;
-  min-height: var(--control-height);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-  align-content: center;
-}
-.fold[open] > summary {
-  border-block-end: 1px solid var(--color-border);
-}
+/* Staff's details, in a fold. */
 .facts {
   display: grid;
   gap: var(--space-2);
   margin: 0;
-  padding: var(--space-4);
 }
 .facts div {
   display: grid;

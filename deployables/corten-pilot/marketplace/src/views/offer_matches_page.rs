@@ -153,7 +153,6 @@ pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches:
             <div class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{t.list_offer_matches()}</h1>
                 <p class={Muted}>{t.list_compare_best_offers_to_your_listing()}</p>
-                <p class={Muted}>{t.list_add_selected_offers_then_review()}</p>
             </div>
             <p class={Actions}>
                 <a

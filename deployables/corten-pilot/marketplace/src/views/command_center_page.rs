@@ -14,7 +14,7 @@ use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
     glyphs,
-    heading::{PartTitle, SubTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -185,17 +185,19 @@ pub fn CommandCenterPage<'a>(
     let lead = Lead::of(t, screen.center.as_ref(), work);
     html! {
         <div class={Page}>
-            <platform::section::PageHeader
-                eyebrow={t.center_eyebrow()}
-                title={t.center_title()}
-                description={t.center_description()}
-            />
-            if links {
-                <div class={Actions}>
-                    <a class={outline()} href={url::PickList}>{p.picks_title()}</a>
-                    <a class={outline()} href={url::Postage{batch:None}}>{p.postage_title()}</a>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.center_eyebrow()}</p>
+                    <h1 class={PageTitle {}}>{t.center_title()}</h1>
+                    <p class={Muted}>{t.center_description()}</p>
                 </div>
-            }
+                if links {
+                    <div class={Actions}>
+                        <a class={outline()} href={url::PickList}>{p.picks_title()}</a>
+                        <a class={outline()} href={url::Postage{batch:None}}>{p.postage_title()}</a>
+                    </div>
+                }
+            </header>
             <CenterStatus t={t} p={p} viewer={viewer} screen={screen} />
             if screen.channel.is_none() {
                 <div class={Callout::WARNING} role="status">

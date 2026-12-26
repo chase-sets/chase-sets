@@ -31,6 +31,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    fold::Fold,
     heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     money::cents,
     numeric_value::{MoneyDisplay, NumericValue},
@@ -441,69 +442,62 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
 #[component(css = PaymentPage)]
 fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) -> impl Render {
     let count = payment.provider_events.len().to_string();
+    let status = t
+        .provider_events_status_summary(crate::text::payment_msg::ProviderEventsStatusSummary {
+            count: &count,
+            status: &payment.processor_status,
+        })
+        .to_string();
     html! {
-        <section
-            class={(Section, Surface { elevation: Elevation::Process })}
-            aria-labelledby="payment-support-title"
-            data-surface-role="payment-support"
-        >
-            <h2 id="payment-support-title" class={PartTitle {}}>{t.support_details()}</h2>
-            <details class={Fold} open={payment.failure_code.is_some()}>
-                <summary>
-                    <span class={Strong}>{t.support_details()}</span>
-                    <span class={Muted}>
-                        {t.provider_events_status_summary(crate::text::payment_msg::ProviderEventsStatusSummary { count: &count, status: &payment.processor_status })}
-                    </span>
-                </summary>
-                <dl class={Facts}>
+        <Fold title={t.support_details()} note={Some(&status)} open={payment.failure_code.is_some()}>
+            <dl class={Facts}>
+                <div>
+                    <dt>{term(t.internal_payment())}</dt>
+                    <dd>{&payment.payment_id}</dd>
+                </div>
+                <div>
+                    <dt>{term(t.account())}</dt>
+                    <dd>{&payment.buyer_account_id}</dd>
+                </div>
+                if let Some(reference) = &payment.processor_payment_reference {
                     <div>
-                        <dt>{term(t.internal_payment())}</dt>
-                        <dd>{&payment.payment_id}</dd>
+                        <dt>{term(t.processor_reference())}</dt>
+                        <dd>{reference}</dd>
                     </div>
+                }
+                <div>
+                    <dt>{term(t.processor_status())}</dt>
+                    <dd>{&payment.processor_status}</dd>
+                </div>
+                <div>
+                    <dt>{term(t.source())}</dt>
+                    <dd>
+                        {payment.source_context.as_deref().unwrap_or("direct")} " / "
+                        {payment.source_reference_id.as_deref().unwrap_or("none")}
+                    </dd>
+                </div>
+                <div>
+                    <dt>{term(t.updated())}</dt>
+                    <dd>{clock.moment(&payment.updated_at)}</dd>
+                </div>
+                <div>
+                    <dt>{term(t.provider_events())}</dt>
+                    <dd>{&count}</dd>
+                </div>
+                for event in &payment.provider_events {
                     <div>
-                        <dt>{term(t.account())}</dt>
-                        <dd>{&payment.buyer_account_id}</dd>
+                        <dt>{term(t.provider_event())}</dt>
+                        <dd>{&event.provider_event_id} ": " {provider_event(t, &event.event_kind)}</dd>
                     </div>
-                    if let Some(reference) = &payment.processor_payment_reference {
-                        <div>
-                            <dt>{term(t.processor_reference())}</dt>
-                            <dd>{reference}</dd>
-                        </div>
-                    }
+                }
+                if let Some(code) = &payment.failure_code {
                     <div>
-                        <dt>{term(t.processor_status())}</dt>
-                        <dd>{&payment.processor_status}</dd>
+                        <dt>{term(t.failure_code())}</dt>
+                        <dd>{code}</dd>
                     </div>
-                    <div>
-                        <dt>{term(t.source())}</dt>
-                        <dd>
-                            {payment.source_context.as_deref().unwrap_or("direct")} " / "
-                            {payment.source_reference_id.as_deref().unwrap_or("none")}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt>{term(t.updated())}</dt>
-                        <dd>{clock.moment(&payment.updated_at)}</dd>
-                    </div>
-                    <div>
-                        <dt>{term(t.provider_events())}</dt>
-                        <dd>{&count}</dd>
-                    </div>
-                    for event in &payment.provider_events {
-                        <div>
-                            <dt>{term(t.provider_event())}</dt>
-                            <dd>{&event.provider_event_id} ": " {provider_event(t, &event.event_kind)}</dd>
-                        </div>
-                    }
-                    if let Some(code) = &payment.failure_code {
-                        <div>
-                            <dt>{term(t.failure_code())}</dt>
-                            <dd>{code}</dd>
-                        </div>
-                    }
-                </dl>
-            </details>
-        </section>
+                }
+            </dl>
+        </Fold>
     }
 }
 

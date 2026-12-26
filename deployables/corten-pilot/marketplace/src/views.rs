@@ -458,12 +458,13 @@ pub const PAYMENT: &[Component] = &[
     payment_page::stripe::COMPONENT,
     PaymentStartPage,
     PhoneSummary,
+    Fold,
 ];
 /// A guest's payment: the same.
 pub const GUEST_PAYMENT: &[Component] = PAYMENT;
 /// Save this order (`/checkout/claim/{id}`): the payment page's stylesheet, which the claim's view
 /// draws with, and the passkey step's script, which its passkey uses.
-pub const GUEST_CLAIM: &[Component] = &[PaymentPage, platform::auth::passkey::COMPONENT];
+pub const GUEST_CLAIM: &[Component] = &[PaymentPage, Fold, platform::auth::passkey::COMPONENT];
 
 /// The account's saved payment methods (`/account/payment-methods`), with Add's secure step and the
 /// Stripe.js loader it imports.
@@ -492,7 +493,7 @@ pub const SUPPORT: &[Component] = &[
 
 /// The Seller Desk's repricing page (`/account/desk/repricing`), the script that applies an
 /// editor's choice as it changes, and the kit's Stats for the preview's and activity's counts.
-pub const REPRICING: &[Component] = &[RepricingPage, repricing_page::handlers::COMPONENT, platform::ui::stats::Stats];
+pub const REPRICING: &[Component] = &[RepricingPage, Fold, repricing_page::handlers::COMPONENT, platform::ui::stats::Stats];
 /// The pricing recommendations (`/account/repricing`) and the kit's Stats for its signals.
 pub const RECOMMENDATIONS: &[Component] = &[RecommendationsPage, platform::ui::stats::Stats, EmptyState];
 /// Pricing health (`/account/desk/pricing-health`) and the kit it is drawn with: a check's figures, the

@@ -15,6 +15,7 @@ use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
+    fold::Fold,
     heading::{BackLink, Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
@@ -1602,8 +1603,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                             }
                         </dl>
                         if let Some((summary, terms, error)) = shipping(index) {
-                            <details class={Shipping} open={error.is_some()}>
-                                <summary>{t.detail_shipping_title(&summary)}</summary>
+                            <Fold title={&t.detail_shipping_title(&summary).to_string()} note={None} open={error.is_some()}>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
                                 if !terms.multiple {
                                     if let (Some(threshold), Some(below), Some(above)) = (&terms.suggested_threshold, &terms.suggested_below, &terms.suggested_above) {
@@ -1710,7 +1710,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                                         </div>
                                     </form>
                                 }
-                            </details>
+                            </Fold>
                         }
                     </li>
                 }

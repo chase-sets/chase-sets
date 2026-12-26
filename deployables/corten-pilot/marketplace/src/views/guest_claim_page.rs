@@ -12,6 +12,7 @@ use platform::{
     auth::{PASSKEY_LABEL, passkey},
     buttons::{outline, primary},
     callout::Callout,
+    fold::Fold,
     heading::{Eyebrow, HeadRow, HeadStack, PageTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
@@ -146,10 +147,9 @@ fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a st
                         <button class={primary()} type="submit">{t.verify_email_and_save_order()}</button>
                     </form>
                 }
-                <details class={Fold}>
-                    <summary>{t.other_options()}</summary>
+                <Fold title={t.other_options()} note={None} open={false}>
                     <p class={Muted}>{t.password_setup_is_available_only_after()}</p>
-                </details>
+                </Fold>
             </div>
         </section>
     }
