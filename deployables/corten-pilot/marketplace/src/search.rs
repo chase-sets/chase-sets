@@ -22,7 +22,8 @@
 //!
 //! A result's Add to List posts to the item's own page (`/items/{slug}`) with `prepare` (`saving`), which
 //! answers the dialog this page has empty, or the item page to choose the options the filters do
-//! not name.
+//! not name. A guest who pressed it comes back from registering with their product in the address
+//! (`saving::CLAIM`), and the page opens that dialog for it.
 //!
 //! Add matching products to Buy Cart previews and adds every match of the search (`bulk_cart`).
 //!
@@ -52,6 +53,7 @@ use crate::{
     auth::Session,
     category_names::{self, NamedCategory},
     items::Raw,
+    saving,
     text::{ItemMsg, Pilot, SearchMsg},
     views,
 };
@@ -803,6 +805,8 @@ pub struct SearchScreen {
     /// Add matching products to Buy Cart's sheet, open (without JavaScript); `None` draws it empty
     /// for a script to fill.
     pub bulk: Option<crate::bulk_cart::Sheet>,
+    /// The product a guest picked here before they had an account, its Add to List dialog open.
+    pub kept: Option<saving::Kept>,
 }
 
 impl SearchScreen {
@@ -944,6 +948,29 @@ async fn show(
         category_names::Asked::Unknown => asked.clone(),
     };
     let home = uri.path() == "/";
+    // A guest who pressed Add to List here is back with an account: the dialog opens for the product
+    // they picked. One that is on a list already, or gone, leaves the search's own address.
+    let here = match (&slug, home) {
+        (Some(_), _) => Place::Category(&category),
+        (None, true) => Place::Home,
+        (None, false) => Place::Search,
+    };
+    let here = here.href(&terms);
+    let kept = match saving::returned(session.as_deref(), &caller, &headers, &raw, &here).await {
+        None => None,
+        Some(saving::Returned::Waiting(kept)) => Some(*kept),
+        Some(saving::Returned::Added) => {
+            let to: Uri = here.parse().map_err(corten::Error::new)?;
+            return req.redirect(&to);
+        }
+        Some(saving::Returned::Lost) => {
+            let p: Pilot = req.t();
+            let Some(to) = corten::Local::parse(&here) else {
+                return Err(corten::Error::status(StatusCode::INTERNAL_SERVER_ERROR));
+            };
+            return req.redirect_with_notice(&to, p.item_saved_lost());
+        }
+    };
     let landing = home && !terms.focused(&category);
     let limit = PAGE_SIZE + terms.more.min(MOST_SHOWN - PAGE_SIZE);
     let query = terms.api_query(&category, limit);
@@ -996,7 +1023,7 @@ async fn show(
         HomeShelf { featured, arrivals }
     });
     let shelf = shelf.filter(|s| !s.featured.is_empty() || !s.arrivals.is_empty());
-    let screen = SearchScreen { terms, category, categories, results, shelf, home, bulk: None };
+    let screen = SearchScreen { terms, category, categories, results, shelf, home, bulk: None, kept };
     let status = if failed { StatusCode::BAD_GATEWAY } else { StatusCode::OK };
     render(&req, viewer, &screen, failed, status)
 }
@@ -1024,7 +1051,7 @@ pub(crate) async fn with_sheet(
     }));
     let failed = results.is_none();
     let status = if failed { StatusCode::BAD_GATEWAY } else { status };
-    let screen = SearchScreen { terms, category, categories, results, shelf: None, home, bulk: Some(sheet) };
+    let screen = SearchScreen { terms, category, categories, results, shelf: None, home, bulk: Some(sheet), kept: None };
     render(req, session.and_then(Session::viewer), &screen, failed, status)
 }
 

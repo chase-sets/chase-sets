@@ -325,6 +325,22 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
         <div class={(Page, Motion { effect: Effect::Controls })} data-catalog-search on:change={handlers::apply(event, form_id)}>
             // Without scripts the open review precedes the results and never covers them.
             <BulkCartSheet t={t} sheet={screen.bulk.as_ref()} pairs={&bulk_pairs} />
+            // Add to List's dialog, empty until a result's Add to List fills it, or open for the
+            // product a guest picked before they registered.
+            if let Some(kept) = &screen.kept {
+                <SaveDialog
+                    t={i}
+                    save={Some(&kept.save)}
+                    label={&kept.label}
+                    product={&kept.product}
+                    page={&Address { options: kept.options.clone(), ..Address::default() }.pairs()}
+                    action={&url::Item { slug: &kept.item, state: Default::default(), after: Default::default() }.href()}
+                    input={Some(&kept.input)}
+                    message={None}
+                />
+            } else {
+                <SaveDialog t={i} save={None} label="" product="" page={&[]} action="" input={None} message={None} />
+            }
             <div class={Mast} data-catalog-mast>
                 <WordsBox
                     t={t}
@@ -423,8 +439,6 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                     }
                 </section>
             </div>
-            // Add to List's dialog, empty until a result's Add to List fills it.
-            <SaveDialog t={i} save={None} label="" product="" page={&[]} action="" input={None} message={None} />
         </div>
     }
 }

@@ -451,6 +451,10 @@ pub trait Lane {
     fn unit_failed(&self, _unit: &Unit, _message: &str) -> Option<Value> {
         None
     }
+    /// `FAILED` for a job, in a lane whose jobs each have words of their own.
+    fn stopped(&self, _job: &Record) -> &'static str {
+        Self::FAILED
+    }
     /// `FAILED` for a unit of `job`, in a lane whose units have words of their own.
     fn unit_stopped(&self, _job: &Record) -> &'static str {
         Self::FAILED
@@ -1066,7 +1070,8 @@ impl<'a> Held<'a, '_> {
                 }
             }
             (Step::Fail(message), None) => {
-                let message = message.as_deref().unwrap_or(L::FAILED);
+                let stopped = lane.stopped(self.job());
+                let message = message.as_deref().unwrap_or(stopped);
                 let progress = lane.failed(self.job(), message);
                 self.fail(&progress, message).await?;
             }

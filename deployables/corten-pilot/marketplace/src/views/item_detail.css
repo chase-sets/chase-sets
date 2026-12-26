@@ -966,3 +966,23 @@
   margin: 0;
   min-width: 0;
 }
+/* Add to List drawn open with no script to make it modal (its button still can): it stands above the
+   title in place of that button, and the phone's action dock leaves the edge it would cover. */
+@media (scripting: none) {
+  .summary .save:has(> dialog[open]:not(:modal)) {
+    grid-column: 1/-1;
+    order: -1;
+    justify-items: stretch;
+  }
+  .save:has(> dialog[open]:not(:modal)) > button {
+    display: none;
+  }
+  .save > dialog[open]:not(:modal) {
+    position: static;
+    margin-inline: 0;
+    border-radius: var(--radius-lg);
+  }
+  .detail:has(.save > dialog[open]:not(:modal)) ~ .dock {
+    position: static;
+  }
+}

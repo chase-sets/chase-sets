@@ -1,4 +1,5 @@
-//! `resolveListingTerms` and the fee-lock tranche it gives added units.
+//! `resolveListingTerms`, the fee-lock tranche it gives added units and a stored
+//! lock at another price.
 use crate::Stop;
 use chase_sets_projection_runner::{
     js,
@@ -17,6 +18,8 @@ const SHIPPING: i64 = 500;
 pub struct Cents(i128);
 
 impl Cents {
+    pub const ZERO: Self = Self(0);
+
     /// `centsToMoneyAmount`'s range.
     fn new(cents: i128) -> Result<Self, Stop> {
         let within = (0..=MAX).contains(&cents);
@@ -136,47 +139,117 @@ pub fn tranche(
     let shipping = share(|p| p.shipping)?.unwrap_or(SHIPPING);
     let fixed = |p: &Policy| p.fixed.clone();
     let fixed = agreement.and_then(fixed).or(schedule.and_then(fixed));
-    let fixed = Cents::parse(fixed.as_deref().unwrap_or("0.00"))?;
     let cap = match agreement {
         Some(_) => None,
         None => schedule.and_then(|p| p.cap.as_deref()),
     };
-    let cap = cap.map(Cents::parse).transpose()?;
-    if cap == Some(Cents(0)) {
+    let locked = Locked {
+        bps,
+        fixed: Cents::parse(fixed.as_deref().unwrap_or("0.00"))?,
+        cap: cap.map(Cents::parse).transpose()?,
+        shipping,
+        schedule: schedule.map(|p| &*p.id),
+        agreement: agreement.map(|p| &*p.id),
+        at,
+    };
+    locked.quote(units, Cents::parse(price)?)
+}
+
+/// `requoteMarketplaceListingFeeLock`, normalized: the units of a stored lock at
+/// `price`, by the terms they were locked at.
+pub fn requote(lock: &Value, price: Cents) -> Result<Value, Stop> {
+    let terms = &lock["terms"];
+    let whole = |value: &Value| {
+        let whole = value.as_f64().filter(|n| n.fract() == 0.0);
+        whole.map(|n| n as i64).ok_or(Stop::Poison)
+    };
+    let share = |name: &str| {
+        let bps = whole(&terms[name])?;
+        let within = (0..=10_000).contains(&bps);
+        within.then_some(bps).ok_or(Stop::Poison)
+    };
+    let money = |value: &Value| Cents::parse(value.as_str().ok_or(Stop::Poison)?);
+    let text = |name: &str| terms[name].as_str();
+    // The incumbent reads an amount in every cap that is not null, a missing one
+    // too.
+    let cap = match terms.get("marketplaceSalesFeeCapAmount") {
+        None => return Err(Stop::Poison),
+        Some(Value::Null) => None,
+        Some(cap) => Some(money(cap)?),
+    };
+    let units = whole(&lock["unitCount"])?;
+    let at = js::trim(text("termsResolvedAt").unwrap_or_default());
+    if units < 1 || at.is_empty() {
         return Err(Stop::Poison);
     }
-
-    let amount = Cents::parse(price)?;
-    // `applyFeeFormula`: the share rounds up to a whole cent.
-    let share = Cents::new((amount.0 * i128::from(bps) + 9_999) / 10_000)?;
-    let fee = Cents::new(share.0 + fixed.0)?;
-    let fee = cap.map_or(fee, |cap| fee.min(cap));
-    let net = Cents::new(amount.0 - fee.0)?;
-    let (schedule, agreement) = (schedule.map(|p| &*p.id), agreement.map(|p| &*p.id));
-    let fingerprint = format!(
-        "{amount}|{fee}|{net}|{shipping}|{}|{}",
-        schedule.unwrap_or_default(),
-        agreement.unwrap_or_default()
-    );
-    // `normalizeOptionalText`.
-    let named = |id: Option<&str>| {
-        id.map(js::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
+    let locked = Locked {
+        bps: share("marketplaceSalesFeePercentageBps")?,
+        fixed: money(&terms["marketplaceSalesFeeFixedAmount"])?,
+        cap,
+        shipping: share("shippingAllowancePercentageBps")?,
+        schedule: text("termsScheduleId"),
+        agreement: text("termsAgreementId"),
+        at,
     };
-    Ok(json!({
-        "unitCount": units,
-        "terms": {
-            "marketplaceSalesFeePercentageBps": bps,
-            "marketplaceSalesFeeFixedAmount": fixed.to_string(),
-            "marketplaceSalesFeeCapAmount": cap.map(|cap| cap.to_string()),
-            "shippingAllowancePercentageBps": shipping,
-            "termsScheduleId": named(schedule),
-            "termsAgreementId": named(agreement),
-            "termsResolvedAt": at,
-        },
-        "marketplaceSalesFeeUnitAmount": fee.to_string(),
-        "sellerNetUnitAmount": net.to_string(),
-        "feeQuoteFingerprint": js::trim(&fingerprint),
-    }))
+    locked.quote(units, price)
+}
+
+/// The terms a fee lock keeps.
+struct Locked<'a> {
+    bps: i64,
+    fixed: Cents,
+    cap: Option<Cents>,
+    shipping: i64,
+    schedule: Option<&'a str>,
+    agreement: Option<&'a str>,
+    at: &'a str,
+}
+
+impl Locked<'_> {
+    /// The lock of `units` that sell at `amount`. A fee above it is refused.
+    fn quote(self, units: i64, amount: Cents) -> Result<Value, Stop> {
+        let Self {
+            bps,
+            fixed,
+            cap,
+            shipping,
+            schedule,
+            agreement,
+            at,
+        } = self;
+        if cap == Some(Cents::ZERO) {
+            return Err(Stop::Poison);
+        }
+        // `applyFeeFormula`: the share rounds up to a whole cent.
+        let share = Cents::new((amount.0 * i128::from(bps) + 9_999) / 10_000)?;
+        let fee = Cents::new(share.0 + fixed.0)?;
+        let fee = cap.map_or(fee, |cap| fee.min(cap));
+        let net = Cents::new(amount.0 - fee.0)?;
+        let fingerprint = format!(
+            "{amount}|{fee}|{net}|{shipping}|{}|{}",
+            schedule.unwrap_or_default(),
+            agreement.unwrap_or_default()
+        );
+        // `normalizeOptionalText`.
+        let named = |id: Option<&str>| {
+            id.map(js::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+        };
+        Ok(json!({
+            "unitCount": units,
+            "terms": {
+                "marketplaceSalesFeePercentageBps": bps,
+                "marketplaceSalesFeeFixedAmount": fixed.to_string(),
+                "marketplaceSalesFeeCapAmount": cap.map(|cap| cap.to_string()),
+                "shippingAllowancePercentageBps": shipping,
+                "termsScheduleId": named(schedule),
+                "termsAgreementId": named(agreement),
+                "termsResolvedAt": at,
+            },
+            "marketplaceSalesFeeUnitAmount": fee.to_string(),
+            "sellerNetUnitAmount": net.to_string(),
+            "feeQuoteFingerprint": js::trim(&fingerprint),
+        }))
+    }
 }
