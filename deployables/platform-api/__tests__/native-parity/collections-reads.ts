@@ -1,43 +1,34 @@
-import type { Bench } from "./collections-bench";
-import { id, items, lists, options, type CallerName } from "./collections-fixtures";
+import { everyCaller, type Bench } from "./bench";
+import { id, type CallerName } from "./callers";
+import { items, lists, options } from "./collections-fixtures";
 import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 
 const nothing = { list: id("svl", 900), intent: id("sli", 900), operation: id("slo", 900) };
 const operation = `/account/list-operations/${nothing.operation}`;
-/** Every route, with what it answers a caller who may use it but asks for nothing that exists. */
-const routes: readonly (readonly [method: "GET" | "POST", path: string, status: number])[] = [
-  ["GET", "/saved-lists", 200],
-  ["GET", `/saved-lists/${nothing.list}`, 404],
-  ["GET", `/saved-lists/${nothing.list}/valuation`, 404],
-  ["GET", "/account/lists/recent", 200],
-  ["POST", "/account/list-additions", 400],
-  ["GET", `/account/saved-list-intents/${nothing.intent}`, 400],
-  ["POST", `/account/saved-list-intents/${nothing.intent}/claim`, 400],
-  ["GET", "/account/list-operations", 503],
-  ["POST", "/account/list-operations", 503],
-  ["GET", operation, 503],
-  ["POST", `${operation}/confirm`, 503],
-  ["POST", `${operation}/begin-send`, 503],
-  ["POST", `${operation}/apply`, 503],
-  ["POST", "/account/list-operations/anonymous", 503],
-  ["POST", "/guest/saved-list-intents", 400],
-];
-
-const refused = { forbidden: 403, nobody: 401 } as const;
-
-/** Every kind of caller on every route. Recovery is not switched on yet. */
-export async function callers({ compare, fixture, at }: Bench) {
-  for (const [name, { standing }] of Object.entries(fixture.callers)) {
-    const caller = name as CallerName;
-    for (const [method, path, status] of routes)
-      for (const verb of method === "GET" ? ["GET", "HEAD"] : ["POST"]) {
-        const label = `${verb} ${path} by ${name}`;
-        const ask = at(path, caller, { method: verb, ...(verb === "POST" ? { body: {} } : {}) });
-        await compare.same(label, path.startsWith("/guest/") ? status : { ...refused, allowed: status }[standing], ask);
-      }
-  }
-}
+/** Each route is asked for nothing that exists. Recovery is not switched on yet. */
+export const callers = (bench: Bench) =>
+  everyCaller(
+    bench,
+    [
+      ["GET", "/saved-lists", 200],
+      ["GET", `/saved-lists/${nothing.list}`, 404],
+      ["GET", `/saved-lists/${nothing.list}/valuation`, 404],
+      ["GET", "/account/lists/recent", 200],
+      ["POST", "/account/list-additions", 400],
+      ["GET", `/account/saved-list-intents/${nothing.intent}`, 400],
+      ["POST", `/account/saved-list-intents/${nothing.intent}/claim`, 400],
+      ["GET", "/account/list-operations", 503],
+      ["POST", "/account/list-operations", 503],
+      ["GET", operation, 503],
+      ["POST", `${operation}/confirm`, 503],
+      ["POST", `${operation}/begin-send`, 503],
+      ["POST", `${operation}/apply`, 503],
+      ["POST", "/account/list-operations/anonymous", 503],
+      ["POST", "/guest/saved-list-intents", 400],
+    ],
+    (path) => path.startsWith("/guest/"),
+  );
 
 const pageOf = (answer: Readonly<{ json: <Body>() => Body }>) =>
   answer.json<Readonly<{ savedLists: Readonly<{ nextCursor: string | null; items: readonly unknown[] }> }>>()

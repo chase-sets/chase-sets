@@ -38,6 +38,7 @@ impl SubscriptionEvent for Fact {
     }
 }
 
+pub mod event_store;
 pub mod js;
 #[cfg(feature = "measures")]
 pub mod measures;
