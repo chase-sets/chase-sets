@@ -21775,6 +21775,10 @@ async fn a_checkout_that_cannot_be_confirmed_draws_review_as_blocked() {
     let page = text(&html);
     assert!(page.contains("Review (blocked) Check and pay"), "{page}");
     assert!(!page.contains("Review (not started)"), "{page}");
+    // It is a Buy now, so its item was never in the cart.
+    assert!(page.contains("This listing can’t be bought right now"), "{page}");
+    assert_eq!(hrefs(&html, "Find another listing"), ["/search?q=Lugia"; 3], "{html}");
+    assert!(!html.contains("data-checkout-stale"), "totals nobody can refresh are not called stale: {html}");
 }
 
 #[tokio::test]
@@ -21995,17 +21999,18 @@ async fn pay_now_on_stock_that_ran_out_names_the_items_and_the_way_on() {
     let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_short_cart", "payer", &body, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     let page = text(&html);
-    assert!(page.contains("There isn’t enough left to buy"), "{page}");
-    assert!(page.contains("Lugia · Neo Genesis 9/111 Holo Rare Blastoise You haven’t been charged"), "each item once: {page}");
+    let said = "Not enough left in stock Lugia · Neo Genesis 9/111 Holo Rare Blastoise You haven’t been charged";
+    assert!(page.contains(said), "each item once: {page}");
     assert!(!page.contains("Review updated") && !page.contains("Grade: mint-9.5"), "{page}");
     assert!(html.contains(r#"role="alert" tabindex="-1" autofocus data-checkout-notice"#), "{html}");
     assert!(page.contains("Review (blocked)"), "{page}");
     assert!(!html.contains(r#"value="confirm-checkout""#), "no Pay now: {html}");
+    assert!(!html.contains("publishableKey"), "no card is asked for: {html}");
     // The notice, the form and the phone's bar.
-    assert_eq!(hrefs(&html, "Review buy cart"), ["/cart"; 3], "{html}");
+    assert_eq!(hrefs(&html, "Review buy cart"), ["/account/cart"; 3], "{html}");
     // The next visit may try again: stock can come back.
     let (_, _, html) = pilot.send(get("/checkout/buy/session/chk_short_cart", Some("payer"))).await;
-    assert!(html.contains(r#"value="confirm-checkout""#), "{html}");
+    assert!(html.contains(r#"value="confirm-checkout""#) && html.contains("publishableKey"), "{html}");
 
     // Buy now never put the item in the cart, so its way on is other listings of it.
     let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_short", "payer", &body, false)).await;
