@@ -2070,14 +2070,14 @@ describe("Platform Deploy staging recovery", () => {
     }
   });
 
-  it("lets a release take the native host and the Corten apps from an earlier image", () => {
+  it("lets a release take the native hosts and the Corten apps from an earlier image", () => {
     // Without --link, a copy's cache key includes every source layer below it, so nothing is reused.
     const copies = ["Dockerfile", "Dockerfile.corten-app"].flatMap((file) =>
       readFileSync(file, "utf8")
         .split(/\r?\n/)
-        .filter((line) => /^COPY .*--from=(?:category-host|build-(?:admin|marketplace|public)) /.test(line)),
+        .filter((line) => /^COPY .*--from=(?:category-host|api-host|build-(?:admin|marketplace|public)) /.test(line)),
     );
-    expect(copies).toHaveLength(5);
+    expect(copies).toHaveLength(6);
     for (const copy of copies) expect(copy).toMatch(/^COPY --link /);
     // The deepest lookup needs its commits in the checkout.
     for (const job of ["build-image", "build-corten-pilot-images"]) {
