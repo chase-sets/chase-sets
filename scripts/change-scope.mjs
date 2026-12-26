@@ -1133,26 +1133,39 @@ function readChangeSet(base, head, options) {
   return { changedFiles, comparisonBase: mergeBase };
 }
 
-function checkPlatformPrChange(comparisonBase, head, options, changedFiles, check) {
+/**
+ * Reads both versions of the workflow, or returns undefined when it was not simply modified. Hosted
+ * checkouts download old file contents on demand, so a failed read must widen the scope: a workflow
+ * change that is merely not narrowed still leaves out unit tests.
+ */
+function readPlatformPrChange(comparisonBase, head, options, changedFiles) {
+  if (!changedFiles.includes(platformPrWorkflow)) return undefined;
   const exec = options.execFileSync ?? execFileSync;
-  const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
+  const git = (...args) => {
+    try {
+      return exec("git", args, { cwd: options.cwd ?? repoRoot, encoding: "utf8", maxBuffer: 1024 * 1024 });
+    } catch {
+      throw new ScopeDerivationError("workflow-read-failed");
+    }
+  };
+  const diffRef = `${comparisonBase}...${head}`;
+  // Refuse a narrower selection if Git quoted or split any path.
+  const names = git("diff", "--no-renames", "--name-only", "-z", diffRef);
+  if (names !== `${changedFiles.join("\0")}\0`) return undefined;
+  const status = git("diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow).trim();
+  if (status !== `M\t${platformPrWorkflow}`) return undefined;
+  return {
+    before: git("show", `${comparisonBase}:${platformPrWorkflow}`),
+    after: git("show", `${head}:${platformPrWorkflow}`),
+    readSetupAction: () =>
+      changedFiles.includes(setupPnpmAction) ? undefined : git("show", `${head}:${setupPnpmAction}`),
+  };
+}
+
+function checkPlatformPrChange(change, check) {
+  if (!change) return false;
   try {
-    const diffRef = `${comparisonBase}...${head}`;
-    // Refuse a narrower selection if Git quoted or split any path.
-    const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
-    if (names !== `${changedFiles.join("\0")}\0`) return false;
-    const status = exec(
-      "git",
-      ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
-      gitOptions,
-    ).trim();
-    if (status !== `M\t${platformPrWorkflow}`) return false;
-    const readBlob = (ref, file) => exec("git", ["show", `${ref}:${file}`], { ...gitOptions, maxBuffer: 1024 * 1024 });
-    const readSetupAction = () => {
-      const before = readBlob(comparisonBase, setupPnpmAction);
-      return before === readBlob(head, setupPnpmAction) ? before : undefined;
-    };
-    return check(readBlob(comparisonBase, platformPrWorkflow), readBlob(head, platformPrWorkflow), { readSetupAction });
+    return check(change.before, change.after, { readSetupAction: change.readSetupAction });
   } catch {
     return false;
   }
@@ -1220,12 +1233,14 @@ export function resolveChangeScope(base, head, options = {}) {
     });
   const baseDir = options.baseDir ?? rootDir;
   let changedFiles;
-  let comparisonBase;
+  let platformPrChange;
   try {
+    let comparisonBase;
     ({ changedFiles, comparisonBase } = readChangeSet(base, head, options));
     if (changedFiles.length === 0) {
       throw new ScopeDerivationError("diff-empty");
     }
+    platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
   } catch (error) {
     const reason = error instanceof ScopeDerivationError ? error.reason : "scope-derivation-failed";
     return {
@@ -1239,10 +1254,7 @@ export function resolveChangeScope(base, head, options = {}) {
   // select cluster, Compose or neither, without changing any other gate.
   if (
     inventoryComplete &&
-    changedFiles.includes(platformPrWorkflow) &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
-      onlySelectedBrowserStepsChanged(before, after, scope),
-    )
+    checkPlatformPrChange(platformPrChange, (before, after) => onlySelectedBrowserStepsChanged(before, after, scope))
   ) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
     const other = classifyChanges({ ...input, changedFiles: otherFiles });
@@ -1269,7 +1281,7 @@ export function resolveChangeScope(base, head, options = {}) {
     inventoryComplete &&
     hasDbCapability("@chase-sets/discovery") &&
     hasDbCapability("@chase-sets/app-platform-api") &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, platformPrChangeDoesNotAffectDb)
+    checkPlatformPrChange(platformPrChange, platformPrChangeDoesNotAffectDb)
   ) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.
