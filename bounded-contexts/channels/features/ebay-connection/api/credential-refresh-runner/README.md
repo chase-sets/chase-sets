@@ -54,6 +54,10 @@ that the database never took, so the tries above are what keeps this rare.
 - A credential that does not open, or whose key is not here, uses no attempt, as in the
   incumbent: eBay was not asked, so it says nothing about what the seller granted. Its
   refresh stays due, each pass reports it, and every other seller has their turn.
+- A damaged credential, which opens and holds no tokens or has an impossible length, is one
+  that no key cures. eBay is not asked for it. As in the incumbent, its attempt is recorded
+  as the last, health asks the seller to renew access and no other refresh is due until
+  they have.
 - A pass reaches every seller who is due, a page of 100 at a time. It begins none after
   15 seconds, and what is left is due within a minute.
 - Requests to eBay have the incumbent's method, address, credentials and body, without
@@ -61,11 +65,15 @@ that the database never took, so the tries above are what keeps this rare.
 
 A pass names the Connections that need another pass or someone to look, with a short
 code. `answer-lost` and `record-unavailable`, where the database could not be asked, are
-due again within a minute. The others wait for the next run:
+due again within a minute. The host logs at most eight of them by name, as errors:
 
 - `credential-unreadable`: the key is not here, or the credential does not open with it.
+  It waits for the next run.
+- `credential-damaged`: health asks the seller to renew access. Only the pass that records
+  it reports it, and nothing else is due for that seller until they have. The incumbent
+  only warns.
 - `record-refused`: a stored record is not what the incumbent writes, or the health
-  policy cannot be read.
+  policy cannot be read. It waits for the next run.
 
 ## Evidence and cutover
 
