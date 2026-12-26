@@ -141,7 +141,7 @@ impl Clock {
     /// The day a moment falls on, as a date field takes it (`2026-10-01`).
     pub fn field_day(self, at: &str) -> Option<String> {
         let at = Timestamp::try_from(parse_timestamp(at)?).ok()?;
-        Some(at.to_zoned(self.zone.cloned().unwrap_or(TimeZone::UTC)).date().to_string())
+        Some(self.zone.unwrap_or(&TimeZone::UTC).to_datetime(at).date().to_string())
     }
 
     /// The address of the page's live stream. Before the browser has said its zone, it carries the one

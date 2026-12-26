@@ -39,8 +39,9 @@ use platform::{post_write::Surface, realtime::Tick, receipt::Receipt};
 
 use crate::{
     api::{
-        ApiError, Availability, AwayScope, Caller as Api, CommandError, FeeLockRow, ListingPage, ListingRecovery, ListingReference,
-        OrderCapacity, PreferenceCalls as _, SellerListingList as _, SellerListings as _, SellerMetrics, SellerSetting, segment,
+        ApiError, Availability, AwayScope, Caller as Api, CommandError, FeeLockRow, ListingPage, ListingRecovery,
+        ListingReference, OrderCapacity, PreferenceCalls as _, SellerListingList as _, SellerListings as _, SellerMetrics,
+        SellerSetting, segment,
     },
     app::{Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
@@ -676,8 +677,11 @@ pub(crate) async fn write(
         Some(status) if status.is_client_error() => status,
         _ => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
     };
-    let message =
-        error.code().and_then(|code| refusal(t, p, &form.intent, code)).or(error.refusal()).unwrap_or(t.route_bulk_action_request_failed());
+    let message = error
+        .code()
+        .and_then(|code| refusal(t, p, &form.intent, code))
+        .or(error.refusal())
+        .unwrap_or(t.route_bulk_action_request_failed());
     let mut errors = Errors::new();
     match error.code().and_then(|code| refused_field(&form.intent, code)) {
         Some(field) => errors.add(field, message),

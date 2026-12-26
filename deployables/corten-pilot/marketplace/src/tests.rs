@@ -17263,11 +17263,18 @@ async fn while_a_setting_catches_up_the_list_shows_what_was_set() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("Current cap: 9 open orders"), "{html}");
     let away = |what: &str| format!("/account/listings?afterWrite={}&availabilityAction={what}", receipt_at("43"));
-    let (_, _, html) =
-        pilot.send(get(&away("disabled&awayScope=offers&reasonCategory=travel&availableAgainAt=2026-11-20T05:00:00.000Z"), Some("lister"))).await;
+    let (_, _, html) = pilot
+        .send(get(
+            &away("disabled&awayScope=offers&reasonCategory=travel&availableAgainAt=2026-11-20T05:00:00.000Z"),
+            Some("lister"),
+        ))
+        .await;
     let page = text(&html);
     assert!(page.contains("Your offers are hidden") && page.contains("Listings visible"), "{page}");
-    assert!(page.contains("They come back on Nov 20, 2026, 12:00 AM EST. Reason: Travel.") && page.contains("End time away"), "{page}");
+    assert!(
+        page.contains("They come back on Nov 20, 2026, 12:00 AM EST. Reason: Travel.") && page.contains("End time away"),
+        "{page}"
+    );
     // Listings are what an address from before the choice means.
     let (_, _, html) = pilot.send(get(&away("disabled"), Some("lister"))).await;
     let page = text(&html);
