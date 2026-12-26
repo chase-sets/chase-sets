@@ -530,7 +530,7 @@ describe("preview wildcard certificate CLI", () => {
     // The pinned action's auth path runs `doctl auth init -t <token>`, which
     // puts the token on a process command line; it must only install.
     expect(doctlAction).toHaveLength(1);
-    expect(doctlAction[0].with).toEqual({ no_auth: "true" });
+    expect(doctlAction[0].with).toEqual({ version: "2.19.0", no_auth: "true" });
     for (const step of steps) {
       expect(JSON.stringify(step.with ?? {})).not.toContain("secrets.");
       expect(step.run ?? "").not.toContain("secrets.");
