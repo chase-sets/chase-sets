@@ -23,6 +23,7 @@ import {
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
 } from "@chase-sets/platform-runtime/control-plane";
+import type { WorkerHostRuntime } from "@chase-sets/platform-runtime/worker";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as settlementModule } from "../../../index";
 import {
@@ -145,6 +146,24 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   return { native, control, inc, otherControl, passwords };
 }
 
+/** A worker whose support hold projection has nothing left to apply, so the funds release never waits for it. */
+const currentHolds = {
+  projectionGroups: [
+    {
+      targetContextName: "settlement",
+      projectionName: "settlement-support-hold-projection",
+      sourceContextNames: ["settlement"],
+      refreshStatus: async () => ({ revisionStale: false }),
+      subscriptionRunners: [
+        {
+          sourceContextName: "settlement",
+          readBacklog: async () => ({ blockedStreamCount: 0, unappliedEventCount: "0" }),
+        },
+      ],
+    },
+  ],
+} as unknown as WorkerHostRuntime;
+
 /** The worker's own scheduled runner of a job, over this target and control plane. */
 function incumbent(job: Job, target: PgTransactionalPool, control: PgTransactionalPool) {
   const input = {
@@ -159,6 +178,7 @@ function incumbent(job: Job, target: PgTransactionalPool, control: PgTransaction
     },
     controlPlane: createPostgresPlatformControlPlane(control),
     logger: { info: () => {}, warn: () => {}, error: () => {} },
+    runtime: currentHolds,
   };
   const runners = {
     holds: createSettlementSpendHoldSweepRunners,

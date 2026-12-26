@@ -2259,6 +2259,43 @@ describeDb("projection operations Postgres integration", () => {
     await expect(readGeneration()).resolves.toEqual(active);
   });
 
+  it("reads a subscription's backlog from the databases, counting only the events it handles", async () => {
+    const mount = () =>
+      createMountedContextTestRuntime([
+        { contextName: "source", module: sourceModule, pool: pools.source, ports: {} },
+        { contextName: "target", module: createTargetModule(), pool: pools.target, ports: targetPorts },
+      ]);
+    // A runner of another process: it has not run, so whatever it knows comes from the databases.
+    const backlog = () => mount().subscriptionRunners[0].readBacklog!();
+    const append = (streamId: string, eventType: string) =>
+      createPostgresEventStore({ pool: pools.source }).appendToStream({
+        streamId,
+        expectedVersion: "no_stream",
+        context: createEventStoreContext(),
+        events: [{ eventType, payload: { itemId: streamId } }],
+      });
+
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 0, unappliedEventCount: "0" });
+    await append("source.item-1", "source.item-recorded");
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 0, unappliedEventCount: "1" });
+    await syncProjectionGroup(mount().projectionGroups[0]);
+    await append("source.item-2", "source.item-ignored");
+    await append("source.scope-1", "source.item-recorded");
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 0, unappliedEventCount: "0" });
+
+    // A blocked stream is passed over, so its event no longer counts as unapplied.
+    await append("source.item-3", "source.item-recorded");
+    targetPorts.failProjectionOnce = () => true;
+    await syncProjectionGroup(mount().projectionGroups[0]);
+    await expect(backlog()).resolves.toEqual({ blockedStreamCount: 1, unappliedEventCount: "0" });
+
+    // Without its recovery marker the checkpoint proves nothing.
+    await pools.target.query("DELETE FROM event_projection_recovery_markers");
+    await expect(backlog()).resolves.toMatchObject({ unappliedEventCount: "2" });
+    await pools.source.query("ALTER TABLE event_store_events RENAME TO event_store_events_away");
+    await expect(backlog()).resolves.toMatchObject({ unappliedEventCount: null });
+  });
+
   it("load-projection-group-generation qualified folded query captures absence and active idle sync issues no marker statement", async () => {
     const queries: string[] = [];
     const group = createGroup(createTargetModule(), createQueryCapturePool(pools.target, queries));
