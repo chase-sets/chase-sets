@@ -7,6 +7,7 @@ import {
   type PgQueryable,
 } from "@chase-sets/event-core-postgres";
 import type { BulkLifecycleRow } from "../../../support/runtime-support/bulk-lifecycle";
+import { catalogFilteredIdsSql } from "../../../support/runtime-support/filtered-ids";
 import { catalogIsoUtcListSql } from "../../../support/runtime-support/iso-utc-timestamp";
 
 export type ReferenceTypeRow = Readonly<{
@@ -49,10 +50,7 @@ export type ReferenceRecordListParams = ListParams &
     attributeValue?: string;
   }>;
 
-export async function listReferenceTypes(
-  db: PgQueryable,
-  params: ReferenceTypeListParams = {},
-): Promise<ListResult<ReferenceTypeRow>> {
+function referenceTypeListQuery(params: ReferenceTypeListParams) {
   const extraConditions: string[] = [];
   const extraValues: unknown[] = [];
 
@@ -61,7 +59,7 @@ export async function listReferenceTypes(
     extraConditions.push(`attribute_keys @> $${extraValues.length}::jsonb`);
   }
 
-  const query = buildFilteredQuery(
+  return buildFilteredQuery(
     "catalog_reference_types",
     params,
     ["key", "name"],
@@ -69,7 +67,13 @@ export async function listReferenceTypes(
     extraConditions,
     extraValues,
   );
+}
 
+export async function listReferenceTypes(
+  db: PgQueryable,
+  params: ReferenceTypeListParams = {},
+): Promise<ListResult<ReferenceTypeRow>> {
+  const query = referenceTypeListQuery(params);
   return executeListQuery<ReferenceTypeRow>(
     db,
     query.countSql,
@@ -80,8 +84,12 @@ export async function listReferenceTypes(
 }
 
 export async function listReferenceTypeIds(db: PgQueryable, params: ReferenceTypeListParams = {}): Promise<string[]> {
-  const result = await listReferenceTypes(db, { ...params, limit: undefined, offset: undefined });
-  return result.items.map((row) => row.reference_type_id);
+  const query = referenceTypeListQuery(params);
+  const result = await db.query<Pick<ReferenceTypeRow, "reference_type_id">>(
+    catalogFilteredIdsSql(query.listSql, "reference_type_id"),
+    query.countValues,
+  );
+  return result.rows.map((row) => row.reference_type_id);
 }
 
 export async function listReferenceTypeBulkRows(
@@ -116,10 +124,7 @@ export async function getReferenceType(db: PgQueryable, referenceTypeId: string)
   return result.rows[0] ?? null;
 }
 
-export async function listReferenceRecords(
-  db: PgQueryable,
-  params: ReferenceRecordListParams = {},
-): Promise<ListResult<ReferenceRecordRow>> {
+function referenceRecordListQuery(params: ReferenceRecordListParams) {
   const extraConditions: string[] = [];
   const extraValues: unknown[] = [];
 
@@ -149,7 +154,7 @@ export async function listReferenceRecords(
     extraConditions.push(`attributes->>$${extraValues.length - 1} ILIKE $${extraValues.length} ESCAPE '\\'`);
   }
 
-  const query = buildFilteredQuery(
+  return buildFilteredQuery(
     "catalog_reference_records",
     params,
     ["key", "name"],
@@ -157,7 +162,13 @@ export async function listReferenceRecords(
     extraConditions,
     extraValues,
   );
+}
 
+export async function listReferenceRecords(
+  db: PgQueryable,
+  params: ReferenceRecordListParams = {},
+): Promise<ListResult<ReferenceRecordRow>> {
+  const query = referenceRecordListQuery(params);
   return executeListQuery<ReferenceRecordRow>(
     db,
     query.countSql,
@@ -171,8 +182,12 @@ export async function listReferenceRecordIds(
   db: PgQueryable,
   params: ReferenceRecordListParams = {},
 ): Promise<string[]> {
-  const result = await listReferenceRecords(db, { ...params, limit: undefined, offset: undefined });
-  return result.items.map((row) => row.reference_record_id);
+  const query = referenceRecordListQuery(params);
+  const result = await db.query<Pick<ReferenceRecordRow, "reference_record_id">>(
+    catalogFilteredIdsSql(query.listSql, "reference_record_id"),
+    query.countValues,
+  );
+  return result.rows.map((row) => row.reference_record_id);
 }
 
 export async function listReferenceRecordBulkRows(

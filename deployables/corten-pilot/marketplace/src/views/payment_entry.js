@@ -1,6 +1,6 @@
 // @ts-check
-// The payment page's secure step (marketplace's StripeConfirmationCard). Stripe.js loads as
-// stripe.js loads it, once per page load; the fields mount in the step and Confirm payment turns
+// The payment page's secure step. Stripe.js loads as stripe.js loads it, once per page load; the
+// fields mount in the step and Confirm payment turns
 // on once they are ready. A Checkout Session's secret (cs_...) uses Stripe's Checkout Elements, any other the
 // Payment Element. Loading has one deadline over the whole chain, since Stripe sets none. Confirm
 // is Stripe's own; once it succeeds the payment's status changes when the provider tells

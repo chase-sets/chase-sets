@@ -94,14 +94,14 @@ const reviewedSiteContexts = {
     "5595752c7d1460851b2dbc0fb881dbd62538bb35e4e3508eba1f1220574e0c6c",
   ".github/workflows/platform-delivery-health.yml": "31189e010456a8a37a26f81304b5980e9f466d49ad313d691cf056310c74bf9c",
   ".github/workflows/platform-ephemeral-verification.yml":
-    "7f1144d23dcd3cf55046c2541219a6bfcfcca1cfa84d09814c496f710776c9a0",
+    "ef73a8d0bc0f8a9cc72bd2726fcd78c82440d797578b5a011641c28eac7982a8",
   ".github/workflows/platform-merge-gate-verification.yml":
     "6fa344fe648338f5869c1b251a63634c4abd5ce96f206df921e87364b267090d",
   ".github/workflows/platform-merge-qualification-observer.yml":
     "4cc464eb0efccd4db0ad4b72a8d927522c0ead34f51ac484052c1aaa53195307",
   ".github/workflows/platform-merge-qualification.yml":
     "9cf77243f7f8d72afe23dfc74edc861c9cb0fb301065d90eca041212198a9884",
-  ".github/workflows/platform-pr.yml": "9ce6c77f35a433aa655481a0a6c442b411428a6a772a822243c1ebc2facc98ed",
+  ".github/workflows/platform-pr.yml": "f450bb50711a09ea64eb9750d8564849b979dd874f2c684e869a82f74872a4a6",
   ".github/workflows/platform-preview-cleanup-worker.yml":
     "d1ed697cf2b9fdb7aba944f082da9944cbf0820a6b0b38052e3ad88d80a69cc8",
   ".github/workflows/platform-preview-cleanup.yml": "3c611eb68eb498a537e5b0cb057d661d019af1c4ab8cb003f213fcddb3913b76",
@@ -137,7 +137,7 @@ const reviewedSiteContexts = {
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
-  "scripts/release-health-delivery-health.mjs": "eb804a3b550056ac2ddcb4dc981b4e49bfe02679488c697606964c2051b1f6a8",
+  "scripts/release-health-delivery-health.mjs": "de432bacabc40e3bc527ffb8e29fadaf528154d9a4cf8cae8fbf2500f7d4b9eb",
   "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
   "scripts/release-health-merge-group-failure-signatures.mjs":
     "914dc8a58f92785bf4a8aea33a29199ba66bc508a386caa968f3bbb50b7d9a14",

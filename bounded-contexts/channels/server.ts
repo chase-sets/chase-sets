@@ -7,6 +7,7 @@ export {
   acceptedChannelSkus,
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
+  listUnshippedChannelOrders,
   readReadyChannelPickSales,
 } from "./features/order-fulfillment-observations/read-model/pick-sales";
 export { readAcceptedReadyToShipMembership } from "./features/order-fulfillment-observations/api/runtime";

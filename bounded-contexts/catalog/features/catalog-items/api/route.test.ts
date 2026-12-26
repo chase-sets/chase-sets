@@ -146,6 +146,7 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
       completed: 0,
       pendingWithError: 0,
       oldestPendingAt: null,
+      lastCompletedAt: null,
       latestFailureMessage: null,
     }),
     purgeCompletedDisplayIdentityRecomputeWork: async () => 0,
@@ -158,6 +159,10 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
         ready_count: 0,
         blocked_count: 0,
         candidates: [],
+      }),
+      resolveSelection: async (selection) => ({
+        mode: "ids",
+        ids: selection.mode === "ids" ? selection.ids : ["cat_1"],
       }),
       execute: async () => ({
         action: "archive",
@@ -370,6 +375,7 @@ describe("catalog item routes", () => {
       createServices({
         bulkLifecycle: {
           preview,
+          resolveSelection: vi.fn(),
           execute: async () => ({
             action: "archive",
             ids: [],
@@ -545,7 +551,6 @@ describe("catalog item routes", () => {
       kind: "catalog.authoring.items.remove-drafts",
       action: "remove-drafts",
       itemIds: ["cat_1", "cat_2"],
-      selection,
       context,
     });
   });

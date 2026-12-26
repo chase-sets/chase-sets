@@ -8,6 +8,7 @@ import {
 } from "@chase-sets/auth-context";
 import type { BcApiModule, BcMcpCapabilities, BcMcpHandlers } from "@chase-sets/bounded-context-module";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
+import { readCommandKey } from "@chase-sets/primitives/command-key";
 import type { TypedUlid } from "@chase-sets/primitives/typed-ids";
 import {
   authorizeMcpToolInvocation,
@@ -689,11 +690,12 @@ function normalizeConfirmation(value: unknown) {
   };
 }
 
-function hasRequiredIdempotencyKey(tool: McpToolDescriptor, args: Readonly<Record<string, unknown>>) {
-  return (
-    tool.guardrails.idempotencyKey !== "required" ||
-    (typeof args.idempotencyKey === "string" && args.idempotencyKey.trim().length > 0)
-  );
+function idempotencyKeyRefusal(tool: McpToolDescriptor, args: Readonly<Record<string, unknown>>): string | null {
+  if (tool.guardrails.idempotencyKey !== "required") return null;
+  if (typeof args.idempotencyKey !== "string" || args.idempotencyKey.trim().length === 0) {
+    return "An idempotency key is required for this MCP tool.";
+  }
+  return readCommandKey(args.idempotencyKey).error;
 }
 
 function stableJson(value: unknown): string {
@@ -1288,8 +1290,8 @@ async function callTool(
     return mcpToolErrorResult(accountOwnershipReason);
   }
 
-  if (!hasRequiredIdempotencyKey(tool, args)) {
-    const reason = "An idempotency key is required for this MCP tool.";
+  const keyRefusal = idempotencyKeyRefusal(tool, args);
+  if (keyRefusal) {
     await audit(options.audit, {
       outcome: "denied",
       method: "tools/call",
@@ -1297,11 +1299,11 @@ async function callTool(
       ...mcpAuditActor(actor),
       auditEventName: tool.audit.eventName,
       targetType: tool.audit.targetType,
-      reason,
+      reason: keyRefusal,
       sensitiveInputFields: tool.audit.sensitiveInputFields,
     });
 
-    return mcpToolErrorResult(reason);
+    return mcpToolErrorResult(keyRefusal);
   }
 
   const agentGrantRateLimit =

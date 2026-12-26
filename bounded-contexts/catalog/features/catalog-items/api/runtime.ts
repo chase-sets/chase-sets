@@ -1070,7 +1070,7 @@ async function editBulk(
       candidates.push({
         ...candidate,
         outcome: "failed",
-        reason: error instanceof Error ? error.message : "Bulk edit failed.",
+        reason: error instanceof CatalogDomainError ? error.message : "Bulk edit failed.",
       });
       completed += 1;
       await options.onProgress?.({
@@ -1207,8 +1207,10 @@ function commandForBulkEdit(
         type: "RemoveCatalogItemFromCategory",
         categoryId: operation.categoryId as CategoryId,
       };
-    case "setTags":
     case "mergeTags":
+      // Merged with the tags the item has when it is written, not those read when the job began.
+      return { type: "MergeCatalogItemTags", tags: operation.tags };
+    case "setTags":
     case "clearTags":
       return {
         type: "SetCatalogItemTags",

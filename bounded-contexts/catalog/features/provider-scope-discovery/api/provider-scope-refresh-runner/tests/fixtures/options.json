@@ -1,0 +1,2743 @@
+{
+  "profiles": [
+    {
+      "providerKey": "lorcanajson",
+      "profileKey": "lorcana-card-reference-data",
+      "version": "2026.06.23",
+      "unitKey": "lorcanajson:lorcana:single-card:reference-data",
+      "profile": {
+        "providerKey": "lorcanajson",
+        "status": "active",
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "catalog-item-promotion",
+          "external-reference-extraction"
+        ],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "lorcanajson-list-sets",
+            "output": {
+              "valuePath": "setCode",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "setId": "setId",
+                "setCode": "setCode",
+                "releaseDate": "releaseDate",
+                "prereleaseDate": "prereleaseDate",
+                "type": "type",
+                "setNumber": "setNumber",
+                "cardCount": "cardCount",
+                "formatVersion": "formatVersion",
+                "generatedOn": "generatedOn"
+              }
+            }
+          },
+          {
+            "queryKind": "cards",
+            "queryKeySynonyms": ["card"],
+            "displayName": "Card",
+            "scope": "product/card",
+            "parentScope": "set-name",
+            "operation": "lorcanajson-list-cards",
+            "parentValue": {
+              "required": true,
+              "valueKind": "set-code",
+              "diagnosticText": "LorcanaJSON card option queries require a selected set code."
+            },
+            "output": {
+              "valuePath": "cardId",
+              "labelPath": "name",
+              "parentValuePath": "setCode",
+              "imageUrlPath": "imageUrl",
+              "metadataPaths": {
+                "cardId": "cardId",
+                "setCode": "setCode",
+                "setName": "setName",
+                "cardNumber": "cardNumber",
+                "rarity": "rarity",
+                "cardType": "cardType",
+                "inkColor": "inkColor",
+                "tcgplayerProductId": "tcgplayerProductId"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "lorcanajson-json" }
+      }
+    },
+    {
+      "providerKey": "lorcanajson",
+      "profileKey": "lorcana-set-reference-data",
+      "version": "2026.06.23",
+      "unitKey": "lorcanajson:lorcana:set:reference-data",
+      "profile": {
+        "providerKey": "lorcanajson",
+        "status": "active",
+        "capabilities": ["provider-option-query", "source-observation-import", "reference-data-promotion"],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "lorcanajson-list-sets",
+            "output": {
+              "valuePath": "setCode",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "setId": "setId",
+                "setCode": "setCode",
+                "releaseDate": "releaseDate",
+                "prereleaseDate": "prereleaseDate",
+                "type": "type",
+                "setNumber": "setNumber",
+                "cardCount": "cardCount",
+                "formatVersion": "formatVersion",
+                "generatedOn": "generatedOn"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "lorcanajson-json" }
+      }
+    },
+    {
+      "providerKey": "lorcast",
+      "profileKey": "lorcana-card-reference-data",
+      "version": "2026.06.23",
+      "unitKey": "lorcast:lorcana:single-card:reference-data",
+      "profile": {
+        "providerKey": "lorcast",
+        "status": "active",
+        "capabilities": ["provider-option-query", "source-observation-import", "external-reference-extraction"],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "lorcast-list-sets",
+            "output": {
+              "valuePath": "setCode",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "setId": "setId",
+                "setCode": "setCode",
+                "releaseDate": "releaseDate",
+                "prereleaseDate": "prereleaseDate",
+                "cacheGuidance": "cacheGuidance"
+              }
+            }
+          },
+          {
+            "queryKind": "cards",
+            "queryKeySynonyms": ["card"],
+            "displayName": "Card",
+            "scope": "product/card",
+            "parentScope": "set-name",
+            "operation": "lorcast-list-cards",
+            "parentValue": {
+              "required": true,
+              "valueKind": "set-code",
+              "diagnosticText": "Lorcast card option queries require a selected set code."
+            },
+            "output": {
+              "valuePath": "cardId",
+              "labelPath": "name",
+              "parentValuePath": "setCode",
+              "imageUrlPath": "imageUrl",
+              "metadataPaths": {
+                "cardId": "cardId",
+                "setId": "setId",
+                "setCode": "setCode",
+                "setName": "setName",
+                "cardNumber": "cardNumber",
+                "rarity": "rarity",
+                "cardType": "cardType",
+                "inkColor": "inkColor",
+                "tcgplayerProductId": "tcgplayerProductId",
+                "releaseDate": "releaseDate"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "lorcast-json" }
+      }
+    },
+    {
+      "providerKey": "lorcast",
+      "profileKey": "lorcana-set-reference-data",
+      "version": "2026.06.23",
+      "unitKey": "lorcast:lorcana:set:reference-data",
+      "profile": {
+        "providerKey": "lorcast",
+        "status": "active",
+        "capabilities": ["provider-option-query", "source-observation-import", "reference-data-promotion"],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "lorcast-list-sets",
+            "output": {
+              "valuePath": "setCode",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "setId": "setId",
+                "setCode": "setCode",
+                "releaseDate": "releaseDate",
+                "prereleaseDate": "prereleaseDate",
+                "cacheGuidance": "cacheGuidance"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "lorcast-json" }
+      }
+    },
+    {
+      "providerKey": "mtgjson",
+      "profileKey": "mtg-card-reference-data",
+      "version": "2026.06.19",
+      "unitKey": "mtgjson:mtg:single-card:reference-data",
+      "profile": {
+        "providerKey": "mtgjson",
+        "status": "active",
+        "capabilities": ["provider-option-query", "source-observation-import", "external-reference-extraction"],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "mtgjson-list-sets",
+            "output": {
+              "valuePath": "setCode",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "setCode": "setCode",
+                "releaseDate": "releaseDate",
+                "totalSetSize": "totalSetSize",
+                "type": "type",
+                "mtgjsonVersion": "mtgjsonVersion"
+              }
+            }
+          },
+          {
+            "queryKind": "cards",
+            "queryKeySynonyms": ["card"],
+            "displayName": "Card",
+            "scope": "product/card",
+            "parentScope": "set-name",
+            "operation": "mtgjson-list-cards",
+            "parentValue": {
+              "required": true,
+              "valueKind": "set-code",
+              "diagnosticText": "MTGJSON card option queries require a selected set code."
+            },
+            "output": {
+              "valuePath": "cardId",
+              "labelPath": "name",
+              "parentValuePath": "setCode",
+              "metadataPaths": {
+                "cardId": "cardId",
+                "setCode": "setCode",
+                "setName": "setName",
+                "collectorNumber": "collectorNumber",
+                "rarity": "rarity",
+                "layout": "layout",
+                "scryfallId": "scryfallId"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "mtgjson-json" }
+      }
+    },
+    {
+      "providerKey": "mtgjson",
+      "profileKey": "mtg-set-reference-data",
+      "version": "2026.06.19",
+      "unitKey": "mtgjson:mtg:set:reference-data",
+      "profile": {
+        "providerKey": "mtgjson",
+        "status": "active",
+        "capabilities": ["provider-option-query", "source-observation-import", "reference-data-promotion"],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "mtgjson-list-sets",
+            "output": {
+              "valuePath": "setCode",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "setCode": "setCode",
+                "releaseDate": "releaseDate",
+                "totalSetSize": "totalSetSize",
+                "type": "type",
+                "mtgjsonVersion": "mtgjsonVersion"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "mtgjson-json" }
+      }
+    },
+    {
+      "providerKey": "scryfall",
+      "profileKey": "mtg-card-image-evidence",
+      "version": "2026.06.19",
+      "unitKey": "scryfall:mtg:single-card:image-evidence",
+      "profile": {
+        "providerKey": "scryfall",
+        "status": "active",
+        "capabilities": ["source-observation-import", "external-reference-extraction"],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "scryfall-list-sets",
+            "output": {
+              "valuePath": "setCode",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releasedAt" },
+              "metadataPaths": {
+                "setId": "setId",
+                "setCode": "setCode",
+                "setType": "setType",
+                "releasedAt": "releasedAt",
+                "cardCount": "cardCount",
+                "digital": "digital"
+              }
+            }
+          },
+          {
+            "queryKind": "cards",
+            "queryKeySynonyms": ["card"],
+            "displayName": "Card",
+            "scope": "product/card",
+            "parentScope": "set-name",
+            "operation": "scryfall-list-cards",
+            "parentValue": {
+              "required": true,
+              "valueKind": "set-code",
+              "diagnosticText": "Scryfall card option queries require a selected set code."
+            },
+            "output": {
+              "valuePath": "cardId",
+              "labelPath": "name",
+              "parentValuePath": "setCode",
+              "imageUrlPath": "imageUrl",
+              "metadataPaths": {
+                "cardId": "cardId",
+                "oracleId": "oracleId",
+                "setCode": "setCode",
+                "setName": "setName",
+                "collectorNumber": "collectorNumber",
+                "rarity": "rarity",
+                "imageStatus": "imageStatus"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "scryfall-json" }
+      }
+    },
+    {
+      "providerKey": "scryfall",
+      "profileKey": "mtg-card-print-reference-data",
+      "version": "2026.06.19",
+      "unitKey": "scryfall:mtg:single-card:reference-data",
+      "profile": {
+        "providerKey": "scryfall",
+        "status": "active",
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "catalog-item-promotion",
+          "external-reference-extraction"
+        ],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "scryfall-list-sets",
+            "output": {
+              "valuePath": "setCode",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releasedAt" },
+              "metadataPaths": {
+                "setId": "setId",
+                "setCode": "setCode",
+                "setType": "setType",
+                "releasedAt": "releasedAt",
+                "cardCount": "cardCount",
+                "digital": "digital"
+              }
+            }
+          },
+          {
+            "queryKind": "cards",
+            "queryKeySynonyms": ["card"],
+            "displayName": "Card",
+            "scope": "product/card",
+            "parentScope": "set-name",
+            "operation": "scryfall-list-cards",
+            "parentValue": {
+              "required": true,
+              "valueKind": "set-code",
+              "diagnosticText": "Scryfall card option queries require a selected set code."
+            },
+            "output": {
+              "valuePath": "cardId",
+              "labelPath": "name",
+              "parentValuePath": "setCode",
+              "imageUrlPath": "imageUrl",
+              "metadataPaths": {
+                "cardId": "cardId",
+                "oracleId": "oracleId",
+                "setCode": "setCode",
+                "setName": "setName",
+                "collectorNumber": "collectorNumber",
+                "rarity": "rarity",
+                "imageStatus": "imageStatus"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "scryfall-json" }
+      }
+    },
+    {
+      "providerKey": "tcgdex",
+      "profileKey": "pokemon-tcg",
+      "version": "2026.06.03",
+      "unitKey": "tcgdex:pokemon:single-card:source-observation-import",
+      "profile": {
+        "providerKey": "tcgdex",
+        "status": "active",
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "catalog-item-promotion",
+          "external-reference-extraction",
+          "alias-candidate-extraction"
+        ],
+        "languageOptions": [
+          "en",
+          "fr",
+          "es",
+          "it",
+          "pt",
+          "pt-br",
+          "pt-pt",
+          "de",
+          "nl",
+          "pl",
+          "ru",
+          "ja",
+          "ko",
+          "zh-tw",
+          "id",
+          "th",
+          "zh-cn"
+        ],
+        "optionQueries": [
+          {
+            "queryKind": "languages",
+            "queryKeySynonyms": ["language"],
+            "displayName": "Language",
+            "scope": "language",
+            "parentScope": null,
+            "operation": "tcgdex-list-languages",
+            "output": {
+              "valuePath": "languageCode",
+              "labelPath": "languageCode",
+              "metadataPaths": { "languageCode": "languageCode" }
+            }
+          },
+          {
+            "queryKind": "series",
+            "displayName": "Series",
+            "scope": "series",
+            "parentScope": "language",
+            "operation": "tcgdex-list-series",
+            "parentValue": {
+              "required": false,
+              "valueKind": "language-code",
+              "diagnosticText": "TCGdex series option queries use the selected language."
+            },
+            "output": {
+              "valuePath": "seriesId",
+              "labelPath": "name",
+              "parentValuePath": "$languageCode",
+              "imageUrlPath": "logoUrl",
+              "aliasesPath": "aliases",
+              "metadataPaths": { "languageCode": "$languageCode", "seriesId": "seriesId", "logoUrl": "logoUrl" }
+            }
+          },
+          {
+            "queryKind": "expansions",
+            "queryKeySynonyms": ["expansion"],
+            "displayName": "Expansion",
+            "scope": "expansion",
+            "parentScope": "series",
+            "operation": "tcgdex-list-expansions",
+            "parentValue": {
+              "required": false,
+              "valueKind": "series-id",
+              "diagnosticText": "TCGdex expansion option queries may use a Series parent value."
+            },
+            "output": {
+              "valuePath": "expansionId",
+              "labelPath": "name",
+              "description": { "kind": "tcgdex-expansion-card-count" },
+              "parentValuePath": "seriesId",
+              "imageUrlCoalescePaths": ["symbolUrl", "logoUrl"],
+              "aliasesPath": "aliases",
+              "metadataPaths": {
+                "languageCode": "$languageCode",
+                "expansionId": "expansionId",
+                "seriesId": "seriesId",
+                "seriesName": "seriesName",
+                "logoUrl": "logoUrl",
+                "symbolUrl": "symbolUrl",
+                "cardCount": "cardCount",
+                "officialCardCount": "officialCardCount"
+              }
+            }
+          }
+        ],
+        "connector": {
+          "kind": "tcgdex-json",
+          "baseUrl": "https://api.tcgdex.net/v2",
+          "endpoints": {
+            "seriesList": "/{language}/series",
+            "seriesDetail": "/{language}/series/{seriesId}",
+            "expansionList": "/{language}/sets",
+            "expansionDetail": "/{language}/sets/{expansionId}",
+            "productDetail": "/{language}/cards/{cardId}"
+          }
+        }
+      }
+    },
+    {
+      "providerKey": "ygojson",
+      "profileKey": "yugioh-sealed-product-reference-data",
+      "version": "2026.12.16",
+      "unitKey": "ygojson:yugioh:sealed-product:reference-data",
+      "profile": {
+        "providerKey": "ygojson",
+        "status": "active",
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "external-reference-extraction",
+          "catalog-item-promotion"
+        ],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sealed-products",
+            "queryKeySynonyms": ["sealed-product", "products", "product"],
+            "displayName": "Sealed Product",
+            "scope": "product",
+            "parentScope": null,
+            "operation": "ygojson-list-sealed-products",
+            "output": {
+              "valuePath": "sealedProductId",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "sealedProductId": "sealedProductId",
+                "releaseDate": "releaseDate",
+                "localeCount": "localeCount",
+                "boxOfSetCount": "boxOfSetCount",
+                "packContentEvidenceCount": "packContentEvidenceCount",
+                "yugipediaId": "yugipediaId"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "ygojson-json" }
+      }
+    },
+    {
+      "providerKey": "ygojson",
+      "profileKey": "yugioh-set-reference-data",
+      "version": "2026.10.25",
+      "unitKey": "ygojson:yugioh:set:reference-data",
+      "profile": {
+        "providerKey": "ygojson",
+        "status": "active",
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "external-reference-extraction",
+          "reference-data-promotion"
+        ],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "ygojson-list-sets",
+            "output": {
+              "valuePath": "setId",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "setId": "setId",
+                "releaseDate": "releaseDate",
+                "localeCount": "localeCount",
+                "printCount": "printCount",
+                "packContentEvidenceCount": "packContentEvidenceCount",
+                "yugipediaId": "yugipediaId"
+              }
+            }
+          },
+          {
+            "queryKind": "sealed-products",
+            "queryKeySynonyms": ["sealed-product", "products", "product"],
+            "displayName": "Sealed Product",
+            "scope": "product",
+            "parentScope": null,
+            "operation": "ygojson-list-sealed-products",
+            "output": {
+              "valuePath": "sealedProductId",
+              "labelPath": "name",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "sealedProductId": "sealedProductId",
+                "releaseDate": "releaseDate",
+                "localeCount": "localeCount",
+                "boxOfSetCount": "boxOfSetCount",
+                "packContentEvidenceCount": "packContentEvidenceCount",
+                "yugipediaId": "yugipediaId"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "ygojson-json" }
+      }
+    },
+    {
+      "providerKey": "ygoprodeck",
+      "profileKey": "yugioh-card-print-reference-data",
+      "version": "2026.12.23",
+      "unitKey": "ygoprodeck:yugioh:single-card:reference-data",
+      "profile": {
+        "providerKey": "ygoprodeck",
+        "status": "active",
+        "capabilities": [
+          "provider-option-query",
+          "source-observation-import",
+          "catalog-item-promotion",
+          "external-reference-extraction"
+        ],
+        "languageOptions": ["en"],
+        "optionQueries": [
+          {
+            "queryKind": "sets",
+            "queryKeySynonyms": ["set"],
+            "displayName": "Set",
+            "scope": "set-name",
+            "parentScope": null,
+            "operation": "ygoprodeck-list-sets",
+            "output": {
+              "valuePath": "setName",
+              "labelPath": "setName",
+              "description": { "kind": "path", "path": "releaseDate" },
+              "metadataPaths": {
+                "setName": "setName",
+                "setCode": "setCode",
+                "releaseDate": "releaseDate",
+                "cardCount": "cardCount"
+              }
+            }
+          },
+          {
+            "queryKind": "cards",
+            "queryKeySynonyms": ["card"],
+            "displayName": "Card",
+            "scope": "product/card",
+            "parentScope": "set-name",
+            "operation": "ygoprodeck-list-cards",
+            "parentValue": {
+              "required": true,
+              "valueKind": "set-code",
+              "diagnosticText": "YGOPRODeck card option queries require a selected set name or set code."
+            },
+            "output": {
+              "valuePath": "cardPrintId",
+              "labelPath": "name",
+              "parentValuePath": "setName",
+              "metadataPaths": {
+                "cardId": "cardId",
+                "setName": "setName",
+                "setCode": "setCode",
+                "rarity": "rarity",
+                "cardType": "cardType",
+                "frameType": "frameType",
+                "race": "race",
+                "attribute": "attribute",
+                "archetype": "archetype",
+                "imageEvidenceAvailable": "imageEvidenceAvailable"
+              }
+            }
+          }
+        ],
+        "connector": { "kind": "ygoprodeck-json" }
+      }
+    },
+    {
+      "providerKey": "ygoprodeck",
+      "profileKey": "yugioh-set-reference-data",
+      "version": "2026.10.18",
+      "unitKey": "ygoprodeck:yugioh:set:reference-data",
+      "profile": {
+        "providerKey": "ygoprodeck",
+        "status": "active",
+        "capabilities": ["source-observation-import", "reference-data-promotion"],
+        "languageOptions": ["en"],
+        "optionQueries": [],
+        "connector": { "kind": "ygoprodeck-json" }
+      }
+    }
+  ],
+  "answers": {
+    "https://mtgjson.com/api/v5/SetList.json": {
+      "body": "{\"meta\":{\"date\":\"2026-12-24\",\"version\":\"5.2.2+20261224\"},\"data\":[\n    {\"code\":\"lea\",\"name\":\" Limited Edition Alpha \",\"releaseDate\":\"1993-08-05\",\"totalSetSize\":295,\"type\":\"core\",\"keyruneCode\":\"LEA\",\"translations\":{\"French\":null}},\n    {\"code\":\"2ed\",\"releaseDate\":\"1993-12-01\",\"totalSetSize\":\"302\",\"type\":\"\"},\n    {\"code\":\" \",\"name\":\"Blank code\"},\n    {\"name\":\"No code\"},\n    {\"code\":\"unl\",\"name\":\"  \",\"releaseDate\":\"\",\"totalSetSize\":0,\"type\":false},\n    {\"code\":\"big\",\"name\":\"Caf\\u00e9 \\u2028 set\",\"releaseDate\":\"2026-01-02\",\"totalSetSize\":1e21,\"type\":\"expansion\"},\n    {\"code\":\"odd\",\"name\":123,\"totalSetSize\":\"12 cards\",\"type\":[\"a\",{\"b\":1.50}],\"releaseDate\":19930805},\n    {\"code\":\"\\ud83d\\ude00\",\"name\":\"\\u30ef\\u30a4\\u30eb\\u30c9\",\"totalSetSize\":0.1,\"totalSetSize\":2.50},\n    {\"code\":\"neg\",\"name\":\"Neg\",\"totalSetSize\":\"-7\",\"type\":null}\n  ]}"
+    },
+    "https://lorcanajson.org/files/current/en/allCards.json": {
+      "body": "{\"metadata\":{\"formatVersion\":\"2.3.4\",\"generatedOn\":\"2026-12-20T10:00:00\",\"language\":\"en\"},\"sets\":{\n    \"Q1\":{\"name\":\"Illumineer's Quest - Deep Trouble\",\"releaseDate\":\"2024-05-17\",\"type\":\"quest\",\"number\":null},\n    \"10\":{\"name\":\"Whispers in the Well\",\"releaseDate\":\"2025-11-07\",\"type\":\"expansion\",\"number\":10,\"cardCount\":\"242\"},\n    \"2\":{\"name\":\"Rise of the Floodborn\",\"prereleaseDate\":\"2023-11-17\",\"releaseDate\":\"2023-12-01\",\"type\":\"expansion\",\"number\":2,\"totalCards\":204},\n    \"1\":{\"id\":\" one \",\"name\":\"The First Chapter\",\"prereleaseDate\":\"2023-08-18\",\"releaseDate\":\"2023-09-01\",\"type\":\"expansion\",\"number\":1},\n    \"x\":{\"code\":\" d23c \",\"name\":\"\"},\n    \"3\":{\"cardCount\":\"many\"}\n  },\"cards\":[{\"id\":1,\"setCode\":\"1\"},{\"id\":2,\"setCode\":\"1\",\"promoGrouping\":\"p1\"},{\"id\":3,\"setCode\":\"3\",\"promoGrouping\":\"P1\"},{\"id\":4,\"setCode\":1,\"promoGrouping\":\"D23\"},{\"id\":5,\"promoGrouping\":\"\"},{\"id\":6,\"setCode\":\"D23C\",\"promoGrouping\":\"\\u00e9\"}]}"
+    },
+    "https://api.lorcast.com/v0/sets": {
+      "body": "{\"results\":[\n    {\"id\":\"set_7ecb0e0c\",\"name\":\"The First Chapter\",\"code\":\"1\",\"released_at\":\"2023-08-18\",\"prereleased_at\":\"2023-08-18\"},\n    {\"code\":\"p1\",\"name\":\"Promo Set 1\",\"released_at\":null},\n    {\"id\":\"\",\"code\":\"D100\",\"name\":\"Disney100\",\"released_at\":\"2023-11-17\",\"prereleased_at\":\"\"},\n    {\"id\":7,\"code\":2,\"name\":\"rise of the Floodborn\"},\n    {\"code\":\"\\u00e9\",\"name\":\"\\u00c9toile\"},\n    {\"code\":\"z\",\"name\":\"Zed\"},\n    {\"code\":\"e\",\"name\":\"etoile\"}\n  ]}"
+    },
+    "https://api.scryfall.com/sets": {
+      "body": "{\"object\":\"list\",\"has_more\":false,\"data\":[\n    {\"object\":\"set\",\"id\":\"288bd996-960e-448b-a187-9504c1930c2c\",\"code\":\"lea\",\"name\":\"Limited Edition Alpha\",\"set_type\":\"core\",\"released_at\":\"1993-08-05\",\"card_count\":295,\"digital\":false},\n    {\"code\":\"prm\",\"name\":\" \",\"digital\":true,\"card_count\":0},\n    {\"code\":\" X \",\"name\":\"Ex\",\"digital\":\" TRUE \",\"card_count\":\"7\",\"set_type\":\"\"},\n    {\"code\":40,\"name\":\"Forty\",\"digital\":\"no\",\"card_count\":\" \"},\n    {\"code\":\"nul\",\"digital\":null,\"card_count\":null,\"id\":0}\n  ]}"
+    },
+    "https://db.ygoprodeck.com/api/v7/cardsets.php": {
+      "body": "[\n    {\"set_name\":\"Legend of Blue Eyes White Dragon\",\"set_code\":\"LOB\",\"num_of_cards\":126,\"tcg_date\":\"2002-03-08\",\"set_image\":\"https://images.ygoprodeck.com/images/sets/LOB.jpg\"},\n    {\"set_name\":\" 2-Player Starter Deck \",\"set_code\":\"\",\"num_of_cards\":\"44\",\"tcg_date\":\"0000-00-00\"},\n    {\"set_name\":\"Undated\",\"set_code\":\"UND\"}\n  ]"
+    },
+    "https://raw.githubusercontent.com/iconmaster5326/YGOJSON/refs/heads/v1/aggregate/sets.json": {
+      "body": "[\n    {\"id\":\"0001\",\"name\":{\"ja\":\"\\u904a\\u622f\\u738b\",\"en\":\"Legend of Blue Eyes White Dragon\"},\"locales\":{\"na\":{\"date\":\"2002-03-08\"},\"en\":{\"date\":\"2002-03-09\"},\"7\":{\"date\":\"2001-01-01\"}},\"contents\":[{\"cards\":[{},{}]},{\"cards\":[{\"a\":1}]},{}],\"externalIDs\":{\"yugipedia\":{\"id\":123,\"name\":\"x\"}}},\n    {\"id\":\"0002\",\"name\":{\"b\":\" \",\"10\":\"Ten\",\"9\":\"Nine\"},\"locales\":{\"x\":{\"date\":\"\"},\"b\":{\"date\":\"1999-02-04\"},\"1\":{}}},\n    {\"id\":\"0003\"},\n    {\"id\":4,\"name\":{\"en\":\"\"},\"contents\":[],\"externalIDs\":{}}\n  ]"
+    },
+    "https://api.tcgdex.net/v2/en/series": {
+      "body": "[\n    {\"id\":\"swsh\",\"name\":\"Sword & Shield\",\"logo\":\"https://assets.tcgdex.net/en/swsh/swsh1/logo\"},\n    {\"id\":\"base\",\"name\":\"Base\",\"logo\":\"\"},\n    {\"id\":\"sm\",\"name\":\"sun & Moon\"},\n    {\"id\":\" \",\"name\":\"Blank\"},\n    {\"id\":7,\"name\":\"Seven\"}\n  ]"
+    },
+    "https://api.tcgdex.net/v2/ja/series": {
+      "body": "[\n      {\"id\":\"SV\",\"name\":\"\\u30b9\\u30ab\\u30fc\\u30ec\\u30c3\\u30c8\",\"logo\":\"https://assets.tcgdex.net/ja/SV/logo\"},\n      {\"id\":\"a b/c\",\"name\":\"\\u30a2\"},\n      {\"id\":\"gone\",\"name\":\"\\u30ab\"},\n      {\"id\":\"other\",\"name\":\"\\u30b5\"},\n      {\"id\":\"bad\",\"name\":\"\\u30bf\"}\n    ]"
+    },
+    "https://api.tcgdex.net/v2/en/series/SV": {
+      "body": "{\"id\":\" SV \",\"name\":\" Scarlet & Violet \",\"sets\":[]}"
+    },
+    "https://api.tcgdex.net/v2/en/series/a%20b%2Fc": { "body": "{\"id\":\"a b/c\",\"name\":\"Abc\"}" },
+    "https://api.tcgdex.net/v2/en/series/other": { "body": "{\"id\":\"another\",\"name\":\"Another\"}" },
+    "https://api.tcgdex.net/v2/en/series/bad": { "body": "{\"id\":\"bad\",\"name\":" },
+    "https://api.tcgdex.net/v2/en/sets": {
+      "body": "[\n    {\"id\":\"base1\",\"name\":\"Base Set\",\"logo\":\"https://assets.tcgdex.net/en/base/base1/logo\",\"symbol\":\"https://assets.tcgdex.net/univ/base/base1/symbol\",\"cardCount\":{\"total\":102,\"official\":101}},\n    {\"id\":\"basep\",\"name\":\"Wizards Black Star Promos\",\"logo\":\"https://assets.tcgdex.net/en/base/basep/logo\",\"cardCount\":{\"official\":53}},\n    {\"id\":\"total\",\"name\":\"Total only\",\"cardCount\":{\"total\":9}},\n    {\"id\":\"zero\",\"name\":\"Zero\",\"cardCount\":{\"total\":0,\"official\":0}},\n    {\"id\":\"none\",\"name\":\"None\"},\n    {\"id\":\"unnamed\"}\n  ]"
+    },
+    "https://api.tcgdex.net/v2/ja/sets": {
+      "body": "[\n      {\"id\":\"SV1S\",\"name\":\"\\u30b9\\u30ab\\u30fc\\u30ec\\u30c3\\u30c8ex\",\"cardCount\":{\"total\":108,\"official\":78}},\n      {\"id\":\"SV1V\",\"name\":\"\\u30d0\\u30a4\\u30aa\\u30ec\\u30c3\\u30c8ex\",\"symbol\":\"https://assets.tcgdex.net/univ/SV/SV1V/symbol\"}\n    ]"
+    },
+    "https://api.tcgdex.net/v2/en/sets/SV1S": {
+      "body": "{\"id\":\"SV1S\",\"name\":\"Scarlet ex\",\"cards\":[{\"id\":\"x\"}]}"
+    },
+    "https://api.tcgdex.net/v2/en/sets/SV1V": { "status": 500, "body": "" }
+  },
+  "options": [
+    {
+      "providerKey": "mtgjson",
+      "unitKey": "mtgjson:mtg:single-card:reference-data",
+      "queryKind": "sets",
+      "languageCode": "en",
+      "asked": ["https://mtgjson.com/api/v5/SetList.json"],
+      "cacheKey": "sha256:9854070107ee0072476fabd19ab7323c35c37d18c53f1529e7fa59ec9bca7ae0",
+      "options": [
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "LEA",
+          "label": "Limited Edition Alpha",
+          "description": "1993-08-05",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "LEA",
+            "releaseDate": "1993-08-05",
+            "totalSetSize": 295,
+            "type": "core",
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "2ED",
+          "label": "2ED",
+          "description": "1993-12-01",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "2ED",
+            "releaseDate": "1993-12-01",
+            "totalSetSize": 302,
+            "type": null,
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "UNL",
+          "label": "UNL",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "UNL",
+            "releaseDate": null,
+            "totalSetSize": 0,
+            "type": null,
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "BIG",
+          "label": "Café   set",
+          "description": "2026-01-02",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "BIG",
+            "releaseDate": "2026-01-02",
+            "totalSetSize": 1e21,
+            "type": "expansion",
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "ODD",
+          "label": "123",
+          "description": "19930805",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "ODD",
+            "releaseDate": 19930805,
+            "totalSetSize": null,
+            "type": ["a", { "b": 1.5 }],
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "😀",
+          "label": "ワイルド",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "😀",
+            "releaseDate": null,
+            "totalSetSize": 2.5,
+            "type": null,
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "NEG",
+          "label": "Neg",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "NEG",
+            "releaseDate": null,
+            "totalSetSize": -7,
+            "type": null,
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "mtgjson",
+      "unitKey": "mtgjson:mtg:set:reference-data",
+      "queryKind": "sets",
+      "languageCode": "en",
+      "asked": ["https://mtgjson.com/api/v5/SetList.json"],
+      "cacheKey": "sha256:d7be7c4daacba28d6a1977b76abfa36d08b7a8ee0a8df3e2da87e37b4c9c4d32",
+      "options": [
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "LEA",
+          "label": "Limited Edition Alpha",
+          "description": "1993-08-05",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "LEA",
+            "releaseDate": "1993-08-05",
+            "totalSetSize": 295,
+            "type": "core",
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "2ED",
+          "label": "2ED",
+          "description": "1993-12-01",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "2ED",
+            "releaseDate": "1993-12-01",
+            "totalSetSize": 302,
+            "type": null,
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "UNL",
+          "label": "UNL",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "UNL",
+            "releaseDate": null,
+            "totalSetSize": 0,
+            "type": null,
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "BIG",
+          "label": "Café   set",
+          "description": "2026-01-02",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "BIG",
+            "releaseDate": "2026-01-02",
+            "totalSetSize": 1e21,
+            "type": "expansion",
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "ODD",
+          "label": "123",
+          "description": "19930805",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "ODD",
+            "releaseDate": 19930805,
+            "totalSetSize": null,
+            "type": ["a", { "b": 1.5 }],
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "😀",
+          "label": "ワイルド",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "😀",
+            "releaseDate": null,
+            "totalSetSize": 2.5,
+            "type": null,
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        },
+        {
+          "providerKey": "mtgjson",
+          "queryKind": "sets",
+          "value": "NEG",
+          "label": "Neg",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setCode": "NEG",
+            "releaseDate": null,
+            "totalSetSize": -7,
+            "type": null,
+            "mtgjsonVersion": "5.2.2+20261224"
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "lorcanajson",
+      "unitKey": "lorcanajson:lorcana:single-card:reference-data",
+      "queryKind": "sets",
+      "languageCode": "en",
+      "asked": ["https://lorcanajson.org/files/current/en/allCards.json"],
+      "cacheKey": "sha256:707624bb9986a1200dd601879df2404d724a613102bc3c2c5de1899d060566d0",
+      "options": [
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "3",
+          "label": "3",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "3",
+            "setCode": "3",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 1,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "D23",
+          "label": "D23",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "D23",
+            "setCode": "D23",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 1,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "D23C",
+          "label": "D23C",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "D23C",
+            "setCode": "D23C",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 1,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "É",
+          "label": "É",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "É",
+            "setCode": "É",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 1,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "Q1",
+          "label": "Illumineer's Quest - Deep Trouble",
+          "description": "2024-05-17",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "Q1",
+            "setCode": "Q1",
+            "releaseDate": "2024-05-17",
+            "prereleaseDate": null,
+            "type": "quest",
+            "setNumber": null,
+            "cardCount": null,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "P1",
+          "label": "P1",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "P1",
+            "setCode": "P1",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 2,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "2",
+          "label": "Rise of the Floodborn",
+          "description": "2023-12-01",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "2",
+            "setCode": "2",
+            "releaseDate": "2023-12-01",
+            "prereleaseDate": "2023-11-17",
+            "type": "expansion",
+            "setNumber": "2",
+            "cardCount": 204,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "1",
+          "label": "The First Chapter",
+          "description": "2023-09-01",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "one",
+            "setCode": "1",
+            "releaseDate": "2023-09-01",
+            "prereleaseDate": "2023-08-18",
+            "type": "expansion",
+            "setNumber": "1",
+            "cardCount": 3,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "10",
+          "label": "Whispers in the Well",
+          "description": "2025-11-07",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "10",
+            "setCode": "10",
+            "releaseDate": "2025-11-07",
+            "prereleaseDate": null,
+            "type": "expansion",
+            "setNumber": "10",
+            "cardCount": 242,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "lorcanajson",
+      "unitKey": "lorcanajson:lorcana:set:reference-data",
+      "queryKind": "sets",
+      "languageCode": "en",
+      "asked": ["https://lorcanajson.org/files/current/en/allCards.json"],
+      "cacheKey": "sha256:55e5bb1d5ff6ecefb022547300380bdd68b619e6ae97b51f154fd2c595f5c2d2",
+      "options": [
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "3",
+          "label": "3",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "3",
+            "setCode": "3",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 1,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "D23",
+          "label": "D23",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "D23",
+            "setCode": "D23",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 1,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "D23C",
+          "label": "D23C",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "D23C",
+            "setCode": "D23C",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 1,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "É",
+          "label": "É",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "É",
+            "setCode": "É",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 1,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "Q1",
+          "label": "Illumineer's Quest - Deep Trouble",
+          "description": "2024-05-17",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "Q1",
+            "setCode": "Q1",
+            "releaseDate": "2024-05-17",
+            "prereleaseDate": null,
+            "type": "quest",
+            "setNumber": null,
+            "cardCount": null,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "P1",
+          "label": "P1",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "P1",
+            "setCode": "P1",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "type": null,
+            "setNumber": null,
+            "cardCount": 2,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "2",
+          "label": "Rise of the Floodborn",
+          "description": "2023-12-01",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "2",
+            "setCode": "2",
+            "releaseDate": "2023-12-01",
+            "prereleaseDate": "2023-11-17",
+            "type": "expansion",
+            "setNumber": "2",
+            "cardCount": 204,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "1",
+          "label": "The First Chapter",
+          "description": "2023-09-01",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "one",
+            "setCode": "1",
+            "releaseDate": "2023-09-01",
+            "prereleaseDate": "2023-08-18",
+            "type": "expansion",
+            "setNumber": "1",
+            "cardCount": 3,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        },
+        {
+          "providerKey": "lorcanajson",
+          "queryKind": "sets",
+          "value": "10",
+          "label": "Whispers in the Well",
+          "description": "2025-11-07",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "10",
+            "setCode": "10",
+            "releaseDate": "2025-11-07",
+            "prereleaseDate": null,
+            "type": "expansion",
+            "setNumber": "10",
+            "cardCount": 242,
+            "formatVersion": "2.3.4",
+            "generatedOn": "2026-12-20T10:00:00"
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "lorcast",
+      "unitKey": "lorcast:lorcana:single-card:reference-data",
+      "queryKind": "sets",
+      "languageCode": "en",
+      "asked": ["https://api.lorcast.com/v0/sets"],
+      "cacheKey": "sha256:eb28053a0b7d83f51dffd32579dd654770ff02b9836c0cd5d0e548a628c5f16d",
+      "options": [
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "D100",
+          "label": "Disney100",
+          "description": "2023-11-17",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "D100",
+            "setCode": "D100",
+            "releaseDate": "2023-11-17",
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "E",
+          "label": "etoile",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "E",
+            "setCode": "E",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "É",
+          "label": "Étoile",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "É",
+            "setCode": "É",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "P1",
+          "label": "Promo Set 1",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "P1",
+            "setCode": "P1",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "2",
+          "label": "rise of the Floodborn",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "7",
+            "setCode": "2",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "1",
+          "label": "The First Chapter",
+          "description": "2023-08-18",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "set_7ecb0e0c",
+            "setCode": "1",
+            "releaseDate": "2023-08-18",
+            "prereleaseDate": "2023-08-18",
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "Z",
+          "label": "Zed",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "Z",
+            "setCode": "Z",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "lorcast",
+      "unitKey": "lorcast:lorcana:set:reference-data",
+      "queryKind": "sets",
+      "languageCode": "en",
+      "asked": ["https://api.lorcast.com/v0/sets"],
+      "cacheKey": "sha256:1bac9433b0e8ad8c746379dc254aae84c451ced684d0761797cf3f712f2a6723",
+      "options": [
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "D100",
+          "label": "Disney100",
+          "description": "2023-11-17",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "D100",
+            "setCode": "D100",
+            "releaseDate": "2023-11-17",
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "E",
+          "label": "etoile",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "E",
+            "setCode": "E",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "É",
+          "label": "Étoile",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "É",
+            "setCode": "É",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "P1",
+          "label": "Promo Set 1",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "P1",
+            "setCode": "P1",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "2",
+          "label": "rise of the Floodborn",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "7",
+            "setCode": "2",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "1",
+          "label": "The First Chapter",
+          "description": "2023-08-18",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "set_7ecb0e0c",
+            "setCode": "1",
+            "releaseDate": "2023-08-18",
+            "prereleaseDate": "2023-08-18",
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        },
+        {
+          "providerKey": "lorcast",
+          "queryKind": "sets",
+          "value": "Z",
+          "label": "Zed",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "Z",
+            "setCode": "Z",
+            "releaseDate": null,
+            "prereleaseDate": null,
+            "cacheGuidance": "cache-at-least-24h"
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "scryfall",
+      "unitKey": "scryfall:mtg:single-card:reference-data",
+      "queryKind": "sets",
+      "languageCode": "en",
+      "asked": ["https://api.scryfall.com/sets"],
+      "cacheKey": "sha256:74425608cc6abcb484a2e70b3ffb14f9cc4314f058a8b2c5e3cbf4cdd68de158",
+      "options": [
+        {
+          "providerKey": "scryfall",
+          "queryKind": "sets",
+          "value": "lea",
+          "label": "Limited Edition Alpha",
+          "description": "1993-08-05",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "288bd996-960e-448b-a187-9504c1930c2c",
+            "setCode": "lea",
+            "setType": "core",
+            "releasedAt": "1993-08-05",
+            "cardCount": 295,
+            "digital": false
+          }
+        },
+        {
+          "providerKey": "scryfall",
+          "queryKind": "sets",
+          "value": "prm",
+          "label": "prm",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": null,
+            "setCode": "prm",
+            "setType": null,
+            "releasedAt": null,
+            "cardCount": 0,
+            "digital": true
+          }
+        },
+        {
+          "providerKey": "scryfall",
+          "queryKind": "sets",
+          "value": "X",
+          "label": "Ex",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": null,
+            "setCode": "X",
+            "setType": null,
+            "releasedAt": null,
+            "cardCount": 7,
+            "digital": true
+          }
+        },
+        {
+          "providerKey": "scryfall",
+          "queryKind": "sets",
+          "value": "40",
+          "label": "Forty",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": null,
+            "setCode": "40",
+            "setType": null,
+            "releasedAt": null,
+            "cardCount": 0,
+            "digital": null
+          }
+        },
+        {
+          "providerKey": "scryfall",
+          "queryKind": "sets",
+          "value": "nul",
+          "label": "nul",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": null,
+            "setCode": "nul",
+            "setType": null,
+            "releasedAt": null,
+            "cardCount": null,
+            "digital": null
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "ygoprodeck",
+      "unitKey": "ygoprodeck:yugioh:single-card:reference-data",
+      "queryKind": "sets",
+      "languageCode": "en",
+      "asked": ["https://db.ygoprodeck.com/api/v7/cardsets.php"],
+      "cacheKey": "sha256:909a08fb210d958d3229a906681c27fd82b7c0fd1d3a1530f00ce8cddc4a026e",
+      "options": [
+        {
+          "providerKey": "ygoprodeck",
+          "queryKind": "sets",
+          "value": "Legend of Blue Eyes White Dragon",
+          "label": "Legend of Blue Eyes White Dragon",
+          "description": "2002-03-08",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setName": "Legend of Blue Eyes White Dragon",
+            "setCode": "LOB",
+            "releaseDate": "2002-03-08",
+            "cardCount": 126
+          }
+        },
+        {
+          "providerKey": "ygoprodeck",
+          "queryKind": "sets",
+          "value": "2-Player Starter Deck",
+          "label": "2-Player Starter Deck",
+          "description": "0000-00-00",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setName": "2-Player Starter Deck",
+            "setCode": null,
+            "releaseDate": "0000-00-00",
+            "cardCount": 44
+          }
+        },
+        {
+          "providerKey": "ygoprodeck",
+          "queryKind": "sets",
+          "value": "Undated",
+          "label": "Undated",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "setName": "Undated", "setCode": "UND", "releaseDate": null, "cardCount": null }
+        }
+      ]
+    },
+    {
+      "providerKey": "ygojson",
+      "unitKey": "ygojson:yugioh:set:reference-data",
+      "queryKind": "sets",
+      "languageCode": "en",
+      "asked": ["https://raw.githubusercontent.com/iconmaster5326/YGOJSON/refs/heads/v1/aggregate/sets.json"],
+      "cacheKey": "sha256:8783ac90bae4fa84fe69f022426ad9715183642b4cb96725b72bbe1c6ff76726",
+      "options": [
+        {
+          "providerKey": "ygojson",
+          "queryKind": "sets",
+          "value": "0001",
+          "label": "Legend of Blue Eyes White Dragon",
+          "description": "2002-03-09",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "0001",
+            "releaseDate": "2002-03-09",
+            "localeCount": 3,
+            "printCount": 3,
+            "packContentEvidenceCount": null,
+            "yugipediaId": "123"
+          }
+        },
+        {
+          "providerKey": "ygojson",
+          "queryKind": "sets",
+          "value": "0002",
+          "label": "Nine",
+          "description": "1999-02-04",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "0002",
+            "releaseDate": "1999-02-04",
+            "localeCount": 3,
+            "printCount": 0,
+            "packContentEvidenceCount": null,
+            "yugipediaId": null
+          }
+        },
+        {
+          "providerKey": "ygojson",
+          "queryKind": "sets",
+          "value": "0003",
+          "label": "0003",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "0003",
+            "releaseDate": null,
+            "localeCount": 0,
+            "printCount": 0,
+            "packContentEvidenceCount": null,
+            "yugipediaId": null
+          }
+        },
+        {
+          "providerKey": "ygojson",
+          "queryKind": "sets",
+          "value": "4",
+          "label": "4",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "setId": "4",
+            "releaseDate": null,
+            "localeCount": 0,
+            "printCount": 0,
+            "packContentEvidenceCount": null,
+            "yugipediaId": null
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "tcgdex",
+      "unitKey": "tcgdex:pokemon:single-card:source-observation-import",
+      "queryKind": "languages",
+      "languageCode": "en",
+      "asked": [],
+      "cacheKey": "sha256:2e734eb664171300750d4e0a4e56936dcff1e3ba6445fb619c768e4bc1af9333",
+      "options": [
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "en",
+          "label": "en",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "en" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "fr",
+          "label": "fr",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "fr" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "es",
+          "label": "es",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "es" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "it",
+          "label": "it",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "it" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "pt",
+          "label": "pt",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "pt" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "pt-br",
+          "label": "pt-br",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "pt-br" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "pt-pt",
+          "label": "pt-pt",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "pt-pt" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "de",
+          "label": "de",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "de" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "nl",
+          "label": "nl",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "nl" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "pl",
+          "label": "pl",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "pl" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "ru",
+          "label": "ru",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "ru" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "ja",
+          "label": "ja",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "ja" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "ko",
+          "label": "ko",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "ko" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "zh-tw",
+          "label": "zh-tw",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "zh-tw" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "id",
+          "label": "id",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "id" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "th",
+          "label": "th",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "th" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "zh-cn",
+          "label": "zh-cn",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "zh-cn" }
+        }
+      ]
+    },
+    {
+      "providerKey": "tcgdex",
+      "unitKey": "tcgdex:pokemon:single-card:source-observation-import",
+      "queryKind": "languages",
+      "languageCode": "ja",
+      "asked": [],
+      "cacheKey": "sha256:805219109627254a01c8311652c1669f55855de10fc335bc6c8701daba7ce6a5",
+      "options": [
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "en",
+          "label": "en",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "en" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "fr",
+          "label": "fr",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "fr" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "es",
+          "label": "es",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "es" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "it",
+          "label": "it",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "it" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "pt",
+          "label": "pt",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "pt" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "pt-br",
+          "label": "pt-br",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "pt-br" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "pt-pt",
+          "label": "pt-pt",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "pt-pt" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "de",
+          "label": "de",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "de" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "nl",
+          "label": "nl",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "nl" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "pl",
+          "label": "pl",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "pl" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "ru",
+          "label": "ru",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "ru" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "ja",
+          "label": "ja",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "ja" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "ko",
+          "label": "ko",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "ko" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "zh-tw",
+          "label": "zh-tw",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "zh-tw" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "id",
+          "label": "id",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "id" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "th",
+          "label": "th",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "th" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "languages",
+          "value": "zh-cn",
+          "label": "zh-cn",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "zh-cn" }
+        }
+      ]
+    },
+    {
+      "providerKey": "tcgdex",
+      "unitKey": "tcgdex:pokemon:single-card:source-observation-import",
+      "queryKind": "series",
+      "languageCode": "en",
+      "asked": ["https://api.tcgdex.net/v2/en/series"],
+      "cacheKey": "sha256:f619d2f454dae0367d03f97c355c4e104271b096e7e9cb91271b9deabbb685e9",
+      "options": [
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "series",
+          "value": "base",
+          "label": "Base",
+          "description": null,
+          "parentValue": "en",
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "en", "seriesId": "base", "logoUrl": null }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "series",
+          "value": "7",
+          "label": "Seven",
+          "description": null,
+          "parentValue": "en",
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "en", "seriesId": 7, "logoUrl": null }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "series",
+          "value": "sm",
+          "label": "sun & Moon",
+          "description": null,
+          "parentValue": "en",
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "en", "seriesId": "sm", "logoUrl": null }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "series",
+          "value": "swsh",
+          "label": "Sword & Shield",
+          "description": null,
+          "parentValue": "en",
+          "imageUrl": "https://assets.tcgdex.net/en/swsh/swsh1/logo",
+          "aliases": [],
+          "metadata": {
+            "languageCode": "en",
+            "seriesId": "swsh",
+            "logoUrl": "https://assets.tcgdex.net/en/swsh/swsh1/logo"
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "tcgdex",
+      "unitKey": "tcgdex:pokemon:single-card:source-observation-import",
+      "queryKind": "series",
+      "languageCode": "ja",
+      "asked": [
+        "https://api.tcgdex.net/v2/ja/series",
+        "https://api.tcgdex.net/v2/en/series/a%20b%2Fc",
+        "https://api.tcgdex.net/v2/en/series/gone",
+        "https://api.tcgdex.net/v2/en/series/other",
+        "https://api.tcgdex.net/v2/en/series/SV",
+        "https://api.tcgdex.net/v2/en/series/bad"
+      ],
+      "cacheKey": "sha256:ff5a73e23fa6b7fbc066ce0d9564af01ba279e6949c50ab62b48cfb9981c416a",
+      "options": [
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "series",
+          "value": "a b/c",
+          "label": "ア",
+          "description": null,
+          "parentValue": "ja",
+          "imageUrl": null,
+          "aliases": [
+            {
+              "aliasText": "Abc",
+              "aliasLanguageCode": "en",
+              "aliasType": "series-equivalent",
+              "confidence": "high",
+              "reviewStatus": "pending",
+              "sourceCategory": "provider-same-id-localized-endpoint",
+              "evidence": {
+                "providerId": "a b/c",
+                "sharedProviderId": "a b/c",
+                "evidenceKind": "series-id",
+                "sourceCategory": "provider-same-id-localized-endpoint",
+                "sourceLanguageCode": "ja",
+                "englishEndpointLanguageCode": "en",
+                "governedReviewState": "pending",
+                "governedOfficial": false,
+                "policyVersion": "alias-source-governance-v1"
+              }
+            }
+          ],
+          "metadata": { "languageCode": "ja", "seriesId": "a b/c", "logoUrl": null }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "series",
+          "value": "gone",
+          "label": "カ",
+          "description": null,
+          "parentValue": "ja",
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "ja", "seriesId": "gone", "logoUrl": null }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "series",
+          "value": "other",
+          "label": "サ",
+          "description": null,
+          "parentValue": "ja",
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "ja", "seriesId": "other", "logoUrl": null }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "series",
+          "value": "SV",
+          "label": "スカーレット",
+          "description": null,
+          "parentValue": "ja",
+          "imageUrl": "https://assets.tcgdex.net/ja/SV/logo",
+          "aliases": [
+            {
+              "aliasText": "Scarlet & Violet",
+              "aliasLanguageCode": "en",
+              "aliasType": "series-equivalent",
+              "confidence": "high",
+              "reviewStatus": "pending",
+              "sourceCategory": "provider-same-id-localized-endpoint",
+              "evidence": {
+                "providerId": "SV",
+                "sharedProviderId": "SV",
+                "evidenceKind": "series-id",
+                "sourceCategory": "provider-same-id-localized-endpoint",
+                "sourceLanguageCode": "ja",
+                "englishEndpointLanguageCode": "en",
+                "governedReviewState": "pending",
+                "governedOfficial": false,
+                "policyVersion": "alias-source-governance-v1"
+              }
+            }
+          ],
+          "metadata": { "languageCode": "ja", "seriesId": "SV", "logoUrl": "https://assets.tcgdex.net/ja/SV/logo" }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "series",
+          "value": "bad",
+          "label": "タ",
+          "description": null,
+          "parentValue": "ja",
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": { "languageCode": "ja", "seriesId": "bad", "logoUrl": null }
+        }
+      ]
+    },
+    {
+      "providerKey": "tcgdex",
+      "unitKey": "tcgdex:pokemon:single-card:source-observation-import",
+      "queryKind": "expansions",
+      "languageCode": "en",
+      "asked": ["https://api.tcgdex.net/v2/en/sets"],
+      "cacheKey": "sha256:59db95822a20bca2b8589dad7f787c8712267e28a991a7d36173ebc708dabe54",
+      "options": [
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "expansions",
+          "value": "base1",
+          "label": "Base Set",
+          "description": "101 official cards",
+          "parentValue": null,
+          "imageUrl": "https://assets.tcgdex.net/univ/base/base1/symbol",
+          "aliases": [],
+          "metadata": {
+            "languageCode": "en",
+            "expansionId": "base1",
+            "seriesId": null,
+            "seriesName": null,
+            "logoUrl": "https://assets.tcgdex.net/en/base/base1/logo",
+            "symbolUrl": "https://assets.tcgdex.net/univ/base/base1/symbol",
+            "cardCount": 102,
+            "officialCardCount": 101
+          }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "expansions",
+          "value": "basep",
+          "label": "Wizards Black Star Promos",
+          "description": "53 official cards",
+          "parentValue": null,
+          "imageUrl": "https://assets.tcgdex.net/en/base/basep/logo",
+          "aliases": [],
+          "metadata": {
+            "languageCode": "en",
+            "expansionId": "basep",
+            "seriesId": null,
+            "seriesName": null,
+            "logoUrl": "https://assets.tcgdex.net/en/base/basep/logo",
+            "symbolUrl": null,
+            "cardCount": 53,
+            "officialCardCount": 53
+          }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "expansions",
+          "value": "total",
+          "label": "Total only",
+          "description": "9 cards",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "languageCode": "en",
+            "expansionId": "total",
+            "seriesId": null,
+            "seriesName": null,
+            "logoUrl": null,
+            "symbolUrl": null,
+            "cardCount": 9,
+            "officialCardCount": null
+          }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "expansions",
+          "value": "zero",
+          "label": "Zero",
+          "description": "0 official cards",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "languageCode": "en",
+            "expansionId": "zero",
+            "seriesId": null,
+            "seriesName": null,
+            "logoUrl": null,
+            "symbolUrl": null,
+            "cardCount": 0,
+            "officialCardCount": 0
+          }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "expansions",
+          "value": "none",
+          "label": "None",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [],
+          "metadata": {
+            "languageCode": "en",
+            "expansionId": "none",
+            "seriesId": null,
+            "seriesName": null,
+            "logoUrl": null,
+            "symbolUrl": null,
+            "cardCount": null,
+            "officialCardCount": null
+          }
+        }
+      ]
+    },
+    {
+      "providerKey": "tcgdex",
+      "unitKey": "tcgdex:pokemon:single-card:source-observation-import",
+      "queryKind": "expansions",
+      "languageCode": "ja",
+      "asked": [
+        "https://api.tcgdex.net/v2/ja/sets",
+        "https://api.tcgdex.net/v2/en/sets/SV1S",
+        "https://api.tcgdex.net/v2/en/sets/SV1V"
+      ],
+      "cacheKey": "sha256:0a241568217eb8906b57c7d6743eac1a579884c0b888aaf974da81d547b0f0a5",
+      "options": [
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "expansions",
+          "value": "SV1S",
+          "label": "スカーレットex",
+          "description": "78 official cards",
+          "parentValue": null,
+          "imageUrl": null,
+          "aliases": [
+            {
+              "aliasText": "Scarlet ex",
+              "aliasLanguageCode": "en",
+              "aliasType": "set-equivalent",
+              "confidence": "high",
+              "reviewStatus": "pending",
+              "sourceCategory": "provider-same-id-localized-endpoint",
+              "evidence": {
+                "providerId": "SV1S",
+                "sharedProviderId": "SV1S",
+                "evidenceKind": "set-id",
+                "sourceCategory": "provider-same-id-localized-endpoint",
+                "sourceLanguageCode": "ja",
+                "englishEndpointLanguageCode": "en",
+                "governedReviewState": "pending",
+                "governedOfficial": false,
+                "policyVersion": "alias-source-governance-v1"
+              }
+            }
+          ],
+          "metadata": {
+            "languageCode": "ja",
+            "expansionId": "SV1S",
+            "seriesId": null,
+            "seriesName": null,
+            "logoUrl": null,
+            "symbolUrl": null,
+            "cardCount": 108,
+            "officialCardCount": 78
+          }
+        },
+        {
+          "providerKey": "tcgdex",
+          "queryKind": "expansions",
+          "value": "SV1V",
+          "label": "バイオレットex",
+          "description": null,
+          "parentValue": null,
+          "imageUrl": "https://assets.tcgdex.net/univ/SV/SV1V/symbol",
+          "aliases": [],
+          "metadata": {
+            "languageCode": "ja",
+            "expansionId": "SV1V",
+            "seriesId": null,
+            "seriesName": null,
+            "logoUrl": null,
+            "symbolUrl": "https://assets.tcgdex.net/univ/SV/SV1V/symbol",
+            "cardCount": null,
+            "officialCardCount": null
+          }
+        }
+      ]
+    }
+  ],
+  "refused": [
+    { "of": "mtgjson sets en", "status": 503, "says": "MTGJSON request failed with HTTP 503." },
+    { "of": "mtgjson sets en", "code": "ECONNREFUSED", "says": "fetch failed" },
+    { "of": "lorcanajson sets en", "status": 404, "says": "LorcanaJSON request failed with HTTP 404." },
+    {
+      "of": "lorcanajson sets en",
+      "body": "{\"sets\":{\"1\":{\"name\":\"One\"}},\"cards\":[{\"promoGrouping\":\"1\"}]}",
+      "says": "LorcanaJSON promo grouping '1' collides with a set code."
+    },
+    {
+      "of": "lorcanajson sets en",
+      "body": "{\"sets\":{\"1\":{\"name\":\"One\"}},\"cards\":[{\"promoGrouping\":\"q2\"}]}",
+      "says": "LorcanaJSON promo grouping 'Q2' has the form of a set code."
+    },
+    { "of": "lorcast sets en", "status": 429, "says": "Lorcast request failed with HTTP 429." },
+    {
+      "of": "lorcast sets en",
+      "body": "{\"results\":[{\"code\":\"1\"}]}",
+      "says": "Lorcast set payload did not include name."
+    },
+    {
+      "of": "lorcast sets en",
+      "body": "{\"results\":[{\"name\":\"One\"}]}",
+      "says": "Lorcast set payload did not include code."
+    },
+    { "of": "scryfall sets en", "status": 429, "says": "Scryfall /sets failed (HTTP 429)." },
+    { "of": "scryfall sets en", "code": "ECONNREFUSED", "says": "Scryfall /sets failed (ECONNREFUSED)." },
+    { "of": "scryfall sets en", "code": "ENOTFOUND", "says": "Scryfall /sets failed (ENOTFOUND)." },
+    { "of": "scryfall sets en", "body": "<html>", "says": "Scryfall /sets returned invalid JSON (HTTP 200)." },
+    {
+      "of": "scryfall sets en",
+      "body": "{\"data\":[{\"name\":\"No code\"}]}",
+      "says": "Scryfall set option is missing code."
+    },
+    { "of": "ygoprodeck sets en", "status": 400, "says": "YGOPRODeck request failed with HTTP 400." },
+    {
+      "of": "ygoprodeck sets en",
+      "body": "{\"error\":\"No sets today.\"}",
+      "says": "YGOPRODeck request failed: No sets today."
+    },
+    {
+      "of": "ygoprodeck sets en",
+      "body": "[{\"set_code\":\"LOB\"}]",
+      "says": "YGOPRODeck set option is missing set_name."
+    },
+    { "of": "ygojson sets en", "status": 500, "says": "YGOJSON request failed with HTTP 500." },
+    { "of": "ygojson sets en", "body": "[{\"name\":{\"en\":\"No id\"}}]", "says": "YGOJSON set option is missing id." },
+    { "of": "tcgdex series en", "status": 502, "says": "TCGdex option query failed with upstream HTTP 502." },
+    {
+      "of": "tcgdex series en",
+      "status": 404,
+      "says": "TCGdex request failed with 404 for https://api.tcgdex.net/v2/en/series."
+    },
+    { "of": "tcgdex expansions ja", "status": 599, "says": "TCGdex option query failed with upstream HTTP 599." },
+    { "of": "tcgdex expansions en", "code": "ECONNRESET", "says": "fetch failed" }
+  ]
+}

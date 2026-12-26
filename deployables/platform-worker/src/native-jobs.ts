@@ -1,4 +1,10 @@
+import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module";
+import { normalizePrivateKey, readServiceAccountCredentials } from "@chase-sets/google-merchant/auth";
+import { loadGoogleMerchantConfig } from "@chase-sets/google-merchant/config";
 import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets/notifications/server";
+import type { SupportEvidenceCleanupCapability } from "@chase-sets/platform-operations/server";
+import type { PlatformCatalogAssetStorageConfig } from "@chase-sets/platform-runtime/config-schema";
+import { createPrivateKey } from "node:crypto";
 
 /**
  * The scheduled jobs the native host can run in place of their TypeScript
@@ -11,17 +17,25 @@ import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets
  * only beside the account the worker itself moves money on, one that asks EasyPost
  * only beside the account the worker buys labels on, one that asks Voyage only beside
  * the account the worker embeds with, one that queues work for Google only with what
- * the worker would queue, and one that sends notifications only once the host knows how
- * the worker sends email. One that looks for something wrong acts only when it finds
- * it, so its pass is then a warning. A long one works through many products or cards one
- * at a time, for seconds where the others take milliseconds. One whose TypeScript runner
- * is a lane of durable work rather than a schedule says so.
+ * the worker would queue, one that asks Google only beside the merchant account the
+ * worker syncs with, and one that sends notifications only once the host knows how the
+ * worker sends email. The one that asks Catalog's providers comes with every stop an
+ * operator can set on asking them. One that deletes evidence files is served only beside
+ * what allows the worker to delete them and the bucket they are in. Any other that waits
+ * on a server outside our databases says that it asks outside. One that looks for
+ * something wrong acts only when it finds it, so its pass is then a warning. A long one
+ * works through many products or cards one at a time, for seconds where the others take
+ * milliseconds. One that keeps its contexts open holds a session on each until its pass
+ * ends, where the others that share the projections' admission open one further context
+ * at a time. A lane of durable work has its TypeScript runner's name,
+ * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`; one
+ * that says `lane` instead has a name of its own and stands in for its workflow's only lane.
  *
- * Both runtimes take the same lease and claim the same schedule row, so while a
- * job moves between them only one runs it for each interval. A notification
- * dispatcher is the exception: its TypeScript runner takes neither, and each
- * delivery is claimed in the outbox instead. So is a lane: its TypeScript runner
- * holds the lane's lease, and each row is claimed on its own.
+ * Both runtimes take the lease `job:<name>`, so while a job moves between them only one
+ * of them works at a time. A scheduled one also claims the same schedule row, so only one
+ * runs it for each interval; the TypeScript runner of a lane, of a dispatcher or of the
+ * revocation recovery claims none. A job that says `lane` is the exception: its lease is
+ * another than its TypeScript runner's, and each row is claimed on its own.
  */
 /** One context's `<context>.notification-dispatcher`: sends what its outbox holds. */
 function notificationDispatcher<
@@ -39,6 +53,62 @@ function notificationDispatcher<
       " AND attempt_count < max_attempts)" +
       " OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1",
     sends: true,
+  });
+}
+
+/**
+ * What a lane of durable work asks before it takes the host: whether its claim would find a
+ * job of `kinds`, or a unit of a job of `units.kinds`. That is one that waits, one whose
+ * worker stopped renewing it, or one the lane itself parked at the end of its last pass, which
+ * only a lane of this name goes on with. A job out of attempts counts, since a pass fails it.
+ * `also` are the lane's further questions, each a SELECT, for work it finds outside its tables.
+ */
+export function durableLaneWork(
+  lane: string,
+  tables: Readonly<{
+    jobs: string;
+    kinds?: readonly string[];
+    units?: Readonly<{ table: string; kinds: readonly string[] }>;
+    also?: readonly string[];
+  }>,
+) {
+  const { jobs, kinds = [], units, also = [] } = tables;
+  const listed = (names: readonly string[]) => names.map((name) => `'${name}'`).join(", ");
+  const parked = `parked:${lane}`;
+  const questions = [
+    ...(kinds.length > 0
+      ? [
+          // Its owner's name also says when a job was parked on its last attempt.
+          `SELECT 1 FROM ${jobs} WHERE job_kind IN (${listed(kinds)})` +
+            ` AND ((status = 'running' AND claim_owner_id IN (${listed([parked, `${parked}~last`])}))` +
+            ` OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now()))`,
+        ]
+      : []),
+    ...(units
+      ? [
+          `SELECT 1 FROM ${units.table} AS unit JOIN ${jobs} AS job ON job.job_id = unit.job_id` +
+            ` WHERE job.status IN ('queued', 'running') AND job.job_kind IN (${listed(units.kinds)})` +
+            ` AND ((unit.state = 'running' AND unit.claim_owner_id = '${parked}')` +
+            ` OR (unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now())))`,
+        ]
+      : []),
+    ...also,
+  ];
+  return `SELECT 1 WHERE ${questions.map((question) => `EXISTS (${question})`).join(" OR ")}`;
+}
+
+/** The lane that works through one kind of Discovery's Google Shopping jobs. */
+function googleShoppingLane(kind: string, workflow: string, also: readonly string[] = []) {
+  return Object.freeze({
+    targetContextName: "discovery",
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork(`job:${workflow}.lane-1`, {
+      jobs: "discovery_google_shopping_sync_jobs",
+      kinds: [kind],
+      also,
+    }),
+    long: true,
+    asksGoogle: true,
   });
 }
 
@@ -177,6 +247,13 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "platform-operations",
     intervalMs: 60_000,
   }),
+  // Platform Operations: deletes the evidence files that no support case names.
+  "support-evidence-operation-cleanup": Object.freeze({
+    targetContextName: "platform-operations",
+    intervalKey: "supportEvidenceCleanupIntervalMs",
+    asksOutside: true,
+    deletesEvidence: true,
+  }),
   // Fulfillment: expires returns nobody shipped in time, once EasyPost took back the label.
   "fulfillment.return-shipment-deadline-sweep": Object.freeze({
     targetContextName: "fulfillment",
@@ -189,11 +266,30 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
+  // Fulfillment: buys the return label a support case asks for, and voids a cancelled one's.
+  "fulfillment.support-return-labels": Object.freeze({
+    targetContextName: "fulfillment",
+    intervalMs: 5_000,
+    // What the runner would claim: a void waits until its case's label is settled.
+    pendingSql:
+      "SELECT 1 FROM fulfillment_support_return_label_work work WHERE work.due_at <= now()" +
+      " AND (work.operation = 'issue' OR NOT EXISTS (SELECT 1 FROM fulfillment_support_return_label_work issue" +
+      " WHERE issue.support_request_id = work.support_request_id AND issue.operation = 'issue'" +
+      " AND issue.due_at IS NOT NULL)) LIMIT 1",
+    asksEasyPost: true,
+  }),
   // Fulfillment: follows channel label voids the carrier has not settled, and gives a refunded label's
   // postage back to the seller's wallet.
   "fulfillment.postage-label-void-reconciliation": Object.freeze({
     targetContextName: "fulfillment",
     furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalMs: 300_000,
+    asksEasyPost: true,
+  }),
+  // Fulfillment: finishes the label purchases and voids of shipments that their request left unfinished.
+  // It buys labels.
+  "fulfillment.postage-operation-reconciliation": Object.freeze({
+    targetContextName: "fulfillment",
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
@@ -229,6 +325,22 @@ export const NATIVE_JOBS = Object.freeze({
     intervalKey: "googleShoppingDiagnosticsIntervalMs",
     queuesForGoogle: true,
   }),
+  // Discovery: tells Google of every row of its feed that changed since Google last heard of it.
+  "job:discovery.google-shopping-full-sync-jobs.lane-1": googleShoppingLane(
+    "full-sync",
+    "discovery.google-shopping-full-sync-jobs",
+  ),
+  // Discovery: likewise of the listings a job names, and queues one for the changes that are due.
+  "job:discovery.google-shopping-incremental-sync-jobs.lane-1": googleShoppingLane(
+    "incremental-sync",
+    "discovery.google-shopping-incremental-sync-jobs",
+    ["SELECT 1 FROM discovery_google_shopping_incremental_sync_requests WHERE not_before <= now()"],
+  ),
+  // Discovery: asks what Google made of each row it was sent.
+  "job:discovery.google-shopping-diagnostics-jobs.lane-1": googleShoppingLane(
+    "diagnostics-refresh",
+    "discovery.google-shopping-diagnostics-jobs",
+  ),
   // Channels: takes in what sellers' TCGplayer orders say and accepts those whose cards were never matched to stock.
   "channels-order-fulfillment-observations": Object.freeze({
     targetContextName: "channels",
@@ -243,6 +355,47 @@ export const NATIVE_JOBS = Object.freeze({
       // Unlike clock_timestamp(), this bounds the scan of the index on next_attempt_at.
       " AND next_attempt_at <= statement_timestamp() LIMIT 1",
     lane: true,
+    long: true,
+  }),
+  // Catalog: asks each provider whose turn it is which sets it has, and proposes which of Catalog's each one is.
+  "catalog.provider-scope-refresh": Object.freeze({
+    targetContextName: "catalog",
+    intervalKey: "catalogProviderScopeRefreshIntervalMs",
+    asksCatalogProviders: true,
+    long: true,
+  }),
+  // Catalog: works through the jobs operators queue to publish, retire, edit or remove many records at once.
+  "job:catalog.authoring-bulk-jobs.lane-1": Object.freeze({
+    targetContextName: "catalog",
+    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:catalog.authoring-bulk-jobs.lane-1", {
+      jobs: "catalog_authoring_bulk_jobs",
+      kinds: [
+        "catalog.authoring.dimensions.lifecycle",
+        "catalog.authoring.fields.lifecycle",
+        "catalog.authoring.components.lifecycle",
+        "catalog.authoring.blueprints.lifecycle",
+        "catalog.authoring.categories.lifecycle",
+        "catalog.authoring.reference-types.lifecycle",
+        "catalog.authoring.reference-records.lifecycle",
+        "catalog.authoring.items.lifecycle",
+        "catalog.authoring.items.edit",
+      ],
+      units: {
+        table: "catalog_authoring_bulk_work_units",
+        kinds: ["catalog.authoring.items.publish", "catalog.authoring.items.remove-drafts"],
+      },
+      also: [
+        // A job no unit is left to end, once it is old enough for a pass to end it.
+        "SELECT 1 FROM catalog_authoring_bulk_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          " AND job.job_kind IN ('catalog.authoring.items.publish', 'catalog.authoring.items.remove-drafts')" +
+          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_authoring_bulk_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
     long: true,
   }),
   // Every context and the control plane: deletes the rows each no longer keeps.
@@ -284,6 +437,30 @@ export const NATIVE_JOBS = Object.freeze({
   "work-signals.cleanup": Object.freeze({
     targetContextName: "catalog",
     intervalKey: "workSignalCleanupIntervalMs",
+  }),
+  // Identity: finishes the revocation of an agent's grant in Auth, Marketplace and Payments. Nothing is
+  // asked for before the record that turns the recovery on.
+  "auth.agent-grant-revocation-recovery": Object.freeze({
+    targetContextName: "identity",
+    furtherContextNames: Object.freeze(["auth", "marketplace", "payments"] as const),
+    intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM identity_agent_grant_revocation_work WHERE completed = false AND next_attempt_at <= now()" +
+      " AND EXISTS (SELECT 1 FROM event_store_events" +
+      " WHERE stream_id = 'identity.agent-grant-revocation-release-v1') LIMIT 1",
+    keepsContextsOpen: true,
+  }),
+  // Auth: sends agents the order updates that wait for them, each while Identity has its grant active.
+  "auth.agent-webhook-dispatcher": Object.freeze({
+    targetContextName: "auth",
+    furtherContextNames: Object.freeze(["identity"] as const),
+    intervalMs: 1_000,
+    // Also one whose last attempt was cut short, which a pass ends.
+    pendingSql:
+      "SELECT 1 FROM identity_agent_webhook_deliveries WHERE (status = 'pending' AND next_attempt_at <= now()" +
+      " AND attempt_count < max_attempts)" +
+      " OR (status = 'sending' AND claimed_until <= now()) LIMIT 1",
+    asksOutside: true,
   }),
   // Every context with a notification outbox: sends what it holds by email and to the feed.
   "auth.notification-dispatcher": notificationDispatcher("auth"),
@@ -342,6 +519,24 @@ export type NativeGoogleShopping = Readonly<{
   diagnosticsBatchSize: number;
 }>;
 
+/**
+ * The merchant account the lanes that ask Google use, and how far they may go with it: they
+ * ask nothing while the sync is off, a dry run only prepares what it would send, and a live
+ * sync has the record of its approval and the service account it signs in with.
+ */
+export type NativeGoogleMerchant =
+  | Readonly<{ reach: "off" }>
+  | (NativeGoogleMerchantAccount & Readonly<{ reach: "dry-run"; approvalReference: string | null }>)
+  | (NativeGoogleMerchantAccount & Readonly<{ reach: "live"; approvalReference: string; credential: string }>);
+type NativeGoogleMerchantAccount = Readonly<{
+  accountId: string;
+  dataSourceId: string;
+  country: string;
+  language: string;
+  feedLabel: string;
+  secretName: string;
+}>;
+
 /** How a job that sends notifications sends email: not at all, or from one SES account. */
 export type NativeEmail =
   | Readonly<{ provider: "noop" }>
@@ -354,6 +549,22 @@ export type NativeEmail =
       configurationSetName: string;
       sourceArn: string;
     }>;
+
+/**
+ * What allows the job that deletes evidence files to do so, as the worker's cleanup has it, and
+ * the bucket the files are in.
+ */
+export type NativeEvidence = Readonly<{
+  binding: Extract<SupportEvidenceCleanupCapability, { kind: "available" }>["binding"];
+  bucket: string;
+  region: string;
+  /** For another address than the region's own at AWS. */
+  endpoint?: string | undefined;
+  accessKeyId: string;
+  secretAccessKey: string;
+  /** Names the bucket in the path rather than in the host. */
+  pathStyle: boolean;
+}>;
 
 // The schedule row's interval is a Postgres integer.
 const MAX_INTERVAL_MS = 2_147_483_647;
@@ -389,19 +600,44 @@ export function nativeJobQueuesForGoogle(name: NativeJobName) {
   return "queuesForGoogle" in NATIVE_JOBS[name];
 }
 
+export function nativeJobAsksGoogle(name: NativeJobName) {
+  return "asksGoogle" in NATIVE_JOBS[name];
+}
+
+export function nativeJobAsksCatalogProviders(name: NativeJobName) {
+  return "asksCatalogProviders" in NATIVE_JOBS[name];
+}
+
 export function nativeJobSends(name: NativeJobName) {
   return "sends" in NATIVE_JOBS[name];
 }
 
+export function nativeJobAsksOutside(name: NativeJobName) {
+  return "asksOutside" in NATIVE_JOBS[name];
+}
+
+export function nativeJobDeletesEvidence(name: NativeJobName) {
+  return "deletesEvidence" in NATIVE_JOBS[name];
+}
+
+/** Whether a pass of this job holds a session on every context it works on until it ends. */
+export function nativeJobKeepsContextsOpen(name: NativeJobName) {
+  return "keepsContextsOpen" in NATIVE_JOBS[name];
+}
+
 /**
  * Whether a pass of this job can take from seconds to a minute, because it is long or
- * waits on another company's service. It then runs beside the host's other passes,
+ * waits on a server outside our databases. It then runs beside the host's other passes,
  * under an admission it shares only with the others that do, so it holds back no
  * projection.
  */
 export function nativeJobRunsApart(name: NativeJobName) {
   return (
-    "long" in NATIVE_JOBS[name] || nativeJobSends(name) || nativeJobAsksEasyPost(name) || nativeJobAsksVoyage(name)
+    "long" in NATIVE_JOBS[name] ||
+    nativeJobSends(name) ||
+    nativeJobAsksEasyPost(name) ||
+    nativeJobAsksVoyage(name) ||
+    nativeJobAsksOutside(name)
   );
 }
 
@@ -418,6 +654,49 @@ export function nativeJobIncumbent(name: string) {
   return isNativeJobName(name) && "lane" in NATIVE_JOBS[name] ? `job:${name}.lane-1` : name;
 }
 
+/** The jobs a worker composed, by the group each runs in. */
+type JobGroups<Runner> = Readonly<Record<ScheduledJobDeclaration["group"], readonly Runner[]>>;
+type Named = Readonly<{ name: string }>;
+
+function takesAPlace(name: string, composed: readonly (readonly Named[])[]) {
+  return composed.flat().some((runner) => runner.name === nativeJobIncumbent(name));
+}
+
+/**
+ * The jobs the host is to serve: those whose TypeScript runner this worker composed. One it
+ * leaves out, for a flag that is off, a key it lacks or its runtime profile, the host never runs
+ * for it either.
+ */
+export function composedNativeJobs<Job extends Named>(jobs: readonly Job[], composed: JobGroups<Named>) {
+  return jobs.filter(({ name }) => takesAPlace(name, Object.values(composed)));
+}
+
+/**
+ * Gives each job the host took over the place of its TypeScript runner, whichever group that
+ * was composed in. A dispatcher that runs apart stays where its incumbent did: a pass can wait
+ * a minute on the mail provider or on an agent, which must not hold back the other native jobs.
+ * Any other leaves its group for `native`, as it can wait more than a minute for the host's
+ * admission, which must not hold back the TypeScript jobs. A job without an incumbent is not run.
+ */
+export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner>, hosted: readonly Runner[]) {
+  const native = ({ name }: Runner) => hosted.find((runner) => nativeJobIncumbent(runner.name) === name);
+  const remaining = (runners: readonly Runner[]) => runners.filter((runner) => !native(runner));
+  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobRunsApart(name);
+  const dispatch = composed.dispatch.flatMap((incumbent) => {
+    const runner = native(incumbent) ?? incumbent;
+    return runner === incumbent || stays(runner) ? [runner] : [];
+  });
+  return {
+    groups: {
+      jobs: remaining(composed.jobs),
+      "inventory-jobs": remaining(composed["inventory-jobs"]),
+      scheduled: remaining(composed.scheduled),
+      dispatch,
+    } satisfies JobGroups<Runner>,
+    native: hosted.filter((runner) => takesAPlace(runner.name, Object.values(composed)) && !dispatch.includes(runner)),
+  };
+}
+
 /** Whether a pass of this job that acted found something wrong. */
 export function nativeJobAlarms(name: NativeJobName) {
   return "alarms" in NATIVE_JOBS[name];
@@ -429,11 +708,7 @@ export function nativeJobAlarms(name: NativeJobName) {
  * for a stand-in. It refuses its whole configuration over any other.
  */
 export function validNativeStripeAccount({ secretKey, apiBaseUrl }: NativeStripeAccount) {
-  if (!/^[!-9;-~]+$/u.test(secretKey)) return false;
-  if (apiBaseUrl === undefined) return true;
-  const url = URL.parse(apiBaseUrl);
-  if (!url || url.href !== `${url.origin}/`) return false;
-  return url.protocol === "https:" || (url.protocol === "http:" && onThisMachine(url));
+  return /^[!-9;-~]+$/u.test(secretKey) && (apiBaseUrl === undefined || isServerOrigin(apiBaseUrl));
 }
 
 /**
@@ -443,9 +718,20 @@ export function validNativeStripeAccount({ secretKey, apiBaseUrl }: NativeStripe
  */
 export function validNativeEasyPostAccount({ apiKey, apiBaseUrl }: NativeEasyPostAccount) {
   if (!/^[!-9;-~]+$/u.test(apiKey)) return false;
-  if (apiBaseUrl === undefined) return true;
-  const url = URL.parse(apiBaseUrl);
+  return apiBaseUrl === undefined || plainAddress(apiBaseUrl);
+}
+
+/** An HTTPS address with no more than a path, or an HTTP one on this machine for a stand-in. */
+function plainAddress(address: string) {
+  const url = URL.parse(address);
   if (!url || url.username || url.password || /[?#]/u.test(url.href)) return false;
+  return url.protocol === "https:" || (url.protocol === "http:" && onThisMachine(url));
+}
+
+/** An HTTPS origin and nothing after it, or an HTTP one on this machine for a stand-in. */
+function isServerOrigin(text: string) {
+  const url = URL.parse(text);
+  if (!url || url.href !== `${url.origin}/`) return false;
   return url.protocol === "https:" || (url.protocol === "http:" && onThisMachine(url));
 }
 
@@ -501,6 +787,69 @@ export function nativeGoogleShoppingEnvironment(settings: NativeGoogleShopping):
 }
 
 /**
+ * Whether the host takes this account (chase_sets_google_merchant's `Merchant`): one the
+ * worker's own configuration accepts, a live sync's approval included, with names an address
+ * can carry, and for a live sync a service account that can sign in. It refuses its whole
+ * configuration over any other.
+ */
+export function validNativeGoogleMerchant(merchant: NativeGoogleMerchant) {
+  if (merchant.reach === "off") return true;
+  const { accountId, dataSourceId, feedLabel } = merchant;
+  if (![accountId, dataSourceId, feedLabel].every((id) => /^[A-Za-z0-9_-]{1,64}$/u.test(id))) return false;
+  try {
+    loadGoogleMerchantConfig({
+      syncEnabled: true,
+      dryRun: merchant.reach !== "live",
+      merchantAccountId: accountId,
+      apiDataSourceId: dataSourceId,
+      targetCountry: merchant.country,
+      contentLanguage: merchant.language,
+      feedLabel,
+      credentialSecretName: merchant.secretName,
+      productionSyncApprovalReference: merchant.approvalReference,
+    });
+    return merchant.reach !== "live" || signsIn(merchant.credential);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the host can sign with this service account's key, and may send that where it says. It throws for no JSON. */
+function signsIn(credential: string) {
+  const account = readServiceAccountCredentials("", () => credential);
+  const pem = /-----BEGIN PRIVATE KEY-----([^-]*)-----END PRIVATE KEY-----/u;
+  const encoded = pem.exec(normalizePrivateKey(account.private_key))?.[1]?.replaceAll(/\s/gu, "");
+  if (!encoded) return false;
+  const der = Buffer.from(encoded, "base64");
+  const key = createPrivateKey({ key: der, format: "der", type: "pkcs8" });
+  const { modulusLength, publicExponent } = key.asymmetricKeyDetails ?? {};
+  return (
+    der.toString("base64") === encoded &&
+    key.asymmetricKeyType === "rsa" &&
+    [2_048, 3_072, 4_096].includes(modulusLength ?? 0) &&
+    publicExponent === 65_537n &&
+    (!account.token_uri || plainAddress(account.token_uri))
+  );
+}
+
+/** The host's settings for how far its lanes may go with Google, and with which account. */
+export function nativeGoogleMerchantEnvironment(merchant: NativeGoogleMerchant): Readonly<Record<string, string>> {
+  if (merchant.reach === "off") return { NATIVE_GOOGLE_MERCHANT_REACH: "off" };
+  const approvalReference = merchant.approvalReference?.trim();
+  return {
+    NATIVE_GOOGLE_MERCHANT_REACH: merchant.reach,
+    NATIVE_GOOGLE_MERCHANT_ACCOUNT_ID: merchant.accountId,
+    NATIVE_GOOGLE_MERCHANT_DATA_SOURCE_ID: merchant.dataSourceId,
+    NATIVE_GOOGLE_MERCHANT_COUNTRY: merchant.country,
+    NATIVE_GOOGLE_MERCHANT_LANGUAGE: merchant.language,
+    NATIVE_GOOGLE_MERCHANT_FEED_LABEL: merchant.feedLabel,
+    NATIVE_GOOGLE_MERCHANT_SECRET_NAME: merchant.secretName,
+    ...(approvalReference ? { NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE: approvalReference } : {}),
+    ...(merchant.reach === "live" ? { NATIVE_GOOGLE_MERCHANT_CREDENTIAL: merchant.credential } : {}),
+  };
+}
+
+/**
  * Whether the host takes this account (chase_sets_ses_email's `Ses::new`). It refuses
  * its whole configuration over any other.
  */
@@ -547,6 +896,62 @@ export function nativeEmailEnvironment(email: NativeEmail): Readonly<Record<stri
   };
 }
 
+/**
+ * Whether the host takes this bucket (chase_sets_object_storage's `Bucket::new`): a bucket and a
+ * region that can be part of a host name, credentials a header can carry, and an HTTPS origin, or
+ * an HTTP one on this machine for a stand-in. It refuses its whole configuration over any other.
+ * It takes every binding that allows this worker's own cleanup.
+ */
+export function validNativeEvidence({ bucket, region, endpoint, accessKeyId, secretAccessKey }: NativeEvidence) {
+  return (
+    bucket.length >= 3 &&
+    bucket.length <= 63 &&
+    [bucket, region].every((name) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(name)) &&
+    [accessKeyId, secretAccessKey].every((text) => /^[!-~]+$/u.test(text)) &&
+    (endpoint === undefined || isServerOrigin(endpoint))
+  );
+}
+
+/**
+ * How the host is to delete evidence files in this worker's place, or undefined when it could not
+ * do the same: nothing allows this worker's own cleanup, or the files are not in a bucket whose
+ * credentials the worker was given.
+ */
+export function nativeEvidence(
+  cleanup: SupportEvidenceCleanupCapability,
+  storage: PlatformCatalogAssetStorageConfig,
+): NativeEvidence | undefined {
+  if (cleanup.kind !== "available" || storage.kind !== "s3") return undefined;
+  const { bucket, region, endpoint, accessKeyId, secretAccessKey, forcePathStyle: pathStyle = false } = storage;
+  if (!accessKeyId || !secretAccessKey) return undefined;
+  return { binding: cleanup.binding, bucket, region, endpoint, accessKeyId, secretAccessKey, pathStyle };
+}
+
+/** The host's settings for what allows it to delete evidence files and for the bucket they are in. */
+export function nativeEvidenceEnvironment(evidence: NativeEvidence): Readonly<Record<string, string>> {
+  const { version, environment, deploymentInstance, bindingId, revision, active, implementationSha } = evidence.binding;
+  return {
+    // As an operator declares it. The host reads it for the deployment beside it, as the worker did.
+    NATIVE_EVIDENCE_BINDING_JSON: JSON.stringify({
+      version,
+      environment,
+      deploymentInstance,
+      bindingId,
+      revision,
+      active,
+    }),
+    NATIVE_EVIDENCE_ENVIRONMENT: environment,
+    NATIVE_EVIDENCE_INSTANCE: deploymentInstance,
+    NATIVE_EVIDENCE_IMPLEMENTATION: implementationSha,
+    NATIVE_EVIDENCE_BUCKET: evidence.bucket,
+    NATIVE_EVIDENCE_REGION: evidence.region,
+    NATIVE_EVIDENCE_ACCESS_KEY_ID: evidence.accessKeyId,
+    NATIVE_EVIDENCE_SECRET_ACCESS_KEY: evidence.secretAccessKey,
+    NATIVE_EVIDENCE_PATH_STYLE: evidence.pathStyle ? "on" : "off",
+    ...(evidence.endpoint === undefined ? {} : { NATIVE_EVIDENCE_ENDPOINT: evidence.endpoint }),
+  };
+}
+
 /** The contexts a job works on beyond its target and the control plane, in the order the host attests them. */
 export function nativeJobFurtherContexts(name: NativeJobName): readonly string[] {
   const job = NATIVE_JOBS[name];
@@ -555,7 +960,7 @@ export function nativeJobFurtherContexts(name: NativeJobName): readonly string[]
 
 /** The host's environment variable for one of a job's settings. */
 export function nativeJobVariable(name: NativeJobName, setting: "SOCKET" | "INTERVAL_MS" | "WAKES" | "RECIPIENTS") {
-  return `NATIVE_JOB_${name.toUpperCase().replaceAll(/[.-]/gu, "_")}_${setting}`;
+  return `NATIVE_JOB_${name.toUpperCase().replaceAll(/[:.-]/gu, "_")}_${setting}`;
 }
 
 /**

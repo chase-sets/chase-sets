@@ -54,9 +54,15 @@ type CheckpointRow = Readonly<{
 
 export function createPostgresEconomicsEvidenceReader(db: PgQueryable): EconomicsEvidenceReader {
   return {
-    resolve: async (rawRequest: ResolveEconomicsRequest): Promise<EconomicsEvidenceSnapshot> => {
+    resolve: async (
+      rawRequest: ResolveEconomicsRequest,
+      rawObservedSince: string,
+    ): Promise<EconomicsEvidenceSnapshot> => {
       const request = parseResolveEconomicsRequest(rawRequest);
+      const observedSince = requireRfc3339Instant(rawObservedSince, "observedSince");
       // One read at a time: inside a caller's transaction these share its single client.
+      // Purchase dates are typed by sellers. The window's start also keeps out years whose
+      // PostgreSQL text JavaScript misreads or cannot parse.
       const acquisitionResult = await db.query<AcquisitionRow>(
         `SELECT
              acquisition.account_id,
@@ -70,11 +76,12 @@ export function createPostgresEconomicsEvidenceReader(db: PgQueryable): Economic
            FROM pricing_inventory_acquisition_lots AS acquisition
            WHERE acquisition.account_id = $1
              AND acquisition.last_source_event_recorded_at <= $2::timestamptz
-             AND (acquisition.acquired_at IS NULL OR acquisition.acquired_at <= $2::timestamptz)
+             AND (acquisition.acquired_at IS NULL
+               OR acquisition.acquired_at BETWEEN $3::timestamptz AND $2::timestamptz)
            ORDER BY acquisition.acquired_at ASC NULLS LAST,
                     acquisition.inventory_item_id ASC,
                     acquisition.event_stream_version ASC`,
-        [request.accountId, request.effectiveAt],
+        [request.accountId, request.effectiveAt, observedSince],
       );
       const saleResult = await db.query<SaleRow>(
         `SELECT

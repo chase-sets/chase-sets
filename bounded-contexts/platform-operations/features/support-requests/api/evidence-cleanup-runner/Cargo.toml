@@ -1,0 +1,24 @@
+[package]
+name = "chase-sets-support-evidence-cleanup-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:chase-sets-object-storage"]
+
+[dependencies]
+chase-sets-object-storage = { path = "../../../../../../infrastructure/object-storage/native", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-support-cleanup-locator-runner = { path = "../../read-model/cleanup-locator-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.11"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+url = "2"
+
+[[example]]
+name = "support_evidence_cleanup_runner_parity"
+required-features = ["native-postgres"]

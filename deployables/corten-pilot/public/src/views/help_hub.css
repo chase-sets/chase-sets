@@ -99,24 +99,6 @@
   font: 600 1.25rem/1.3 var(--font-display);
   overflow-wrap: anywhere;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 600 0.875rem/1.25 var(--font-body);
-  text-decoration: none;
-  box-shadow: var(--shadow-sm);
-}
-@media (hover: hover) {
-  .button:hover {
-    border-color: var(--color-border-strong);
-  }
-}
 .trail ol {
   display: flex;
   flex-wrap: wrap;
@@ -146,18 +128,6 @@
 }
 .trail [aria-current] {
   color: var(--color-text);
-}
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-}
-.banner p {
-  margin: 0;
-  font-size: 0.875rem;
 }
 .banner-title {
   font-weight: 600;
@@ -229,11 +199,6 @@
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--color-text-secondary);
-}
-.contents {
-  border: 0;
-  background: var(--color-surface-2);
-  box-shadow: none;
 }
 .contents ul {
   display: grid;

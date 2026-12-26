@@ -57,6 +57,7 @@ export function supportParticipantDetailFixture() {
     return_refund_release_due_at: null,
     return_condition_disputed_at: null,
     remedy: null,
+    returnEnding: null,
     customerRemedyStatus: null,
     case_presentation: "decision-pending",
   };

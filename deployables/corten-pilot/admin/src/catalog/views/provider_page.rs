@@ -52,7 +52,7 @@ pub struct ProviderRefusalId;
 pub fn ProviderRefusal<'a>(errors: &'a Errors) -> impl Patch {
     html! {
         <div class={Notice} id={ProviderRefusalId}>
-            <FormAlert errors={errors} emphasis={AlertEmphasis::Outline} />
+            <FormAlert errors={errors} emphasis={AlertEmphasis::Soft} />
         </div>
     }
 }

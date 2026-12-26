@@ -171,7 +171,7 @@
 //   the support operations page's deadline words as deadline.* and not_applicable, and
 //   support.participantAttempt.* as attempt.*; the evidence and response types' dashes as underscores),
 //   and the list page's: supportRequestListPage.* as list.*, customerRemedyStatus.* as remedy.*,
-//   returnShipping.* as shipping.*, attachments.* as attachments.*, the support operations page's
+//   returnShipping.* as shipping.*, returnEnding.* as ending.*, attachments.* as attachments.*, the support operations page's
 //   resolution words as resolution.*, and support.routes.marketplace.accountSupport.* as list_route.*.
 // - marketplace/locales/repricing.en.json: the Seller Desk repricing page's English catalog
 //   (pricing.features.repricingPolicies.ui.{shared,policyList,editor,activity}.* as shared.*, list.*,
@@ -1896,6 +1896,7 @@ const outputs = [
             ["support.features.supportRequests.ui.supportRequestListPage.", "list"],
             ["support.features.supportRequests.ui.customerRemedyStatus.", "remedy"],
             ["support.features.supportRequests.ui.returnShipping.", "shipping"],
+            ["support.features.supportRequests.ui.returnEnding.", "ending"],
             // `_many` ends a plural form's name in a Corten catalog, so this one message is renamed.
             ["support.features.supportRequests.ui.attachments.tooMany", "attachments.over_count"],
             ["support.features.supportRequests.ui.attachments.", "attachments"],

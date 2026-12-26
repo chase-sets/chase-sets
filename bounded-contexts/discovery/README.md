@@ -103,6 +103,34 @@ directions, with catalog item identity as the deterministic keyset tie-breaker; 
 Listing count is intentionally not a secondary Relevance key. Commercial intent is expressed through explicit price,
 availability, and market-activity Filters or Sort Orders while lexical and semantic match quality remains stable.
 
+## Search Filter Indexes
+
+Search finds the items that hold a selected field or reference value through two expression indexes on
+`discovery_search_items`. `discovery_search_facet_tokens` turns a filter-value column into one text per stored id and
+value pair, and every statement of a search asks, once per field or reference group, whether those texts overlap the
+texts of the selected pairs. An index entry has a size limit, so the function leaves out a text longer than 512
+characters; a group with a selected value that long compares the stored elements themselves. Dimension groups always
+compare the stored elements and have no such index. The function is part of the boot schema. It declares the measured
+planner cost of a call, well above the default, so the planner asks an index for the matching rows where it can. A
+ledgered migration builds the indexes concurrently, and a second one analyzes the table so the planner knows how common
+each text is.
+
+Results do not depend on the indexes. Without them, or while one is still being built or was left invalid by an
+interrupted build, PostgreSQL evaluates the same condition row by row; a bootstrap retry drops an invalid index and
+builds it again. Earlier code ignores the function and the indexes, so a rollback can leave them in place. The texts the
+function returns must never change while an index holds them: a different encoding needs a new function and new
+indexes.
+
+A Search Index rebuild copies the indexes to the table it swaps in, but not their statistics. Until that table is
+analyzed, the planner may read through an index where walking the sort order is cheaper, so run
+`ANALYZE discovery_search_items` after a rebuild instead of waiting for autovacuum.
+
+A rebuild that began before the migration created the indexes swaps in a table without them. Search stays correct but
+reads every candidate row. Delete the ledger rows of both migrations, `20261226_discovery_search_facet_token_indexes`
+and `20261226_discovery_search_facet_token_statistics`, and run the schema bootstrap again: it builds the indexes on
+the serving table and then analyzes it. With only the first row deleted the indexes come back without statistics, until
+`ANALYZE discovery_search_items` runs.
+
 ## Search Index Rebuild
 
 Projection Operations invokes the Search Index rebuild through Discovery's projection-group reset adapter. Discovery

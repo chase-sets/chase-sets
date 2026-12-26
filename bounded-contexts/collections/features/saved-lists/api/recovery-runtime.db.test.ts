@@ -39,7 +39,7 @@ const draft = { product, trackedQuantity: 2, sourceSurface: "search" as const };
 const destination = {
   kind: "new" as const,
   listId: "svl_01K0A000000000000000000001" as never,
-  createCommandId: "slc_recovery_create" as never,
+  createCommandId: "slc_01K0A000000000000000000001" as never,
   title: "Recovery",
 };
 let pools: Readonly<Record<"collections", PgTransactionalPool>>;

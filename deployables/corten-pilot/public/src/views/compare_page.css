@@ -74,8 +74,9 @@
   gap: var(--space-3);
   min-width: 0;
   padding: var(--space-4);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: var(--color-surface-2);
+  background: var(--color-surface);
 }
 @media (--md) {
   .card {
@@ -93,60 +94,6 @@
   align-items: center;
   gap: var(--space-2);
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font: 600 0.875rem/1.25 var(--font-body);
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.primary {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover {
-    background: var(--color-primary-hover);
-  }
-}
-.secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
-  box-shadow: var(--shadow-sm);
-}
-@media (hover: hover) {
-  .secondary:hover {
-    border-color: var(--color-border-strong);
-  }
-}
-.small {
-  font-size: 0.75rem;
-}
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--color-info-soft);
-  color: var(--color-info);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.kept {
-  display: inline-flex;
-  padding: 0.125rem var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--color-success);
-  color: var(--color-primary-foreground);
-  font-weight: 600;
-}
 .table-box {
   overflow-x: auto;
   border: 1px solid var(--color-border);
@@ -158,10 +105,37 @@
   border-collapse: collapse;
   font-size: 0.875rem;
 }
-/* The comparison's long cells keep a readable width and scroll in their box on a phone; the
-   calculator's four short columns fit the screen, so every marketplace is in view. */
-.wordy {
-  min-width: 36rem;
+/* The comparison's long cells keep a readable width side by side. On a phone each row stacks
+   instead: the topic, then each marketplace's answer under its name, so nothing scrolls sideways.
+   The calculator's four short columns fit the screen, in smaller type on the smallest phones. */
+@media (width >= 40rem) {
+  .wordy {
+    min-width: 36rem;
+  }
+}
+@media (width < 40rem) {
+  .wordy thead {
+    display: none;
+  }
+  .wordy tbody tr {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+  }
+  .wordy tbody :is(th, td) {
+    display: block;
+    padding: 0;
+  }
+  .wordy tbody th {
+    font-size: 1rem;
+  }
+  .wordy td::before {
+    display: block;
+    color: var(--color-text-secondary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    content: attr(data-label);
+  }
 }
 .caption {
   padding: var(--space-3) var(--space-3) 0;
@@ -198,6 +172,10 @@
 .table tbody th {
   font-weight: 600;
 }
+/* The amount we lead with is as large as the two it is compared with. */
+.kept {
+  font-size: inherit;
+}
 .calculator {
   display: grid;
   gap: var(--space-3);
@@ -217,7 +195,7 @@
   padding: var(--space-2) var(--space-4);
   border: 1px solid var(--color-input);
   border-radius: var(--radius-md);
-  background: var(--color-surface-2);
+  background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
 }
@@ -241,6 +219,22 @@
   .results .table th,
   .results .table td {
     padding-inline: 0.375rem;
+  }
+}
+@media (width < 22.5rem) {
+  /* The smallest phones: all three marketplaces stay in view for an ordinary sale. */
+  .results .table {
+    font-size: 0.75rem;
+  }
+  .results .table th,
+  .results .table td {
+    padding-inline: 0.25rem;
+  }
+  .results .table thead th:first-child {
+    white-space: normal;
+  }
+  .results .kept {
+    padding-inline: var(--space-1);
   }
 }
 .group {

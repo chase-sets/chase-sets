@@ -12,6 +12,7 @@ import {
   getPendingPaymentOrderPastDeadline,
   getPurchase,
   getSale,
+  listAcceptedOfferOrders,
   listOrdersPastPaymentDeadline,
   listPendingPaymentOrdersPastDeadline,
   listPurchases,
@@ -207,6 +208,97 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     expect(detail?.item_titles).toEqual(["Charizard", "Blastoise"]);
   });
 
+  it("answers a purchase without the seller's fees, earnings, stock holds or ship-from address", async () => {
+    const db = pools.ordering;
+    await insertOrderPage(db, { orderId: "ord_1", buyerAccountId: "acc_buyer", sellerAccountId: "acc_seller" });
+    await insertOrderLine(db, { orderId: "ord_1", lineId: "line_1", lineIndex: 0, itemTitle: "Charizard" });
+    await db.query(
+      `UPDATE ordering_order_pages
+       SET shipping_origin_snapshot = '{"name":"Seller","line1":"2 Main St"}'::jsonb, terms_schedule_id = 'cts_1'`,
+    );
+    await db.query(
+      `INSERT INTO ordering_order_hold_pages (hold_id, order_id, seller_account_id, inventory_item_id, quantity, status)
+       VALUES ('hld_1', 'ord_1', 'acc_seller', 'inv_1', 1, 'active')`,
+    );
+
+    const purchase = await getPurchase(db, "ord_1", "acc_buyer");
+    const listed = (await listPurchases(db, { buyerAccountId: "acc_buyer" })).items[0];
+
+    // Every field a buyer is answered. A new column reaches buyers only once it is added here.
+    const listedFields = [
+      "buyer_account_id",
+      "buyer_display_name",
+      "cancellation_reason",
+      "cancellation_unavailable_reason",
+      "cancelled_at",
+      "created_at",
+      "display_reference",
+      "item_subtotal_amount",
+      "item_titles",
+      "line_count",
+      "order_id",
+      "payment_deadline_at",
+      "payment_deadline_policy",
+      "pending_payment_at",
+      "protection_amount",
+      "protection_overage_amount",
+      "ready_for_fulfillment_at",
+      "sales_tax_amount",
+      "self_service_cancellation_available",
+      "seller_account_id",
+      "seller_display_name",
+      "shipping_base_amount",
+      "shipping_charge_amount",
+      "shipping_destination_snapshot",
+      "shipping_discount_amount",
+      "shipping_option",
+      "shipping_overage_amount",
+      "source_reference_id",
+      "source_type",
+      "status",
+      "tax_jurisdiction_country",
+      "tax_jurisdiction_state",
+      "tax_provider_name",
+      "tax_provider_quote_reference",
+      "tax_quoted_at",
+      "tax_rate_bps",
+      "taxable_amount",
+      "total_amount",
+      "total_quantity",
+      "updated_at",
+    ];
+    expect(Object.keys(listed ?? {}).sort()).toEqual(listedFields);
+    expect(Object.keys(purchase ?? {}).sort()).toEqual(
+      [...listedFields, "lines", "money_timeline", "payment_id"].sort(),
+    );
+    expect(Object.keys(purchase?.lines[0] ?? {}).sort()).toEqual([
+      "catalog_catalog_item_id",
+      "inventory_item_id",
+      "item_subtitle",
+      "item_title",
+      "line_id",
+      "line_total_amount",
+      "listing_evidence_gallery",
+      "listing_id",
+      "product_id",
+      "product_summary",
+      "quantity",
+      "selected_options",
+      "unit_price_amount",
+    ]);
+
+    // The seller still reads all of it.
+    await expect(getSale(db, "ord_1", "acc_seller")).resolves.toMatchObject({
+      marketplace_sales_fee_amount: "2.00",
+      seller_net_amount: "18.00",
+      seller_payout_amount: "22.99",
+      terms_schedule_id: "cts_1",
+      shipping_origin_snapshot: { line1: "2 Main St" },
+      inventory_holds: [{ hold_id: "hld_1" }],
+      lines: [{ marketplace_sales_fee_total_amount: "1.00", seller_net_total_amount: "9.00" }],
+    });
+  });
+
   it("returns an empty item_titles array for an order with no lines yet", async () => {
     await insertOrderPage(pools.ordering, {
       orderId: "ord_2",
@@ -238,21 +330,87 @@ describeDb("ordering order read-model queries against live Postgres", () => {
           const purchase = await getPurchase(pools.ordering, orderId, "acc_buyer");
           return [
             orderId,
-            [purchase?.self_service_cancellation_available, purchase?.cancellation_unavailable_reason],
+            [
+              purchase?.self_service_cancellation_available,
+              purchase?.cancellation_unavailable_reason,
+              purchase?.payment_id,
+            ],
           ] as const;
         }),
       ),
     );
 
     expect(phases).toEqual({
-      ord_unpaid: [true, null],
-      ord_paying: [false, "payment-unresolved"],
-      ord_failed: [true, null],
+      ord_unpaid: [true, null, null],
+      ord_paying: [false, "payment-unresolved", "pay_open"],
+      ord_failed: [true, null, "pay_failed"],
     });
     const listed = await listPurchases(pools.ordering, { buyerAccountId: "acc_buyer" });
     expect(listed.items.find((item) => item.order_id === "ord_paying")?.cancellation_unavailable_reason).toBe(
       "payment-unresolved",
     );
+  });
+
+  it("names the one order each of the buyer's accepted offers became", async () => {
+    const db = pools.ordering;
+    const accept = (offerId: string, listingId: string, batchId: string | null = null, buyerAccountId = "acc_buyer") =>
+      db.query(
+        `INSERT INTO ordering_offer_acceptance_inputs (
+           offer_id, buyer_account_id, seller_account_id, listing_id, inventory_item_id, listing_version,
+           catalog_catalog_item_id, product_id, item_title, price_amount, marketplace_sales_fee_unit_amount,
+           seller_net_unit_amount, terms_resolved_at, fee_quote_fingerprint, listing_evidence_policy_hash,
+           listing_evidence_snapshot, quantity_requested, acceptance_batch_id, accepted_at, updated_at
+         ) VALUES ($1, $2, 'acc_seller', $3, 'inv_1', 1, 'cat_1', 'cat_1::', 'Charizard', '10.00', '1.00', '9.00',
+           now(), 'fee_1', 'policy_1', '{}'::jsonb, 1, $4, now(), now())`,
+        [offerId, buyerAccountId, listingId, batchId],
+      );
+    const order = async (
+      orderId: string,
+      sourceReferenceId: string,
+      listingId: string,
+      buyerAccountId = "acc_buyer",
+    ) => {
+      await insertOrderPage(db, { orderId, buyerAccountId, sellerAccountId: "acc_seller" });
+      await db.query(
+        `UPDATE ordering_order_pages
+         SET source_type = 'offer-acceptance', source_reference_id = $2
+         WHERE order_id = $1`,
+        [orderId, sourceReferenceId],
+      );
+      await insertOrderLine(db, { orderId, lineId: `line_${orderId}`, lineIndex: 0, itemTitle: "Charizard" });
+      await db.query(`UPDATE ordering_order_line_pages SET listing_id = $2 WHERE order_id = $1`, [orderId, listingId]);
+    };
+
+    await accept("off_single", "lst_single");
+    await order("ord_single", "off_single", "lst_single");
+    await accept("off_batch_a", "lst_a", "bat_1");
+    await accept("off_batch_b", "lst_b", "bat_1");
+    await accept("off_batch_other", "lst_a", "bat_1", "acc_other");
+    await order("ord_batch_a", "bat_1", "lst_a");
+    await order("ord_batch_b", "bat_1", "lst_b");
+    await order("ord_batch_other", "bat_1", "lst_a", "acc_other");
+    await accept("off_waiting", "lst_waiting");
+    await accept("off_unclear", "lst_unclear", "bat_2");
+    await order("ord_unclear_1", "bat_2", "lst_unclear");
+    await order("ord_unclear_2", "bat_2", "lst_unclear");
+
+    const offerIds = [
+      "off_single",
+      "off_batch_a",
+      "off_batch_b",
+      "off_batch_other",
+      "off_waiting",
+      "off_unclear",
+      "off_missing",
+    ];
+    await expect(listAcceptedOfferOrders(db, { buyerAccountId: "acc_buyer", offerIds })).resolves.toEqual([
+      { offer_id: "off_batch_a", order_id: "ord_batch_a" },
+      { offer_id: "off_batch_b", order_id: "ord_batch_b" },
+      { offer_id: "off_single", order_id: "ord_single" },
+    ]);
+    await expect(listAcceptedOfferOrders(db, { buyerAccountId: "acc_other", offerIds })).resolves.toEqual([
+      { offer_id: "off_batch_other", order_id: "ord_batch_other" },
+    ]);
   });
 
   it("also surfaces item_titles on the seller-facing sale read model", async () => {

@@ -489,10 +489,10 @@ export const pricingEnglishTranslations = {
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.no.live.asks": "No live asks",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.price.unavailable": "Price unavailable",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.sell.through": "{rate} sell-through (30 days)",
-  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.buy.or.sell": "Buy or sell this item",
+  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.buy.or.sell": "Follow this item",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.view.active.listings": "View active listings",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.create.a.price.alert": "Create a price alert",
-  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.sell.yours": "Sell yours",
+  "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.sell.yours": "See it on the marketplace",
   "pricing.features.recommendations.api.route.approved.prices.required":
     "Reload the page, check the prices, then apply again.",
   "pricing.features.recommendations.api.route.authentication.context.missing": "Authentication context missing.",

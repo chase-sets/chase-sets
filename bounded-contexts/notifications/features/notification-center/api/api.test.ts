@@ -1,5 +1,7 @@
+import { createHmac } from "node:crypto";
+import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
 import { Hono } from "hono";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildNotificationsApi, buildNotificationsProviderWebhookApi, type NotificationsApiEnv } from "../../../api";
 import type { NotificationsServices } from "./services";
 
@@ -347,5 +349,129 @@ describe("notifications api", () => {
       contentType: "application/json",
     });
     expect(services.emailMessages.recordProviderEvent).toHaveBeenCalledWith(event);
+  });
+});
+
+describe("what a request must say", () => {
+  function feedAndPreferences() {
+    const feed = { listWebNotifications: vi.fn(async () => []), countUnreadWebNotifications: vi.fn(async () => 0) };
+    const preferences = {
+      setPreference: vi.fn(async (input: { key: string; enabled: boolean }) => ({
+        key: input.key,
+        enabled: input.enabled,
+      })),
+    };
+    return { feed, preferences, app: buildApp({ feed, preferences } as unknown as NotificationsServices) };
+  }
+
+  it.each(["limit=ten", "offset=ten", "limit=NaN", "offset=1e30"])("refuses a page asked for as %s", async (query) => {
+    const { app, feed } = feedAndPreferences();
+    const response = await app.request(`/api/notifications/center?${query}`);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: "invalid_query", message: "The limit and the offset must be numbers." },
+    });
+    expect(feed.listWebNotifications).not.toHaveBeenCalled();
+  });
+
+  it("reads the page the notifications page asks for", async () => {
+    const { app, feed } = feedAndPreferences();
+    expect((await app.request("/api/notifications/center?limit=25&includeRead=true")).status).toBe(200);
+    expect(feed.listWebNotifications).toHaveBeenCalledWith({
+      accountId: "acc_1",
+      includeRead: true,
+      limit: 25,
+      offset: 0,
+    });
+  });
+
+  it.each(["", '{"enabled":tr', "enabled=true", "null", "[]", "{}", '{"enabled":"false"}', '{"enabled":null}'])(
+    "changes no preference for the body %j",
+    async (body) => {
+      const { app, preferences } = feedAndPreferences();
+      const response = await app.request("/api/notifications/preferences/web", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: {
+          code: "invalid_request",
+          message: "The request body does not say whether the preference is on.",
+        },
+      });
+      expect(preferences.setPreference).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("the address a mobile message callback was signed for", () => {
+  const path = "/api/notifications/provider/mobile-messaging/webhooks?deliveryId=delivery_1";
+  const authToken = "fixture-token";
+  const fields = { MessageSid: "SM123", MessageStatus: "delivered" };
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  async function send(
+    trust: boolean,
+    signedFor: string,
+    headers: Record<string, string>,
+    requested = "http://api.chasesets.example",
+  ) {
+    vi.stubEnv("CHASE_SETS_TRUST_FORWARDED_HEADERS", String(trust));
+    const recordProviderEvent = vi.fn(async () => ({ recorded: true }));
+    const app = new Hono();
+    app.route(
+      "/api/notifications/provider",
+      buildNotificationsProviderWebhookApi({
+        mobileMessageWebhookGateway: createTwilioMessagingWebhookGateway({ authToken }),
+        mobileMessages: { recordProviderEvent },
+      } as unknown as NotificationsServices),
+    );
+    const signed = `${signedFor}${path}MessageSid${fields.MessageSid}MessageStatus${fields.MessageStatus}`;
+    const response = await app.request(`${requested}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-Twilio-Signature": createHmac("sha1", authToken).update(signed).digest("base64"),
+        ...headers,
+      },
+      body: new URLSearchParams(fields).toString(),
+    });
+    return { status: response.status, recorded: recordProviderEvent.mock.calls.length };
+  }
+
+  it("accepts a callback signed for the public https address when the proxy ended TLS", async () => {
+    const headers = { Host: "api.chasesets.example", "X-Forwarded-Proto": "https" };
+    expect(await send(true, "https://api.chasesets.example", headers)).toEqual({ status: 200, recorded: 1 });
+    expect(await send(false, "https://api.chasesets.example", headers)).toEqual({ status: 200, recorded: 1 });
+  });
+
+  it("takes the public host from the proxy only when it is trusted", async () => {
+    const headers = {
+      Host: "api.internal.example",
+      "X-Forwarded-Host": "api.chasesets.example",
+      "X-Forwarded-Proto": "https",
+    };
+    const requested = "http://api.internal.example";
+    expect(await send(true, "https://api.chasesets.example", headers, requested)).toEqual({ status: 200, recorded: 1 });
+    expect(await send(false, "https://api.chasesets.example", headers, requested)).toEqual({
+      status: 400,
+      recorded: 0,
+    });
+  });
+
+  it("refuses a callback signed for another address", async () => {
+    const headers = { Host: "api.chasesets.example", "X-Forwarded-Proto": "https" };
+    expect(await send(true, "https://elsewhere.example", headers)).toEqual({ status: 400, recorded: 0 });
+    expect(await send(true, "http://api.chasesets.example", headers)).toEqual({ status: 400, recorded: 0 });
+  });
+
+  it("keeps plain http for a local address", async () => {
+    expect(await send(false, "http://localhost:8787", {}, "http://localhost:8787")).toEqual({
+      status: 200,
+      recorded: 1,
+    });
   });
 });

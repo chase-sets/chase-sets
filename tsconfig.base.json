@@ -669,9 +669,6 @@
       "@chase-sets/payments/server": [
         "./bounded-contexts/payments/server.ts"
       ],
-      "@chase-sets/payments/web": [
-        "./bounded-contexts/payments/web.ts"
-      ],
       "@chase-sets/platform-operations": [
         "./bounded-contexts/platform-operations/index.ts"
       ],
@@ -827,6 +824,9 @@
       ],
       "@chase-sets/platform-runtime/native-recovery-health": [
         "./infrastructure/platform-runtime/native-recovery-health.ts"
+      ],
+      "@chase-sets/platform-runtime/outbound-destination": [
+        "./infrastructure/platform-runtime/outbound-destination.ts"
       ],
       "@chase-sets/platform-runtime/portable-client": [
         "./infrastructure/platform-runtime/portable-client.ts"

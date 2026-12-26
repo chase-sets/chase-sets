@@ -7,6 +7,7 @@ import {
 import {
   createPostgresAggregateSnapshotStore,
   createPostgresEventStore,
+  PgTransactionRolledBackError,
   withPgTransaction,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
@@ -161,23 +162,30 @@ describeDb("aggregate snapshots of commands run by a projection handler", () => 
     await expectOnlyCommittedStateSaved();
   });
 
-  it.each([
-    [
-      "a refused nested COMMIT",
-      (db: PgTransactionalPool) =>
-        withPgTransaction(db, async (client) => {
-          await client.query("SELECT 1 / 0").catch(() => undefined);
-        }).catch(() => undefined),
-    ],
-    ["ABORT", (db: PgTransactionalPool) => db.query("ABORT")],
-  ])("saves nothing when %s undoes the whole transaction and the handler goes on", async (_label, undo) => {
+  it("saves nothing when ABORT undoes the whole transaction and the handler goes on", async () => {
     await createIncrement(pools.ordering)(10);
     await inHandler(async (db) => {
       await createIncrement(db)(1);
-      await undo(db);
+      await db.query("ABORT");
     });
 
     await expectOnlyCommittedStateSaved();
+  });
+
+  it("keeps the handler's command when only a nested transaction is refused at COMMIT", async () => {
+    await createIncrement(pools.ordering)(10);
+    await inHandler(async (db) => {
+      await createIncrement(db)(1);
+      await expect(
+        withPgTransaction(db, async (client) => {
+          await client.query("SELECT 1 / 0").catch(() => undefined);
+        }),
+      ).rejects.toBeInstanceOf(PgTransactionRolledBackError);
+    });
+
+    expect(await eventCount()).toBe(2);
+    await createIncrement(pools.ordering)(5);
+    await vi.waitFor(async () => expect(await snapshots()).toEqual([{ stream_version: "3", state: 16 }]));
   });
 
   it("runs one save per stream at a time, also after the commits of successive handlers", async () => {
@@ -212,12 +220,14 @@ describeDb("aggregate snapshots of commands run by a projection handler", () => 
     expect(onSnapshotWriteFailed).not.toHaveBeenCalled();
   });
 
-  it("saves nothing when COMMIT ends an already failed transaction", async () => {
+  it("refuses the handler and saves nothing when COMMIT ends an already failed transaction", async () => {
     await createIncrement(pools.ordering)(10);
-    await inHandler(async (db) => {
-      await createIncrement(db)(1);
-      await db.query("SELECT 1 / 0").catch(() => undefined);
-    });
+    await expect(
+      inHandler(async (db) => {
+        await createIncrement(db)(1);
+        await db.query("SELECT 1 / 0").catch(() => undefined);
+      }),
+    ).rejects.toBeInstanceOf(PgTransactionRolledBackError);
 
     await expectOnlyCommittedStateSaved();
   });

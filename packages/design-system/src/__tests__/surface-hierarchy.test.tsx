@@ -742,54 +742,54 @@ describe("Surface elevation guard", () => {
     console.info("Surface candidate/bypass", JSON.stringify({ name, clause: "bare elevation", bare: 1, explicit: 0 }));
   });
 
-  it.each([
-    ["payments root #8272", "bounded-contexts/payments/features/payments/ui/account-payment/account-payment-page.tsx"],
-    ["design-system emitter #8273", "packages/design-system/src/components/checkout/status.tsx"],
-  ])("restores exactly the owned historical omission: %s", (name, file) => {
-    const absolute = path.join(repositoryRoot(), file!);
-    const source = ts.createSourceFile(
-      absolute,
-      fs.readFileSync(absolute, "utf8"),
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TSX,
-    );
-    const discovery = productionCardEmitters();
-    let removed: ts.JsxAttribute | undefined;
-    function visit(node: ts.Node) {
-      if (
-        !removed &&
-        (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
-        ts.isIdentifier(node.tagName) &&
-        discovery.resolveLocal(source, node.tagName.text) === discovery.surface
-      ) {
-        removed = node.attributes.properties.find(
-          (attribute): attribute is ts.JsxAttribute =>
-            ts.isJsxAttribute(attribute) && attribute.name.getText(source) === "elevation",
-        );
+  it.each([["design-system emitter #8273", "packages/design-system/src/components/checkout/status.tsx"]])(
+    "restores exactly the owned historical omission: %s",
+    (name, file) => {
+      const absolute = path.join(repositoryRoot(), file!);
+      const source = ts.createSourceFile(
+        absolute,
+        fs.readFileSync(absolute, "utf8"),
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.TSX,
+      );
+      const discovery = productionCardEmitters();
+      let removed: ts.JsxAttribute | undefined;
+      function visit(node: ts.Node) {
+        if (
+          !removed &&
+          (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+          ts.isIdentifier(node.tagName) &&
+          discovery.resolveLocal(source, node.tagName.text) === discovery.surface
+        ) {
+          removed = node.attributes.properties.find(
+            (attribute): attribute is ts.JsxAttribute =>
+              ts.isJsxAttribute(attribute) && attribute.name.getText(source) === "elevation",
+          );
+        }
+        ts.forEachChild(node, visit);
       }
-      ts.forEachChild(node, visit);
-    }
-    visit(source);
-    expect(removed).toBeDefined();
-    const green = directCardRoots(source, discovery, discovery.surface);
-    expect(green.filter((root) => !root.explicit)).toEqual([]);
-    const attribute = removed!;
-    const mutant =
-      source.text.slice(0, attribute.getStart(source)) +
-      source.text.slice(attribute.getStart(source), attribute.end).replace(/[^\r\n]/g, " ") +
-      source.text.slice(attribute.end);
-    const red = directCardRoots(
-      ts.createSourceFile(absolute, mutant, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX),
-      discovery,
-      discovery.surface,
-    );
-    expect(red).toEqual(green.map((root, index) => (index === 0 ? { ...root, explicit: false } : root)));
-    console.info(
-      "Surface historical mutant",
-      JSON.stringify({ name, violation: red.filter((root) => !root.explicit), restored: 0 }),
-    );
-  });
+      visit(source);
+      expect(removed).toBeDefined();
+      const green = directCardRoots(source, discovery, discovery.surface);
+      expect(green.filter((root) => !root.explicit)).toEqual([]);
+      const attribute = removed!;
+      const mutant =
+        source.text.slice(0, attribute.getStart(source)) +
+        source.text.slice(attribute.getStart(source), attribute.end).replace(/[^\r\n]/g, " ") +
+        source.text.slice(attribute.end);
+      const red = directCardRoots(
+        ts.createSourceFile(absolute, mutant, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX),
+        discovery,
+        discovery.surface,
+      );
+      expect(red).toEqual(green.map((root, index) => (index === 0 ? { ...root, explicit: false } : root)));
+      console.info(
+        "Surface historical mutant",
+        JSON.stringify({ name, violation: red.filter((root) => !root.explicit), restored: 0 }),
+      );
+    },
+  );
 });
 
 describe("surface hierarchy", () => {

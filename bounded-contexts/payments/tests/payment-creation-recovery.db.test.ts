@@ -200,8 +200,20 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     reply = (request: CreateRequest): Response | Promise<Response> => session(request),
     token = () => Response.json({ payment_method_preview: { type: "card" } }),
     lookup = () => Response.json({ data: [] }),
+    listSessions = () => {
+      throw new Error("Unexpected Session list");
+    },
     readSession = () => {
       throw new Error("Unexpected Session read");
+    },
+    readIntent = () => {
+      throw new Error("Unexpected PaymentIntent read");
+    },
+    cancelIntent = () => {
+      throw new Error("Unexpected PaymentIntent cancellation");
+    },
+    retrySession = () => {
+      throw new Error("Unexpected retried Session request");
     },
     loopback,
     balanceCreditResolver = wallet(),
@@ -214,7 +226,11 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     reply?: (request: CreateRequest) => Response | Promise<Response>;
     token?: () => Response | Promise<Response>;
     lookup?: () => Response | Promise<Response>;
+    listSessions?: (query: URLSearchParams) => Response | Promise<Response>;
     readSession?: () => Response | Promise<Response>;
+    readIntent?: () => Response | Promise<Response>;
+    cancelIntent?: () => Response | Promise<Response>;
+    retrySession?: (id: string, expire: boolean) => Response | Promise<Response>;
     loopback?: string;
     balanceCreditResolver?: BalanceCreditResolver;
     db?: PgTransactionalPool;
@@ -229,7 +245,14 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       if (url.endsWith("/customers")) return Response.json({ id: "cus_synthetic_creation" });
       if (url.includes("/confirmation_tokens/")) return token();
       if (url.includes("/payment_intents/search")) return lookup();
+      if (init.method === "GET" && url.includes("/checkout/sessions?")) return listSessions(new URL(url).searchParams);
       if (init.method === "GET" && url.endsWith("/checkout/sessions/cs_synthetic_creation")) return readSession();
+      if (init.method === "GET" && url.endsWith("/payment_intents/pi_syntheticCreation")) return readIntent();
+      if (url.endsWith("/payment_intents/pi_syntheticCreation/cancel")) return cancelIntent();
+      const retried = /\/checkout\/sessions\/(cs_synthetic_retry_\d+)(\/expire)?$/.exec(url);
+      if (retried) return retrySession(retried[1]!, Boolean(retried[2]));
+      if (init.method === "GET" && url.endsWith("/charges/ch_synthetic_refunded"))
+        return Response.json({ id: "ch_synthetic_refunded", refunded: true, amount_refunded: 15_00 });
       if (init.method !== "POST") throw new Error("Unexpected provider read");
       const body = String(init.body);
       const request = { body, key: new Headers(init.headers).get("Idempotency-Key"), form: new URLSearchParams(body) };
@@ -315,13 +338,33 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       confirmationExperience: "off-session-token",
       readiness: "ready",
     });
-  function signedCapture(id: string) {
+  function signedCapture(id: string, charge?: string) {
     const at = Math.floor(Date.now() / 1000);
     const rawBody = JSON.stringify({
       id: "evt_synthetic_capture",
       created: at,
       type: "payment_intent.succeeded",
-      data: { object: { ...intent(id, "succeeded"), object: "payment_intent", amount: 15_00, currency: "usd" } },
+      data: {
+        object: {
+          ...intent(id, "succeeded"),
+          object: "payment_intent",
+          amount: 15_00,
+          currency: "usd",
+          ...(charge ? { latest_charge: charge } : {}),
+        },
+      },
+    });
+    const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
+    return { rawBody, signatureHeader: `t=${at},v1=${digest}` };
+  }
+
+  function signedDecline(id: string, ref: string) {
+    const at = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_synthetic_decline",
+      created: at,
+      type: "payment_intent.payment_failed",
+      data: { object: { ...intent(id, "requires_payment_method", ref), object: "payment_intent" } },
     });
     const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
     return { rawBody, signatureHeader: `t=${at},v1=${digest}` };
@@ -552,6 +595,63 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         });
       }
       expect(posts).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["open", { status: "open", payment_status: "unpaid" }, true],
+    ["paid", { status: "complete", payment_status: "paid" }, true],
+    ["expired", { status: "expired", payment_status: "unpaid" }, true],
+    ["paid with another amount", { status: "complete", payment_status: "paid", amount_total: 1 }, false],
+    ["missing", null, false],
+    ["unreadable", "error", false],
+  ] as const)(
+    "looks up a Checkout Session whose reply was lost once it cannot be sent again: %s",
+    async (_, held, joins) => {
+      const lists: URLSearchParams[] = [];
+      const found = async () => ({
+        id: "cs_synthetic_creation",
+        object: "checkout.session",
+        amount_total: Number(posts[0]!.form.get("line_items[0][price_data][unit_amount]")),
+        currency: posts[0]!.form.get("line_items[0][price_data][currency]"),
+        metadata: { payment_id: await original() },
+        ...(typeof held === "object" ? held : {}),
+      });
+      const { input, posts, services, scan } = fixture({
+        reply: () => {
+          throw new Error("synthetic accepted, reply lost");
+        },
+        listSessions: async (query) => {
+          lists.push(query);
+          if (held === "error") return Response.json({ error: { message: "synthetic outage" } }, { status: 500 });
+          return Response.json({ data: held ? [await found()] : [], has_more: false });
+        },
+        readSession: async () => Response.json(await found()),
+      });
+      await expect(services.createAccountPayment(await input(), context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      const id = await original();
+      const requestedAt = Date.parse(
+        ((await paymentEvents(id))[0]!.payload as { providerRequestedAt: string }).providerRequestedAt,
+      );
+      await expireClaim();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 901_000);
+      try {
+        await scan();
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(posts).toHaveLength(1);
+      expect(Number(lists[0]?.get("created[gte]")) * 1000).toBeLessThan(requestedAt);
+      expect(Number(lists[0]?.get("created[lte]")) * 1000).toBeGreaterThan(requestedAt + 900_000);
+      const captures = held && typeof held === "object" && held.payment_status === "paid" ? [captured] : [];
+      expect(await history(id)).toEqual(joins ? [created, attached, published, ...captures] : [created]);
+      if (joins) {
+        const [, { payload }] = (await paymentEvents(id)) as [unknown, { payload: unknown }];
+        expect(payload).toMatchObject({ processorPaymentReference: "cs_synthetic_creation" });
+      } else await expectFundedHold(id);
     },
   );
 
@@ -1004,6 +1104,402 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     expect(await hold(id)).toMatchObject({ status: "released", release_reason: "payment-captured" });
     expect((await walletEvents()).filter((event) => event.payload.direction === "debit")).toHaveLength(1);
     expect(posts).toHaveLength(1);
+  });
+
+  it("attaches a captured payment it looked up only for the amount asked for", async () => {
+    let received = 1;
+    const { input, posts, services, scan } = fixture({
+      reply: () => {
+        throw new Error("synthetic lost response");
+      },
+      lookup: async () =>
+        Response.json({ data: [{ ...intent(id, "succeeded"), amount_received: received, currency: "usd" }] }),
+    });
+    await expect(services.createAccountPayment({ ...(await input()), ...newCard }, context)).rejects.toMatchObject({
+      code: "payment_start_ambiguous",
+    });
+    const id = await original();
+    await expireClaim();
+    await scan();
+    expect(await history(id)).toEqual([created]);
+    await expect(services.processWebhook(signedCapture(id, "ch_synthetic_refunded"), context)).resolves.toMatchObject({
+      ignored: true,
+      failure_class: "handler-failure",
+    });
+    expect(await history(id)).toEqual([created]);
+
+    received = Number(posts[0]!.form.get("amount"));
+    await expireClaim();
+    await scan();
+    expect(await history(id)).toEqual([created, attached, published, captured]);
+  });
+
+  it.each(["alone", "after another payment started"] as const)("captures a declined payment %s", async (scenario) => {
+    const failed = "payments.payment-failed";
+    let declinedStatus = "requires_payment_method";
+    const declinedIntent = () => Response.json({ id: "pi_syntheticCreation", status: declinedStatus });
+    const { input, posts, services } = fixture({
+      reply: (request) =>
+        Response.json(
+          intent(
+            request.form.get("metadata[payment_id]")!,
+            "processing",
+            posts.length === 1 ? "pi_syntheticCreation" : "pi_syntheticNext",
+          ),
+        ),
+      readIntent: declinedIntent,
+      cancelIntent: () => {
+        declinedStatus = "canceled";
+        return declinedIntent();
+      },
+    });
+    const reservations = async () =>
+      (
+        await pools.payments.query<{ payment_id: string; status: string }>(
+          "SELECT payment_id, status FROM payments_payment_creation_reservations ORDER BY created_at, payment_id",
+        )
+      ).rows;
+    const request = { ...(await input("0.00")), ...newCard };
+    const { payment_id: id } = await services.createAccountPayment(request, context);
+    await expect(services.processWebhook(signedDecline(id, "pi_syntheticCreation"), context)).resolves.toMatchObject({
+      ignored: false,
+    });
+    await projectPayment(id);
+    expect(await reservations()).toEqual([{ payment_id: id, status: "failed" }]);
+
+    if (scenario === "alone") {
+      await expect(services.processWebhook(signedCapture(id), context)).resolves.toMatchObject({ ignored: false });
+      await projectPayment(id);
+      expect(await history(id)).toEqual([created, attached, published, failed, captured]);
+      expect(await reservations()).toEqual([{ payment_id: id, status: "active" }]);
+      await expect(
+        services.createAccountPayment({ ...request, sourceReferenceId: "chk_synthetic_next" }, context),
+      ).rejects.toMatchObject({ code: "active_payment_exists_for_order_set" });
+      expect(posts).toHaveLength(1);
+      return;
+    }
+
+    const { payment_id: next } = await services.createAccountPayment(
+      { ...request, sourceReferenceId: "chk_synthetic_next", confirmationTokenId: "ctoken_synthetic_next" },
+      context,
+    );
+    expect(next).not.toBe(id);
+    // The next payment closed the declined one, so the processor has nothing left to capture for it.
+    expect(declinedStatus).toBe("canceled");
+    await expect(services.processWebhook(signedCapture(id), context)).resolves.toMatchObject({
+      ignored: true,
+      failure_class: "handler-failure",
+    });
+    expect(await history(id)).toEqual([created, attached, published, failed, "payments.payment-cancelled"]);
+    expect(await reservations()).toEqual([
+      { payment_id: id, status: "failed" },
+      { payment_id: next, status: "active" },
+    ]);
+  });
+
+  describe("retrying a payment for the same orders", () => {
+    const failed = "payments.payment-failed";
+    const cancelled = "payments.payment-cancelled";
+    type RetrySession = { status: string; payment_status: string; amount_total?: number; metadata: object };
+    let sessions: Map<string, RetrySession>;
+    beforeEach(() => {
+      sessions = new Map();
+    });
+    const sessionReply = (id: string) =>
+      sessions.has(id)
+        ? Response.json({ id, object: "checkout.session", currency: "usd", ...sessions.get(id)! })
+        : Response.json({ error: { type: "api_error" } }, { status: 500 });
+    function nextSession(request: CreateRequest, count: number) {
+      const id = `cs_synthetic_retry_${count}`;
+      const metadata = { payment_id: request.form.get("metadata[payment_id]") };
+      sessions.set(id, { status: "open", payment_status: "unpaid", metadata });
+      return sessionReply(id);
+    }
+    function retrySession(id: string, expire: boolean) {
+      if (expire) sessions.get(id)!.status = "expired";
+      return sessionReply(id);
+    }
+    const endReservation = (id: string, status: "failed" | "released") =>
+      pools.payments.query("UPDATE payments_payment_creation_reservations SET status = $2 WHERE payment_id = $1", [
+        id,
+        status,
+      ]);
+    async function decline(services: ReturnType<typeof fixture>["services"], id: string) {
+      await services.commandHandler({
+        streamId: `payments.payment-${id}`,
+        context,
+        command: {
+          type: "RecordPaymentFailure",
+          processorStatus: "requires_payment_method",
+          failureCode: "card_declined",
+          failureMessage: null,
+          failedAt: new Date().toISOString(),
+        },
+      });
+      await endReservation(id, "failed");
+    }
+
+    it.each(["shown", "not shown yet"] as const)("makes a new payment after each decline: %s", async (page) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const ids: string[] = [];
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        const { payment_id: id } = await services.recoverCheckoutPayment(request, context);
+        expect(ids).not.toContain(id);
+        ids.push(id);
+        await expect(services.recoverCheckoutPayment(request, context)).resolves.toMatchObject({ payment_id: id });
+        expect(posts).toHaveLength(attempt);
+        await decline(services, id);
+        if (page === "shown") await projectPayment(id);
+        expect(await history(id)).toEqual([created, attached, published, failed]);
+        expect((await paymentEvents(id))[0]?.payload).toMatchObject({ sourceContext: "checkout-recovery" });
+      }
+      for (const id of ids) await projectPayment(id);
+      const { rows } = await pools.payments.query<{ payment_id: string }>(
+        "SELECT payment_id FROM payments_payment_pages ORDER BY payment_id",
+      );
+      expect(rows.map((row) => row.payment_id)).toEqual([...ids].sort());
+    });
+
+    it("makes one payment when Retry is pressed twice at once", async () => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } = await services.recoverCheckoutPayment(request, context);
+      await decline(services, first);
+      const presses = await Promise.allSettled([
+        services.recoverCheckoutPayment(request, context),
+        services.recoverCheckoutPayment(request, context),
+      ]);
+      const answered = presses.flatMap((press) => (press.status === "fulfilled" ? [press.value.payment_id] : []));
+      expect(answered.length).toBeGreaterThan(0);
+      expect(new Set(answered).size).toBe(1);
+      for (const press of presses)
+        if (press.status === "rejected") expect(press.reason).toMatchObject({ code: "payment_creation_in_progress" });
+      expect(answered[0]).not.toBe(first);
+      await expect(services.recoverCheckoutPayment(request, context)).resolves.toMatchObject({
+        payment_id: answered[0],
+      });
+      expect(posts).toHaveLength(2);
+    });
+
+    it("makes a new payment after the processor refused to make one", async () => {
+      const { input, posts, services } = fixture({
+        reply: (request) => (posts.length < 3 ? declined() : nextSession(request, posts.length)),
+      });
+      const request = await input("0.00");
+      for (let attempt = 1; attempt < 3; attempt++) {
+        await expect(services.recoverCheckoutPayment(request, context)).rejects.toMatchObject({
+          code: "payment_creation_rejected",
+        });
+        expect(posts).toHaveLength(attempt);
+      }
+      await expect(services.recoverCheckoutPayment(request, context)).resolves.toMatchObject({
+        status: "pending-confirmation",
+      });
+      expect(new Set(posts.map((post) => post.form.get("metadata[payment_id]"))).size).toBe(3);
+    });
+
+    it.each(["shown", "not shown yet"] as const)("makes a new payment after one was cancelled: %s", async (page) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } = await services.recoverCheckoutPayment(request, context);
+      await services.commandHandler({
+        streamId: `payments.payment-${first}`,
+        context,
+        command: { type: "CancelPayment", cancelledAt: new Date().toISOString() },
+      });
+      await endReservation(first, "released");
+      if (page === "shown") await projectPayment(first);
+      const { payment_id: next } = await services.recoverCheckoutPayment(request, context);
+      expect(next).not.toBe(first);
+      // The payment page keeps one payment for each source.
+      expect((await paymentEvents(next))[0]?.payload.sourceReferenceId).not.toBe(
+        (await paymentEvents(first))[0]?.payload.sourceReferenceId,
+      );
+    });
+
+    it("never replaces a payment whose creation is uncertain", async () => {
+      const { input, posts, services } = fixture({
+        reply: () => {
+          throw new Error("synthetic lost Session response");
+        },
+      });
+      const request = await input("0.00");
+      for (let attempt = 0; attempt < 2; attempt++)
+        await expect(services.recoverCheckoutPayment(request, context)).rejects.toMatchObject({
+          code: "payment_creation_in_progress",
+        });
+      expect(posts).toHaveLength(1);
+      expect(await history(await original())).toEqual([created]);
+    });
+
+    it("finds a declined payment that was paid after all instead of making another", async () => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: id } = await services.recoverCheckoutPayment(request, context);
+      await decline(services, id);
+      await services.commandHandler({
+        streamId: `payments.payment-${id}`,
+        context,
+        command: { type: "RecordPaymentCapture", processorStatus: "succeeded", capturedAt: new Date().toISOString() },
+      });
+      await expect(services.recoverCheckoutPayment(request, context)).resolves.toMatchObject({
+        payment_id: id,
+        status: "captured",
+      });
+      expect(posts).toHaveLength(1);
+    });
+
+    it.each([
+      ["checkout-recovery", "shown"],
+      ["checkout", "shown"],
+      ["checkout", "not shown yet"],
+    ])("closes a declined %s payment before making another: %s", async (from, page) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => {
+          for (const session of sessions.values()) expect(session.status).toBe("expired");
+          return nextSession(request, posts.length);
+        },
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } =
+        from === "checkout"
+          ? await services.createAccountPayment(request, context)
+          : await services.recoverCheckoutPayment(request, context);
+      await decline(services, first);
+      if (page === "shown") await projectPayment(first);
+      const { payment_id: next } = await services.recoverCheckoutPayment(request, context);
+      expect(next).not.toBe(first);
+      expect(posts).toHaveLength(2);
+      expect(await history(first)).toEqual([created, attached, published, failed, cancelled]);
+    });
+
+    it.each(["checkout-recovery", "checkout"])("takes a declined %s payment that was paid since", async (from) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const first =
+        from === "checkout"
+          ? await services.createAccountPayment(request, context)
+          : await services.recoverCheckoutPayment(request, context);
+      await decline(services, first.payment_id);
+      await projectPayment(first.payment_id);
+      Object.assign(sessions.get("cs_synthetic_retry_1")!, {
+        status: "complete",
+        payment_status: "paid",
+        amount_total: Math.round(Number(first.processor_amount) * 100),
+      });
+      const retry = services.recoverCheckoutPayment(request, context);
+      if (from === "checkout")
+        await expect(retry).rejects.toMatchObject({ code: "active_payment_exists_for_order_set" });
+      else await expect(retry).resolves.toMatchObject({ payment_id: first.payment_id, status: "captured" });
+      expect(posts).toHaveLength(1);
+      expect(await history(first.payment_id)).toEqual([created, attached, published, failed, captured]);
+    });
+
+    it.each(["declined", "paid since"])("settles a payment that was %s when its buyer pays again", async (now) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => {
+          for (const session of sessions.values()) expect(session.status).toBe("expired");
+          return nextSession(request, posts.length);
+        },
+        retrySession,
+      });
+      const { sourceContext: _context, sourceReferenceId: _reference, ...request } = await input("0.00");
+      const first = await services.createAccountPayment(request, context);
+      await decline(services, first.payment_id);
+      if (now === "paid since")
+        Object.assign(sessions.get("cs_synthetic_retry_1")!, {
+          status: "complete",
+          payment_status: "paid",
+          amount_total: Math.round(Number(first.processor_amount) * 100),
+        });
+      const next = await services.createAccountPayment(request, context);
+      if (now === "declined") expect(next.payment_id).not.toBe(first.payment_id);
+      else expect(next).toMatchObject({ payment_id: first.payment_id, status: "captured" });
+      expect(posts).toHaveLength(now === "declined" ? 2 : 1);
+      expect((await history(first.payment_id)).at(-1)).toBe(now === "declined" ? cancelled : captured);
+    });
+
+    it("closes a declined payment for a caller that names its own payment a retry", async () => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } = await services.createAccountPayment(request, context);
+      await decline(services, first);
+      const named = { ...request, sourceContext: "checkout-recovery", sourceReferenceId: "caller_chosen" };
+      const { payment_id: next } = await services.createAccountPayment(named, context);
+      expect(next).not.toBe(first);
+      expect((await history(first)).at(-1)).toBe(cancelled);
+    });
+
+    it("sends no new card while the processor cannot say that a declined payment is over", async () => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } = await services.recoverCheckoutPayment(request, context);
+      await decline(services, first);
+      sessions.clear();
+      await expect(services.createAccountPayment({ ...request, ...newCard }, context)).rejects.toMatchObject({
+        code: "payment_start_ambiguous",
+      });
+      expect(posts).toHaveLength(1);
+    });
+
+    it.each([
+      ["is still working on it", () => Object.assign(sessions.get("cs_synthetic_retry_1")!, { status: "complete" })],
+      ["does not answer", () => sessions.clear()],
+    ])("starts nothing while the processor %s", async (_case, change) => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } = await services.recoverCheckoutPayment(request, context);
+      await decline(services, first);
+      change();
+      await expect(services.recoverCheckoutPayment(request, context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      expect(posts).toHaveLength(1);
+      expect(await history(first)).toEqual([created, attached, published, failed]);
+    });
+
+    it("offers a new payment once the last one ended", async () => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: id } = await services.recoverCheckoutPayment(request, context);
+      await projectPayment(id);
+      const open = await services.getCheckoutRecoveryOptions(request);
+      expect(open.recommended_action).toBe("use-existing-payment");
+      await decline(services, id);
+      await projectPayment(id);
+      const ended = await services.getCheckoutRecoveryOptions(request);
+      expect(ended).toMatchObject({ can_recover: true, recommended_action: "start-payment" });
+      expect(ended.recovery_reference_id).not.toBe(open.recovery_reference_id);
+    });
   });
 
   it.each(["account", "guest"] as const)("payment-create-recipe-has-no-caller-text: %s", async (target) => {

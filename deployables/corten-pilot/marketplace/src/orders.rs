@@ -11,6 +11,9 @@
 //! | `GET /account/sales?limit=..&offset=..` | a page of the seller's sales |
 //! | `GET /account/sales/{id}?after_write=..` | a sale |
 //! | `POST /account/sales/{id}/cancel` | cancel it, then its page |
+//!
+//! Ordering knows which payment a purchase was paid with, and Payments what it came to, so a
+//! purchase's page asks Payments for that one payment. Without an answer the page leaves it out.
 use std::time::Duration;
 
 use corten::{
@@ -21,21 +24,25 @@ use platform::receipt::Receipt;
 use serde::Serialize;
 
 use crate::{
-    api::{ApiError, ChannelCalls as _, InventorySyncHold, OrderDetail, OrderList, Orders as _, Side},
+    api::{
+        AccountPayment, ApiError, ChannelCalls as _, InventorySyncHold, OrderDetail, OrderList, Orders as _, PaymentCalls as _,
+        Side,
+    },
     app::{CHANNELS_VIEW, Config, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, VIEW as INVENTORY_VIEW, read_failed, sign_in, url},
     auth::{OrderBuyer, OrderSeller, Viewer},
     cart::AfterWrite,
+    clock::Clock,
     email_verification::{self, Purpose},
     text::{OrdersMsg, Pilot},
     views::{self, Layout},
 };
 
-/// A page's length when the address names none (`orderListPage`'s `DEFAULT_LIMIT`), and the most.
+/// A page's length when the address names none, and the most.
 const DEFAULT_LIMIT: u32 = 100;
 const MAX_LIMIT: u32 = 250;
 
-/// Which page of the list the address asks for (`orderListPageQuery`): `limit` from 1 to 250, 100
-/// when it is missing, zero or not a number; `offset` from 0.
+/// Which page of the list the address asks for: `limit` from 1 to 250, 100 when it is missing, zero
+/// or not a number; `offset` from 0.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Paging {
@@ -102,6 +109,9 @@ pub struct OrderScreen {
     pub side: Side,
     /// `None` while a read after a write has not caught up.
     pub order: Option<OrderDetail>,
+    /// The payment that paid for a purchase, when Payments has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paid: Option<Paid>,
     /// What a cancellation the API refused said (marketplace's `actionData.error`).
     pub notice: Option<String>,
     /// Whether the caller may cancel (`orders.manage`), as account-purchase's cancel authority.
@@ -111,6 +121,33 @@ pub struct OrderScreen {
     pub verify_email: Option<String>,
     /// The same for paying (account-purchase's `verifyEmailToPayHref`).
     pub verify_email_to_pay: Option<String>,
+}
+
+/// What a purchase was paid with. A payment may cover several purchases, and its fee is for all of them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Paid {
+    pub payment_id: String,
+    /// All of the payment, with its fee and the part a wallet paid.
+    pub amount: String,
+    pub fee_amount: String,
+    pub currency_code: String,
+    /// How many purchases it paid for.
+    pub orders: usize,
+}
+
+impl Paid {
+    /// `payment` once its money was taken for `order`, whatever happened to it since.
+    fn of(payment: AccountPayment, order: &str) -> Option<Self> {
+        let taken = payment.captured_at.is_some()
+            || matches!(payment.status.as_str(), "captured" | "refunded" | "partially-refunded" | "disputed");
+        (taken && payment.order_ids.iter().any(|id| id == order)).then_some(Paid {
+            payment_id: payment.payment_id,
+            amount: payment.amount,
+            fee_amount: payment.marketplace_checkout_fee_amount,
+            currency_code: payment.currency_code,
+            orders: payment.order_ids.len(),
+        })
+    }
 }
 
 pub fn list_href(side: Side, page: Paging) -> String {
@@ -203,6 +240,7 @@ pub(crate) async fn cancel_sale(
 }
 
 async fn list(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap, side: Side, paging: &Paging) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     // A slow or unavailable Channels read must not hide the seller's orders.
     let (orders, holds) = tokio::join!(caller.orders(side, paging.limit(), paging.offset()), async {
@@ -238,7 +276,7 @@ async fn list(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap, 
         Side::Seller => (t.sales_sales_marketplace(), t.sales_review_sales_created_by_checkout_and()),
     };
     let head = html! { <meta name="description" content={description}> };
-    let view = html! { <views::OrderList t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::OrderList t={t} p={req.t()} clock={clock} screen={&screen} /> };
     req.screen(&screen, html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> })
 }
 
@@ -267,8 +305,30 @@ async fn order(
     let purchase = url::Purchase { id, after: Default::default() }.href();
     let verify_email = verify.then(|| email_verification::sign_in_href(&purchase, Purpose::CancelPurchase));
     let verify_email_to_pay = verify.then(|| email_verification::sign_in_href(&purchase, Purpose::PayPurchase));
-    let screen = OrderScreen { side, order, notice: None, may_cancel, verify_email, verify_email_to_pay };
+    let paid = match &order {
+        Some(order) => paid(config, headers, side, order).await,
+        None => None,
+    };
+    let screen = OrderScreen { side, order, paid, notice: None, may_cancel, verify_email, verify_email_to_pay };
     render(req, viewer, screen, StatusCode::OK)
+}
+
+/// The payment that paid for a purchase. A slow or failed read never holds the order's page back.
+async fn paid(config: &Config, headers: &HeaderMap, side: Side, order: &OrderDetail) -> Option<Paid> {
+    let unpaid = matches!(order.status.as_str(), "pending-reservation" | "pending-payment");
+    let id = order.payment_id.as_deref().filter(|_| side == Side::Buyer && !unpaid)?;
+    let caller = config.platform.caller(headers, config.proto, None);
+    match tokio::time::timeout(Duration::from_secs(2), caller.account_payment(id)).await {
+        Ok(Ok(payment)) => Paid::of(payment?, &order.order_id),
+        Ok(Err(error)) => {
+            tracing::warn!("a purchase's payment could not be read: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("a purchase's payment took too long to read");
+            None
+        }
+    }
 }
 
 /// A read that failed: a 404 is the error page's Not found, after a write the screen's "could not
@@ -309,12 +369,14 @@ async fn cancel(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap
         Ok(order) => order,
         Err(error) => return order_failed(req, viewer, side, error, false),
     };
+    let paid = paid(config, headers, side, &order).await;
     render(
         req,
         viewer,
         OrderScreen {
             side,
             order: Some(order),
+            paid,
             notice: Some(message),
             may_cancel: true,
             verify_email: None,
@@ -325,6 +387,7 @@ async fn cancel(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap
 }
 
 fn render(req: &Req, viewer: &Viewer, screen: OrderScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: OrdersMsg = req.t();
     let (title, description) = match screen.side {
         Side::Buyer => (t.purchase_purchase_marketplace(), t.purchase_inspect_a_purchase_cancel_it_while()),
@@ -337,7 +400,7 @@ fn render(req: &Req, viewer: &Viewer, screen: OrderScreen, status: StatusCode) -
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::OrderPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::OrderPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
 }

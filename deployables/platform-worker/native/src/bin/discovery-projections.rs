@@ -22,16 +22,19 @@ use chase_sets_projection_runner::{
     postgres::{
         GroupApplied, GroupRecovered, GroupRecovery, MemberPass,
         job::{JobPass, Schedule},
+        lane,
         sweeps::Done,
     },
+};
+use chase_sets_support_evidence_cleanup_runner::postgres as evidence_cleanup;
+use std::{
+    cell::Cell, future::Future, path::Path, pin::Pin, process::ExitCode, sync::Arc, task::Poll,
+    time::Duration,
 };
 #[cfg(unix)]
 use std::{
     fs::{self, Metadata, Permissions},
     os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt},
-};
-use std::{
-    future::Future, path::Path, pin::Pin, process::ExitCode, sync::Arc, task::Poll, time::Duration,
 };
 #[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
@@ -902,6 +905,9 @@ fn owner_id(projection: &str) -> Result<String, ()> {
 /// The outer deadline for one fenced pass. The runners' own connect, lease and
 /// pass deadlines fire first; reaching this one counts as an uncertain drain.
 const PASS_LIMIT: Duration = Duration::from_secs(75);
+/// What the host may take after its last passes to give back the claims its lanes
+/// kept for a next one. The worker gives it 85 s in all.
+const GIVE_BACK_LIMIT: Duration = Duration::from_secs(5);
 
 type Bound = (Listener, Mark);
 
@@ -1143,6 +1149,11 @@ struct JobHost<'a> {
     owner: String,
 }
 
+async fn job_pass(config: &config::Config, host: &JobHost<'_>) -> Result<Done, Error> {
+    let (target, control) = config.job_endpoints(host.job).ok_or(Error::State)?;
+    (host.job.run)(host.interval_ms, target, control, &host.owner).await
+}
+
 /// SIGTERM asks the host to drain and exit.
 #[cfg(unix)]
 struct Termination(tokio::signal::unix::Signal);
@@ -1190,7 +1201,10 @@ async fn host() -> Result<(), ()> {
     let easypost = config.easypost.take();
     let voyage = config.voyage.take();
     let google_shopping = config.google_shopping.take();
+    let merchant = config.merchant.take();
+    let catalog_providers = config.catalog_providers.take();
     let ses = config.ses.take();
+    let evidence = config.evidence.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
     let binding = config.binding();
@@ -1335,7 +1349,18 @@ async fn host() -> Result<(), ()> {
     }) {
         return Err(());
     }
+    if merchant.is_some_and(|merchant| !chase_sets_google_merchant::keep(merchant)) {
+        return Err(());
+    }
+    if catalog_providers.is_some_and(|settings| {
+        !chase_sets_catalog_provider_scope_refresh_runner::postgres::keep(settings)
+    }) {
+        return Err(());
+    }
     if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {
+        return Err(());
+    }
+    if evidence.is_some_and(|(binding, bucket)| !evidence_cleanup::keep(binding, bucket)) {
         return Err(());
     }
     let mut paths = vec![path];
@@ -1575,14 +1600,10 @@ async fn host() -> Result<(), ()> {
                 host.job.verb,
                 host.attested.clone(),
                 move || async move {
-                    let (target, control) = config.job_endpoints(host.job).ok_or(Error::State)?;
-                    timeout(
-                        PASS_LIMIT,
-                        (host.job.run)(host.interval_ms, target, control, &host.owner),
-                    )
-                    .await
-                    .unwrap_or(Err(Error::Drain))
-                    .map(Some)
+                    timeout(PASS_LIMIT, job_pass(config, host))
+                        .await
+                        .unwrap_or(Err(Error::Drain))
+                        .map(Some)
                 },
             ));
         }
@@ -1592,13 +1613,29 @@ async fn host() -> Result<(), ()> {
         let _ = remove_all();
         return Err(());
     };
+    let told = Cell::new(false);
     let served = serve_all(
         async {
             let _ = term.recv().await;
+            // Before the passes under way end, so that a lane among them gives
+            // its claim back with the attempt refunded.
+            lane::worker_stopping();
+            told.set(true);
         },
         services,
     )
     .await;
+    if told.get() {
+        // One at a time, so that no more sessions are open than for a pass. A claim
+        // that is not given back is free once it expires, at the cost of an attempt,
+        // or at once to the next host that runs the lane.
+        let _ = timeout(GIVE_BACK_LIMIT, async {
+            for host in job_hosts.iter().filter(|host| host.job.schedule.is_lane()) {
+                let _ = job_pass(config, host).await;
+            }
+        })
+        .await;
+    }
     served.into_iter().fold(remove_all(), Result::and)
 }
 

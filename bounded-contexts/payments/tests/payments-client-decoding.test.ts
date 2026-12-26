@@ -18,13 +18,12 @@ const feeQuote = {
   quoted_at: "2026-04-01T00:00:00.000Z",
 };
 
-const sellerPayout = {
-  orderId: "ord_1",
-  sellerAccountId: "acc_seller",
-  sellerItemNetAmount: "23.49",
-  shippingAllowanceAmount: "0.00",
-  sellerShippingPayoutAmount: "0.00",
-  sellerPayoutAmount: "23.49",
+const providerEvent = {
+  provider_event_id: "evt_1",
+  provider_name: "stripe",
+  event_kind: "payment_intent.created",
+  provider_object_reference: "pi_8845",
+  received_at: "2026-04-01T00:00:00.000Z",
 };
 
 function paymentDetail(): Record<string, unknown> {
@@ -35,15 +34,11 @@ function paymentDetail(): Record<string, unknown> {
     amount: "24.99",
     balance_credit_amount: "0.00",
     processor_amount: "24.99",
-    marketplace_sales_fee_amount: "1.00",
     marketplace_checkout_fee_amount: "1.06",
     marketplace_checkout_fee_policy_version: "marketplace-checkout-fee-v1",
     marketplace_checkout_fee_quote_fingerprint: feeQuote.quote_fingerprint,
     payment_method_category: "card",
     saved_checkout_instrument_id: null,
-    seller_net_amount: "23.49",
-    seller_payout_amount: "23.49",
-    seller_payouts: [sellerPayout],
     currency_code: "usd",
     processor_name: "stripe",
     processor_payment_kind: "payment-intent",
@@ -62,15 +57,7 @@ function paymentDetail(): Record<string, unknown> {
     failed_at: null,
     cancelled_at: null,
     processor_publishable_key: "pk_test_8845",
-    provider_events: [
-      {
-        provider_event_id: "evt_1",
-        provider_name: "stripe",
-        event_kind: "payment_intent.created",
-        provider_object_reference: "pi_8845",
-        received_at: "2026-04-01T00:00:00.000Z",
-      },
-    ],
+    provider_events: [providerEvent],
   };
 }
 
@@ -159,8 +146,8 @@ function malformedBodies(body: Record<string, unknown>): readonly Readonly<{ lab
     {
       label: "wrong-typed nested field",
       text: JSON.stringify(
-        "seller_payouts" in body
-          ? { ...body, seller_payouts: [{ ...sellerPayout, sellerPayoutAmount: 23.49 }] }
+        "provider_events" in body
+          ? { ...body, provider_events: [{ ...providerEvent, received_at: 23.49 }] }
           : "checkout_status" in body
             ? {
                 ...body,

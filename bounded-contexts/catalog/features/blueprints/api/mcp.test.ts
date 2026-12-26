@@ -153,6 +153,7 @@ function harness(audit?: McpAuditSink) {
         blocked_count: 0,
         candidates: [],
       })),
+      resolveSelection: vi.fn<BlueprintServices["bulkLifecycle"]["resolveSelection"]>(),
       execute: vi.fn<BlueprintServices["bulkLifecycle"]["execute"]>(),
     },
     projectors: [],

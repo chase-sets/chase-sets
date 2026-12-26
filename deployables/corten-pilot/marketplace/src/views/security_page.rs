@@ -6,16 +6,17 @@ use corten::prelude::*;
 use corten_ui::CopyButton;
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     section::Section,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
-        stack::{Gap, Stack, StackStart},
+        stack::{Gap, Stack},
     },
 };
 
 use super::{
     account_frame::{
-        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, outcome, sign_in_method, to_account,
+        AccountHeader, AskFirst, ConfirmDialog, FactList, LastWrite, RecordActions, WideFact, outcome, sign_in_method, to_account,
     },
     account_home_page::humanized,
     form_fields::{FormBody, FormField, FormFields, FormRefusal, Kind},
@@ -79,9 +80,9 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'
             <div class={Stack { gap: Gap::Md }}>
                 <FactList>
                     if let Some(email) = &user.primary_email {
-                        <Fact name={p.account_pages_security_email()} value={email} />
+                        <WideFact name={p.account_pages_security_email()} value={email} />
                     }
-                    <Fact name={p.account_pages_security_methods()} value={&methods} />
+                    <WideFact name={p.account_pages_security_methods()} value={&methods} />
                 </FactList>
                 <RecordActions>
                     <a class={outline()} href={url::Sessions::default()}>{p.account_pages_security_sessions()}</a>
@@ -117,8 +118,8 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'
 #[component(css = SecurityPage)]
 fn SecretReveal<'a>(p: Pilot, secret: &'a str) -> impl Render {
     html! {
-        <section class={(StackStart { gap: Gap::Md }, Reveal)} aria-labelledby="secret-title" tabindex="-1" autofocus>
-            <h2 id="secret-title" class={RevealTitle}>{p.account_pages_security_secret()}</h2>
+        <section class={(Callout::WARNING, Reveal)} aria-labelledby="secret-title" tabindex="-1" autofocus>
+            <h2 id="secret-title">{p.account_pages_security_secret()}</h2>
             <p>{p.account_pages_security_secret_about()}</p>
             <pre class={Secret} aria-label={p.account_pages_security_secret_label()}><code id={SecretId}>{secret}</code></pre>
             <RecordActions>
@@ -198,8 +199,8 @@ fn KeyCard<'a>(p: Pilot, key: &'a ApiKey, said: &'a Said) -> impl Render {
             }
             if active {
                 <RecordActions>
-                    <AskFirst id={&replace} label={p.account_pages_security_replace()} />
-                    <AskFirst id={&revoke} label={p.account_pages_security_revoke()} />
+                    <AskFirst id={&replace} label={p.account_pages_security_replace()} removes={false} />
+                    <AskFirst id={&revoke} label={p.account_pages_security_revoke()} removes={true} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}

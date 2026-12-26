@@ -15,51 +15,6 @@
   font-weight: 600;
 }
 
-.primary,
-.secondary,
-.ghost {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  font: 600 0.9375rem/1.2 var(--font-body);
-  text-decoration: none;
-  cursor: pointer;
-}
-.primary {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover {
-    background: var(--color-primary-hover);
-  }
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-@media (hover: hover) {
-  .secondary:hover:not(:disabled) {
-    background: var(--color-surface-2);
-  }
-}
-.ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--color-primary);
-}
-@media (hover: hover) {
-  .ghost:hover {
-    background: var(--color-primary-soft);
-  }
-}
-
 .words {
   display: flex;
   flex: 1 1 18rem;
@@ -111,6 +66,18 @@
 }
 .remove {
   margin-left: var(--space-2);
+}
+/* The game before a category's name: read first, but the name is what stands out. */
+.lead {
+  color: var(--color-text-secondary);
+  font-weight: 400;
+}
+.choose {
+  display: grid;
+  gap: var(--space-2);
+}
+.choose p {
+  margin: 0;
 }
 .chip[aria-current] {
   border-color: var(--color-primary);
@@ -187,41 +154,39 @@
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
 }
-.mast .words .primary,
-.mast .secondary {
+/* The bar's own controls: the kit's ghost buttons, rounded and as tall as the bar. */
+.submit,
+.opener {
+  flex: none;
   min-height: 2.875rem;
   border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  border-color: transparent;
-  color: var(--color-text);
-  font-size: 0.875rem;
-  padding-inline: var(--space-3);
 }
-.mast .words .primary {
-  flex: none;
+.submit {
   width: 2.875rem;
-  padding: 0;
   color: var(--color-primary);
   font-size: 1.25rem;
 }
-.mast .words:has(input:placeholder-shown):not(:focus-within) .primary {
+/* The kit's hover color outranks one class, so the search arrow says its own again. */
+@media (hover: hover) {
+  .mast .submit:hover {
+    color: var(--color-primary);
+  }
+}
+.submit[aria-busy="true"] .submit-icon {
+  display: none;
+}
+.opener {
+  min-width: 2.875rem;
+  padding-inline: var(--space-3);
+}
+.opener svg {
+  font-size: 1.125rem;
+}
+.mast .words:has(input:placeholder-shown):not(:focus-within) .submit {
   position: absolute;
   overflow: hidden;
   clip-path: inset(50%);
   width: 1px;
-}
-.mast .secondary {
-  flex: none;
-  min-width: 2.875rem;
-}
-.mast .secondary svg {
-  font-size: 1.125rem;
-}
-@media (hover: hover) {
-  .mast .words .primary:hover,
-  .mast .secondary:hover {
-    background: var(--color-primary-soft);
-  }
 }
 .mast .count {
   white-space: nowrap;
@@ -285,11 +250,9 @@
   }
   .controls .bulk button {
     flex: 1.2;
-    color: var(--color-primary);
-    border-color: transparent;
-    background: var(--color-primary-soft);
     font-size: 0.8125rem;
-    padding-inline: var(--space-2);
+    /* Its label takes two lines here. */
+    padding: var(--space-1) var(--space-2);
   }
 }
 .hero {
@@ -423,14 +386,13 @@
   object-fit: contain;
 }
 .window > .spotlight:focus-visible {
-  outline: 3px solid white;
+  outline: 3px solid var(--color-spotlight-foreground);
   outline-offset: 3px;
 }
 .window:not(:has(.spotlight)) .pitch {
   width: min(70%, 36rem);
 }
-.promo,
-.banner {
+.promo {
   display: grid;
   gap: var(--space-2);
   justify-items: start;
@@ -439,17 +401,8 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
 }
-.promo p,
-.banner :is(h2, p) {
+.promo p {
   margin: 0;
-}
-.banner[data-tone="info"] {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
 }
 .banner-title {
   font-size: 1rem;
@@ -512,18 +465,11 @@
     grid-row: 2;
     justify-self: end;
     margin: 0;
-    min-height: var(--control-height);
-    padding-inline: var(--space-3);
-    border: 0;
-    border-radius: var(--radius-full);
-    color: var(--color-primary);
-    background: var(--color-primary-soft);
-    font: 600 0.875rem var(--font-body);
   }
   .filters-head {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .filters-foot .primary {
+  .filters-foot button {
     flex: 1;
   }
   .filters-foot > * {
@@ -536,7 +482,8 @@
   .words input {
     font-size: 1rem;
   }
-  .filters .choices a {
+  .filters .choices a,
+  .filters .game-name:not(:has(a)) {
     min-height: var(--control-height);
     display: flex;
     align-items: center;
@@ -643,6 +590,37 @@
   background: var(--color-primary-soft);
   color: var(--color-primary);
   font-weight: 600;
+}
+/* A game's categories under its name. The name lines up with the choices, which it only labels. */
+.game-group {
+  display: grid;
+  margin-top: var(--space-2);
+}
+.game-name {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* A game with a page of its own is a link with a choice's padding, so every name is as tall. On a
+   phone a name without one takes a link's height too (above). */
+.game-name:has(a) {
+  padding: 0;
+}
+.game-name a {
+  color: inherit;
+}
+.game-choices {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.game-choices [data-nested] {
+  padding-inline-start: var(--space-4);
 }
 /* A group's choices past the first six wait behind its Show more (`ShowMore`), unless a search of
    the facet's values is under way (`data-finding`, set by `handlers::find`), which shows every
@@ -808,6 +786,9 @@
   height: 82%;
   min-height: 0;
   object-fit: contain;
+}
+/* Only a picture stands off its tile. The outline for a missing one is a frame, not a print. */
+.card-media > img {
   filter: drop-shadow(0 0.375rem 0.45rem color-mix(in srgb, var(--color-spotlight-background) 70%, transparent));
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
@@ -821,9 +802,10 @@
 .card-media > :not(img) {
   width: auto;
 }
+/* A column as tall as its tile, so the buttons of a row line up whatever stands above them. */
 .card-body {
-  display: grid;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   gap: 0.125rem;
   min-width: 0;
 }
@@ -873,24 +855,18 @@
   /* Watch is the longest of the three and keeps its word whole on the narrowest phone. */
   grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(max-content, 1fr);
   gap: var(--space-1);
-  margin: var(--space-1) 0 0;
+  margin: auto 0 0;
+  padding-top: var(--space-1);
 }
-.intents .primary,
-.intents .ghost {
-  min-height: var(--control-height);
-  max-width: 100%;
-  border-radius: var(--radius-lg);
-  text-align: center;
-  overflow-wrap: anywhere;
+/* Three to a tile, so each has less room than a button usually takes. */
+.intents > a {
+  gap: var(--space-1);
   padding: var(--space-1) 0.125rem;
   font-size: 0.8125rem;
 }
 .intents > :only-child {
   grid-column: 1 / -1;
   justify-self: start;
-}
-.market-part .intents > .ghost {
-  border: 1px solid var(--color-border);
 }
 .card-body .muted {
   font-size: 0.8125rem;
@@ -904,11 +880,10 @@
   top: var(--space-1);
   right: var(--space-1);
 }
-.save .ghost {
+/* It sits on the picture, so it keeps a surface of its own. */
+.save button {
   border-radius: var(--radius-full);
-  width: var(--control-height);
   background: var(--color-surface-elevated);
-  color: var(--color-text);
   box-shadow: var(--shadow-sm);
   font-size: 1.125rem;
 }
@@ -947,12 +922,17 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
   gap: var(--space-4);
 }
-.shelf-head .secondary {
-  border: 0;
-  background: none;
-  color: var(--color-primary);
+/* Text links, in line with the words around them. */
+.shelf-head > a,
+.arrivals .intents > a {
   padding-inline: 0;
-  font-size: 0.875rem;
+}
+/* Forced colors draw their border, which would otherwise touch the words. */
+@media (forced-colors: active) {
+  .shelf-head > a,
+  .arrivals .intents > a {
+    padding-inline: var(--space-3);
+  }
 }
 .shelf-head .muted {
   display: none;
@@ -965,7 +945,8 @@
   padding: var(--space-1);
   margin: calc(-1 * var(--space-1));
 }
-/* Three tiles fill the shelf. One or two keep a tile's size instead of stretching across it. */
+/* Tiles share the shelf's width up to a largest size: a few keep a tile's shape on a wide screen
+   and leave the rest of the row empty instead of stretching across it. */
 .shelf-section .card {
   flex: 1 0 clamp(9rem, 41vw, 13rem);
   max-inline-size: min(23rem, 75%);
@@ -973,12 +954,6 @@
 }
 .shelf-section .card-media {
   aspect-ratio: 1;
-}
-.arrivals .intents .primary {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--color-primary);
 }
 .feature {
   display: grid;
@@ -993,6 +968,9 @@
   background: var(--color-surface-2);
   box-shadow: var(--shadow-sm);
 }
+.feature > a {
+  margin-top: auto;
+}
 .feature > :not(.feature-icon) {
   grid-column: 2;
 }
@@ -1006,13 +984,16 @@
   font: 600 1.125rem/1.4 var(--font-display);
   overflow-wrap: anywhere;
 }
+/* Its game, on a line of its own over the category's name. */
+.place-name {
+  display: block;
+  color: var(--color-text-secondary);
+  font: 500 0.8125rem/1.4 var(--font-body);
+}
 .description {
   margin: 0;
   font-size: 0.875rem;
   overflow-wrap: anywhere;
-}
-.feature .secondary {
-  margin-top: auto;
 }
 
 @media (--md) {

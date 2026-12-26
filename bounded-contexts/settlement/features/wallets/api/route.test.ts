@@ -61,6 +61,38 @@ describe("settlement account-facing Wallet Adjustment detail route", () => {
     await expect(response.json()).resolves.toEqual({ escalated: 3, skipped: 2 });
   });
 
+  it("shows an account its entries without an operator's explanation or the payout provider's words", async () => {
+    const items = [
+      { ledger_entry_id: "led_sale", kind: "sale", direction: "credit", payout_id: null, description: "Order sale" },
+      {
+        ledger_entry_id: "led_fix",
+        kind: "adjustment",
+        direction: "credit",
+        payout_id: null,
+        description: "Operator words",
+      },
+      {
+        ledger_entry_id: "led_back",
+        kind: "payout-reversal",
+        direction: "credit",
+        payout_id: "pyo_1",
+        description: "Provider words for acct_123.",
+      },
+      { ledger_entry_id: "led_out", kind: "payout", direction: "debit", payout_id: "pyo_1", description: "Payout" },
+    ];
+    const app = createApp({ listWalletEntries: vi.fn(async () => ({ items, total: 4 })) }, ["payouts.view"]);
+
+    const body = await (await app.request("/wallet/entries")).json();
+
+    expect(body.items.map((item: { description: string | null }) => item.description)).toEqual([
+      "Order sale",
+      null,
+      null,
+      "Payout",
+    ]);
+    expect(body).toMatchObject({ total: 4, count: 4 });
+  });
+
   it("returns the redacted adjustment when it belongs to the caller's own account", async () => {
     const getWalletAdjustmentForAccount = vi.fn(async () => ({
       status: "posted" as const,

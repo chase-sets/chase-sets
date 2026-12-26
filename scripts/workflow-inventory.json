@@ -6941,15 +6941,6 @@
               "artifact": null
             },
             {
-              "id": "terraform",
-              "name": "Set up Terraform",
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
               "id": "doctl",
               "name": "Set up doctl",
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
@@ -10446,7 +10437,7 @@
             },
             {
               "id": null,
-              "name": "Raise PostgreSQL lock table capacity for DB Profile",
+              "name": "Confirm PostgreSQL settings for DB Profile",
               "uses": null,
               "run": true,
               "if": null,
@@ -11095,15 +11086,6 @@
               "id": null,
               "name": null,
               "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
               "if": null,
               "outputReferences": [],
@@ -12795,15 +12777,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -12838,13 +12811,7 @@
               "artifact": null
             }
           ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "EASYPOST_API_KEY",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY",
-            "STRIPE_SECRET_KEY"
-          ]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "EASYPOST_API_KEY", "STRIPE_SECRET_KEY"]
         },
         {
           "id": "destroy-stale-verification",
@@ -12872,15 +12839,6 @@
               "id": null,
               "name": null,
               "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
               "if": null,
               "outputReferences": [],
@@ -12923,13 +12881,7 @@
               "artifact": null
             }
           ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "EASYPOST_API_KEY",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY",
-            "STRIPE_SECRET_KEY"
-          ]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "EASYPOST_API_KEY", "STRIPE_SECRET_KEY"]
         },
         {
           "id": "discover-preview-cleanup",
@@ -12975,15 +12927,6 @@
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": "github.event_name == 'schedule' || inputs.idle_draft_recheck",
               "outputReferences": [],
               "artifact": null
             },
@@ -13097,15 +13040,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -13147,7 +13081,7 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "discover-stale-verification",
@@ -13169,15 +13103,6 @@
               "id": null,
               "name": null,
               "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
               "if": null,
               "outputReferences": [],
@@ -13211,7 +13136,7 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "discover-stale-verification-webhooks",
@@ -13363,15 +13288,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -13449,7 +13365,7 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "validate-cleanup-ref",
@@ -13538,15 +13454,6 @@
             },
             {
               "id": null,
-              "name": "Set up Terraform",
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Set up doctl",
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
@@ -13589,10 +13496,10 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-preview-wildcard-tls.yml",
@@ -13665,15 +13572,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -13708,10 +13606,10 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-production-cluster-addons.yml",
@@ -18635,6 +18533,24 @@
               "artifact": null
             },
             {
+              "id": null,
+              "name": null,
+              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
               "id": "checkout_release",
               "name": "Check out applied staging release",
               "uses": null,
@@ -18672,15 +18588,6 @@
             },
             {
               "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform init staging platform",
               "uses": null,
               "run": true,
@@ -18690,7 +18597,7 @@
             },
             {
               "id": "advisory_preflight",
-              "name": "Configure staging Kubernetes context",
+              "name": "Wait for staging to admit advisory evidence",
               "uses": null,
               "run": true,
               "if": null,
@@ -18923,6 +18830,24 @@
             },
             {
               "id": null,
+              "name": null,
+              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
               "name": "Resolve release commit",
               "uses": null,
               "run": true,
@@ -18944,24 +18869,6 @@
               "name": null,
               "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Configure staging Kubernetes context",
-              "uses": null,
-              "run": true,
               "if": null,
               "outputReferences": [],
               "artifact": null
@@ -19715,15 +19622,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -19792,10 +19690,10 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-staging-mixed-version-wake-drills.yml",
@@ -21109,15 +21007,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -21273,22 +21162,10 @@
               "artifact": null
             }
           ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "PLATFORM_ADMIN_EMAIL",
-            "PLATFORM_ADMIN_PASSWORD",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY"
-          ]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
         }
       ],
-      "secretReferences": [
-        "DIGITALOCEAN_ACCESS_TOKEN",
-        "PLATFORM_ADMIN_EMAIL",
-        "PLATFORM_ADMIN_PASSWORD",
-        "SPACES_ACCESS_ID",
-        "SPACES_SECRET_KEY"
-      ]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
     },
     {
       "file": ".github/workflows/platform-staging-route-matrix-evidence.yml",
@@ -21568,6 +21445,24 @@
             },
             {
               "id": null,
+              "name": null,
+              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
               "name": "Resolve release commit",
               "uses": null,
               "run": true,
@@ -21595,15 +21490,6 @@
             },
             {
               "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Export staging database URLs and TLS trust",
               "uses": "./.github/actions/export-managed-postgres-authority",
               "run": false,
@@ -21614,15 +21500,6 @@
             {
               "id": null,
               "name": "Resolve staging drill domains",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Configure staging Kubernetes context",
               "uses": null,
               "run": true,
               "if": null,

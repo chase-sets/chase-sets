@@ -911,7 +911,7 @@
     "runtime-support": {
       "classification": "support",
       "purpose": "Provide reusable runtime-support assets shared by auth-owned features and composition seams.",
-      "expectedConsumers": ["invitation-acceptance", "sessions", "sign-in"]
+      "expectedConsumers": ["agent-grants", "invitation-acceptance", "sessions", "sign-in"]
     },
     "seed-support": {
       "classification": "support",

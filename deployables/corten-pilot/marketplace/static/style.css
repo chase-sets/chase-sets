@@ -68,11 +68,15 @@ main {
   padding-bottom: calc(var(--space-6) + var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
 }
 /* What the keyboard, a link or an error brings into view stops clear of the shell's top and bottom bars,
-   on every page. It has no weight, so a page with a bar of its own says how much more it needs. A
-   modal dialog scrolls by itself, over the bars; one drawn open in the page is under them. */
+   on every page. A page whose own bar stays in view says how tall that bar is (`--page-bar-height`); any
+   other bar steps out of the way, going back to its place in the page while the keyboard is among the
+   other controls. It has no weight, so a page may still say its own. A modal dialog scrolls
+   by itself, over the bars; one drawn open in the page is under them. */
 :where(main) :where(a, button, input, select, textarea, summary, [tabindex]) {
   scroll-margin-block: calc(var(--shell-header-height) + var(--space-3))
-    calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-3));
+    calc(
+      var(--shell-bottom-nav-height) + var(--page-bar-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-3)
+    );
 }
 :where(dialog:modal) :where(a, button, input, select, textarea, summary, [tabindex]) {
   scroll-margin-block: 0;
@@ -178,6 +182,19 @@ input[type="file"] {
   width: 100%;
   min-width: 0;
 }
+/* The kit's Select is drawn by the page, where Chrome's own arrow is a solid triangle from the font.
+   This is the thin arrow every other select has; its border keeps it in forced colors. */
+select::picker-icon {
+  flex: none;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  margin-inline-end: 0.125rem;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  translate: 0 -0.125rem;
+  rotate: 45deg;
+  content: "";
+}
 /* The browser draws a file input's button itself, in its own grey; this makes it an outline button. */
 input::file-selector-button {
   min-height: var(--control-height);
@@ -200,11 +217,13 @@ form[aria-busy="true"] {
   color: var(--color-danger);
   font-size: 0.875rem;
 }
+/* Corten writes this element itself, so it takes the look of Callout::DANGER from here. */
 .form-error {
   margin: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-md);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
+  padding: 0.75rem 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--destructive) 12%, var(--card));
+  color: color-mix(in srgb, var(--destructive) 85%, var(--foreground));
+  font-size: 0.875rem;
 }

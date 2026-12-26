@@ -1,6 +1,5 @@
-//! A buyer's payment (Payments' `account-payment`, marketplace's
-//! `payments/routes/marketplace/account-payment.tsx`): `/account/payments/{id}`, where Continue to
-//! payment lands from Checkout received and a purchase's payment link goes.
+//! A buyer's payment: `/account/payments/{id}`, where Continue to payment lands from Checkout
+//! received and a purchase's payment link goes.
 //!
 //! The page reads the payment after the write whose receipt it carries, then its orders (Payments'
 //! order inputs), as marketplace's loader does. While the payment waits for the buyer
@@ -57,6 +56,7 @@ use crate::{
     api::{AccountPayment, PaymentCalls as _, PaymentOrder},
     app::{Shared, read_failed, url},
     auth::{PaymentBuyer, Session, Viewer},
+    clock::Clock,
     text::{PaymentMsg, Pilot},
     views::{self, Layout, NoticeNext},
 };
@@ -100,8 +100,8 @@ pub struct Watch {
     pub until: Option<u64>,
 }
 
-/// What Stripe's fields start with (`PaymentElementDefaultValues`): the buyer's email, name and
-/// address from the first order that has an email.
+/// What Stripe's fields start with: the buyer's email, name and address from the first order that
+/// has an email.
 #[derive(Clone, Debug, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct Defaults {
@@ -211,8 +211,7 @@ impl PaymentScreen {
     }
 }
 
-/// Stripe's starting values (`resolvePaymentElementDefaultValues`), only while the payment waits for
-/// the buyer.
+/// Stripe's starting values, only while the payment waits for the buyer.
 fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Defaults> {
     if payment.status != "pending-confirmation" {
         return None;
@@ -246,7 +245,7 @@ fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Default
 /// the page has no fields to draw and only says the payment is in progress.
 pub fn deferred_checkout(payment: &AccountPayment) -> bool {
     payment.source_context.as_deref() == Some("checkout")
-        && payment.processor_payment_kind == "payment-intent"
+        && payment.processor_payment_kind.as_deref() == Some("payment-intent")
         && payment.processor_client_secret.is_none()
         && payment.saved_checkout_instrument_id.is_none()
 }
@@ -307,7 +306,8 @@ async fn read(
         Err(error) if guest && refused_access(&error) => return Err(Box::new(expired(req, Some(viewer)))),
         Err(error) => return Err(Box::new(read_failed(req, Some(viewer), error, None))),
     };
-    let watch = (payment.status == "pending-confirmation" && now() < until).then(|| {
+    let unsettled = matches!(payment.status.as_str(), "provider-pending" | "pending-confirmation");
+    let watch = (unsettled && now() < until).then(|| {
         let watch = Watch { since: Some(payment.status.clone()), until: Some(until) };
         Watching { id: id.to_owned(), watch, guest }
     });
@@ -325,8 +325,9 @@ async fn read(
 
 /// The page, drawn from the screen, with `status`.
 fn draw(req: &Req, viewer: &Viewer, screen: &PaymentScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: PaymentMsg = req.t();
-    let view = html! { <views::PaymentPage t={t} p={req.t()} screen={screen} /> };
+    let view = html! { <views::PaymentPage t={t} p={req.t()} clock={clock} screen={screen} /> };
     let head = html! { <meta name="robots" content="noindex"> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={t.payment_marketplace()} head={head}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(screen, page) } else { req.page_with_status(status, page) }
@@ -385,8 +386,8 @@ async fn watch_part<P: corten::Href>(
         Ok(screen) => screen,
         Err(page) => return req.patch_or(views::PaymentWatch { again: None }, || async { *page }).await,
     };
-    let (t, p): (PaymentMsg, Pilot) = (req.t(), req.t());
-    req.patch_or(views::PaymentContent { t, p, screen: &screen }, back).await
+    let (t, p, clock): (PaymentMsg, Pilot, _) = (req.t(), req.t(), Clock::of(req));
+    req.patch_or(views::PaymentContent { t, p, clock, screen: &screen }, back).await
 }
 
 pub(crate) async fn status(

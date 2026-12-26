@@ -1065,6 +1065,135 @@ function applyRestorePointKeyStepMoves(record) {
   return { ...record, stepAnchor: `${named[1]}${position + 1}` };
 }
 
+// These jobs ask DigitalOcean for the staging cluster instead of reading Terraform state, so only the lookup and the
+// steps in `keeps` still receive a provider credential. A job without listed moves drops Terraform before its first
+// named step here, so each of them moves up one.
+const stagingClusterLookups = new Map(
+  [
+    [
+      "platform-preview-cleanup",
+      "discover-preview-cleanup",
+      "Configure staging Kubernetes context for preview sweep#7",
+    ],
+    ["platform-preview-cleanup", "discover-stale-verification", "Configure verification sweep Kubernetes context#4"],
+    ["platform-preview-cleanup", "destroy-stale-verification", "Configure verification cleanup Kubernetes context#5"],
+    ["platform-preview-cleanup", "discover-stale-gate", "Configure gate sweep Kubernetes context#4"],
+    ["platform-preview-cleanup", "destroy-stale-gate", "Configure gate cleanup Kubernetes context#5"],
+    ["platform-preview-cleanup", idleDraftRetirementJob, idleDraftRetirementContextStep.replace("name:", "")],
+    ["platform-preview-pool-census", "census", "Configure staging Kubernetes context (read-only)#5"],
+    ["platform-preview-wildcard-tls", previewWildcardJob, "Configure staging Kubernetes context#5"],
+    ["platform-staging-helm-recovery", "staging-helm-recovery", "Configure staging Kubernetes context#6"],
+    ["platform-staging-rollback-drill", "staging-rollback-drill", "Configure staging Kubernetes context#6"],
+    ["platform-staging-evidence-window", "staging-evidence-window", "Configure staging Kubernetes context#7", {}],
+    [
+      "platform-staging-evidence-window-cleanup",
+      "evidence-window-cleanup",
+      "Configure staging Kubernetes context#6",
+      {},
+    ],
+    ["platform-preview-cleanup-worker", "destroy-preview", "Configure preview Kubernetes context#7", {}],
+    // The drills look the cluster up before they check out the release under test.
+    [
+      "platform-staging-bootstrap-hook-drill",
+      "staging-bootstrap-hook-drill",
+      "Configure staging Kubernetes context#7",
+      { "name:Configure staging Kubernetes context#7": "name:Configure staging Kubernetes context#4" },
+    ],
+    [
+      "platform-staging-wake-drills",
+      "staging-wake-drill",
+      "Configure staging Kubernetes context#9",
+      {
+        "name:Configure staging Kubernetes context#9": "name:Configure staging Kubernetes context#4",
+        "name:Resolve staging drill domains#8": "name:Resolve staging drill domains#9",
+      },
+    ],
+    // So does the advisory, whose wait for admission keeps the old step's place.
+    [
+      "platform-staging-advisory-evidence",
+      "staging-advisory-evidence",
+      "Configure staging Kubernetes context#8",
+      {
+        "name:Configure staging Kubernetes context#8": "name:Configure staging Kubernetes context#3",
+        "name:Terraform init staging platform#7": "name:Terraform init staging platform#8",
+        "name:Seed staging Kubernetes scenario data#9": "name:Seed staging Kubernetes scenario data#10",
+        "name:Staging marketplace critical flows#14": "name:Staging marketplace critical flows#15",
+      },
+    ],
+    [
+      "platform-pr",
+      "preview-deploy-smoke",
+      "Configure preview Kubernetes context#10",
+      {
+        "name:Build and push platform image#9": "name:Build and push platform image#8",
+        "name:Configure preview Kubernetes context#10": "name:Configure preview Kubernetes context#9",
+        "name:Apply preview Kubernetes runtime secrets#13": "name:Apply preview Kubernetes runtime secrets#12",
+        "name:Smoke check#19": "name:Smoke check#18",
+        "name:Stripe money smoke#20": "name:Stripe money smoke#19",
+      },
+    ],
+    ["platform-ephemeral-verification", "verify-release", "Configure verification Kubernetes context#10"],
+    // The release jobs still run Terraform, so only their lookup steps give credentials up.
+    [
+      "platform-production",
+      "reconcile-managed-postgres-ca-staging",
+      "Configure managed Postgres CA reconciliation Kubernetes context#7",
+      {},
+      true,
+    ],
+    ["platform-production", "deploy-staging", "Configure staging Kubernetes context#27", {}, true],
+  ].map(([workflow, jobId, step, moved, onlyLookup = false]) => [
+    `.github/workflows/${workflow}.yml#${jobId}`,
+    { step: `name:${step}`, moved, onlyLookup },
+  ]),
+);
+const stagingClusterLookupKeeps = new Set([
+  "name:Resolve cleanup targets#8",
+  "name:Converge staging preview DNS-01 token and renewal#6",
+  "name:Delete preview DNS records#9",
+  "name:Import live preview database cluster into cleanup state#13",
+  "name:Terraform destroy#14",
+  "name:Retire empty preview Terraform state#15",
+  "name:Resolve staging drill domains#8",
+  "name:Resolve staging smoke domains#8",
+  "name:Terraform init staging platform#7",
+  "name:Seed staging Kubernetes scenario data#9",
+  "name:Staging marketplace critical flows#14",
+  "name:Validate preview configuration#3",
+  "name:Build and push platform image#9",
+  "name:Apply preview Kubernetes runtime secrets#13",
+  "name:Apply verification Kubernetes runtime secrets#14",
+  "uses:./.github/actions/export-managed-postgres-authority",
+]);
+
+function movedStagingClusterStep(stepAnchor, moved) {
+  if (moved) return moved[stepAnchor] ?? stepAnchor;
+  if (!stepAnchor.startsWith("name:")) return stepAnchor;
+  return stepAnchor.replace(/\d+$/, (position) => String(Number(position) - 1));
+}
+
+function applyStagingClusterLookups(grants) {
+  const granted = new Set();
+  return grants.flatMap((record) => {
+    const job = `${record.file}#${record.jobId}`;
+    const lookup = stagingClusterLookups.get(job);
+    if (!lookup || record.stepAnchor === "job") return [record];
+    const moved = { ...record, stepAnchor: movedStagingClusterStep(record.stepAnchor, lookup.moved) };
+    if (!["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].includes(record.secretName)) {
+      return [moved];
+    }
+    if (lookup.onlyLookup && record.stepAnchor !== lookup.step) return [moved];
+    if (record.stepAnchor === lookup.step || record.stepAnchor.startsWith("uses:digitalocean/action-doctl@")) {
+      const step = `${job}#${record.stepAnchor}`;
+      if (record.secretName !== "DIGITALOCEAN_ACCESS_TOKEN" || granted.has(step)) return [];
+      granted.add(step);
+    } else if (!stagingClusterLookupKeeps.has(record.stepAnchor)) {
+      return [];
+    }
+    return [moved];
+  });
+}
+
 function movePreviewCleanupWorker(record) {
   if (record.file !== ".github/workflows/platform-preview-cleanup.yml" || record.jobId !== "destroy-preview") {
     return record;
@@ -1640,7 +1769,7 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = applyErroredStateStorage(removeDeploymentBuilders(expected.grants))
+    expected.grants = applyStagingClusterLookups(applyErroredStateStorage(removeDeploymentBuilders(expected.grants)))
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors)
       .map(applyRestorePointKeyStepMoves);

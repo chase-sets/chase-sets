@@ -739,7 +739,11 @@ describe("Discovery category host configuration", () => {
 
   it("binds a multi-source reaction with the context its handlers read, as the host's test pins", () => {
     const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(isMultiSourceGroup);
-    expect(names.filter((name) => sharedGroupFurtherContexts(name).length)).toEqual(["listing-stock"]);
+    expect(names.filter((name) => sharedGroupFurtherContexts(name).length)).toEqual([
+      "listing-stock",
+      "order-webhook",
+      "seller-evidence",
+    ]);
     type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
     const members = multiSourceMembers("listing-stock");
     const group = {
@@ -784,6 +788,51 @@ describe("Discovery category host configuration", () => {
     expect(targets["commercial-terms"]?.database.role).toBe("cs_production_commercial_terms");
     const { "commercial-terms": _, ...without } = contexts;
     expect(() => categoryHostTargets({ ...urls, ...without }, false, ["listing-stock"])).toThrow("refused");
+  });
+
+  it("binds a multi-source group whose handlers read one of its sources, attested once as the host's test pins", () => {
+    type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
+    const members = multiSourceMembers("order-webhook");
+    const group = {
+      ...(projectionGroup(members[0]!) as Group),
+      sourceContextNames: members.map((b) => b.sourceContextName),
+      subscriptionRunners: members.map((b) => (projectionGroup(b) as Group).subscriptionRunners[0]),
+    } as never;
+    const binding = sharedGroupMultiBinding([categoryGroup(), group], "order-webhook");
+    expect(binding).toEqual({
+      targetContextName: "auth",
+      projectionName: "auth-agent-order-webhook-projection",
+      projectionRevision: 1,
+      furtherContextNames: ["ordering", "identity"],
+      members,
+    });
+    // Byte for byte the line the native host attests for these bindings, which names Ordering once.
+    const rust = readFileSync(new URL("../native/src/projections/tests.rs", import.meta.url), "utf8");
+    const pinned = /"(fingerprint v1 build=build-1 target=auth [^"]*)\\n"/u.exec(rust);
+    const database = (name: string) => ({
+      database: `${name}_db`,
+      schema: name,
+      role: `${name}_role`,
+      server: "localhost:5433",
+    });
+    const contexts = ["ordering", "fulfillment", "payments", "auth", "identity"];
+    const databases = Object.fromEntries(
+      ["discovery", "control", ...contexts].map((name) => [name, database(name)]),
+    ) as Parameters<typeof groupHostFingerprint>[0]["databases"];
+    expect(groupHostFingerprint({ build: "build-1", binding, databases })).toBe(
+      pinned![1]!.replace(/\\\n\s*/gu, "") + "\n",
+    );
+
+    // Its host is given each of them once, and is refused without any one.
+    const given = Object.fromEntries(
+      contexts.map((name) => [name, url(`cs_production_${name}`, `chase_sets_production_${name}`)]),
+    );
+    const targets = categoryHostTargets({ ...urls, ...given }, false, ["order-webhook"]);
+    expect(Object.keys(targets)).toEqual(["catalog", "discovery", "control", ...contexts]);
+    for (const name of contexts) {
+      const without = Object.fromEntries(Object.entries(given).filter(([context]) => context !== name));
+      expect(() => categoryHostTargets({ ...urls, ...without }, false, ["order-webhook"]), name).toThrow("refused");
+    }
   });
 
   it("dispatches every registered multi-source group within the socket's line and member limits", () => {
@@ -1309,6 +1358,8 @@ describe("Discovery category host configuration", () => {
       "channel-order",
       "label-postage",
       "payment-source",
+      "buyer-instrument",
+      "instrument-check",
       "listing-supply",
       "repricing-signal",
       "observe-retry",
@@ -1344,6 +1395,7 @@ describe("Discovery category host configuration", () => {
       ["channel-order", "NATIVE_HOST_CHANNEL_ORDER", ""],
       ["label-postage", "NATIVE_HOST_LABEL_POSTAGE", ""],
       ["payment-source", "NATIVE_HOST_PAYMENT_SOURCE", ""],
+      ["buyer-instrument", "NATIVE_HOST_BUYER_INSTRUMENT", ""],
     ] as const) {
       const { projectionName, sourceContextName, targetContextName } = NATIVE_SHARED_GROUPS[name];
       // The contexts its runner opens further sessions on: request terminals to settle, or tables to read.
@@ -4157,7 +4209,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.email ? { email: input.email } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.googleMerchant ? { googleMerchant: input.googleMerchant } : {}), ...(input.email ? { email: input.email } : {}), ...(input.evidence ? { evidence: input.evidence } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission: { ...admission,",

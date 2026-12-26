@@ -17,7 +17,10 @@
 //! the same attempt, so sending it again is the same request (marketplace keys its request by what
 //! it saves, `requestKeys`).
 use corten::{SubmitKey, prelude::*};
-use platform::buttons::{outline, primary};
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+};
 use serde_json::Value;
 
 use super::repricing_page::{
@@ -26,6 +29,7 @@ use super::repricing_page::{
 use crate::{
     api::RepricingCategory,
     app::url,
+    clock::Clock,
     repricing::configuration_message,
     repricing_body::{self, ANCHORS, CONDITIONS, Op, Tier, condition_number},
     repricing_policy::{Place as PolicyPlace, PolicyForm, ReviseEditor, ReviseScreen},
@@ -90,7 +94,7 @@ fn goal_name(t: RepricingMsg, anchor: &Value) -> String {
 
 /// The editor, or that it could not read what it starts from.
 #[component(css = super::repricing_page::RepricingPage)]
-pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a ReviseEditor) -> impl Patch {
+pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, clock: Clock, id: &'a str, editor: &'a ReviseEditor) -> impl Patch {
     let close = url::RepricingPolicy { id, place: PolicyPlace::default() };
     let retry = url::RepricingPolicy { id, place: PolicyPlace::edit() };
     html! {
@@ -105,9 +109,9 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a Rev
                 <a class={outline()} href={&close}>{p.repricing_close()}</a>
             </div>
             if let ReviseEditor::Ready(screen) = editor {
-                <ReviseBody t={t} p={p} id={Some(id)} screen={screen} />
+                <ReviseBody t={t} p={p} clock={clock} id={Some(id)} screen={screen} />
             } else {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.editor_prerequisites_error()}</p>
                     <p><a href={&retry}>{t.editor_retry()}</a></p>
                 </div>
@@ -119,7 +123,13 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a Rev
 /// The editor's controls, posted to the policy's page, or without a policy (`id`) to the
 /// repricing page.
 #[component(css = super::repricing_page::RepricingPage)]
-pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, screen: &'a ReviseScreen) -> impl Render {
+pub(super) fn ReviseBody<'a>(
+    t: RepricingMsg,
+    p: Pilot,
+    clock: Clock,
+    id: Option<&'a str>,
+    screen: &'a ReviseScreen,
+) -> impl Render {
     let f = PolicyForm::FIELDS;
     let here = match id {
         Some(id) => url::RepricingPolicy { id, place: PolicyPlace::edit() }.href(),
@@ -139,7 +149,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
     };
     html! {
         if !screen.errors.is_empty() {
-            <div class={Banner} data-tone="danger" role="alert" data-repricing-errors="true">
+            <div class={Callout::DANGER} role="alert" data-repricing-errors="true">
                 <p class={Strong}>{t.editor_validation_title()}</p>
                 <ul class={Plain}>
                     for error in &screen.errors {
@@ -149,12 +159,12 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
             </div>
         }
         if screen.unsupported_goal {
-            <div class={Banner} data-tone="warning" role="status" data-repricing-unsupported-goal="true">
+            <div class={Callout::WARNING} role="status" data-repricing-unsupported-goal="true">
                 <p>{t.editor_intent_unsupported_goal()}</p>
             </div>
         }
         if let Some(requested) = &screen.requested {
-            <div class={Banner} data-tone="info" role="status" data-repricing-request={requested.receipt.request_key()}>
+            <div class={Callout::INFO} role="status" data-repricing-request={requested.receipt.request_key()}>
                 <p class={Strong}>{configuration_message(t, &requested.receipt)}</p>
             </div>
         }
@@ -249,7 +259,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
             <div class={Tight}>
                 <ScopePreview t={t} preview={screen.preview.as_ref()} />
                 if let Some(run) = &screen.run {
-                    <DryRunSlot t={t} p={p} run={run} />
+                    <DryRunSlot t={t} p={p} clock={clock} run={run} />
                 }
             </div>
         </div>
@@ -874,7 +884,7 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
                 </label>
             }
             if any {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.editor_band_title()}</p>
                     <p>{t.editor_band_description()}</p>
                 </div>

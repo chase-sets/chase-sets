@@ -12,7 +12,13 @@ use corten::{
     prelude::*,
     view::AttrValue,
 };
-use platform::ui::status_dot::{LiveDot, StatusTone};
+use platform::callout::Callout;
+use platform::ui::{
+    badge::BadgeTone,
+    status_dot::{LiveDot, StatusTone},
+};
+
+use super::toned;
 
 /// A message with one argument, `{value}`: what `t.js().key()` gives for one.
 pub type WithValue = Template<{ corten::script::message_id(&["value"]) }>;
@@ -51,15 +57,15 @@ pub fn LiveStatus<'a, I: Id + AttrValue + Copy, C: Render>(
             on:corten-status={js::stale(target, since, words.stale_since, words.date)}
         >
             <div class={Status} role="status" aria-live="polite">
-                <span class={(Badge, Live)}>
+                <span class={(toned(BadgeTone::Info), Live)}>
                     <LiveDot tone={StatusTone::Text} />
                     {words.live}
                 </span>
-                <span class={(Badge, Connecting)}>{words.connecting}</span>
-                <div class={Stale}>
+                <span class={(toned(BadgeTone::Neutral), Connecting)}>{words.connecting}</span>
+                <div class={(Callout::WARNING, Stale)}>
                     <div>
                         <p ref={since} class={Title}>{&words.stale}</p>
-                        <p class={Description}>{words.stale_description}</p>
+                        <p>{words.stale_description}</p>
                     </div>
                     if let Some(label) = words.reload {
                         <form method="get" action={reload} data-patch>

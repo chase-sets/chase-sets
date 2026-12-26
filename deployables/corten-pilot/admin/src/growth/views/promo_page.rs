@@ -6,11 +6,19 @@
 //! in the operator's zone, named under each, and the form sends that zone back.
 use corten::{form::DrawZone, prelude::*};
 use jiff::Timestamp;
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::callout::Callout;
+use platform::{
+    buttons::{destructive, outline, primary},
+    ui::{
+        badge::BadgeTone,
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
+};
 
 use crate::{
     growth::promo::{Message, MessageForm, PromoScreen, Status, TONES, url},
     text::Gro,
+    views::{small, toned},
 };
 
 /// The open sheet's title, which names it.
@@ -33,6 +41,15 @@ fn status_words(t: Gro, status: Status) -> &'static str {
         Status::Scheduled => t.promo_status_scheduled(),
         Status::Expired => t.promo_status_expired(),
         Status::Inactive => t.promo_status_inactive(),
+    }
+}
+
+fn status_tone(status: Status) -> BadgeTone {
+    match status {
+        Status::Active => BadgeTone::Success,
+        Status::Scheduled => BadgeTone::Info,
+        Status::Expired => BadgeTone::Warning,
+        Status::Inactive => BadgeTone::Neutral,
     }
 }
 
@@ -157,15 +174,15 @@ fn RowActions<'a>(t: Gro, message: &'a Message) -> impl Render {
                 <input type="hidden" name={f.id} value={&message.id}>
                 <button
                     type="submit"
-                    class={(Button, Secondary, Small)}
+                    class={small::outline()}
                     name={f.intent}
                     value={if message.is_active { "deactivate" } else { "activate" }}
                 >
                     {if message.is_active { t.promo_deactivate_action() } else { t.promo_activate_action() }}
                 </button>
             </form>
-            <a class={(Button, Secondary, Small)} href={open(true)}>{t.promo_edit_action()}</a>
-            <a class={(Button, Danger, Small)} href={open(false)}>{t.promo_delete_action()}</a>
+            <a class={small::outline()} href={open(true)}>{t.promo_edit_action()}</a>
+            <a class={small::outline()} href={open(false)}>{t.promo_delete_action()}</a>
         </div>
     }
 }
@@ -185,7 +202,7 @@ fn Preview<'a>(messages: Vec<&'a Message>, marketplace: Option<&'a str>) -> impl
                             }
                         </div>
                         if let (Some(href), Some(label)) = (preview_href(message.href.as_deref(), marketplace), &message.link_label) {
-                            <a class={(Button, Secondary, Small)} href={href}>{label}</a>
+                            <a class={small::outline()} href={href}>{label}</a>
                         }
                     </li>
                 }
@@ -207,12 +224,12 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                 <p class={Muted}>{t.promo_admin_description()}</p>
             </header>
             if let Some(error) = &screen.error {
-                <div class={Alert} role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.promo_action_failed()}</p>
                     <p>{error}</p>
                 </div>
             } else if let Some(done) = &screen.done {
-                <p class={Done} role="status">{done_words(t, done)}</p>
+                <p class={Callout::SUCCESS} role="status">{done_words(t, done)}</p>
             }
             <section class={Card} aria-labelledby="pb-preview">
                 <div>
@@ -226,7 +243,7 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                 <form class={Form} method="post">
                     <input type="hidden" name={f.intent} value="create">
                     <PromoFields t={t} form={&screen.create} zone={&screen.zone} />
-                    <button type="submit" class={Button}>{t.promo_create_action()}</button>
+                    <button type="submit" class={primary()}>{t.promo_create_action()}</button>
                 </form>
             </section>
             <section class={Card} aria-labelledby="pb-messages">
@@ -254,7 +271,7 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                                             <td>
                                                 <CellLabel>{t.promo_column_status()}</CellLabel>
                                                 <span
-                                                    class={Pill}
+                                                    class={toned(status_tone(message.status(now)))}
                                                     data-status={format!("{:?}", message.status(now)).to_lowercase()}
                                                 >
                                                     {status_words(t, message.status(now))}
@@ -294,7 +311,7 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                         <input type="hidden" name={f.intent} value="update">
                         <input type="hidden" name={f.id} value={&form.id}>
                         <PromoFields t={t} form={form} zone={&screen.zone} />
-                        <button type="submit" class={Button}>{t.promo_update_action()}</button>
+                        <button type="submit" class={primary()}>{t.promo_update_action()}</button>
                     </form>
                 </PromoSheet>
             } else if let Some(message) = &screen.delete {
@@ -307,8 +324,8 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                     <form class={Actions} method="post">
                         <input type="hidden" name={f.intent} value="delete">
                         <input type="hidden" name={f.id} value={&message.id}>
-                        <button type="submit" class={(Button, Danger)}>{t.promo_delete_action()}</button>
-                        <a class={(Button, Secondary)} href={url::Promo::default()}>{t.promo_cancel_action()}</a>
+                        <button type="submit" class={destructive()}>{t.promo_delete_action()}</button>
+                        <a class={outline()} href={url::Promo::default()}>{t.promo_cancel_action()}</a>
                     </form>
                 </PromoSheet>
             }

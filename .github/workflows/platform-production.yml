@@ -1197,37 +1197,9 @@ jobs:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Configure managed Postgres CA reconciliation Kubernetes context
-        working-directory: infrastructure/digitalocean/doks
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        run: |
-          set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config="key=doks/staging.tfstate" \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-          cluster_id="$(terraform output -raw cluster_id)"
-          if [ -z "$cluster_id" ]; then
-            echo "DOKS Terraform state omitted the managed Postgres CA reconciliation cluster identity." >&2
-            exit 1
-          fi
-          kubeconfig="${RUNNER_TEMP}/chase-sets-staging-ca-reconciliation.kubeconfig"
-          doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-          chmod 600 "$kubeconfig"
-          KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
+        run: ./scripts/use-staging-cluster.sh
 
       # This job can write the runtime Secret's CA, the KEDA CA ConfigMaps and the keda-operator Deployment.
       # Their resourceVersions before and after the writes show whether the run changed staging (a server-side
@@ -2119,96 +2091,15 @@ jobs:
 
       - name: Configure staging Kubernetes context
         if: env.SHOULD_DEPLOY != 'false'
-        working-directory: infrastructure/digitalocean/doks
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-
-          kubeconfig="${RUNNER_TEMP}/chase-sets-staging.kubeconfig"
-          terraform output -raw kubeconfig > "$kubeconfig" || true
-          chmod 600 "$kubeconfig"
-
-          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
-            echo "Terraform DOKS kubeconfig output did not contain a usable current-context; refreshing from DigitalOcean cluster identity." >&2
-            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
-            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
-            if [ -z "$cluster_id" ] && [ -z "$cluster_name" ]; then
-              cluster_address="$(
-                terraform state list \
-                  | awk '/(^|\.)digitalocean_kubernetes_cluster\./ { print; exit }'
-              )"
-              if [ -n "$cluster_address" ]; then
-                echo "Using staging DOKS cluster Terraform state address ${cluster_address}." >&2
-                cluster_state="$(terraform state show -no-color "$cluster_address")"
-                cluster_id="$(
-                  printf '%s\n' "$cluster_state" \
-                    | awk -F '=' '
-                        {
-                          key=$1
-                          gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                          if (key == "id") {
-                            value=$2
-                            gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)
-                            print value
-                            exit
-                          }
-                        }
-                      '
-                )"
-                cluster_name="$(
-                  printf '%s\n' "$cluster_state" \
-                    | awk -F '=' '
-                        {
-                          key=$1
-                          gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                          if (key == "name") {
-                            value=$2
-                            gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)
-                            print value
-                            exit
-                          }
-                        }
-                      '
-                )"
-              fi
-            fi
-            if [ -n "$cluster_id" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-            elif [ -n "$cluster_name" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
-            else
-              echo "DOKS Terraform state does not expose cluster_id or cluster_name; cannot configure staging Kubernetes context." >&2
-              exit 1
-            fi
-            chmod 600 "$kubeconfig"
-          fi
-
-          current_context="$(KUBECONFIG="$kubeconfig" kubectl config current-context 2>/dev/null || true)"
-          if [ -z "$current_context" ]; then
-            echo "Staging Kubernetes kubeconfig is present but has no current context after Terraform and DigitalOcean refresh attempts." >&2
-            KUBECONFIG="$kubeconfig" kubectl config get-contexts || true
-            exit 1
-          fi
-
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
-          echo "Configured staging Kubernetes context: ${current_context}"
+          # Staging recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          lookup="$RUNNER_TEMP/staging-cluster-lookup"
+          mkdir -p "$lookup"
+          git archive "$GITHUB_SHA" scripts/use-staging-cluster.sh | tar -x -C "$lookup"
+          "$lookup/scripts/use-staging-cluster.sh"
 
       - name: Apply staging ingress-nginx forwarded-header policy
         if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
@@ -2804,94 +2695,20 @@ jobs:
         run: |
           set -euo pipefail
           cd ../../..
-          evidence_dir=artifacts/release-health/staging-representative-commerce-state
-          evidence_path="$evidence_dir/representative-commerce-state.json"
-          binding_path="$evidence_dir/release-binding.json"
-          remote_evidence_path=/tmp/representative-commerce-state.json
-          mkdir -p "$evidence_dir"
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          seeder="$RUNNER_TEMP/staging-commerce-seed"
+          mkdir -p "$seeder"
+          git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x -C "$seeder"
+          cd "$seeder"
+          node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"
 
-          if [ -z "${KUBECONFIG:-}" ] || [ ! -s "$KUBECONFIG" ]; then
-            echo "Representative commerce state requires the staging Kubernetes credential configured by this job." >&2
-            exit 1
-          fi
-          if ! [[ "$EXPECTED_RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Representative commerce state requires the exact 40-character deployed release commit." >&2
-            exit 1
-          fi
-          if ! [[ "$EXPECTED_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Representative commerce state requires the exact deployed image digest." >&2
-            exit 1
-          fi
-
-          pod_record="$(kubectl get pods --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            -l app.kubernetes.io/component=platform-api -o json \
-            | jq -cer --arg image_digest "$EXPECTED_IMAGE_DIGEST" '
-                [
-                  .items[]
-                  | select(.status.phase == "Running")
-                  | . as $pod
-                  | [
-                      .status.containerStatuses[]?
-                      | select(.name == "platform-api" and .ready == true and (.imageID | endswith($image_digest)))
-                    ] as $containers
-                  | select(($containers | length) == 1)
-                  | { podName: $pod.metadata.name, imageID: $containers[0].imageID }
-                ]
-                | sort_by(.podName)
-                | first // error("no ready platform-api pod runs the exact deployed image digest")
-              ')"
-          pod="$(jq -er '.podName' <<<"$pod_record")"
-          image_id="$(jq -er '.imageID' <<<"$pod_record")"
-
-          kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --container platform-api "$pod" -- \
-            rm -f "$remote_evidence_path"
-          kubectl exec --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --container platform-api "$pod" -- \
-            env DEPLOYMENT_ENVIRONMENT=staging \
-              REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS="$REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS" \
-              REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce' \
-              REPRESENTATIVE_COMMERCE_STATE_EVIDENCE_OUT="$remote_evidence_path" \
-              pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production
-          kubectl cp --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --container platform-api \
-            "$pod:$remote_evidence_path" "$evidence_path"
-
-          test -s "$evidence_path"
-          jq -e '
-            .schemaVersion == "representative-commerce-state.evidence/v2"
-            and .type == "representative-commerce-state.complete"
-            and .environmentName == "staging"
-            and (.checkedAt | type == "string" and length > 0)
-            and .dataProfiles == [
-              "critical-bootstrap",
-              "catalog-integration-bootstrap",
-              "representative-commerce-state"
-            ]
-          ' "$evidence_path" >/dev/null
-          evidence_sha256="$(sha256sum "$evidence_path" | awk '{print $1}')"
-          jq -n \
-            --arg releaseCommit "$EXPECTED_RELEASE_COMMIT" \
-            --arg imageDigest "$EXPECTED_IMAGE_DIGEST" \
-            --arg podName "$pod" \
-            --arg imageID "$image_id" \
-            --arg evidenceSha256 "$evidence_sha256" \
-            '{
-              schemaVersion: "staging-representative-commerce-state-release-binding/v1",
-              environment: "staging",
-              releaseCommit: $releaseCommit,
-              imageDigest: $imageDigest,
-              podName: $podName,
-              imageID: $imageID,
-              evidenceSha256: $evidenceSha256
-            }' > "$binding_path"
-          echo "Representative commerce state completed in ${pod} for ${EXPECTED_RELEASE_COMMIT}@${EXPECTED_IMAGE_DIGEST}."
-
-          cd infrastructure/digitalocean/platform
+          cd "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform"
           admin_domain="$(terraform output -raw admin_domain)"
           if [ -z "$admin_domain" ]; then
             echo "Required staging admin domain was not present in Terraform outputs." >&2
             exit 1
           fi
           cd ../../..
-          gate_out=artifacts/release-health/staging-projection-convergence-gate.json
           # Bounded convergence gate (issue #4709): every deploy rolls the fleet, so the
           # Buy Now freshness probes race post-rollout projection replay. Wait for the
           # staging projection-status surface to report the Buy Now route's exact durable
@@ -2900,7 +2717,6 @@ jobs:
           # session event are valid lag elsewhere but do not gate checkout.session-projection.
           # This never blocks promotion on its own; the probe step that follows still fails
           # loudly on steady-state SLO breaches.
-          set +e
           pnpm run guest-buy-now:freshness-probe -- \
             --convergence-gate \
             --environment staging \
@@ -2908,25 +2724,8 @@ jobs:
             --convergence-budget-ms "${PROJECTION_CONVERGENCE_BUDGET_MS}" \
             --convergence-poll-interval-ms "${PROJECTION_CONVERGENCE_POLL_INTERVAL_MS}" \
             --convergence-projection-names "${PROJECTION_CONVERGENCE_PROJECTION_NAMES}" \
-            --out "$gate_out"
-          gate_exit=$?
-          set -e
-          converged="$(jq -r 'if .gate.converged == null then "unknown" else (.gate.converged | tostring) end' "$gate_out" 2>/dev/null || echo unknown)"
-          converged_after_ms="$(jq -r '.gate.convergedAfterMs // "did not converge"' "$gate_out" 2>/dev/null || echo unknown)"
-          lagging="$(jq -r '(.gate.final.laggingGroups // []) | join(", ")' "$gate_out" 2>/dev/null || echo "")"
-          {
-            echo "## Staging projection convergence gate"
-            echo ""
-            echo "| Converged | Converged after (ms) | Budget (ms) | Lagging groups |"
-            echo "| --- | --- | --- | --- |"
-            echo "| ${converged} | ${converged_after_ms} | ${PROJECTION_CONVERGENCE_BUDGET_MS} | ${lagging:-none} |"
-            echo ""
-            echo "Bounded pre-probe gate (issue #4709): waits for staging projections to catch up after the fleet rollout before the Buy Now freshness probes run. Timing gate only; does not block promotion."
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$gate_exit" -ne 0 ]; then
-            echo "Staging projection convergence gate failed to run (exit ${gate_exit})." >&2
-            exit 1
-          fi
+            --summary-title "Staging projection convergence gate" \
+            --out artifacts/release-health/staging-projection-convergence-gate.json
 
       - name: Staging Buy Now freshness probes
         id: buy_now_probes
@@ -2952,109 +2751,16 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-chromium
         run: |
           set -euo pipefail
-          admin_domain="$(terraform output -raw admin_domain)"
-          marketplace_domain="$(terraform output -json marketplace_domains | jq -r '.[0] // empty')"
-          if [ -z "$admin_domain" ] || [ -z "$marketplace_domain" ]; then
-            echo "Required staging admin or marketplace domain was not present in Terraform outputs." >&2
-            exit 1
-          fi
-          started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          ADMIN_DOMAIN="$(terraform output -raw admin_domain)"
+          MARKETPLACE_DOMAIN="$(terraform output -json marketplace_domains | jq -r '.[0] // empty')"
+          export ADMIN_DOMAIN MARKETPLACE_DOMAIN
           cd ../../..
-          guest_out=artifacts/release-health/guest-buy-now-freshness-probe.json
-          account_out=artifacts/release-health/account-buy-now-freshness-probe.json
-          common_args=(
-            --environment staging
-            --base-url "https://${marketplace_domain}"
-            --admin-base-url "https://${admin_domain}"
-            --search-query "${GUEST_BUY_NOW_PROBE_SEARCH_QUERY}"
-            --fixture-key "${GUEST_BUY_NOW_PROBE_FIXTURE_KEY}"
-            --timeout-ms "${GUEST_BUY_NOW_PROBE_TIMEOUT_MS}"
-            --ready-slo-ms "${GUEST_BUY_NOW_PROBE_READY_SLO_MS}"
-            --attempts "${GUEST_BUY_NOW_PROBE_ATTEMPTS}"
-            --wake-runtime-ready-budget-ms "${GUEST_BUY_NOW_PROBE_WAKE_RUNTIME_READY_BUDGET_MS}"
-            --wake-runtime-ready-poll-interval-ms "${GUEST_BUY_NOW_PROBE_WAKE_RUNTIME_READY_POLL_INTERVAL_MS}"
-          )
-          if [ -n "${GUEST_BUY_NOW_PROBE_ITEM_PATH}" ]; then
-            common_args+=(--item-path "${GUEST_BUY_NOW_PROBE_ITEM_PATH}")
-          fi
-
-          set +e
-          pnpm run guest-buy-now:freshness-probe -- \
-            "${common_args[@]}" \
-            --flow guest \
-            --guest-email "guest-buy-now-probe+${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}@chasesets.test" \
-            --diagnostic-correlation-id "github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-guest" \
-            --out "$guest_out"
-          guest_exit=$?
-          pnpm run guest-buy-now:freshness-probe -- \
-            "${common_args[@]}" \
-            --flow account \
-            --diagnostic-correlation-id "github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-account" \
-            --out "$account_out"
-          account_exit=$?
-          set -e
-
-          completed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          read_field() {
-            local file="$1" field="$2" fallback="$3"
-            if [ -f "$file" ]; then
-              jq -r ".${field} // \"${fallback}\"" "$file"
-            else
-              echo "$fallback"
-            fi
-          }
-          guest_final_state="$(read_field "$guest_out" finalState unknown)"
-          guest_promotion_decision="$(read_field "$guest_out" promotionDecision abort)"
-          guest_failure_reason="$(read_field "$guest_out" failureReason unknown)"
-          guest_ready_latency_ms="$(read_field "$guest_out" readyLatencyMs unknown)"
-          account_final_state="$(read_field "$account_out" finalState unknown)"
-          account_promotion_decision="$(read_field "$account_out" promotionDecision abort)"
-          account_failure_reason="$(read_field "$account_out" failureReason unknown)"
-          account_ready_latency_ms="$(read_field "$account_out" readyLatencyMs unknown)"
-
-          result=success
-          promotion_decision=promote
-          if [ "$guest_exit" -ne 0 ] || [ "$account_exit" -ne 0 ]; then
-            result=failure
-            promotion_decision=abort
-          elif [ "$guest_promotion_decision" = "warn" ] || [ "$account_promotion_decision" = "warn" ]; then
-            promotion_decision=warn
-          fi
-
-          {
-            echo "started_at=${started_at}"
-            echo "completed_at=${completed_at}"
-            echo "result=${result}"
-            echo "promotion_decision=${promotion_decision}"
-            echo "guest_final_state=${guest_final_state}"
-            echo "guest_promotion_decision=${guest_promotion_decision}"
-            echo "guest_failure_reason=${guest_failure_reason}"
-            echo "guest_ready_latency_ms=${guest_ready_latency_ms}"
-            echo "account_final_state=${account_final_state}"
-            echo "account_promotion_decision=${account_promotion_decision}"
-            echo "account_failure_reason=${account_failure_reason}"
-            echo "account_ready_latency_ms=${account_ready_latency_ms}"
-          } >> "$GITHUB_OUTPUT"
-
-          {
-            echo "## Staging Buy Now freshness probes"
-            echo ""
-            echo "| Flow | Final state | Promotion decision | Failure reason | Ready latency (ms) | Correlation id |"
-            echo "| --- | --- | --- | --- | --- | --- |"
-            echo "| guest | ${guest_final_state} | ${guest_promotion_decision} | ${guest_failure_reason} | ${guest_ready_latency_ms} | github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-guest |"
-            echo "| account | ${account_final_state} | ${account_promotion_decision} | ${account_failure_reason} | ${account_ready_latency_ms} | github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-account |"
-            echo ""
-            echo "Interpretation: docs/runbooks/guest-buy-now-freshness-probe.md. Each probe artifact records wake-runtime preflight status; join server-side wake segments by correlation id via the projection wake dashboard and /api/platform/projections/wake-status."
-            if [ "$promotion_decision" = "warn" ]; then
-              echo ""
-              echo "WARNING: ready SLO exceeded with a user-safe final state. Recorded as a release-health warning; promotion was not blocked (slo-mode=warn, ratified single-write SLO per docs/architecture/push-wake-slo-load-proof.md)."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if [ "$result" != "success" ]; then
-            echo "Staging Buy Now freshness probes aborted promotion (guest exit ${guest_exit}, account exit ${account_exit})." >&2
-            exit 1
-          fi
+          # A recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          prober="$RUNNER_TEMP/staging-buy-now-probes"
+          mkdir -p "$prober"
+          git archive "$GITHUB_SHA" scripts/staging-buy-now-probes.mjs | tar -x -C "$prober"
+          cd "$prober"
+          node scripts/staging-buy-now-probes.mjs "$GITHUB_WORKSPACE"
 
       - name: Upload staging blocking probe release-health evidence
         env:

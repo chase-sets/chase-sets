@@ -339,11 +339,13 @@ describeDb("independent repricing plan parity through preview/live/dry-run", () 
       dryRunContext,
     );
     const gateway: RepricingMarketplaceGateway = {
+      readListing: async () => null,
       applyBulkListingPriceUpdates: vi.fn<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>(
         async ({ updates }) => ({
           items: updates.map((item) => ({
             listingId: item.listingId,
             outcome: row.skip === "within-tolerance" ? "no_op" : "applied",
+            version: 3,
           })),
         }),
       ),

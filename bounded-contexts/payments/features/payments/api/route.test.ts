@@ -304,6 +304,11 @@ function createServices(): PaymentServices {
         terms_agreement_id: null,
         terms_resolved_at: "2026-04-29T00:00:00.000Z",
         status: "pending-payment",
+        shipping_destination_snapshot: null,
+        pending_payment_at: "2026-04-29T00:00:00.000Z",
+        payment_deadline_at: "2026-04-30T00:00:00.000Z",
+        payment_deadline_policy: "standard",
+        listing_evidence: [],
       },
     ]),
     getCheckoutRecoveryOptions: vi.fn(async () => ({
@@ -1314,6 +1319,61 @@ describe("payments routes", () => {
     await expect(response.json()).resolves.toMatchObject(fields);
   });
 
+  it.each([
+    [
+      "/account/payments",
+      ["marketplace_sales_fee_amount", "seller_net_amount", "seller_payout_amount", "seller_payouts"],
+    ],
+    ["/account/checkout/recover", []],
+  ])(
+    "answers no risk checks from %s, and the seller's money only where Checkout still needs it",
+    async (path, kept) => {
+      const services = createServices();
+      const payment = {
+        ...(await services.createAccountPayment({} as never, {} as never)),
+        marketplace_sales_fee_amount: "1.00",
+        seller_net_amount: "23.49",
+        seller_payout_amount: "24.49",
+        seller_payouts: [],
+        three_d_secure_request: "any" as const,
+        three_d_secure_reason_codes: ["manual-payout-review"],
+        liability_shift_status: "shifted",
+        liability_shift_authentication_result: "authenticated",
+        liability_shift_radar_risk_level: "elevated",
+        liability_shift_recorded_at: "2026-04-29T00:00:00.000Z",
+      };
+      vi.mocked(services.createAccountPayment).mockResolvedValue(payment);
+      vi.mocked(services.recoverCheckoutPayment).mockResolvedValue(payment);
+      const app = buildAccountApp({
+        actor: {
+          sessionId: "guest:tok_1",
+          tenantId: "tnt_identity",
+          userId: "usr_guest_checkout",
+          accountId: "acc_guest",
+          membershipId: "guest:tok_1",
+          roleKey: "guest-buyer",
+          permissions: ["guest-checkout.manage"],
+        },
+        services,
+      });
+
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderIds: ["ord_1"], currencyCode: "usd" }),
+      });
+
+      expect(response.status).toBe(201);
+      const shown = await response.json();
+      expect(shown).toMatchObject({ payment_id: payment.payment_id, amount: payment.amount });
+      expect(
+        Object.keys(shown)
+          .filter((key) => /^(seller_|marketplace_sales_fee|three_d_secure|liability_)/.test(key))
+          .sort(),
+      ).toEqual(kept);
+    },
+  );
+
   it("returns checkout recovery options for the current account", async () => {
     const services = createServices();
     const app = buildAccountApp({
@@ -1362,15 +1422,20 @@ describe("payments routes", () => {
     const response = await app.fetch(new Request("http://payments.test/account/order-inputs?orderIds=ord_1"));
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
+    await expect(response.json()).resolves.toEqual({
       orders: [
         {
           order_id: "ord_1",
+          buyer_account_id: "acc_buyer",
           buyer_email: "buyer@example.com",
+          shipping_destination_snapshot: null,
+          seller_account_id: "acc_seller",
           sales_tax_amount: "0.00",
           total_amount: "24.99",
-          seller_payout_amount: "24.49",
+          marketplace_checkout_fee_amount: "0.50",
+          shipping_overage_amount: "3.99",
           status: "pending-payment",
+          listing_evidence: [],
         },
       ],
     });

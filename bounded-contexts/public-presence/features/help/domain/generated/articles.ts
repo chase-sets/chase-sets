@@ -1342,7 +1342,6 @@ export const helpArticles = [
         issues: ["#6453"],
         tests: [
           "bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts",
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx",
           "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts",
         ],
       },
@@ -1743,7 +1742,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Not yet. Trading is by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.",
+              "Not yet. Trading isn't open yet. When it opens, it starts by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.",
           },
         ],
       },
@@ -1983,7 +1982,6 @@ export const helpArticles = [
         issues: ["#6453"],
         tests: [
           "bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts",
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx",
           "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts",
         ],
       },
@@ -4176,6 +4174,24 @@ export const helpArticles = [
         ],
       },
       {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", the file is compared with all the stock you have of an item at that storage location. If you add a row yourself, give each item only one row per location: rows that set the same stock to a different total are not imported, and the review names them. If you have several stock entries for the same item at one location, such as two graded cards, an unedited export leaves them as they are, and a file that says 0 sets them all to 0. When they are all at 0, one row with the new total restocks the item. For any other change, open each entry's stock page.",
+          },
+        ],
+      },
+      {
         type: "heading",
         level: 2,
         id: "import-and-review-the-result",
@@ -4197,7 +4213,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity cap, the import can also create a ",
+              " adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity limit, the import can also create a ",
           },
           {
             type: "strong",
@@ -5003,6 +5019,21 @@ export const helpArticles = [
       },
       {
         level: 2,
+        id: "rows-that-have-sold-out",
+        text: "Rows that have sold out",
+      },
+      {
+        level: 2,
+        id: "items-with-more-than-one-stock-entry",
+        text: "Items with more than one stock entry",
+      },
+      {
+        level: 2,
+        id: "if-some-rows-are-not-imported",
+        text: "If some rows are not imported",
+      },
+      {
+        level: 2,
         id: "reprice-listings-in-bulk",
         text: "Reprice listings in bulk",
       },
@@ -5155,7 +5186,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", ",
+              value: " and ",
             },
             {
               type: "code",
@@ -5163,7 +5194,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", ",
+              value: ". To start draft listings too, include ",
             },
             {
               type: "code",
@@ -5171,7 +5202,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", and ",
+              value: " and a ",
             },
             {
               type: "code",
@@ -5179,7 +5210,15 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", so that stock, condition, and a starting listing price carry into review.",
+              value: " column with a code such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: ".",
             },
           ],
           [
@@ -5255,7 +5294,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ". If a row includes a listing price, its currency and a quantity cap, the import can create a ",
+              value: ". A row with stock, a price and its currency also gets a ",
             },
             {
               type: "strong",
@@ -5263,7 +5302,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " listing alongside the inventory item. Publishing is a separate action in ",
+              value:
+                " listing. A row without a price changes stock only. A row with stock and a price but no currency is not imported, and the review shows why. Publishing is a separate action in ",
             },
             {
               type: "link",
@@ -5300,7 +5340,7 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value: "Every row with stock needs both a price and a currency. If your file has no ",
+            value: "A price on a row with stock needs its currency. If your file has prices and no ",
           },
           {
             type: "code",
@@ -5317,7 +5357,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". For a sold-out row with a quantity of 0, or a row that takes stock away, leave both the price and the currency blank. Rows that do not follow these rules stay in review and are not imported.",
+              ". A row without a price needs no currency. For a sold-out row with a quantity of 0, or a row that takes stock away, you can keep the price or leave it blank: either way the row only changes stock.",
           },
         ],
       },
@@ -5440,6 +5480,14 @@ export const helpArticles = [
             },
             {
               type: "text",
+              value: ", ",
+            },
+            {
+              type: "code",
+              value: "Currency",
+            },
+            {
+              type: "text",
               value: ", and ",
             },
             {
@@ -5448,7 +5496,15 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ".",
+              value: ". A price needs its currency, such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: "; a row without a price brings in stock only.",
             },
           ],
           [
@@ -5520,7 +5576,25 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
+              "Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", two new graded cards of the same item each get their own stock entry when both rows have a grader and a certificate number. With ",
+          },
+          {
+            type: "strong",
+            value: "Add stock",
+          },
+          {
+            type: "text",
+            value:
+              ", every graded card gets its own stock entry when its row has a grader and a certificate number. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
           },
           {
             type: "code",
@@ -5529,7 +5603,117 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files: both for a row with stock, neither for a sold-out row.",
+              ". Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "rows-that-have-sold-out",
+        text: "Rows that have sold out",
+        content: [
+          {
+            type: "text",
+            value: "Rows that have sold out",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", a row with quantity 0 sets that item's stock to 0 at the storage location you chose, with or without a price. Stock at your other locations stays as it is. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If an order or hold is using some of the stock, that row is not imported and the review shows why. The other rows still import.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "items-with-more-than-one-stock-entry",
+        text: "Items with more than one stock entry",
+        content: [
+          {
+            type: "text",
+            value: "Items with more than one stock entry",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "You can have several stock entries for the same item at one location, such as two graded cards. ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              " compares the file with all of them together. If the totals match, the stock stays as it is. If the file says 0, every entry is set to 0. If every entry is already at 0, one row with the new total restocks the item. If the totals differ in any other way, those rows are not imported, and you change each entry from its stock page.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If only one of several graded cards of the same item sold, the file can't tell us which entry that was. Change that card from its stock page.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "if-some-rows-are-not-imported",
+        text: "If some rows are not imported",
+        content: [
+          {
+            type: "text",
+            value: "If some rows are not imported",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "Fix those rows, then upload a file with only those rows. If you upload the whole file again with ",
+          },
+          {
+            type: "strong",
+            value: "Add stock",
+          },
+          {
+            type: "text",
+            value:
+              ", the rows that were already imported are counted twice. With either choice, rows with a price can start a second draft listing.",
           },
         ],
       },

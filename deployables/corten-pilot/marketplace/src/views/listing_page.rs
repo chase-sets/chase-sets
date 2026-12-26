@@ -1,9 +1,11 @@
 //! A listing's public page, after discovery's `routes/public-listing.tsx`: the status, the item,
 //! its product's options and price; the purchase panel (`ListingPurchasePanel`) with Buy this
-//! listing and Compare market; the seller (`AccountTrustCard`); and Report Listing. One column,
-//! two from 64rem. A seller away or at capacity shows a warning, and the page offers no Buy.
+//! listing and Compare market; the seller (`AccountTrustCard`); and Report Listing, folded until
+//! it is wanted. One column, two from 64rem. A seller away or at capacity shows a warning, and the
+//! page offers no Buy.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     glyphs,
     ink_foil::{Density, FoilAction, FoilPanel},
     numeric_value::MoneyDisplay,
@@ -187,11 +189,9 @@ struct Shown<'a> {
     seller: &'a str,
     price: MoneyDisplay,
     unbuyable: Option<(String, String)>,
-    availability: String,
     availability_copy: String,
     limit: Option<String>,
     fulfillment: String,
-    tone: BadgeTone,
     chips: Vec<&'a str>,
     account: Option<String>,
 }
@@ -200,21 +200,20 @@ impl<'a> Shown<'a> {
     fn of(t: ListingMsg, listing: &'a PublicListing) -> Self {
         let l = &listing.listing;
         let can = can_purchase(listing);
-        let active = l.status == "active" && can;
         let unbuyable = unbuyable(t, listing);
         let availability = t.page_available_quantity(grouped(available(l))).to_string();
-        let availability_copy =
-            if can { availability.clone() } else { unbuyable.as_ref().map_or(availability.clone(), |(_, d)| d.clone()) };
+        let availability_copy = match &unbuyable {
+            Some((_, description)) if !can => description.clone(),
+            _ => availability,
+        };
         Shown {
             can,
             seller: l.seller_display_name.as_deref().unwrap_or(t.page_seller()),
             price: price_display(t, listing),
             unbuyable,
-            availability,
             availability_copy,
             limit: purchase_limit(l),
             fulfillment: fulfillment(t, listing.ship_from_code.as_deref()),
-            tone: if active { BadgeTone::Success } else { BadgeTone::Neutral },
             chips: options(l.product_summary.as_deref()),
             account: l.seller_slug.as_deref().filter(|s| !s.is_empty()).map(crate::accounts::feedback),
         }
@@ -230,14 +229,14 @@ pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, noti
     html! {
         <div class={Page}>
             if let Some(ListingNotice::BuyRefused(message)) = notice {
-                <div class={Banner} data-tone="danger" role="alert"><p>{message}</p></div>
+                <div class={Callout::DANGER} role="alert"><p>{message}</p></div>
             }
             <div class={Columns}>
                 <Head t={t} p={p} listing={listing} />
                 <div class={Column}>
                     <Buy t={t} p={p} listing={listing} />
                     <Seller t={t} listing={listing} />
-                    <ReportForm t={t} action={&report} notice={notice} />
+                    <ReportForm t={t} p={p} action={&report} notice={notice} />
                 </div>
             </div>
         </div>
@@ -269,8 +268,8 @@ pub fn ListingGone(t: ListingMsg) -> impl Render {
     }
 }
 
-/// The header: the status, the item and its options, the price and seller, and why it cannot be
-/// bought.
+/// The header: the item and its options, the price and seller, and why it cannot be bought. A
+/// listing that can be bought needs no status beside its name, so only one that cannot has one.
 #[component(css = ListingPage)]
 fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
     let l = &listing.listing;
@@ -281,9 +280,11 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
         <header id={ListingHeadId} class={Head}>
             <div class={Identity}>
                 <h1 class={Title}>{title}</h1>
-                <span class={Badge { tone: s.tone, emphasis: BadgeEmphasis::Soft }}>
-                    {if s.can { l.status.as_str() } else { t.page_unavailable() }}
-                </span>
+                if !s.can {
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                        {t.page_unavailable()}
+                    </span>
+                }
             </div>
             <p class={Subtitle}>{subtitle}</p>
             <Options t={t} chips={&s.chips} />
@@ -297,7 +298,7 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
                 }
             </div>
             if let Some((heading, description)) = &s.unbuyable {
-                <div class={Banner} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <p class={BannerTitle}>{heading}</p>
                     <p>{description}</p>
                 </div>
@@ -377,16 +378,12 @@ fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
     }
 }
 
-/// The seller (`AccountTrustCard`): their name and rating, View seller, where the listing ships from,
-/// and its availability, shipping credit and product.
+/// The seller (`AccountTrustCard`): their name and rating, View seller, and the listing's shipping
+/// credit and product. Where it ships from and how many there are is in the purchase panel above.
 #[component(css = ListingPage)]
 fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
     let l = &listing.listing;
     let s = Shown::of(t, listing);
-    let policy = match (&s.limit, s.can) {
-        (Some(limit), true) => format!("{} | {limit}", s.availability),
-        _ => s.availability_copy.clone(),
-    };
     let credit = if listing.shipping_allowance_percentage_bps > 0 {
         bps_percent(listing.shipping_allowance_percentage_bps)
     } else {
@@ -409,14 +406,6 @@ fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
                 }
             </div>
             <dl class={Facts}>
-                <div>
-                    <dt>{t.page_fulfillment()}</dt>
-                    <dd>{&s.fulfillment}</dd>
-                </div>
-                <div>
-                    <dt>{t.page_availability()}</dt>
-                    <dd>{&policy}</dd>
-                </div>
                 <div>
                     <dt>{t.page_shipping_credit()}</dt>
                     <dd>{&credit}</dd>
@@ -468,10 +457,11 @@ fn Rating<'a>(name: &'a str, href: Option<&'a str>, rating: Option<&'a str>, rev
     }
 }
 
-/// Report Listing: the reason and details with the form's attempt, or, once sent, that it was
-/// received. A report whose result cannot be confirmed keeps what was sent without its send.
+/// Report Listing: the reason and details with the form's attempt, folded until someone wants it
+/// and open when a report was not taken; or, once sent, that it was received. A report whose
+/// result cannot be confirmed keeps what was sent without its send.
 #[component(css = ListingPage)]
-fn ReportForm<'a>(t: ListingMsg, action: &'a str, notice: Option<&'a ListingNotice>) -> impl Render {
+fn ReportForm<'a>(t: ListingMsg, p: Pilot, action: &'a str, notice: Option<&'a ListingNotice>) -> impl Render {
     let labels = [
         t.page_report_reason_counterfeit(),
         t.page_report_reason_stolen_photos(),
@@ -495,53 +485,56 @@ fn ReportForm<'a>(t: ListingMsg, action: &'a str, notice: Option<&'a ListingNoti
         _ => None,
     };
     let max = MOST_DETAILS.to_string();
+    let open =
+        matches!(notice, Some(ListingNotice::Limited | ListingNotice::ReportRefused { .. } | ListingNotice::ReportLocked { .. }));
     html! {
-        <section class={Report} aria-labelledby="listing-report-heading">
-            <h2 id="listing-report-heading" class={SectionTitle}>{t.page_report_title()}</h2>
+        <section class={Report} aria-label={t.page_report_title()}>
             match notice {
                 Some(ListingNotice::Received) => {
-                    <div class={Banner} data-tone="success" role="status"><p>{t.page_report_received()}</p></div>
+                    <div class={Callout::SUCCESS} role="status"><p>{t.page_report_received()}</p></div>
                 }
                 Some(ListingNotice::Repeat) => {
-                    <div class={Banner} data-tone="info" role="status"><p>{t.page_report_repeat()}</p></div>
+                    <div class={Callout::INFO} role="status"><p>{t.page_report_repeat()}</p></div>
                 }
                 _ => {
-                    if let Some(ListingNotice::Limited) = notice {
-                        <div class={Banner} data-tone="warning" role="alert"><p>{t.attempt_report_limited()}</p></div>
-                    }
-                    if let Some(ListingNotice::ReportRefused { message, .. }) = notice {
-                        <div class={Banner} data-tone="danger" role="alert"><p>{message}</p></div>
-                    }
-                    if let Some((title, description)) = locked {
-                        <div class={Banner} data-tone="danger" role="alert">
-                            <p class={Strong}>{title}</p>
-                            <p>{description}</p>
-                        </div>
-                    }
-                    <form class={Form} method="post" action={action}>
-                        {SubmitKey::field(ListingFields::FIELDS.attempt)}
-                        <label class={Field}>
-                            <span>{t.page_report_reason()}<span class={Required} aria-hidden="true">" *"</span></span>
-                            <select name={ListingFields::FIELDS.reason} required>
-                                for (value, label) in REASONS.iter().zip(labels) {
-                                    <option value={*value} selected={reason == *value}>{label}</option>
-                                }
-                            </select>
-                        </label>
-                        <label class={Field}>
-                            <span>{t.page_report_details()}</span>
-                            <textarea name={ListingFields::FIELDS.details} rows="3" maxlength={&max}>{details}</textarea>
-                        </label>
-                        <p>
-                            <button
-                                type="submit"
-                                class={FoilAction { variant: ButtonVariant::Outline }}
-                                disabled={locked.is_some()}
-                            >
-                                {t.page_report_submit()}
-                            </button>
-                        </p>
-                    </form>
+                    <super::Fold title={p.listing_report_open()} note={None} open={open}>
+                        if let Some(ListingNotice::Limited) = notice {
+                            <div class={Callout::WARNING} role="alert"><p>{t.attempt_report_limited()}</p></div>
+                        }
+                        if let Some(ListingNotice::ReportRefused { message, .. }) = notice {
+                            <div class={Callout::DANGER} role="alert"><p>{message}</p></div>
+                        }
+                        if let Some((title, description)) = locked {
+                            <div class={Callout::DANGER} role="alert">
+                                <p class={Strong}>{title}</p>
+                                <p>{description}</p>
+                            </div>
+                        }
+                        <form class={Form} method="post" action={action}>
+                            {SubmitKey::field(ListingFields::FIELDS.attempt)}
+                            <label class={Field}>
+                                <span>{t.page_report_reason()}<span class={Required} aria-hidden="true">" *"</span></span>
+                                <select name={ListingFields::FIELDS.reason} required>
+                                    for (value, label) in REASONS.iter().zip(labels) {
+                                        <option value={*value} selected={reason == *value}>{label}</option>
+                                    }
+                                </select>
+                            </label>
+                            <label class={Field}>
+                                <span>{t.page_report_details()}</span>
+                                <textarea name={ListingFields::FIELDS.details} rows="3" maxlength={&max}>{details}</textarea>
+                            </label>
+                            <p>
+                                <button
+                                    type="submit"
+                                    class={FoilAction { variant: ButtonVariant::Outline }}
+                                    disabled={locked.is_some()}
+                                >
+                                    {t.page_report_submit()}
+                                </button>
+                            </p>
+                        </form>
+                    </super::Fold>
                 }
             }
         </section>

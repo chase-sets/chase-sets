@@ -238,7 +238,8 @@ export function isActiveProviderOptionQueryProfileVersion(
     version.active &&
     version.lifecycle === "active" &&
     version.profile.status === "active" &&
-    version.profile.capabilities.includes("provider-option-query")
+    // Asked of every provider's profiles at once, so one stored without the list must not end the query.
+    version.profile.capabilities?.includes("provider-option-query") === true
   );
 }
 

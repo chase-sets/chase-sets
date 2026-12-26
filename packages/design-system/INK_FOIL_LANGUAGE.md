@@ -39,6 +39,24 @@ Surface treatment is separate from layout and semantics. A heading still belongs
 surface for page furniture, nest elevated surfaces, or use a surface role to signal a status that
 belongs to a badge or alert.
 
+A message set apart from the content (something failed, needs doing, is done, or is worth knowing) is
+the soft kit alert everywhere. In Corten, write it as `Callout::INFO`, `SUCCESS`, `WARNING`, or
+`DANGER` on an element that keeps its own role, focus, and id. A page may place that box but not
+paint one of its own: `check:corten-paint-drift` counts the page rules that fill a box with a status
+color and lets the count only go down. What it still counts in admin and public are badges, toasts,
+and previews, not notices.
+
+A list or a form that most visits do not need goes behind its title, in Corten with the shared
+`Fold`. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
+fold open when somebody has to act on what is inside, such as a refused form. Do not fold a part
+that is empty or a single value: say it in plain view. Keep the button that adds to a list outside
+the list's fold.
+
+Aim for one filled primary action on a page. Red is for the button that does what cannot be undone,
+whether it confirms a question or acts at once. A control that only opens that question is not red,
+and neither is one that takes a row off a list it can be put back on. In Corten,
+`check:corten-paint-drift` refuses a red link or summary, and a red button that opens a dialog.
+
 The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute
 page-local hex values for this role. In Corten its element also carries `data-theme="dark"`, so a

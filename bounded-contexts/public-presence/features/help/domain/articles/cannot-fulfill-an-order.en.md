@@ -11,7 +11,7 @@ claimCategories: ["protection", "payouts"]
 promiseTable:
   - claim: Before packing starts, a seller can cancel a paid sale self-service; the buyer receives a full refund and the cancellation is recorded in the seller cancellation rate.
     issues: ["#6453"]
-    tests: ["bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts", "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx", "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts"]
+    tests: ["bounded-contexts/ordering/features/orders/api/cancel-sale.db.test.ts", "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts"]
   - claim: A seller who cannot fulfill an order raises an urgent support case that routes straight to support review without a buyer-seller negotiation.
     issues: ["#3722"]
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/platform-operations/features/support-requests/api/runtime.test.ts"]

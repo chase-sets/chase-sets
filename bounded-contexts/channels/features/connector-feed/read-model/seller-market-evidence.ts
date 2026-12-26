@@ -16,6 +16,7 @@ import {
   deleteTcgplayerSellerBindings,
   lockTcgplayerSellerAccount,
   readTcgplayerSellerBinding,
+  tcgplayerSellerAccountClosed,
 } from "../../tcgplayer-orders/read-model/seller-binding";
 import {
   buildSellerMarketEvidenceRequest,
@@ -101,7 +102,7 @@ export async function claimSellerMarketEvidence(
   now: Date,
 ): Promise<SellerMarketEvidenceWork | "permission" | null> {
   // Read-only here: issuance takes the account's seller lock and checks again before inserting.
-  if (await accountClosed(db, scope.accountId)) return null;
+  if (await tcgplayerSellerAccountClosed(db, scope.accountId)) return null;
   if (access === "granted") {
     const [last] = (
       await db.query<{ issued_at: Date; expires_at: Date; admitted_digest: string | null }>(
@@ -243,14 +244,6 @@ export async function admitSellerMarketEvidence(
     currencyCode: row.currency_code,
   });
   return "admitted";
-}
-
-async function accountClosed(db: PgQueryable, accountId: string) {
-  const closed = await db.query(
-    "SELECT 1 FROM channel_tcgplayer_seller_binding_accounts WHERE account_id=$1 AND closed_at IS NOT NULL",
-    [accountId],
-  );
-  return closed.rows.length > 0;
 }
 
 /** The connection's pseudonym in evidence events, created with its first admission. */

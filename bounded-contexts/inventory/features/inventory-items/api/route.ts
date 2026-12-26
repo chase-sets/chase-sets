@@ -4,6 +4,7 @@ import type { InventoryApiEnv } from "../../../api";
 import type { InventoryHoldServices } from "../../holds/api/runtime";
 import type { InventoryItemServices } from "./runtime";
 import type { InventoryHoldCollisionServices } from "../../hold-collisions/api/runtime";
+import { readCommandKey } from "@chase-sets/primitives/command-key";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import {
   isInventoryCallerSelectableAdjustmentReason,
@@ -78,10 +79,12 @@ export function inventoryItemRoutes(
     const actor = c.get("actor");
     const limit = Number(c.req.query("limit") ?? 50);
     const offset = Number(c.req.query("offset") ?? 0);
+    const search = c.req.query("search")?.trim();
     const result = await items.listItems({
       accountId: actor.accountId,
       limit,
       offset,
+      ...(search ? { search } : {}),
     });
 
     return c.json({
@@ -504,9 +507,8 @@ function parseOfflineSaleRequest(value: unknown): InventoryOfflineSaleRequest {
   if (collisionMode !== "protect-orders" && collisionMode !== "honor-offline") {
     throw new InventoryDomainError("Offline sale collision mode is invalid.");
   }
-  if (typeof body.idempotencyKey !== "string" || body.idempotencyKey.trim().length === 0) {
-    throw new InventoryDomainError("Offline sales require a nonblank idempotency key.");
-  }
+  const { key: idempotencyKey, error: keyError } = readCommandKey(body.idempotencyKey);
+  if (keyError !== null) throw new InventoryDomainError(keyError);
   if (body.confirmSellerCannotFulfill !== undefined && typeof body.confirmSellerCannotFulfill !== "boolean") {
     throw new InventoryDomainError("Offline sale confirmation must be a boolean.");
   }
@@ -520,6 +522,6 @@ function parseOfflineSaleRequest(value: unknown): InventoryOfflineSaleRequest {
     ...(body.confirmSellerCannotFulfill !== undefined
       ? { confirmSellerCannotFulfill: body.confirmSellerCannotFulfill }
       : {}),
-    idempotencyKey: body.idempotencyKey.trim(),
+    idempotencyKey,
   };
 }

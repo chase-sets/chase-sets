@@ -24,6 +24,9 @@
   gap: 0.125rem;
   min-width: 0;
 }
+.fact-wide {
+  grid-column: 1 / -1;
+}
 .fact-row dt {
   color: var(--color-text-secondary);
   font-size: 0.875rem;
@@ -38,4 +41,14 @@
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
+}
+/* The button that opens a removal's question: the kit's outline, its words in the danger color.
+   The element's name outweighs the kit's own color, wherever the two sheets are linked. */
+button.removes {
+  color: var(--color-danger);
+}
+@media (hover: hover) {
+  button.removes:hover {
+    color: var(--color-danger);
+  }
 }

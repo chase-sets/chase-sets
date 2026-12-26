@@ -133,10 +133,43 @@ export interface OrderingOrderProjectionDetail extends OrderingOrderProjection {
   money_timeline: OrderingOrderMoneyTimeline;
 }
 
-export interface PurchaseListItem extends OrderingOrderProjection {}
-export interface PurchaseDetail extends OrderingOrderProjectionDetail {
+/** An order as its buyer reads it, without the seller's fees, earnings, terms and ship-from address. */
+export interface PurchaseListItem extends Omit<
+  OrderingOrderProjection,
+  | "shipping_allowance_amount"
+  | "shipping_allowance_percentage_bps"
+  | "protection_allowance_amount"
+  | "marketplace_sales_fee_amount"
+  | "seller_net_amount"
+  | "seller_item_net_amount"
+  | "seller_payout_amount"
+  | "terms_schedule_id"
+  | "terms_agreement_id"
+  | "terms_resolved_at"
+  | "shipping_origin_snapshot"
+> {}
+export interface PurchaseLine extends Omit<
+  OrderingOrderProjectionLine,
+  | "marketplace_sales_fee_percentage_bps"
+  | "marketplace_sales_fee_fixed_amount"
+  | "marketplace_sales_fee_cap_amount"
+  | "marketplace_sales_fee_unit_amount"
+  | "marketplace_sales_fee_total_amount"
+  | "seller_net_unit_amount"
+  | "seller_net_total_amount"
+> {}
+export interface PurchaseDetail extends PurchaseListItem {
+  lines: readonly PurchaseLine[];
+  money_timeline: OrderingOrderMoneyTimeline;
+  /** The latest payment started for this purchase. It may still be unconfirmed, or have failed. */
+  payment_id?: string | null;
   delivery_summary?: OrderingOrderDeliverySummary;
   reviewOutcome?: OrderingOrderReviewOutcome;
+}
+/** The order one of the buyer's accepted offers became. */
+export interface AcceptedOfferOrder {
+  offer_id: string;
+  order_id: string;
 }
 export interface SaleListItem extends OrderingOrderProjection {}
 export interface SaleDetail extends OrderingOrderProjectionDetail {

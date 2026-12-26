@@ -56,18 +56,6 @@
   gap: var(--space-2);
   align-items: center;
 }
-.warning {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-lg);
-  background: var(--color-warning-soft);
-  overflow-wrap: anywhere;
-}
-.warning p {
-  margin: 0;
-}
 .warning-title {
   font-weight: 600;
 }
@@ -75,9 +63,4 @@
   display: flex;
   gap: var(--space-2);
   flex-wrap: wrap;
-}
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
 }

@@ -939,6 +939,13 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_support_request_email_runner::REPLAY.subscription,
             chase_sets_support_request_email_runner::STREAM_PREFIXES,
         ),
+        // The Commercial Terms policy document group reads the policy kinds that
+        // context decides, each by its own prefix.
+        (
+            "policy-terms",
+            chase_sets_commercial_terms_policy_document_runner::REPLAY.subscription,
+            &chase_sets_commercial_terms_policy_document_runner::STREAM_PREFIXES,
+        ),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         assert_eq!(group.replay.subscription, subscription, "{name}");
@@ -1411,6 +1418,18 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&notices::PRICING, notices::PRICING_ORDER),
         ])
     );
+    // The agent order webhook group and the seller market evidence group each
+    // register their runner's own subscriptions.
+    use chase_sets_auth_agent_order_webhook_runner as webhooks;
+    use chase_sets_pricing_seller_market_evidence_runner as captures;
+    assert_eq!(
+        members("order-webhook"),
+        expect(&webhooks::REPLAYS.each_ref().map(|(r, order)| (r, *order)))
+    );
+    assert_eq!(
+        members("seller-evidence"),
+        expect(&captures::REPLAYS.each_ref().map(|(r, order)| (r, *order)))
+    );
     // Only the waitlist-email and account-page subscriptions declare stream prefixes.
     for group in shared::MULTI_GROUPS {
         let streams: Vec<_> = group.members.iter().map(|m| m.streams).collect();
@@ -1632,7 +1651,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "offer-accept",
             "offer-work",
             "collision-case",
-            "measure-publish"
+            "measure-publish",
+            "instrument-check"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1704,6 +1724,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_identity_profile_redaction_runner as profiles;
     use chase_sets_marketplace_listing_moderation_runner as listings;
     use chase_sets_marketplace_managed_offer_request_runner as offers;
+    use chase_sets_marketplace_payment_instrument_runner as instruments;
     use chase_sets_marketplace_review_moderation_runner as moderation;
     use chase_sets_marketplace_review_support_runner as runner;
     use chase_sets_ordering_offer_acceptance_runner as accepted;
@@ -1787,6 +1808,12 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &collisions::REPLAY,
         ),
         ("measure-publish", "CATALOG", "catalog", &measures::REPLAY),
+        (
+            "instrument-check",
+            "MARKETPLACE",
+            "marketplace",
+            &instruments::CHECK_REPLAY,
+        ),
     ] {
         let owner = target.to_ascii_uppercase().replace('-', "_");
         let contexts = &[source, owner.as_str()][..];
@@ -1841,6 +1868,7 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
     use chase_sets_inventory_order_reservation_runner as reservations;
     use chase_sets_marketplace_collections_pause_runner as pauses;
     use chase_sets_marketplace_inventory_supply_runner as supply;
+    use chase_sets_marketplace_payment_instrument_runner as instruments;
     use chase_sets_ordering_order_page_runner as runner;
     use chase_sets_settlement_coverage_command_runner as coverage;
     use chase_sets_settlement_fulfillment_source_runner as postage;
@@ -1981,6 +2009,13 @@ fn a_projection_that_signals_comes_with_its_wake_decision_and_attests_nothing_mo
             &payments::REPLAY,
             &[][..],
             &["PAYMENTS", "SETTLEMENT"][..],
+            "",
+        ),
+        (
+            "buyer-instrument",
+            &instruments::MIRROR_REPLAY,
+            &[][..],
+            &["PAYMENTS", "MARKETPLACE"][..],
             "",
         ),
     ];
@@ -2273,7 +2308,14 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
         .filter(|g| !g.reads.is_empty())
         .map(|g| (g.name, g.reads))
         .collect();
-    assert_eq!(reading, [("listing-stock", &["commercial-terms"][..])]);
+    assert_eq!(
+        reading,
+        [
+            ("listing-stock", &["commercial-terms"][..]),
+            ("order-webhook", &["ordering", "identity"][..]),
+            ("seller-evidence", &["channels"][..])
+        ]
+    );
     assert!(<stock::postgres::Stock as Projection>::REACTION);
     assert!(<stock::postgres::Listings as Projection>::REACTION);
     assert_eq!(
@@ -2318,6 +2360,90 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
          inventory=inventory_db.inventory.inventory_role@localhost:5433 \
          marketplace=marketplace_db.marketplace.marketplace_role@localhost:5433 \
          commercial-terms=commercial_terms_db.commercial_terms.commercial_terms_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
+    );
+}
+
+/// A multi-source group that appends nothing names the contexts its handlers
+/// read. One that is a member's source is kept for their session, and bound and
+/// attested once, as that source.
+#[test]
+fn a_multi_source_group_attests_once_a_source_its_handlers_read() {
+    use chase_sets_auth_agent_order_webhook_runner as webhooks;
+    use chase_sets_pricing_seller_market_evidence_runner as evidence;
+    // Each with its contexts in the order it attests them.
+    for (name, contexts, reads) in [
+        (
+            "order-webhook",
+            &["ORDERING", "FULFILLMENT", "PAYMENTS", "AUTH", "IDENTITY"][..],
+            webhooks::READS,
+        ),
+        (
+            "seller-evidence",
+            &["CHANNELS", "IDENTITY", "PRICING"][..],
+            evidence::READS,
+        ),
+    ] {
+        let group = shared::MULTI_GROUPS
+            .iter()
+            .find(|g| g.name == name)
+            .unwrap();
+        assert!(!group.appends() && !group.indexing, "{name}");
+        assert_eq!(group.reads, reads, "{name}");
+        let source = |context: &&str| group.members.iter().any(|m| m.replay.source == *context);
+        assert!(reads.iter().any(source), "{name}");
+        let on = signalling_config(name, contexts, None).unwrap();
+        assert!(on.commit_wakes().is_empty(), "{name}");
+        assert!(signalling_config(name, contexts, Some("on")).is_none());
+        for context in contexts {
+            let without: Vec<&str> = contexts.iter().copied().filter(|c| c != context).collect();
+            assert!(
+                signalling_config(name, &without, None).is_none(),
+                "{name} without {context}"
+            );
+        }
+        let further = on.further().unwrap();
+        let kept: Vec<_> = further.iter().map(|(c, bound)| (*c, bound.role)).collect();
+        let roles: Vec<_> = reads.iter().map(|c| format!("{c}_role")).collect();
+        let named = reads.iter().copied().zip(roles.iter().map(String::as_str));
+        assert_eq!(kept, named.collect::<Vec<_>>());
+        let attested: String = contexts
+            .iter()
+            .map(|c| c.to_ascii_lowercase())
+            .map(|c| format!("{c}={c}_db.{c}.{c}_role@localhost:5433 "))
+            .collect();
+        assert_eq!(
+            on.multi_binding(group).unwrap(),
+            attested + "control=control_db.control.control_role@localhost:5433"
+        );
+    }
+    // The worker's test pins the same line.
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|g| g.name == "order-webhook")
+        .unwrap();
+    let contexts = &["ORDERING", "FULFILLMENT", "PAYMENTS", "AUTH", "IDENTITY"][..];
+    let on = signalling_config(group.name, contexts, None).unwrap();
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(
+        group_fingerprint("build-1", group.members, group.reaction, None, &binding).unwrap(),
+        "fingerprint v1 build=build-1 target=auth \
+         projection=auth-agent-order-webhook-projection@1 \
+         lease=projection-group:auth.auth-agent-order-webhook-projection \
+         source=ordering subscription=auth.agent-order-webhook-projection@1 \
+         checkpoint=auth-agent-order-webhook-projection:ordering:v1 order=40 \
+         events=ordering.order.cancelled,ordering.order.created \
+         source=fulfillment subscription=auth.agent-order-webhook-projection@1 \
+         checkpoint=auth-agent-order-webhook-projection:fulfillment:v1 order=50 \
+         events=fulfillment.shipment.delivered,fulfillment.shipment.dispatched \
+         source=payments subscription=auth.agent-order-webhook-projection@1 \
+         checkpoint=auth-agent-order-webhook-projection:payments:v1 order=60 \
+         events=payments.refund-issued \
+         ordering=ordering_db.ordering.ordering_role@localhost:5433 \
+         fulfillment=fulfillment_db.fulfillment.fulfillment_role@localhost:5433 \
+         payments=payments_db.payments.payments_role@localhost:5433 \
+         auth=auth_db.auth.auth_role@localhost:5433 \
+         identity=identity_db.identity.identity_role@localhost:5433 \
          control=control_db.control.control_role@localhost:5433\n"
     );
 }
@@ -2883,11 +3009,28 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         if let Some(i) = jobs::GOOGLE_SHOPPING.iter().position(|name| *name == s) {
             return Some(QUEUES[i].into());
         }
+        if s == jobs::MERCHANT_REACH {
+            return Some("dry-run".into());
+        }
+        if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
+            return Some(MERCHANT[i].into());
+        }
+        if jobs::catalog_providers().any(|name| name == s) {
+            let windows = s.ends_with("_WINDOW_ENABLED");
+            return Some(if windows { "false" } else { "" }.into());
+        }
         if s == jobs::EMAIL_PROVIDER {
             return Some("amazon-ses".into());
         }
         if let Some(i) = jobs::SES.iter().position(|name| *name == s) {
             return Some(ACCOUNT[i].into());
+        }
+        let evidence = jobs::EVIDENCE_BINDING.iter().chain(&jobs::EVIDENCE_BUCKET);
+        if let Some((_, value)) = evidence
+            .zip(BINDING.iter().chain(&BUCKET))
+            .find(|(name, _)| **name == s)
+        {
+            return Some((*value).into());
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
@@ -2933,6 +3076,47 @@ const EMBEDS: [&str; 7] = [
 /// The settings `jobs::GOOGLE_SHOPPING` names, in its order.
 const QUEUES: [&str; 4] = ["dry-run", "100", "25", "200"];
 
+/// The settings `jobs::EVIDENCE_BINDING` and `jobs::EVIDENCE_BUCKET` name, in their order.
+const BINDING: [&str; 4] = [
+    r#"{"version":1,"environment":"test","deploymentInstance":"[\"support-deployment-instance/v1\",\"fixture\",\"host\"]","bindingId":"fixture-binding","revision":1,"active":true}"#,
+    "test",
+    r#"["support-deployment-instance/v1","fixture","host"]"#,
+    "0123456789abcdef0123456789abcdef01234567",
+];
+const BUCKET: [&str; 5] = [
+    "fixture-evidence",
+    "us-east-1",
+    "fixture-key",
+    "fixture-secret",
+    "off",
+];
+
+/// The settings `jobs::MERCHANT` names, in its order.
+const MERCHANT: [&str; 6] = ["123456", "7890", "US", "en", "US", "FIXTURE_CREDENTIAL"];
+
+/// The key of a service account that does not exist, made for these tests: PKCS#8, without
+/// its PEM lines.
+const SIGNING: &str = "\
+    MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDUb8LNjk5GxWiirJnFdQqzSAnU9qMp48K6/G/y\
+    Co+2iX4lr86p/T2gFOsuniJ3Ok+4Aj1MWGVDOdzrMW36FMGOzvanx3xgdZawPJobhtWhNp3tVVwJb7iGkfAjPAXA\
+    XXAqQVnWUI6K0oyWHkXDHLYVZzWEPlVcjbGRiWCS9b1Iakn/ztbTHaHacgVSuyIXMPvigddPVYiBXAgFTjXE/Whd\
+    +ET4oL0KXrNqb8KPsCX3mjtwOHdtmsN97aE40eKifw7i1vRzN41Q/7EF1ET4Ovoi7n5toBIoaSxFe5QCiI7SGMug\
+    sChIlla5OBoB84DYSFjdEjW1jwbAK3WLqeUT5kfvAgMBAAECggEAB+6QWHp6w7u1N3W4XB4NozoKW/BFkVfWuoKY\
+    b3IjgY5Krn+M+N3iwiplyZzP7qG3vkgfH82hIkxzyjhTQeYqf/mMTiFtrHBXiwcIPgTfzyAp72WjhRqtyiCC1d30\
+    3QTgHkPIZe8mE1rfMu+4bRuSVORApEprh4Qm4Cc/+tzAD4cPB4UthsZZYzrgV5MCCQN5qjpgObe7gJDvOUmcSH0q\
+    9TsXfs9NbUBCdaLwXvtwatG6NCatJ7xTATReq2c4Qs6CyweYTi8Cbaupn0SCorMBKE5Smdw42ksJBBRuopFuoi7M\
+    AA1GTUOpiuwOfvW0kop85hchhbkY0txuX1p5QH64UQKBgQDs7UQZ8GGVXawW4Ysbg4d6/voqPyAmcAWWlMbdrmvu\
+    OfUlTEcid0Nxd7evajQnBlYWw2K/pju93jvmeihat3w/icS01x0NJtptQDOfj7upth1YClEcvXFeykzLcK7QS1Bc\
+    6zZDtV6kLTJV9I9QVtlDHh++EOHiFx8YQCtYQWOhtwKBgQDlicjgQGFuxINwb19alS2QnM3TwxwK48h/pPWoAX4u\
+    QED7RsmFLLfmoKgsDcGGZUW1yvoyjp49BBaYI9bdmOjoFfh6OA5NCjpDJs2/H01tKZohc6W3iOaCJO5DmbCbuqDe\
+    JI01zoooE4tsfEPpVvPnVvQuh9d0zVL1A22/de0riQKBgQCsbcEyX4+ldRbZUCw9Sew/x3GpbWeokb5/aKeSjm5e\
+    Yi/XhTwACWw8GDTGpTRvcl0VE/26HPE9rY9KnXzhCMiUNV/DfQrXl39AI4luhty9Fp0khd2iXP01T2W0ab3QOf+y\
+    oDxN6qGGOp53kBT9EzfrcPEJEqBSOyGWNJ1XDb/E4QKBgEAi58YBNzhEIJXiCLq+xCSMK9bnxYYlb3h7F0kCYcd6\
+    nK2ZceWMQTZn3ZWxoklzMq9BL/fAceaKpeWM3hS9DRcMTImZ8CUGnpD03rhwfqnp3e9K6RsHXaEvwIOTBg39b8Wi\
+    YPKP63qXO3Xsou0oJq6VVVVLD6DLXkqn0pqU0NhBAoGBAOjEBItASX7IY0L/JzissN1nEolmJwhvArPLmn+hpNzN\
+    cA9XC53W+/pMNy0BBuZVJRUwa9xOcxfbujVs/3v3Jbapfa34wzL7DjzcJrJ1XIRWVVl3OdlGfk0IHKjRK4Ak/GtI\
+    SEkxKw/5NNUgsdP17W7TC32x+O9bjxYbQAbuy735";
+
 /// A private endpoint beside the category's.
 fn job_socket(index: usize) -> String {
     CATEGORY_SOCKET.replace("test", &format!("job-{index}"))
@@ -2940,12 +3124,18 @@ fn job_socket(index: usize) -> String {
 
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
+    use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
+    use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
+    use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
+    use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
     use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
-    use chase_sets_discovery_google_shopping_sync_runner::postgres as google_shopping;
+    use chase_sets_discovery_google_shopping_sync_runner::postgres::{
+        self as google_shopping, lanes as google_lanes,
+    };
     use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
     use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
     use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
@@ -2960,9 +3150,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
-    use chase_sets_projection_runner::postgres::job::Job;
+    use chase_sets_projection_runner::postgres::{job::Job, lane::Lane};
     use chase_sets_settlement_liability_runner::postgres as liability;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
+    use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
     assert!(jobs::registry_valid());
     assert_eq!(
@@ -3064,6 +3255,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "platform-operations.seller-compliance-cohort-sweep.run"
             ),
             (
+                evidence::EvidenceCleanup::SCHEDULE.name,
+                "support-evidence-operation-cleanup.run"
+            ),
+            (
                 return_labels::DeadlineSweep::SCHEDULE.name,
                 "fulfillment.return-shipment-deadline-sweep.run"
             ),
@@ -3072,8 +3267,16 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "fulfillment.return-label-purchase-reconciliation.run"
             ),
             (
+                return_labels::SupportLabels::SCHEDULE.name,
+                "fulfillment.support-return-labels.run"
+            ),
+            (
                 postage::LabelVoids::SCHEDULE.name,
                 "fulfillment.postage-label-void-reconciliation.run"
+            ),
+            (
+                postage::PostageOperations::SCHEDULE.name,
+                "fulfillment.postage-operation-reconciliation.run"
             ),
             (
                 <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,
@@ -3096,12 +3299,32 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "discovery.google-shopping-diagnostics.run"
             ),
             (
+                <google_lanes::FullSync as Lane>::SCHEDULE.name,
+                "job:discovery.google-shopping-full-sync-jobs.lane-1.run"
+            ),
+            (
+                <google_lanes::IncrementalSync as Lane>::SCHEDULE.name,
+                "job:discovery.google-shopping-incremental-sync-jobs.lane-1.run"
+            ),
+            (
+                <google_lanes::DiagnosticsRefresh as Lane>::SCHEDULE.name,
+                "job:discovery.google-shopping-diagnostics-jobs.lane-1.run"
+            ),
+            (
                 <order_observations::OrderObservations as Job>::SCHEDULE.name,
                 "channels-order-fulfillment-observations.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
                 "inventory.channel-sku-rematch.run"
+            ),
+            (
+                provider_scopes::ScopeRefresh::SCHEDULE.name,
+                "catalog.provider-scope-refresh.run"
+            ),
+            (
+                <catalog_authoring::Authoring as Lane>::SCHEDULE.name,
+                "job:catalog.authoring-bulk-jobs.lane-1.run"
             ),
             (
                 retention::RetentionSweeps::SCHEDULE.name,
@@ -3114,6 +3337,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 work_signals::WorkSignals::SCHEDULE.name,
                 "work-signals.cleanup.run"
+            ),
+            (
+                revocations::RevocationRecovery::SCHEDULE.name,
+                "auth.agent-grant-revocation-recovery.run"
+            ),
+            (
+                webhooks::WebhookDispatch::SCHEDULE.name,
+                "auth.agent-webhook-dispatcher.run"
             ),
             (
                 dispatchers::Auth::SCHEDULE.name,
@@ -3168,6 +3399,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
         socket,
         "NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_SOCKET"
     );
+    // A lane of durable work is named as its incumbent runner is.
+    assert_eq!(
+        jobs::variable("job:pricing.recommendation-jobs.lane-1", "SOCKET"),
+        "NATIVE_JOB_JOB_PRICING_RECOMMENDATION_JOBS_LANE_1_SOCKET"
+    );
 
     let on = job_config(&[]).unwrap();
     assert_eq!(on.jobs.len(), jobs::JOBS.len());
@@ -3195,10 +3431,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
 
     // Its appends notify the relay only as decided, once for the context.
     assert!(on.commit_wakes().is_empty());
-    let notifying = job_config(&[(wakes, Some("on"))]).unwrap();
+    let named = Some("marketplace");
+    let notifying = job_config(&[(wakes, named)]).unwrap();
     assert_eq!(notifying.commit_wakes(), ["marketplace"]);
     let other = jobs::variable(jobs::JOBS[1].name(), "WAKES");
-    let both = job_config(&[(wakes, Some("on")), (&other, Some("on"))]).unwrap();
+    let both = job_config(&[(wakes, named), (&other, named)]).unwrap();
     assert_eq!(both.commit_wakes(), ["marketplace"]);
 
     // None of its settings leaves it off; some of them, or a bad one, is refused.
@@ -3225,6 +3462,32 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     assert!(job_config(&KEYS.map(|key| (key, None))).is_none());
     for key in KEYS {
         assert!(job_config(&[(key, None)]).is_none(), "{key}");
+    }
+}
+
+/// It may append to its further contexts too. The worker names each whose appends notify the
+/// relay.
+#[test]
+fn a_job_notifies_the_relay_for_each_of_its_contexts_that_is_named() {
+    let wakes = jobs::variable("auth.agent-grant-revocation-recovery", "WAKES");
+    let woken = |named: &str| Some(job_config(&[(&wakes, Some(named))])?.commit_wakes());
+    assert_eq!(
+        woken("identity,payments").unwrap(),
+        ["identity", "payments"]
+    );
+    assert_eq!(woken("payments").unwrap(), ["payments"]);
+    assert!(woken("off").unwrap().is_empty());
+    for bad in [
+        "",
+        "on",
+        "payments,",
+        "payments, identity",
+        "payments,payments",
+        "payments,off",
+        "payments,ordering",
+        "control",
+    ] {
+        assert!(woken(bad).is_none(), "{bad}");
     }
 }
 
@@ -3379,6 +3642,16 @@ fn only_the_job_that_asks_voyage_comes_with_its_account() {
         assert!(job_config(&[(name, Some(most))]).is_some(), "{name}");
         assert!(job_config(&[(name, Some(more))]).is_none(), "{name}");
     }
+    // Its key goes to Voyage, or to a stand-in on this machine.
+    let base = |text| job_config(&[(jobs::VOYAGE_BASE, Some(text))]);
+    assert!(base("http://127.0.0.1:1/v1/embeddings").is_some());
+    for bad in [
+        "",
+        "http://voyage.example.test",
+        "https://voyage.example.test",
+    ] {
+        assert!(base(bad).is_none(), "{bad}");
+    }
     // None of it comes without the job.
     let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::EMBEDDING, s));
     let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
@@ -3390,6 +3663,8 @@ fn only_the_job_that_asks_voyage_comes_with_its_account() {
         edits.retain(|(name, _)| *name != kept);
         assert!(job_config(&edits).is_none(), "{kept}");
     }
+    edits.push((jobs::VOYAGE_BASE, Some("http://127.0.0.1:1/v1/embeddings")));
+    assert!(job_config(&edits).is_none());
 }
 
 #[test]
@@ -3450,6 +3725,172 @@ fn only_the_jobs_that_queue_work_for_google_come_with_what_they_queue() {
     }
 }
 
+/// One right and one wrong value, at least, of each setting the incumbent's `config.ts`
+/// checks. What a live sync may be sent with is above all approved, and a dry run is given
+/// nothing to send with.
+#[test]
+fn only_the_lanes_that_ask_google_come_with_a_merchant_account_the_incumbent_takes() {
+    use chase_sets_google_merchant::Mode;
+    type Edits<'a> = Vec<(&'a str, Option<&'a str>)>;
+    let lanes = jobs::JOBS.iter().filter(|job| job.schedule.is_lane());
+    let asking = lanes.filter(|job| job.name().starts_with("job:discovery.google-shopping-"));
+    assert_eq!(
+        asking.map(|job| job.name()).collect::<Vec<_>>(),
+        jobs::MERCHANDISING
+    );
+    let (reach, approval) = (jobs::MERCHANT_REACH, jobs::MERCHANT_APPROVAL);
+    let (key, base) = (jobs::MERCHANT_CREDENTIAL, jobs::MERCHANT_BASE);
+    let account = |private: &str| {
+        format!(
+            r#"{{"client_email":"sync@fixture.test","private_key":"-----BEGIN PRIVATE KEY-----\n{private}\n-----END PRIVATE KEY-----\n"}}"#
+        )
+    };
+    let credential = account(SIGNING);
+    let dry: Edits = vec![(reach, Some("dry-run"))];
+    let live: Edits = vec![
+        (reach, Some("live")),
+        (approval, Some("OPS-41")),
+        (key, Some(&credential)),
+    ];
+    let mut off: Edits = jobs::MERCHANT.map(|name| (name, None)).to_vec();
+    off.push((reach, Some("off")));
+    // The first setting of a name counts.
+    let read = |asked, edits: &[(&str, Option<&str>)], reach: &Edits| {
+        let edits = [edits, reach].concat();
+        config::merchant_account(asked, |name| {
+            if let Some((_, value)) = edits.iter().find(|(key, _)| *key == name) {
+                return value.map(String::from);
+            }
+            let known = jobs::MERCHANT.iter().position(|known| *known == name)?;
+            Some(MERCHANT[known].into())
+        })
+    };
+    let with = |edits: &[(&str, Option<&str>)], reach: &Edits| {
+        read(true, edits, reach).map(|merchant| merchant.expect("a merchant for its lanes"))
+    };
+
+    // Whether a live job gets something to ask with, and whether the lanes queue one.
+    let far = |reach: &Edits| {
+        let merchant = with(&[], reach).unwrap();
+        (merchant.client(Mode::Live).is_some(), merchant.mode())
+    };
+    assert_eq!(far(&off), (true, Mode::DryRun));
+    assert_eq!(far(&dry), (false, Mode::DryRun));
+    assert_eq!(far(&live), (true, Mode::Live));
+    for bad in [None, Some(""), Some("Live"), Some("on")] {
+        assert!(with(&[(reach, bad)], &live).is_none(), "{bad:?}");
+    }
+
+    let [id, source, country, language, feed_label, secret_name] = jobs::MERCHANT;
+    let checks: [(&str, &[&str], &[&str]); 6] = [
+        (id, &["9"], &["", "12/34"]),
+        (source, &["a_1-b"], &["", "a b"]),
+        (country, &["CA"], &["", "us", "USA"]),
+        (language, &["de", "en-US"], &["", "EN", "eng", "en-us"]),
+        (feed_label, &["US-2"], &["", "U S"]),
+        (secret_name, &["ANOTHER_CREDENTIAL"], &[""]),
+    ];
+    for reach in [&dry, &live] {
+        for (name, right, wrong) in checks {
+            for right in right {
+                assert!(with(&[(name, Some(right))], reach).is_some(), "{right}");
+            }
+            assert!(with(&[(name, None)], reach).is_none(), "{name}");
+            for wrong in wrong {
+                assert!(with(&[(name, Some(wrong))], reach).is_none(), "{wrong:?}");
+            }
+        }
+        // A reference that is given has to name a record, in a dry run too.
+        assert!(with(&[(approval, Some(" LAUNCH-2026 "))], reach).is_some());
+        for wrong in ["", " ", "OPS-4", "tbd", "Placeholder", " launch-000 "] {
+            let refused = with(&[(approval, Some(wrong))], reach);
+            assert!(refused.is_none(), "{wrong:?}");
+        }
+    }
+    // Only a dry run goes without one.
+    assert!(with(&[(approval, None)], &dry).is_some());
+    assert!(with(&[(approval, None)], &live).is_none());
+    // A live sync has a key to sign in with, and a dry run may not even be given one.
+    let malformed = account("AQIDBA==");
+    for bad in [None, Some(""), Some("{}"), Some(malformed.as_str())] {
+        assert!(with(&[(key, bad)], &live).is_none(), "{bad:?}");
+    }
+    assert!(with(&[(key, Some(&credential))], &dry).is_none());
+    // It goes to Google, or to a stand-in on this machine.
+    let here = Some("http://127.0.0.1:1");
+    assert!(with(&[(base, here)], &live).is_some());
+    assert!(with(&[(base, here)], &dry).is_none());
+    for bad in [
+        "",
+        "http://google.example.test",
+        "https://google.example.test",
+    ] {
+        assert!(with(&[(base, Some(bad))], &live).is_none(), "{bad}");
+    }
+    // A sync that is off has no account.
+    let given = [("7", id), ("OPS-41", approval), (&*credential, key)];
+    for (value, name) in given.into_iter().chain([("http://127.0.0.1:1", base)]) {
+        assert!(with(&[(name, Some(value))], &off).is_none(), "{name}");
+    }
+
+    // They come with any of the lanes, and not without all of them.
+    let none: Edits = [vec![(reach, None)], off.clone()].concat();
+    let switches: Vec<[String; 3]> = jobs::MERCHANDISING
+        .iter()
+        .map(|lane| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(lane, s)))
+        .collect();
+    let without = |lanes: &[[String; 3]], edits: &Edits| {
+        let names = lanes.iter().flatten();
+        let off: Edits = names.map(|name| (name.as_str(), None)).collect();
+        job_config(&[off, edits.clone()].concat())
+    };
+    for kept in 0..switches.len() {
+        let mut others = switches.clone();
+        others.remove(kept);
+        assert!(without(&others, &live).unwrap().merchant.is_some());
+    }
+    assert!(without(&switches, &off).is_none());
+    assert!(without(&switches, &none).unwrap().merchant.is_none());
+    assert!(read(false, &[], &none).unwrap().is_none());
+    for (value, name) in given.into_iter().chain([("dry-run", reach)]) {
+        let left = read(false, &[(name, Some(value))], &none);
+        assert!(left.is_none(), "{name}");
+    }
+}
+
+#[test]
+fn only_the_job_that_asks_catalogs_providers_comes_with_what_stops_it() {
+    use chase_sets_catalog_provider_scope_refresh_runner::postgres::{STOPS, WINDOWS};
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::LISTING));
+    assert!(job_config(&[]).unwrap().catalog_providers.is_some());
+    assert_eq!(jobs::catalog_providers().count(), 10);
+    // One that is missing may have stopped a provider.
+    for name in jobs::catalog_providers() {
+        assert!(job_config(&[(name, None)]).is_none(), "{name}");
+    }
+    let accepts = |name, value| job_config(&[(name, Some(value))]).is_some();
+    let (adapters, queries) = (STOPS[0], STOPS[4]);
+    assert!(accepts(adapters, "mtgjson") && accepts(queries, "disabled"));
+    assert!(!accepts(adapters, "nobody") && !accepts(queries, "perhaps"));
+    // A send window may be armed on staging alone.
+    for bad in ["", "TRUE", "true"] {
+        assert!(!accepts(WINDOWS, bad), "{bad:?}");
+    }
+    let staging = ("DEPLOYMENT_ENVIRONMENT", Some("staging"));
+    assert!(job_config(&[(WINDOWS, Some("true")), staging]).is_some());
+    // None of it comes without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LISTING, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.extend(jobs::catalog_providers().map(|name| (name, None)));
+    assert!(job_config(&edits).unwrap().catalog_providers.is_none());
+    for kept in jobs::catalog_providers() {
+        let mut edits = edits.clone();
+        edits.retain(|(name, _)| *name != kept);
+        assert!(job_config(&edits).is_none(), "{kept}");
+    }
+}
+
 #[test]
 fn only_a_job_that_sends_notifications_comes_with_how_it_sends_email() {
     let off: Vec<String> = jobs::JOBS
@@ -3485,6 +3926,60 @@ fn only_a_job_that_sends_notifications_comes_with_how_it_sends_email() {
     assert_eq!(alone.jobs.len(), jobs::JOBS.len() - 10);
     assert!(job_config(&[off.clone(), without(Some("noop"))].concat()).is_none());
     assert!(job_config(&off).is_none());
+}
+
+#[test]
+fn only_the_job_that_deletes_evidence_comes_with_what_allows_it_and_the_bucket() {
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::DELETING));
+    assert!(job_config(&[]).unwrap().evidence.is_some());
+    let settings = || jobs::EVIDENCE_BINDING.iter().chain(&jobs::EVIDENCE_BUCKET);
+    for name in settings() {
+        for bad in [None, Some(""), Some("not this")] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+    // It is for this deployment, and it is active.
+    for (from, to) in [
+        (r#""environment":"test""#, r#""environment":"staging""#),
+        ("host", "another"),
+        ("true", "false"),
+    ] {
+        let declared = BINDING[0].replace(from, to);
+        assert_ne!(declared, BINDING[0]);
+        assert!(
+            job_config(&[(jobs::EVIDENCE_BINDING[0], Some(&declared))]).is_none(),
+            "{declared}"
+        );
+    }
+    let in_path = job_config(&[(jobs::EVIDENCE_BUCKET[4], Some("on"))]);
+    assert!(in_path.unwrap().evidence.is_some());
+    let endpoint = |text| job_config(&[(jobs::EVIDENCE_ENDPOINT, Some(text))]);
+    assert!(endpoint("https://objects.example.test").is_some());
+    for bad in [
+        "",
+        "http://objects.example.test",
+        "https://objects.example.test/evidence",
+    ] {
+        assert!(endpoint(bad).is_none(), "{bad}");
+    }
+
+    // None of it comes without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::DELETING, s));
+    let without: Vec<_> = off
+        .iter()
+        .map(String::as_str)
+        .chain(settings().copied())
+        .map(|name| (name, None))
+        .collect();
+    let alone = job_config(&without).unwrap();
+    assert!(alone.evidence.is_none());
+    assert_eq!(alone.jobs.len(), jobs::JOBS.len() - 1);
+    for name in settings().chain([&jobs::EVIDENCE_ENDPOINT]) {
+        let mut edits = without.clone();
+        edits.retain(|(edited, _)| edited != name);
+        edits.push((name, Some("https://objects.example.test")));
+        assert!(job_config(&edits).is_none(), "{name}");
+    }
 }
 
 /// The retention job binds every context it deletes from. It is refused without

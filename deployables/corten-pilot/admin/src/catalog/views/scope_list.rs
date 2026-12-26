@@ -1,5 +1,6 @@
 //! The scopes list (admin-web's `CatalogScopeLandingPage`): its filters, the rows, and the pager.
 use corten::prelude::*;
+use platform::callout::Callout;
 use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
@@ -136,7 +137,7 @@ fn scope_rows<'a>(t: Cat, p: Pilot, query: &'a url::ScopeQuery, screen: &'a List
 #[component(css = ScopeRowView)]
 fn ListError<'a>(t: Cat, message: &'a str) -> impl Render {
     html! {
-        <div class={Error} role="alert">
+        <div class={Callout::DANGER} role="alert">
             <p class={ErrorTitle}>{t.list_error()}</p>
             <p>{message}</p>
         </div>

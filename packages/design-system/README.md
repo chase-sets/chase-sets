@@ -99,6 +99,7 @@ Use `text-2xs` for compact labels, pills, and dense secondary metadata that prev
 - Each list action slot should wrap bulk actions in one `BulkActionSurface` and render at most one `BulkActionBar`. Combine selected-scope and matching-scope work into that one bar instead of stacking bottom action bars.
 - `BulkActionBar` should keep the selected-count fact visible, place the most likely safe action or configuration trigger in `primaryActions`, place supporting actions such as clearing selection in `secondaryActions`, and move advanced, rare, risky, or large action sets into `BulkActionPanel` or `overflowActions`.
 - `DetailPanel` applies default vertical spacing between direct child content blocks.
+- A bar at the foot of a phone's screen never covers the control with focus. In the Corten marketplace, a page whose bar stays in view sets `--page-bar-height`, which the shared scroll margin adds to the navigation's. Any other bar goes back to its place in the page while the keyboard is among the other controls. The Buy Cart and adding stock set a scroll margin of their own. A new page with such a bar joins `focusStaysInSight` in `smoke-mobile-buyer.mjs`, which tabs through each one.
 
 ## Forms
 
@@ -290,10 +291,10 @@ contract is what brings it into the run; a path on its own proves nothing.
 
 Use `packages/design-system/src/` as the canonical component inventory. Avoid maintaining hand-written component lists that can drift from exports.
 
-Marketplace Corten views that have completed semantic paint migration are
-ratcheted by `check:corten-paint-drift`; the six core inventory, imports,
-packing, pricing, channels, and search views may not reintroduce raw color
-literals.
+No page of the Corten apps may write a raw color: `check:corten-paint-drift`
+refuses one in admin, marketplace, and public views. Only the platform's copies
+of the kit still hold some, in a budget that may only go down. The same check
+keeps the surface roles in React, Corten, and `INK_FOIL_LANGUAGE.md` the same.
 
 ## Motion
 

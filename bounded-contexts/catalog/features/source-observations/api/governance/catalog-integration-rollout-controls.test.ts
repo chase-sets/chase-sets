@@ -12,6 +12,7 @@ import {
   catalogProviderIntegrationProfileVersions,
   catalogProviderProfileVersionIngestionUnitKey,
   catalogProviderProfileVersionProductDomain,
+  listCatalogProviderIntegrationProfiles,
   type CatalogProviderIntegrationProfileVersionRecord,
 } from "../provider-integration-profiles";
 import { defineCatalogProviderIngestionUnitIdentityContract } from "../providers/provider-integration-mapping-contract";
@@ -944,6 +945,51 @@ describe("Catalog integration rollout controls", () => {
     });
     expect(() => assertCatalogIntegrationProfileUnitAllowed(emergencyStopped, "import", scrydexOnePieceCard)).toThrow(
       "Provider API emergency stop is active for the configured provider scope.",
+    );
+  });
+
+  it("stops provider option queries by exactly the settings, and for the providers, the native refresh knows", () => {
+    const native = readFileSync(
+      path.join(
+        repositoryRoot,
+        "bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/src/rollout.rs",
+      ),
+      "utf8",
+    );
+    const listed = (constant: string) => {
+      const names = new RegExp(`const ${constant}: \\[&str; \\d+\\] = \\[([^\\]]*)\\];`, "u").exec(native)?.[1] ?? "";
+      return [...names.matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
+    };
+    // Production reads every setting there is.
+    const production = { DEPLOYMENT_ENVIRONMENT: "production" };
+    const read = new Set<string>();
+    createCatalogIntegrationRolloutControlPolicyFromEnv(
+      new Proxy<NodeJS.ProcessEnv>(production, {
+        get: (environment, name) => {
+          read.add(String(name));
+          return environment[String(name)];
+        },
+      }),
+    );
+    const version = catalogProviderIntegrationProfileVersions[0]!;
+    const unit = {
+      providerKey: version.providerKey,
+      unitKey: catalogProviderProfileVersionIngestionUnitKey(version),
+    };
+    const stops = (setting: string, value: string) => {
+      try {
+        const policy = createCatalogIntegrationRolloutControlPolicyFromEnv({ ...production, [setting]: value });
+        return !policy.decide({ capability: "provider-option-query", ...unit }).allowed;
+      } catch {
+        // Not a value this setting takes.
+        return false;
+      }
+    };
+    const values = ["all", "disabled", "cache-only", "read-only", "dry-run-only", "test-profiles-only", "lane-limited"];
+    expect(read.size).toBeGreaterThan(listed("SETTINGS").length);
+    expect([...read].filter((setting) => values.some((value) => stops(setting, value)))).toEqual(listed("SETTINGS"));
+    expect([...new Set(listCatalogProviderIntegrationProfiles().map(({ providerKey }) => providerKey))].sort()).toEqual(
+      listed("PROVIDERS"),
     );
   });
 });

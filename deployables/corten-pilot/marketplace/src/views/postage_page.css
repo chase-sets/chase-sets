@@ -18,8 +18,7 @@
   background: var(--color-surface);
 }
 .panel h2,
-.panel p,
-.warning p {
+.panel p {
   margin: 0;
 }
 .panel h2 {
@@ -52,12 +51,6 @@
   font-size: 0.875rem;
   margin: 0;
 }
-.warning {
-  border-radius: var(--radius-md);
-  background: var(--color-warning-soft);
-  padding: var(--space-3);
-  max-width: 36rem;
-}
 .lines {
   display: grid;
   gap: var(--space-2);
@@ -74,19 +67,16 @@
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
 }
+.row:last-child {
+  padding-block-end: 0;
+  border-bottom: 0;
+}
 .lines li.together {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
   align-items: center;
   justify-content: space-between;
-}
-.packages summary {
-  cursor: pointer;
-  display: list-item;
-  min-height: 2.75rem;
-  line-height: 2.75rem;
-  font-weight: 600;
 }
 .confirm {
   display: flex;
@@ -97,6 +87,9 @@
 .weigh {
   display: grid;
   gap: var(--space-3);
+}
+.weigh > button {
+  justify-self: start;
 }
 .actions {
   display: flex;
@@ -112,6 +105,9 @@
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
 }
+.weight-row:has(+ .confirm) {
+  border-bottom: 0;
+}
 .weight-row .muted {
   grid-column: 1 / -1;
 }
@@ -124,11 +120,30 @@
   .confirm {
     position: sticky;
     bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
-    padding: var(--space-3) 0;
+    margin-inline: calc(-1 * var(--space-2));
+    padding: var(--space-2);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-lg);
     background: var(--color-surface);
+    box-shadow: var(--shadow-md);
+  }
+  /* While the keyboard is among the orders or their weights it stays below them, so it covers no
+     focused control. */
+  .page:has(:focus-visible:not(.confirm *), .weigh :focus-visible) .confirm {
+    position: static;
+    border-color: transparent;
+    box-shadow: none;
   }
   .confirm button {
     flex: 1;
+  }
+  /* Only Buy stays in reach. Update total is beside the weights it reads. */
+  .weigh .confirm {
+    position: static;
+    margin-inline: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
   }
 }
 .counts {

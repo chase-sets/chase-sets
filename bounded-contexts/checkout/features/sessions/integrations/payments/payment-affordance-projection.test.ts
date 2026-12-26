@@ -171,4 +171,42 @@ describe("checkout payment affordance projection", () => {
       }),
     ]);
   });
+
+  it("keeps the active methods throughout a publication of several events, live and on replay", async () => {
+    const saved = (instrumentId: string, readiness: "ready" | "removed", isDefault = false) => ({
+      instrumentId,
+      paymentMethodCategory: "card",
+      displayLabel: "Visa ending in 4242",
+      confirmationExperience: "off-session-token",
+      readiness,
+      checkoutEligible: readiness === "ready",
+      isDefault,
+      removedAt: readiness === "removed" ? "2026-06-29T00:00:00.000Z" : null,
+      createdAt: "2026-06-28T00:00:00.000Z",
+      updatedAt: "2026-06-29T00:00:00.000Z",
+    });
+    const active = [saved("sci_default", "ready", true), saved("sci_other", "ready")];
+    const publication = ["sci_gone_1", "sci_gone_2"].map((id, index) =>
+      event(index + 1, {
+        accountId: "acc_buyer",
+        publishedAt: "2026-06-29T00:00:00.000Z",
+        savedCheckoutInstruments: [...active, saved(id, "removed")],
+      }),
+    );
+    const eligible = (db: PaymentAffordanceProjectionDb) =>
+      [...db.rows.values()].filter((row) => row.checkout_eligible).map((row) => row.instrument_id);
+
+    const live = new PaymentAffordanceProjectionDb();
+    const apply = buildCheckoutPaymentAffordanceProjectionHandlers(live)["payments.checkout-affordances-published"]!;
+    for (const published of publication) {
+      await apply(published);
+      expect(eligible(live)).toEqual(["sci_default", "sci_other"]);
+    }
+
+    const replayed = new PaymentAffordanceProjectionDb();
+    const replay =
+      buildCheckoutPaymentAffordanceProjectionHandlers(replayed)["payments.checkout-affordances-published"]!;
+    for (const published of [...publication, ...publication]) await replay(published);
+    expect([...replayed.rows.values()]).toEqual([...live.rows.values()]);
+  });
 });

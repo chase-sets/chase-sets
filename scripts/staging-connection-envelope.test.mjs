@@ -525,6 +525,13 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeHostPassSessions("order-reserve", true)).toBe(4);
     // One that reads three further contexts opens their sessions one at a time.
     expect(nativeHostPassSessions("channel-order", true)).toBe(4);
+    // So does a job among these passes, and one that runs apart is counted there.
+    for (const job of ["pricing.evaluated-decision-recovery", "auth.agent-webhook-dispatcher"])
+      expect(nativeHostPassSessions("", true, job), job).toBe(3);
+    // The revocation recovery keeps Identity, control and its three further contexts open.
+    expect(nativeHostPassSessions("", true, "auth.agent-grant-revocation-recovery")).toBe(5);
+    expect(nativeHostPassSessions("market-trades", true, "auth.agent-grant-revocation-recovery")).toBe(8);
+    expect(() => nativeHostPassSessions("", true, "auth.agent-grants")).toThrow("registered native jobs");
     // Parsed as the worker parses it: an unknown, repeated or host-less group is refused, never counted as three.
     for (const groups of ["unregistered", "allocation,allocation"])
       expect(() => nativeHostPassSessions(groups, true), groups).toThrow("registered native groups");
@@ -550,6 +557,15 @@ describe("staging aggregate direct backend envelope", () => {
     expect(wide.productionPhases).toEqual(
       Object.fromEntries(Object.entries(base.productionPhases).map(([k, v]) => [k, v + 2])),
     );
+    // A job that keeps its contexts open can be the widest holder too, in each environment that lists it.
+    const recovery = "auth.agent-grant-revocation-recovery";
+    const recovering = { ...input, nativeProjectionGroups: "", productionNativeProjectionGroups: "" };
+    expect(
+      enforceStagingConnectionEnvelope({ ...recovering, nativeJobs: recovery, productionNativeJobs: "" }),
+    ).toMatchObject({ categoryHost: 5, productionCategoryHost: 3 });
+    expect(
+      enforceStagingConnectionEnvelope({ ...recovering, nativeJobs: "", productionNativeJobs: recovery }),
+    ).toMatchObject({ categoryHost: 3, productionCategoryHost: 5 });
     // A Settlement bootstrap pool wider than the pass is still the holder.
     expect(
       enforceStagingConnectionEnvelope({
@@ -565,7 +581,7 @@ describe("staging aggregate direct backend envelope", () => {
     const input = inputs();
     // Staging hands the host one long job, and no environment one that waits on another service.
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|return-|label-void|embedding/u,
+      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation/u,
     );
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(0);
@@ -578,9 +594,20 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("pricing.market-rollups-closer", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-shipment-deadline-sweep", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-label-purchase-reconciliation", true)).toBe(2);
+    expect(nativeDispatchPassSessions("fulfillment.support-return-labels", true)).toBe(2);
+    expect(nativeDispatchPassSessions("fulfillment.postage-operation-reconciliation", true)).toBe(2);
     expect(nativeDispatchPassSessions("discovery.search-embedding-enrichment", true)).toBe(2);
+    expect(nativeDispatchPassSessions("job:discovery.google-shopping-full-sync-jobs.lane-1", true)).toBe(2);
+    expect(nativeDispatchPassSessions("catalog.provider-scope-refresh", true)).toBe(2);
     // And the wallets.
     expect(nativeDispatchPassSessions("fulfillment.postage-label-void-reconciliation", true)).toBe(3);
+    // And Marketplace, where the requests that hold an item's category end.
+    expect(nativeDispatchPassSessions("job:catalog.authoring-bulk-jobs.lane-1", true)).toBe(3);
+    expect(nativeDispatchPassSessions("support-evidence-operation-cleanup", true)).toBe(2);
+    // And the grants.
+    expect(nativeDispatchPassSessions("auth.agent-webhook-dispatcher", true)).toBe(3);
+    // The recovery shares the projections' admission.
+    expect(nativeDispatchPassSessions("auth.agent-grant-revocation-recovery", true)).toBe(0);
     // These only queue work for Google, so they pass under the host's own admission.
     expect(
       nativeDispatchPassSessions("discovery.google-shopping-maintenance,discovery.google-shopping-diagnostics", true),

@@ -57,85 +57,6 @@
   margin: 0;
 }
 
-.primary,
-.secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 600 0.875rem/1.2 var(--font-body);
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover {
-    background: var(--color-primary-hover);
-  }
-  .secondary:hover {
-    background: var(--color-surface-2);
-  }
-}
-.primary:disabled,
-.controls:disabled .primary {
-  border-color: var(--color-border);
-  background: var(--color-surface-2);
-  color: var(--color-text-secondary);
-  cursor: not-allowed;
-}
-
-.banner {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.banner > p {
-  flex-basis: 100%;
-}
-.banner:focus {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-.info {
-  border-color: transparent;
-  background: var(--color-info-soft);
-}
-.lock {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
-  display: grid;
-}
-.done {
-  border-color: transparent;
-  background: var(--color-success-soft);
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-  display: grid;
-}
-.warning {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-  display: grid;
-}
 .status:empty,
 .status:has(> form:only-child) {
   display: none;
@@ -226,7 +147,8 @@
   color: var(--color-text);
   font: 400 1rem/1.4 var(--font-body);
 }
-.number {
+/* Outweighs the shared style, which gives every number field its row's whole width. */
+.input.number {
   width: 5.5rem;
 }
 .feedback {
@@ -391,19 +313,24 @@
 /* Finish: at the bottom of the screen on a phone, in the checklist from 64rem. */
 .footer {
   position: sticky;
-  bottom: var(--shell-bottom-nav-height, 0px);
+  bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
   z-index: 1;
   display: grid;
   gap: var(--space-3);
   margin: 0 calc(-1 * var(--space-2));
-  padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
 }
 .footer form {
   display: block;
+}
+/* While the keyboard is among the items or the scan field the footer stays below them, so it covers no
+   focused control and leaves a phone's keyboard room. */
+.page:has(:focus-visible:not(.footer *)) .footer {
+  position: static;
 }
 .footer-row {
   display: flex;
@@ -411,8 +338,21 @@
   gap: var(--space-3);
   align-items: end;
 }
-.footer-row .primary {
-  flex: 1 1 10rem;
+.footer-row button {
+  flex: 1 1 8rem;
+}
+/* Over the items the footer keeps to the count, the packages, Finish and what Finish waits for. The slip
+   is in the details below. */
+@media (width < 64rem) {
+  .footer .wider {
+    display: none;
+  }
+}
+/* The navigation's height is 0 here, so the footer keeps off the screen's edge by itself. */
+@media (--md) {
+  .footer {
+    bottom: calc(var(--shell-bottom-nav-height, 0px) + var(--space-3));
+  }
 }
 .field {
   display: grid;
@@ -473,6 +413,7 @@
   .footer {
     position: static;
     margin: 0;
-    border-radius: var(--radius-lg);
+    border-color: var(--color-border);
+    box-shadow: none;
   }
 }

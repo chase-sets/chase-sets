@@ -2,6 +2,7 @@ import type { CheckoutOrderingSourceType } from "@chase-sets/checkout-order-sour
 import type { SourceCommitPosition } from "@chase-sets/http/responses";
 
 export type {
+  AcceptedOfferOrder,
   OrderingOrderProjection,
   OrderingOrderProjectionDetail,
   OrderingOrderProjectionHold,

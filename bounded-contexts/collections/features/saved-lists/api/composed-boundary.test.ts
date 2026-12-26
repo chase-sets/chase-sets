@@ -99,7 +99,7 @@ describe("Saved List composed actor boundary", () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         destination: { kind: "existing", listId: "svl_01K0A000000000000000000001" },
-        addCommandId: "slc_x",
+        addCommandId: "slc_01K0A000000000000000000001",
         lineId: "sll_01K0A000000000000000000001",
         product: { catalogItemId: "cat_x", productId: "cat_x::condition:near-mint", selectedOptions: [] },
         trackedQuantity: 1,

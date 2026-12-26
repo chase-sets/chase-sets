@@ -1,3 +1,4 @@
+import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -14,6 +15,11 @@ import { jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
 import { module as discoveryModule } from "@chase-sets/discovery";
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import {
+  parseSupportEvidenceCleanupBinding,
+  SUPPORT_EVIDENCE_CLEANUP_RUNNER,
+  type SupportEvidenceCleanupCapability,
+} from "@chase-sets/platform-operations/server";
+import {
   admitDiscoveryCategoryStartup,
   categoryHostEnvironment,
   categoryHostTargets,
@@ -24,11 +30,14 @@ import {
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
-import { nativeGoogleShopping, nativeVoyageAccount } from "../src/native-discovery-jobs";
+import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "../src/native-discovery-jobs";
 import {
   loadNativeJobs,
   NATIVE_JOBS,
   nativeEmail,
+  nativeEvidence,
+  nativeEvidenceEnvironment,
+  nativeJobAsksCatalogProviders,
   nativeJobFurtherContexts,
   nativeJobIncumbent,
   nativeJobSchedules,
@@ -37,11 +46,15 @@ import {
   nativeJobRunsApart,
   validNativeEasyPostAccount,
   validNativeEmail,
+  validNativeGoogleMerchant,
+  validNativeEvidence,
   validNativeGoogleShopping,
   validNativeStripeAccount,
   validNativeVoyageAccount,
   type NativeEasyPostAccount,
   type NativeEmail,
+  type NativeEvidence,
+  type NativeGoogleMerchant,
   type NativeGoogleShopping,
   type NativeJobName,
   type NativeJobSchedule,
@@ -64,10 +77,22 @@ const DISPATCHER = "settlement.notification-dispatcher";
 const REMATCH = "inventory.channel-sku-rematch";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
+const SUPPORT = "fulfillment.support-return-labels";
 const VOIDS = "fulfillment.postage-label-void-reconciliation";
+const OPERATIONS = "fulfillment.postage-operation-reconciliation";
 const EMBEDDING = "discovery.search-embedding-enrichment";
 const MAINTENANCE = "discovery.google-shopping-maintenance";
 const DIAGNOSTICS = "discovery.google-shopping-diagnostics";
+const GOOGLE_LANES = [
+  "job:discovery.google-shopping-full-sync-jobs.lane-1",
+  "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
+  "job:discovery.google-shopping-diagnostics-jobs.lane-1",
+] as const;
+const SCOPES = "catalog.provider-scope-refresh";
+const AUTHORING = "job:catalog.authoring-bulk-jobs.lane-1";
+const RECOVERY = "auth.agent-grant-revocation-recovery";
+const WEBHOOKS = "auth.agent-webhook-dispatcher";
+const CLEANUP = "support-evidence-operation-cleanup";
 const EASYPOST: NativeEasyPostAccount = {
   apiKey: "EZTK_fixture",
   apiBaseUrl: "https://easypost.example.test/v2",
@@ -88,6 +113,27 @@ const GOOGLE_SHOPPING: NativeGoogleShopping = {
   refreshWindowDays: 25,
   diagnosticsBatchSize: 200,
 };
+const pem = (key: KeyObject, type: "pkcs8" | "pkcs1" = "pkcs8") => key.export({ type, format: "pem" }).toString();
+const SIGNING = generateKeyPairSync("rsa", { modulusLength: 2_048 }).privateKey;
+/** The secret of a service account that does not exist, with a key made for this run. */
+const serviceAccount = (changes: Readonly<Record<string, unknown>> = {}) =>
+  JSON.stringify({ client_email: "sync@fixture.test", private_key: pem(SIGNING), ...changes });
+const SERVICE_ACCOUNT = serviceAccount();
+const MERCHANT = {
+  accountId: "123456",
+  dataSourceId: "7890",
+  country: "US",
+  language: "en",
+  feedLabel: "US",
+  secretName: "GOOGLE_FIXTURE",
+};
+const DRY_RUN: NativeGoogleMerchant = { ...MERCHANT, reach: "dry-run", approvalReference: null };
+const LIVE = {
+  ...MERCHANT,
+  reach: "live",
+  approvalReference: "OPS-41",
+  credential: SERVICE_ACCOUNT,
+} as const satisfies NativeGoogleMerchant;
 /** The settings of a worker that schedules all three of Discovery's jobs itself. */
 const DISCOVERY_SETTINGS: RegisteredScheduledRunnerConfig = {
   ...livenessConfig,
@@ -95,12 +141,12 @@ const DISCOVERY_SETTINGS: RegisteredScheduledRunnerConfig = {
   googleMerchant: {
     syncEnabled: true,
     dryRun: true,
-    merchantAccountId: "1",
-    apiDataSourceId: "2",
-    targetCountry: "US",
-    contentLanguage: "en",
-    feedLabel: "US",
-    credentialSecretName: "GOOGLE_FIXTURE",
+    merchantAccountId: MERCHANT.accountId,
+    apiDataSourceId: MERCHANT.dataSourceId,
+    targetCountry: MERCHANT.country,
+    contentLanguage: MERCHANT.language,
+    feedLabel: MERCHANT.feedLabel,
+    credentialSecretName: MERCHANT.secretName,
     productionSyncApprovalReference: null,
   },
   googleShoppingMaintenanceIntervalMs: 86_400_000,
@@ -118,32 +164,55 @@ const SES: Extract<NativeEmail, { provider: "amazon-ses" }> = {
   configurationSetName: "set",
   sourceArn: "arn:aws:ses:us-east-1:1:identity/example.test",
 };
+const SCOPE = {
+  environment: "test",
+  deploymentInstance: '["support-deployment-instance/v1","fixture","host"]',
+  implementationSha: "0123456789abcdef0123456789abcdef01234567",
+};
+const declared = JSON.stringify({
+  version: 1,
+  environment: SCOPE.environment,
+  deploymentInstance: SCOPE.deploymentInstance,
+  bindingId: "fixture-binding",
+  revision: 1,
+  active: true,
+});
+const cleanupBinding = parseSupportEvidenceCleanupBinding(declared, SCOPE) as NativeEvidence["binding"];
+const EVIDENCE: NativeEvidence = {
+  binding: cleanupBinding,
+  bucket: "fixture-evidence",
+  region: "us-east-1",
+  accessKeyId: "fixture-key",
+  secretAccessKey: "fixture-secret",
+  pathStyle: false,
+};
 const url = (name: string) =>
   `postgresql://cs_production_${name}:s3cret-value@private-db.example.ondigitalocean.com:25060/chase_sets_production_${name}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
 const urls = { catalog: url("catalog"), discovery: url("discovery"), control: url("control") };
 const marketplace = url("marketplace");
 const settlement = url("settlement");
 const fulfillment = url("fulfillment");
+// Every context a job here works on.
+const bindings = {
+  ...urls,
+  marketplace,
+  settlement,
+  fulfillment,
+  notifications: url("notifications"),
+  "customer-feedback": url("customer_feedback"),
+  identity: url("identity"),
+  auth: url("auth"),
+  payments: url("payments"),
+  "platform-operations": url("platform_operations"),
+};
 const build = "src-" + "a".repeat(40);
 const jobs = [{ name: RESTORES, intervalMs: 60_000 }] as const;
 const databasesOf = (listed: readonly NativeJobSchedule[]) =>
   Object.fromEntries(
-    Object.entries(
-      categoryHostTargets(
-        {
-          ...urls,
-          marketplace,
-          settlement,
-          fulfillment,
-          notifications: url("notifications"),
-          "customer-feedback": url("customer_feedback"),
-        },
-        false,
-        [],
-        {},
-        listed,
-      ),
-    ).map(([name, target]) => [name, target!.database]),
+    Object.entries(categoryHostTargets(bindings, false, [], {}, listed)).map(([name, target]) => [
+      name,
+      target!.database,
+    ]),
   ) as Parameters<typeof jobHostFingerprint>[0]["databases"];
 const databases = databasesOf(jobs);
 const fingerprint = (overrides: Partial<Parameters<typeof jobHostFingerprint>[0]> = {}) =>
@@ -190,9 +259,9 @@ async function listen(path: string, answer: (line: string) => string | undefined
 describe("native scheduled jobs", () => {
   it("registers the jobs the host's registry serves, on the contexts each works on", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
-    const listed = [...registry.matchAll(/^ {4}"([a-z.-]+)" => \w+::\w+, \w+(?:, (?:FURTHER|FEEDBACK))?;$/gmu)].map(
-      (match) => match[1],
-    );
+    const listed = [
+      ...registry.matchAll(/^ {4}"((?:job:)?[a-z0-9.-]+)" => \w+::\w+, \w+(?:, (?:FURTHER|FEEDBACK))?;$/gmu),
+    ].map((match) => match[1]);
     expect(Object.keys(NATIVE_JOBS).sort()).toEqual(listed.sort());
     expect(hostContexts(false, [], [RESTORES, STARTS])).toEqual(["marketplace"]);
     expect(hostContexts(false, [], [])).toEqual([]);
@@ -231,11 +300,13 @@ describe("native scheduled jobs", () => {
       customerFeedbackAttentionDigestIntervalMs: 900_000,
       customerFeedbackAttentionTeamRecipientUserIds: ["usr_a", "usr_b"],
       supportRequestDeadlineSweepIntervalMs: null,
+      supportEvidenceCleanupIntervalMs: null,
       channelsConnectorLivenessSweepIntervalMs: null,
       gmvReconciliationIntervalMs: null,
       workSignalCleanupIntervalMs: 60_000,
       googleShoppingMaintenanceIntervalMs: 86_400_000,
       googleShoppingDiagnosticsIntervalMs: null,
+      catalogProviderScopeRefreshIntervalMs: null,
       discoverySearchEmbeddings: { intervalMs: 1_000 },
     };
     expect(nativeJobSchedules([RESTORES, STARTS], intervals)).toEqual([{ name: RESTORES, intervalMs: 60_000 }]);
@@ -257,6 +328,8 @@ describe("native scheduled jobs", () => {
       { name: EMBEDDING, intervalMs: 1_000 },
       { name: MAINTENANCE, intervalMs: 86_400_000 },
     ]);
+    // The refresh runs in neither runtime until it is given an interval; the lane is always due.
+    expect(nativeJobSchedules([SCOPES, AUTHORING], intervals)).toEqual([{ name: AUTHORING, intervalMs: 1_000 }]);
   });
 
   it("tells the host whom the job that addresses people is for, and no other job", () => {
@@ -357,7 +430,7 @@ describe("native scheduled jobs", () => {
       return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("EASYPOST")));
     };
     const { apiKey, apiBaseUrl } = EASYPOST;
-    for (const name of [SWEEP, PURCHASES, VOIDS] as const) {
+    for (const name of [SWEEP, PURCHASES, SUPPORT, VOIDS, OPERATIONS] as const) {
       expect(environment(name, EASYPOST)).toEqual({
         NATIVE_EASYPOST_API_KEY: apiKey,
         NATIVE_EASYPOST_MODE: "test",
@@ -382,10 +455,14 @@ describe("native scheduled jobs", () => {
     );
   });
 
-  it("gives the host the Voyage account and the Google settings with their own jobs, and never without them", () => {
+  it("gives the host the Voyage account and what goes to Google with their own jobs, and never without them", () => {
     const environment = (
       name: NativeJobName,
-      given: Readonly<{ voyage?: NativeVoyageAccount; googleShopping?: NativeGoogleShopping }>,
+      given: Readonly<{
+        voyage?: NativeVoyageAccount;
+        googleShopping?: NativeGoogleShopping;
+        googleMerchant?: NativeGoogleMerchant;
+      }>,
     ) => {
       const listed = [{ name, intervalMs: 60_000 }];
       const env = categoryHostEnvironment(
@@ -404,10 +481,11 @@ describe("native scheduled jobs", () => {
         undefined,
         given.voyage,
         given.googleShopping,
+        given.googleMerchant,
       );
       return Object.fromEntries(Object.entries(env).filter(([key]) => /^NATIVE_(?:VOYAGE|GOOGLE)/u.test(key)));
     };
-    const both = { voyage: VOYAGE, googleShopping: GOOGLE_SHOPPING };
+    const all = { voyage: VOYAGE, googleShopping: GOOGLE_SHOPPING, googleMerchant: LIVE };
     const voyage = {
       NATIVE_VOYAGE_API_KEY: "pa-fixture",
       NATIVE_VOYAGE_MODEL: "voyage-4-lite",
@@ -423,21 +501,52 @@ describe("native scheduled jobs", () => {
       NATIVE_GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS: "25",
       NATIVE_GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE: "200",
     };
-    expect(environment(EMBEDDING, both)).toEqual(voyage);
-    expect(() => environment(EMBEDDING, { googleShopping: GOOGLE_SHOPPING })).toThrow("refused");
+    const merchant = {
+      NATIVE_GOOGLE_MERCHANT_ACCOUNT_ID: "123456",
+      NATIVE_GOOGLE_MERCHANT_DATA_SOURCE_ID: "7890",
+      NATIVE_GOOGLE_MERCHANT_COUNTRY: "US",
+      NATIVE_GOOGLE_MERCHANT_LANGUAGE: "en",
+      NATIVE_GOOGLE_MERCHANT_FEED_LABEL: "US",
+      NATIVE_GOOGLE_MERCHANT_SECRET_NAME: "GOOGLE_FIXTURE",
+    };
+    expect(environment(EMBEDDING, all)).toEqual(voyage);
+    expect(() => environment(EMBEDDING, { ...all, voyage: undefined })).toThrow("refused");
     expect(() => environment(EMBEDDING, { voyage: { ...VOYAGE, apiKey: "" } })).toThrow("refused");
     for (const name of [MAINTENANCE, DIAGNOSTICS] as const) {
-      expect(environment(name, both)).toEqual(google);
+      expect(environment(name, all)).toEqual(google);
       expect(environment(name, { googleShopping: { ...GOOGLE_SHOPPING, mode: "live" } })).toEqual({
         ...google,
         NATIVE_GOOGLE_SHOPPING_MODE: "live",
       });
-      expect(() => environment(name, { voyage: VOYAGE })).toThrow("refused");
+      expect(() => environment(name, { ...all, googleShopping: undefined })).toThrow("refused");
       expect(() => environment(name, { googleShopping: { ...GOOGLE_SHOPPING, refreshWindowDays: 0 } })).toThrow(
         "refused",
       );
     }
-    expect(environment(RESTORES, both)).toEqual({});
+    for (const name of GOOGLE_LANES) {
+      const lane = (googleMerchant: NativeGoogleMerchant | undefined) => environment(name, { ...all, googleMerchant });
+      expect(lane({ reach: "off" })).toEqual({ NATIVE_GOOGLE_MERCHANT_REACH: "off" });
+      // Only a live sync comes with what could change a shopper's page.
+      for (const [approvalReference, given] of [
+        [null, {}],
+        [" ", {}],
+        [" OPS-41 ", { NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE: "OPS-41" }],
+      ] as const)
+        expect(lane({ ...MERCHANT, reach: "dry-run", approvalReference })).toEqual({
+          ...merchant,
+          ...given,
+          NATIVE_GOOGLE_MERCHANT_REACH: "dry-run",
+        });
+      expect(lane(LIVE)).toEqual({
+        ...merchant,
+        NATIVE_GOOGLE_MERCHANT_REACH: "live",
+        NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE: "OPS-41",
+        NATIVE_GOOGLE_MERCHANT_CREDENTIAL: SERVICE_ACCOUNT,
+      });
+      expect(() => lane(undefined)).toThrow("refused");
+      expect(() => lane({ ...LIVE, approvalReference: "" })).toThrow("refused");
+    }
+    expect(environment(RESTORES, all)).toEqual({});
     // The names the host reads them by, in this order.
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     const names = (constant: string) =>
@@ -446,10 +555,59 @@ describe("native scheduled jobs", () => {
       ].map((match) => match[1]);
     expect(names("VOYAGE: \\[&str; 7\\]")).toEqual(Object.keys(voyage));
     expect(names("GOOGLE_SHOPPING: \\[&str; 4\\]")).toEqual(Object.keys(google));
+    expect(names("MERCHANT: \\[&str; 6\\]")).toEqual(Object.keys(merchant));
+    for (const setting of ["REACH", "APPROVAL", "CREDENTIAL"])
+      expect(registry).toMatch(
+        new RegExp(`pub const MERCHANT_${setting}: &str = "NATIVE_GOOGLE_MERCHANT_${setting}(?:_REFERENCE)?";`, "u"),
+      );
     const flagged = (flag: string) => Object.entries(NATIVE_JOBS).flatMap(([name, job]) => (flag in job ? [name] : []));
     expect(registry).toContain(`pub const EMBEDDING: &str = "${EMBEDDING}";`);
     expect(flagged("asksVoyage")).toEqual([EMBEDDING]);
     expect(names("QUEUING: &\\[&str\\]")).toEqual(flagged("queuesForGoogle"));
+    expect(names("MERCHANDISING: &\\[&str\\]")).toEqual(flagged("asksGoogle"));
+    expect(flagged("asksGoogle")).toEqual(GOOGLE_LANES);
+  });
+
+  it("gives the host each stop on asking Catalog's providers with the job that asks them, and never without it", () => {
+    const environment = (name: NativeJobName, inherited: Readonly<Record<string, string>> = {}) => {
+      const listed = [{ name, intervalMs: 86_400_000 }];
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, marketplace }, false, [], {}, listed),
+        inherited,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("CATALOG_")));
+    };
+    const windows = "CATALOG_PROVIDER_SEND_WINDOW_ENABLED";
+    // The names the host reads them by.
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    const runner =
+      "../../../bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner/src";
+    const settings = /pub const SETTINGS: \[&str; 9\] = \[([^\]]*)\];/u.exec(read(`${runner}/rollout.rs`))![1]!;
+    const stops = [...settings.matchAll(/"([^"]+)"/gu)].map((match) => match[1]!);
+    expect(read(`${runner}/postgres.rs`)).toContain(`pub const WINDOWS: &str = "${windows}";`);
+    // One that is not set is given as empty, since the host refuses to start without it.
+    const unset = { ...Object.fromEntries(stops.map((name) => [name, ""])), [windows]: "false" };
+    expect(stops).toHaveLength(9);
+    expect(environment(SCOPES)).toEqual(unset);
+    // One that is set is given as it is written, and nothing beside them.
+    const set = Object.fromEntries(stops.map((name, at) => [name, ` Stop ${at} `]));
+    expect(environment(SCOPES, { ...set, CATALOG_INTEGRATION_WORKER_MODE: "disabled" })).toEqual({ ...unset, ...set });
+    const armed = { [windows]: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
+    expect(environment(SCOPES, armed)).toEqual({ ...unset, [windows]: "true" });
+    expect(() => environment(SCOPES, { ...armed, DEPLOYMENT_ENVIRONMENT: "production" })).toThrow("requires staging");
+    for (const name of [RESTORES, AUTHORING] as const) expect(environment(name, { ...set, ...armed })).toEqual({});
+    expect(read("../native/src/projections/jobs.rs")).toContain(`pub const LISTING: &str = "${SCOPES}";`);
+    expect(Object.keys(NATIVE_JOBS).filter((name) => nativeJobAsksCatalogProviders(name as NativeJobName))).toEqual([
+      SCOPES,
+    ]);
   });
 
   it("tells the host how to send email with a job that sends notifications, and never without one", () => {
@@ -523,6 +681,117 @@ describe("native scheduled jobs", () => {
     expect(
       nativeEmail({ provider, ses: { ...ses, sourceArn: undefined }, localCapture }, { kind: "noop" }),
     ).toBeUndefined();
+  });
+
+  it("tells the host what allows the evidence cleanup and which bucket it works on, and never without that job", () => {
+    const environment = (name: NativeJobName, evidence?: NativeEvidence) => {
+      const listed = [{ name, intervalMs: 300_000 }];
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets(bindings, false, [], {}, listed),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        evidence,
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("NATIVE_EVIDENCE_")));
+    };
+    // The names the host reads them by, and the values its own tests start from.
+    const source = (file: string) =>
+      readFileSync(new URL(`../native/src/projections/${file}.rs`, import.meta.url), "utf8");
+    const strings = (file: string, name: string) => {
+      const body = new RegExp(`const ${name}: \\[&str; \\d\\] = \\[([^;]*)\\];`, "u").exec(source(file))?.[1];
+      return [...body!.matchAll(/r#"(.*?)"#|"([^"]*)"/gu)].map(([, raw, plain]) => raw ?? plain);
+    };
+    const values = [...strings("tests", "BINDING"), ...strings("tests", "BUCKET")];
+    const names = [...strings("jobs", "EVIDENCE_BINDING"), ...strings("jobs", "EVIDENCE_BUCKET")];
+    const given = Object.fromEntries(names.map((name, i) => [name, values[i]]));
+    expect([names.length, values.length]).toEqual([9, 9]);
+    expect(environment(CLEANUP, EVIDENCE)).toEqual(given);
+    expect(environment(CLEANUP, { ...EVIDENCE, endpoint: "http://localhost:9000", pathStyle: true })).toEqual({
+      ...given,
+      NATIVE_EVIDENCE_PATH_STYLE: "on",
+      NATIVE_EVIDENCE_ENDPOINT: "http://localhost:9000",
+    });
+    expect(source("jobs")).toContain('pub const EVIDENCE_ENDPOINT: &str = "NATIVE_EVIDENCE_ENDPOINT";');
+    expect(source("jobs")).toContain(`pub const DELETING: &str = "${SUPPORT_EVIDENCE_CLEANUP_RUNNER}";`);
+    expect(Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("deletesEvidence" in job ? [name] : []))).toEqual([
+      SUPPORT_EVIDENCE_CLEANUP_RUNNER,
+    ]);
+    expect(environment(RESTORES, EVIDENCE)).toEqual({});
+    expect(() => environment(CLEANUP)).toThrow("refused");
+    expect(() => environment(CLEANUP, { ...EVIDENCE, bucket: "" })).toThrow("refused");
+  });
+
+  it("knows a bucket the host would refuse before it is given one", () => {
+    const valid = (changes: Partial<NativeEvidence>) => validNativeEvidence({ ...EVIDENCE, ...changes });
+    for (const endpoint of [
+      undefined,
+      "https://nyc3.digitaloceanspaces.com",
+      "https://objects.example.test:8443/",
+      "http://127.0.0.1:9000",
+      "http://[::1]:9000",
+      "http://localhost:9000",
+    ])
+      expect(valid({ endpoint }), endpoint).toBe(true);
+    for (const changes of [
+      ...[
+        "",
+        "http://nyc3.digitaloceanspaces.com",
+        "http://127.0.0.2:9000",
+        "https://user@nyc3.digitaloceanspaces.com",
+        "https://nyc3.digitaloceanspaces.com/other",
+        "https://nyc3.digitaloceanspaces.com?x",
+        "nyc3.digitaloceanspaces.com",
+      ].map((endpoint) => ({ endpoint })),
+      ...["ab", "b".repeat(64), "dotted.bucket", "Upper-case", "-edge", "edge-", "bucket/other"].map((bucket) => ({
+        bucket,
+      })),
+      { region: "" },
+      { region: "example.test/" },
+      { accessKeyId: "" },
+      { accessKeyId: "a key" },
+      { secretAccessKey: "" },
+      { secretAccessKey: "a\nb" },
+    ])
+      expect(valid(changes), JSON.stringify(changes)).toBe(false);
+  });
+
+  it("hands over the evidence cleanup only while this worker may run it, on a bucket it was given the keys of", () => {
+    const storage = { deleteKeys: vi.fn(), verifyPrivate: vi.fn() };
+    const cleanup: SupportEvidenceCleanupCapability = { kind: "available", binding: cleanupBinding, storage };
+    const { bucket, region, accessKeyId, secretAccessKey } = EVIDENCE;
+    const publicBaseUrl = "https://files.example.test";
+    const s3 = { kind: "s3", bucket, region, accessKeyId, secretAccessKey, publicBaseUrl } as const;
+    expect(nativeEvidence(cleanup, s3)).toEqual(EVIDENCE);
+    expect(nativeEvidence(cleanup, { ...s3, endpoint: "https://objects.example.test", forcePathStyle: true })).toEqual({
+      ...EVIDENCE,
+      endpoint: "https://objects.example.test",
+      pathStyle: true,
+    });
+    expect(nativeEvidence({ kind: "not-mounted" }, s3)).toBeUndefined();
+    expect(nativeEvidence(cleanup, { ...s3, accessKeyId: undefined, secretAccessKey: undefined })).toBeUndefined();
+    expect(nativeEvidence(cleanup, { kind: "filesystem", rootDir: "evidence", publicBaseUrl })).toBeUndefined();
+    // The host reads back the binding this worker has.
+    const env = nativeEvidenceEnvironment(EVIDENCE);
+    expect(
+      parseSupportEvidenceCleanupBinding(env.NATIVE_EVIDENCE_BINDING_JSON, {
+        environment: env.NATIVE_EVIDENCE_ENVIRONMENT!,
+        deploymentInstance: env.NATIVE_EVIDENCE_INSTANCE,
+        implementationSha: env.NATIVE_EVIDENCE_IMPLEMENTATION,
+      }),
+    ).toEqual(cleanupBinding);
   });
 
   it("registers a dispatcher for exactly the contexts whose outbox the worker dispatches", () => {
@@ -620,7 +889,61 @@ describe("native scheduled jobs", () => {
     }
   });
 
-  it("runs exactly the jobs that are long or wait on another service beside the host's other passes", () => {
+  it("knows a merchant account the host would refuse before it is given one", () => {
+    expect(validNativeGoogleMerchant({ reach: "off" })).toBe(true);
+    for (const merchant of [DRY_RUN, LIVE]) {
+      const valid = (changes: Partial<NativeGoogleMerchant>) =>
+        validNativeGoogleMerchant({ ...merchant, ...changes } as NativeGoogleMerchant);
+      expect(valid({}), merchant.reach).toBe(true);
+      // A right and a wrong value of each setting the worker's own configuration checks.
+      for (const [setting, right, wrong] of [
+        ["accountId", ["9"], ["", "12/34"]],
+        ["dataSourceId", ["a_1-b"], ["", "a b"]],
+        ["country", ["CA"], ["", "us", "USA"]],
+        ["language", ["de", "en-US"], ["", "EN", "eng", "en-us"]],
+        ["feedLabel", ["US-2"], ["", "U S"]],
+        ["secretName", ["ANOTHER_CREDENTIAL"], [""]],
+        ["approvalReference", [" LAUNCH-2026 "], ["OPS-4", "tbd", "Placeholder", " launch-000 "]],
+      ] as const) {
+        for (const value of right) expect(valid({ [setting]: value }), `${setting} ${value}`).toBe(true);
+        for (const value of wrong) expect(valid({ [setting]: value }), `${setting} ${value}`).toBe(false);
+      }
+      // Only a dry run goes without an approval.
+      for (const approvalReference of ["", " "])
+        expect(valid({ approvalReference }), merchant.reach).toBe(merchant.reach === "dry-run");
+    }
+
+    const signsIn = (credential: string) => validNativeGoogleMerchant({ ...LIVE, credential });
+    for (const [why, credential] of [
+      ["line ends written out", serviceAccount({ private_key: pem(SIGNING).replaceAll("\n", "\\n") })],
+      ["no address to sign in at", serviceAccount({ token_uri: " " })],
+      ["Google's own", serviceAccount({ token_uri: "https://oauth2.googleapis.com/token" })],
+      ["a stand-in on this machine", serviceAccount({ token_uri: "http://127.0.0.1:1/token" })],
+    ] as const)
+      expect(signsIn(credential), why).toBe(true);
+    for (const [why, credential] of [
+      ["nothing", " "],
+      ["no JSON", pem(SIGNING)],
+      ["no account", "{}"],
+      ["nobody's", serviceAccount({ client_email: " " })],
+      ["no key", serviceAccount({ private_key: "" })],
+      ["half a key", serviceAccount({ private_key: pem(SIGNING).slice(0, 400) })],
+      [
+        "a key of a size the host does not read",
+        serviceAccount({ private_key: pem(generateKeyPairSync("rsa", { modulusLength: 2_560 }).privateKey) }),
+      ],
+      [
+        "another kind of key",
+        serviceAccount({ private_key: pem(generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey) }),
+      ],
+      // This worker would sign with it; the host reads the one form Google hands out.
+      ["another form of key", serviceAccount({ private_key: pem(SIGNING, "pkcs1") })],
+      ["an address in the clear", serviceAccount({ token_uri: "http://google.example.test/token" })],
+    ] as const)
+      expect(signsIn(credential), why).toBe(false);
+  });
+
+  it("runs exactly the jobs that are long or wait on another server beside the host's other passes", () => {
     const apart = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobRunsApart);
     expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
       // Pricing's, each of which can go through every product.
@@ -630,12 +953,22 @@ describe("native scheduled jobs", () => {
       "pricing.forecast-grading",
       "pricing.market-estimates-closer",
       "pricing.demand-curve-closer",
+      CLEANUP,
       SWEEP,
       PURCHASES,
+      SUPPORT,
       VOIDS,
+      OPERATIONS,
       EMBEDDING,
+      // Each can ask Google about every row of the feed.
+      ...GOOGLE_LANES,
       // Up to 50 of a seller's cards a pass.
       REMATCH,
+      // Asks up to seven providers for their whole lists.
+      SCOPES,
+      // Up to a minute of an operator's queued changes.
+      AUTHORING,
+      WEBHOOKS,
     ]);
     expect(apart.filter(nativeJobSends)).toHaveLength(10);
   });
@@ -658,10 +991,33 @@ describe("native scheduled jobs", () => {
     for (const [name, job] of Object.entries(owned)) {
       // The worker polls a dispatcher; no context schedules it.
       if (nativeJobSends(name as NativeJobName)) continue;
-      const context = JSON.parse(
-        readFileSync(new URL(`${job.targetContextName}/context.json`, contexts), "utf8"),
-      ) as Readonly<{ scheduledJobs: readonly Readonly<{ id: string; schedule: unknown }>[] }>;
-      const scheduled = context.scheduledJobs.find(({ id }) => id === name);
+      // Auth has the recovery, whose work waits in Identity.
+      const owner = name === RECOVERY ? "auth" : job.targetContextName;
+      const context = JSON.parse(readFileSync(new URL(`${owner}/context.json`, contexts), "utf8")) as Readonly<{
+        scheduledJobs: readonly Readonly<{ id: string; schedule: unknown }>[];
+      }>;
+      const [, workflow, lane] = /^job:(.+)\.lane-([1-9]\d*)$/u.exec(name) ?? [];
+      const scheduled = context.scheduledJobs.find(({ id }) => id === (workflow ?? name));
+      if (workflow) {
+        // One lane of durable work: its workflow has that many, or as many as a setting says.
+        const { laneCount } = scheduled?.schedule as Readonly<{ laneCount: number | string }>;
+        expect(typeof laneCount === "string" || Number(lane) <= laneCount, name).toBe(true);
+        expect(scheduled, name).toMatchObject({
+          schedule: { kind: "durable" },
+          lockScope: `job:job:${workflow}.lane-{lane}`,
+        });
+        expect(job, name).toMatchObject({ intervalMs: 1_000, long: true });
+        expect(job, name).toHaveProperty("pendingSql", expect.stringContaining(`'parked:${name}'`));
+        expect(nativeJobIncumbent(name)).toBe(name);
+        continue;
+      }
+      if (name === RECOVERY || name === WEBHOOKS) {
+        // Polled as well.
+        expect(scheduled?.schedule, name).toEqual({ kind: "dispatch" });
+        expect(job, name).toHaveProperty("intervalMs", 1_000);
+        expect(nativeJobIncumbent(name)).toBe(name);
+        continue;
+      }
       if ("lane" in job) {
         // The one lane of durable work the host's runner stands in for.
         expect(scheduled, name).toMatchObject({
@@ -717,6 +1073,45 @@ describe("native scheduled jobs", () => {
     expect(NATIVE_JOBS[REMATCH].pendingSql).toBe(
       `SELECT 1 FROM inventory_channel_sku_links WHERE ${waiting?.replace("clock.now", "statement_timestamp()")} LIMIT 1`,
     );
+    // The support labels' question is the condition their claim takes work by.
+    const support = readFileSync(
+      new URL(
+        "../../../bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner/src/postgres/support.rs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const claimed = /CLAIM: &str = r#"WITH due AS \(\s*SELECT [^;]*?(FROM [^;]*?)\s+ORDER BY /u.exec(support)?.[1];
+    const tight = (text: string | undefined) => flat(text)?.replace(/\( /gu, "(").replace(/ \)/gu, ")");
+    expect(NATIVE_JOBS[SUPPORT].pendingSql).toBe(`SELECT 1 ${tight(claimed)} LIMIT 1`);
+    const source = (crate: string, file: string) =>
+      flat(readFileSync(new URL(`../../../bounded-contexts/${crate}/src/${file}.rs`, import.meta.url), "utf8"))!;
+    // The recovery's own, and nothing before the record its pass looks for.
+    const recovery = "auth/features/agent-grants/api/revocation-recovery-runner";
+    const [, due] =
+      /LEASE: &str = "[^"]*?FROM identity_agent_grant_revocation_work (WHERE [^"]+?) ORDER BY/u.exec(
+        source(recovery, "postgres"),
+      ) ?? [];
+    const [, release] = /RELEASE: &str = "([^"]+)";/u.exec(source(recovery, "lib")) ?? [];
+    expect(NATIVE_JOBS[RECOVERY].pendingSql).toBe(
+      `SELECT 1 FROM identity_agent_grant_revocation_work ${due}` +
+        ` AND EXISTS (SELECT 1 FROM event_store_events WHERE stream_id = '${release}') LIMIT 1`,
+    );
+    // What the webhooks' claim takes up, with or without attempts left once one was cut short: a pass ends those.
+    const webhooks = source("auth/support/ucp-support/agent-webhooks/dispatch-runner", "postgres").replaceAll(
+      "$1::text::timestamptz",
+      "now()",
+    );
+    const [, first, again] =
+      /CLAIM: &str = "[^"]*? WHERE \( (\(status = 'pending' [^"]+?\)) OR \((status = 'sending' [^"]+?) AND attempt_count < max_attempts\) \)/u.exec(
+        webhooks,
+      ) ?? [];
+    const [, ended] =
+      /END: &str = "[^"]*? WHERE (status = 'sending' [^"]+?) AND attempt_count >= max_attempts /u.exec(webhooks) ?? [];
+    expect(ended).toBe(again);
+    expect(NATIVE_JOBS[WEBHOOKS].pendingSql).toBe(
+      `SELECT 1 FROM identity_agent_webhook_deliveries WHERE ${first} OR (${again}) LIMIT 1`,
+    );
     // Any other job due this often would hold the admission each time too.
     for (const [name, job] of Object.entries(NATIVE_JOBS))
       if ("intervalMs" in job && job.intervalMs < 60_000) expect(job, name).toHaveProperty("pendingSql");
@@ -736,6 +1131,40 @@ describe("native scheduled jobs", () => {
     // Its one parameter is the model, as in the job's own statement.
     expect(selected).toMatch(/ IS DISTINCT FROM \$1\)$/u);
     expect(NATIVE_JOBS[EMBEDDING].pendingSql).toBe(`SELECT 1 FROM discovery_search_items AS item ${selected} LIMIT 1`);
+  });
+
+  it("asks whether a Google Shopping lane has work of the kind its jobs are queued as", () => {
+    const own = readFileSync(
+      new URL(
+        "../../../bounded-contexts/discovery/features/google-shopping-operations/api/sync-job.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    for (const [i, kind] of ["FULL_SYNC", "INCREMENTAL_SYNC", "DIAGNOSTICS_REFRESH"].entries()) {
+      const queued = new RegExp(`const ${kind}_JOB_KIND = "([^"]+)"`, "u").exec(own)![1]!;
+      expect(NATIVE_JOBS[GOOGLE_LANES[i]!].pendingSql).toContain(
+        `FROM discovery_google_shopping_sync_jobs WHERE job_kind IN ('${queued}') AND `,
+      );
+    }
+  });
+
+  it("asks for bulk authoring work of every kind the TypeScript lane claims, in the question its parity proof asks", () => {
+    const support = new URL("../../../bounded-contexts/catalog/support/authoring-support/", import.meta.url);
+    const lane = readFileSync(new URL("bulk-authoring-jobs.ts", support), "utf8");
+    const kinds = (list: RegExp) =>
+      [...list.exec(lane)![1]!.matchAll(/"(catalog\.authoring\.[a-z.-]+)"/gu)].map((match) => match[1]!);
+    const whole = kinds(/const CATALOG_AUTHORING_PARENT_CLAIM_KINDS[^=]*= \[([^\]]*)\]/u);
+    const inUnits = kinds(/const CATALOG_AUTHORING_WORK_UNIT_KINDS[^=]*= \[([^\]]*)\]/u);
+    expect([...whole, ...inUnits].sort()).toEqual(kinds(/type CatalogAuthoringBulkJobKind =([^;]*);/u).sort());
+    const { pendingSql } = NATIVE_JOBS[AUTHORING];
+    const listed = (names: readonly string[]) => names.map((name) => `'${name}'`).join(", ");
+    expect(pendingSql).toContain(`FROM catalog_authoring_bulk_jobs WHERE job_kind IN (${listed(whole)}) AND `);
+    expect(pendingSql.split(`job.job_kind IN (${listed(inUnits)}) AND `)).toHaveLength(3);
+    // The proof keeps a copy, since a bounded context imports nothing of a deployable.
+    const proof = readFileSync(new URL("bulk-authoring-jobs-native-runner-parity.db.test.ts", support), "utf8");
+    const asked = /const PENDING =([^;]*);/u.exec(proof)![1]!;
+    expect([...asked.matchAll(/"([^"]*)"/gu)].map((match) => match[1]).join("")).toBe(pendingSql);
   });
 
   it("gives the host a job's socket, interval and wake decision with its context, or refuses", () => {
@@ -762,7 +1191,7 @@ describe("native scheduled jobs", () => {
         ...categoryHostEnvironment("/tmp/x/host.sock", without, {}),
         NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_SOCKET: "/tmp/x/job-0.sock",
         NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_INTERVAL_MS: "60000",
-        NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_WAKES: wakes ? "on" : "off",
+        NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_WAKES: wakes ? "marketplace" : "off",
         DISCOVERY_CATEGORY_MARKETPLACE_URL: marketplace,
         DISCOVERY_CATEGORY_MARKETPLACE_ROLE: "cs_production_marketplace",
         DISCOVERY_CATEGORY_MARKETPLACE_DATABASE: "chase_sets_production_marketplace",
@@ -779,6 +1208,27 @@ describe("native scheduled jobs", () => {
       [...jobs, ...jobs],
     ])
       expect(() => environment(true, targets, bad), JSON.stringify(bad)).toThrow("refused");
+  });
+
+  it("names each context of a job whose appends notify the relay", () => {
+    const listed = [{ name: RECOVERY, intervalMs: 1_000 }] as const;
+    const named = (notifying: readonly string[]) =>
+      categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets(bindings, false, [], {}, listed),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        (context) => notifying.includes(context),
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+      )[nativeJobVariable(RECOVERY, "WAKES")];
+    // It appends to Payments as well as to Identity.
+    expect(named(["ordering", "payments", "identity"])).toBe("identity,payments");
+    expect(named(["payments"])).toBe("payments");
+    expect(named([])).toBe("off");
   });
 });
 
@@ -860,6 +1310,15 @@ describe("a native job's runner", () => {
       ["ordering.order.confirmed", "ses-refused-429-TooManyRequestsException"],
       ["message", "unrenderable"],
     ]);
+    // Every code the provider scope refresh has.
+    const refused = { mtgjson: "refresh-failed", tcgdex: "out-of-time", lorcast: "record-refused" };
+    const named = { ...refused, scryfall: "record-unavailable", "provider-send-window": "in-force" };
+    const listed = Object.entries(named);
+    const refresh = await setup(() => `ran 7 0 0 ${listed.map((pair) => pair.join("=")).join(" ")}\n`, {
+      name: SCOPES,
+    });
+    await refresh.dispatch.runner.runOnce();
+    expect(refresh.error.mock.calls.map(([, fields]) => [fields.item, fields.errorCode])).toEqual(listed);
   });
 
   it("reports an idle pass only of a job that runs a minute apart or more", async () => {
@@ -1020,14 +1479,17 @@ describe("a job on the native host at boot", () => {
     options: Readonly<{
       attests?: string;
       silent?: boolean;
-      marketplaceUrl?: string;
+      /** Bindings other than the usual ones. */
+      urls?: Readonly<Record<string, string | undefined>>;
       commitWakes?: boolean;
       jobs?: readonly NativeJobSchedule[];
       stripe?: NativeStripeAccount;
       easyPost?: NativeEasyPostAccount;
       voyage?: NativeVoyageAccount;
       googleShopping?: NativeGoogleShopping;
+      googleMerchant?: NativeGoogleMerchant;
       email?: NativeEmail;
+      evidence?: NativeEvidence;
       pools?: Parameters<typeof startDiscoveryCategoryNative>[0]["pools"];
     }>,
   ) => {
@@ -1055,14 +1517,7 @@ describe("a job on the native host at boot", () => {
     const starting = startDiscoveryCategoryNative({
       startup,
       projectionGroups: [category as never],
-      urls: {
-        ...urls,
-        marketplace: options.marketplaceUrl ?? marketplace,
-        settlement,
-        fulfillment,
-        notifications: url("notifications"),
-        "customer-feedback": url("customer_feedback"),
-      },
+      urls: { ...bindings, ...options.urls },
       control: { query: async () => ({ rows: [] }) } as never,
       logger,
       jobs: listed,
@@ -1070,7 +1525,9 @@ describe("a job on the native host at boot", () => {
       ...(options.easyPost ? { easyPost: options.easyPost } : {}),
       ...(options.voyage ? { voyage: options.voyage } : {}),
       ...(options.googleShopping ? { googleShopping: options.googleShopping } : {}),
+      ...(options.googleMerchant ? { googleMerchant: options.googleMerchant } : {}),
       ...(options.email ? { email: options.email } : {}),
+      ...(options.evidence ? { evidence: options.evidence } : {}),
       ...(options.pools ? { pools: options.pools } : {}),
       ...(options.commitWakes === false ? {} : { commitWakes: () => true }),
       launch: {
@@ -1123,7 +1580,7 @@ describe("a job on the native host at boot", () => {
     expect(started.jobRunners[RESTORES]).toMatchObject({ name: RESTORES, kind: "job" });
     expect(env).toMatchObject({
       [nativeJobVariable(RESTORES, "INTERVAL_MS")]: "60000",
-      [nativeJobVariable(RESTORES, "WAKES")]: "on",
+      [nativeJobVariable(RESTORES, "WAKES")]: "marketplace",
     });
     expect(started.host.jobs[RESTORES]?.socket).toBe(env[nativeJobVariable(RESTORES, "SOCKET")]);
   });
@@ -1238,6 +1695,55 @@ describe("a job on the native host at boot", () => {
     }
   });
 
+  it("takes over the lanes that ask Google only beside a merchant account the host accepts, apart from the other passes", async () => {
+    if (process.platform === "win32") return;
+    const listed = [...jobs, ...GOOGLE_LANES.map((name) => ({ name, intervalMs: 1_000 }))];
+    const waiting = vi.fn(async () => ({ rows: [{}] }));
+    const served = await start({
+      jobs: listed,
+      googleMerchant: LIVE,
+      pools: { discovery: { query: waiting } as never },
+    });
+    expect(served.errors).toEqual([]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, ...GOOGLE_LANES]);
+    expect(served.env).toMatchObject({
+      NATIVE_GOOGLE_MERCHANT_REACH: "live",
+      NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE: "OPS-41",
+      NATIVE_GOOGLE_MERCHANT_CREDENTIAL: SERVICE_ACCOUNT,
+    });
+    // Each asks Discovery's own pool whether it has work, then passes apart from the short jobs.
+    for (const [i, name] of GOOGLE_LANES.entries()) {
+      await served.started.jobRunners[name]!.runOnce().catch(() => undefined);
+      expect(waiting).toHaveBeenNthCalledWith(i + 1, NATIVE_JOBS[name].pendingSql);
+      expect(served.acquired.at(-1)).toBe(NOTIFICATION_DISPATCH_ADMISSION_LEASE);
+    }
+    for (const refused of [undefined, { ...LIVE, approvalReference: "tbd" }, { ...LIVE, credential: "{}" }]) {
+      const { started, env, errors } = await start({ jobs: listed, ...(refused ? { googleMerchant: refused } : {}) });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => name.includes("GOOGLE"))).toEqual([]);
+      expect(errors).toEqual(GOOGLE_LANES.flatMap((name) => refusal("host", "google-merchant", name)));
+      expect(JSON.stringify(errors)).not.toMatch(/fixture|OPS-41|tbd/iu);
+    }
+  });
+
+  it("takes over the job that asks Catalog's providers with the stops this worker runs under", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_PROVIDERS_DISABLED", "scrydex");
+    vi.stubEnv("CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP", undefined);
+    cleanups.push(async () => vi.unstubAllEnvs());
+    const both = [...jobs, { name: SCOPES, intervalMs: 86_400_000 }] as const;
+    const { started, env, errors, acquired } = await start({ jobs: both });
+    expect(errors).toEqual([]);
+    expect(Object.keys(started.jobRunners)).toEqual([RESTORES, SCOPES]);
+    expect(env).toMatchObject({
+      CATALOG_INTEGRATION_PROVIDER_OPTION_QUERY_PROVIDERS_DISABLED: "scrydex",
+      CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP: "",
+    });
+    // A pass that waits on a provider holds back no pass of another job.
+    await started.jobRunners[SCOPES]!.runOnce().catch(() => undefined);
+    expect(acquired.at(-1)).toBe(NOTIFICATION_DISPATCH_ADMISSION_LEASE);
+  });
+
   it("takes over a job that sends notifications only beside a mail account the host accepts", async () => {
     if (process.platform === "win32") return;
     const both = [...jobs, { name: DISPATCHER, intervalMs: 1_000 }] as const;
@@ -1258,8 +1764,70 @@ describe("a job on the native host at boot", () => {
     }
   });
 
-  /** The Discovery jobs this worker schedules under these settings, and what becomes of all three listed for the host. */
-  const handOverDiscovery = async (changes: Partial<RegisteredScheduledRunnerConfig>) => {
+  it("takes over the evidence cleanup only beside what allows it and a bucket the host accepts", async () => {
+    if (process.platform === "win32") return;
+    const both = [...jobs, { name: CLEANUP, intervalMs: 300_000 }] as const;
+    const served = await start({ jobs: both, evidence: EVIDENCE });
+    expect(served.errors).toEqual([]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, CLEANUP]);
+    expect(served.env).toMatchObject(nativeEvidenceEnvironment(EVIDENCE));
+    // A pass that waits on the bucket holds back no pass of another job, and the other way round.
+    await served.started.jobRunners[CLEANUP]!.runOnce().catch(() => undefined);
+    await served.started.jobRunners[RESTORES]!.runOnce().catch(() => undefined);
+    const passes = served.acquired.slice(-2);
+    expect(passes).toEqual([NOTIFICATION_DISPATCH_ADMISSION_LEASE, DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE]);
+    for (const refused of [undefined, { ...EVIDENCE, endpoint: "http://objects.example.test" }]) {
+      const { started, env, errors } = await start({ jobs: both, ...(refused ? { evidence: refused } : {}) });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /EVIDENCE|PLATFORM_OPERATIONS/u.test(name))).toEqual([]);
+      expect(errors).toEqual(refusal("host", "evidence", CLEANUP));
+      expect(JSON.stringify(errors)).not.toContain("fixture");
+    }
+  });
+
+  it("runs the webhook dispatcher apart from the other passes and the revocation recovery among them", async () => {
+    if (process.platform === "win32") return;
+    const listed = [RECOVERY, WEBHOOKS].map((name) => ({ name, intervalMs: 1_000 }) as NativeJobSchedule);
+    const { started, errors, acquired } = await start({ jobs: listed });
+    expect(errors).toEqual([]);
+    expect(Object.keys(started.jobRunners)).toEqual([RECOVERY, WEBHOOKS]);
+    await started.jobRunners[WEBHOOKS]!.runOnce().catch(() => undefined);
+    await started.jobRunners[RECOVERY]!.runOnce().catch(() => undefined);
+    expect(acquired.slice(-2)).toEqual([
+      NOTIFICATION_DISPATCH_ADMISSION_LEASE,
+      DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
+    ]);
+  });
+
+  it("leaves a job on TypeScript unless every context it works on is bound", async () => {
+    if (process.platform === "win32") return;
+    for (const name of [RECOVERY, WEBHOOKS] as const) {
+      const contexts = [NATIVE_JOBS[name].targetContextName, ...nativeJobFurtherContexts(name)];
+      expect(contexts).toEqual(
+        name === RECOVERY ? ["identity", "auth", "marketplace", "payments"] : ["auth", "identity"],
+      );
+      const listed = [{ name, intervalMs: 1_000 }];
+      const served = await start({ jobs: listed });
+      expect(served.errors).toEqual([]);
+      expect(Object.keys(served.started.jobRunners)).toEqual([name]);
+      for (const context of contexts) {
+        expect(served.env).toHaveProperty(`DISCOVERY_CATEGORY_${context.toUpperCase()}_URL`, url(context));
+        const { started, env, errors } = await start({ jobs: listed, urls: { [context]: undefined } });
+        expect(started.jobRunners, context).toEqual({});
+        expect(Object.keys(env).filter((key) => /NATIVE_JOB|AUTH|IDENTITY|MARKETPLACE|PAYMENTS/u.test(key))).toEqual(
+          [],
+        );
+        expect(errors, context).toEqual(refusal("host", "binding", name));
+      }
+    }
+  });
+
+  /** Which of these Discovery jobs this worker runs itself under these settings, and what becomes of them all on the host's list. */
+  const handOverDiscovery = async (
+    listed: readonly NativeJobName[],
+    changes: Partial<RegisteredScheduledRunnerConfig>,
+    secret: (name: string) => string | undefined = () => undefined,
+  ) => {
     const settings = { ...DISCOVERY_SETTINGS, ...changes };
     const input = {
       services: {
@@ -1269,6 +1837,7 @@ describe("a job on the native host at boot", () => {
         ),
       },
       config: { ...settings, googleShoppingDiagnosticsPreviousIssueChunkSize: 100 },
+      ports: { googleShoppingMerchantClientForMode: () => ({}) },
       controlPlane: {} as never,
       logger: { info: () => {}, warn: () => {}, error: () => {} },
     };
@@ -1276,19 +1845,19 @@ describe("a job on the native host at boot", () => {
     const incumbents = [
       ...own.createDiscoverySearchEmbeddingEnrichmentRunners(input),
       ...own.createGoogleShoppingScheduledRunners(input),
+      ...own.createGoogleShoppingJobRunners(input),
     ];
     const voyage = nativeVoyageAccount(settings.discoverySearchEmbeddings);
     const googleShopping = nativeGoogleShopping(settings);
+    const googleMerchant = nativeGoogleMerchant(settings.googleMerchant, secret);
     const { started, env, errors } = await start({
-      jobs: nativeJobSchedules([EMBEDDING, MAINTENANCE, DIAGNOSTICS], {
-        ...settings,
-        workSignalCleanupIntervalMs: 60_000,
-      }),
+      jobs: nativeJobSchedules(listed, { ...settings, workSignalCleanupIntervalMs: 60_000 }),
       ...(voyage ? { voyage } : {}),
       ...(googleShopping ? { googleShopping } : {}),
+      ...(googleMerchant ? { googleMerchant } : {}),
     });
-    const names = incumbents.map(({ name }) => name);
-    return { incumbents: names, native: Object.keys(started.jobRunners), env: JSON.stringify(env), errors };
+    const names = incumbents.map(({ name }) => name).filter((name) => listed.some((job) => job === name));
+    return { incumbents: names, native: Object.keys(started.jobRunners), env, errors };
   };
 
   it("embeds search texts on the host only where this worker would, and gives it no key otherwise", async () => {
@@ -1301,13 +1870,13 @@ describe("a job on the native host at boot", () => {
       [{ rolloutValue: " Off " }, false],
       [{ apiKey: null }, false],
     ] as const) {
-      const { incumbents, native, env, errors } = await handOverDiscovery({
+      const { incumbents, native, env, errors } = await handOverDiscovery([EMBEDDING, MAINTENANCE], {
         discoverySearchEmbeddings: { ...settings, ...changes },
       });
       const why = JSON.stringify(changes);
-      expect(incumbents, why).toEqual([...(embeds ? [EMBEDDING] : []), MAINTENANCE, DIAGNOSTICS]);
+      expect(incumbents, why).toEqual([...(embeds ? [EMBEDDING] : []), MAINTENANCE]);
       expect(native, why).toEqual(incumbents);
-      expect(env.includes(VOYAGE.apiKey), why).toBe(embeds);
+      expect(Object.values(env).includes(VOYAGE.apiKey), why).toBe(embeds);
       expect(errors, why).toEqual(embeds ? [] : refusal("host", "voyage", EMBEDDING));
     }
   });
@@ -1323,13 +1892,43 @@ describe("a job on the native host at boot", () => {
       [{ googleMerchant: { syncEnabled: false, dryRun: false } }, [], refusedBoth],
       [{ googleShoppingMaintenanceIntervalMs: null }, [DIAGNOSTICS], []],
     ] as const) {
-      const { incumbents, native, env, errors } = await handOverDiscovery(changes);
+      const { incumbents, native, env, errors } = await handOverDiscovery([EMBEDDING, ...both], changes);
       const why = JSON.stringify(changes);
       expect(incumbents, why).toEqual([EMBEDDING, ...queued]);
       expect(native, why).toEqual(incumbents);
       // Without a socket for a job nobody can ask the host for it, so it queues nothing.
-      expect(env.includes("GOOGLE"), why).toBe(queued.length > 0);
+      expect(
+        Object.keys(env).some((name) => name.includes("GOOGLE")),
+        why,
+      ).toBe(queued.length > 0);
       expect(errors, why).toEqual(refusals);
+    }
+  });
+
+  it("asks Google on the host only as far as this worker would, and with its credential only for a live sync", async () => {
+    if (process.platform === "win32") return;
+    const dryRun = DISCOVERY_SETTINGS.googleMerchant;
+    const live = { ...dryRun, dryRun: false, productionSyncApprovalReference: "OPS-41" } as const;
+    const secret = (name: string) => (name === MERCHANT.secretName ? SERVICE_ACCOUNT : undefined);
+    for (const [googleMerchant, kept, reach] of [
+      // This worker runs the lanes while the sync is off too: they fail what a person queued.
+      [{ syncEnabled: false, dryRun: true }, secret, "off"],
+      [{ syncEnabled: false, dryRun: false }, secret, "off"],
+      [dryRun, secret, "dry-run"],
+      [{ ...live, dryRun: true }, secret, "dry-run"],
+      [live, secret, "live"],
+      // Without its credential this worker fails row by row, and goes on doing so itself.
+      [live, () => undefined, undefined],
+    ] as const) {
+      const { incumbents, native, env, errors } = await handOverDiscovery(GOOGLE_LANES, { googleMerchant }, kept);
+      const why = `${reach} ${JSON.stringify(googleMerchant)}`;
+      expect(incumbents, why).toEqual(GOOGLE_LANES);
+      expect(native, why).toEqual(reach ? incumbents : []);
+      expect(env.NATIVE_GOOGLE_MERCHANT_REACH, why).toBe(reach);
+      expect(Object.values(env).includes(SERVICE_ACCOUNT), why).toBe(reach === "live");
+      expect(errors, why).toEqual(
+        reach ? [] : GOOGLE_LANES.flatMap((name) => refusal("host", "google-merchant", name)),
+      );
     }
   });
 
@@ -1337,7 +1936,7 @@ describe("a job on the native host at boot", () => {
     if (process.platform === "win32") return;
     for (const [options, reason] of [
       // Marketplace shares Catalog's role, which the host would refuse for every service.
-      [{ marketplaceUrl: urls.catalog }, "binding"],
+      [{ urls: { marketplace: urls.catalog } }, "binding"],
       [{ commitWakes: false }, "wakes"],
     ] as const) {
       const { started, env, errors } = await start(options);
@@ -1363,7 +1962,7 @@ describe("platform-worker native job wiring", () => {
   const flat = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8").replace(/\s+/gu, "");
 
   it("checks the schedules before it waits for the host and hands them over only when listed", () => {
-    const checked = flat.indexOf("constnativeJobs=nativeJobSchedules(config.nativeJobs,config);");
+    const checked = flat.indexOf("constlistedNativeJobs=nativeJobSchedules(config.nativeJobs,config);");
     expect(checked).toBeGreaterThan(0);
     expect(checked).toBeLessThan(flat.indexOf("awaitadmitDiscoveryCategoryStartup("));
     expect(flat).toContain("...(nativeJobs.length>0?{jobs:nativeJobs}:{}),");
@@ -1377,6 +1976,11 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain("...(nativeJobVoyage?{voyage:nativeJobVoyage}:{}),");
     expect(flat).toContain("constnativeJobGoogleShopping=nativeGoogleShopping(config);");
     expect(flat).toContain("...(nativeJobGoogleShopping?{googleShopping:nativeJobGoogleShopping}:{}),");
+    // The credential is the one this worker's own client signs in with.
+    const secret = "(secretName)=>process.env[secretName]";
+    expect(flat).toContain(`constnativeJobGoogleMerchant=nativeGoogleMerchant(config.googleMerchant,${secret});`);
+    expect(flat).toContain(`createGoogleShoppingMerchantClient(config.googleMerchant,mode,logger,${secret},)`);
+    expect(flat).toContain("...(nativeJobGoogleMerchant?{googleMerchant:nativeJobGoogleMerchant}:{}),");
     // The mode is the one this worker's own Google Shopping schedules queue.
     const own = readFileSync(
       new URL(
@@ -1395,23 +1999,39 @@ describe("platform-worker native job wiring", () => {
       ).toEqual({ ...GOOGLE_SHOPPING, mode: dryRun ? "dry-run" : "live" });
   });
 
-  it("runs a hosted notification dispatcher in its incumbent's place", () => {
-    expect(flat).toContain(
-      "constdispatchRunners=jobComposition.dispatch.map((incumbent)=>hostedJobRunners.find((native)=>native.name===incumbent.name)??incumbent,);",
-    );
+  it("tells the host how to send email only once it knows how", () => {
     expect(flat).toContain("constnativeJobEmail=nativeEmail(config.notificationEmail,config.mobileMessaging);");
     expect(flat).toContain("...(nativeJobEmail?{email:nativeJobEmail}:{}),");
   });
 
-  it("runs a job in one lane only, apart from the TypeScript jobs and the pool budget", () => {
-    // Its native runner takes a composed runner's place, and that runner leaves its lane.
+  it("tells the host what allows this worker's own evidence cleanup, and only while something does", () => {
     expect(flat).toContain(
-      '[...jobComposition.scheduled,...jobComposition["inventory-jobs"]].some((incumbent)=>incumbent.name===nativeJobIncumbent(runner.name),),',
+      "constnativeJobEvidence=nativeEvidence(supportEvidenceCleanupHostPort.supportEvidenceCleanup,config.supportEvidenceStorage,);",
     );
-    expect(flat).toContain("!nativeJobRunners.some((native)=>nativeJobIncumbent(native.name)===runner.name);");
-    expect(flat).toContain("constscheduledJobRunners=jobComposition.scheduled.filter(remainsInTypeScript);");
-    expect(flat).toContain('constinventoryJobRunners=jobComposition["inventory-jobs"].filter(remainsInTypeScript);');
-    expect(flat).toContain('createRunnerGroup("inventory-jobs",inventoryJobRunners,');
+    expect(flat).toContain("...(nativeJobEvidence?{evidence:nativeJobEvidence}:{}),");
+  });
+
+  it("tells the host only of jobs this worker composed", () => {
+    const steps = [
+      // A composition that fails frees the startup admission as well.
+      "jobComposition=composeJobs(runtime);}catch(error){",
+      "constnativeJobs=composedNativeJobs(listedNativeJobs,jobComposition);",
+      "awaitstartDiscoveryCategoryNative({",
+    ].map((step) => flat.indexOf(step));
+    expect(Math.min(...steps)).toBeGreaterThan(0);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+  });
+
+  it("runs a job in one place only, apart from the TypeScript jobs and the pool budget", () => {
+    // Every group of TypeScript runners is what the native ones left of it.
+    expect(flat).toContain(
+      "const{groups:jobRunners,native:nativeJobRunners}=placeNativeJobs(jobComposition,hostedJobRunners);",
+    );
+    expect(flat).toContain('createRunnerGroup("jobs",jobRunners.jobs,');
+    expect(flat).toContain('createRunnerGroup("inventory-jobs",jobRunners["inventory-jobs"],');
+    expect(flat).toContain('createRunnerGroup("dispatch",jobRunners.dispatch,');
+    expect(flat).toContain('createRunnerGroup("scheduled",jobRunners.scheduled,');
+    expect(flat.match(/\bjobComposition\b/gu)).toHaveLength(3);
     // One slot for each of the host's admissions, so a long pass holds back no short job.
     expect(flat).toContain(
       "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
@@ -1421,6 +2041,10 @@ describe("platform-worker native job wiring", () => {
     );
     expect(flat).toContain(
       "runnerGroupCapacityInputs(runnerGroups.filter((group)=>group.name!==NATIVE_JOBS_RUNNER_GROUP&&group.name!==APART_NATIVE_JOBS_RUNNER_GROUP,),),",
+    );
+    // A lane goes on with its next slice as soon as every other had a turn, as it does in TypeScript.
+    expect(flat).toContain(
+      'skipIdleWaitAfterWork:["jobs","inventory-jobs",APART_NATIVE_JOBS_RUNNER_GROUP].includes(group.name),',
     );
   });
 });

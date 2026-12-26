@@ -258,14 +258,28 @@ function operatorGuard(run, name) {
   return run.slice(start, end + 2);
 }
 
-function extractAdvisoryEvaluator() {
-  const block = workflowStep(platformStagingAdvisoryEvidenceWorkflow, "Configure staging Kubernetes context");
-  const match = String(block).match(/node --input-type=module - wait-admit <<'NODE'\n([\s\S]*?)\n\s*NODE/);
-  if (!match) throw new Error("Missing advisory evaluator heredoc");
-  return match[1]
-    .split("\n")
-    .map((line) => line.replace(/^ {10}/, ""))
-    .join("\n");
+const advisoryEvaluatorSource = readFileSync(resolve("scripts/staging-advisory-evaluator.mjs"), "utf8");
+
+// Answers only the one Helm read the evaluator may make: the applied values of the staging platform release.
+function advisoryHelmStub(values) {
+  const args = ["get", "values", "chase-sets-platform", "--namespace", "chase-sets-platform", "--output", "json"];
+  return `if (JSON.stringify(process.argv.slice(2)) !== ${JSON.stringify(JSON.stringify(args))}) process.exit(64);
+process.stdout.write(${JSON.stringify(JSON.stringify(values))});\n`;
+}
+
+// Points the evaluator's helm and kubectl calls at Node stubs; everything else runs as written.
+function stubbedAdvisoryEvaluator() {
+  return [
+    ['execFileAsync("helm", [', "execFileAsync(process.execPath, [process.env.HELM_STUB, "],
+    ["import { execFile }", "import { execFile, spawn }"],
+    [
+      "readHelmOperationCensus(target)",
+      "readHelmOperationCensus({ ...target, kubectlPath: process.execPath, spawn: (command, args, options) => spawn(command, [process.env.KUBECTL_STUB, ...args], options) })",
+    ],
+  ].reduce((source, [from, to]) => {
+    expect(source.split(from), from).toHaveLength(2);
+    return source.replace(from, () => to);
+  }, advisoryEvaluatorSource);
 }
 
 // The staging advisory's kept-spec step from its repo-root cd onward: everything after the Terraform reads.
@@ -429,7 +443,7 @@ process.exit(failures.length ? 1 : 0);
     });
     writeFileSync(
       join(bin, "git"),
-      '#!/usr/bin/env bash\ncase "$1 $2" in\n  "rev-parse --verify") printf "synthetic-tree\\n" ;;\n  "show -s") printf "synthetic-base\\n" ;;\n  *) exit 1 ;;\nesac\n',
+      '#!/usr/bin/env bash\ncase "$1 $2" in\n  "rev-parse --verify") printf "synthetic-tree\\n" ;;\n  "show -s") printf "synthetic-base\\n" ;;\n  "archive $GITHUB_SHA") exec tar -c -C "$STUB_REPOSITORY" "$3" ;;\n  *) exit 1 ;;\nesac\n',
       { mode: 0o755 },
     );
     const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
@@ -450,6 +464,9 @@ process.exit(failures.length ? 1 : 0);
         ...env,
         RUNNER_TEMP: root.replaceAll("\\", "/"),
         RELEASE_COMMIT: "a".repeat(40),
+        GITHUB_SHA: "b".repeat(40),
+        GITHUB_WORKSPACE: root,
+        STUB_REPOSITORY: resolve(".").replaceAll("\\", "/"),
         GITHUB_RUN_ID: "synthetic-run",
         GITHUB_RUN_ATTEMPT: "1",
         GITHUB_REPOSITORY: "chase-sets/chase-sets",
@@ -471,16 +488,6 @@ process.exit(failures.length ? 1 : 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}
-
-function extractAdvisoryPostWindowEvaluator() {
-  const block = workflowStep(platformStagingAdvisoryEvidenceWorkflow, "Run post-window evaluator");
-  const match = String(block).match(/node --input-type=module - post-window <<'NODE'\n([\s\S]*?)\n\s*NODE/u);
-  if (!match) throw new Error("Missing post-window evaluator heredoc");
-  return match[1]
-    .split("\n")
-    .map((line) => line.replace(/^ {10}/u, ""))
-    .join("\n");
 }
 
 function extractWorkflowRun(stepName) {
@@ -597,12 +604,8 @@ async function executeAdvisoryPostWindow({
     },
   };
   if (unreadable) image.global.image = { registry: "registry.digitalocean.com", tag: "not-a-release" };
-  const evaluator = extractAdvisoryPostWindowEvaluator().replace(
-    'execFileAsync("helm", [',
-    "execFileAsync(process.execPath, [process.env.HELM_STUB, ",
-  );
-  writeFileSync(script, evaluator);
-  writeFileSync(helm, `process.stdout.write(${JSON.stringify(JSON.stringify(image))});\n`);
+  writeFileSync(script, stubbedAdvisoryEvaluator());
+  writeFileSync(helm, advisoryHelmStub(image));
   const members = [
     "platform-preview-wildcard-tls.yml",
     "platform-production.yml",
@@ -1123,25 +1126,15 @@ async function executeAdvisoryWait({
   oversizedCensus = false,
   shortJobReads = 0,
   uncountableJobs = false,
-  source = null,
+  rateLimited = false,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "advisory-wait-"));
   const script = join(root, "advisory-window.mjs");
   const output = join(root, "output");
-  let workflowSource = source ?? extractAdvisoryEvaluator();
-  workflowSource = workflowSource
-    .replace(
-      '(await execFileAsync("helm", ["get", "values", "chase-sets-platform", "--namespace", "chase-sets-platform", "--output", "json"])).stdout',
-      "process.env.HELM_STUB_JSON",
-    )
-    .replace("import { execFile }", "import { execFile, spawn }")
-    .replace(
-      "readHelmOperationCensus({ release:",
-      "readHelmOperationCensus({ kubectlPath: process.execPath, spawn: (command, args, options) => spawn(command, [process.env.KUBECTL_STUB, ...args], options), release:",
-    );
-  writeFileSync(script, workflowSource);
+  writeFileSync(script, stubbedAdvisoryEvaluator());
   const kubectl = join(root, "kubectl.mjs");
-  const image = JSON.stringify({
+  const helm = join(root, "helm.mjs");
+  const image = {
     global: {
       image: {
         registry: "registry.digitalocean.com",
@@ -1151,7 +1144,7 @@ async function executeAdvisoryWait({
         digest: `sha256:${"b".repeat(64)}`,
       },
     },
-  });
+  };
   const hookItems = helmHook
     ? [
         {
@@ -1162,6 +1155,7 @@ async function executeAdvisoryWait({
       ]
     : [];
   writeFileSync(kubectl, `process.stdout.write(${JSON.stringify(JSON.stringify({ items: hookItems }))});`);
+  writeFileSync(helm, advisoryHelmStub(image));
   let jobReads = 0;
   let memberCensusPasses = 0;
   const activeRun = (
@@ -1187,6 +1181,7 @@ async function executeAdvisoryWait({
       response.end(JSON.stringify(body));
     };
     if (request.headers.authorization !== "Bearer synthetic-token") return send({ message: "Bad credentials" }, 401);
+    if (rateLimited) return send({ message: "Slow down" }, 429);
     const runs = route.match(/^actions\/workflows\/([^/]+)\/runs\?status=([^&]+)/u);
     if (runs) {
       if (runs[1] === "platform-preview-wildcard-tls.yml" && runs[2] === "requested") memberCensusPasses += 1;
@@ -1306,7 +1301,7 @@ async function executeAdvisoryWait({
     GITHUB_API_URL: apiUrl,
     ADVISORY_WAIT_POLL_MS: "1",
     ADVISORY_JOB_REREAD_MS: "1",
-    HELM_STUB_JSON: image,
+    HELM_STUB: helm,
     KUBECTL_STUB: kubectl,
     ...(identityMismatch ? { PLATFORM_IMAGE_DIGEST: "sha256:" + "c".repeat(64) } : {}),
   };
@@ -5158,14 +5153,8 @@ describe("DigitalOcean platform configuration", () => {
     expect(wakeDrillJob).toContain("digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f");
     expect(wakeDrillJob).toContain("token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");
 
-    expect(kubeconfigStep).toContain("infrastructure/digitalocean/doks");
-    expect(kubeconfigStep).toContain("-backend-config=key=doks/staging.tfstate");
-    expect(kubeconfigStep).toContain("terraform output -raw kubeconfig");
+    expect(kubeconfigStep).toContain("run: ./scripts/use-staging-cluster.sh");
     expect(kubeconfigStep).toContain("DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");
-    expect(kubeconfigStep).toContain("Terraform DOKS kubeconfig output did not contain a usable current-context");
-    expect(kubeconfigStep).toContain('doctl kubernetes cluster kubeconfig show "$cluster_id"');
-    expect(kubeconfigStep).toContain('doctl kubernetes cluster kubeconfig show "$cluster_name"');
-    expect(kubeconfigStep).toContain("KUBECONFIG=");
 
     expect(portForwardStep).toContain("app.kubernetes.io/component=platform-worker");
     expect(portForwardStep).toContain("app.kubernetes.io/instance=chase-sets-platform");
@@ -5610,13 +5599,32 @@ describe("DigitalOcean platform configuration", () => {
       "image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
     );
     expect(dbProfileJob).toContain("TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres");
-    expect(dbProfileJob).toContain("target_max_locks_per_transaction=512");
-    const relaxed = dbProfileJob.indexOf(
-      `for setting in "fsync = off" "full_page_writes = off" "max_wal_size = '4GB'"; do`,
+    // The database is created with these settings, and the job stops unless the server reports the same ones.
+    const settings = parse(platformPrWorkflow).jobs["db-tests"].services.postgres.env.POSTGRES_INITDB_ARGS;
+    expect(
+      settings
+        .split("-c ")
+        .slice(1)
+        .map((entry) => entry.trim())
+        .sort(),
+    ).toEqual([
+      "fsync=off",
+      "full_page_writes=off",
+      "max_connections=300",
+      "max_locks_per_transaction=512",
+      "max_wal_size=4GB",
+    ]);
+    expect(dbProfileJob).toContain(
+      'expected="fsync=off full_page_writes=off max_connections=300 max_locks_per_transaction=512 max_wal_size=4GB"',
     );
-    expect(relaxed).toBeGreaterThan(-1);
-    expect(relaxed).toBeLessThan(dbProfileJob.indexOf('docker restart "$POSTGRES_CONTAINER_ID"'));
-    expect(dbProfileJob).toContain('if [ "$effective" != "off,off,4GB" ]; then');
+    const confirmStep = parse(platformPrWorkflow).jobs["db-tests"].steps.find(
+      ({ name }) => name === "Confirm PostgreSQL settings for DB Profile",
+    );
+    expect(confirmStep.run).toContain("psql -h 127.0.0.1 ");
+    expect(confirmStep.run).toMatch(/if \[ "\$effective" != "\$expected" \]; then\n(?:  .*\n)*  exit 1\nfi/);
+    const settingsCheck = dbProfileJob.indexOf('if [ "$effective" != "$expected" ]; then');
+    expect(settingsCheck).toBeGreaterThan(-1);
+    expect(settingsCheck).toBeLessThan(dbProfileJob.indexOf("- name: Run DB-profile tests"));
     expect(dbProfileJob).toContain("id: platform-api-selected");
     const idIdx = dbProfileJob.indexOf("id: platform-api-selected");
     const runIdx = dbProfileJob.indexOf("- name: Run DB-profile tests");
@@ -7064,34 +7072,24 @@ cat "$GITHUB_OUTPUT"`,
     expect(representativeStep).not.toContain("continue-on-error");
     expect(representativeStep).not.toContain("|| true");
     expect(representativeStep).toContain("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig");
-    expect(representativeStep).toContain('[ -z "${KUBECONFIG:-}" ] || [ ! -s "$KUBECONFIG" ]');
     expect(representativeStep).toContain(
       "EXPECTED_RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}",
     );
     expect(representativeStep).toContain("EXPECTED_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}");
-    expect(representativeStep).toContain("app.kubernetes.io/component=platform-api");
-    expect(representativeStep).toContain('name == "platform-api" and .ready == true');
-    expect(representativeStep).toContain(".imageID | endswith($image_digest)");
-    expect(representativeStep).toContain('--namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
-    expect(representativeStep).toContain("--container platform-api");
-    expect(representativeStep).toContain("DEPLOYMENT_ENVIRONMENT=staging");
-    expect(representativeStep).toContain("REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS");
-    expect(representativeStep).toContain("STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000'");
     expect(representativeStep).toContain(
-      'REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS="$REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS"',
+      "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS: ${{ vars.STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000' }}",
     );
-    expect(representativeStep).toContain("REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce'");
-    expect(representativeStep).toContain(
-      "pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production",
+    // staging-commerce-seed.test.mjs covers what the script does with these values.
+    // Without the first cd, a recovery to a release older than the script would not find it.
+    expect(representativeStep.replace(/^ +/gm, "")).toContain(
+      [
+        'git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x -C "$seeder"',
+        'cd "$seeder"',
+        'node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"',
+        "",
+        'cd "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform"',
+      ].join("\n"),
     );
-    expect(representativeStep).toContain("kubectl cp");
-    expect(representativeStep).toContain('test -s "$evidence_path"');
-    expect(representativeStep).toContain("representative-commerce-state.evidence/v2");
-    expect(representativeStep).toContain('.type == "representative-commerce-state.complete"');
-    expect(representativeStep).toContain('.environmentName == "staging"');
-    expect(representativeStep).toContain('representative-commerce-state"\n            ]');
-    expect(representativeStep).toContain("staging-representative-commerce-state-release-binding/v1");
-    expect(representativeStep).toContain("evidenceSha256: $evidenceSha256");
     expect(uploadStep).toContain("if: always()");
     expect(uploadStep).toContain("steps.projection_convergence_gate.conclusion != 'skipped'");
     expect(uploadStep).toContain("artifacts/release-health/staging-representative-commerce-state");
@@ -7099,37 +7097,12 @@ cat "$GITHUB_OUTPUT"`,
 
     expect(deployStagingJob.indexOf(deployStep)).toBeLessThan(deployStagingJob.indexOf(representativeStep));
     expect(deployStagingJob.indexOf(representativeStep)).toBeLessThan(deployStagingJob.indexOf(buyNowStep));
-    expect(deployProductionJob).not.toContain("representative-commerce-state:production");
+    expect(deployProductionJob).not.toMatch(/representative-commerce-state:production|staging-commerce-seed/);
 
     const propagatesCommandFailure = (source) =>
       source.includes("set -euo pipefail") && !source.includes("continue-on-error") && !source.includes("|| true");
-    const threadsKubernetesCredential = (source) =>
-      source.includes("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig") &&
-      source.includes('[ -z "${KUBECONFIG:-}" ] || [ ! -s "$KUBECONFIG" ]');
-    const validatesEvidence = (source) =>
-      source.includes('test -s "$evidence_path"') &&
-      source.includes("representative-commerce-state.evidence/v2") &&
-      source.includes('.type == "representative-commerce-state.complete"') &&
-      source.includes('.environmentName == "staging"');
     expect(propagatesCommandFailure(representativeStep)).toBe(true);
     expect(propagatesCommandFailure(representativeStep.replace("set -euo pipefail", "set +e"))).toBe(false);
-    expect(threadsKubernetesCredential(representativeStep)).toBe(true);
-    expect(
-      threadsKubernetesCredential(
-        representativeStep.replace("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig", ""),
-      ),
-    ).toBe(false);
-    expect(validatesEvidence(representativeStep)).toBe(true);
-    expect(validatesEvidence(representativeStep.replace('test -s "$evidence_path"', "true"))).toBe(false);
-    expect(
-      validatesEvidence(representativeStep.replace("representative-commerce-state.evidence/v2", "malformed")),
-    ).toBe(false);
-    expect(deployProductionJob.includes("representative-commerce-state:production")).toBe(false);
-    expect(
-      `${deployProductionJob}\n pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production`.includes(
-        "representative-commerce-state:production",
-      ),
-    ).toBe(true);
   });
 
   it("checks rollback image availability without starting a builder", () => {
@@ -7482,7 +7455,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(platformStagingRollbackDrillWorkflow).toContain(
       "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
     );
-    expect(platformStagingRollbackDrillWorkflow).toContain("backend-config=key=doks/staging.tfstate");
+    expect(platformStagingRollbackDrillWorkflow).toContain("run: ./scripts/use-staging-cluster.sh");
     expect(revisionsStep).toContain('helm history "$CHASE_SETS_HELM_RELEASE"');
     expect(revisionsStep).toContain("original_revision=${current.revision}");
     expect(rollbackStep).toContain("platform:kubernetes-deployment -- rollback");
@@ -7525,8 +7498,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(recoveryJob).toContain("CHASE_SETS_KUBERNETES_NAMESPACE: chase-sets-platform");
     expect(recoveryJob).toContain("RECOVERY_REFERENCE: ${{ inputs.recovery_reference }}");
     expect(recoveryJob).toContain("ROLLBACK_REVISION: ${{ inputs.rollback_revision }}");
-    expect(kubeconfigStep).toContain("infrastructure/digitalocean/doks");
-    expect(kubeconfigStep).toContain("-backend-config=key=doks/staging.tfstate");
+    expect(kubeconfigStep).toContain("run: ./scripts/use-staging-cluster.sh");
     expect(kubeconfigStep).toContain("DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");
     expect(preDiagnosticsStep).toContain('helm status "$CHASE_SETS_HELM_RELEASE"');
     expect(preDiagnosticsStep).toContain("pnpm run platform:kubernetes-deployment -- diagnostics");
@@ -7570,8 +7542,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(drillJob).toContain("CHASE_SETS_HELM_RELEASE: chase-sets-platform");
     expect(drillJob).toContain("CHASE_SETS_KUBERNETES_NAMESPACE: chase-sets-platform");
     expect(drillJob).toContain("STAGING_BOOTSTRAP_HOOK_DRILL_OUT_DIR: artifacts/staging-bootstrap-hook-drill");
-    expect(kubeconfigStep).toContain("infrastructure/digitalocean/doks");
-    expect(kubeconfigStep).toContain("-backend-config=key=doks/staging.tfstate");
+    expect(kubeconfigStep).toContain("run: ./scripts/use-staging-cluster.sh");
     expect(smokeDomainsStep).toContain("-backend-config=key=landing/staging.tfstate");
     expect(smokeDomainsStep).toContain("LANDING_URL=https://${landing_domain}");
     expect(smokeDomainsStep).toContain("MARKETPLACE_ROOT_WEB_URL=https://${staging_root_marketplace_domain}");
@@ -7824,14 +7795,18 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingBuyNowProbesStep).toContain("vars.STAGING_GUEST_BUY_NOW_CANARY_SEARCH_QUERY");
     expect(stagingBuyNowProbesStep).toContain("'air balloon'");
     expect(stagingBuyNowProbesStep).not.toContain("vars.MARKETPLACE_E2E_SEARCH_QUERY");
-    expect(stagingBuyNowProbesStep).toContain("--search-query");
     expect(stagingBuyNowProbesStep).toContain("GUEST_BUY_NOW_PROBE_ITEM_PATH");
-    expect(stagingBuyNowProbesStep).toContain('common_args+=(--item-path "${GUEST_BUY_NOW_PROBE_ITEM_PATH}")');
-    expect(stagingBuyNowProbesStep).toContain('admin_domain="$(terraform output -raw admin_domain)"');
-    expect(stagingBuyNowProbesStep).toContain("--admin-base-url");
+    expect(stagingBuyNowProbesStep).toContain('ADMIN_DOMAIN="$(terraform output -raw admin_domain)"');
     expect(stagingBuyNowProbesStep).toContain("PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}");
     expect(stagingBuyNowProbesStep).toContain("PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}");
-    expect(stagingBuyNowProbesStep).toContain("pnpm run guest-buy-now:freshness-probe");
+    // staging-buy-now-probes.test.mjs covers what the script does with these values.
+    expect(stagingBuyNowProbesStep).toContain(
+      [
+        'git archive "$GITHUB_SHA" scripts/staging-buy-now-probes.mjs | tar -x -C "$prober"',
+        'cd "$prober"',
+        'node scripts/staging-buy-now-probes.mjs "$GITHUB_WORKSPACE"',
+      ].join("\n          "),
+    );
     expect(stagingBuyNowProbesStep).toContain(
       "GUEST_BUY_NOW_PROBE_READY_SLO_MS: ${{ vars.STAGING_GUEST_BUY_NOW_CANARY_READY_SLO_MS || '10000' }}",
     );
@@ -7844,27 +7819,13 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingBuyNowProbesStep).toContain(
       "GUEST_BUY_NOW_PROBE_WAKE_RUNTIME_READY_POLL_INTERVAL_MS: ${{ vars.STAGING_GUEST_BUY_NOW_WAKE_RUNTIME_READY_POLL_INTERVAL_MS || '5000' }}",
     );
-    expect(stagingBuyNowProbesStep).toContain("--ready-slo-ms");
-    expect(stagingBuyNowProbesStep).toContain("--attempts");
-    expect(stagingBuyNowProbesStep).toContain("--wake-runtime-ready-budget-ms");
-    expect(stagingBuyNowProbesStep).toContain("--wake-runtime-ready-poll-interval-ms");
-    expect(stagingBuyNowProbesStep).toContain("--flow guest");
-    expect(stagingBuyNowProbesStep).toContain("--flow account");
-    expect(stagingBuyNowProbesStep).toContain("artifacts/release-health/guest-buy-now-freshness-probe.json");
-    expect(stagingBuyNowProbesStep).toContain("artifacts/release-health/account-buy-now-freshness-probe.json");
     expect(stagingBlockingProbeEvidenceStep).toContain("if: failure()");
     expect(stagingBlockingProbeEvidenceStep).toContain("name: staging-blocking-probe-playwright-artifacts");
     expect(stagingBlockingProbeEvidenceStep).toContain("artifacts/release-health/guest-buy-now-freshness-probe.json");
     expect(stagingBlockingProbeEvidenceStep).toContain("artifacts/release-health/account-buy-now-freshness-probe.json");
     expect(stagingBlockingProbeEvidenceStep).not.toContain("artifacts/playwright");
-    expect(stagingBuyNowProbesStep).toContain("guest_failure_reason=");
-    expect(stagingBuyNowProbesStep).toContain("account_failure_reason=");
-    expect(stagingBuyNowProbesStep).toContain(
-      'echo "| Flow | Final state | Promotion decision | Failure reason | Ready latency (ms) | Correlation id |"',
-    );
     expect(stagingBuyNowProbesStep).not.toContain("MARKETPLACE_E2E_EMAIL");
     expect(stagingBuyNowProbesStep).not.toContain("MARKETPLACE_E2E_PASSWORD");
-    expect(stagingBuyNowProbesStep).toContain("--flow account");
     expect(stagingBuyNowProbesStep).toContain("PLATFORM_ADMIN_EMAIL");
     expect(stagingBuyNowEvidenceStep).toContain(
       "if: always() && env.SHOULD_DEPLOY != 'false' && (steps.projection_convergence_gate.conclusion != 'skipped' || steps.buy_now_probes.conclusion != 'skipped')",
@@ -7983,6 +7944,24 @@ cat "$GITHUB_OUTPUT"`,
     );
   });
 
+  it("runs both advisory evaluator modes from the workflow's own commit", () => {
+    const { steps } = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
+    for (const [id, mode] of [
+      ["advisory_preflight", "wait-admit"],
+      ["post_window", "post-window"],
+    ]) {
+      expect(steps.find((step) => step.id === id).run, id).toContain(
+        [
+          'evaluator="$RUNNER_TEMP/staging-advisory-evaluator"',
+          'mkdir -p "$evaluator"',
+          'git archive "$GITHUB_SHA" scripts/staging-advisory-evaluator.mjs | tar -x -C "$evaluator"',
+          'cd "$evaluator"',
+          `node scripts/staging-advisory-evaluator.mjs ${mode}\n`,
+        ].join("\n"),
+      );
+    }
+  });
+
   it("executes real advisory admission, bounded wait and declared-token controls", async () => {
     const missingToken = await executeAdvisoryWait({ token: false });
     expect(missingToken.status, missingToken.stderr).not.toBe(0);
@@ -8049,6 +8028,12 @@ cat "$GITHUB_OUTPUT"`,
     expect(uncountable.status, uncountable.stderr).not.toBe(0);
     expect(uncountable.outputs.freshness_reason).toBe(incompleteJobs);
     expect(uncountable.jobReads).toBe(1);
+
+    const rateLimited = await executeAdvisoryWait({ rateLimited: true });
+    expect(rateLimited.status, rateLimited.stderr).not.toBe(0);
+    expect(rateLimited.outputs.freshness_reason).toBe(
+      "advisory preflight authority unknown: GitHub authority rate limit",
+    );
 
     const timeout = await executeAdvisoryWait({ dispatcherDoneAfter: Number.POSITIVE_INFINITY, anchorMinutesAgo: 46 });
     expect(timeout.status, timeout.stderr).not.toBe(0);
@@ -8432,7 +8417,7 @@ cat "$GITHUB_OUTPUT"`,
     const preflightIndex = job.steps.findIndex((step) => step.id === "advisory_preflight");
     const preflight = job.steps[preflightIndex];
     const cap = Number(
-      extractAdvisoryEvaluator().match(
+      advisoryEvaluatorSource.match(
         /const deadline = (?:startedAt|\(startedAt \?\? Date.now\(\)\)) \+ (\d+) \* 60 \* 1000/u,
       )?.[1],
     );
@@ -8792,12 +8777,13 @@ cat "$GITHUB_OUTPUT"`,
     expect(routeMatrixGateStep).toContain(
       '--convergence-projection-names "${PROJECTION_CONVERGENCE_PROJECTION_NAMES}"',
     );
-    const truthfulConvergenceSummary =
-      'if .gate.converged == null then "unknown" else (.gate.converged | tostring) end';
-    expect(deployGateStep).toContain(truthfulConvergenceSummary);
-    expect(routeMatrixGateStep).toContain(truthfulConvergenceSummary);
-    expect(deployGateStep).not.toContain('.gate.converged // "unknown"');
-    expect(routeMatrixGateStep).not.toContain('.gate.converged // "unknown"');
+    // guest-buy-now-freshness-probe.test.mjs covers the summary the gate writes.
+    expect(deployGateStep).toContain('--summary-title "Staging projection convergence gate"');
+    expect(routeMatrixGateStep).toContain('--summary-title "Route-matrix projection convergence gate"');
+    for (const step of [deployGateStep, routeMatrixGateStep]) {
+      expect(step).toContain("set -euo pipefail");
+      expect(step).not.toMatch(/set \+e|\|\| true|continue-on-error/);
+    }
     expect(deployGateStep).not.toContain(
       "PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'all' }}",
     );

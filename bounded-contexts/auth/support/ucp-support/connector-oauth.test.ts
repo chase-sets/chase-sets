@@ -210,3 +210,35 @@ describe("mounted connector OAuth", () => {
     expect(unavailable).not.toHaveBeenCalled();
   });
 });
+
+describe("mounted connector pairing revocation", () => {
+  const binding = { connectionId: "chn_a", accountId: "acc_a", pairingId: "pair_a", userId: "usr_a" };
+
+  it("ends one pairing's grant with nothing but Auth's database, and offers nothing else", async () => {
+    const query = vi.fn<PgQueryable["query"]>().mockResolvedValue({ rows: [] });
+    const revocation = authServer.createMountedConnectorPairingRevocation(() => ({ db: { query } }));
+    expect(Object.keys(revocation)).toEqual(["revokePairing"]);
+    await revocation.revokePairing(binding);
+    expect(query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("UPDATE auth_connector_grants"), [
+      "chn_a",
+      "acc_a",
+      "pair_a",
+      "usr_a",
+      expect.any(String),
+    ]);
+  });
+
+  it("refuses a missing mount and a binding that names less than one pairing", async () => {
+    for (const mounted of [undefined, null, {}, { db: { query: "invalid" } }])
+      await expect(
+        authServer.createMountedConnectorPairingRevocation(() => mounted).revokePairing(binding),
+      ).rejects.toThrow("Connector authentication is unavailable.");
+    const query = vi.fn<PgQueryable["query"]>();
+    await expect(
+      authServer
+        .createMountedConnectorPairingRevocation(() => ({ db: { query } }))
+        .revokePairing({ ...binding, pairingId: "" }),
+    ).rejects.toMatchObject({ code: "invalid-request" });
+    expect(query).not.toHaveBeenCalled();
+  });
+});

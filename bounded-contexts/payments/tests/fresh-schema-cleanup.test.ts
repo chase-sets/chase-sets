@@ -9,6 +9,10 @@ import {
 } from "../features/payments/integrations/order-input/order-input-schema";
 import { paymentsPaymentSchemaMigrations, paymentsPaymentSchemaSql } from "../features/payments/read-model/schema";
 import {
+  paymentsOrderCancellationRefundEffectSchemaMigrations,
+  paymentsOrderCancellationRefundEffectSchemaSql,
+} from "../features/refunds/integrations/ordering/order-cancellation-refund-effect-schema";
+import {
   paymentsSupportRefundEffectSchemaMigrations,
   paymentsSupportRefundEffectSchemaSql,
 } from "../features/refunds/integrations/support/support-refund-effect-schema";
@@ -86,6 +90,30 @@ describe("fresh payments schemas", () => {
     }
   });
 
+  it("adds the waiting events column to retained refund effect tables after creating them at boot", () => {
+    for (const { table, base, migrations } of [
+      {
+        table: "payments_order_cancellation_refund_effects",
+        base: paymentsOrderCancellationRefundEffectSchemaSql,
+        migrations: paymentsOrderCancellationRefundEffectSchemaMigrations,
+      },
+      {
+        table: "payments_support_refund_effects",
+        base: paymentsSupportRefundEffectSchemaSql,
+        migrations: paymentsSupportRefundEffectSchemaMigrations,
+      },
+    ]) {
+      const column = "ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL";
+      const expansion = paymentsSchemaSql.indexOf(`ALTER TABLE ${table}`);
+
+      expect(base).toContain("waiting_events jsonb NULL");
+      expect(base).not.toMatch(/ADD COLUMN IF NOT EXISTS/i);
+      expect(expansion).toBeGreaterThan(paymentsSchemaSql.indexOf(base) + base.length - 1);
+      expect(paymentsSchemaSql.slice(expansion, paymentsSchemaSql.indexOf(";", expansion))).toContain(column);
+      expect(migrations.flatMap(({ statements }) => [...statements]).join("\n")).toContain(`${table} ${column}`);
+    }
+  });
+
   it("keeps additive migrations for stale checkout payment read-model tables", () => {
     const migrationSql = [...paymentsOrderInputSchemaMigrations, ...paymentsPaymentSchemaMigrations]
       .flatMap((migration) => migration.statements)
@@ -124,5 +152,12 @@ describe("fresh payments schemas", () => {
       "payments_saved_checkout_instruments ADD COLUMN IF NOT EXISTS provider_fingerprint",
     );
     expect(paymentMigrationSql).toContain(providerFingerprintIndex);
+  });
+
+  it("builds the buyer's index on payment creation reservations outside boot-time schema SQL", () => {
+    const index = "CREATE INDEX CONCURRENTLY IF NOT EXISTS payments_creation_reservations_buyer_idx";
+
+    expect(paymentsSchemaSql).not.toContain("payments_creation_reservations_buyer_idx");
+    expect(paymentsPaymentSchemaMigrations.flatMap(({ statements }) => [...statements]).join("\n")).toContain(index);
   });
 });

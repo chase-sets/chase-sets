@@ -13,10 +13,14 @@
 //! stack on a phone, a row a block of labelled lines.
 use corten::prelude::*;
 use corten_ui::{CopyButton, Tab as UiTab, TabGroup};
+use platform::callout::{Callout, CalloutApart};
 use platform::{
+    buttons::{self, destructive, outline, primary},
     theme::gap_3,
     ui::{
+        badge::BadgeTone,
         stack::{Gap, Stack as KitStack},
+        tab_strip::TabStrip,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
 };
@@ -26,13 +30,14 @@ use crate::{
     access::{
         self,
         account::{self, AUTH_METHODS, CONTACT_METHOD_TYPES, GRANTABLE_ROLES, HubForm, HubScreen, Tab},
-        api::{self, ApiKey, Hub, Invitation, Membership, User},
+        api::{self, ApiKey, Hub, Invitation, Membership, Unshipped, User},
         people,
         sessions::{self, SessionForm, SessionScreen},
         url,
     },
     auth::Viewer,
     text::{Acc, Pilot},
+    views::{small, toned},
 };
 
 /// The one-time secret, which its Copy button copies.
@@ -106,7 +111,7 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
             Tab::ApiAccess => format!("{} ({keys})", tab_label(t, tab)),
             _ => tab_label(t, tab).to_owned(),
         });
-        let overview = html! { <Overview t={t} p={p} viewer={viewer} hub={hub} /> };
+        let overview = html! { <Overview t={t} p={p} viewer={viewer} hub={hub} unshipped={screen.unshipped.as_ref()} /> };
         let team_panel = html! { <Team t={t} p={p} viewer={viewer} hub={hub} /> };
         let api = html! { <ApiAccess t={t} p={p} viewer={viewer} hub={hub} secret={screen.secret.as_ref()} /> };
         let audit = html! { <Audit t={t} hub={hub} /> };
@@ -125,23 +130,25 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
         <div class={Head}>
             <crate::views::PageHeader eyebrow={t.account_eyebrow()} title={name} description={t.account_description()} />
             if let Some(href) = &wallet {
-                <a class={(Button, Secondary)} href={href}>{t.account_detail_view_wallet()}</a>
+                <a class={outline()} href={href}>{t.account_detail_view_wallet()}</a>
             }
         </div>
         <p class={Pills}>
             for badge in access::badges(t, account) {
-                <span class={(Pill, Badge)}>{&badge}</span>
+                <span class={toned(BadgeTone::Primary)}>{&badge}</span>
             }
-            <span class={Pill}>{access::account_status(t, &account.status)}</span>
+            <span class={toned(BadgeTone::Neutral)}>{access::account_status(t, &account.status)}</span>
         </p>
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
-        <div class={Tabs}>
-            <TabGroup id={AccountHubId} label={name} tabs={&tabs} selected={selected} />
+        <div class={Panels}>
+            <TabStrip>
+                <TabGroup id={AccountHubId} label={name} tabs={&tabs} selected={selected} />
+            </TabStrip>
         </div>
     }
 }
@@ -187,6 +194,7 @@ fn Confirmed<'a>(
     label: &'a str,
     title: &'a str,
     description: &'a str,
+    note: Option<&'a dyn Render>,
     confirm: &'a str,
     small: bool,
 ) -> impl Render {
@@ -194,9 +202,9 @@ fn Confirmed<'a>(
     let dialog = dialog_id(intent, target);
     html! {
         if small {
-            <button type="button" class={(Button, Danger, Small)} command="show-modal" commandfor={&dialog}>{label}</button>
+            <button type="button" class={small::outline()} command="show-modal" commandfor={&dialog}>{label}</button>
         } else {
-            <button type="button" class={(Button, Danger)} command="show-modal" commandfor={&dialog}>{label}</button>
+            <button type="button" class={outline()} command="show-modal" commandfor={&dialog}>{label}</button>
         }
         <dialog class={Confirm} id={&dialog} aria-label={title}>
             <form method="post" action={action(id)}>
@@ -206,14 +214,52 @@ fn Confirmed<'a>(
                 }
                 <h3>{title}</h3>
                 <p>{description}</p>
+                {note}
                 <div class={Buttons}>
-                    <button type="button" class={(Button, Secondary)} command="close" commandfor={&dialog}>
-                        {p.access_close()}
+                    <button type="button" class={outline()} command="close" commandfor={&dialog}>
+                        {p.access_back()}
                     </button>
-                    <button type="submit" class={(Button, Danger)}>{confirm}</button>
+                    <button type="submit" class={destructive()}>{confirm}</button>
                 </div>
             </form>
         </dialog>
+    }
+}
+
+/// In the close dialog, what the account still has to ship. It warns and never stops the closing;
+/// `orders` is none when they could not be counted, which is not the same as no orders.
+#[component(css = AccountPage)]
+fn ToShip<'a>(p: Pilot, orders: Option<&'a Unshipped>) -> impl Render {
+    html! {
+        if let Some(orders) = orders {
+            if orders.channels.is_empty() && orders.shipments == 0 {
+                <p>{p.access_to_ship_none()}</p>
+            } else {
+                <div class={(Callout::WARNING, CalloutApart {})}>
+                    <p>{p.access_to_ship()}</p>
+                    <ul>
+                        for channel in &orders.channels {
+                            match channel.provider_key.as_str() {
+                                "tcgplayer" => <li>{p.access_to_ship_tcgplayer(channel.orders)}</li>,
+                                "ebay" => <li>{p.access_to_ship_ebay(channel.orders)}</li>,
+                                _ => <li>{p.access_to_ship_other_channel(channel.orders)}</li>,
+                            }
+                        }
+                        if orders.shipments > 0 {
+                            <li>{p.access_to_ship_chase_sets(orders.shipments)}</li>
+                        }
+                    </ul>
+                    if !orders.channels.is_empty() {
+                        <p>{p.access_to_ship_addresses()}</p>
+                    }
+                    <p>{p.access_to_ship_tell_seller()}</p>
+                </div>
+            }
+        } else {
+            <div class={(Callout::WARNING, CalloutApart {})}>
+                <p>{p.access_to_ship_unknown()}</p>
+            </div>
+        }
     }
 }
 
@@ -228,24 +274,25 @@ fn Act<'a>(
     small: bool,
 ) -> impl Render {
     let f = HubForm::FIELDS;
+    let look = match (primary, small) {
+        (true, true) => small::primary(),
+        (true, false) => buttons::primary(),
+        (false, true) => small::outline(),
+        (false, false) => outline(),
+    };
     html! {
         <form class={Inline} method="post" action={action(id)}>
             <input type="hidden" name={f.intent} value={intent}>
             for (name, value) in hidden {
                 <input type="hidden" name={*name} value={*value}>
             }
-            match (primary, small) {
-                (true, true) => <button type="submit" class={(Button, Small)}>{label}</button>,
-                (true, false) => <button type="submit" class={Button}>{label}</button>,
-                (false, true) => <button type="submit" class={(Button, Secondary, Small)}>{label}</button>,
-                (false, false) => <button type="submit" class={(Button, Secondary)}>{label}</button>,
-            }
+            <button type="submit" class={look}>{label}</button>
         </form>
     }
 }
 
 #[component(css = AccountPage)]
-fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
+fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: Option<&'a Unshipped>) -> impl Render {
     let account = &hub.account;
     let id = account.account_id.as_str();
     let manage = viewer.can("accounts.manage");
@@ -253,6 +300,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
     let f = HubForm::FIELDS;
     let name = account.display_name.as_str();
     let badges = access::badges(t, account);
+    let to_ship = html! { <ToShip p={p} orders={unshipped} /> };
     html! {
         <section class={Card}>
             <h2 class={CardTitle}>{t.account_overview_profile()}</h2>
@@ -282,7 +330,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
                         <span>{t.account_detail_display_name()}</span>
                         <input name={f.display_name} value={name} required>
                     </label>
-                    <button type="submit" class={(Button, Secondary)}>{t.account_detail_update_profile()}</button>
+                    <button type="submit" class={outline()}>{t.account_detail_update_profile()}</button>
                 </form>
             }
         </section>
@@ -290,7 +338,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
             <h2 class={CardTitle}>{t.account_overview_lifecycle()}</h2>
             <p class={Muted}>{t.account_overview_lifecycle_description()}</p>
             <div class={Actions}>
-                <span class={Pill}>{access::account_status(t, &account.status)}</span>
+                <span class={toned(BadgeTone::Neutral)}>{access::account_status(t, &account.status)}</span>
                 if manage && account.status == "active" {
                     <Confirmed
                         p={p}
@@ -301,6 +349,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
                         label={t.account_detail_suspend()}
                         title={&t.account_detail_suspend_confirm_title(name).to_string()}
                         description={&t.account_detail_suspend_confirm_description(name).to_string()}
+                        note={None}
                         confirm={t.account_detail_suspend_confirm_action()}
                         small={false}
                     />
@@ -325,6 +374,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
                         label={t.account_detail_close()}
                         title={&t.account_close_confirm_title(name).to_string()}
                         description={&t.account_close_confirm_description(name).to_string()}
+                        note={Some(&to_ship)}
                         confirm={t.account_close_confirm_action()}
                         small={false}
                     />
@@ -338,7 +388,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
             } else {
                 <p class={Pills}>
                     for badge in &badges {
-                        <span class={(Pill, Badge)}>{badge}</span>
+                        <span class={toned(BadgeTone::Primary)}>{badge}</span>
                     }
                 </p>
             }
@@ -356,7 +406,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Rend
                             intent={if assigned { "remove-account-badge" } else { "assign-account-badge" }}
                             hidden={&[(f.badge_key.as_str(), key)]}
                             label={&label}
-                            primary={!assigned}
+                            primary={false}
                             small={false}
                         />
                     }
@@ -389,7 +439,7 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
             <p class={Muted}>{t.team_manage_the_people_who_can_act()}</p>
             if manage {
                 <div>
-                    <button type="button" class={Button} command="show-modal" commandfor={&invite}>
+                    <button type="button" class={primary()} command="show-modal" commandfor={&invite}>
                         {t.account_detail_invite_member()}
                     </button>
                 </div>
@@ -411,10 +461,10 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
                             </select>
                         </label>
                         <div class={Buttons}>
-                            <button type="button" class={(Button, Secondary)} command="close" commandfor={&invite}>
-                                {p.access_close()}
+                            <button type="button" class={outline()} command="close" commandfor={&invite}>
+                                {p.access_back()}
                             </button>
-                            <button type="submit" class={Button}>{t.team_invite()}</button>
+                            <button type="submit" class={primary()}>{t.team_invite()}</button>
                         </div>
                     </form>
                 </dialog>
@@ -525,7 +575,7 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
             </td>
             <td>
                 <CellLabel>{t.memberships_status()}</CellLabel>
-                <span class={Pill}>{access::membership_status(t, &m.status)}</span>
+                <span class={toned(BadgeTone::Neutral)}>{access::membership_status(t, &m.status)}</span>
             </td>
             <td>
                 if manage && m.status == "active" {
@@ -546,7 +596,7 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
                                     <option value={role} selected={role == m.role_key}>{access::role(t, role)}</option>
                                 }
                             </select>
-                            <button type="submit" class={(Button, Secondary, Small)}>{t.membership_detail_change_role()}</button>
+                            <button type="submit" class={small::outline()}>{t.membership_detail_change_role()}</button>
                         </form>
                         <Confirmed
                             p={p}
@@ -557,6 +607,7 @@ fn MembershipRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, m: &'a Mem
                             label={t.membership_detail_revoke()}
                             title={&t.membership_detail_revoke_confirm_title(who).to_string()}
                             description={&t.membership_detail_revoke_confirm_description(crate::text::acc::MembershipDetailRevokeConfirmDescription { user: who, account }).to_string()}
+                            note={None}
                             confirm={t.membership_detail_revoke_confirm_action()}
                             small={true}
                         />
@@ -593,7 +644,7 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
             </td>
             <td>
                 <CellLabel>{t.invitations_status()}</CellLabel>
-                <span class={Pill}>{access::invitation_status(t, &i.status)}</span>
+                <span class={toned(BadgeTone::Neutral)}>{access::invitation_status(t, &i.status)}</span>
             </td>
             <td>
                 if manage && i.status == "pending" {
@@ -615,6 +666,7 @@ fn InvitationRow<'a>(t: Acc, p: Pilot, id: &'a str, account: &'a str, i: &'a Inv
                             label={t.invitation_detail_cancel()}
                             title={&t.invitation_detail_cancel_confirm_title(&i.email).to_string()}
                             description={&t.invitation_detail_cancel_confirm_description(crate::text::acc::InvitationDetailCancelConfirmDescription { email: &i.email, account }).to_string()}
+                            note={None}
                             confirm={t.invitation_detail_cancel_confirm_action()}
                             small={true}
                         />
@@ -658,7 +710,7 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                     <span>{t.user_detail_family_name()}</span>
                     <input name={f.family_name} value={user.family_name.as_deref().unwrap_or("")}>
                 </label>
-                <button type="submit" class={(Button, Secondary)}>{t.user_detail_update_profile()}</button>
+                <button type="submit" class={outline()}>{t.user_detail_update_profile()}</button>
             </form>
             <div class={Actions}>
                 if user.status == "active" {
@@ -671,6 +723,7 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                         label={t.user_detail_suspend()}
                         title={&t.user_detail_suspend_confirm_title(who).to_string()}
                         description={&t.user_detail_suspend_confirm_description(who).to_string()}
+                        note={None}
                         confirm={t.user_detail_suspend_confirm_action()}
                         small={false}
                     />
@@ -700,7 +753,7 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                     <span>{t.user_detail_contact_method_value()}</span>
                     <input name={f.contact_method_value} required>
                 </label>
-                <button type="submit" class={(Button, Secondary)}>{t.user_detail_add_contact_method()}</button>
+                <button type="submit" class={outline()}>{t.user_detail_add_contact_method()}</button>
             </form>
             if !user.contact_methods.is_empty() {
                 <ul class={Methods}>
@@ -708,9 +761,9 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                         <li>
                             <span>{contact_type(t, &method.kind)}": "{&method.value}</span>
                             if method.verified_at.is_some() {
-                                <span class={(Pill, Good)}>{t.user_detail_verified()}</span>
+                                <span class={toned(BadgeTone::Success)}>{t.user_detail_verified()}</span>
                             } else {
-                                <span class={(Pill, Warn)}>{t.user_detail_unverified()}</span>
+                                <span class={toned(BadgeTone::Warning)}>{t.user_detail_unverified()}</span>
                                 <Act
                                     id={id}
                                     intent="verify-user-contact-method"
@@ -735,7 +788,7 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                         }
                     </select>
                 </label>
-                <button type="submit" class={(Button, Secondary)}>{t.user_detail_enable_auth_method()}</button>
+                <button type="submit" class={outline()}>{t.user_detail_enable_auth_method()}</button>
             </form>
             if !user.auth_methods.is_empty() {
                 <div class={Actions}>
@@ -745,7 +798,7 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                             <input type="hidden" name={f.intent} value="disable-user-auth-method">
                             <input type="hidden" name={f.user_id} value={&user.user_id}>
                             <input type="hidden" name={f.auth_method} value={method}>
-                            <button type="submit" class={(Button, Danger, Small)}>{&label}</button>
+                            <button type="submit" class={small::outline()}>{&label}</button>
                         </form>
                     }
                 </div>
@@ -762,7 +815,7 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
     let all_keys = viewer.can("security.manage").then(|| access::people::ApiKeys { query: of_account(id) }.href());
     html! {
         if let Some(secret) = secret {
-            <section class={Secret} aria-labelledby="account-hub-secret">
+            <section class={(Callout::WARNING, Secret)} aria-labelledby="account-hub-secret">
                 <h2 class={CardTitle} id="account-hub-secret">
                     {if secret.created { t.secret_created_title() } else { t.secret_rotated_title() }}
                 </h2>
@@ -797,7 +850,7 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
                         <span>{t.user_detail_api_key_name()}</span>
                         <input name={f.api_key_name} required>
                     </label>
-                    <button type="submit" class={Button}>{t.user_detail_create_api_key()}</button>
+                    <button type="submit" class={primary()}>{t.user_detail_create_api_key()}</button>
                 </form>
             }
             if hub.api_keys.is_empty() {
@@ -867,7 +920,7 @@ fn KeyRow<'a>(t: Acc, p: Pilot, id: &'a str, key_: &'a ApiKey, manage: bool) -> 
             </td>
             <td>
                 <CellLabel>{t.api_keys_status()}</CellLabel>
-                <span class={Pill}>{access::api_key_status(t, &key_.status)}</span>
+                <span class={toned(BadgeTone::Neutral)}>{access::api_key_status(t, &key_.status)}</span>
             </td>
             <td>
                 if manage {
@@ -889,6 +942,7 @@ fn KeyRow<'a>(t: Acc, p: Pilot, id: &'a str, key_: &'a ApiKey, manage: bool) -> 
                             label={t.api_key_detail_revoke()}
                             title={&t.api_key_detail_revoke_confirm_title(&key_.name).to_string()}
                             description={&t.api_key_detail_revoke_confirm_description(&key_.name).to_string()}
+                            note={None}
                             confirm={t.api_key_detail_revoke_confirm_action()}
                             small={true}
                         />
@@ -951,16 +1005,16 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
         </div>
         <p class={Pills}>
             if active {
-                <span class={(Pill, Good)}>{sessions::status(t, &session.status)}</span>
+                <span class={toned(BadgeTone::Success)}>{sessions::status(t, &session.status)}</span>
             } else {
-                <span class={(Pill, Warn)}>{sessions::status(t, &session.status)}</span>
+                <span class={toned(BadgeTone::Warning)}>{sessions::status(t, &session.status)}</span>
             }
         </p>
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         if active {
             <section class={Card}>
@@ -975,11 +1029,11 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
                                 }
                             </select>
                         </label>
-                        <button type="submit" class={(Button, Secondary)}>{t.session_detail_switch_account()}</button>
+                        <button type="submit" class={outline()}>{t.session_detail_switch_account()}</button>
                     </form>
                 }
                 <div class={Actions}>
-                    <button type="button" class={(Button, Danger)} command="show-modal" commandfor={&revoke}>
+                    <button type="button" class={outline()} command="show-modal" commandfor={&revoke}>
                         {t.session_detail_revoke()}
                     </button>
                 </div>
@@ -991,10 +1045,10 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
                             {t.session_detail_revoke_confirm_description(crate::text::acc::SessionDetailRevokeConfirmDescription { user, account })}
                         </p>
                         <div class={Buttons}>
-                            <button type="button" class={(Button, Secondary)} command="close" commandfor={&revoke}>
-                                {p.access_close()}
+                            <button type="button" class={outline()} command="close" commandfor={&revoke}>
+                                {p.access_back()}
                             </button>
-                            <button type="submit" class={(Button, Danger)}>{t.session_detail_revoke_confirm_action()}</button>
+                            <button type="submit" class={destructive()}>{t.session_detail_revoke_confirm_action()}</button>
                         </div>
                     </form>
                 </dialog>

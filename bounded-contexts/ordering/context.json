@@ -228,6 +228,15 @@
       "reactionHandlerSetNames": ["ordering-marketplace-offer-acceptance"]
     },
     {
+      "sourceContextName": "checkout",
+      "reactionName": "ordering-unfinished-offer-batch",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["checkout.sell-list.checkout-confirmed"],
+      "order": 51,
+      "reactionHandlerSetNames": ["ordering-unfinished-offer-batch"]
+    },
+    {
       "sourceContextName": "payments",
       "reactionName": "ordering-payment-capture",
       "subscriptionVersion": 1,
@@ -297,6 +306,14 @@
       "handlerKind": "reaction",
       "sourceContextNames": ["marketplace"],
       "ownedTables": ["ordering_offer_acceptance_inputs"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "ordering-unfinished-offer-batch",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["checkout"],
+      "ownedTables": ["ordering_ended_offer_batches"],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
@@ -729,30 +746,6 @@
       "proof": {
         "authoritativeResponse": "cancelPurchase and cancelSale return the command result version and the API route returns the cancelled status alongside commit receipt headers.",
         "tests": ["bounded-contexts/ordering/features/orders/api/route.test.ts"]
-      }
-    },
-    {
-      "id": "ordering.purchase-cancel-fresh-read",
-      "owner": "ordering",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/ordering/features/orders/ui/order-detail-page.tsx:H2df726441e2a#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-purchase",
-        "apiContextName": "ordering",
-        "apiRoutePath": "/account/purchases/:id",
-        "readModelTables": ["ordering_order_pages", "ordering_order_line_pages", "ordering_order_hold_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Purchase cancellation redirects back to purchase detail with afterWrite; the loader forwards the receipt to Ordering and retries fresh-write not-found until the order projection catches up or the token expires."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/ordering/features/orders/ui/order-detail-page.test.tsx"
-        ]
       }
     },
     {
