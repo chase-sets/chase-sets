@@ -1952,7 +1952,12 @@ async function focusStaysInSight(js) {
       await main.getByRole("button", { name: "Review labels", exact: true }).tap();
       for (const title of ["Package weights", "Show each package and choose how it ships"]) {
         const fold = main.locator("details").filter({ has: page.locator("summary").filter({ hasText: title }) });
-        if (!(await fold.evaluate((details) => details.open))) await fold.locator("summary").tap();
+        if (!(await fold.evaluate((details) => details.open))) {
+          const folded = fold.locator("summary");
+          // Clear of the bar at the screen's end, as a reader scrolls it before pressing it.
+          await folded.evaluate((summary) => summary.scrollIntoView({ block: "center" }));
+          await folded.tap();
+        }
         await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
       }
       await main.getByRole("button", { name: "Update total", exact: true }).first().focus();
