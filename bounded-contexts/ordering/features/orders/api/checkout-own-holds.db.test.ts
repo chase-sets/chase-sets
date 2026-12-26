@@ -391,8 +391,16 @@ describeDb("a checkout's own holds on Postgres", () => {
     ["a locked and an optimized line", [lockedFor(1), { quantity: 2 }], ["1 at 2.00", "2 at 1.00"]],
     ["an optimized and a locked line", [{ quantity: 2 }, lockedFor(1)], ["1 at 2.00", "2 at 1.00"]],
     ["two optimized lines", [{ quantity: 1 }, { quantity: 2 }], ["1 at 2.00", "2 at 1.00"]],
+    [
+      "a line for each of two listings",
+      [lockedFor(1), { ...lockedFor(1), listingId: "lst_second" }],
+      ["1 at 2.00", "1 at 2.00"],
+    ],
   ])("charges each fee of a listing for no more units than it covers: %s", async (_name, lines, expected) => {
-    await stock(3, { feeLocks: [feeLock("1.00", "149.00", 2), feeLock("2.00", "148.00")] });
+    await stock(3, {
+      feeLocks: [feeLock("1.00", "149.00", 2), feeLock("2.00", "148.00")],
+      listings: [...new Set(lines.map((line) => line.listingId ?? "lst_card"))],
+    });
     const orders = runtime();
     const { revision } = await orders.previewCheckoutFulfillment(checkout(lines));
     await orders.createOrdersFromCheckout({ ...checkout(lines), fulfillmentPreviewRevision: revision }, context);
