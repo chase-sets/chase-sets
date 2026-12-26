@@ -205,63 +205,12 @@ jobs:
           ADVISORY_CANCELLED: ${{ job.status == 'cancelled' }}
         run: |
           set -euo pipefail
-          ns="$CHASE_SETS_KUBERNETES_NAMESPACE"
-          job="${CHASE_SETS_HELM_RELEASE}-scenario-seed-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          pods="app.kubernetes.io/instance=${CHASE_SETS_HELM_RELEASE},app.kubernetes.io/component=scenario-seed,batch.kubernetes.io/job-name=${job}"
-          deadline=$(( $(date +%s) + 840 ))
-          missing_job=false
-          if [ "$ADVISORY_CANCELLED" = "true" ]; then
-            kubectl delete job "$job" -n "$ns" --cascade=foreground --wait=true --ignore-not-found=true
-          fi
-          while true; do
-            status="$(kubectl get job "$job" -n "$ns" --ignore-not-found=true -o json)"
-            active="$(kubectl get pods -n "$ns" -l "$pods" \
-              --field-selector=status.phase!=Succeeded,status.phase!=Failed -o name)"
-            if [ -z "$status" ]; then
-              echo "::error::scenario-seed Job was deleted before owner-fenced cleanup; advisory evidence is stale." >&2
-              echo "cleanup_outcome=stale" >> "$GITHUB_OUTPUT"
-              echo "stale_consumed=true" >> "$GITHUB_OUTPUT"
-              missing_job=true
-              break
-            fi
-            if { [ -z "$status" ] || jq -e '(.status.succeeded // 0) > 0 or
-                any(.status.conditions[]?; (.type == "Complete" or .type == "Failed") and .status == "True")' <<< "$status" >/dev/null; } \
-                && [ -z "$active" ]; then
-              break
-            fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::scenario-seed Job still active; deleting it before owner-fenced cleanup" >&2
-              kubectl delete job "$job" -n "$ns" --cascade=foreground --wait=true --ignore-not-found=true
-              echo "cleanup_outcome=stale" >> "$GITHUB_OUTPUT"
-              echo "stale_consumed=true" >> "$GITHUB_OUTPUT"
-              missing_job=true
-              break
-            fi
-            sleep 10
-          done
-          owner="$(kubectl get scaledobject "$CHASE_SETS_HELM_RELEASE-chase-sets-platform-platform-worker" -n "$ns" --ignore-not-found=true -o jsonpath='{.metadata.annotations.chase-sets\.com/quiesce-owner}' 2>/dev/null || true)"
-          release_failed=false
-          cleanup_failed=false
-          if [ "$owner" = "scenario-seed:$job" ]; then
-            # Keep the release subcommand indirect: it mutates no image and the registry guard's pull-selector rule is not applicable.
-            scenario_seed_release_command="scenario-seed-release"
-            if ! node ./scripts/platform-kubernetes-deployment.mjs "$scenario_seed_release_command" \
-              --job-name "$job" --namespace "$ns" --release "$CHASE_SETS_HELM_RELEASE" --reclaim true; then
-              echo "::error::scenario-seed owner/CAS cleanup refused; advisory evidence is stale." >&2
-              release_failed=true
-              echo "cleanup_outcome=stale" >> "$GITHUB_OUTPUT"
-              echo "stale_consumed=true" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-          if ! kubectl delete rolebinding,role,serviceaccount -n "$ns" \
-            -l "app.kubernetes.io/instance=${CHASE_SETS_HELM_RELEASE},app.kubernetes.io/component=scenario-seed-quiesce,chase-sets.com/scenario-seed-job=${job}" \
-            --ignore-not-found=true; then
-            echo "::error::scenario-seed RBAC cleanup failed; advisory evidence is stale." >&2
-            cleanup_failed=true
-            echo "cleanup_outcome=stale" >> "$GITHUB_OUTPUT"
-            echo "stale_consumed=true" >> "$GITHUB_OUTPUT"
-          fi
-          if [ "$release_failed" = "true" ] || [ "$cleanup_failed" = "true" ] || [ "$missing_job" = "true" ]; then exit 1; fi
+          # The applied release can be older than this script, so it comes from the workflow's commit.
+          cleanup="$RUNNER_TEMP/staging-scenario-seed-cleanup"
+          mkdir -p "$cleanup"
+          git archive "$GITHUB_SHA" scripts/staging-scenario-seed-cleanup.mjs | tar -x -C "$cleanup"
+          cd "$cleanup"
+          node scripts/staging-scenario-seed-cleanup.mjs "$GITHUB_WORKSPACE"
 
       - name: Resolve Playwright Chromium version
         id: staging-playwright-chromium
