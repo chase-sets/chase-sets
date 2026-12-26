@@ -3018,6 +3018,7 @@ describe("checkout session routes", () => {
     const orderedSession = createSession({
       order_ids: ["ord_1"],
       order_write_commit_positions: orderingWriteResult.commandReceipt.commitPositions,
+      updated_at: new Date().toISOString(),
       payment_id: null,
     });
     mockCreateCheckoutPaymentThroughPayments.mockRejectedValue(
@@ -3694,6 +3695,7 @@ describe("checkout session routes", () => {
     const orderedSession = createSession({
       order_ids: ["ord_1"],
       order_write_commit_positions: orderingWriteResult.commandReceipt.commitPositions,
+      updated_at: new Date().toISOString(),
       payment_id: null,
       fulfillment_preview_revision: "fulfillment_preview_1",
     });
@@ -3770,6 +3772,37 @@ describe("checkout session routes", () => {
         tenantId: "tnt_identity",
       }),
     );
+  });
+
+  it("does not make a later retry wait for orders Payments has had time to read", async () => {
+    const services = createServices({
+      getSession: vi.fn(async () =>
+        createSession({
+          order_ids: ["ord_1"],
+          order_write_commit_positions: orderingWriteResult.commandReceipt.commitPositions,
+          updated_at: new Date(Date.now() - 60_000).toISOString(),
+          payment_id: null,
+          fulfillment_preview_revision: "fulfillment_preview_1",
+        }),
+      ),
+      recordPaymentStarted: vi.fn(async () => ({
+        sessionId: "chk_1" as never,
+        session: createSession({ order_ids: ["ord_1"], payment_id: "pay_existing" }),
+      })),
+    });
+    mockCreateCheckoutPaymentThroughPayments.mockResolvedValue(createPaymentResult("pay_existing"));
+
+    const response = await buildApp(services).fetch(
+      new Request("http://checkout.test/account/checkout-sessions/chk_1/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ marketplaceCheckoutFeeQuoteFingerprint: "quote_1", paymentMethodCategory: "card" }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockCreateCheckoutPaymentThroughPayments).toHaveBeenCalledOnce();
+    expect(mockCreateCheckoutPaymentThroughPayments.mock.calls[0]?.[10]).toBeUndefined();
   });
 });
 

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import {
+  DEFAULT_FRESH_WRITE_MAX_AGE_MS,
   getMutationResultCommandReceipt,
   mergeCommitEventIds,
   readApiErrorCode,
@@ -314,6 +315,14 @@ function paymentOrderInputFreshnessSource(session: CheckoutSessionRow, orderCrea
         },
       }
     : orderCreationWriteResult;
+}
+
+/**
+ * The orders are the last thing a session records before its payment. Once they are older than a receipt lives, a retry
+ * takes what Payments has, so a buyer can still pay while Payments rebuilds its copy.
+ */
+function ordersWereJustCreated(session: CheckoutSessionRow) {
+  return Date.now() - Date.parse(session.updated_at) <= DEFAULT_FRESH_WRITE_MAX_AGE_MS;
 }
 
 function maxCommitPosition(left: string | undefined, right: string | undefined) {
@@ -1514,7 +1523,9 @@ export function createAccountCheckoutSessionRoutes(
         savePaymentMethodForFuture,
         access.actor.roleKey === "guest-buyer" ? "/checkout/payments/:paymentId" : "/account/payments/:paymentId",
         null,
-        orderInputFreshnessSource,
+        orderCreationWriteResult !== undefined || ordersWereJustCreated(session)
+          ? orderInputFreshnessSource
+          : undefined,
         ...(confirmationTokenId ? [{ confirmationTokenId }] : []),
       );
       if (payment.status === "provider-pending" || payment.failure_code === "payment_creation_rejected") {
