@@ -217,7 +217,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                         </div>
                     }
                     if screen.awaits_buyer() {
-                        <PaymentEntry t={t} screen={screen} total={&total} />
+                        <PaymentEntry t={t} screen={screen} total={total.text()} />
                     }
                     // The claim's options (`guestClaimSection`), read after the write this page was. The
                     // page cannot tell whether Auth can claim the order, so the link promises nothing.
