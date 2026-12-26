@@ -1195,6 +1195,7 @@
     "away_notify": "We'll notify you when your listings come back.",
     "away_cancel": "Cancel scheduled time away",
     "away_busy": "You're away now. End this time away before you schedule another.",
+    "away_busy_scheduled": "You already have time away scheduled. Cancel it before you schedule another.",
     "away_reason_required": "Choose a reason for your time away.",
     "away_start_required": "Choose the day your time away starts.",
     "away_return_refused": "Choose a day after today.",

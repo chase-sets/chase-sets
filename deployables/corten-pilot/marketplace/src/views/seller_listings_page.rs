@@ -234,7 +234,7 @@ pub fn SellerListingsPage<'a>(
                 </p>
             </header>
             <div class={Notes} role="status" aria-live="polite">
-                if let Some(message) = screen.errors.form() {
+                if let Some(message) = screen.errors.form().or_else(|| not_scheduled(p, screen)) {
                     <div class={Callout::DANGER} tabindex="-1">
                         <p class={Strong}>{t.list_listings()}</p>
                         <p>{message}</p>
@@ -329,6 +329,20 @@ fn covers(screen: &ListingsScreen, intent: &str, otherwise: AwayScope) -> Option
 /// for it says nothing by the other's.
 fn refused<'a, I: Id>(screen: &'a ListingsScreen, intent: &str, form: I) -> Within<'a, I> {
     if screen.sent.intent == intent { screen.errors.within(form) } else { Within::none(form) }
+}
+
+/// Why time away sent from a page drawn earlier was not scheduled, when the page now has no schedule
+/// form to say it by (`AwayWindowPart`): it is already scheduled, or has begun.
+fn not_scheduled(p: Pilot, screen: &ListingsScreen) -> Option<&'static str> {
+    if screen.sent.intent != "schedule-away-window" || screen.errors.is_empty() {
+        return None;
+    }
+    let a = &screen.availability;
+    if a.away_window_starts_at.is_some() {
+        Some(p.seller_listings_away_busy_scheduled())
+    } else {
+        a.away().map(|_| p.seller_listings_away_busy())
+    }
 }
 
 /// One side of time away: whether it is visible or hidden, what that means, why, and until when.

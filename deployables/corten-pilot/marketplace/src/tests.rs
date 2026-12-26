@@ -17195,12 +17195,31 @@ async fn a_setting_refused_is_the_list_again_with_the_words_by_its_field() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let page = text(&html);
     assert!(page.contains("Choose a reason for your time away."), "{page}");
-    assert!(page.contains("Choose what your time away covers.") && html.contains("scope-error"), "never assumed: {page}");
+    assert!(page.contains("Choose what your time away covers.") && html.contains("away-form-scope-error"), "never assumed: {page}");
     assert_eq!(page.matches("Choose what your time away covers.").count(), 1, "by the form that was sent alone: {page}");
     assert!(page.contains("Enter a date as YYYY-MM-DD."), "the end that is not a day: {page}");
     assert!(html.contains(r#"name="awayWindowStartsOn" value="2026-12-01""#), "the form as sent: {html}");
     assert!(html.contains(r#"name="zone" value="Asia/Tokyo""#), "drawn again in the zone it was drawn in: {html}");
     assert!(html.contains("awayWindowEndsOn-error") && !html.contains("awayWindowStartsOn-error"), "{html}");
+    // The other form with a scope, sent without one: by that form alone, and neither is assumed for it.
+    let body = &format!("intent=disable-listing-availability&attempt={}", new_attempt());
+    let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(text(&html).matches("Choose what your time away covers.").count(), 1, "{html}");
+    assert!(html.contains("disable-form-scope-error") && !html.contains("away-form-scope-error"), "{html}");
+    assert_eq!(chosen_scopes(&html), ["both"], "only the form that was not sent starts with one: {html}");
+    // Time away sent from a page drawn before it was scheduled, or began: there is no form to say it by.
+    for (session, words) in [
+        ("away_planned", "You already have time away scheduled. Cancel it before you schedule another."),
+        ("away_offers", "You&#39;re away now. End this time away before you schedule another."),
+    ] {
+        let body = &format!("intent=schedule-away-window&scope=both&attempt={}", new_attempt());
+        let (status, _, html) = pilot.send(post(LISTINGS, session, body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}");
+        assert!(!html.contains(r#"id="away-form""#), "{session}: {html}");
+        let notice = html.split("</h1>").nth(1).unwrap().split("<h3").next().unwrap();
+        assert!(text(notice).contains(words), "{session}: {html}");
+    }
     // An order capacity that is not a whole number of at least 1.
     let body = &format!("intent=set-order-capacity&maxOpenOrders=0&attempt={}", new_attempt());
     let (status, _, html) = pilot.send(post(LISTINGS, "lister", body, false)).await;
