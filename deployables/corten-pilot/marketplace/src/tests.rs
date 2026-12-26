@@ -18702,7 +18702,8 @@ async fn an_inventory_page_past_the_last_one_leads_back_and_a_started_addition_c
 #[tokio::test]
 async fn the_stock_picker_never_chooses_for_the_seller() {
     let pilot = Pilot::new().await;
-    let suggested = |pilot: &Pilot| pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.contains("/items/suggest")).count();
+    let suggested =
+        |pilot: &Pilot| pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.contains("/items/suggest")).count();
     // One letter matches too much to be asked for.
     pilot.send(get("/account/inventory?q=t&redraw=1", Some("seller"))).await;
     assert_eq!(suggested(&pilot), 0, "one letter");
@@ -28647,7 +28648,8 @@ async fn an_import_whose_answer_was_lost_is_looked_up_and_never_sent_again() {
         pilot.stand.applied.lock().unwrap().insert(attempt.to_owned(), (family.to_owned(), target.to_owned()));
     };
     let upload = |attempt: &str| post_multipart(IMPORTS_SCREEN, "seller", &[("attempt", attempt), ("csvText", "sku\nlost")], &[]);
-    let commit = |attempt: &str| post(&format!("{IMPORTS_SCREEN}/imb_big/commit"), "seller", &format!("attempt={attempt}"), false);
+    let commit =
+        |attempt: &str| post(&format!("{IMPORTS_SCREEN}/imb_big/commit"), "seller", &format!("attempt={attempt}"), false);
 
     // Inventory took it: the page follows its job.
     let attempt = new_attempt();
@@ -28677,7 +28679,8 @@ async fn an_import_whose_answer_was_lost_is_looked_up_and_never_sent_again() {
         let shown = text(&html);
         assert!(shown.contains("We couldn’t confirm this import") && !shown.contains("Import failed"), "{shown}");
         assert!(html.contains(r#"href="/account/inventory/imports/imb_big" data-reload"#), "{html}");
-        let form = html.split_once(r#"action="/account/inventory/imports/imb_big/commit""#).unwrap().1.split_once("</form>").unwrap().0;
+        let form =
+            html.split_once(r#"action="/account/inventory/imports/imb_big/commit""#).unwrap().1.split_once("</form>").unwrap().0;
         assert!(form.contains("disabled"), "no second import until it is checked: {form}");
     }
     assert_eq!(import_calls(&pilot).iter().filter(|c| c.method == Method::POST).count(), 6, "each was sent once");
@@ -28881,8 +28884,7 @@ async fn a_row_cannot_be_fixed_with_an_item_the_catalog_no_longer_offers() {
          &expectedRowVersion={ROW_VERSION}&expectedRowFingerprint=fp_row_2&attempt={}",
         new_attempt()
     );
-    let (status, _, html) =
-        pilot.send(post(&format!("{IMPORTS_SCREEN}/imb_1/rows/row_2/resolve"), "seller", &body, false)).await;
+    let (status, _, html) = pilot.send(post(&format!("{IMPORTS_SCREEN}/imb_1/rows/row_2/resolve"), "seller", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     let shown = text(&html);
     assert!(shown.contains("This catalog item is not active.") && !shown.contains("Choose every product option"), "{shown}");

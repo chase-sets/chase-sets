@@ -817,8 +817,7 @@ fn AdjustmentDialog<'a>(t: MoneyMsg, p: Pilot, clock: Clock, adjustment: &'a Wal
 
 #[cfg(test)]
 mod tests {
-    use super::{failure, reason};
-    use crate::text::MoneyMsg;
+    use super::*;
 
     /// Every reason Settlement records an adjustment under (`WALLET_ADJUSTMENT_REASON_CODES`).
     #[test]
