@@ -1004,8 +1004,7 @@ async function undelivered({ native, onBoth, commits, probe, ts, both, note, say
   await onBoth(
     "CREATE TRIGGER withhold BEFORE UPDATE ON inventory_import_draft_listing_outbox FOR EACH ROW EXECUTE FUNCTION withhold()",
   );
-  note("o-withheld", await probe(), await state(native, commit), await drafts());
-  await expect(ts()).rejects.toThrow("out of the way");
+  note("o-withheld", await probe(), await ts(), await state(native, commit), await drafts());
   await onBoth("DROP FUNCTION withhold() CASCADE");
   await both("o-delivered");
   await says("o-delivered", commit);
@@ -1152,9 +1151,9 @@ const RECEIPTS: string[] = [
   "s-no card, of an entry of several=2 rejected This row is one graded card, but your stock entry holds more than one",
   "s-one that is held=2 accepted",
   "s-a row more, of its own=2 rejected Rows 2 and 3 set the stock of the same item at the same location, so they can't be imported as they are; 3 rejected Rows 2 and 3 set the stock of the same item at the same location, so they can't be imported as they are; 4 accepted",
-  "r-seen-an event of a later release=ran 2 2 1 0 | processed 1",
+  "r-seen-an event of a later release=ran 2 2 1 0 | processed 2",
   "r-seen-an event of a later release-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
-  "r-seen-an event of a later release-says=1 failed attempt 1 rejected import_job_failed_reconciliation_required; 1 queued attempt 0",
+  "r-seen-an event of a later release-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
   "r-seen-a change of no number=ran 2 2 1 0 | processed 2",
   "r-seen-a change of no number-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
   "r-seen-a change of no number-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
@@ -1167,12 +1166,12 @@ const RECEIPTS: string[] = [
   "r-seen-another item's history=ran 1 0 0 1 | processed 1",
   "r-seen-another item's history-says=1 failed attempt 1 rejected import_job_failed_reconciliation_required; 1 queued attempt 0",
   "r-seen-another item's history-says=1 failed attempt 1 rejected import_job_failed_reconciliation_required; 1 queued attempt 0",
-  "r-seen-a gap=ran 2 2 1 0 | processed 1",
+  "r-seen-a gap=ran 2 2 1 0 | processed 2",
   "r-seen-a gap-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
-  "r-seen-a gap-says=1 failed attempt 1 rejected import_job_failed_reconciliation_required; 1 queued attempt 0",
-  "r-seen-no creation=ran 2 2 1 0 | processed 1",
+  "r-seen-a gap-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
+  "r-seen-no creation=ran 2 2 1 0 | processed 2",
   "r-seen-no creation-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
-  "r-seen-no creation-says=1 failed attempt 1 rejected import_job_failed_reconciliation_required; 1 queued attempt 0",
+  "r-seen-no creation-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
   "r-behind-an event of a later release=ran 2 2 1 0 | processed 2",
   "r-behind-an event of a later release-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
   "r-behind-an event of a later release-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
@@ -1260,7 +1259,7 @@ const RECEIPTS: string[] = [
   "n-woke=ran 3 3 3 0",
   "n-incumbent=processed 3",
   "n-wakes=durable_job_events 4 | platform_event_store_commits 2",
-  "o-withheld=ran 3 2 2 1 | completed completed 2/2 attempt 0 Commit completed. | drafts 1 pending",
+  "o-withheld=ran 3 2 2 1 | processed 2 | completed completed 2/2 attempt 0 Commit completed. | drafts 1 pending",
   "o-delivered=ran 1 1 1 0 | processed 1",
   "o-delivered-says=completed completed 2/2 attempt 0 Commit completed. | committed 2 2 0 2 | 3 cat_sealed:: loc_back; 2 cat_sealed:: loc_main | drafts 1 accepted",
   "p-mixed=ran 10 10 10 0 | processed 9",

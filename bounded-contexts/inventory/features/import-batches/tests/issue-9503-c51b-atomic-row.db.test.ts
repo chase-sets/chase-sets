@@ -691,6 +691,59 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       });
     });
 
+    /** Imports a row for an item the list is up to date on, whose stored events are changed just before that. */
+    const importAfterDamage = async (quantity: number, damage: string) => {
+      const { inventory, batchId } = await checkRows("add", [
+        { rowNumber: 2, catalogItemId: "cat_damaged", quantity },
+        { rowNumber: 3, catalogItemId: "cat_after", quantity: 4 },
+      ]);
+      await stockItem(inventory, "inv_c51b_damaged", "cat_damaged", 5);
+      for (const reason of ["Found one", "Found another"]) {
+        await inventory.items.adjustItem(
+          { accountId, itemId: "inv_c51b_damaged", quantityDelta: 1, reason, reasonCode: "correction" },
+          withInventoryMutationAttempt(context, randomUUID()),
+        );
+      }
+      await drainInventory(inventory);
+      const { jobId } = await commitRows(inventory, batchId);
+      const damaged = await pools.inventory.query(`${damage} AND stream_id = 'inventory.item-inv_c51b_damaged'`);
+      expect(damaged.rowCount).toBe(1);
+      await inventory.importBatches.processNextImportBatchJob(claim);
+      const { rows } = (await inventory.importBatches.getBatch(batchId, accountId))!;
+      return {
+        job: await inventory.importBatches.getImportBatchJob(jobId),
+        rows: rows.map((row) => [row.status, row.validation_errors]),
+      };
+    };
+
+    it.each(
+      Object.entries({
+        "an event of a later release":
+          "UPDATE event_store_events SET event_type = 'inventory.item.renamed' WHERE stream_version = 2",
+        "a gap": "DELETE FROM event_store_events WHERE stream_version = 2",
+        "no creation": "DELETE FROM event_store_events WHERE stream_version = 1",
+      }).flatMap(([what, damage]) => [2, -1].map((quantity) => ({ what, damage, quantity }))),
+    )("refuses only the row whose item's history has $what, for $quantity", async ({ damage, quantity }) => {
+      const { job, rows } = await importAfterDamage(quantity, damage);
+      expect(job).toMatchObject({ status: "completed", errorMessage: null });
+      expect(rows).toEqual([
+        ["rejected", [unreadable]],
+        ["committed", []],
+      ]);
+    });
+
+    it.each([2, -1])("fails the import over an item's history that is another seller's, for %i", async (quantity) => {
+      const { job, rows } = await importAfterDamage(
+        quantity,
+        "UPDATE event_store_events SET payload = jsonb_set(payload, '{accountId}', '\"acc_other\"') WHERE stream_version = 1",
+      );
+      expect(job).toMatchObject({ status: "failed", errorMessage: "import_job_failed_reconciliation_required" });
+      expect(rows).toEqual([
+        ["accepted", []],
+        ["accepted", []],
+      ]);
+    });
+
     it("reads a history again that changed while it was being read", async () => {
       const { inventory, batchId } = await checkRows("add", [{ rowNumber: 2, catalogItemId: "cat_sold", quantity: 3 }]);
       await stockItem(inventory, "inv_c51b_sold", "cat_sold", 2);

@@ -82,9 +82,13 @@ export function createInventoryJobRunners({
     workflowName: "inventory.import-batch-jobs",
     laneCount: input.inventoryImportBatchJobLaneCount,
     runLane: async (lane) => {
-      const draftDeliveryResult = processNextImportDraftListingDelivery
-        ? await processNextImportDraftListingDelivery()
-        : { outcome: "idle" as const };
+      // Its claim runs out, so a delivery that stopped is tried again. The seller's import doesn't wait for that.
+      const draftDeliveryResult = (await processNextImportDraftListingDelivery?.().catch((error: unknown) => {
+        logger.error("Inventory draft listing delivery stopped before it was stored.", {
+          type: "inventory.import-draft-listing.delivery.interrupted",
+          error,
+        });
+      })) ?? { outcome: "idle" as const };
       if (draftDeliveryResult.outcome === "requeued") {
         logger.warn("Inventory draft listing delivery requeued.", {
           type: "inventory.import-draft-listing.delivery.requeued",
