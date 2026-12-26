@@ -24,6 +24,9 @@ use chase_sets_projection_runner::{
 };
 use serde_json::{Value, json};
 
+mod engine;
+pub use engine::{pause, publish};
+
 /// The context the commands write. The host must have named it and `TERMS`, and
 /// the lane that sends them names it as its `Lane::TERMINALS`.
 pub const TARGET: &str = "marketplace";

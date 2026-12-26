@@ -304,7 +304,7 @@ const projectionRunner = {
     // Runs a job that calls something outside the database between its transactions.
     "src/postgres/steps.rs": "ce162f687005e5445b53046dfc4d24dfe01f5da2ced150866ea62087b0a3030b",
     // Works through the jobs people and programs ask for in a context's own job tables.
-    "src/postgres/lane.rs": "84b7292c5a615fb71b92436744608e4d55d6f1a04e6ffdddef2c87508a8ae90a",
+    "src/postgres/lane.rs": "06805a933d3f03564971268ddb0b734c5543222cdd130cbd3111739e486555d5",
     // Runs two lanes over the tables the parity test creates.
     "examples/durable_job_lane_runner_parity.rs": "ac5dddb39f24f34f4523f49610115f75ff8e5713f564491ee2832b289a6f3437",
     // Runs a group's member subscriptions under its one lease.
@@ -348,7 +348,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "23b289df20ffc734aef45002f8dbce2e60f2bc8a8e9f50cc3bee5c16110caacd",
+  manifest: "f3f95fcdd52c6876bc7755a2cd15d7a83a113b5ec27428fecf2ae76905e1fff0",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "9f2f5b5403b6b85c1603ea96175bc6901f892944ca75a4bbb458efc195c69461",
@@ -357,7 +357,7 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "7fe2f1b4f9cced2ae30879ef212a41ba5d35279d37b994c568a8b1bcec526eeb",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "7a7ed03e8665dd9b76e381635aab680741d88a56a226f43c3860319b720c1b82",
+    "src/projections/jobs.rs": "fc67e07e05fa91d2e83cc6a1205238db428b56407701d53a21661c43d0616074",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
     // Runs the retention job against the parity test's databases.
@@ -375,7 +375,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "1f49943905db401dab3fdb905ebc7ecb39a11336fa5c73d2c212ab30a7a69c27",
+    "src/projections/tests.rs": "6b56c65a03567f5b378d4d22001aaf2cc5bfcb095fb4f69e593dd1a6c044d261",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "8f212a5f36a30175a4731c0b043cd0cf5a66bb53b61a6e805c31d25f94a5dc1d",
   },

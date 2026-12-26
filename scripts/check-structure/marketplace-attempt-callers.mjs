@@ -414,6 +414,10 @@ export const marketplaceListingCallerPartition = new Map([
   ["bounded-contexts/pricing/support/runtime-support/worker-jobs.ts", "imported-service-forwarder"],
   ["contracts/catalog-seed/representative-commerce-state.ts", "authoritative-stream"],
   ["deployables/marketplace-seed-testing/tests/representative-commerce-state.test.ts", "typed-owner-fixture"],
+  [
+    "deployables/platform-worker/__tests__/pricing-repricing-evaluation-native-runner-parity.db.test.ts",
+    "typed-owner-fixture",
+  ],
   ["deployables/marketplace-seed-testing/tests/marketplace-seed.test.ts", "typed-owner-fixture"],
   ["infrastructure/platform-runtime/mcp.test.ts", "mcp-transport-fixture"],
 ]);

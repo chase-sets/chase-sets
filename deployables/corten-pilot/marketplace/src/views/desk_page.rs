@@ -302,7 +302,7 @@ fn payout(clock: Clock, t: DeskMsg, m: MoneyMsg, next: &PayoutFigure) -> (String
     }
 }
 
-/// What the last 30 days of TCGplayer and eBay sales earned, and what that figure leaves out.
+/// What the last 30 days of sales earned, and what that figure leaves out.
 fn earned(t: DeskMsg, p: Pilot, earnings: &EarningsFigure) -> (String, String) {
     let EarningsFigure::Known(recent) = earnings else {
         return (t.kpis_unavailable().to_owned(), String::new());

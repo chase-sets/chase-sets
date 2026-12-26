@@ -277,6 +277,12 @@ describe("channel-listing-composition-scope-fence", () => {
         purpose:
           "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
       },
+      {
+        portName: "readChaseSetsSales",
+        providedBy: "platform-api",
+        purpose:
+          "Read a seller's own Chase Sets orders for sale earnings from Ordering, Settlement and Inventory; absent, earnings cover connected channels only.",
+      },
     ]);
   });
 });

@@ -1552,7 +1552,7 @@ async function saleEarnings(width, theme, js) {
   await how.click();
   await expect(main.getByText("Your oldest stock counts as sold first.", { exact: false })).toBeVisible();
   await page.getByRole("link", { name: "Last 7 days", exact: true }).click();
-  await expect(main.getByText("No TCGplayer or eBay sales in the last 7 days.", { exact: true })).toBeVisible();
+  await expect(main.getByText("No sales in the last 7 days.", { exact: true })).toBeVisible();
   if (width === 390) await capture(page, "earnings-empty", theme, js);
 
   // What a stamped letter costs: asked where the sales wait for it, then folded under what it counts.

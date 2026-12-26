@@ -9,7 +9,8 @@ use chase_sets_projection_runner::{
     postgres::{self, Handler, Projection},
     recovery::Reset,
 };
-pub use demand_curve_closer::{DemandCurves, run_demand_curves};
+pub use curve::Dials;
+pub use demand_curve_closer::{DemandCurves, market_dials, run_demand_curves};
 pub use estimates_closer::{MarketEstimates, run_market_estimates};
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 

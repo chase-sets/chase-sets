@@ -254,6 +254,18 @@ export const NATIVE_JOBS = Object.freeze({
     }),
     long: true,
   }),
+  // Pricing: sets a product's prices again for every repricing policy on it, and has Marketplace change,
+  // pause or publish the listings.
+  "job:pricing.repricing-evaluation-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms", "inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.repricing-evaluation-jobs.lane-1", {
+      jobs: "pricing_repricing_evaluation_jobs",
+      kinds: ["repricing-evaluation"],
+    }),
+    long: true,
+  }),
   // Customer Feedback: tells each owner, and the team, which feedback cases need attention.
   "customer-feedback.attention-digest": Object.freeze({
     targetContextName: "customer-feedback",
