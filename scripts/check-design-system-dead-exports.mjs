@@ -79,7 +79,6 @@ const canonicalReserveZeroConsumerExports = [
   "NavigationHeader",
   "NavigationMenu",
   "NavRail",
-  "packingSlipPrintStyles",
   "Popover",
   "ProductMediaImage",
   "ProductMediaModule",

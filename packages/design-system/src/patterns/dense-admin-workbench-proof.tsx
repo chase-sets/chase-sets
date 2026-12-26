@@ -9,7 +9,6 @@ import {
   FilterArea,
   KeyValueList,
   OperationalStatusBanner,
-  TaskReference,
   WorkflowModule,
   WorkflowReadinessChecklist,
   type WorkflowReadinessItem,
@@ -216,7 +215,7 @@ const readinessItems: WorkflowReadinessItem[] = [
     status: "warning",
     statusLabel: "Degraded",
     description: "Import remains usable, but image facts are under retry budget.",
-    meta: <TaskReference label="Budget" value="retry-budget-cardmarket-images" displayValue="2/5 retries" />,
+    meta: <Badge>Budget: 2/5 retries</Badge>,
   },
   {
     key: "security-privacy",
@@ -224,7 +223,7 @@ const readinessItems: WorkflowReadinessItem[] = [
     status: "blocked",
     statusLabel: "Denied action",
     description: "Restricted evidence stays redacted and promotion commands fail closed without Catalog writer access.",
-    meta: <TaskReference label="Policy" value="catalog.write" displayValue="catalog.write" />,
+    meta: <Badge>Policy: catalog.write</Badge>,
   },
   {
     key: "resilience",
@@ -232,7 +231,7 @@ const readinessItems: WorkflowReadinessItem[] = [
     status: "passed",
     statusLabel: "Healthy",
     description: "Last import job can resume without duplicate promotion commands.",
-    meta: <TaskReference label="Job" value="job_cat_8KD" displayValue="job_cat_8KD" />,
+    meta: <Badge>Job: job_cat_8KD</Badge>,
   },
   {
     key: "stale-read-model",

@@ -1,5 +1,4 @@
-//! The account's shipments, after Fulfillment's `shipment-list-page.tsx` and
-//! `shipment-detail-page.tsx`.
+//! The account's shipments: the buyer's list and a shipment's page.
 //!
 //! The list: the heading, then each shipment as a card (its reference and status, who it is from,
 //! how many items, its tracking number and Open shipment). One column, two from 80rem.
@@ -109,7 +108,7 @@ fn label_state(p: Pilot, status: &str) -> &str {
     }
 }
 
-/// The buyer's list (`FulfillmentShipmentListPage`).
+/// The buyer's list.
 #[component(css = ShipmentPage)]
 pub fn ShipmentList<'a>(t: ShipmentsMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
     let shipments = &screen.shipments.items;
@@ -268,7 +267,7 @@ fn tracking_page(s: &ShipmentDetail) -> Option<String> {
     })
 }
 
-/// The shipment's page (`FulfillmentShipmentDetailPage`).
+/// The shipment's page.
 #[component(css)]
 pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a ShipmentScreen) -> impl Render {
     let s = &screen.shipment;

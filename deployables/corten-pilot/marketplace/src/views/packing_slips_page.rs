@@ -1,5 +1,4 @@
-//! Packing slips to print, after Fulfillment's `packing-slip-page.tsx` and the design system's
-//! `PackingSlipPrintDocument`: the toolbar (Seller, Packing slips, how many are ready, the format
+//! Packing slips to print: the toolbar (Seller, Packing slips, how many are ready, the format
 //! chooser and Print), then a slip per shipment: its order and shipment references, Ship to and
 //! Ship from, and its items with no prices.
 //!

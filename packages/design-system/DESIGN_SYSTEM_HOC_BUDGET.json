@@ -72,23 +72,12 @@
     "packages/design-system/src/components/data-display/index.ts": 0,
     "packages/design-system/src/components/data-display/key-value-list.tsx": 4,
     "packages/design-system/src/components/data-display/local-date-time.tsx": 0,
-    "packages/design-system/src/components/data-display/operational-workflow/address-block.tsx": 1,
-    "packages/design-system/src/components/data-display/operational-workflow/checklist-card.tsx": 1,
     "packages/design-system/src/components/data-display/operational-workflow/connection-status-indicator.tsx": 1,
     "packages/design-system/src/components/data-display/operational-workflow/index.ts": 0,
-    "packages/design-system/src/components/data-display/operational-workflow/operational-lock-banner.tsx": 0,
     "packages/design-system/src/components/data-display/operational-workflow/operational-status-banner.tsx": 0,
-    "packages/design-system/src/components/data-display/operational-workflow/quantity-checklist-control.tsx": 2,
-    "packages/design-system/src/components/data-display/operational-workflow/sticky-task-footer.tsx": 1,
-    "packages/design-system/src/components/data-display/operational-workflow/task-line-item.tsx": 8,
-    "packages/design-system/src/components/data-display/operational-workflow/task-progress.tsx": 1,
-    "packages/design-system/src/components/data-display/operational-workflow/task-reference.tsx": 3,
-    "packages/design-system/src/components/data-display/operational-workflow/task-scan-input.tsx": 1,
-    "packages/design-system/src/components/data-display/operational-workflow/task-summary.tsx": 4,
     "packages/design-system/src/components/data-display/operational-workflow/workflow-action-bar.tsx": 0,
     "packages/design-system/src/components/data-display/operational-workflow/workflow-module.tsx": 0,
     "packages/design-system/src/components/data-display/operational-workflow/workflow-readiness-checklist.tsx": 2,
-    "packages/design-system/src/components/data-display/operational-workflow/workstation-layout.tsx": 3,
     "packages/design-system/src/components/data-display/product-media.tsx": 1,
     "packages/design-system/src/components/data-display/product-options.tsx": 5,
     "packages/design-system/src/components/data-display/stat.tsx": 6,
@@ -140,7 +129,6 @@
     "packages/design-system/src/components/forms/tag-input.tsx": 4,
     "packages/design-system/src/components/forms/text-input.tsx": 2,
     "packages/design-system/src/components/forms/textarea.tsx": 1,
-    "packages/design-system/src/components/forms/validation-summary.tsx": 8,
-    "packages/design-system/src/components/print/index.ts": 0
+    "packages/design-system/src/components/forms/validation-summary.tsx": 8
   }
 }

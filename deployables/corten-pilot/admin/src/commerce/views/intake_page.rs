@@ -133,7 +133,7 @@ fn Photos<'a>(label: &'a str, description: &'a str) -> impl Render {
     }
 }
 
-/// The scanned package's facts (`TaskSummary`).
+/// The scanned package's facts.
 #[component(css = IntakePage)]
 fn Summary<'a>(t: Com, shipment: &'a Shipment) -> impl Render {
     let intake = shipment.intake();

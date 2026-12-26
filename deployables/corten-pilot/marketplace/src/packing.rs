@@ -6,9 +6,8 @@
 //! Each write carries its attempt (the form's `SubmitKey`), sent as the `Idempotency-Key` the
 //! Fulfillment API applies once and answers again with its first result. A refusal asks the API
 //! what came of the attempt (`mutation-recovery`): one it applied before is applied. The page's
-//! script remembers an attempt before it is sent, as marketplace's `ShipmentMutationBoundary` does,
-//! and a page that finds one it does not settle asks the API about it (`check`); while the API
-//! cannot say, the page's writes are off.
+//! script remembers an attempt before it is sent, and a page that finds one it does not settle asks
+//! the API about it (`check`); while the API cannot say, the page's writes are off.
 //!
 //! | Route | Answers |
 //! |---|---|

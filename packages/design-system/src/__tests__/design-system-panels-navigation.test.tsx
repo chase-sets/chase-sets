@@ -26,26 +26,15 @@ import {
   ResponsiveActionMenu,
   Sidebar,
   StickyCtaBar,
-  StickyTaskFooter,
   Tabs,
-  TaskLineItem,
-  TaskProgress,
-  TaskSummary,
   WorkflowActionBar,
   WorkflowModule,
   WorkflowReadinessChecklist,
-  AddressBlock,
-  ChecklistCard,
-  OperationalLockBanner,
-  WorkstationLayout,
-  QuantityChecklistControl,
   MarketplaceEmptyState,
   MarketplaceStatusTimeline,
   MarketplaceTemplateGallery,
   MessageThreadPreview,
   OfferCard,
-  TaskReference,
-  TaskScanInput,
   ProductMediaModule,
   ResponsiveEditSheet,
   ReferenceInfoDialog,
@@ -322,69 +311,6 @@ describe("design system panels, navigation, and shells", () => {
     expect(markup).toContain("Edit cart");
   });
 
-  it("renders operational workstation patterns for task completion flows", () => {
-    const markup = renderToString(
-      <WorkstationLayout
-        secondaryTitle="Shipment details"
-        secondary={
-          <div>
-            <TaskSummary
-              title="Fulfillment summary"
-              items={[
-                { label: "Status", value: "Packing" },
-                { label: "Items", value: "1 item across 1 line" },
-              ]}
-            />
-            <AddressBlock title="Ship to" lines={["Buyer", "2 Market St", "Chicago, IL 60601"]} copyValue="Buyer" />
-          </div>
-        }
-        primary={
-          <div>
-            <OperationalLockBanner title="Order changes locked while packing" description="Started today." />
-            <TaskScanInput
-              label="Scan or search"
-              value=""
-              buttonLabel="Confirm"
-              onValueChange={() => undefined}
-              onSubmit={() => undefined}
-              placeholder="Line, order line, product, or title"
-            />
-            <ChecklistCard
-              title="Item checklist"
-              progress={<TaskProgress label="1 of 1 checked" value={100} valueLabel="100%" tone="success" />}
-            >
-              <TaskLineItem
-                title="Charizard"
-                subtitle="Base Set"
-                quantity={1}
-                quantityControl={
-                  <QuantityChecklistControl
-                    value={1}
-                    total={1}
-                    decreaseLabel="Decrease packed quantity"
-                    increaseLabel="Increase packed quantity"
-                  />
-                }
-                checked
-                checkboxLabel="Packed 1 x Charizard"
-                reference={<TaskReference label="Order" value="oli_1" displayValue="OLI_1" />}
-              />
-            </ChecklistCard>
-            <StickyTaskFooter summary="1 of 1 checked">
-              <Button>Finish packing</Button>
-            </StickyTaskFooter>
-          </div>
-        }
-      />,
-    );
-
-    expect(markup).toContain("lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)]");
-    expect(markup).toContain("Order changes locked while packing");
-    expect(markup).toContain("Packed 1 x Charizard");
-    expect(markup).toContain("Line, order line, product, or title");
-    expect(markup).toContain("bottom-[calc(4.75rem+env(safe-area-inset-bottom))]");
-  });
-
   it("renders dense workflow modules with status, actions, and readiness checks", () => {
     const markup = renderToString(
       <WorkflowModule
@@ -408,7 +334,7 @@ describe("design system panels, navigation, and shells", () => {
               status: "passed",
               statusLabel: "Passed",
               description: "All required fixture flows include sample payloads.",
-              meta: <TaskReference label="Profile" value="profile_tcgdx" displayValue="TCGdx" />,
+              meta: <Badge>TCGdx</Badge>,
             },
             {
               key: "migration",

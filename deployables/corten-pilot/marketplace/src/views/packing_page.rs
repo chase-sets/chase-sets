@@ -1,4 +1,4 @@
-//! Packing a shipment, after Fulfillment's `shipment-packing-page.tsx`: the heading, the three
+//! Packing a shipment: the heading, the three
 //! steps, what the last write did, the stage's banner (start, the packing lock, packed), then the
 //! item checklist (the scan, each line with its count and controls) beside the shipment's details
 //! (its summary, where it goes, the packing slip), and while packing the footer that finishes it.
@@ -123,7 +123,7 @@ fn counted(s: &ShipmentDetail) -> (u64, bool) {
     (packed, s.lines.iter().all(|line| line.packed() >= line.quantity))
 }
 
-/// The packing page (`FulfillmentShipmentPackingPage`), or while the shipment is catching up with
+/// The packing page, or while the shipment is catching up with
 /// a write, the route's pending page.
 #[component(css)]
 pub fn PackingPage<'a>(
@@ -393,7 +393,7 @@ pub(super) fn WriteForm<'a, A: AttrValue, C: Render>(
     }
 }
 
-/// "{checked} of {total} items packed", as a bar (`TaskProgress`); once packed, all of them.
+/// "{checked} of {total} items packed", as a bar; once packed, all of them.
 #[component(css = PackingPage)]
 fn Progress<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Patch {
     let at = stage(s);
@@ -420,7 +420,7 @@ fn Progress<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Patch {
     }
 }
 
-/// Scan or search (`TaskScanInput`): one more packed of the line it names.
+/// Scan or search: one more packed of the line it names.
 #[component(css = PackingPage)]
 fn Scan<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: &'a PackingScreen, enabled: bool) -> impl Patch {
     let f = ScanInput::FIELDS;
@@ -600,7 +600,7 @@ fn ReferenceRow<'a, I: Id + Copy>(t: ShipmentsMsg, p: Pilot, label: &'a str, val
     }
 }
 
-/// The footer while packing (`StickyTaskFooter`): how many are packed, what Finish waits for, the
+/// The footer while packing: how many are packed, what Finish waits for, the
 /// packing slip, the package count and Finish packing, off until every line is packed.
 #[component(css = PackingPage)]
 fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a ShipmentDetail, enabled: bool) -> impl Patch {

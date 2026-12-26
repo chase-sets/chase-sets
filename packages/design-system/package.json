@@ -52,7 +52,6 @@
     "./number-field": "./src/components/forms/number-field.tsx",
     "./pagination": "./src/components/actions/pagination.tsx",
     "./popover": "./src/components/feedback/popover.tsx",
-    "./print": "./src/components/print/index.ts",
     "./product-options": "./src/components/data-display/product-options.tsx",
     "./product-selection-fields": "./src/components/forms/product-selection-fields.tsx",
     "./react-router": "./src/components/forms/router-form.tsx",

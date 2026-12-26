@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -11,10 +11,8 @@ import {
   EmptyState,
   FileDropzone,
   OperationalStatusBanner,
-  PackingSlipPrintDocument,
   Pagination,
   Timeline,
-  packingSlipPrintStyles,
   useMediaQuery,
 } from "../index";
 import { minWidthQuery } from "../theme/tokens";
@@ -73,28 +71,6 @@ function installMatchMedia(matches: boolean) {
     },
   };
 }
-
-const packingSlipToolbar = {
-  eyebrow: "Fulfillment",
-  title: "Print packing slips",
-  description: "Batch ready shipments for packing.",
-  formatLabel: "Format",
-  format: "thermal-4x6" as const,
-  letterLabel: "Letter",
-  thermalLabel: "Thermal 4 x 6",
-  changeFormatLabel: "Change format",
-  printLabel: "Print labels",
-  shipmentIds: ["ship_123", "ship_456"],
-};
-
-const packingSlipLabels = {
-  packingSlip: "Packing slip",
-  order: "Order",
-  item: "Item",
-  product: "Product",
-  quantity: "Qty",
-  standardProduct: "Standard product",
-};
 
 describe("root export coverage smoke tests", () => {
   it("renders Breadcrumbs from the root export with current-page semantics", () => {
@@ -257,65 +233,6 @@ describe("root export coverage smoke tests", () => {
 
     rerender(<ConnectionStatusIndicator status="connecting" liveLabel="Live" connectingLabel="Connecting…" />);
     expect(screen.getByText("Connecting…")).toBeTruthy();
-  });
-
-  it("renders PackingSlipPrintDocument and format-specific print styles", async () => {
-    const print = vi.fn();
-    const previousPrint = globalThis.print;
-
-    Object.defineProperty(globalThis, "print", {
-      configurable: true,
-      writable: true,
-      value: print,
-    });
-
-    try {
-      const { container } = render(
-        <PackingSlipPrintDocument
-          format="thermal-4x6"
-          toolbar={packingSlipToolbar}
-          labels={packingSlipLabels}
-          slips={[
-            {
-              id: "ship_123",
-              orderReference: "order_789",
-              referenceLabel: "Shipment",
-              referenceValue: "ship_123",
-              shipToTitle: "Ship to",
-              shipToLines: ["Avery Buyer", "100 Market St"],
-              shipFromTitle: "Ship from",
-              shipFromLines: ["Chase Sets", "200 Seller Ave"],
-              itemsTitle: "Items",
-              lines: [
-                {
-                  id: "line_1",
-                  title: "Base Set Charizard",
-                  subtitle: "Near mint",
-                  quantity: "1",
-                },
-              ],
-              footer: "Thanks for buying on Chase Sets.",
-            },
-          ]}
-        />,
-      );
-
-      expect(packingSlipPrintStyles("thermal-4x6")).toContain("size: 4in 6in");
-      expect(container.querySelector('[data-format="thermal-4x6"]')).toBeTruthy();
-      expect(screen.getByRole("heading", { name: "Packing slip" })).toBeTruthy();
-      expect(screen.getByText(/order_789/)).toBeTruthy();
-      expect(screen.getByText("Base Set Charizard")).toBeTruthy();
-
-      fireEvent.click(screen.getByRole("button", { name: "Print labels" }));
-
-      expect(print).toHaveBeenCalledTimes(1);
-    } finally {
-      Object.defineProperty(globalThis, "print", {
-        configurable: true,
-        writable: true,
-        value: previousPrint,
-      });
-    }
   });
 
   it("updates useMediaQuery consumers when matchMedia changes", async () => {

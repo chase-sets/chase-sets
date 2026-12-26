@@ -1,4 +1,4 @@
-/* The seller's command center (Fulfillment's fulfillment-command-center-page.tsx). The cards are a
+/* The seller's command center. The cards are a
    column on a phone and fill the width beside each other from 48rem. Every control is at least
    2.75rem tall, and long references and notes wrap instead of widening the page. */
 .page {

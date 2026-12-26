@@ -220,7 +220,7 @@ The core rule is:
 
 ## Operational Workflows
 
-Use [Operational Workflow Patterns](./OPERATIONAL_WORKFLOWS.md) for task-focused account workstations such as shipment packing. These patterns cover `WorkstationLayout`, task progress, scan-first inputs, quantity-aware line items, operational locks, sticky task footers, and copyable references. Operational banners explain workflow control and must stay separate from marketplace trust or conversion banners.
+Use [Operational Workflow Patterns](./OPERATIONAL_WORKFLOWS.md) for dense admin modules and readiness checklists. Operational banners explain workflow control and must stay separate from marketplace trust or conversion banners.
 
 Use [Dense Admin Workbench Pattern](./DENSE_ADMIN_WORKBENCH.md) for rebuilt admin control planes where a primary operational path needs supporting detours, dense review queues, selected-record actions, evidence side sheets, and fail-closed blocker states.
 

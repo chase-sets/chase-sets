@@ -37,7 +37,7 @@ fn size(t: Gro, value: &str) -> String {
     }
 }
 
-/// Progress toward a goal (`TaskProgress`): its label, a native progress bar and "{count} of {goal}".
+/// Progress toward a goal: its label, a native progress bar and "{count} of {goal}".
 #[component(css = CampaignPage)]
 fn Progress<'a>(t: Gro, label: &'a str, count: u64, goal: u64, met: bool) -> impl Render {
     html! {

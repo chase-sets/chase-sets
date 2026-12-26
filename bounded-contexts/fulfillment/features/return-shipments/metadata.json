@@ -88,7 +88,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/fulfillment/features/return-shipments/api/client.ts:POST Hf450f96a7d7f#1",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /:returnShipmentId/complete",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /:returnShipmentId/corrections",
         "api-route:bounded-contexts/fulfillment/features/return-shipments/api/route.ts:POST /evidence",
