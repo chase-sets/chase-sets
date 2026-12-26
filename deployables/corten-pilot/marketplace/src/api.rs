@@ -2192,6 +2192,9 @@ pub struct CheckoutSession {
     /// When the buyer cancelled it; a cancelled session is final.
     #[serde(default)]
     pub cancelled_at: Option<String>,
+    /// The stock Pay now held for it, which a purchase it did not finish leaves held for a while.
+    #[serde(default)]
+    pub checkout_reservations: Vec<HeldStock>,
     /// Where a support reference comes from (`buyCheckoutSupportReference`).
     #[serde(default)]
     pub split_group_handoff: Option<serde_json::Value>,
@@ -2205,6 +2208,13 @@ pub struct CheckoutSession {
     /// orders recorded before it was kept (`order_acknowledged_material_changes`).
     #[serde(default)]
     pub order_acknowledged_material_changes: Option<bool>,
+}
+
+/// Stock held for a session's line: `active` until it is released or an order takes it.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct HeldStock {
+    pub status: String,
 }
 
 /// The address a session keeps (`CheckoutShippingAddressInput`), and the one a write sends.
@@ -2559,6 +2569,9 @@ pub trait CheckoutSessions {
         body: &ConfirmBody,
         client: Option<corten::ClientIp>,
     ) -> Result<(Confirmed, Option<Receipt>), ConfirmRefusal>;
+    /// Cancel a session that ordered nothing, which releases the stock it holds
+    /// (`POST /account/checkout-sessions/{id}/cancel`). Sent again it changes nothing.
+    async fn cancel_checkout(&self, id: &str) -> Result<Option<Receipt>, ApiError>;
     /// A started payment's amount and status (`GET /account/checkout-payment-summaries/{id}`).
     async fn checkout_payment_summary(&self, payment: &str) -> Result<PaymentSummary, ApiError>;
     /// Whether Payments recorded a payment for the session (`getCheckoutPaymentStart`).
@@ -2655,6 +2668,10 @@ impl CheckoutSessions for Caller<'_> {
         session_write(self, id, "fulfillment-preview", body).await
     }
 
+    async fn cancel_checkout(&self, id: &str) -> Result<Option<Receipt>, ApiError> {
+        session_write(self, id, "cancel", serde_json::json!({})).await
+    }
+
     async fn confirm_checkout(
         &self,
         id: &str,
@@ -2686,21 +2703,33 @@ impl CheckoutSessions for Caller<'_> {
             (StatusCode::CONFLICT, Some("payment_quote_required" | "fee_quote_stale")) => quote_refresh_receipt(&body),
             _ => None,
         };
-        Err(ConfirmRefusal { error: ApiError::Status { status, code, message }, started })
+        let short = serde_json::from_value(body["unavailableLines"].clone()).unwrap_or_default();
+        Err(ConfirmRefusal { error: ApiError::Status { status, code, message }, started, short })
     }
 }
 
 /// Why Pay now started nothing: the API's refusal, and for `payment_start_pending` or a quote
-/// refresh the receipt of the writes Confirm made before it stopped (a guest's choices among them).
+/// refresh the receipt of the writes Confirm made before it stopped (a guest's choices among them),
+/// and for `checkout_reservation_unavailable` the lines whose seller no longer has enough stock.
 #[derive(Debug)]
 pub struct ConfirmRefusal {
     pub error: ApiError,
     pub started: Option<Receipt>,
+    pub short: Vec<ShortLine>,
+}
+
+/// A line Checkout could not hold stock for (`unavailableLines`). Its `reason` always says another
+/// buyer reserved it, but Inventory only knows there is not enough left, so it is not read.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShortLine {
+    pub line_key: String,
+    pub item_title: String,
 }
 
 impl From<ApiError> for ConfirmRefusal {
     fn from(error: ApiError) -> Self {
-        ConfirmRefusal { error, started: None }
+        ConfirmRefusal { error, started: None, short: Vec::new() }
     }
 }
 

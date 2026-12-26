@@ -682,6 +682,15 @@
     "fee": "Marketplace Checkout Fee",
     "wallet_used": "Wallet balance used"
   },
+  "checkout": {
+    "short_title": "Not enough left in stock",
+    "short_cart": "You haven’t been charged and nothing was ordered. Fix this in your cart, then check out again.",
+    "short_buy_now": "You haven’t been charged and nothing was ordered. Another listing may still have it.",
+    "listing_gone": "This listing can’t be bought right now",
+    "listing_gone_text": "You haven’t been charged. Another listing may still have it.",
+    "find_another": "Find another listing",
+    "cancelled_text": "Nothing was ordered or charged. Other buyers can get any items that were held for you."
+  },
   "listing": {
     "price": "Price",
     "buying_options": "Buying options",
