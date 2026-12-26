@@ -4,6 +4,12 @@ What a bounded context gives the native platform API: a `Mount` with its rules a
 `Answers` with the handlers. The host in `deployables/platform-api/native` does the rest. A
 context's crate depends on this one and on no web framework, and the host depends on the context.
 
+A rule with a parameter also matches the fixed paths beside it: `/payouts/{id}` takes
+`/payouts/forecast`. `Mount::relayed` names the ones the context does not answer. The host looks
+there before all rules, so an entry wins over the most specific of them. An entry may have
+parameters, and one for `GET` counts for `HEAD` too. A request that no rule matches is relayed
+without an entry.
+
 When a handler runs, the host has already:
 
 1. Matched the request to one `Rule`.
