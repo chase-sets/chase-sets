@@ -941,7 +941,14 @@ async function panels(width, theme) {
     if (name === "listing") await foldedChange(page);
     if (name === "create") await stockChoices(page);
     if (name === "sell-list-photos") await openAround(page.locator('input[name="listingPhoto"]').first());
-    await audit(page, page.locator("main"), theme);
+    // An open dialog covers the rest of the page: once it has faded in, it is what there is to read and press.
+    const dialog = page.locator("dialog:modal");
+    const region = (await dialog.count()) > 0 ? dialog : page.locator("main");
+    if (region === dialog)
+      await dialog.evaluate((el) =>
+        Promise.allSettled(el.getAnimations({ subtree: true }).map((change) => change.finished)),
+      );
+    await audit(page, region, theme);
     if (heading) {
       const target = page
         .getByRole("heading", { name: heading })
@@ -954,7 +961,7 @@ async function panels(width, theme) {
     }
     await capture(page, name, theme);
     if (width >= 1024) {
-      const faint = await unreadableWhenHovered(page, page.locator("main"));
+      const faint = await unreadableWhenHovered(page, region);
       assert.deepEqual(faint, [], `${name} buttons read while a pointer is over them`);
     }
   }

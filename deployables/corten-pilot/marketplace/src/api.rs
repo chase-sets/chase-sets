@@ -9097,7 +9097,6 @@ pub struct PayoutReadiness {
     /// The provider's reason the account is disabled (Stripe's `requirements.disabled_reason`).
     pub disabled_reason: Option<String>,
     pub requirements_deadline: Option<String>,
-    pub provider_reference: Option<String>,
     /// `not-started`, `pending` or `complete`.
     pub onboarding_status: String,
     /// `inactive`, `pending` or `active`.
