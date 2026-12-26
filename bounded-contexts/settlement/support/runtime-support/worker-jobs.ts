@@ -73,6 +73,8 @@ export function createSettlementAccountLinkageCloserRunners({
 }
 
 const SUPPORT_HOLD_PROJECTION = "settlement-support-hold-projection";
+/** A projection that is only catching up is current again well before this many passes in a row. */
+const HELD_PASSES_BEFORE_WARNING = 3;
 
 /**
  * Why seller funds must stay pending, or null when every recorded hold is known. The release reads the holds this
@@ -121,6 +123,7 @@ export function createSettlementSellerFundsReleaseRunners({
   const settlement = services.settlement as SettlementServices | undefined;
   const runners: WorkerRunner[] = [];
   if (settlement && input.sellerFundsReleaseIntervalMs) {
+    let heldPasses = 0;
     runners.push(
       createScheduledJobRunner(
         "settlement.seller-funds-release",
@@ -129,12 +132,15 @@ export function createSettlementSellerFundsReleaseRunners({
         async () => {
           const held = await readSellerFundsHoldReason(runtime);
           if (held !== null) {
-            logger.info("Seller funds release held: the support hold projection is not current.", {
+            heldPasses += 1;
+            const level = heldPasses < HELD_PASSES_BEFORE_WARNING ? "info" : "warn";
+            logger[level]("Seller funds release held: the support hold projection is not current.", {
               type: "settlement.funds-release",
               result: { released: 0, skipped: 0, held },
             });
             return 0;
           }
+          heldPasses = 0;
           const result = await settlement.wallets.releaseMaturePendingSaleCredits(
             {
               limit: 500,

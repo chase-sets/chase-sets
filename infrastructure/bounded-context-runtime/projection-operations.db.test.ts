@@ -2289,6 +2289,15 @@ describeDb("projection operations Postgres integration", () => {
     await syncProjectionGroup(mount().projectionGroups[0]);
     await expect(backlog()).resolves.toEqual({ blockedStreamCount: 1, unappliedEventCount: "0" });
 
+    // A worker reads the same of a subscription that only the native host applies.
+    const native = createSubscriptionRunner("target", pools.target, pools.source, {
+      ...createItemsSubscription(),
+      eventTypes: ["source.item-recorded"],
+      handlers: {},
+      nativeHost: true,
+    });
+    await expect(native.readBacklog!()).resolves.toEqual({ blockedStreamCount: 1, unappliedEventCount: "0" });
+
     // Without its recovery marker the checkpoint proves nothing.
     await pools.target.query("DELETE FROM event_projection_recovery_markers");
     await expect(backlog()).resolves.toMatchObject({ unappliedEventCount: "2" });
