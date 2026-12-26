@@ -275,7 +275,12 @@ fn StampForm<'a>(t: Pilot, typed: &'a StampCost, errors: &'a Errors, action: url
     html! {
         <form id={StampFormId} method="post" action={action}>
             <FormAlert errors={errors} emphasis={AlertEmphasis::Soft} />
-            <Field id={e.id(f.amount)} label={t.earnings_stamp_label()} hint={t.earnings_stamp_hint()} error={e.message(f.amount)}>
+            <Field
+                id={e.id(f.amount)}
+                label={t.earnings_stamp_label()}
+                hint={t.earnings_stamp_hint()}
+                error={e.message(f.amount)}
+            >
                 <input
                     class={Input {}}
                     type="text"
