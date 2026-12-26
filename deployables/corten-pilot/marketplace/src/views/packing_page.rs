@@ -614,14 +614,15 @@ fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a
                 <p class={Strong}>
                     {t.packing_progress(crate::text::shipments_msg::PackingProgress { checked: packed, total: s.total_quantity })}
                 </p>
-                <p class={Muted} id="packing-finish-note">
+                // A phone's short bar still says why Finish is off.
+                <p class={(Muted, all.then_some(Wider))} id="packing-finish-note">
                     {if all { t.packing_complete_ready() } else { t.packing_complete_disabled() }}
                 </p>
             </div>
             <WriteForm p={p} viewer={viewer} id={id} action={&action} attempt={f.attempt} enabled={enabled}>
                 <div class={FooterRow}>
                     <a
-                        class={outline()}
+                        class={(outline(), Wider)}
                         href={&slip}
                         target="_blank"
                         rel="noopener"

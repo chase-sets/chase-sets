@@ -259,12 +259,14 @@ const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // category-host-sources stage projects (scripts/native-host-sources.mjs). Their sources ship in
 // the platform image.
 export const categoryHostImageCrates = Object.freeze([
+  "bounded-contexts/auth/features/agent-grants/api/revocation-recovery-runner",
   "bounded-contexts/auth/features/sessions/read-model/session-runner",
   "bounded-contexts/auth/support/auth-support/identity-account-capability-runner",
   "bounded-contexts/auth/support/auth-support/identity-account-runner",
   "bounded-contexts/auth/support/auth-support/identity-invitation-runner",
   "bounded-contexts/auth/support/auth-support/identity-membership-runner",
   "bounded-contexts/auth/support/auth-support/identity-user-runner",
+  "bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner",
   "bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner",
   "bounded-contexts/catalog/features/alias-equivalence/read-model/alias-runner",
   "bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner",
@@ -437,6 +439,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner",
   "bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner",
   "bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner",
+  "bounded-contexts/platform-operations/features/support-requests/api/evidence-cleanup-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/inventory-collision/hold-collision-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/shipment-source-runner",
   "bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner",
@@ -491,6 +494,7 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/event-core-postgres/native-reported-content",
   "infrastructure/event-core-postgres/native-review-scoring",
   "infrastructure/google-merchant/native",
+  "infrastructure/object-storage/native",
   "infrastructure/platform-policy/native-fresh-window",
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",

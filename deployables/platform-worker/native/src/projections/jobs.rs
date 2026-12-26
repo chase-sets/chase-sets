@@ -1,8 +1,10 @@
 //! The scheduled worker jobs the host can run natively, each on a socket of its
 //! own. A job is off unless the worker configures its socket together with its
-//! interval, whether its appends notify the wake relay, and the binding of every
-//! context it reads and writes.
+//! interval, which of its contexts' appends notify the wake relay, and the binding of
+//! every context it reads and writes.
 use crate::{dispatchers, durable_jobs, retention, work_signals};
+use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
+use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
 use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
@@ -35,6 +37,7 @@ use chase_sets_projection_runner::postgres::{
 };
 use chase_sets_settlement_liability_runner::postgres as liability;
 use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
+use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
 use chase_sets_support_request_page_runner::postgres::deadlines as support;
 use std::{future::Future, pin::Pin};
 
@@ -112,6 +115,7 @@ jobs! {
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
     "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;
     "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
+    "support-evidence-operation-cleanup" => evidence::run_support_evidence_cleanup, EvidenceCleanup;
     "fulfillment.return-shipment-deadline-sweep" => return_labels::run_deadline_sweep, DeadlineSweep;
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
     "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
@@ -132,6 +136,8 @@ jobs! {
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
     "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;
+    "auth.agent-grant-revocation-recovery" => revocations::run_revocation_recovery, RevocationRecovery, FURTHER;
+    "auth.agent-webhook-dispatcher" => webhooks::run_webhook_dispatch, WebhookDispatch, FURTHER;
     "auth.notification-dispatcher" => dispatchers::run_auth, Auth, FURTHER;
     "discovery.notification-dispatcher" => dispatchers::run_discovery, Discovery, FURTHER;
     "fulfillment.notification-dispatcher" => dispatchers::run_fulfillment, Fulfillment, FURTHER;
@@ -251,6 +257,26 @@ pub const SES: [&str; 6] = [
     "NATIVE_SES_SOURCE_ARN",
 ];
 
+/// The job that deletes evidence files. The worker names with it the binding that allows
+/// that, as it was declared and the deployment it was declared for (`EVIDENCE_BINDING`), and
+/// the bucket the files are in (`EVIDENCE_BUCKET`, the last of them `on` or `off`, and, for
+/// another address than the region's own at AWS, `EVIDENCE_ENDPOINT`), before its first pass.
+pub const DELETING: &str = "support-evidence-operation-cleanup";
+pub const EVIDENCE_BINDING: [&str; 4] = [
+    "NATIVE_EVIDENCE_BINDING_JSON",
+    "NATIVE_EVIDENCE_ENVIRONMENT",
+    "NATIVE_EVIDENCE_INSTANCE",
+    "NATIVE_EVIDENCE_IMPLEMENTATION",
+];
+pub const EVIDENCE_BUCKET: [&str; 5] = [
+    "NATIVE_EVIDENCE_BUCKET",
+    "NATIVE_EVIDENCE_REGION",
+    "NATIVE_EVIDENCE_ACCESS_KEY_ID",
+    "NATIVE_EVIDENCE_SECRET_ACCESS_KEY",
+    "NATIVE_EVIDENCE_PATH_STYLE",
+];
+pub const EVIDENCE_ENDPOINT: &str = "NATIVE_EVIDENCE_ENDPOINT";
+
 /// Recipients as the worker writes them: user ids joined by commas, or nothing
 /// for none.
 pub fn recipients(text: &str) -> Option<Vec<String>> {
@@ -261,10 +287,26 @@ pub fn recipients(text: &str) -> Option<Vec<String>> {
     ids.iter().all(|id| !id.is_empty()).then_some(ids)
 }
 
+/// The contexts of a job whose appends notify the wake relay, as the worker writes them:
+/// their names joined by commas, each once, or `off` for none.
+pub fn wakes(job: &HostedJob, text: &str) -> Option<Vec<&'static str>> {
+    let mut named = Vec::new();
+    if text != "off" {
+        for name in text.split(',') {
+            let context = job.contexts().find(|context| *context == name)?;
+            if named.contains(&context) {
+                return None;
+            }
+            named.push(context);
+        }
+    }
+    Some(named)
+}
+
 /// The environment variable that carries one of a job's settings: its socket
-/// (`SOCKET`), its interval (`INTERVAL_MS`), whether its appends notify the wake
-/// relay (`WAKES`, `on` or `off`) or whom it addresses (`RECIPIENTS`). A lane of
-/// durable work is named as its incumbent runner is, `job:<workflow>.lane-<n>`.
+/// (`SOCKET`), its interval (`INTERVAL_MS`), which of its contexts' appends notify the
+/// wake relay (`WAKES`) or whom it addresses (`RECIPIENTS`). A lane of durable work is
+/// named as its incumbent runner is, `job:<workflow>.lane-<n>`.
 pub fn variable(name: &str, setting: &str) -> String {
     format!(
         "NATIVE_JOB_{}_{setting}",
