@@ -1281,24 +1281,27 @@ const riskPaymentFields = [
   "liability_shift_recorded_at",
 ] as const satisfies readonly (keyof PaymentDetailRow)[];
 
-export type BuyerPaymentRow = Omit<PaymentDetailRow, (typeof sellerPaymentFields | typeof riskPaymentFields)[number]> &
-  Readonly<{
-    processor_publishable_key: string | null;
-    provider_events: readonly PaymentProviderEventRow[];
-  }>;
+type PaymentAnswerFields = Readonly<{
+  processor_publishable_key: string | null;
+  provider_events: readonly PaymentProviderEventRow[];
+}>;
 
-function withoutFields<Payment extends BuyerPaymentRow>(payment: Payment, fields: readonly string[]) {
+export type StartedPaymentRow = Omit<PaymentDetailRow, (typeof riskPaymentFields)[number]> & PaymentAnswerFields;
+
+export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]>;
+
+function withoutFields(payment: object, fields: readonly string[]) {
   return Object.fromEntries(Object.entries(payment).filter(([field]) => !fields.includes(field)));
 }
 
 /** A payment as its buyer reads it, without the seller's money and our own risk checks. */
-export function buyerPayment(payment: BuyerPaymentRow): BuyerPaymentRow {
+export function buyerPayment(payment: BuyerPaymentRow) {
   return withoutFields(payment, [...sellerPaymentFields, ...riskPaymentFields]) as BuyerPaymentRow;
 }
 
 /** A payment as its start answers it. An earlier release of Checkout still requires the seller's money here. */
-export function startedPayment(payment: BuyerPaymentRow) {
-  return withoutFields(payment, riskPaymentFields);
+export function startedPayment(payment: StartedPaymentRow) {
+  return withoutFields(payment, riskPaymentFields) as StartedPaymentRow;
 }
 
 export type PaymentServices = Readonly<{

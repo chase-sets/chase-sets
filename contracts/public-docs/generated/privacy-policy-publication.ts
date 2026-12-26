@@ -12,6 +12,6 @@ export const publicPrivacyPolicyPublicationRecord = {
   counselApprovalReference: null,
   rolloutJurisdictionsOrProductLimits: [],
   launchRequired: true,
-  contentFingerprint: "sha256:f67e1b447f22043606292ca77f0c93ea04a2710c317a6cd9f00db719dfcdbaf8",
+  contentFingerprint: "sha256:526c75a98de954c191c7d5fb12fd3efe27d82e7961e4de0f30ecb80d8e5adcc7",
   consentActivatable: false,
 } as const satisfies PublicPolicyPublicationRecord<"privacy-policy">;
