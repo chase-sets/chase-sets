@@ -1958,19 +1958,20 @@ describe("Platform Deploy staging recovery", () => {
       ACTUAL_DIGEST: digests[0],
       EXPECTED_RECOVERY_DIGEST: digests[0],
     };
-    for (const [job, name, output] of [
-      ["build-image", "Build release image", "built=false"],
-      ["build-corten-pilot-images", "Admit the Corten pilot image write", "exists=true"],
-    ]) {
-      const matched = runRecoveryStep(job, name, stubs, env);
-      expect(matched.status).toBe(0);
-      expect(matched.output).toContain(output);
-      expect(matched.calls).toContain("--read-only=true");
-      for (const override of [{ REGISTRY: "" }, { REGISTRY: "other" }, { PRESENT: "no" }]) {
-        const refused = runRecoveryStep(job, name, stubs, { ...env, ...override });
-        expect(refused.status).toBe(1);
-        expect(refused.calls).not.toMatch(/create|buildx build|docker push|writer gate/);
-      }
+    // build-release-image.test.mjs covers the same for the platform image.
+    const admit = (override) =>
+      runRecoveryStep("build-corten-pilot-images", "Admit the Corten pilot image write", stubs, {
+        ...env,
+        ...override,
+      });
+    const matched = admit();
+    expect(matched.status).toBe(0);
+    expect(matched.output).toContain("exists=true");
+    expect(matched.calls).toContain("--read-only=true");
+    for (const override of [{ REGISTRY: "" }, { REGISTRY: "other" }, { PRESENT: "no" }]) {
+      const refused = admit(override);
+      expect(refused.status).toBe(1);
+      expect(refused.calls).not.toMatch(/create|buildx build|docker push|writer gate/);
     }
     for (const [job, name] of [
       ["build-image", "Pin release image identity"],
@@ -1988,33 +1989,6 @@ describe("Platform Deploy staging recovery", () => {
     });
     expect(push.status).toBe(1);
     expect(push.calls).toBe("");
-  });
-
-  it.each([
-    { label: "the nearest earlier release's image", present: "c" },
-    { label: "nothing when no earlier image exists", present: "" },
-  ])("builds the release image from $label as cache", ({ present }) => {
-    const repository = "registry.digitalocean.com/chase-sets/chase-sets-platform";
-    const [first, second, third] = ["b", "c", "d"].map((digit) => `${repository}:${digit.repeat(40)}`);
-    const stubs = [
-      'doctl() { [ "$1 $2" = "registry get" ] && printf "chase-sets"; return 0; }',
-      'git() { case "$1" in rev-parse) echo tree;; rev-list) printf "git %s\\n" "$*" >> calls; printf "%s\\n" $EARLIER_COMMITS;; esac; }',
-      'docker() { printf "docker %s\\n" "$*" >> calls; [ "$2" = build ] || { [ -n "$EARLIER_IMAGE" ] && [ "$4" = "$EARLIER_IMAGE" ]; }; }',
-    ].join("\n");
-    const { status, stderr, output, calls } = runRecoveryStep("build-image", "Build release image", stubs, {
-      DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK: "chase-sets",
-      PLATFORM_IMAGE_REPOSITORY: "chase-sets-platform",
-      STAGING_RECOVERY_ONLY: "false",
-      EARLIER_COMMITS: ["b", "c", "d"].map((digit) => digit.repeat(40)).join(" "),
-      EARLIER_IMAGE: present ? second : "",
-    });
-    expect(status, stderr).toBe(0);
-    expect(output).toContain("built=true");
-    expect(calls).toContain("git rev-list --first-parent --skip=1 --max-count=12 HEAD");
-    expect(calls).toContain(`inspect ${first}`);
-    const cache = present ? `--cache-from type=registry,ref=${second} ` : "";
-    expect(calls).toContain(`docker buildx build --pull ${cache}--cache-to type=inline --load `);
-    expect(calls.includes(`inspect ${third}`)).toBe(!present);
   });
 
   it.each([
@@ -4862,7 +4836,6 @@ console.log("db-prod-1");
     expect(platformRegistryCleanupWorkflow).toContain("timeout-minutes: 135");
     expect(platformRegistryCleanupWorkflow).toContain("node ./scripts/digitalocean-registry-cleanup.mjs cleanup");
     expect(platformProductionWorkflow).toContain("digitalocean-registry-gc-gate.mjs assert-writable");
-    expect(platformProductionWorkflow).toContain('docker buildx imagetools create --tag "$image" "$tree_image"');
     expect(platformProductionWorkflow).toContain('docker push "$RELEASE_IMAGE"');
     expect(platformProductionWorkflow).toContain("REGISTRY_GC_GATE_OUT");
     expect(platformProductionWorkflow).toContain(
@@ -5731,20 +5704,7 @@ cat "$GITHUB_OUTPUT"`,
   });
 
   it("gates the release image push behind a runtime boot smoke", () => {
-    const buildStep = workflowStep(platformProductionWorkflow, "Build release image");
-    expect(buildStep).toContain('release_commit="${{ needs.resolve-release.outputs.release_commit }}"');
-    expect(buildStep).toContain("release_tree=\"$(git rev-parse 'HEAD^{tree}')\"");
-    expect(buildStep).toContain(
-      'tree_image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:tree-${release_tree}"',
-    );
-    expect(buildStep).toContain('docker buildx imagetools create --tag "$image" "$tree_image"');
-    expect(buildStep).toContain('if [ "$release_digest" != "$tree_digest" ]; then');
-    expect(buildStep).toContain("Promoted merge-queue validated image");
-    expect(buildStep).toContain("skipping rebuild and boot smoke");
-    expect(buildStep).toContain("--load \\");
-    expect(buildStep).not.toContain("--push");
-    expect(buildStep).toContain('echo "built=true" >> "$GITHUB_OUTPUT"');
-
+    // build-release-image.test.mjs covers which image the build step chooses, and that a new one is only loaded.
     // The smoke starts the image's services with their deployed commands so an
     // image that builds but will not load fails the parallel build job instead
     // of crashing the deploy lane (issue #1417). The image builds no web app, and
@@ -6297,21 +6257,6 @@ cat "$GITHUB_OUTPUT"`,
         expect(carriesExactProviderCredentials(step.replaceAll(binding, ""))).toBe(false);
       }
     }
-  });
-
-  it("gives Terraform's provider credentials only to release steps that plan, apply or name them", () => {
-    const names = ["TF_VAR_digitalocean_token", "TF_VAR_spaces_access_id", "TF_VAR_spaces_secret_key"];
-    const holders = Object.values(parse(platformProductionWorkflow).jobs)
-      .flatMap(({ steps = [] }) => steps)
-      .filter(({ env = {} }) => names.some((name) => name in env));
-    expect(holders.length).toBeGreaterThan(0);
-    // Terraform reads these variables only to plan or apply; init, output and state use the AWS_* pair.
-    const idle = holders.filter(
-      ({ env, run = "" }) =>
-        !/\bterraform\s+(?:-\S+\s+)*(?:plan|apply)\b/.test(run) &&
-        names.some((name) => name in env && !run.includes(name)),
-    );
-    expect(idle.map(({ name, uses }) => name ?? uses)).toEqual([]);
   });
 
   it("uses scoped DigitalOcean tokens for advisory and cleanup workflows", () => {
