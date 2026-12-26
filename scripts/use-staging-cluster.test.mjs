@@ -91,8 +91,11 @@ describe("staging cluster lookup in workflows", () => {
           /resolve-release-commit\.mjs[^;]*--checkout true|git checkout --detach "\$release_commit"/i.test(step.run),
         );
         const fromWorkflowCommit = steps[lookup].run !== "./scripts/use-staging-cluster.sh";
-        if (fromWorkflowCommit) expect(steps[lookup].run, name).toContain(extractsWorkflowScript);
-        else if (otherRelease !== -1) expect(otherRelease, name).toBeGreaterThan(lookup);
+        if (fromWorkflowCommit) {
+          expect(steps[lookup].run, name).toContain(extractsWorkflowScript);
+          const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+          expect(checkout?.with?.["fetch-depth"], `${name} needs the workflow's commit`).toBe(0);
+        } else if (otherRelease !== -1) expect(otherRelease, name).toBeGreaterThan(lookup);
         const notes = [
           steps.some((step) => step.uses?.startsWith("hashicorp/setup-terraform@")) && "keeps Terraform",
           otherRelease !== -1 && (fromWorkflowCommit ? "after checking out a release" : "then checks out a release"),
