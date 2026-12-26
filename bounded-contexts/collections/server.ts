@@ -27,8 +27,3 @@ export type {
 } from "./features/saved-lists/api/discovery-contracts";
 export type { SavedListProductSelection } from "./features/saved-lists/domain/contracts";
 export type { RecentSavedList } from "./features/saved-lists/read-model/picker-queries";
-export {
-  appendAnonymousSavedListCookie,
-  ensureAnonymousSavedListOwnerId,
-  readAnonymousSavedListOwnerId,
-} from "./features/saved-lists/api/anonymous-cookie";

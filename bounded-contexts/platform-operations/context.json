@@ -1326,7 +1326,7 @@
       "purpose": "Own platform-feedback behavior, read models, UI contracts, and admin review surfaces.",
       "expectedConsumers": [
         "Internal platform-operations module composition",
-        "Marketplace contextual feedback prompts"
+        "Admin web route contribution"
       ]
     },
     "policy-console": {
