@@ -5,8 +5,11 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::callout::Callout;
 use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    callout::Callout,
+    heading::{PageTitle, PartTitle},
+};
 
 use crate::{
     providers::{Connection, Section, Snapshot},
@@ -106,7 +109,7 @@ fn Part<'a>(o: Ops, req: &'a Req, which: &'static str, section: &'a Section) -> 
     html! {
         <section class={Card} aria-labelledby={&id}>
             <div>
-                <h2 class={Heading} id={&id}>{title}</h2>
+                <h2 class={PartTitle {}} id={&id}>{title}</h2>
                 <p class={Muted}>{description}</p>
             </div>
             if section.state == "unavailable" {
@@ -217,7 +220,7 @@ pub fn ProvidersPage<'a>(o: Ops, req: &'a Req, snapshot: &'a Snapshot) -> impl R
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1>{o.pc_title()}</h1>
+                <h1 class={PageTitle {}}>{o.pc_title()}</h1>
                 <p class={Muted}>{o.pc_description()}</p>
             </header>
             <Part o={o} req={req} which="catalog" section={&snapshot.catalog} />

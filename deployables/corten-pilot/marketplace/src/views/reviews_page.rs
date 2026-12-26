@@ -4,6 +4,7 @@
 use corten::{form::HintId, prelude::*};
 use platform::{
     buttons::{outline, primary},
+    heading::PartTitle,
     section::Section,
     ui::{
         badge::BadgeTone,
@@ -72,11 +73,11 @@ pub fn ReviewsPage<'a>(t: ReviewsMsg, p: Pilot, clock: Clock, viewer: &'a Viewer
             </nav>
             if let Some(summary) = &screen.summary {
                 <section class={Part} aria-labelledby="reviews-ratings">
-                    <h2 id="reviews-ratings" class={PartTitle}>{p.reviews_ratings()}</h2>
+                    <h2 id="reviews-ratings" class={PartTitle {}}>{p.reviews_ratings()}</h2>
                     <RatingPanels p={p} of={summary} />
                 </section>
                 <section class={Part} aria-labelledby="reviews-recent">
-                    <h2 id="reviews-recent" class={PartTitle}>{p.reviews_recent()}</h2>
+                    <h2 id="reviews-recent" class={PartTitle {}}>{p.reviews_recent()}</h2>
                     if screen.reviews.iter().any(|r| r.rating.is_some()) {
                         <ReviewList>
                             for review in screen.reviews.iter().filter(|r| r.rating.is_some()) {
@@ -90,7 +91,7 @@ pub fn ReviewsPage<'a>(t: ReviewsMsg, p: Pilot, clock: Clock, viewer: &'a Viewer
             } else {
                 <section class={Part} aria-labelledby="reviews-list">
                     <div class={PartHead}>
-                        <h2 id="reviews-list" class={PartTitle}>{list}</h2>
+                        <h2 id="reviews-list" class={PartTitle {}}>{list}</h2>
                         <RoleFilter t={t} p={p} screen={screen} />
                     </div>
                     if screen.reviews.is_empty() {

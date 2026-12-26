@@ -28,11 +28,6 @@
 .head > div {
   min-width: 0;
 }
-.head h2 {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font: 600 1.5rem/1.3 var(--font-display);
-}
 .head p {
   margin: var(--space-1) 0 0;
   color: var(--color-text-secondary);
@@ -109,7 +104,6 @@
 }
 .problems h3 {
   margin: var(--space-4) 0 var(--space-2);
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .problems ul {
   display: grid;
@@ -139,7 +133,6 @@
 }
 .confirm h3 {
   margin: 0 0 var(--space-3);
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .confirm p {
   margin: 0 0 var(--space-3);

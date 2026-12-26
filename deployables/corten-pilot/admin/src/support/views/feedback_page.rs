@@ -10,6 +10,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     callout::{Callout, CalloutApart},
+    heading::PartTitle,
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
@@ -133,7 +134,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
             />
         </dl>
         <section class={Part}>
-            <h2 class={Heading}>{t.fb_filters()}</h2>
+            <h2 class={PartTitle {}}>{t.fb_filters()}</h2>
             <form class={Filters} method="get" action={url::Feedback::default()}>
                 <label class={Field}>
                     <span>{t.fb_status()}</span>
@@ -171,7 +172,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
             </form>
         </section>
         <section class={Part}>
-            <h2 class={Heading}>{t.fb_review_queue()}</h2>
+            <h2 class={PartTitle {}}>{t.fb_review_queue()}</h2>
             if screen.entries.items.is_empty() {
                 <div class={Empty}>
                     <p class={EmptyTitle}>{t.fb_empty_title()}</p>
@@ -302,7 +303,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
         }
         <div class={Panels}>
             <section class={Panel}>
-                <h2 class={Heading}>{t.fb_feedback()}</h2>
+                <h2 class={PartTitle {}}>{t.fb_feedback()}</h2>
                 <p class={Inline}>
                     <StatusPill t={t} value={&entry.status} />
                     <Stars value={entry.rating} />
@@ -318,7 +319,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
             </section>
             <div class={Column}>
                 <section class={Panel}>
-                    <h2 class={Heading}>{t.fb_operator_notes()}</h2>
+                    <h2 class={PartTitle {}}>{t.fb_operator_notes()}</h2>
                     if screen.can_manage {
                         <form class={NoteForm} method="post" action={&here}>
                             <label class={Field}>
@@ -346,7 +347,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
                     }
                 </section>
                 <section class={Panel}>
-                    <h2 class={Heading}>{t.fb_attribution()}</h2>
+                    <h2 class={PartTitle {}}>{t.fb_attribution()}</h2>
                     <dl class={Facts}>
                         <Fact label={t.fb_user()} value={&entry.user_id} />
                         <Fact label={t.fb_account()} value={&entry.account_id} />
@@ -356,7 +357,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
                     </dl>
                 </section>
                 <section class={Panel}>
-                    <h2 class={Heading}>{t.fb_related_entities()}</h2>
+                    <h2 class={PartTitle {}}>{t.fb_related_entities()}</h2>
                     if screen.related.is_empty() {
                         <p class={Muted}>{t.fb_no_related_entities()}</p>
                     } else {

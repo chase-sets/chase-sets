@@ -3,17 +3,12 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.4 var(--font-display);
-}
 .parts {
   display: grid;
   gap: var(--space-6);
 }
-.sub-title {
-  margin: var(--space-4) 0 var(--space-2);
-  font: 600 1rem/1.4 var(--font-display);
+.apart {
+  margin-block: var(--space-4) var(--space-2);
 }
 .muted {
   margin: 0;

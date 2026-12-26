@@ -19,6 +19,7 @@ use corten::{
 };
 use platform::{
     fold::Fold,
+    heading::{PageTitle, PartTitle},
     numeric_value::NumericValue,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
@@ -369,7 +370,7 @@ pub fn EarningsPage<'a>(
         <section class={Page}>
             <a href={url::Sales::default()}>{t.earnings_back()}</a>
             <header class={Intro}>
-                <h1>{t.earnings_title()}</h1>
+                <h1 class={PageTitle {}}>{t.earnings_title()}</h1>
                 <p class={Muted}>{t.earnings_intro()}</p>
             </header>
             <nav class={Chips {}} aria-label={t.earnings_period()}>
@@ -431,7 +432,7 @@ pub fn EarningsPage<'a>(
                 </div>
                 if let Some(cost) = &earnings.stamp_cost {
                     <section class={Panel}>
-                        <h2>{t.earnings_stamp_title()}</h2>
+                        <h2 class={PartTitle {}}>{t.earnings_stamp_title()}</h2>
                         if saved { <Saved says={t.earnings_stamp_saved()} /> }
                         <p>
                             {t.earnings_stamp_counted(pilot::EarningsStampCounted {
@@ -448,13 +449,13 @@ pub fn EarningsPage<'a>(
                     </section>
                 } else if can_save && (earnings.stamp_count > 0 || saved || !errors.is_empty()) {
                     <section class={Panel}>
-                        <h2>{t.earnings_stamp_title()}</h2>
+                        <h2 class={PartTitle {}}>{t.earnings_stamp_title()}</h2>
                         if saved { <Saved says={t.earnings_stamp_stopped()} /> }
                         if earnings.stamp_count > 0 { <p>{t.earnings_stamp_ask(earnings.stamp_count)}</p> }
                         <StampForm t={t} typed={typed} errors={errors} action={at(days, offset)} />
                     </section>
                 }
-                <h2>{t.earnings_sales()}</h2>
+                <h2 class={PartTitle {}}>{t.earnings_sales()}</h2>
                 <ul class={Sales}>
                     for sale in &earnings.items {
                         <li class={Row}>

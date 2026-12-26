@@ -1,7 +1,11 @@
 //! Seller Desk proceeds turnaround: one plain headline, the money in each state per currency, and
 //! the measurement behind a fold. A hop reads Unknown only when no attributed cents cover it.
 use corten::{i18n::Decimal, prelude::*, style::Class};
-use platform::{callout::Callout, numeric_value::MoneyDisplay};
+use platform::{
+    callout::Callout,
+    heading::{PageTitle, PartTitle},
+    numeric_value::MoneyDisplay,
+};
 
 use super::Fold;
 use crate::{
@@ -148,13 +152,13 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.eyebrow()}</p>
-                    <h1 class={Title}>{t.title()}</h1>
+                    <h1 class={PageTitle {}}>{t.title()}</h1>
                     <p class={Muted}>{t.description()}</p>
                 </div>
                 <a href={url::Desk}>{t.back()}</a>
             </header>
             <section class={Section} aria-labelledby="turnaround-publication">
-                <h2 id="turnaround-publication" class={PartTitle}>{t.timing_title()}</h2>
+                <h2 id="turnaround-publication" class={PartTitle {}}>{t.timing_title()}</h2>
                 if let Some(summary) = report {
                     <p class={Headline} data-turnaround="headline">{headline(t, currencies.first().copied())}</p>
                     for report in &currencies {

@@ -15,6 +15,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue, StatValue},
     surface::{Elevation, Surface},
     ui::{
@@ -254,7 +255,7 @@ pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{t.pricing_health()}</h1>
+                <h1 class={PageTitle {}}>{t.pricing_health()}</h1>
                 <p class={Muted}>{p.health_intro()}</p>
                 <p><a href={url::Repricing::default()}>{t.health_back()}</a></p>
             </header>
@@ -409,7 +410,7 @@ fn Policy<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> im
         >
             <div class={SectionHead}>
                 <div class={Tight}>
-                    <h2 id="pricing-health-verdict" class={PartTitle}>{&target.name}</h2>
+                    <h2 id="pricing-health-verdict" class={PartTitle {}}>{&target.name}</h2>
                     if let Some(health) = &data.health {
                         <p class={Muted}>{p.health_checked(&w.clock.moment(&health.captured_at))}</p>
                     }
@@ -788,7 +789,7 @@ fn Goals<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> imp
         >
             <div class={SectionHead}>
                 <div class={Tight}>
-                    <h2 id="pricing-health-compare" class={PartTitle}>{p.health_goals()}</h2>
+                    <h2 id="pricing-health-compare" class={PartTitle {}}>{p.health_goals()}</h2>
                     <p class={Muted}>{p.health_goals_text()}</p>
                 </div>
                 if data.can_compute && comparable && !data.goals.is_empty() {
@@ -1138,7 +1139,7 @@ fn Grades<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
             data-surface-role="pricing-grades"
         >
             <div class={Tight}>
-                <h2 id="pricing-health-grades" class={PartTitle}>{p.health_grades()}</h2>
+                <h2 id="pricing-health-grades" class={PartTitle {}}>{p.health_grades()}</h2>
                 <p class={Muted}>
                     {p.health_grades_text()}
                     if !data.grades.is_empty() { " "{p.health_grade_error_text()} }

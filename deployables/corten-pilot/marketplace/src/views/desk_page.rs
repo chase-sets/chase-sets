@@ -9,6 +9,7 @@
 //! figures and the places move beside the queue.
 use corten::prelude::*;
 use platform::{
+    heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
@@ -334,7 +335,7 @@ fn Glance<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, kpis: &'a Kpis) -
     };
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="desk-kpis-title">
-            <h2 id="desk-kpis-title" class={PartTitle}>{t.kpis_title()}</h2>
+            <h2 id="desk-kpis-title" class={PartTitle {}}>{t.kpis_title()}</h2>
             <dl class={Stats { surface: StatsSurface::Plain }}>
                 <Stat
                     label={t.kpis_open_orders_to_ship()}
@@ -388,7 +389,7 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
     let rows = u64::try_from(rest.len()).unwrap_or(u64::MAX);
     html! {
         <header class={Header}>
-            <h1 class={Title}>{t.title()}</h1>
+            <h1 class={PageTitle {}}>{t.title()}</h1>
             <p class={Muted}>{t.description()}</p>
         </header>
         <div class={Desk}>
@@ -398,7 +399,7 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
                 aria-labelledby="desk-queue-title"
             >
                 <div class={Heading}>
-                    <h2 id="desk-queue-title" class={PartTitle}>{t.queue_title()}</h2>
+                    <h2 id="desk-queue-title" class={PartTitle {}}>{t.queue_title()}</h2>
                     if queue.rollup.total > 0 {
                         <span class={Badge { tone: tone(highest(queue)), emphasis: BadgeEmphasis::Soft }}>
                             {t.queue_count(queue.rollup.total)}
@@ -438,7 +439,7 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
             <div class={Side}>
                 <Glance t={t} m={m} p={p} clock={clock} kpis={&screen.kpis} />
                 <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="desk-surfaces-title">
-                    <h2 id="desk-surfaces-title" class={PartTitle}>{t.surfaces_title()}</h2>
+                    <h2 id="desk-surfaces-title" class={PartTitle {}}>{t.surfaces_title()}</h2>
                     <nav class={Places} aria-labelledby="desk-surfaces-title">
                         <a href={url::Sales::default()}>{t.surfaces_sales()}</a>
                         if screen.may_view_earnings {

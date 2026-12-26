@@ -15,6 +15,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     numeric_value::{NumericValue, UnitValue},
     theme::gap_3,
     ui::{
@@ -152,7 +153,7 @@ pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches:
     html! {
         <header class={Header}>
             <div class={Heading}>
-                <h1 class={Title}>{t.list_offer_matches()}</h1>
+                <h1 class={PageTitle {}}>{t.list_offer_matches()}</h1>
                 <p class={Muted}>{t.list_compare_best_offers_to_your_listing()}</p>
                 <p class={Muted}>{t.list_add_selected_offers_then_review()}</p>
             </div>
@@ -170,7 +171,7 @@ pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches:
         </header>
         <Snapshot t={t} matches={matches} />
         <section class={Section} aria-labelledby="matches-title">
-            <h2 id="matches-title" class={PartTitle}>{t.list_best_offer_matches()}</h2>
+            <h2 id="matches-title" class={PartTitle {}}>{t.list_best_offer_matches()}</h2>
             <Rows t={t} p={p} clock={clock} matches={matches} />
         </section>
         // The snapshot and the rows again on each change to the account's offers
@@ -425,7 +426,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{t.detail_offer_match()}</p>
-                <h1 class={Title}>{&offer.item_title}</h1>
+                <h1 class={PageTitle {}}>{&offer.item_title}</h1>
                 <p class={Muted}>{t.source_list_before_responding()}</p>
             </div>
             <p class={Actions}>
@@ -445,7 +446,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
             <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}><p>{managed(t, state)}</p></Alert>
         }
         <section class={Section} aria-labelledby="overview-title">
-            <h2 id="overview-title" class={PartTitle}>{t.detail_offer_match_overview()}</h2>
+            <h2 id="overview-title" class={PartTitle {}}>{t.detail_offer_match_overview()}</h2>
             <div class={Card}>
                 <p class={Badges}>
                     <span
@@ -500,7 +501,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{t.detail_offer_match()}</p>
-                <h1 class={Title}>{&offer.item_title}</h1>
+                <h1 class={PageTitle {}}>{&offer.item_title}</h1>
                 <p class={Muted}>{t.detail_review_an_offer_match_that_matches()}</p>
             </div>
             <p class={Actions}>
@@ -526,7 +527,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
             </Alert>
         }
         <section class={Section} aria-labelledby="overview-title">
-            <h2 id="overview-title" class={PartTitle}>{t.detail_offer_match_overview()}</h2>
+            <h2 id="overview-title" class={PartTitle {}}>{t.detail_offer_match_overview()}</h2>
             <div class={Overview}>
                 <div class={Card}>
                     <p class={Badges}>
@@ -575,7 +576,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                 }
                 if let Some(rate) = screen.terms.as_ref().and_then(|terms| terms.shipping_allowance_percentage_bps) {
                     <div class={Card}>
-                        <h3 class={PartTitle}>{t.detail_seller_shipping_allowance()}</h3>
+                        <h3 class={PartTitle {}}>{t.detail_seller_shipping_allowance()}</h3>
                         <p class={Muted}>{t.detail_accepting_this_offer_earns_percentage_toward_shipping(&bps(t, rate))}</p>
                     </div>
                 }
@@ -629,7 +630,7 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTe
     let label = |text: &'a str| text.trim_end_matches([':', ' ']);
     html! {
         <div class={Card}>
-            <h3 class={PartTitle}>{t.detail_payout_title()}</h3>
+            <h3 class={PartTitle {}}>{t.detail_payout_title()}</h3>
             <dl class={Facts}>
                 <div>
                     <dt>{label(t.detail_offer_price())}</dt>
@@ -670,7 +671,7 @@ fn Next<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render {
     };
     html! {
         <div class={Card}>
-            <h3 class={PartTitle}>{t.detail_next_title()}</h3>
+            <h3 class={PartTitle {}}>{t.detail_next_title()}</h3>
             <p class={Muted}>{words}</p>
         </div>
     }

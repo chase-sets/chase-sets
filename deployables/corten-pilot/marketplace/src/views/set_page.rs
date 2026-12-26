@@ -4,6 +4,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -27,12 +28,12 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
                 if let Some(game) = set.game.as_deref().filter(|g| !g.trim().is_empty()) {
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{game}</span>
                 }
-                <h1 class={Title}>{&set.name}</h1>
+                <h1 class={PageTitle {}}>{&set.name}</h1>
                 <p class={Facts}>{&facts}</p>
             </header>
             if set.items.is_empty() {
                 <div class={Empty}>
-                    <h2 class={EmptyTitle}>{t.set_no_cards_yet()}</h2>
+                    <h2 class={PartTitle {}}>{t.set_no_cards_yet()}</h2>
                     <p class={Muted}>{t.set_this_set_does_not_have_any_cataloged_cards_yet()}</p>
                     <a class={primary()} href={&browse}>{t.set_browse_marketplace()}</a>
                 </div>

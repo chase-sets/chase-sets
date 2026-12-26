@@ -19,6 +19,7 @@ pub mod fold;
 #[cfg(feature = "web-ui")]
 #[rustfmt::skip]
 pub mod glyphs;
+pub mod heading;
 #[cfg(feature = "web-ui")]
 pub mod ink_foil;
 pub mod jobs;

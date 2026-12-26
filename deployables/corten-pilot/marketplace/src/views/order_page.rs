@@ -16,6 +16,7 @@ use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
     glyphs,
+    heading::{LeadTitle, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
     theme::gap_1,
@@ -156,7 +157,7 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a ListScree
             }
             if let Some((first, others)) = screen.sync_holds.split_first() {
                 <section class={Card} aria-labelledby="inventory-sync">
-                    <h2 id="inventory-sync" class={CardTitle}>{p.orders_inventory_sync()}</h2>
+                    <h2 id="inventory-sync" class={PartTitle {}}>{p.orders_inventory_sync()}</h2>
                     <InventoryHold hold={first} />
                     if !others.is_empty() {
                         <details class={Disclosure} data-tone="info">
@@ -185,7 +186,7 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a ListScree
             }
             <section class={Part} aria-labelledby="order-list">
                 <div class={ListHead}>
-                    <h2 id="order-list" class={SectionTitle}>{all}</h2>
+                    <h2 id="order-list" class={LeadTitle {}}>{all}</h2>
                     if screen.may_view_earnings && orders.total > 0 {
                         <a class={outline()} href={crate::app::url::SaleEarnings::default()}>{p.earnings_title()}</a>
                     }
@@ -217,19 +218,19 @@ fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
     html! {
         <div class={Empty}>
             if screen.orders.total > 0 {
-                <h3 class={EmptyTitle}>{t.list_empty_page()}</h3>
+                <h3 class={PartTitle {}}>{t.list_empty_page()}</h3>
                 <p><a class={outline()} href={&screen.page_href(1)}>{t.list_first_page()}</a></p>
             } else {
                 match screen.side {
                     Side::Buyer => {
-                        <h3 class={EmptyTitle}>{t.purchases_no_purchases_yet()}</h3>
+                        <h3 class={PartTitle {}}>{t.purchases_no_purchases_yet()}</h3>
                         <p class={Muted}>{t.purchases_your_checkout_activity_and_accepted_offers()}</p>
                         <p>
                             <a class={outline()} href={crate::app::url::Home::default()}>{t.list_browse_marketplace()}</a>
                         </p>
                     }
                     Side::Seller => {
-                        <h3 class={EmptyTitle}>{t.sales_no_sales_yet()}</h3>
+                        <h3 class={PartTitle {}}>{t.sales_no_sales_yet()}</h3>
                         <p class={Muted}>{t.sales_accepted_offers_and_checkout_activity_create()}</p>
                         if screen.may_view_history {
                             <p>{p.orders_elsewhere()}</p>
@@ -525,7 +526,7 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: Known<'a>, notice:
     let more = review.is_some() || !events.is_empty() || !facts.cases().is_empty();
     html! {
         <header class={Heading}>
-            <h1 class={Title}>{&title}</h1>
+            <h1 class={PageTitle {}}>{&title}</h1>
             <p class={Muted}>
                 {&who}
                 if order.source_type == "offer-acceptance" {
@@ -551,7 +552,7 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: Known<'a>, notice:
                 <ShipTo p={p} order={order} />
                 if facts.side == Side::Buyer {
                     <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-protection">
-                        <h2 id="order-protection" class={PartTitle}>{t.detail_buyer_protection()}</h2>
+                        <h2 id="order-protection" class={PartTitle {}}>{t.detail_buyer_protection()}</h2>
                         <p class={Muted}>{p.order_protection()}</p>
                         <p><a href={&market_href("/help/buying/order-protection")}>{t.detail_protection_terms_link()}</a></p>
                     </section>
@@ -561,7 +562,7 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: Known<'a>, notice:
                 <div class={More}>
                     if !events.is_empty() {
                         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-payments">
-                            <h2 id="order-payments" class={PartTitle}>{p.order_payments()}</h2>
+                            <h2 id="order-payments" class={PartTitle {}}>{p.order_payments()}</h2>
                             <ol class={Events}>
                                 for (title, description, at) in &events {
                                     <li>
@@ -709,7 +710,7 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl R
             aria-labelledby="order-now"
         >
             <div class={Heading}>
-                <h2 id="order-now" class={StatusTitle}>{&headline}</h2>
+                <h2 id="order-now" class={LeadTitle {}}>{&headline}</h2>
                 if let Some(sentence) = &sentence {
                     <p>{sentence}</p>
                 }
@@ -805,7 +806,7 @@ fn Items<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     };
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-items">
-            <h2 id="order-items" class={PartTitle}>{t.list_items()}</h2>
+            <h2 id="order-items" class={PartTitle {}}>{t.list_items()}</h2>
             <ul class={Lines}>
                 for line in &order.lines {
                     <li><Line t={t} p={p} side={facts.side} line={line} /></li>
@@ -905,7 +906,7 @@ fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail, paid: Option<&'a Pa
     ];
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
-            <h2 id="order-total" class={PartTitle}>{p.orders_summary()}</h2>
+            <h2 id="order-total" class={PartTitle {}}>{p.orders_summary()}</h2>
             <Sums lines={lines} total={(t.list_total(), usd(t, &order.total_amount))} />
             if let Some(paid) = paid {
                 <PaidWith t={t} p={p} paid={paid} />
@@ -974,7 +975,7 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     ];
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
-            <h2 id="order-total" class={PartTitle}>
+            <h2 id="order-total" class={PartTitle {}}>
                 {if unpaid { p.order_payout_title_unpaid() } else { p.order_payout_title() }}
             </h2>
             if facts.state == State::Cancelled {
@@ -1016,7 +1017,7 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
 fn ShipTo<'a>(p: Pilot, order: &'a OrderDetail) -> impl Render {
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-ship-to">
-            <h2 id="order-ship-to" class={PartTitle}>{p.shipment_ship_to()}</h2>
+            <h2 id="order-ship-to" class={PartTitle {}}>{p.shipment_ship_to()}</h2>
             <address class={Address}>
                 for line in &destination(p, order) {
                     <span>{line}</span>
@@ -1078,7 +1079,7 @@ fn events(clock: Clock, t: OrdersMsg, order: &OrderDetail) -> Vec<(&'static str,
 fn Cases<'a>(p: Pilot, cases: &'a [SupportCase]) -> impl Render {
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-cases">
-            <h2 id="order-cases" class={PartTitle}>{p.order_cases_title()}</h2>
+            <h2 id="order-cases" class={PartTitle {}}>{p.order_cases_title()}</h2>
             <ul class={Lines}>
                 for case in cases {
                     <li class={Row}>
@@ -1129,7 +1130,7 @@ fn review_state(order: &OrderDetail) -> Option<ReviewState<'_>> {
 fn Review<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>, review: ReviewState<'a>) -> impl Render {
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-review">
-            <h2 id="order-review" class={PartTitle}>{p.order_review()}</h2>
+            <h2 id="order-review" class={PartTitle {}}>{p.order_review()}</h2>
             match review {
                 ReviewState::Unavailable => {
                     <p>{t.outcome_review_unavailable()}</p>

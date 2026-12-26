@@ -14,6 +14,7 @@ use platform::{
     buttons::{outline, primary},
     callout::Callout,
     glyphs,
+    heading::{PartTitle, SubTitle},
     theme::gap_1,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -214,13 +215,13 @@ fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
         work.unfinished.iter().partition(|batch| batch.to_ship_count > 0);
     html! {
         <section class={Bucket} aria-labelledby="channel-orders">
-            <h2 id="channel-orders" class={SectionTitle}>{p.channel_work_title()}</h2>
+            <h2 id="channel-orders" class={PartTitle {}}>{p.channel_work_title()}</h2>
             <ul class={Cards}>
                 for batch in to_ship { <BatchCard p={p} batch={batch} manages={manages} /> }
                 for batch in to_buy { <BatchCard p={p} batch={batch} manages={manages} /> }
                 if work.ready_count > 0 {
                     <li class={Card}>
-                        <p class={CardTitle}>{p.channel_work_ready(work.ready_count)}</p>
+                        <p class={SubTitle {}}>{p.channel_work_ready(work.ready_count)}</p>
                         <p class={Muted}>{p.channel_work_units(work.ready_quantity)}</p>
                         <div class={Actions}>
                             <a class={primary()} href={url::PickList}>{p.channel_work_pick()}</a>
@@ -232,7 +233,7 @@ fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
                 }
                 if work.blocked_count > 0 {
                     <li class={Card}>
-                        <p class={CardTitle}>{p.channel_work_blocked(work.blocked_count)}</p>
+                        <p class={SubTitle {}}>{p.channel_work_blocked(work.blocked_count)}</p>
                         <p class={Muted}>{p.channel_work_blocked_next()}</p>
                         <div class={Actions}>
                             <a class={outline()} href={url::PickList}>{p.channel_work_fix()}</a>
@@ -240,7 +241,7 @@ fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
                     </li>
                 }
                 if work.needs_owner {
-                    <li class={Card}><p class={CardTitle}>{p.picks_needs_owner()}</p></li>
+                    <li class={Card}><p class={SubTitle {}}>{p.picks_needs_owner()}</p></li>
                 }
             </ul>
         </section>
@@ -253,7 +254,7 @@ fn BatchCard<'a>(p: Pilot, batch: &'a Unfinished, manages: bool) -> impl Render 
     let ship = manages && batch.to_ship_count > 0;
     html! {
         <li class={Card}>
-            <p class={CardTitle}>{orders(p, &batch.orders)}</p>
+            <p class={SubTitle {}}>{orders(p, &batch.orders)}</p>
             <p class={Muted}>
                 {p.channel_work_bought(pilot::ChannelWorkBought{bought:batch.bought_count,total:batch.package_count})}
             </p>
@@ -296,7 +297,7 @@ fn Bucket<'a>(
     html! {
         <section class={Bucket} aria-labelledby={&heading}>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <h2 id={&heading} class={SectionTitle}>{&title}</h2>
+                <h2 id={&heading} class={PartTitle {}}>{&title}</h2>
                 // The API puts the gravest problem first, so only the other buckets are by age alone.
                 if bucket.id != PROBLEMS && bucket.items.len() > 1 { <p class={Muted}>{p.shipment_oldest_first()}</p> }
             </div>
@@ -329,7 +330,7 @@ fn ItemCard<'a>(
     html! {
         <li class={Card}>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <h3 class={CardTitle}>{item_title(t, p, item)}</h3>
+                <h3 class={SubTitle {}}>{item_title(t, p, item)}</h3>
                 <span class={Badge { tone: status_tone(&item.status), emphasis: BadgeEmphasis::Soft }}>
                     {status_label(t, &item.status)}
                 </span>

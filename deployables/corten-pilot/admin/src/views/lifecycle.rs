@@ -1,6 +1,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::PartTitle,
     ui::button::{Button, ButtonSize, ButtonVariant},
 };
 
@@ -73,7 +74,7 @@ pub fn ActivateForm<'a>(t: Msg, id: &'a str, enabled: bool, form: &'a Draft<Acti
                 {t.detail_activate()}
             </button>
             <dialog class={Confirm} id={ActivateDialogId} role="alertdialog" aria-label={&title}>
-                <h3>{&title}</h3>
+                <h3 class={PartTitle {}}>{&title}</h3>
                 <p>{t.detail_activate_confirm_description()}</p>
                 <div class={Buttons}>
                     <button type="button" class={outline()} command="close" commandfor={ActivateDialogId}>
@@ -110,7 +111,7 @@ pub fn RetireForm<'a>(t: Msg, id: &'a str, enabled: bool, form: &'a Draft<Retire
                 {t.detail_retire()}
             </button>
             <dialog class={Confirm} id={RetireDialogId} role="alertdialog" aria-label={&title}>
-                <h3>{&title}</h3>
+                <h3 class={PartTitle {}}>{&title}</h3>
                 <p>{t.detail_retire_confirm_description()}</p>
                 <div class={Buttons}>
                     <button type="button" class={outline()} command="close" commandfor={RetireDialogId}>

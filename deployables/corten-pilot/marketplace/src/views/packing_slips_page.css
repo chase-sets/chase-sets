@@ -31,10 +31,6 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.title {
-  margin: 0;
-  font: 700 2rem/1.1 var(--font-display);
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -170,9 +166,6 @@
 @media screen and (max-width: 44rem) {
   .toolbar {
     align-items: stretch;
-  }
-  .title {
-    font-size: 1.6rem;
   }
   .actions,
   .chooser,

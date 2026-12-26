@@ -219,6 +219,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::appearance::AppearanceSheet,
     platform::ui::appearance::handlers::COMPONENT,
     platform::numeric_value::NumericValue,
+    platform::heading::PageTitle,
     platform::ink_foil::FoilPanel,
     theme::BrandFoilText,
     platform::brand_mark::BrandMark,

@@ -6,6 +6,7 @@ use corten_ui::{Number, NumberField};
 use platform::{
     buttons::{ghost, outline},
     callout::Callout,
+    heading::{PageTitle, SubTitle},
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -91,7 +92,7 @@ pub fn CartHeading<'a>(t: CartMsg, search: &'a str) -> impl Render {
             class={(Section, Surface { elevation: Elevation::Flush }, Motion { effect: Effect::Controls })}
             data-surface-role="cart-overview"
         >
-            <h1 class={SectionTitle}>{t.page_your_cart()}</h1>
+            <h1 class={PageTitle {}}>{t.page_your_cart()}</h1>
             <a href={search}>
                 {t.page_keep_shopping()}
                 <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_RIGHT} />
@@ -362,7 +363,7 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool, unsaved:
             <div class={Body}>
                 <div class={Identity}>
                     <div class={Heading}>
-                        <p class={Title}>{&l.item_title}</p>
+                        <p class={SubTitle {}}>{&l.item_title}</p>
                         if let Some(subtitle) = &l.item_subtitle {
                             <p class={Subtitle}>{subtitle}</p>
                         }

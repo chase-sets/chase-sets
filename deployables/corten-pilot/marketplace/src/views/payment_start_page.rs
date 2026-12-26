@@ -10,6 +10,7 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     numeric_value::NumericValue,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -65,7 +66,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{t.start_payment()}</h1>
+                    <h1 class={PageTitle {}}>{t.start_payment()}</h1>
                     <p class={Muted}>{t.review_the_purchases_created_by_checkout()}</p>
                 </div>
                 <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
@@ -78,7 +79,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
                     <StartCard t={t} screen={screen} />
                     if !quotes.is_empty() {
                         <section class={Section} aria-labelledby="start-quotes-title">
-                            <h2 id="start-quotes-title" class={PartTitle}>{t.payment_method_fee_preview()}</h2>
+                            <h2 id="start-quotes-title" class={PartTitle {}}>{t.payment_method_fee_preview()}</h2>
                             <ul class={Quotes}>
                                 for quote in quotes {
                                     <Quote t={t} quote={quote} />
@@ -87,7 +88,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
                         </section>
                     }
                     <section class={Section} aria-labelledby="start-purchases-title">
-                        <h2 id="start-purchases-title" class={PartTitle}>{t.purchases()}</h2>
+                        <h2 id="start-purchases-title" class={PartTitle {}}>{t.purchases()}</h2>
                         <ul class={Rows}>
                             for order in &screen.orders {
                                 <Purchase t={t} p={p} order={order} />
@@ -374,7 +375,7 @@ pub fn PaymentStartMissing(t: PaymentStartMsg) -> impl Render {
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{t.purchase_not_found()}</h1>
+                    <h1 class={PageTitle {}}>{t.purchase_not_found()}</h1>
                 </div>
                 <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>

@@ -7,6 +7,7 @@ use corten::prelude::*;
 use platform::{
     buttons::{ghost, outline},
     callout::Callout,
+    heading::PartTitle,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -85,7 +86,7 @@ pub fn NotificationPage<'a>(
                 Screen::Feed(Some(feed)) => { <FeedSection p={p} clock={clock} feed={feed} notice={feed_notice} /> }
                 Screen::Settings(Some(settings), section) => {
                     <section class={Part} aria-labelledby="preferences-heading">
-                        <h2 id="preferences-heading" class={PartTitle}>{p.notifications_reach()}</h2>
+                        <h2 id="preferences-heading" class={PartTitle {}}>{p.notifications_reach()}</h2>
                         if let Some(message) = preference_notice {
                             <Refused message={message} />
                         }
@@ -140,7 +141,7 @@ pub fn FeedSection<'a>(p: Pilot, clock: Clock, feed: &'a Feed, notice: Option<&'
                 <Refused message={message} />
             }
             <div class={PartHead}>
-                <h2 id="feed-heading" class={PartTitle}>{p.notifications_recent()}</h2>
+                <h2 id="feed-heading" class={PartTitle {}}>{p.notifications_recent()}</h2>
                 if !feed.items.is_empty() {
                     <span
                         class={Badge { tone: if feed.unread > 0 { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
@@ -292,7 +293,7 @@ pub fn PreferenceSwitch<'a>(p: Pilot, preference: &'a Preference) -> impl Patch 
 pub fn AlertsSection<'a>(p: Pilot, alerts: &'a Alerts, notice: Option<&'a str>, focus: bool) -> impl Patch {
     html! {
         <section id={ProductAlertsId} class={Part} aria-labelledby="product-alerts-heading">
-            <h2 id="product-alerts-heading" class={PartTitle} tabindex="-1" autofocus={focus && notice.is_none()}>
+            <h2 id="product-alerts-heading" class={PartTitle {}} tabindex="-1" autofocus={focus && notice.is_none()}>
                 {p.notifications_watching()}
             </h2>
             if let Some(message) = notice {

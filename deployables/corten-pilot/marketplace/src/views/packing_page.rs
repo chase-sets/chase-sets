@@ -24,6 +24,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::{Callout, CalloutBeside},
+    heading::{PageTitle, PartTitle, SubTitle},
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
     ui::{
@@ -215,7 +216,7 @@ fn PackingView<'a>(
             <header class={Heading}>
                 <div class={(StackStart { gap: Gap::App }, gap_1())}>
                     <p class={Eyebrow}>{t.packing_seller()}</p>
-                    <h1 class={Title}>{t.packing_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.packing_title()}</h1>
                     <p class={Muted}>{&description}</p>
                 </div>
                 <p class={Actions}><a class={outline()} href={back}>{t.packing_back()}</a></p>
@@ -258,7 +259,7 @@ fn PackingView<'a>(
             <div class={Workstation}>
                 <section class={Checklist} aria-labelledby="packing-checklist">
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                        <h2 id="packing-checklist" class={SectionTitle}>{t.packing_item_checklist()}</h2>
+                        <h2 id="packing-checklist" class={PartTitle {}}>{t.packing_item_checklist()}</h2>
                         <p class={Muted}>{t.packing_item_checklist_description()}</p>
                     </div>
                     <Progress t={t} s={s} />
@@ -276,7 +277,7 @@ fn PackingView<'a>(
                 </section>
                 <aside class={Rail} aria-labelledby="packing-details">
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                        <h2 id="packing-details" class={SectionTitle}>{t.packing_shipment_details()}</h2>
+                        <h2 id="packing-details" class={PartTitle {}}>{t.packing_shipment_details()}</h2>
                         <p class={Muted}>{p.shipment_items(s.total_quantity)}</p>
                     </div>
                     <Details t={t} p={p} s={s} />
@@ -663,7 +664,7 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
     html! {
         <div class={Cards}>
             <div class={Card}>
-                <h3 class={CardTitle}>{t.packing_fulfillment_summary()}</h3>
+                <h3 class={SubTitle {}}>{t.packing_fulfillment_summary()}</h3>
                 <dl class={Facts}>
                     <div>
                         <dt>{t.packing_shipment_reference_label()}</dt>
@@ -692,7 +693,7 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
                 </dl>
             </div>
             <div class={Card}>
-                <h3 class={CardTitle}>{t.packing_ship_to()}</h3>
+                <h3 class={SubTitle {}}>{t.packing_ship_to()}</h3>
                 <address class={Address}>
                     for line in &address {
                         <span>{line}</span>

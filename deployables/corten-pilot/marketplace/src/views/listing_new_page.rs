@@ -13,6 +13,7 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
 };
 
 use super::{Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
@@ -96,7 +97,7 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{t.page_seller()}</p>
-                <h1 class={Title}>{t.page_create_listing()}</h1>
+                <h1 class={PageTitle {}}>{t.page_create_listing()}</h1>
                 <p class={Muted}>{t.page_choose_a_product_price_and_quantity()} " " {t.page_list_without_managing_inventory()}</p>
             </div>
             <a class={outline()} href={&back}>{t.page_back_to_listings()}</a>
@@ -660,12 +661,12 @@ pub fn ListingAccessRequired<'a>(t: ListingNewMsg, back: &'a str) -> impl Render
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{t.route_account_access()}</p>
-                <h1 class={Title}>{t.route_account_access_required_title()}</h1>
+                <h1 class={PageTitle {}}>{t.route_account_access_required_title()}</h1>
                 <p class={Muted}>{t.route_account_access_required_description()}</p>
             </div>
         </header>
         <section class={Group} aria-labelledby="next-step-title">
-            <h2 id="next-step-title" class={PartTitle}>{t.route_next_step()}</h2>
+            <h2 id="next-step-title" class={PartTitle {}}>{t.route_next_step()}</h2>
             <p>{t.route_use_an_account_with_listing_access()}</p>
             <p class={Actions}>
                 <a class={primary()} href={&sign_in}>{t.route_use_a_different_account()}</a>

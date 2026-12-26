@@ -82,12 +82,6 @@
   letter-spacing: 0.09em;
   font-weight: 600;
 }
-.title {
-  margin: 0;
-  font: 600 2rem/1.15 var(--font-display);
-  letter-spacing: -0.04em;
-  overflow-wrap: anywhere;
-}
 .subtitle {
   margin: 0;
   color: var(--color-text-secondary);
@@ -209,9 +203,6 @@
 @media not (--md) {
   .crumbs ol {
     margin-bottom: var(--space-2);
-  }
-  .title {
-    font-size: clamp(1.5rem, 7vw, 2rem);
   }
   .detail {
     gap: var(--space-4);
@@ -378,11 +369,6 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-sm);
-}
-.card-title {
-  margin: 0;
-  font: 600 1.25rem/1.15 var(--font-display);
-  letter-spacing: -0.04em;
 }
 .market-col > .card {
   border-radius: var(--radius-xl);
