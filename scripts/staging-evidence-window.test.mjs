@@ -14,6 +14,7 @@ import {
   PAYMENTS_WEBHOOK_URL,
   RETENTION_SECONDS,
   WINDOW_JOB_NAME,
+  apiPodTargets,
   assertEndpointUnchanged,
   attestFixtures,
   attestWebhookDelivery,
@@ -722,6 +723,28 @@ describe("residue planning", () => {
 });
 
 describe("binding", () => {
+  it("reaches each API pod on its serving port, whichever container holds it", () => {
+    const pod = (name, containers, metadata = {}) => ({ metadata: { name, ...metadata }, spec: { containers } });
+    const port = (name, containerPort) => ({ ports: [{ name, containerPort }] });
+    expect(
+      apiPodTargets({
+        items: [
+          pod("api-b", [
+            { name: "platform-api-native", ...port("http", 8080) },
+            { name: "platform-api", ...port("upstream", 8081) },
+          ]),
+          pod("api-a", [{ name: "platform-api", ...port("http", 8090) }]),
+          pod("api-leaving", [{ name: "platform-api", ...port("http", 8080) }], { deletionTimestamp: iso(t0) }),
+          pod("api-portless", [{ name: "platform-api", ...port("upstream", 8081) }]),
+          pod("worker", [{ name: "platform-worker", ...port("http", 8080) }]),
+        ],
+      }),
+    ).toEqual([
+      { name: "api-a", port: 8090 },
+      { name: "api-b", port: 8080 },
+    ]);
+  });
+
   const generation = {
     stop: null,
     deployment: { imageDigest: digestA },
