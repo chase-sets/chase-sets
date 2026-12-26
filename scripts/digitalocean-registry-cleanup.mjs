@@ -153,9 +153,25 @@ export function parseDigitalOceanRegistryCleanupArgs(argv, env = process.env) {
   };
 }
 
-/** The record of a cleanup that has read and deleted nothing. */
-export function emptyRegistryCleanupRecord(options) {
-  return {
+export async function runDigitalOceanRegistryCleanup(options, dependencies = {}) {
+  const result = await cleanupDigitalOceanRegistry(options, dependencies);
+  if (options.outPath) {
+    await writeJsonRecord(options.outPath, result.record);
+  }
+  return result;
+}
+
+export async function cleanupDigitalOceanRegistry(options, dependencies = {}) {
+  const cleanupStartedAt = (dependencies.now ?? (() => Date.now()))();
+  options = {
+    ...options,
+    retentionDays: options.retentionDays ?? 30,
+    retainRecentShaTreeTags: options.retainRecentShaTreeTags ?? DEFAULT_RETAIN_RECENT_SHA_TREE_TAGS,
+  };
+  const output = dependencies.commandOutput ?? commandOutput;
+  const json = dependencies.commandJson ?? ((command, args) => commandJson(command, args, { commandOutput: output }));
+  const errors = validateCleanupOptions(options);
+  const baseRecord = {
     schemaVersion: DIGITALOCEAN_REGISTRY_CLEANUP_VERSION,
     checkedAt: options.checkedAt,
     mode: options.dryRun === true ? "dry-run" : options.dryRun === false ? "apply" : "invalid",
@@ -176,29 +192,8 @@ export function emptyRegistryCleanupRecord(options) {
       reason: "not-evaluated",
     },
     result: "failure",
-    errors: [],
+    errors,
   };
-}
-
-export async function runDigitalOceanRegistryCleanup(options, dependencies = {}) {
-  const result = await cleanupDigitalOceanRegistry(options, dependencies);
-  if (options.outPath) {
-    await writeJsonRecord(options.outPath, result.record);
-  }
-  return result;
-}
-
-export async function cleanupDigitalOceanRegistry(options, dependencies = {}) {
-  const cleanupStartedAt = (dependencies.now ?? (() => Date.now()))();
-  options = {
-    ...options,
-    retentionDays: options.retentionDays ?? 30,
-    retainRecentShaTreeTags: options.retainRecentShaTreeTags ?? DEFAULT_RETAIN_RECENT_SHA_TREE_TAGS,
-  };
-  const output = dependencies.commandOutput ?? commandOutput;
-  const json = dependencies.commandJson ?? ((command, args) => commandJson(command, args, { commandOutput: output }));
-  const errors = validateCleanupOptions(options);
-  const baseRecord = { ...emptyRegistryCleanupRecord(options), errors };
 
   if (errors.length > 0) {
     return { record: baseRecord, passesCleanupGate: false };

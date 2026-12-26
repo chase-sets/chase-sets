@@ -4974,7 +4974,7 @@ describe("DigitalOcean platform configuration", () => {
 
   it("guards scheduled registry cleanup against queued or active platform release work", () => {
     const deployLaneStep = workflowStep(platformRegistryCleanupWorkflow, "Check deploy lane");
-    const deployLaneScript = readFileSync(resolve("scripts/digitalocean-registry-cleanup-workflow.mjs"), "utf8");
+    const deployLaneScript = readFileSync(resolve("scripts/registry-cleanup-workflow.mjs"), "utf8");
     const cleanupStep = workflowStep(platformRegistryCleanupWorkflow, "Cleanup registry tags");
     const validateStep = workflowStep(platformRegistryCleanupWorkflow, "Validate canonical registry cleanup record");
     const uploadStep = workflowStep(platformRegistryCleanupWorkflow, "Upload registry cleanup artifact");
@@ -4995,7 +4995,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(resetJob).not.toContain("docker/setup-buildx-action");
     expect(resetJob).not.toContain("gh workflow run");
     expect(workflowStep(resetJob, "Report staging recovery required")).toContain("staging-only recovery");
-    expect(deployLaneStep).toContain("node ./scripts/digitalocean-registry-cleanup-workflow.mjs check-deploy-lane");
+    expect(deployLaneStep).toContain("node ./scripts/registry-cleanup-workflow.mjs check-deploy-lane");
     expect(deployLaneScript).toContain('{ workflow: "platform-production.yml" }');
     expect(deployLaneScript).toContain('{ workflow: "platform-staging-reset.yml" }');
     expect(deployLaneScript).toContain('{ workflow: "platform-release-candidate.yml", event: "push" }');

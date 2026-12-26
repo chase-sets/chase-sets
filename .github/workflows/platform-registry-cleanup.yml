@@ -110,7 +110,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node ./scripts/digitalocean-registry-cleanup-workflow.mjs check-deploy-lane artifacts/release-health/digitalocean-registry-cleanup.json \
+          node ./scripts/registry-cleanup-workflow.mjs check-deploy-lane artifacts/release-health/digitalocean-registry-cleanup.json \
             --dry-run="${DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN}"
 
       - name: Cleanup registry tags
@@ -134,7 +134,7 @@ jobs:
         if: ${{ cancelled() }}
         run: |
           set -euo pipefail
-          node ./scripts/digitalocean-registry-cleanup-workflow.mjs record-cancelled artifacts/release-health/digitalocean-registry-cleanup.json \
+          node ./scripts/registry-cleanup-workflow.mjs record-cancelled artifacts/release-health/digitalocean-registry-cleanup.json \
             --dry-run="${DIGITALOCEAN_REGISTRY_CLEANUP_RESOLVED_DRY_RUN}"
 
       - name: Validate canonical registry cleanup record
@@ -147,7 +147,7 @@ jobs:
         if: ${{ always() }}
         run: |
           set -euo pipefail
-          node ./scripts/digitalocean-registry-cleanup-workflow.mjs summary artifacts/release-health/digitalocean-registry-cleanup.json >> "$GITHUB_STEP_SUMMARY"
+          node ./scripts/registry-cleanup-workflow.mjs summary artifacts/release-health/digitalocean-registry-cleanup.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload registry cleanup artifact
         if: ${{ always() }}

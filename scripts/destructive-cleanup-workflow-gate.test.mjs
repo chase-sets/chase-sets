@@ -603,7 +603,7 @@ function movedRegistryResolverMutant(workflow) {
 }
 
 const registryRecordPath = "artifacts/release-health/digitalocean-registry-cleanup.json";
-const registryWorkflowScript = "scripts/digitalocean-registry-cleanup-workflow.mjs";
+const registryWorkflowScript = "scripts/registry-cleanup-workflow.mjs";
 const registryWorkflowModules = [
   registryWorkflowScript,
   "scripts/digitalocean-registry-cleanup.mjs",
@@ -629,9 +629,9 @@ function registryStepArguments(stepName, resolved) {
 function copyRegistryScripts(directory, mutate = (source) => source) {
   mkdirSync(join(directory, "scripts", "lib"), { recursive: true });
   for (const path of registryWorkflowModules) copyFileSync(resolve(path), join(directory, path));
-  const recordSource = join(directory, "scripts/digitalocean-registry-cleanup.mjs");
-  writeFileSync(recordSource, mutate(readFileSync(recordSource, "utf8")));
-  return join(directory, registryWorkflowScript);
+  const script = join(directory, registryWorkflowScript);
+  writeFileSync(script, mutate(readFileSync(script, "utf8")));
+  return script;
 }
 
 function runRegistryScript(stepName, { resolved = "false", requested = "false", record } = {}) {
@@ -796,21 +796,20 @@ function executeDeferredRecord(
   };
 }
 
-const recordModeSource = 'mode: options.dryRun === true ? "dry-run" : options.dryRun === false ? "apply" : "invalid"';
-const recordRequestedModeSource =
-  'options.requestedDryRun === true ? "dry-run" : options.requestedDryRun === false ? "apply" : "unknown"';
+const recordModeSource = 'mode: options.dryRun ? "dry-run" : "apply"';
+const recordRequestedModeSource = 'requestedMode: options.requestedDryRun ? "dry-run" : "apply"';
 
 function swappedRecordSourceMutant(source) {
-  expect(source).toContain(recordModeSource);
   expect(source).toContain(recordRequestedModeSource);
-  return source
-    .replace(recordModeSource, recordModeSource.replaceAll("options.dryRun", "options.requestedDryRun"))
-    .replace(recordRequestedModeSource, recordRequestedModeSource.replaceAll("requestedDryRun", "dryRun"));
+  return collapsedRecordSourceMutant(source).replace(
+    recordRequestedModeSource,
+    recordRequestedModeSource.replace("options.requestedDryRun", "options.dryRun"),
+  );
 }
 
 function collapsedRecordSourceMutant(source) {
   expect(source).toContain(recordModeSource);
-  return source.replace(recordModeSource, recordModeSource.replaceAll("options.dryRun", "options.requestedDryRun"));
+  return source.replace(recordModeSource, recordModeSource.replace("options.dryRun", "options.requestedDryRun"));
 }
 
 function runRestoreResolver(block, eventName, mode) {

@@ -4,7 +4,10 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import process from "node:process";
 
-import { emptyRegistryCleanupRecord, parseDigitalOceanRegistryCleanupArgs } from "./digitalocean-registry-cleanup.mjs";
+import {
+  DIGITALOCEAN_REGISTRY_CLEANUP_VERSION,
+  parseDigitalOceanRegistryCleanupArgs,
+} from "./digitalocean-registry-cleanup.mjs";
 import { writeJsonRecord } from "./lib/output-file.mjs";
 
 // Scan in release order to reduce gaps between stages.
@@ -47,6 +50,27 @@ function findReleaseRuns({ repository, currentRunId }) {
   return runs;
 }
 
+// Every field the cleanup's own record has, for a cleanup that deleted nothing.
+function recordWithoutCleanup(options, outcome) {
+  return {
+    schemaVersion: DIGITALOCEAN_REGISTRY_CLEANUP_VERSION,
+    checkedAt: options.checkedAt,
+    mode: options.dryRun ? "dry-run" : "apply",
+    requestedMode: options.requestedDryRun ? "dry-run" : "apply",
+    repository: options.repository,
+    registry: options.registry,
+    retentionDays: options.retentionDays,
+    retainRecentShaTreeTags: options.retainRecentShaTreeTags,
+    protectedTags: [],
+    protectedDigests: [],
+    retainedRecentShaTreeTags: [],
+    selectedDeletionTags: [],
+    deletedTags: [],
+    failedTags: [],
+    ...outcome,
+  };
+}
+
 async function checkDeployLane(options, recordPath) {
   const blockers = findReleaseRuns({
     repository: process.env.GITHUB_REPOSITORY,
@@ -58,12 +82,13 @@ async function checkDeployLane(options, recordPath) {
     return;
   }
 
-  await writeJsonRecord(recordPath, {
-    ...emptyRegistryCleanupRecord(options),
+  const deferred = recordWithoutCleanup(options, {
     garbageCollection: { status: "skipped", reason: "deploy-lane-active" },
     result: "deferred",
     deployLaneBlockers: blockers,
+    errors: [],
   });
+  await writeJsonRecord(recordPath, deferred);
   appendFileSync(process.env.GITHUB_OUTPUT, "deferred=true\n");
   console.log(`Deferring registry cleanup because ${blockers.length} platform release run(s) are queued or active.`);
 }
@@ -71,11 +96,12 @@ async function checkDeployLane(options, recordPath) {
 async function recordCancelled(options, recordPath) {
   // A cleanup that got far enough to write its own record knows more than this one.
   if (existsSync(recordPath)) return;
-  await writeJsonRecord(recordPath, {
-    ...emptyRegistryCleanupRecord(options),
+  const cancelled = recordWithoutCleanup(options, {
     garbageCollection: { status: "cancelled", reason: "workflow-cancelled", errors: [] },
+    result: "failure",
     errors: ["Registry cleanup workflow was cancelled before terminal GC observation."],
   });
+  await writeJsonRecord(recordPath, cancelled);
 }
 
 function summarize(record) {

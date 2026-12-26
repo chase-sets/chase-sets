@@ -57,8 +57,6 @@ const reviewedSites = {
   "scripts/catalog-staging-count-preparation.mjs": 1,
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs": 1,
   "scripts/connector-pairing-drill-deploy-binding.mjs": 4,
-  // Lists workflow runs only.
-  "scripts/digitalocean-registry-cleanup-workflow.mjs": 1,
   "scripts/easypost-refund-event-replay.mjs": 1,
   "scripts/file-incident.sh": 2,
   "scripts/guest-buy-now-freshness-probe.mjs": 4,
@@ -71,6 +69,8 @@ const reviewedSites = {
   "scripts/project-status-sync.mjs": 1,
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs": 1,
   "scripts/provider-webhook-lifecycle.mjs": 3,
+  // Lists workflow runs only.
+  "scripts/registry-cleanup-workflow.mjs": 1,
   // Includes the read-only DbDurationCompletionBounds GraphQL POST.
   "scripts/release-health-db-duration-drift.mjs": 5,
   "scripts/release-health-delivery-health.mjs": 3,
@@ -120,8 +120,6 @@ const reviewedSiteContexts = {
     "9074c190b4a94e3e32314b3e4e4322075ffa9440cc637dd196c6c6242b7945b2",
   "scripts/connector-pairing-drill-deploy-binding.mjs":
     "6d3785ad8bc20505e7c58f78b51be268755920eef80a3ba888a7a54c72acaa60",
-  "scripts/digitalocean-registry-cleanup-workflow.mjs":
-    "fd1209b376e7d650856690bfa7cb78659ef489b1ede941352ba2dbbfdec42aba",
   "scripts/easypost-refund-event-replay.mjs": "0a1980a7006e3c58b1df5f799bb0092c322c9a41659314ebbd50679de83a6cfd",
   "scripts/file-incident.sh": "609a3340e0eccaf79f83906f2139768ec7cd6f8e5e46325966fda34150c33ac5",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
@@ -136,6 +134,7 @@ const reviewedSiteContexts = {
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
+  "scripts/registry-cleanup-workflow.mjs": "fd1209b376e7d650856690bfa7cb78659ef489b1ede941352ba2dbbfdec42aba",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
   "scripts/release-health-delivery-health.mjs": "de432bacabc40e3bc527ffb8e29fadaf528154d9a4cf8cae8fbf2500f7d4b9eb",
   "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
