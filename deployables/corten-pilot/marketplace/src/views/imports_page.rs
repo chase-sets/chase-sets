@@ -219,7 +219,7 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     </div>
                 }
                 if screen.unconfirmed {
-                    <div class={Callout::WARNING} role="alert">
+                    <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
                         if detail.is_some() {
                             <p class={Strong}>{p.imports_commit_unconfirmed()}</p>
                             <p class={Muted}>{p.imports_commit_unconfirmed_text()}</p>

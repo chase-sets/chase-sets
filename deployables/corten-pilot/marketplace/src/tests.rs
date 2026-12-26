@@ -15180,7 +15180,7 @@ async fn an_item_the_catalog_no_longer_offers_cannot_be_listed_or_stocked() {
     let fields: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
     let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &fields, &[])).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains(says) && create_calls(&pilot) == 0, "{html}");
+    assert_eq!((text(&html).matches(says).count(), create_calls(&pilot)), (1, 0), "said once: {html}");
 
     let (_, _, html) = pilot.send(get("/account/inventory?choose=cat_retired", Some("seller"))).await;
     assert!(text(&html).contains(says), "{html}");
@@ -15190,7 +15190,8 @@ async fn an_item_the_catalog_no_longer_offers_cannot_be_listed_or_stocked() {
     );
     let (status, _, html) = pilot.send(post("/account/inventory", "seller", &body, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains(says) && !text(&html).contains("Choose every product option"), "{html}");
+    assert_eq!(text(&html).matches(says).count(), 1, "said once: {html}");
+    assert!(!text(&html).contains("Choose every product option"), "{html}");
     assert!(pilot.writes().is_empty(), "nothing sent");
 }
 
