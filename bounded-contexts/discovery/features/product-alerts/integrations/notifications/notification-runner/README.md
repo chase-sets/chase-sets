@@ -107,13 +107,8 @@ managed authority, outbox delivery or live cutover.
   sides. Confirm the native host's roles and the incumbent's resolve the same
   `TimeZone` in the target database.
 
-The read-only [Discovery Alert Notification Decode Census](../../../../../../../.github/workflows/discovery-alert-notification-decode-census.yml)
-(`pnpm run ops discovery:alert-notification-decode-census`) answers the first
-point: it plans each stored fact with this runner's `plan` and reports field
-stalls, non-USD currencies and unlinkable items that matter only when an alert
-matches (`alert-dependent`), and writes the activity table refuses on both
-runners, which quarantine the stream and defer its later facts. It assumes a
-price update's version guard matches, as it does within the activity's own
-stream, so an overflowing amount on a cross-stream update to a newer row is
-over-reported as refused rather than missed. It does not read live alerts; an `alert-dependent` result needs that
-check before cutover. Only counts leave the run.
+The read-only [Native Group Census](../../../../../../../.github/workflows/native-group-census.yml)
+with groups `alert-page,alert-notify` answers the first point for an
+environment's alerts as they now stand: it rebuilds both groups, one after the
+other, from the stored facts into an empty disposable target, and reports a
+stall and what is quarantined.

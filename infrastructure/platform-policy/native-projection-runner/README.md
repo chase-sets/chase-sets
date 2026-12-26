@@ -67,11 +67,8 @@ managed authority or live cutover.
   sides. Confirm the native host's roles and the incumbent's resolve the same
   `TimeZone` in each target database, or census for such timestamps.
 
-The read-only [Platform Policy Decode Census](../../../.github/workflows/platform-policy-decode-census.yml)
-(`pnpm run ops platform:policy-decode-census`) answers the first point for
-every context in `CONTEXTS`: it plans each stored created and revised fact
-with this runner's `plan` in that context's global order, and reports the
-stalls (by field or a missing actor)
-and the writes the target refuses on both runners (a NULL in a `NOT NULL`
-column, or an effective time that is not a `timestamptz`), which quarantine
-the stream and defer its later facts. Only counts leave the run.
+The read-only [Native Group Census](../../../.github/workflows/native-group-census.yml)
+answers the first point for one context at a time, with that context's group
+(`policy-identity`, for example): it rebuilds the group from the environment's
+stored facts into an empty disposable target, and reports a stall and what is
+quarantined.
