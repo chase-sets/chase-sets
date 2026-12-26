@@ -1,18 +1,17 @@
 //! The help center (Public Presence's `features/help`): the hub (`/help`), a category's articles
-//! (`/help/{category}`), an article (`/help/{category}/{slug}`), and the two articles public-web
-//! serves at their own addresses, `/sales-fees` and `/press`. The articles are compiled into the
-//! app (`help.json`, which scripts/export.mjs writes from public-web's generated corpus), so only
-//! the live policy values an article cites are read, from `GET /api/public-presence/policy-values`.
+//! (`/help/{category}`), an article (`/help/{category}/{slug}`), and the two articles with their
+//! own addresses, `/sales-fees` and `/press`. The articles are compiled into the app (`help.json`,
+//! which scripts/export.mjs writes from Public Presence's generated corpus), so only the live
+//! policy values an article cites are read, from `GET /api/public-presence/policy-values`.
 //!
 //! A value is shown only when the answer is what the whitelist promises (its type, currency and
-//! range, an effective date not in the future, and upcoming values in order), as
-//! `resolvePublicPolicyArticle` checks it; any other is "Temporarily unavailable", marked for health
-//! checks with `data-policy-value-state`, and the page says which values with
-//! `data-policy-values-state="degraded"`. A value changing within the callout window gets a banner.
+//! range, an effective date not in the future, and upcoming values in order); any other is
+//! "Temporarily unavailable", marked for health checks with `data-policy-value-state`, and the page
+//! says which values with `data-policy-values-state="degraded"`. A value changing within the callout
+//! window gets a banner.
 //!
 //! Themed HTML is private. The live values follow the same six-minute freshness limit.
-//! public-web waits for the values without a limit; the pilot gives up after two seconds and shows
-//! the values as unavailable.
+//! A read that takes over two seconds is given up, and its values show as unavailable.
 use std::{
     collections::{BTreeSet, HashMap},
     sync::LazyLock,
@@ -192,12 +191,12 @@ pub fn categories_for(audience: Audience) -> Vec<Category> {
     Category::ALL.into_iter().filter(|c| articles().any(|a| a.audience == audience && a.category == *c)).collect()
 }
 
-/// `findPublicHelpArticleByPath`.
+/// The article at an address.
 fn at(path: &str) -> Option<&'static Article> {
     articles().find(|a| a.href == path)
 }
 
-/// `listRelatedHelpArticles`: the first three others in the same category or for the same audience.
+/// The first three others in the same category or for the same audience.
 pub fn related(article: &Article) -> Vec<&'static Article> {
     articles()
         .filter(|c| c.href != article.href && (c.category == article.category || c.audience == article.audience))
@@ -205,8 +204,8 @@ pub fn related(article: &Article) -> Vec<&'static Article> {
         .collect()
 }
 
-/// The help center's addresses a sitemap lists (public-web's `publicHelpCategoryPaths` and
-/// `publicHelpArticlePaths`): the hub, each category with an article, and each article under it.
+/// The help center's addresses a sitemap lists: the hub, each category with an article, and each
+/// article under it.
 pub fn indexed() -> Vec<String> {
     let categories = Category::ALL.into_iter().filter(|c| !in_category(*c).is_empty()).map(|c| format!("/help/{}", c.slug()));
     let under = articles().filter(|a| a.href.starts_with("/help/")).map(|a| a.href.clone());
@@ -249,8 +248,8 @@ impl Values {
     }
 }
 
-/// `resolvePublicPolicyArticle`: the article's values from the API's answer, each checked against
-/// the whitelist. `None` is a failed read: every value is unavailable.
+/// The article's values from the API's answer, each checked against the whitelist. `None` is a
+/// failed read: every value is unavailable.
 pub fn resolve(t: HomeMsg, article: &Article, answer: Option<&Value>) -> Values {
     let Some(answer) = answer.and_then(Value::as_object).filter(|a| envelope(a)) else {
         if !article.policy_value_keys.is_empty() {

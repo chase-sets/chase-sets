@@ -356,8 +356,7 @@ pub enum Sent {
     Ambiguous,
 }
 
-/// A command to the policy, looked up once when its answer is not definite
-/// (`commandBuyerOfferPolicy` through `recoverMarketplaceCommand`).
+/// A command to the policy, looked up once when its answer is not definite.
 pub async fn send(caller: &Caller<'_>, policy_id: &str, command: &Value) -> Result<OfferPolicy, Sent> {
     let attempt = command["attemptId"].as_str().unwrap_or_default().to_owned();
     let mut request = command.clone();
