@@ -18,11 +18,13 @@ What each title does today and after the job runs:
 - **A typed title does reach those pages through the job** where the item's own title is used: for sealed products, whose seeded templates use it, and for an item whose template misses a required Field.
 - **The cart keeps the old title.** See Turn It On.
 
+Resolved aliases follow the same rule in `catalog.catalog-item.aliases-resolved` and `catalog.reference-record.aliases-resolved`; see [Catalog Resolved Aliases](../../bounded-contexts/catalog/docs/resolved-aliases.md). The same job publishes them.
+
 Resolved display identity never changes `catalog_item_id`, `product_id`, selected Options, product-resolution validity, or provider references.
 
 ## Scheduled Job
 
-The platform worker job `catalog.display-identity-recompute` processes the queue. It is **off by default**. While it is off, work is queued but nothing resolves or publishes it, so buyers keep seeing the title each item was imported with.
+The platform worker job `catalog.display-identity-recompute` processes the display identity queue and then the two alias queues. It is **off by default**. While it is off, work is queued but nothing resolves or publishes it, so buyers keep seeing the title each item was imported with, and search does not learn of alias changes.
 
 - Switch: `CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED` on the platform worker. It is read at startup. The interval is fixed in code.
 - Pass: every 60 seconds, at most 50 items. A pass stops taking new items after 5 seconds and finishes the one in hand. That is at most 3,000 items an hour, and fewer when items are slow.
@@ -33,9 +35,19 @@ The platform worker job `catalog.display-identity-recompute` processes the queue
 - Recovery: an item left `running` for 15 minutes belongs to a worker that stopped. The next pass claims it again. A late worker cannot close a newer claim.
 - Failure: a failed item goes back to `pending` with its error. The retry delay starts at one minute and doubles up to 256 minutes, with no limit on attempts. A new change to the item keeps the error and the number of attempts, because most changes do not fix a failing item, but it shortens the remaining delay to 15 minutes at most. A change that arrives while the retry itself is running can make the item due again at once. That costs one extra attempt, and the longer delay applies again after it. Finishing the item clears them for its next change. The pass still handles its other items. It then reports an error, so the worker logs it, but only for an item that failed for the first time or with a different error. Repeats of the same error show in `pendingWithError` and in the pass result.
 
+### Alias Queues
+
+After the display identities, the same pass takes up to 50 items and then up to 50 reference records whose aliases changed. Each queue stops taking new targets after 2 seconds. With the 5 seconds for display identities, a pass takes about 9 seconds plus the target in hand in each queue.
+
+- Projection guard: when the check above holds the display identities, the alias queues wait too.
+- What is due: the last alias fact for each language in the target's own stream is compared with the aliases accepted now. A publish that failed is therefore still due on the next attempt. A target that was never created, or whose draft was removed, counts as `missing` and is closed.
+- Postponed: if the target's stream moves on while its fact is being published, the target is put back for a minute. This is not a failure and has no limit.
+- Claim, recovery, and failure work as described above: a claim lasts 15 minutes, and a failed target retries after 1 to 256 minutes with no limit on attempts. Two things differ. There is no settle delay, and a new alias change clears the error and the attempts and makes the target due at once.
+- Health: `pending`, `running`, `completed`, `pendingWithError` and `latestFailureMessage` mean the same as under Health Checks. `oldestPendingAt` is when the unfinished target that has been left alone longest was last queued, tried or put back, so here a retry does move it.
+
 ### Turn It On
 
-Turning it on publishes everything already queued, not only new changes. Titles and subtitles change for buyers and sellers, public item addresses change (old ones redirect), and Discovery, Google Shopping, Marketplace, Inventory, Pricing and Collections all process the new facts.
+Turning it on publishes everything already queued, not only new changes. Titles and subtitles change for buyers and sellers, public item addresses change (old ones redirect), and Discovery, Google Shopping, Marketplace, Inventory, Pricing and Collections all process the new facts. Queued alias changes are published as well, and Discovery adds them to search.
 
 An item with no earlier resolved fact is always published, even when its words match the imported ones. The first run therefore publishes almost every item, at up to 3,000 an hour, so it can take days on a large catalog. **Tell Architecture before turning it on in any environment**, and agree on the time.
 
@@ -64,6 +76,7 @@ To stop, remove the setting or set it to `false` and release. Queued work stays 
 - `lastCompletedAt`: when any worker last finished an item, or `null` when nothing was finished yet or the finished rows were purged. It comes from the queue table, so neither a worker restart nor a new change to the item resets it. If it stands still while `pending` is not zero, the job is held, stopped or off, or every item it tries fails.
 - `latestFailureMessage`: most recent failure among items not yet completed, cut to 500 characters in the status and logs.
 - `held` (status and logs only): `null`, or why the job is holding back. `reason` names each projection that is not current and its state, `since` is the first held pass in a row, and `checkedAt` is the latest one. Each worker process keeps its own, and a restart starts it again, so `since` can be later than the real start. `lastCompletedAt` shows how long nothing has been finished. With more than one worker, use the entry with the newest `checkedAt`, or the log lines.
+- `itemAliases` and `referenceRecordAliases` (status and logs only): the health of the two alias queues. See Alias Queues.
 
 Completed work rows are retained only for short-term operational diagnosis. Use `purgeCompletedDisplayIdentityRecomputeWork()` after a successful rollout or repair window to delete completed rows older than the default retention cutoff. Pending, running, and failed rows must remain visible until operators resolve them.
 
