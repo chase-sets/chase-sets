@@ -246,7 +246,35 @@ describe("connector journal at volume", () => {
     expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 0, indexed: 0 });
   });
 
-  it.each([undefined, -1, Number.NaN])("counts again when the kept total is %s", async (total) => {
+  it.each([undefined, 50])("counts again when an expiry removes more than the kept total of %s", async (total) => {
+    const f = await batch();
+    const { connectionId } = f.input;
+    await f.coordinator().coordinate(f.input);
+    const next = f.operations.map((operation, n) => ({
+      ...operation,
+      operationId: `next-${n}`,
+      attemptId: `next-${n}`,
+    }));
+    f.setNow(f.now() + 60_000);
+    f.claims.push({
+      ...f.claim,
+      reservationId: "next-batch",
+      reservedAt: new Date(f.now()).toISOString(),
+      leaseExpiresAt: new Date(f.now() + 1_800_000).toISOString(),
+      operations: next,
+    });
+    await f.coordinator().coordinate(f.input);
+    const journal = createOperationJournal(f.indexedDB, IDBKeyRange);
+    await keepTotal(f.indexedDB, connectionId, total);
+    await journal.expireReceipts(connectionId, f.now() + 86_400_000 - 1);
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 100, indexed: 100 });
+    // The last receipts leave nothing to count, and a wrong total must not outlive them.
+    await keepTotal(f.indexedDB, connectionId, 50);
+    await journal.expireReceipts(connectionId, f.now() + 86_400_000);
+    expect(await totals(f.indexedDB, connectionId)).toEqual({ kept: 0, indexed: 0 });
+  });
+
+  it.each([undefined, -1, Number.NaN, 111])("counts again when the kept total is %s", async (total) => {
     const f = await batch();
     const { connectionId } = f.input;
     await f.coordinator().coordinate(f.input);

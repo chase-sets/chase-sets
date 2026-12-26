@@ -203,13 +203,13 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
     const kept = receipts.get([connectionId, retainedTotalId]);
     kept.onsuccess = () => {
       const total = kept.result?.total + added;
-      if (Number.isSafeInteger(total) && total >= 0) {
+      if (Number.isSafeInteger(total) && total >= 0 && total <= limit) {
         if (added) save(total);
         else use(total);
         return;
       }
       const count = receipts.index("operation").count(connectionRange(connectionId));
-      count.onsuccess = () => (count.result ? save(count.result) : use(0));
+      count.onsuccess = () => (count.result || kept.result ? save(count.result) : use(0));
     };
   }
 
