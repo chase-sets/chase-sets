@@ -7,7 +7,8 @@ export const savedListAdditionEnglishTranslations = {
   "collections.features.savedLists.ui.addToList.destination.label": "Saved List",
   "collections.features.savedLists.ui.addToList.create.new": "Create a new Saved List",
   "collections.features.savedLists.ui.addToList.create.new.description": "The new Saved List will be private.",
-  "collections.features.savedLists.ui.addToList.list.summary": "{lines} lines · {quantity} tracked",
+  "collections.features.savedLists.ui.addToList.list.summaryOne": "{count} line · {quantity} tracked",
+  "collections.features.savedLists.ui.addToList.list.summaryOther": "{count} lines · {quantity} tracked",
   "collections.features.savedLists.ui.addToList.no.lists":
     "You do not have an active Saved List yet. Create your first one below.",
   "collections.features.savedLists.ui.addToList.title.label": "New Saved List title",
