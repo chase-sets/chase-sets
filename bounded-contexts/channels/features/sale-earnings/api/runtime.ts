@@ -4,10 +4,12 @@ import {
   saleCost,
   saleEarnings,
   summarizeEarnings,
+  type ChannelSale,
   type EarningsPart,
   type SaleEarnings,
+  type SoldLine,
 } from "../domain/earnings";
-import { readSaleConnections, readSoldOrders } from "../read-model/sales";
+import { readSaleConnections, readSoldOrders, type SoldOrder } from "../read-model/sales";
 import type { createStampCost } from "./stamp-cost";
 
 export const earningsPeriods = [7, 30, 90] as const;
@@ -28,7 +30,16 @@ export function earningsPage(asked: number, offset: number) {
     : { days, offset };
 }
 
-/** What Inventory and Fulfillment know about a sale. Without a host that has them, those parts are unknown. */
+/** One paid Chase Sets order. Money is in US cents. */
+export type ChaseSetsSale = Omit<ChannelSale, "channel"> &
+  Readonly<{
+    /** What its labels cost, or null while that is not settled. */
+    postage: number | null;
+    /** The stock it took, with a null while that does not cover every unit it sold. */
+    lines: readonly (SoldLine | null)[];
+  }>;
+
+/** What the rest of Chase Sets knows about sales. Without a host that has it, that part is left out or unknown. */
 export type SaleEarningsPorts = Readonly<{
   /** What the units of a stock reduction cost, by the reduction's event id. */
   readSoldStockCosts?: (
@@ -46,6 +57,10 @@ export type SaleEarningsPorts = Readonly<{
       orders: readonly Readonly<{ connectionId: string; providerKey: string; externalOrderReference: string }>[];
     }>,
   ) => Promise<readonly (number | "none" | null)[]>;
+  /** The newest orders a seller was paid for on Chase Sets itself in the last `days` days, at most `limit`. */
+  readChaseSetsSales?: (
+    input: Readonly<{ accountId: string; days: number; limit: number }>,
+  ) => Promise<readonly ChaseSetsSale[]>;
 }>;
 
 export type SaleEarningsView = Readonly<{
@@ -105,6 +120,10 @@ function item(sale: SaleEarnings): SaleEarningsItem {
   };
 }
 
+function chaseSetsOrder({ lines, postage, ...sale }: ChaseSetsSale): SoldOrder {
+  return { sale: { channel: "chase-sets", ...sale }, lines, postage, shipped: false };
+}
+
 export function createSaleEarnings(
   db: PgQueryable,
   ports: SaleEarningsPorts,
@@ -116,9 +135,16 @@ export function createSaleEarnings(
         readSaleConnections(db, accountId),
         stampCosts.read(accountId),
       ]);
-      const found = await readSoldOrders(db, accountId, connections, days, maxEarningsOrders + 1);
+      const limit = maxEarningsOrders + 1;
+      const [channelOrders, chaseSetsSales] = await Promise.all([
+        readSoldOrders(db, accountId, connections, days, limit),
+        ports.readChaseSetsSales?.({ accountId, days, limit }),
+      ]);
+      const found = [...channelOrders, ...(chaseSetsSales ?? []).map(chaseSetsOrder)].sort(
+        (left, right) => Date.parse(right.sale.soldAt) - Date.parse(left.sale.soldAt),
+      );
       const orders = found.slice(0, maxEarningsOrders);
-      const [costs, postage] = await Promise.all([
+      const [costs, channelPostage] = await Promise.all([
         ports.readSoldStockCosts?.(
           accountId,
           orders.flatMap(({ lines }) => lines.filter((line) => line !== null)),
@@ -138,10 +164,11 @@ export function createSaleEarnings(
       ]);
       let asked = 0;
       let stampCount = 0;
-      const sales = orders.map(({ sale, lines, shipped }) => {
-        const labels = postage?.slice(asked, (asked += connections[sale.channel].length)) ?? [];
+      const sales = orders.map(({ sale, lines, shipped, postage }) => {
+        const labels = channelPostage?.slice(asked, (asked += connections[sale.channel].length)) ?? [];
         const paid = labels.filter((cents) => typeof cents === "number");
         const cost = saleCost(lines, costs ?? new Map());
+        if (postage !== undefined) return saleEarnings(sale, postage, cost);
         if (paid.length)
           return saleEarnings(
             sale,
