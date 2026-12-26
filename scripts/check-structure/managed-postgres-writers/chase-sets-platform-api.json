@@ -23,7 +23,7 @@
     "src/relay.rs": "f4a6a23ad25a86a2979786efbcd7a0b1e8f1ed4575a07fb3bf713ba341b5a80f",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
     "tests/native.rs": "20836a6c42943d702227a98dffc367dbe76a41035119fadde844d48826ec7fc1",
-    "tests/relay.rs": "4f57efc288ecd930c5335978e63e9e0937bcefc5c4b77a323b5fa9fd67187ecd",
+    "tests/relay.rs": "91e9d3be227aecad4b0af2f7739746cea5005db9a0d55328a918378528bc5a19",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }
 }

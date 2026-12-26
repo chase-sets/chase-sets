@@ -309,13 +309,12 @@ async fn an_upstream_that_is_down_is_a_502_and_not_this_hosts_failing_health() {
             .await
             .starts_with("HTTP/1.1 200 ")
     );
-    // These ask about the TypeScript API, whatever name they are asked by.
+    // These ask about the TypeScript API, by names this host does not know too.
     for path in ["/health", "/health/live", "/health/ready"] {
-        assert!(
-            exchange(host, &get(path))
-                .await
-                .starts_with("HTTP/1.1 502 "),
-            "{path}"
-        );
+        let named = get(path).replace(&host.to_string(), "admin.chasesets.test");
+        for asked in [get(path), named] {
+            let answer = exchange(host, &asked).await;
+            assert!(answer.starts_with("HTTP/1.1 502 "), "{asked}: {answer}");
+        }
     }
 }
