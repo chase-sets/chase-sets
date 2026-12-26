@@ -42,6 +42,13 @@ Payments terminology is defined in [GLOSSARY.md](./GLOSSARY.md).
 
 Stripe runtime configuration, webhook setup, smoke tests, and incident workflows live in [Money Operations](../../docs/runbooks/money-operations.md).
 
+### Retrying a Payment
+
+`POST /api/marketplace/account/checkout/recover` names a payment after the buyer, orders, currency, wallet credit
+and payment method. If that payment is open, paid or its creation is uncertain, repeating the request finds it.
+If it failed, was refused or was cancelled, the next request starts one new payment named after the one that ended,
+so a buyer can retry as often as needed while the orders can still be paid.
+
 ### Card-Decline Admission
 
 `POST /api/marketplace/account/payments` and `POST /api/marketplace/account/checkout/recover`
