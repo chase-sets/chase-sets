@@ -15,7 +15,10 @@ import {
   checkoutSessionSourceCreatesOrders,
   toOrderingSourceForCheckoutOrderCreation,
 } from "@chase-sets/checkout-order-source";
-import { checkoutHoldLines } from "../../features/sessions/domain/fulfillment-preview";
+import {
+  checkoutHoldLines,
+  type CheckoutFulfillmentPreview as RecordedFulfillmentPreview,
+} from "../../features/sessions/domain/fulfillment-preview";
 import type { CheckoutSessionRow } from "../../features/sessions/read-model/queries";
 import { CheckoutDomainError } from "../runtime-support/common";
 import type { GuestContactAuthority } from "./guest-contact-authority";
@@ -171,8 +174,13 @@ export type CheckoutInventoryReservationUnavailableLine = Readonly<{
 }>;
 
 export type CheckoutInventoryReservationAttempt = Readonly<{
+  /** The holds this confirm orders from. */
   reservations: readonly CheckoutInventoryReservation[];
+  /** Earlier holds that no longer hold anything. Checkout keeps them, so a later hold never takes one's name. */
+  ended: readonly CheckoutInventoryReservation[];
   unavailableLines: readonly CheckoutInventoryReservationUnavailableLine[];
+  /** Why placing stopped before every line had an answer. What was placed until then still holds stock. */
+  failure?: Readonly<{ error: unknown }>;
 }>;
 
 function parseOrderIds(value: unknown) {
@@ -269,9 +277,11 @@ async function waitForPaymentStartRetry(delayMs: number) {
   await new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
+/** Creates the orders for `preview`, the one the checkout's holds were placed from. */
 export async function createCheckoutOrdersThroughOrdering(
   request: Request,
   session: CheckoutSessionRow,
+  preview: RecordedFulfillmentPreview,
   options: Readonly<{
     fulfillmentPreviewRevision?: string | null;
     acknowledgedMaterialChanges?: boolean;
@@ -287,16 +297,7 @@ export async function createCheckoutOrdersThroughOrdering(
   }
 
   const orderingSourceType = toOrderingSourceForCheckoutOrderCreation(session.source_type);
-  const orderingApi = createOrderingRequestApiClient(request);
-  const preview = await orderingApi.previewCheckoutFulfillment({
-    checkoutSessionId: session.session_id,
-    sourceType: orderingSourceType,
-    shippingOption: session.shipping_option,
-    shippingAddress: session.shipping_address,
-    optimizationGoal: session.optimization_goal,
-    lines: session.lines,
-  });
-  const result = await orderingApi.createCheckoutOrders({
+  const result = await createOrderingRequestApiClient(request).createCheckoutOrders({
     checkoutSessionId: session.session_id,
     sourceType: orderingSourceType,
     shippingOption: session.shipping_option,
@@ -324,6 +325,16 @@ export async function createCheckoutOrdersThroughOrdering(
   };
 }
 
+/** The orders this checkout already became, though an earlier confirm never heard so. */
+export async function findCheckoutOrdersThroughOrdering(request: Request, session: CheckoutSessionRow) {
+  if (!checkoutSessionSourceCreatesOrders(session.source_type)) return [];
+  const result = await createOrderingRequestApiClient(request).findCheckoutOrders({
+    checkoutSessionId: session.session_id,
+    sourceType: toOrderingSourceForCheckoutOrderCreation(session.source_type),
+  });
+  return parseOrderIds(result.orderIds);
+}
+
 async function recoverCheckoutInventoryWrite<T>(
   api: ReturnType<typeof createInventoryRequestApiClient>,
   attemptId: string,
@@ -341,54 +352,85 @@ async function recoverCheckoutInventoryWrite<T>(
   }
 }
 
+/** A checkout that keeps finding its earlier holds already ended gives up after this many. */
+const checkoutHoldPlacementLimit = 5;
+
+type CheckoutHoldLine = Pick<
+  CheckoutInventoryReservation,
+  "lineKey" | "sellerAccountId" | "inventoryItemId" | "quantity"
+>;
+
+function holdsLineStock(reservation: CheckoutInventoryReservation, line: Omit<CheckoutHoldLine, "quantity">) {
+  return (
+    reservation.lineKey === line.lineKey &&
+    reservation.sellerAccountId === line.sellerAccountId &&
+    reservation.inventoryItemId === line.inventoryItemId
+  );
+}
+
+/** Names one try at one line's hold after the hold it follows, so asking again is the same try. */
+function checkoutHoldAttemptId(sessionId: string, line: CheckoutHoldLine, follows: string | null) {
+  return inventoryMutationAttemptFromSource(
+    JSON.stringify([sessionId, line.lineKey, line.inventoryItemId, line.quantity, follows]),
+    "checkout-reservation-create",
+  );
+}
+
+/**
+ * Holds the stock of every line the preview would order. A saved hold that still has the right stock
+ * is kept; every other active one is released first, so it does not stand in the way of its successor.
+ */
 export async function createCheckoutInventoryReservations(
   request: Request,
   session: CheckoutSessionRow,
-  preview = session.fulfillment_preview_snapshot,
+  preview: RecordedFulfillmentPreview,
 ): Promise<CheckoutInventoryReservationAttempt> {
-  if (!preview) {
-    return { reservations: [], unavailableLines: [] };
-  }
-
   const nowMs = Date.now();
-  const existingByLine = new Map<string, CheckoutInventoryReservation[]>();
-  for (const reservation of session.checkout_reservations) {
-    const key = `${reservation.lineKey}|${reservation.sellerAccountId}|${reservation.inventoryItemId}`;
-    existingByLine.set(key, [...(existingByLine.get(key) ?? []), reservation]);
-  }
+  const holdLines = checkoutHoldLines(preview);
+  const kept = session.checkout_reservations.filter(
+    (reservation) =>
+      reservationIsUsable(reservation, nowMs) &&
+      holdLines.some((line) => holdsLineStock(reservation, line) && reservation.quantity === line.quantity),
+  );
+  const released = await releaseCheckoutInventoryReservations(request, {
+    ...session,
+    checkout_reservations: session.checkout_reservations.filter(
+      (reservation) => reservationIsUsable(reservation, nowMs) && !kept.includes(reservation),
+    ),
+  });
+  const ended = session.checkout_reservations
+    .filter((reservation) => !kept.includes(reservation))
+    .map((reservation) =>
+      reservation.status !== "active"
+        ? reservation
+        : {
+            ...reservation,
+            status: released.some((hold) => hold.holdId === reservation.holdId)
+              ? ("released" as const)
+              : ("expired" as const),
+          },
+    );
+
   const reservations: CheckoutInventoryReservation[] = [];
   const unavailableLines: CheckoutInventoryReservationUnavailableLine[] = [];
-
-  for (const line of checkoutHoldLines(preview)) {
-    const key = `${line.lineKey}|${line.sellerAccountId}|${line.inventoryItemId}`;
-    const existingReservations = existingByLine.get(key) ?? [];
-    const existingReservation = existingReservations.find((reservation) => reservationIsUsable(reservation, nowMs));
-    if (existingReservation) {
-      reservations.push(existingReservation);
+  for (const line of holdLines) {
+    const keptReservation = kept.find((reservation) => holdsLineStock(reservation, line));
+    if (keptReservation) {
+      reservations.push(keptReservation);
       continue;
     }
 
+    const earlier = session.checkout_reservations.filter((reservation) => holdsLineStock(reservation, line));
     try {
-      const reservationAttempt = existingReservations.length + 1;
-      const mutationAttemptId = inventoryMutationAttemptFromSource(
-        JSON.stringify([session.session_id, line.lineKey, line.inventoryItemId, reservationAttempt]),
-        "checkout-reservation-create",
-      );
-      const inventoryApi = createInventoryRequestApiClient(request, { mutationAttemptId });
-      const reservation = (await recoverCheckoutInventoryWrite(inventoryApi, mutationAttemptId, "hold-create", () =>
-        inventoryApi.createCheckoutReservation({
-          checkoutSessionId: session.session_id,
-          lineKey: line.lineKey,
-          sellerAccountId: line.sellerAccountId,
-          inventoryItemId: line.inventoryItemId,
-          quantity: line.quantity,
-          reservationAttempt,
-        }),
-      )) as CheckoutInventoryReservation;
-      reservations.push(reservation);
+      reservations.push(await placeCheckoutHold(request, session.session_id, line, earlier));
     } catch (error) {
       if (!checkoutReservationIsUnavailable(error)) {
-        throw error;
+        return {
+          reservations: [...new Set([...kept, ...reservations])],
+          ended,
+          unavailableLines,
+          failure: { error },
+        };
       }
 
       unavailableLines.push({
@@ -405,7 +447,63 @@ export async function createCheckoutInventoryReservations(
     }
   }
 
-  return { reservations, unavailableLines };
+  return { reservations, ended, unavailableLines };
+}
+
+/**
+ * The holds an earlier confirm placed for `quote` whose answers Checkout never saved. Until they are
+ * recorded, a new preview takes them for someone else's.
+ */
+export async function findUnrecordedCheckoutHolds(
+  request: Request,
+  session: CheckoutSessionRow,
+  quote: RecordedFulfillmentPreview,
+): Promise<CheckoutInventoryReservation[]> {
+  const found: CheckoutInventoryReservation[] = [];
+  for (const line of checkoutHoldLines(quote)) {
+    const earlier = session.checkout_reservations.filter((reservation) => holdsLineStock(reservation, line));
+    if (earlier.some((reservation) => reservationIsUsable(reservation, Date.now()))) continue;
+    const mutationAttemptId = checkoutHoldAttemptId(session.session_id, line, earlier.at(-1)?.holdId ?? null);
+    const receipt = await createInventoryRequestApiClient(request, { mutationAttemptId }).getMutationAttempt(
+      mutationAttemptId,
+    );
+    if (receipt?.family !== "hold-create") continue;
+    const hold = receipt.result as CheckoutInventoryReservation;
+    if (reservationIsUsable(hold, Date.now())) found.push(hold);
+  }
+  return found;
+}
+
+/**
+ * Places one line's hold. The attempt is named after the hold it follows, so asking again returns the
+ * same hold, also when the first answer was lost before Checkout saved it. An answer about a hold whose
+ * time is up is that hold's receipt; the next attempt then follows it.
+ */
+async function placeCheckoutHold(
+  request: Request,
+  sessionId: string,
+  line: CheckoutHoldLine,
+  earlier: readonly CheckoutInventoryReservation[],
+): Promise<CheckoutInventoryReservation> {
+  let follows = earlier.at(-1)?.holdId ?? null;
+  for (let placed = 0; placed < checkoutHoldPlacementLimit; placed += 1) {
+    const mutationAttemptId = checkoutHoldAttemptId(sessionId, line, follows);
+    const inventoryApi = createInventoryRequestApiClient(request, { mutationAttemptId });
+    const reservation = (await recoverCheckoutInventoryWrite(inventoryApi, mutationAttemptId, "hold-create", () =>
+      inventoryApi.createCheckoutReservation({
+        checkoutSessionId: sessionId,
+        lineKey: line.lineKey,
+        sellerAccountId: line.sellerAccountId,
+        inventoryItemId: line.inventoryItemId,
+        quantity: line.quantity,
+        // Inventory passes over the numbers this checkout has used before.
+        reservationAttempt: follows ? 2 : 1,
+      }),
+    )) as CheckoutInventoryReservation;
+    if (reservationIsUsable(reservation, Date.now())) return reservation;
+    follows = reservation.holdId;
+  }
+  throw new Error("Checkout stock could not be held.");
 }
 
 export async function releaseCheckoutInventoryReservations(

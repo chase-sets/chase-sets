@@ -23,6 +23,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import * as inventoryServer from "@chase-sets/inventory/server";
 import * as orderingServer from "@chase-sets/ordering/server";
 import * as paymentsServer from "@chase-sets/payments/server";
 import type { PaymentsPaymentDetail } from "@chase-sets/payments/server";
@@ -183,6 +184,25 @@ function stubOrderingTransport() {
     createCheckoutOrders: create,
   }));
   return { preview, create };
+}
+
+function stubInventoryTransport() {
+  const original = inventoryServer.createInventoryRequestApiClient;
+  const hold = vi.fn<ReturnType<typeof original>["createCheckoutReservation"]>().mockImplementation(async (line) => ({
+    holdId: "hld_synthetic",
+    sellerAccountId: line.sellerAccountId,
+    inventoryItemId: line.inventoryItemId,
+    lineKey: line.lineKey,
+    quantity: line.quantity,
+    expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    extensionCount: 0,
+    status: "active",
+  }));
+  vi.spyOn(inventoryServer, "createInventoryRequestApiClient").mockImplementation((...args) => ({
+    ...original(...args),
+    createCheckoutReservation: hold,
+  }));
+  return { hold };
 }
 
 function fixture(checkoutServices?: ReturnType<typeof checkoutModule.createServices>, paymentRuntime?: PaymentRuntime) {
@@ -1397,6 +1417,7 @@ describe("checkout-closed-session-lifecycle", () => {
     const orderId = createId("ord");
     const paymentId = createId("pay");
     const orders = orderingTransport.create.mockResolvedValue({ orderIds: [orderId] });
+    const { hold } = stubInventoryTransport();
     // The transport boundary returns a synthetic payment receipt; C below separately exercises settlement.
     const payment = vi
       .fn<ReturnType<typeof paymentsServer.createPaymentsRequestApiClient>["createAccountPayment"]>()
@@ -1420,6 +1441,9 @@ describe("checkout-closed-session-lifecycle", () => {
     );
     expect(confirmed.status).toBe(200);
     expect(await confirmed.json()).toMatchObject({ payment_id: paymentId, order_ids: [orderId], status: "confirmed" });
+    expect(hold).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ checkoutSessionId: a, inventoryItemId: "inv_synthetic", quantity: 1 }),
+    );
     expect(orders).toHaveBeenCalledTimes(1);
     expect(payment).toHaveBeenCalledTimes(1);
     const cancelled = await post(

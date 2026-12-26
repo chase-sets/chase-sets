@@ -335,6 +335,8 @@ export type PlatformApiConfig = Omit<PlatformApiBaseConfig, "realtime"> &
   Readonly<{
     checkoutClosed: boolean;
     offerLifecycleOpen: boolean;
+    /** Whether sellers can buy real labels for their channel orders here, from their wallet. */
+    liveChannelLabelsEnabled: boolean;
     channelCredentialKeyring: ChannelCredentialKeyring | null;
     ebayAccountDeletionConfiguration: EbayAccountDeletionConfiguration | null;
     ebayOAuthConfiguration: EbayOAuthConfiguration | null;
@@ -905,6 +907,7 @@ export function loadConfig(): PlatformApiConfig {
     moneyMovement: stripeProvider.moneyMovement,
     checkoutClosed: getBooleanEnv("CHASE_SETS_CHECKOUT_CLOSED", false),
     offerLifecycleOpen: getBooleanEnv("CHASE_SETS_OFFER_LIFECYCLE_OPEN", false),
+    liveChannelLabelsEnabled: getBooleanEnv("CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED", false),
     channelCredentialKeyring: parseChannelCredentialKeyring(process.env.CHANNELS_CREDENTIAL_KEYRING_JSON),
     ebayOAuthConfiguration: parseEbayOAuthConfiguration(
       observedDeploymentEnvironment === "production" ? "production" : "sandbox",
