@@ -72,13 +72,13 @@ const operatorBlocks = [
       ["release_commit", "RELEASE_COMMIT", operatorSha, "Advisory evidence requires a full release commit SHA."],
     ],
   },
-  ...["Summarize staging advisory evidence", "Create, update, or resolve advisory evidence incident"].map((step) => ({
+  {
     file: "platform-staging-advisory-evidence.yml",
-    step,
+    step: "Create, update, or resolve advisory evidence incident",
     bindings: [
       ["release_commit", "RELEASE_COMMIT", operatorSha, "Advisory evidence requires a full release commit SHA."],
     ],
-  })),
+  },
   {
     file: "platform-rollback-readiness.yml",
     step: "Validate rollback target evidence",
@@ -168,19 +168,13 @@ function executeOperatorBlock(block, overrides = {}, run = block.source.run) {
     CONTROL_SHA: operatorSha,
     CONTROL_FAILURE: "",
     CONTROL_NAME: "",
-    SCENARIO_SEED_OUTCOME: "success",
-    MARKETPLACE_E2E_OUTCOME: "success",
     ADVISORY_RESULT: "failure",
     SCENARIO_SEED_ERROR: "",
-    WINDOW_CENSUS: "{}",
-    POST_WINDOW_OUTCOME: "skipped",
     POST_WINDOW_ERROR: "none captured",
     POST_WINDOW_PUBLICATION_AT: "",
     OBSERVED_RELEASE_COMMIT: "",
     OBSERVED_PLATFORM_IMAGE: "",
     OBSERVED_PLATFORM_IMAGE_DIGEST: "",
-    OBSERVED_SUPERSEDING_IDENTITY: "",
-    ADMISSION_OUTCOME: "unknown",
     FRESHNESS_STATUS: "unknown",
     FRESHNESS_REASON: "post-window did not complete",
     RUN_URL: "https://example.invalid/synthetic-run",
@@ -209,7 +203,6 @@ function executeOperatorBlock(block, overrides = {}, run = block.source.run) {
     }
     doctl() { trace doctl "$@"; }
     docker() { trace docker "$@"; [[ "$CONTROL_FAILURE" != image ]]; }
-    jq() { trace jq "$@"; if [[ "$1" == -cn ]]; then printf '[]'; else printf '{}'; fi; }
     date() { printf '2026-10-07T00:00:00Z'; }
     export -f trace gh
     control_use() {
@@ -222,9 +215,6 @@ function executeOperatorBlock(block, overrides = {}, run = block.source.run) {
   `;
   try {
     copyIncidentScript(root);
-    run = run
-      .replaceAll("\${{ inputs.platform_image }}", env.PLATFORM_IMAGE)
-      .replaceAll("\${{ inputs.platform_image_digest }}", env.PLATFORM_IMAGE_DIGEST);
     const result = spawnSync(operatorBash, ["-c", `${stubs}\n${run}`], { cwd: root, env, encoding: "utf8" });
     if (result.error) throw result.error;
     const read = (name) => (existsSync(join(root, name)) ? readFileSync(join(root, name), "utf8") : "");
@@ -234,7 +224,6 @@ function executeOperatorBlock(block, overrides = {}, run = block.source.run) {
       trace: read("trace"),
       injected: existsSync(join(root, "marker")),
       evidence: read("output"),
-      summary: read("summary"),
     };
   } finally {
     if (!root.startsWith(join(tmpdir(), "operator-input-control-"))) throw new Error("Unexpected control cleanup root");
@@ -717,96 +706,6 @@ async function executeAdvisoryPostWindow({
   }
 }
 
-function executeAdvisorySummary({
-  postWindow = "success",
-  freshness = "fresh",
-  census = '{"admissionAt":"2026-10-27T00:00:00.000Z","publicationAt":"2026-10-27T01:00:00.000Z","overlaps":[]}',
-  postWindowOutputs,
-} = {}) {
-  const root = mkdtempSync(join(tmpdir(), "advisory-summary-"));
-  const output = join(root, "output");
-  const summary = join(root, "summary");
-  const artifact = join(root, "artifacts", "staging-advisory-evidence");
-  mkdirSync(artifact, { recursive: true });
-  const run = extractWorkflowRun("Summarize staging advisory evidence")
-    .replaceAll(
-      "${{ inputs.platform_image }}",
-      `registry.digitalocean.com/chase-sets/chase-sets-platform:${"a".repeat(40)}`,
-    )
-    .replaceAll("${{ inputs.platform_image_digest }}", `sha256:${"b".repeat(64)}`);
-  const workflow = parse(platformStagingAdvisoryEvidenceWorkflow);
-  const job = workflow.jobs["staging-advisory-evidence"];
-  const summarizeStep = job.steps.find((step) => step.id === "summarize");
-  const defaultPostWindowOutputs = {
-    observed_release_commit: postWindow === "success" ? "a".repeat(40) : "",
-    observed_platform_image:
-      postWindow === "success" ? `registry.digitalocean.com/chase-sets/chase-sets-platform:${"a".repeat(40)}` : "",
-    observed_platform_image_digest: postWindow === "success" ? `sha256:${"b".repeat(64)}` : "",
-    observed_superseding_identity: postWindow === "success" ? "false" : "",
-    publication_at: postWindow === "success" ? "2026-10-27T01:00:00.000Z" : "",
-    window_census: census,
-    freshness_status: freshness,
-    freshness_reason:
-      freshness === "fresh"
-        ? "complete staging evidence window contained no staging mutation"
-        : "synthetic non-fresh case",
-    error: postWindow === "success" ? "" : "synthetic post-window error",
-  };
-  const steps = {
-    advisory_preflight: {
-      outcome: "success",
-      outputs: {
-        observed_release_commit: "c".repeat(40),
-        observed_platform_image: "admission-image",
-        observed_platform_image_digest: `sha256:${"d".repeat(64)}`,
-      },
-    },
-    scenario_seed: { outcome: "success" },
-    marketplace_e2e: { outcome: "success" },
-    post_window: { outcome: postWindow, outputs: postWindowOutputs ?? defaultPostWindowOutputs },
-  };
-  const inputs = {
-    release_commit: "a".repeat(40),
-    platform_image: `registry.digitalocean.com/chase-sets/chase-sets-platform:${"a".repeat(40)}`,
-    platform_image_digest: `sha256:${"b".repeat(64)}`,
-  };
-  const declaredEnv = { ...(job.env ?? {}), ...(summarizeStep.env ?? {}) };
-  const resolvedEnv = Object.fromEntries(
-    Object.entries(declaredEnv).map(([name, value]) => [
-      name,
-      resolveAdvisoryEnvValue(value, { inputs, steps, token: "synthetic-token" }),
-    ]),
-  );
-  const env = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !Object.hasOwn(declaredEnv, name))),
-    ...resolvedEnv,
-    GITHUB_OUTPUT: output,
-    GITHUB_STEP_SUMMARY: summary,
-  };
-  try {
-    const result = spawnSync(operatorBash, ["-c", run], { cwd: root, env, encoding: "utf8" });
-    const artifactPath = join(artifact, "summary.json");
-    const artifactText = existsSync(artifactPath) ? readFileSync(artifactPath, "utf8") : "";
-    let parsedArtifact = null;
-    if (artifactText) {
-      try {
-        parsedArtifact = JSON.parse(artifactText);
-      } catch {
-        parsedArtifact = { parseError: true, raw: artifactText };
-      }
-    }
-    return {
-      ...result,
-      output: `${result.stdout}${result.stderr}`,
-      artifact: parsedArtifact,
-      evidence: existsSync(output) ? readFileSync(output, "utf8") : "",
-      summary: existsSync(summary) ? readFileSync(summary, "utf8") : "",
-    };
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
-
 function executeAdvisoryNotify({
   result = "failure",
   postWindowOutputs,
@@ -1248,12 +1147,6 @@ describe("operator inputs before shell parsing (#8993)", () => {
         ].join("\n"),
       );
       expect(result.evidence).toContain(`last_known_good_commit=${operatorSha}`);
-    } else if (block.step === "Summarize staging advisory evidence") {
-      expect(result.trace).toContain(
-        `jq <-n> <--arg> <checkedAt> <2026-10-07T00:00:00Z> <--arg> <releaseCommit> <${operatorSha}>`,
-      );
-      expect(result.summary).toContain(`Release: ${operatorSha}@sha256:${"b".repeat(64)}`);
-      expect(result.evidence).toBe("scenario_seed_error<<SCENARIO_SEED_ERROR_EOF\n\nSCENARIO_SEED_ERROR_EOF\n");
     } else if (block.step === "Create, update, or resolve advisory evidence incident") {
       expect(result.trace).toContain("gh <issue> <list>");
       expect(result.trace).toContain("gh <api> <--method> <POST>");
@@ -7341,9 +7234,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(advisoryEvidenceJob).toContain("Fail scenario-seed advisory signal");
     expect(advisoryEvidenceJob).toContain("Fail marketplace E2E advisory signal");
     expect(advisoryEvidenceJob).toContain("Fail post-window advisory freshness signal");
-    expect(advisoryEvidenceJob).toContain('"scenario-seed"');
-    expect(advisoryEvidenceJob).toContain('"marketplace-e2e"');
-    expect(advisoryEvidenceJob).toContain("failedPhases:$failedPhases");
     expect(stagingAdvisoryEvidenceUploadStep).toContain("if: always()");
     expect(stagingAdvisoryEvidenceUploadStep).not.toContain("if: failure()");
     expect(stagingAdvisoryEvidenceUploadStep).toContain("artifacts/staging-advisory-evidence/summary.json");
@@ -7936,25 +7826,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(rerunUnchanged.outputs.freshness_status).toBe("fresh");
   });
 
-  it("publishes a parseable v2 summary for every post-window outcome", () => {
-    for (const freshness of ["fresh", "stale", "unknown"]) {
-      const result = executeAdvisorySummary({ freshness, postWindow: freshness === "fresh" ? "success" : "failure" });
-      expect(result.status, result.output).toBe(0);
-      expect(result.artifact?.schemaVersion).toBe("staging-advisory-evidence/v2");
-      expect(result.artifact?.freshness?.status).toBe(freshness);
-      expect(result.artifact?.freshness?.windowCensus?.overlaps).toEqual([]);
-      expect(result.artifact?.postWindow?.outcome).toBe(freshness === "fresh" ? "success" : "failure");
-    }
-    const absent = executeAdvisorySummary({ postWindow: "failure", freshness: "unknown", postWindowOutputs: {} });
-    expect(absent.status, absent.output).toBe(0);
-    expect(absent.artifact?.freshness?.observed).toEqual({
-      releaseCommit: "",
-      platformImage: "",
-      platformImageDigest: "",
-      supersedingIdentity: null,
-    });
-  });
-
   it("signals absent and cancelled post-window steps and keeps incident error input", () => {
     const job = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
     const signal = job.steps.find((step) => step.name === "Fail post-window advisory freshness signal");
@@ -8088,35 +7959,19 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("carries the scenario seed bootstrap error into the advisory step summary and incident comment", () => {
+  it("carries the scenario seed bootstrap error into the advisory incident comment", () => {
+    // The seed step is continue-on-error, so the pod's bootstrap error only reaches a human if the summarize step lifts
+    // it out of the failure record (staging-advisory-summary.test.mjs) and the notify step repeats it on the incident.
     const advisoryEvidenceJob = workflowJob(platformStagingAdvisoryEvidenceWorkflow, "staging-advisory-evidence");
-    const summarizeStep = workflowStep(platformStagingAdvisoryEvidenceWorkflow, "Summarize staging advisory evidence");
     const notifyStep = workflowStep(
       platformStagingAdvisoryEvidenceWorkflow,
       "Create, update, or resolve advisory evidence incident",
-    );
-
-    // The seed step is continue-on-error, so the pod's bootstrap error only reaches a human if the
-    // summarize step lifts it out of the failure record and the notify step repeats it on the incident.
-    expect(summarizeStep).toContain("id: summarize");
-    expect(summarizeStep).toContain(
-      "scenario_seed_error=\"$(jq -r '.bootstrapError // empty' artifacts/staging-advisory-evidence/scenario-seed.json)\"",
-    );
-    expect(summarizeStep).toContain('echo "scenario_seed_error<<SCENARIO_SEED_ERROR_EOF"');
-    expect(summarizeStep).toContain('} >> "$GITHUB_OUTPUT"');
-    expect(summarizeStep).toContain('echo "Scenario seed bootstrap error: ${scenario_seed_error:-none captured}"');
-    expect(summarizeStep.indexOf('echo "Scenario seed bootstrap error')).toBeLessThan(
-      summarizeStep.indexOf('} >> "$GITHUB_STEP_SUMMARY"'),
     );
     expect(advisoryEvidenceJob).toContain("scenario_seed_error: ${{ steps.summarize.outputs.scenario_seed_error }}");
     expect(notifyStep).toContain(
       "SCENARIO_SEED_ERROR: ${{ needs.staging-advisory-evidence.outputs.scenario_seed_error }}",
     );
     expect(notifyStep).toContain("- Scenario seed bootstrap error: ${SCENARIO_SEED_ERROR:-none captured}");
-
-    // The uploaded evidence record keeps its v2 shape; the bootstrap error travels as a job output only.
-    expect(summarizeStep).toContain('schemaVersion:"staging-advisory-evidence/v2"');
-    expect(summarizeStep).not.toContain("bootstrapError:");
   });
 
   it("binds each deployed Playwright project to its own host and never crosses deployables", () => {

@@ -305,6 +305,8 @@ jobs:
         timeout-minutes: 3
         env:
           RELEASE_COMMIT: ${{ inputs.release_commit }}
+          PLATFORM_IMAGE: ${{ inputs.platform_image }}
+          PLATFORM_IMAGE_DIGEST: ${{ inputs.platform_image_digest }}
           SCENARIO_SEED_OUTCOME: ${{ steps.scenario_seed.outcome || 'skipped' }}
           MARKETPLACE_E2E_OUTCOME: ${{ steps.marketplace_e2e.outcome || 'skipped' }}
           ADVISORY_PREFLIGHT_OUTCOME: ${{ steps.advisory_preflight.outcome || 'skipped' }}
@@ -322,68 +324,12 @@ jobs:
           POST_WINDOW_PUBLICATION_AT: ${{ steps.post_window.outputs.publication_at || '' }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "Advisory evidence requires a full release commit SHA." >&2
-            exit 1
-          }
-          mkdir -p artifacts/staging-advisory-evidence
-          checked_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          # The seed CLI writes this record on failure too, so the pod's bootstrap error survives the
-          # continue-on-error step and reaches both the step summary and the advisory incident comment.
-          scenario_seed_error=""
-          if [ -f artifacts/staging-advisory-evidence/scenario-seed.json ]; then
-            scenario_seed_error="$(jq -r '.bootstrapError // empty' artifacts/staging-advisory-evidence/scenario-seed.json)"
-          fi
-          {
-            echo "scenario_seed_error<<SCENARIO_SEED_ERROR_EOF"
-            echo "$scenario_seed_error"
-            echo "SCENARIO_SEED_ERROR_EOF"
-          } >> "$GITHUB_OUTPUT"
-          failed_phases="$(jq -cn \
-            --arg advisoryPreflight "${ADVISORY_PREFLIGHT_OUTCOME:-skipped}" \
-            --arg scenarioSeed "${SCENARIO_SEED_OUTCOME:-skipped}" \
-            --arg marketplaceE2e "${MARKETPLACE_E2E_OUTCOME:-skipped}" \
-            '[if $advisoryPreflight == "success" then empty else "advisory-preflight" end, if $scenarioSeed == "success" then empty else "scenario-seed" end, if $marketplaceE2e == "success" then empty else "marketplace-e2e" end]')"
-          jq -n \
-            --arg checkedAt "$checked_at" \
-            --arg releaseCommit "$RELEASE_COMMIT" \
-            --arg platformImage "${{ inputs.platform_image }}" \
-            --arg platformImageDigest "${{ inputs.platform_image_digest }}" \
-            --arg advisoryPreflight "${ADVISORY_PREFLIGHT_OUTCOME:-skipped}" \
-            --arg advisoryPreflightError "${ADVISORY_PREFLIGHT_ERROR:-none captured}" \
-             --arg postWindow "${POST_WINDOW_OUTCOME:-skipped}" \
-             --arg postWindowError "${POST_WINDOW_ERROR:-none captured}" \
-             --arg publicationAt "${POST_WINDOW_PUBLICATION_AT:-}" \
-             --arg observedSupersedingIdentity "${OBSERVED_SUPERSEDING_IDENTITY:-}" \
-             --arg windowCensus "${WINDOW_CENSUS}" \
-            --arg admissionOutcome "${ADMISSION_OUTCOME:-unknown}" \
-            --arg freshnessStatus "${FRESHNESS_STATUS:-unknown}" \
-            --arg freshnessReason "${FRESHNESS_REASON:-preflight did not complete}" \
-            --arg observedReleaseCommit "${OBSERVED_RELEASE_COMMIT:-}" \
-            --arg observedPlatformImage "${OBSERVED_PLATFORM_IMAGE:-}" \
-            --arg observedPlatformImageDigest "${OBSERVED_PLATFORM_IMAGE_DIGEST:-}" \
-            --arg scenarioSeed "${SCENARIO_SEED_OUTCOME:-skipped}" \
-            --arg marketplaceE2e "${MARKETPLACE_E2E_OUTCOME:-skipped}" \
-            --argjson failedPhases "$failed_phases" \
-             '{schemaVersion:"staging-advisory-evidence/v2",checkedAt:$checkedAt,releaseCommit:$releaseCommit,platformImage:$platformImage,platformImageDigest:$platformImageDigest,admission:{outcome:$admissionOutcome,error:$advisoryPreflightError},freshness:{status:$freshnessStatus,reason:$freshnessReason,requested:{releaseCommit:$releaseCommit,platformImage:$platformImage,platformImageDigest:$platformImageDigest},observed:{releaseCommit:$observedReleaseCommit,platformImage:$observedPlatformImage,platformImageDigest:$observedPlatformImageDigest,supersedingIdentity:(if $observedSupersedingIdentity == "true" then true elif $observedSupersedingIdentity == "false" then false else null end)},publicationAt:$publicationAt,windowCensus:($windowCensus|fromjson)},postWindow:{outcome:$postWindow,error:$postWindowError},scenarioSeed:{outcome:$scenarioSeed},marketplaceE2e:{outcome:$marketplaceE2e},failedPhases:$failedPhases}' \
-            > artifacts/staging-advisory-evidence/summary.json
-          {
-            echo "## Staging advisory evidence"
-            echo ""
-            echo "| Evidence | Outcome | Promotion impact |"
-            echo "| --- | --- | --- |"
-            echo "| Scenario seed | ${SCENARIO_SEED_OUTCOME} | Advisory |"
-            echo "| Marketplace deployed E2E | ${MARKETPLACE_E2E_OUTCOME} | Advisory |"
-            echo ""
-            echo "Scenario seed bootstrap error: ${scenario_seed_error:-none captured}"
-            echo "Post-window freshness: ${FRESHNESS_STATUS:-unknown} — ${FRESHNESS_REASON:-post-window did not complete}"
-            echo "Observed release: ${OBSERVED_RELEASE_COMMIT:-unknown}@${OBSERVED_PLATFORM_IMAGE_DIGEST:-unknown}"
-            echo "Published at (UTC): ${POST_WINDOW_PUBLICATION_AT:-unknown}"
-            echo ""
-            echo "Release: $RELEASE_COMMIT@${{ inputs.platform_image_digest }}"
-            echo ""
-            echo "Failures remain visible here and through the deduplicated advisory incident; they do not govern production promotion."
-          } >> "$GITHUB_STEP_SUMMARY"
+          # The applied release can be older than this script, so it comes from the workflow's commit.
+          summary="$RUNNER_TEMP/staging-advisory-summary"
+          mkdir -p "$summary"
+          git archive "$GITHUB_SHA" scripts/staging-advisory-summary.mjs | tar -x -C "$summary"
+          cd "$summary"
+          node scripts/staging-advisory-summary.mjs "$GITHUB_WORKSPACE"
 
       - name: Upload staging advisory evidence
         if: always()
