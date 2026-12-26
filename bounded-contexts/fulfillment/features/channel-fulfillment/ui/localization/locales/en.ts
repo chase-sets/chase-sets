@@ -73,7 +73,7 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.fundingUnavailable":
     "Buying labels from your wallet is not turned on yet.",
   "fulfillment.features.channelFulfillment.postage.fundingUnavailableAction":
-    "You can review rates now. Buying opens when wallet funding is available.",
+    "Buy these labels outside Chase Sets for now.",
   "fulfillment.features.channelFulfillment.postage.nothing": "None of the selected orders can get a label here.",
   "fulfillment.features.channelFulfillment.postage.nothingAction": "Select orders that are ready to ship.",
   "fulfillment.features.channelFulfillment.postage.noteValue":
@@ -104,7 +104,7 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.checkingNoticeAction":
     "Check each one below. Checking never buys a second label.",
   "fulfillment.features.channelFulfillment.postage.testOnly":
-    "Order {order} was not bought because only test labels can be bought here.",
+    "Order {order} was not bought because real labels are not turned on here.",
   "fulfillment.features.channelFulfillment.postage.testOnlyAction": "Nothing was charged.",
   "fulfillment.features.channelFulfillment.postage.voided": "Order {order}'s label was voided.",
   "fulfillment.features.channelFulfillment.postage.voidedAction": "Choose the order again to buy a new label.",
@@ -125,7 +125,7 @@ export const channelFulfillmentEnglishTranslations = {
     "Go back to the batch to see how the package stands.",
   "fulfillment.features.channelFulfillment.postage.liveUnavailable": "Buying real postage here is not turned on yet.",
   "fulfillment.features.channelFulfillment.postage.liveUnavailableAction":
-    "You can review rates now. Buying opens when live labels are turned on.",
+    "Buy these labels outside Chase Sets for now.",
   "fulfillment.features.channelFulfillment.postage.rateChanged":
     "The rate for order {order} changed, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.rateChangedAction": "Review the new total.",

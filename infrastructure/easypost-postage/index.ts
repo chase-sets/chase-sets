@@ -211,6 +211,21 @@ function easyPostErrorCode(body: unknown) {
     : null;
 }
 
+/**
+ * What EasyPost adds to a label's postage to insure it: 1% of the insured value, at least a dollar
+ * (easypost.com/pricing). It gives no price for this before the label is bought.
+ */
+function insuranceCents(insuredAmount: string | null | undefined) {
+  const insured = moneyToCents(insuredAmount);
+  return insured ? Math.max(100, Math.ceil(insured / 100)) : 0;
+}
+
+/** A label's whole price: its postage and any insurance. Null when either is not an exact amount. */
+function labelCents(rate: unknown, insuredAmount: string | null | undefined) {
+  const postage = exactCents(rate);
+  return postage === null ? null : postage + insuranceCents(insuredAmount);
+}
+
 function providerInsuranceMatches(requestedAmount: string, providerAmount: unknown) {
   if (typeof providerAmount !== "string") return false;
   const requested = /^\d+(?:\.\d+)?$/.test(requestedAmount) ? Number(requestedAmount) : Number.NaN;
@@ -384,7 +399,7 @@ function mapBoughtShipment(shipment: EasyPostShipment, providerMode: PostageProv
     labelDocumentUrl: label?.label_pdf_url ?? label?.label_url ?? null,
     trackingIdentifier: shipment.tracking_code || null,
     publicTrackingUrl: easyPostTrackingPublicUrl(shipment.tracker?.public_url),
-    postageAmountCents: exactCents(shipment.selected_rate?.rate),
+    postageAmountCents: labelCents(shipment.selected_rate?.rate, shipment.insurance),
     postageCurrency: shipment.selected_rate?.currency ?? null,
     purchasedAt: new Date().toISOString(),
   };
@@ -488,6 +503,8 @@ export function createEasyPostPostageLabelProvider(
     apiKey: string;
     apiBaseUrl?: string;
     mode?: PostageProviderMode;
+    /** Quotes and buys shipments with a reviewed price with a live key too, for real money. */
+    liveShipments?: boolean;
     fetch?: typeof globalThis.fetch;
   }>,
 ): PostageLabelProvider {
@@ -534,12 +551,28 @@ export function createEasyPostPostageLabelProvider(
   /** One lookup that never answers must not hold up the job that settles the other labels. */
   const recoveryTimeout = () => AbortSignal.timeout(15_000);
 
-  function liveModeError() {
-    return new PostageLiveModeError({
-      message: "Only test-mode labels can be bought here.",
-      providerName: "easypost",
-      providerMode,
-    });
+  const liveShipments = options.liveShipments === true;
+
+  /** Refuses to quote or buy with a live key where that is not turned on, before EasyPost is asked. */
+  function requireSellable() {
+    if (providerMode !== "test" && !liveShipments) {
+      throw new PostageLiveModeError({
+        message: "Live labels are not turned on here.",
+        providerName: "easypost",
+        providerMode,
+      });
+    }
+  }
+
+  /** Refuses a shipment that says it is in another mode than this key, or in none. */
+  function requireOwnMode(shipment: EasyPostShipment) {
+    if (shipment.mode !== providerMode) {
+      throw new PostageLiveModeError({
+        message: "The shipment is not in this postage account's mode.",
+        providerName: "easypost",
+        providerMode,
+      });
+    }
   }
 
   async function createRatedShipment(
@@ -583,6 +616,7 @@ export function createEasyPostPostageLabelProvider(
   return {
     providerName: "easypost",
     providerMode,
+    liveShipments,
     async verifyAddress(request) {
       const requestedAddress = request.address;
       const address = await easyPostRequest<EasyPostAddress>("/addresses", {
@@ -598,12 +632,11 @@ export function createEasyPostPostageLabelProvider(
       return mapAddressVerification(address, requestedAddress, providerMode);
     },
     async quoteUspsLabel(request) {
-      // Quotes serve test-mode purchases only: a live key never sends a request from here.
-      if (providerMode !== "test") throw liveModeError();
+      requireSellable();
       // Creating a shipment returns its rates and buys nothing.
       const { shipment, selectedRate } = await createRatedShipment({ ...request, idempotencyKey: null });
-      if (shipment.mode !== "test") throw liveModeError();
-      const cents = exactCents(selectedRate.rate);
+      requireOwnMode(shipment);
+      const cents = labelCents(selectedRate.rate, request.insuranceAmount);
       if (cents === null) {
         throw providerCapabilityError("usps-rate", "EasyPost returned a USPS rate without an amount.", providerMode);
       }
@@ -679,18 +712,18 @@ export function createEasyPostPostageLabelProvider(
       return mapPurchasedShipment(shipment, shipment.selected_rate ?? null, providerMode);
     },
     async createUspsShipment(request) {
-      // Only test labels are bought this way: a live key never gets as far as a shipment.
-      if (providerMode !== "test") throw liveModeError();
+      requireSellable();
       const { shipment } = await createRatedShipment(request);
-      if (shipment.mode !== "test") throw liveModeError();
-      return { providerName: "easypost", providerMode: "test", providerShipmentId: shipment.id };
+      requireOwnMode(shipment);
+      return { providerName: "easypost", providerMode, providerShipmentId: shipment.id };
     },
     async buyUspsShipment(request) {
       const path = `/shipments/${encodeURIComponent(request.providerShipmentId)}`;
       const shipment = await easyPostRequest<EasyPostShipment>(path, { method: "GET" });
       // Everything below is checked before /buy, so a refusal here has bought nothing.
-      if (providerMode !== "test" || shipment.mode !== "test") throw liveModeError();
+      requireOwnMode(shipment);
       if (shipment.postage_label) return mapBoughtShipment(shipment, providerMode);
+      requireSellable();
       const service = uspsService(request.serviceLevel);
       const rate = (shipment.rates ?? []).find(
         (candidate) => candidate.carrier.toLowerCase() === "usps" && candidate.service.toLowerCase() === service,
@@ -702,7 +735,7 @@ export function createEasyPostPostageLabelProvider(
           providerMode,
         );
       }
-      const cents = exactCents(rate.rate);
+      const cents = labelCents(rate.rate, request.insuranceAmount);
       if (rate.currency !== request.maxPostage.currency || cents === null || cents > request.maxPostage.amountCents) {
         throw new PostageRateChangedError({
           message: "The USPS rate is not the reviewed price.",
