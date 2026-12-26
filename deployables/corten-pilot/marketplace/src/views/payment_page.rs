@@ -463,10 +463,12 @@ fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) 
                         <dt>{term(t.account())}</dt>
                         <dd>{&payment.buyer_account_id}</dd>
                     </div>
-                    <div>
-                        <dt>{term(t.processor_reference())}</dt>
-                        <dd>{&payment.processor_payment_reference}</dd>
-                    </div>
+                    if let Some(reference) = &payment.processor_payment_reference {
+                        <div>
+                            <dt>{term(t.processor_reference())}</dt>
+                            <dd>{reference}</dd>
+                        </div>
+                    }
                     <div>
                         <dt>{term(t.processor_status())}</dt>
                         <dd>{&payment.processor_status}</dd>

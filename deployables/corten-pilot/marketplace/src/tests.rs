@@ -2023,6 +2023,21 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             payment["failure_message"] = json!("Your card was declined.");
             payment["failed_at"] = json!("2026-10-28T17:05:00.000Z");
         }
+        // Payments has no Stripe payment to name while it asks for one, nor after Stripe refused to
+        // make one: the kind, the reference and the secret are null.
+        "pay_creating" | "pay_rejected" => {
+            for field in ["processor_payment_kind", "processor_payment_reference", "processor_client_secret"] {
+                payment[field] = json!(null);
+            }
+            payment["status"] = json!("provider-pending");
+            payment["processor_status"] = json!("provider-pending");
+            if id == "pay_rejected" {
+                payment["status"] = json!("failed");
+                payment["processor_status"] = json!("creation-rejected");
+                payment["failure_code"] = json!("payment_creation_rejected");
+                payment["failed_at"] = json!("2026-10-28T17:05:00.000Z");
+            }
+        }
         "pay_slow" if waits_for(headers).is_some() => {
             return Some(refusal(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -22093,6 +22108,40 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     let (_, _, html) = pilot.send(get("/account/payments/pay_noemail", Some("payer"))).await;
     assert!(text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
     assert!(!html.contains("data-payment-confirm"), "{html}");
+}
+
+#[tokio::test]
+async fn a_payment_stripe_has_not_made_or_refused_to_make_still_has_its_page() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/payments/pay_rejected", Some("payer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Payment did not go through"), "{page}");
+    assert!(page.contains("Try again or use another payment method."), "{page}");
+    assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_pay""#), "Retry payment: {html}");
+    assert!(!html.contains("data-payment-confirm"), "{html}");
+    // Staff see why, and no line for a reference there is not.
+    let (_, _, html) = pilot.send(get("/account/payments/pay_rejected", Some("payment_staff"))).await;
+    let page = text(&html);
+    assert!(page.contains("Failure code payment_creation_rejected"), "{page}");
+    assert!(!page.contains("Processor reference"), "{page}");
+    let (_, _, html) = pilot.send(get("/account/payments/pay_failed", Some("payment_staff"))).await;
+    assert!(text(&html).contains("Processor reference pi_1"), "{html}");
+
+    // Still being made: nothing to pay or retry yet, and the page looks again by itself.
+    let mine = pilot.send(get("/account/payments/pay_creating", Some("payer"))).await;
+    let guests = pilot.send(as_guest(Method::GET, "/checkout/payments/pay_creating", "")).await;
+    for (status, _, html) in [mine, guests] {
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains("Payment in progress"), "{html}");
+        assert!(!html.contains("data-payment-confirm"), "{html}");
+        assert!(!html.contains("/account/payments/new") && !html.contains("retry-payment"), "{html}");
+        assert!(html.contains("pay_creating/status?since=provider-pending"), "{html}");
+    }
+    // A guest's page reads the same payment.
+    let (status, _, html) = pilot.send(as_guest(Method::GET, "/checkout/payments/pay_rejected", "")).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"value="retry-payment""#), "{html}");
 }
 
 #[tokio::test]
