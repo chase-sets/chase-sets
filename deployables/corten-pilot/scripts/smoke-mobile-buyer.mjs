@@ -497,6 +497,24 @@ async function emptyCatalog(page, js, theme) {
   if (js) await capture(page, "catalog-product-unlisted", theme);
 }
 
+// A set's items: two tiles to a row on a phone, none of them pushing the page sideways, each with a
+// title that can be tapped.
+async function setPage(page) {
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/sets/base-set");
+    await expect(page.locator("h1")).toHaveText("Base Set");
+    const tiles = page.locator("main ol > li");
+    await expect(tiles).toHaveCount(2);
+    const [first, second] = [await tiles.nth(0).boundingBox(), await tiles.nth(1).boundingBox()];
+    assert(first.y === second.y && second.x >= first.x + first.width, "a set's tiles share a row at " + width);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "a set at " + width);
+    for (const link of await page.locator("main ol h3 a, main p > a").all())
+      assert((await link.boundingBox()).height >= 40, "a set's links can be tapped at " + width);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
 // An outline button is filled with `--background`. In the page that is a card's color, in both modes
 // and also in the feature that is always dark, where the theme sets the name again.
 async function outlineFill(page, theme) {
@@ -2718,6 +2736,7 @@ try {
     await photos.first().press("ArrowRight");
     assert(await photos.nth(1).isChecked());
     await emptyCatalog(page, js, theme);
+    await setPage(page);
     await outlineFill(page, theme);
     await categoryNames(page, js, theme);
     await visit(page, "/items/luna-plush");

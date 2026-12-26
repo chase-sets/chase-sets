@@ -118,8 +118,8 @@ instead of in a second bordered card. A section that only groups its own cards o
   tells it apart, then its price. In Corten that is `ItemTile`, in an `ItemShelf` or an `ItemGrid`.
   The stage has one color for every item. A tint that changes from tile to tile says something about
   the item that is not true.
-- The title is a tile's link. A second "View item" under it says nothing new. Actions on a tile are
-  `outline` or `ghost`, since every tile has them.
+- The title is a tile's link. A second "View item" under it says nothing new. Search results
+  also carry actions; those are `outline` or `ghost`, since every result has them.
 - Marketing examples may use only approved, credited, same-origin media. Keep publisher credits
   and the independent-marketplace notice with the image; never imply endorsement.
 - Never hard-code provider URLs, copy seller photos into marketing assets, or use a stale face as
