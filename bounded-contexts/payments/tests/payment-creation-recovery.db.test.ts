@@ -1436,6 +1436,35 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       expect((await history(first.payment_id)).at(-1)).toBe(now === "declined" ? cancelled : captured);
     });
 
+    it("closes a declined payment for a caller that names its own payment a retry", async () => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } = await services.createAccountPayment(request, context);
+      await decline(services, first);
+      const named = { ...request, sourceContext: "checkout-recovery", sourceReferenceId: "caller_chosen" };
+      const { payment_id: next } = await services.createAccountPayment(named, context);
+      expect(next).not.toBe(first);
+      expect((await history(first)).at(-1)).toBe(cancelled);
+    });
+
+    it("sends no new card while the processor cannot say that a declined payment is over", async () => {
+      const { input, posts, services } = fixture({
+        reply: (request) => nextSession(request, posts.length),
+        retrySession,
+      });
+      const request = await input("0.00");
+      const { payment_id: first } = await services.recoverCheckoutPayment(request, context);
+      await decline(services, first);
+      sessions.clear();
+      await expect(services.createAccountPayment({ ...request, ...newCard }, context)).rejects.toMatchObject({
+        code: "payment_start_ambiguous",
+      });
+      expect(posts).toHaveLength(1);
+    });
+
     it.each([
       ["is still working on it", () => Object.assign(sessions.get("cs_synthetic_retry_1")!, { status: "complete" })],
       ["does not answer", () => sessions.clear()],

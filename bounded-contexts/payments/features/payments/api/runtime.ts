@@ -1329,6 +1329,8 @@ export type PaymentServices = Readonly<{
         userAgent?: string | null;
       }> | null;
       agenticPayment?: AgenticProcessorPaymentInput["agenticPayment"] | null;
+      /** Set by `recoverCheckoutPayment` only, never from a request. */
+      declinedPaymentsClosed?: true;
     }>,
     context: EventStoreContext,
   ) => Promise<
@@ -2719,7 +2721,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const retry = await findRetry();
       if (retry) return retry;
       // A retried checkout payment closed them before it chose its name.
-      if (sourceContext !== checkoutRecoverySource) {
+      if (!params.declinedPaymentsClosed) {
         await closeDeclinedPayments({ accountId, orderIds, buyerInline: Boolean(confirmationTokenId) }, context);
         const paidSince = await findRetry();
         if (paidSince) return paidSince;
@@ -3087,6 +3089,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           agenticPayment: params.agenticPayment ?? null,
           sourceContext: checkoutRecoverySource,
           sourceReferenceId: recovery.reference,
+          declinedPaymentsClosed: true,
         },
         context,
       );

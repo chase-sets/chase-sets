@@ -38,18 +38,18 @@ describeDb("payment order lookup plan", () => {
     await closeMultiContextTestPools(pools);
   });
 
-  it("plans order-scoped captured payment lookup through payments_payment_orders_order_idx", async () => {
+  function explain() {
     const plans: unknown[] = [];
-    const explainingDb = {
+    const db = {
       query: async <TRow = unknown>(sql: string, params?: readonly unknown[]) => {
         const client = await pools.payments.connect();
         try {
           await client.query("SET enable_seqscan = off");
-          const explain = await client.query<{ "QUERY PLAN": unknown }>(
+          const plan = await client.query<{ "QUERY PLAN": unknown }>(
             `EXPLAIN (FORMAT JSON, COSTS FALSE) ${sql}`,
             params,
           );
-          plans.push(explain.rows[0]?.["QUERY PLAN"]);
+          plans.push(plan.rows[0]?.["QUERY PLAN"]);
           return await client.query<TRow>(sql, params);
         } finally {
           await client.query("RESET enable_seqscan").catch(() => undefined);
@@ -57,11 +57,22 @@ describeDb("payment order lookup plan", () => {
         }
       },
     };
+    return { db, plans };
+  }
 
-    const payment = await getCapturedPaymentByOrderId(explainingDb, "ord_4242");
+  it("plans order-scoped captured payment lookup through payments_payment_orders_order_idx", async () => {
+    const { db, plans } = explain();
+    const payment = await getCapturedPaymentByOrderId(db, "ord_4242");
 
     expect(payment?.payment_id).toBe("pay_4242");
     expect(JSON.stringify(plans)).toContain("payments_payment_orders_order_idx");
+  });
+
+  it("plans the lookup of a buyer's ended creations through payments_creation_reservations_buyer_idx", async () => {
+    const { db, plans } = explain();
+    await listPaymentIdsForOrderDeadline(db, "ord_4242", "acc_2", true);
+
+    expect(JSON.stringify(plans)).toContain("payments_creation_reservations_buyer_idx");
   });
 
   it("finds the buyer's linked Payments and active creation reservation for a deadline", async () => {
