@@ -379,8 +379,6 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'
     };
     let on = sent_day(screen, intent, |s| &s.available_again_on, &on.unwrap_or_default());
     let keeps_day = offers_away && !on.is_empty();
-    let day = e.aria(f.available_again_on);
-    let day = if keeps_day { day.hint(&AwayKeepDateId) } else { day };
     let why = |reason: &Option<String>| {
         reason.as_deref().map(|reason| p.seller_listings_away_reason(reason_label(t, Some(reason))).to_string())
     };
@@ -483,7 +481,7 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'
                                 type="date"
                                 name={f.available_again_on}
                                 value={&on}
-                                {..day}
+                                {..if keeps_day { e.aria(f.available_again_on).hint(&AwayKeepDateId) } else { e.aria(f.available_again_on) }}
                             >
                             <small class={Muted}>{screen.zone.name()}</small>
                             {e.message(f.available_again_on)}
