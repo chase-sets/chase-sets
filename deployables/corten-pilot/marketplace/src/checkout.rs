@@ -922,7 +922,9 @@ impl Screen {
 
     /// Pay now holds stock for this session and ordered nothing, so cancelling it lets the stock go.
     pub fn holds_stock(&self) -> bool {
-        !self.cancelled && !committed(&self.session) && self.session.checkout_reservations.iter().any(|held| held.status == "active")
+        !self.cancelled
+            && !committed(&self.session)
+            && self.session.checkout_reservations.iter().any(|held| held.status == "active")
     }
 
     /// Going to the cart to fix a line must let go of what this session holds: until then its own
