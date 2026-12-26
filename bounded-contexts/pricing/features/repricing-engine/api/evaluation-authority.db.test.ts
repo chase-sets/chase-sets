@@ -1362,7 +1362,7 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
         `INSERT INTO pricing_market_trades (order_id, line_id, seller_account_id, buyer_account_id,
            catalog_catalog_item_id, product_id, unit_price_amount, currency_code, quantity, sale_channel, sold_at, updated_at)
          SELECT 'ord_' || n, 'line', 'acc_other', 'acc_buyer_' || n, $1, $2, 13 + n, 'USD', 1, 'listing',
-           CASE WHEN n = 3 THEN date_trunc('milliseconds', clock_timestamp()) - interval '720 hours' + interval '20 seconds'
+           CASE WHEN n = 3 THEN date_trunc('milliseconds', clock_timestamp()) - interval '720 hours' + interval '45 seconds'
              ELSE now() - interval '1 day' END, now()
          FROM generate_series(1, 3) AS n
          RETURNING sold_at + interval '720 hours' AS fresh_until`,

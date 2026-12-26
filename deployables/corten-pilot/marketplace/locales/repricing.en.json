@@ -287,7 +287,7 @@
   "editor.anchor.lowest": "Lowest competing listing",
   "editor.anchor.percentile": "A percentile of listings priced by hand",
   "editor.anchor.last_sold": "Last sold price",
-  "editor.anchor.last_sold.help": "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price.",
+  "editor.anchor.last_sold.help": "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price. If there are also sales in a different or unknown currency, your price stays the same instead.",
   "editor.anchor.curve_objective": "Pricing goal",
   "body.anchor.curve_objective": "Pricing goal: {goal}",
   "goal.fixed_percentile": "Price at the {percentile}th market percentile",

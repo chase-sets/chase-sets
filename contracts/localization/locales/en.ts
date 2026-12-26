@@ -11120,7 +11120,7 @@ export const englishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.anchor": "Starting price",
   "pricing.features.repricingPolicies.ui.editor.anchor.curveObjective": "Pricing goal",
   "pricing.features.repricingPolicies.ui.editor.anchor.lastSold": "Last sold price",
-  "pricing.features.repricingPolicies.ui.editor.anchor.lastSold.help": "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price.",
+  "pricing.features.repricingPolicies.ui.editor.anchor.lastSold.help": "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price. If there are also sales in a different or unknown currency, your price stays the same instead.",
   "pricing.features.repricingPolicies.ui.editor.anchor.lowest": "Lowest competing listing",
   "pricing.features.repricingPolicies.ui.editor.anchor.market": "Market estimate",
   "pricing.features.repricingPolicies.ui.editor.anchor.number": "Starting price {number}",

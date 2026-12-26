@@ -19633,7 +19633,7 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
 fn last_sold_stand() -> Value {
     json!({ "source": "last-sold", "stratum": "last-sold", "amount": "21.50", "contributingListingCount": 0, "sales": [
         { "amount": "90.00", "soldAt": "2026-10-28T08:00:00.000Z" },
-        { "amount": "21.50", "soldAt": "2026-10-20T08:00:00.000Z" },
+        { "amount": "21.50", "soldAt": "2026-10-20T02:00:00.000Z" },
         { "amount": "19.00", "soldAt": "2026-10-11T08:00:00.000Z" },
     ] })
 }
@@ -20490,7 +20490,7 @@ async fn shipping_costs_show_the_sellers_coverage_and_do_not_post_estimates_as_o
 #[tokio::test]
 async fn a_last_sold_price_shows_its_sales_and_the_editor_says_how_it_is_worked_out() {
     const SALES: &str = "Middle of the last 3 sales $90.00 on Oct 28, 2026 $21.50 on Oct 20, 2026 $19.00 on Oct 11, 2026";
-    const HELP: &str = "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price.";
+    const HELP: &str = "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price. If there are also sales in a different or unknown currency, your price stays the same instead.";
     let words = |html: &str| text(html).split_whitespace().collect::<Vec<_>>().join(" ").replace("&#39;", "'");
     let pilot = Pilot::new().await;
     let page = "/account/desk/repricing/pol_1";
@@ -20501,6 +20501,8 @@ async fn a_last_sold_price_shows_its_sales_and_the_editor_says_how_it_is_worked_
     assert!(shown.contains(SALES), "{shown}");
     assert_eq!(html.matches("data-repricing-sale=").count(), 3, "a price recorded without its sales shows none: {html}");
     assert_eq!(shown.matches("Middle of the last 3 sales").count(), 2, "{shown}");
+    let (_, _, html) = pilot.send(get_in(&format!("{page}?after=lst_unsold"), "pricer", "America/Chicago")).await;
+    assert!(words(&html).contains("$21.50 on Oct 19, 2026"), "a sale's day is the reader's: {html}");
 
     let (_, headers, _) = pilot.send(post(REPRICING_SCREEN, "pricer", &format!("intent=preview&{BEAT}"), false)).await;
     let (_, _, html) = pilot.send(get(headers[header::LOCATION].to_str().unwrap(), Some("pricer"))).await;
