@@ -1470,6 +1470,11 @@ fn checkout_session(id: &str) -> Value {
             session["order_ids"] = json!(["ord_1"]);
         }
         "chk_cancelled" => session["cancelled_at"] = json!("2026-10-28T00:00:00.000Z"),
+        // Lugia came from the buyer's cart, not from Buy now.
+        "chk_short_cart" => {
+            session["source_type"] = json!("cart");
+            session["lines"][0]["cartLineId"] = json!("cln_lugia");
+        }
         // Its one line can no longer be bought, so it cannot be confirmed.
         "chk_blocked" => {
             let line = json!(["lst_seed_lugia_neo_genesis_bgs_95"]);
@@ -1635,6 +1640,35 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
         "authenticity-check-opt-in" => committed(StatusCode::OK, "checkout", "13", json!({})),
         "fulfillment-preview" => committed(StatusCode::OK, "checkout", "14", json!({})),
         "confirm" if id == "chk_stale" => refusal(StatusCode::CONFLICT, "fee_quote_stale", "The checkout fee changed."),
+        // As Checkout refuses Pay now when a seller no longer has enough stock to hold for it. The
+        // cart's names a second line the session's own lines do not describe.
+        "confirm" if id == "chk_short" || id == "chk_short_cart" => {
+            let line = |key: &str, title: &str| {
+                json!({
+                    "lineKey": key, "sellerAccountId": "acc_seller", "inventoryItemId": "inv_1", "catalogItemId": "cat_1",
+                    "productId": "prd_1", "itemTitle": title, "productSummary": "Form: graded | Grade: mint-9.5", "quantity": 1,
+                    "reason": "reserved-by-another-buyer",
+                })
+            };
+            let lines = if id == "chk_short" {
+                vec![line("lst_seed_lugia_neo_genesis_bgs_95", "Lugia")]
+            } else {
+                vec![line("cln_lugia", "Lugia"), line("cln_other", "Blastoise"), line("cln_again", "Blastoise")]
+            };
+            (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": {
+                        "code": "checkout_reservation_unavailable",
+                        "message": "One or more checkout items were just reserved by another buyer.",
+                    },
+                    "unavailableLines": lines,
+                    "commitPosition": "79",
+                    "commitPositions": [{ "sourceContextName": "checkout", "maxGlobalPosition": "79", "eventIds": ["evt_held"] }],
+                })),
+            )
+                .into_response()
+        }
         // As Checkout refuses a stale quote after Confirm wrote a guest's choices: the refusal
         // names the write.
         "confirm" if id == "chk_stale_written" => (
@@ -21949,6 +21983,35 @@ async fn pay_now_whose_payment_is_still_starting_waits_for_the_order_it_made() {
     let (status, _, html) = pilot.send(get(&to, Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("Review updated"), "{html}");
+}
+
+/// Pay now when a seller no longer has enough stock (409 `checkout_reservation_unavailable`): the
+/// page says which items ran short and that nothing was charged, and offers the way to fix it in
+/// place of Pay now. It is never "Review updated", which would invite the same refusal.
+#[tokio::test]
+async fn pay_now_on_stock_that_ran_out_names_the_items_and_the_way_on() {
+    let pilot = Pilot::new().await;
+    let body = checkout_body(&format!("intent=confirm-checkout&{CARD_TOKEN}"));
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_short_cart", "payer", &body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let page = text(&html);
+    assert!(page.contains("There isn’t enough left to buy"), "{page}");
+    assert!(page.contains("Lugia · Neo Genesis 9/111 Holo Rare Blastoise You haven’t been charged"), "each item once: {page}");
+    assert!(!page.contains("Review updated") && !page.contains("Grade: mint-9.5"), "{page}");
+    assert!(html.contains(r#"role="alert" tabindex="-1" autofocus data-checkout-notice"#), "{html}");
+    assert!(page.contains("Review (blocked)"), "{page}");
+    assert!(!html.contains(r#"value="confirm-checkout""#), "no Pay now: {html}");
+    // The notice, the form and the phone's bar.
+    assert_eq!(hrefs(&html, "Review buy cart"), ["/cart"; 3], "{html}");
+    // The next visit may try again: stock can come back.
+    let (_, _, html) = pilot.send(get("/checkout/buy/session/chk_short_cart", Some("payer"))).await;
+    assert!(html.contains(r#"value="confirm-checkout""#), "{html}");
+
+    // Buy now never put the item in the cart, so its way on is other listings of it.
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_short", "payer", &body, false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    assert_eq!(hrefs(&html, "Find another listing"), ["/search?q=Lugia"; 3], "{html}");
+    assert!(hrefs(&html, "Review buy cart").is_empty(), "{html}");
 }
 
 #[tokio::test]
