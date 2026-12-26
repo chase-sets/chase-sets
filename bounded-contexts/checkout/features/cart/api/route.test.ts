@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { CheckoutApiEnv } from "../../../api";
-import { createCheckoutApiClient } from "../../../client";
 import type {
   CheckoutObservabilityTelemetry,
   CheckoutObservabilityTelemetryEvent,
@@ -791,16 +790,14 @@ describe("cart delivered quotes", () => {
     expect(previewCheckoutStatus).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the typed client opt into pricing without adding a quote to ordinary reads", async () => {
-    const { app } = setup();
-    const client = createCheckoutApiClient({
-      baseUrl: "http://checkout.test",
-      fetch: async (input, init) => app.fetch(new Request(input, init)),
-    });
-    expect(await client.getCart()).not.toHaveProperty("deliveredQuote");
+  it("prices only the delivered-quote read and adds no quote to ordinary reads", async () => {
+    const { app, read } = setup();
+    const ordinary = await app.request("/account/cart");
+    expect(ordinary.status).toBe(200);
+    expect(await ordinary.json()).not.toHaveProperty("deliveredQuote");
     expect(saved).not.toHaveBeenCalled();
     saved.mockResolvedValueOnce(null);
-    const cart = await client.getCartWithDeliveredQuote();
+    const cart = await (await read()).json();
     expect(cart.deliveredQuote.current.unavailableReason).toBe("destination-required");
     expect(cart.deliveredQuote.sourceRevision).toBe(cart.readiness.declined.sourceRevision);
   });

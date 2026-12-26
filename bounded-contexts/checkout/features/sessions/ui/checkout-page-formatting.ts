@@ -1,5 +1,6 @@
 import { t } from "@chase-sets/localization";
-import type { CheckoutFulfillmentPreview, CheckoutSessionRow } from "../../../support/request-support/api-client";
+import type { CheckoutFulfillmentPreview } from "../domain/fulfillment-preview";
+import type { CheckoutSessionRow } from "../read-model/queries";
 
 export function deliveryWindowLabel(group: CheckoutFulfillmentPreview["sellerGroups"][number]) {
   return `${group.deliveryEstimate.earliestDate} - ${group.deliveryEstimate.latestDate}`;

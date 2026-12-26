@@ -22,7 +22,7 @@ import {
   Stack,
   Text,
 } from "@chase-sets/design-system";
-import type { SettlementPayoutReadinessRow } from "../../../client";
+import type { SettlementPayoutReadinessRow } from "./contracts";
 import { buildMissingRequirementGroups, type MissingRequirementGroup } from "../domain/setup-progress";
 import { PayoutReadinessPanel } from "./payout-readiness-panel";
 import { StripeConnectNotificationBanner } from "./stripe-connect-notification-banner";
