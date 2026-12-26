@@ -20716,7 +20716,7 @@ async fn a_policys_goal_and_activity_are_words_and_never_pricings_codes() {
         "A percentile of listings priced by hand",
         "Lowest listing, raised to your limit",
         "Market estimate, as no listings are priced by hand",
-        "Last sold price",
+        "Middle of the last 3 sales",
         "Priced from your pricing goal",
         "Pause requested",
         "Price kept: a sale looks unlikely soon",
