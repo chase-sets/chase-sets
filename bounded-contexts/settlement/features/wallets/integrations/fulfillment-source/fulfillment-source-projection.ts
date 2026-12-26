@@ -349,6 +349,8 @@ async function recordLabelAttached(
       description: `Marketplace label postage for shipment ${data.shipmentId}`,
       postedAt: data.attachedAt,
       allowNegativeBalance: true,
+      // A label is a wallet spend: it uses added funds before available balance.
+      spendFromPrepaid: true,
     },
     eventContext(event),
   );
@@ -451,6 +453,8 @@ async function recordLabelRefundStatus(
       orderId: label.order_id as OrderId,
       description: `Refund of marketplace label postage for shipment ${label.shipment_id}; reverses ${label.debit_ledger_entry_id}`,
       postedAt: data.resolvedAt,
+      // What the label took from added funds goes back to the same lots, never to earnings.
+      ...(label.debit_ledger_entry_id ? { refundOfLedgerEntryId: label.debit_ledger_entry_id as LedgerEntryId } : {}),
     },
     eventContext(event),
   );

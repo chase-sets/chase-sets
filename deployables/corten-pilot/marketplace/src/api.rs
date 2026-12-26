@@ -2519,6 +2519,26 @@ pub struct Wallet {
     pub currency_code: String,
     #[serde(default)]
     pub pending_balance_amount: String,
+    /// Money the account added by card. Absent or zero for an account that never added any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepaid_balance_amount: Option<String>,
+    /// What a purchase can use: added money and available balance together, less what a checkout
+    /// already holds and less money owed. Settlement works it out; the pages never add balances up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spendable_balance_amount: Option<String>,
+}
+
+impl Wallet {
+    /// The one balance a buyer can spend. An answer without it means the available balance.
+    pub fn balance(&self) -> &str {
+        let spendable = self.spendable_balance_amount.as_deref().filter(|a| platform::money::cents(a).is_some());
+        spendable.unwrap_or(&self.available_balance_amount)
+    }
+
+    /// Money added by card, when the account has some. Nothing is shown for an account without any.
+    pub fn added_funds(&self) -> Option<&str> {
+        self.prepaid_balance_amount.as_deref().filter(|a| platform::money::cents(a).is_some_and(|c| c > 0))
+    }
 }
 
 /// A saved shipping address (`GET /account/sell-list/ship-from-addresses`, the address book).

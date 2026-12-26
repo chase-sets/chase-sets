@@ -64,6 +64,8 @@ async function debitAppliedBalanceCredit(
         paymentId: data.paymentId as PaymentId,
         description: `Applied wallet balance to payment ${data.paymentId}`,
         postedAt: data.capturedAt,
+        // The debit uses exactly what this payment's hold reserved: added funds first, then available balance.
+        spendHoldId: balanceCreditHoldId(data.paymentId),
       },
       {
         tenantId: event.tenantId,
