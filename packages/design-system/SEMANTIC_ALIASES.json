@@ -86,7 +86,6 @@
     "bounded-contexts/marketplace/support/runtime-support/seed.ts": 3,
     "bounded-contexts/notifications/features/notification-center/integrations/source-events/customer-feedback-notifications.ts": 5,
     "bounded-contexts/notifications/features/notification-center/ui/localization/locales/en.ts": 1,
-    "bounded-contexts/platform-operations/features/platform-feedback/api/contracts.ts": 2,
     "bounded-contexts/platform-operations/features/platform-feedback/api/http.ts": 4,
     "bounded-contexts/platform-operations/features/platform-feedback/api/runtime.ts": 3,
     "bounded-contexts/platform-operations/features/platform-feedback/domain/domain.ts": 4,

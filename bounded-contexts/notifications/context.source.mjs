@@ -27,8 +27,8 @@ export const contextManifest = {
   streamPrefix: "notifications.",
   apiBasePath: "/api/notifications",
   slices: ["notification-center", "preferences"],
-  allowedSupportDirectories: ["runtime-support", "shell-support"],
-  publicExports: [".", "./context", "./server", "./web"],
+  allowedSupportDirectories: ["runtime-support"],
+  publicExports: [".", "./context", "./server"],
   allowedContextDependencies: [
     "@chase-sets/customer-feedback",
     "@chase-sets/fulfillment",
@@ -191,9 +191,6 @@ export const contextManifest = {
       risk: "important",
       strategy: "snapshot-return",
       surfaces: [
-        "api-client:bounded-contexts/notifications/client.ts:POST H5b2651e96967#1",
-        "api-client:bounded-contexts/notifications/client.ts:POST Hc873f0a9aa87#1",
-        "api-client:bounded-contexts/notifications/client.ts:POST He98167eab4d7#1",
         "api-route:bounded-contexts/notifications/api.ts:POST /center/:deliveryId/read",
         "api-route:bounded-contexts/notifications/api.ts:POST /center/read-all",
         "api-route:bounded-contexts/notifications/api.ts:POST /preferences/:key",
@@ -277,12 +274,6 @@ export const contextManifest = {
       classification: "support",
       purpose: "Provide Notifications schema, database adapter, and service composition for API and worker runtime.",
       expectedConsumers: ["notification-center"],
-    },
-    "shell-support": {
-      classification: "support",
-      purpose:
-        "Provide marketplace-web the mapping from retired notification-sheet links to the account notification-center route.",
-      expectedConsumers: ["marketplace-web"],
     },
     routes: {
       classification: "routes",

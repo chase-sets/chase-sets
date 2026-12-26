@@ -600,9 +600,6 @@
       "@chase-sets/notifications/server": [
         "./bounded-contexts/notifications/server.ts"
       ],
-      "@chase-sets/notifications/web": [
-        "./bounded-contexts/notifications/web.ts"
-      ],
       "@chase-sets/object-storage": [
         "./infrastructure/object-storage/index.ts"
       ],

@@ -17,8 +17,7 @@
   "exports": {
     ".": "./index.ts",
     "./context": "./context.json",
-    "./server": "./server.ts",
-    "./web": "./web.ts"
+    "./server": "./server.ts"
   },
   "types": "./index.ts",
   "dependencies": {

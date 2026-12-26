@@ -5,12 +5,9 @@ import type { SupportApiEnv } from "./http";
 import { createAccountSupportRequestRoutes } from "./route";
 import {
   projectSupportFlow,
-  type SupportFlowDetail,
   type SupportParticipantAction,
   type SupportParticipantPolicy,
 } from "./support-flow-projection";
-import type { SupportRequestPartyDetailRow } from "../read-model/party-request";
-import type { SupportRequestDetailResponse, SupportRequestParticipantDetailResponse } from "../ui/contracts";
 import type { SupportOperationsRequestDetailRow, SupportOperationsRequestListRow } from "../read-model/queries";
 import type { SupportRequesterRole } from "../domain/common";
 import type { SupportRequestServices } from "./runtime";
@@ -2369,12 +2366,6 @@ describe("support-request-detail-participant-policy", () => {
   });
 
   it("adds participantPolicy as the only new key from one row read and leaves the operations detail without it", async () => {
-    expectTypeOf<SupportRequestDetailResponse>().toEqualTypeOf<
-      SupportRequestPartyDetailRow & Readonly<{ flow: SupportFlowDetail }>
-    >();
-    expectTypeOf<SupportRequestParticipantDetailResponse>().toEqualTypeOf<
-      SupportRequestDetailResponse & Readonly<{ participantPolicy: SupportParticipantPolicy }>
-    >();
     expectTypeOf<SupportParticipantPolicy>().toEqualTypeOf<
       Readonly<{
         nextActor: SupportRequesterRole | null;
