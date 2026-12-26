@@ -10044,7 +10044,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert!(html.contains("Find trading cards worth "), "the landing's headline: {html}");
     assert!(html.contains(">Featured categories</h2>"), "{html}");
     assert!(html.contains(">Raw and graded single cards.</p>") && html.contains(">12 items</p>"), "{html}");
-    let category = html.split(r#"href="/categories/singles-x1">"#).nth(1).expect("the category's tile");
+    let category =
+        html.split(r#"<a class="search-page__feature" href="/categories/singles-x1">"#).nth(1).expect("the category's tile");
     assert!(category.split("</a>").next().unwrap().contains(">Singles</h3>"), "the whole tile is the link: {html}");
     assert!(
         !html.contains(r#"href="/categories/singles-x1" data-no-prefetch"#),
