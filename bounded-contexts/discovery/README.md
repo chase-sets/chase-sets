@@ -204,8 +204,7 @@ Run `pnpm --filter @chase-sets/discovery run test:watch` for the sub-second watc
 
 - `features/home` owns marketplace home merchandising composed from Discovery's existing category and search read models.
 - `features/item-detail` and `features/search` keep their own slice-local runtime, projection, schema, query, route, and UI files.
-- `features/saved-list-addition` owns the Collections-fed local picker projection and shared Add to List UI used by Search and Item Detail.
-- Shared item-page client helpers stay inside Discovery because they are discovery-owned browse behavior, not shared infrastructure.
+- `features/saved-list-addition` owns the Collections-fed local picker projection that Add to List reads on Search and Item Detail.
 - Context-local reusable code should live under `support/*-support/` with purpose-specific names such as `client-support`, `item-support`, or `market-support`.
 
 ## Open Extraction Candidates

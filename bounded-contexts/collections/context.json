@@ -245,9 +245,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/collections/features/saved-lists/api/client.ts:POST Hbb197db09eed#1",
-        "api-client:bounded-contexts/collections/features/saved-lists/api/client.ts:POST H8f7de280cfe0#1",
-        "api-client:bounded-contexts/collections/features/saved-lists/api/client.ts:POST H889f0611e195#1",
         "api-route:bounded-contexts/collections/features/saved-lists/api/route.ts:POST /account/list-additions",
         "api-route:bounded-contexts/collections/features/saved-lists/api/route.ts:POST /account/saved-list-intents/:id/claim",
         "api-route:bounded-contexts/collections/features/saved-lists/api/route.ts:POST /saved-list-intents"
@@ -273,11 +270,6 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-client:bounded-contexts/collections/features/saved-lists/api/client.ts:POST H1c67c07f06b0#1",
-        "api-client:bounded-contexts/collections/features/saved-lists/api/client.ts:POST H95dafcbea2e8#1",
-        "api-client:bounded-contexts/collections/features/saved-lists/api/client.ts:POST H8ddb0e177e2f#1",
-        "api-client:bounded-contexts/collections/features/saved-lists/api/client.ts:POST Ha1637960d3f4#1",
-        "api-client:bounded-contexts/collections/features/saved-lists/api/client.ts:POST Hb958ac3d51f6#1",
         "api-route:bounded-contexts/collections/features/saved-lists/api/recovery-route.ts:POST /account/list-operations",
         "api-route:bounded-contexts/collections/features/saved-lists/api/recovery-route.ts:POST /account/list-operations/:id/apply",
         "api-route:bounded-contexts/collections/features/saved-lists/api/recovery-route.ts:POST /account/list-operations/:id/begin-send",

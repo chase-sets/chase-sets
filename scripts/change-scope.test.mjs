@@ -1524,8 +1524,11 @@ describe("shared E2E setup selection", () => {
       // above keep none.
       ["contextSuiteOwnership:public-presence", 34],
       ["boundedContextRouteSuiteOwnership:50", 0],
+      // Deleting Discovery's request client takes the browse contracts only it read, the example path of the
+      // feature ownership family, which keeps its remaining api and ui files.
+      ["contextSuiteOwnership:discovery", 95],
     ]);
-    expect(deletedRouteModuleFamilies.size).toBe(34);
+    expect(deletedRouteModuleFamilies.size).toBe(35);
     const expectedFamiliesAfterRouteDeletion = expectedRetiredFamilies
       .map((family) => {
         if (!deletedRouteModuleFamilies.has(family.family)) return family;

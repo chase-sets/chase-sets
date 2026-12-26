@@ -211,8 +211,8 @@
       "pattern": "/^bounded-contexts\\/discovery\\/features\\/[^/]+\\/(?:api|ui)\\//",
       "suites": ["corten-marketplace-browser"],
       "path": "bounded-contexts/discovery/features/browse/api/contracts.ts",
-      "trackedCandidates": 63,
-      "synthetic": false
+      "trackedCandidates": 95,
+      "synthetic": true
     },
     {
       "family": "contextSuiteOwnership:fulfillment",
