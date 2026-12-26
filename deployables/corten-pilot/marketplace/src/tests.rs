@@ -26605,6 +26605,13 @@ async fn opening_a_case_stages_its_photos_under_the_attempt_and_opens_with_them(
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("Photos must be JPEG, PNG, or WebP images."), "{html}");
     assert_eq!(intake_calls(&pilot).len(), 1, "nothing more sent");
+    let big = [PNG, &vec![0u8; 10 * 1024 * 1024]].concat();
+    let (status, _, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "big.png", "image/png", &big)])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!html.contains("Photos must be JPEG, PNG, or WebP images."), "the size is what is wrong: {html}");
+    // The hint under the input says the same limit, so the refusal is the second one.
+    assert_eq!(text(&html).matches("Each photo must be 10 MB or smaller.").count(), 2, "{html}");
+    assert_eq!(intake_calls(&pilot).len(), 1, "nothing more sent");
 
     let (status, headers, html) = pilot.send(open_post(SUPPORT_REVIEW, &[], &[("attachments", "a.png", "image/png", PNG)])).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
@@ -30297,7 +30304,7 @@ fn channel_publication_api(method: &Method, uri: &Uri, body: &str) -> Option<Res
                     { "listingId": "lst_9", "channelListingId": "chl_9", "itemTitle": "Umbreon",
                       "blockingReasonCodes": ["category-unmapped", "condition-unmapped", "sold-out"] },
                     { "listingId": "lst_8", "channelListingId": "chl_8", "itemTitle": null,
-                      "blockingReasonCodes": ["a-later-reason"] },
+                      "blockingReasonCodes": ["low-stock-withheld", "a-later-reason"] },
                 ] },
                 "configurationStreamVersion": 3,
             }))
@@ -30431,7 +30438,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     assert!(html.contains(">cat_a\ncat_b</textarea>"), "one category a line: {html}");
     assert!(html.contains(r#"name="expectedStreamVersion" value="3""#), "made at the version read: {html}");
     assert!(
-        words.contains("Not syncing Showing the first 2 of 3 listings that are not syncing. Umbreon Its category, condition or card details are not matched to TCGplayer yet. None are left to sell. Untitled listing Open this listing to check it."),
+        words.contains("Not syncing Showing the first 2 of 3 listings that are not syncing. Umbreon Its category, condition or card details are not matched to TCGplayer yet. None are left to sell. Untitled listing Stock is at or below your low-stock setting. Open this listing to check it."),
         "each reason once, in words: {words}"
     );
     assert!(!html.contains("category-unmapped") && !html.contains("a-later-reason") && !words.contains("lst_9"), "{html}");

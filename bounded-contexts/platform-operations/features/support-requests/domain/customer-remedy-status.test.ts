@@ -117,7 +117,11 @@ describe("projectCustomerRemedyStatus", () => {
     const paidByUs = { sellerAmount: "0.00", platformAmount: "125.00", noFaultFinding: true, coverage: null };
     expect(status(after([]), "seller")).toMatchObject({ outcome: "covered", ...paidByUs });
     expect(status(completed, "seller")).toMatchObject({ outcome: "completedCovered", nextAction: null, ...paidByUs });
-    expect(status(after([]), "buyer")).toMatchObject({ outcome: "fullRefund", coverage: "full", noFaultFinding: false });
+    expect(status(after([]), "buyer")).toMatchObject({
+      outcome: "fullRefund",
+      coverage: "full",
+      noFaultFinding: false,
+    });
   });
 
   it("splits the cost in the remedy's currency", () => {

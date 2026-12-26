@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createConnectorFeedRuntime } from "../api/runtime";
 import { createSellerConnectorRoutes } from "../api/routes";
-import { decodeConnectorPairingDetail } from "../domain/codecs";
 import { ConnectorPairingError } from "../domain/contracts";
 
 const actor = {
@@ -77,7 +76,7 @@ describe("seller connector pairing code route", () => {
     h.detail.mockResolvedValue(orphaned);
     const response = await h.read();
     expect(response.status).toBe(200);
-    expect(decodeConnectorPairingDetail(await response.json())).toEqual(orphaned);
+    expect(await response.json()).toEqual(orphaned);
     expect(h.detail).toHaveBeenLastCalledWith(
       { accountId: actor.accountId, connectionId: "connection_test" },
       expect.any(Function),

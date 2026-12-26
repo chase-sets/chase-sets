@@ -1449,8 +1449,8 @@
     },
     "request-support": {
       "classification": "support",
-      "purpose": "Compose authenticated Channels publication requests and adapt request-time Marketplace capabilities at the context boundary.",
-      "expectedConsumers": ["connections", "manual-sync", "connector-feed"],
+      "purpose": "Hold the connector sign-in contract and adapt request-time Marketplace capabilities at the context boundary.",
+      "expectedConsumers": ["manual-sync", "connector-feed"],
       "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {

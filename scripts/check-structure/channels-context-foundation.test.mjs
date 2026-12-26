@@ -772,7 +772,6 @@ describe("channels-context-foundation", () => {
         "./server": "./server.ts",
       },
       dependencies: {
-        "@chase-sets/design-system": "workspace:*",
         "@chase-sets/http": "workspace:*",
         "@chase-sets/localization": "workspace:*",
         "@chase-sets/primitives": "workspace:*",
