@@ -123,7 +123,7 @@ describe("business literal guard", () => {
 
     expect(
       findMoneyComparisonViolations({
-        relativeFile: "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.tsx",
+        relativeFile: "bounded-contexts/marketplace/features/offers/ui/contracts.ts",
         content: tsGuard,
       }),
     ).toEqual([]);

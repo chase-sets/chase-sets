@@ -23,13 +23,12 @@ const shapes = {
   composition:
     /\b(?:buildReviewApi|buildMarketplaceApi|createReviewRuntime|createMarketplaceListingRuntime|createMarketplaceReportRuntime|createMarketplaceServices)\s*\(/,
   moderationDispatch: /\.(?:operatorWithdrawReview|operatorRedactReviewFeedback|operatorWithdrawReviewReply)\s*\(/,
-  reportDelegation: /\b(?:submitReviewReport|submitListingReport)\s*\(/,
 } as const;
 
 const mcpToolShape = /\bMcpToolHandler\b/;
 const ownerServiceInterface = /\b(?:ReviewServices|MarketplaceListingServices|MarketplaceReportServices)\b/;
 
-type Surface = "domain" | "owner-runtime" | "http" | "browser" | "seed" | "composition" | "moderation";
+type Surface = "domain" | "owner-runtime" | "http" | "seed" | "composition" | "moderation";
 type InventoryEntry = Readonly<{
   surface: Surface;
   /** What the caller does with authored text, and where the one safeguard applies to it. */
@@ -42,8 +41,7 @@ type InventoryEntry = Readonly<{
 
 const SAFEGUARD_BY_DECIDER = "the owner decider runs the safeguard before append";
 
-// marketplace-web's review, listing, public-account and sell-list route modules
-// left with the deployable. The Corten marketplace's pages are Rust and author
+// No TypeScript browser module authors any of this text. The Corten marketplace's pages are Rust and author
 // through the same HTTP routes below, where the safeguard and the closed
 // rejection codes apply.
 const inventory: Readonly<Record<string, InventoryEntry>> = {
@@ -111,21 +109,6 @@ const inventory: Readonly<Record<string, InventoryEntry>> = {
     surface: "http",
     classification: "Report HTTP: report details and the existing report rate limit, unchanged",
     evidence: ['details: typeof body.details === "string" ? body.details : null'],
-  },
-  "bounded-contexts/marketplace/support/route-support/review-submission-route.tsx": {
-    surface: "browser",
-    classification: "Review submission action through Review HTTP; closed recovery keeps the draft",
-    evidence: ["authoredTextRecoveryFromApiError(error.body)"],
-  },
-  "bounded-contexts/marketplace/support/route-support/review-report-action.ts": {
-    surface: "browser",
-    classification: "Review report action through Report HTTP; report details unchanged",
-    evidence: [".reportReview("],
-  },
-  "bounded-contexts/marketplace/support/route-support/listing-report-action.ts": {
-    surface: "browser",
-    classification: "Listing report action through Report HTTP; report details unchanged",
-    evidence: [".reportListing("],
   },
   "bounded-contexts/marketplace/support/runtime-support/seed.ts": {
     surface: "seed",
