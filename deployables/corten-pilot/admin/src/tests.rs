@@ -7587,7 +7587,7 @@ async fn the_csat_dashboard_reads_customer_feedback_with_the_filters_admin_web_o
         "what admin-web does not offer is left out"
     );
     for text in [
-        r#"<dd class="stats__value">Insufficient sample</dd>"#,
+        r#"<dd class="stats__value"><span class="numeric-value__words">Insufficient sample</span></dd>"#,
         r#"<dd class="stats__value">86%</dd>"#,
         r#"<dd class="stats__value">25%</dd>"#,
         r#"<dd class="stats__value">7</dd>"#,
