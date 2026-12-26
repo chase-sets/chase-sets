@@ -340,7 +340,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                     }
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.ops_queue_title()}>
                             <thead>
@@ -933,7 +933,7 @@ fn Workflow<'a>(
             </section>
         }
         if !workflow.audit_trail.is_empty() {
-            <div class={Scroll}>
+            <div class={crate::views::TableSheet::FRAMED}>
                 <KitTable layout={TableLayout::Stack}>
                     <table class={Table} aria-label={t.ops_audit_trail()}>
                         <thead>

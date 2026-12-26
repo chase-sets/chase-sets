@@ -37,6 +37,7 @@ mod policy_table;
 mod sign_in_page;
 pub mod small;
 mod status_badge;
+mod table_sheet;
 
 pub use admin_nav::{AdminNav, SectionNav, SectionNavId, section_label};
 pub use index_page::{HomeSection, IndexPage};
@@ -49,10 +50,11 @@ pub use policy_sheet::{PolicySheet, PreviewResult};
 pub use policy_table::{Pagination, PolicyTable};
 pub use sign_in_page::{AccountSelectPage, MagicLinkFailed, SignInPage};
 pub use status_badge::{StatusBadge, toned, toned_by_name};
+pub use table_sheet::{SheetRows, TableSheet};
 
 /// The components every page renders (the frame and the shared parts), tokens first: their
 /// stylesheets are `components.css`. The kit's `NavBar` is the top bar's, before `AdminNav`'s own rules,
-/// and its `Table` is every area's lists' (one stylesheet, so no area links another's), as its `Stats`
+/// and its `Table`, on this app's `TableSheet`, is every area's lists' (one stylesheet, so no area links another's), as its `Stats`
 /// is every dashboard's counts, its `Stack` most screens' columns, its `VisuallyHidden` every table's hidden caption, and its `Icon`
 /// in an `InputGroup` a search field's glyph (`platform::search`), its `Sheet` the Sections sheet and
 /// every area's side sheets, and corten-ui's `MenuButton` the account menu. The layout's
@@ -71,6 +73,7 @@ pub const COMPONENTS: &[Component] = &[
     theme::PageCanvas,
     platform::ui::nav_bar::NavBar,
     platform::ui::table::Table,
+    TableSheet,
     platform::ui::stats::Stats,
     platform::ui::stack::Stack,
     platform::ui::visually_hidden::VisuallyHidden,

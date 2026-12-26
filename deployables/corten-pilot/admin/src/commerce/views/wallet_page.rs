@@ -579,7 +579,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                         <p class={Muted}>{t.ww_no_adjustments_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -692,7 +692,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                         <p class={Muted}>{t.ww_no_ledger_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

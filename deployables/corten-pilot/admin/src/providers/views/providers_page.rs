@@ -127,7 +127,7 @@ fn Part<'a>(o: Ops, req: &'a Req, which: &'static str, section: &'a Section) -> 
                         <p class={Muted}>{o.pc_empty_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

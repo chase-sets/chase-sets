@@ -50,7 +50,7 @@ pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
                         <p class={EmptyTitle}>{t.ebay_empty()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::FRAMED}>
                         <table class={Table} aria-label={t.ebay_receipts()}>
                             <thead>
                                 <tr>

@@ -214,7 +214,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                         description={o.od_top_catalog_items_empty_description()}
                     />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -258,7 +258,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                 if screen.runs.is_empty() {
                     <Nothing title={o.od_reconciliation_empty_title()} description={o.od_reconciliation_empty_description()} />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

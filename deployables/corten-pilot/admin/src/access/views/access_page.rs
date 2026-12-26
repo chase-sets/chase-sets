@@ -112,9 +112,9 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                     <p class={Muted}>{t.home_attention_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table} aria-label={t.home_attention()}>
+                        <table aria-label={t.home_attention()}>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.home_attention_type()}</th>
@@ -161,9 +161,9 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                         <p class={Muted}>{t.home_accounts_empty_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
-                            <table class={Table} aria-label={t.home_account_search()}>
+                            <table aria-label={t.home_account_search()}>
                                 <thead>
                                     <tr>
                                         <th scope="col">{t.accounts_display_name()}</th>
@@ -286,9 +286,9 @@ fn ListFrame<'a, C: Render>(
             if shown == 0 {
                 <p class={Muted}>{words.empty}</p>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table} aria-label={words.title}>
+                        <table aria-label={words.title}>
                             <thead>
                                 <tr>
                                     for heading in head {

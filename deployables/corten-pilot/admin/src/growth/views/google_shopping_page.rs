@@ -291,7 +291,7 @@ fn Detail<'a>(t: Gro, row: &'a Row, view: &'a url::View) -> impl Render {
                     <dd>{row.remediation_owners.join(", ")}</dd>
                 </div>
             </dl>
-            <div class={Scroll}>
+            <div class={crate::views::TableSheet::PLAIN}>
                 <KitTable layout={TableLayout::Stack}>
                     <table class={Table}>
                         <thead>
@@ -627,7 +627,7 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                         <p class={Muted}>{t.gs_no_rows_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::FRAMED}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

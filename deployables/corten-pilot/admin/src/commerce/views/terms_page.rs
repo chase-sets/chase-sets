@@ -79,7 +79,7 @@ fn TermsCompare<'a>(t: Com, title: &'a str, left: &'a str, right: &'a str, rows:
     html! {
         <section class={Part}>
             <h3 class={SubTitle {}}>{title}</h3>
-            <div class={Scroll}>
+            <div class={crate::views::TableSheet::FRAMED}>
                 <table class={Table}>
                     <thead>
                         <tr>

@@ -467,7 +467,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
             <section class={Card}>
                 <h2 class={PartTitle {}}>{t.ri_queue()}</h2>
                 <p class={Muted}>{t.ri_queue_description()}</p>
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
                             <caption>{t.ri_queue_caption()}</caption>
@@ -513,7 +513,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
             <section class={Card}>
                 <h2 class={PartTitle {}}>{t.ri_unidentified_packages()}</h2>
                 <p class={Muted}>{t.ri_unidentified_description()}</p>
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
                             <caption>{t.ri_unidentified_caption()}</caption>

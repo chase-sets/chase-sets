@@ -113,7 +113,7 @@ pub fn Table<'a, C: Render>(
     children: C,
 ) -> impl Render {
     html! {
-        <div class={Scroll}>
+        <div class={crate::views::TableSheet::FRAMED}>
             <KitTable layout={layout}>
                 <table class={Table} aria-label={label}>
                     <thead>

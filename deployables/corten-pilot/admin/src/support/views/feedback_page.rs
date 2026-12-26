@@ -190,7 +190,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
                             </button>
                         </div>
                     }
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::FRAMED}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table} aria-label={t.fb_review_queue()}>
                                 <thead>

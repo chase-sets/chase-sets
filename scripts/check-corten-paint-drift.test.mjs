@@ -6,6 +6,7 @@ import {
   checkLocalBadges,
   checkLocalChips,
   checkLocalPhoneSummaries,
+  checkLocalTables,
   checkPluralMarks,
   checkQuietOpeners,
   checkSemanticPaintFiles,
@@ -167,6 +168,16 @@ describe("Corten paint drift guard", () => {
       "wide.css:2: put a :hover style inside @media (hover: hover); a tap leaves it on.",
       "both.css:1: put a :hover style inside @media (hover: hover); a tap leaves it on.",
     ]);
+  });
+
+  it("refuses an admin page's own table look", () => {
+    const table = ".rows {\n  border-collapse: collapse;\n}";
+    const file = (path) => ({ [`deployables/corten-pilot/${path}.css`]: table });
+    expect(checkLocalTables(file("admin/src/growth/views/promo_page"))).toEqual([
+      "deployables/corten-pilot/admin/src/growth/views/promo_page.css:2: lay the table on crate::views::TableSheet instead of a page's own rules.",
+    ]);
+    expect(checkLocalTables(file("admin/src/views/table_sheet"))).toEqual([]);
+    expect(checkLocalTables(file("marketplace/src/views/repricing_page"))).toEqual([]);
   });
 
   it("holds the marketplace's statuses and tags to the kit's badge", () => {

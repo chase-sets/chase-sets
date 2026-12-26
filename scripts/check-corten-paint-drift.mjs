@@ -212,6 +212,27 @@ export function checkLocalBadges(sources) {
   return violations;
 }
 
+const ownTableFiles = new Set([
+  "deployables/corten-pilot/admin/src/views/table_sheet.css",
+  // On a phone each item here is a card with its action beside its name, not a stack of labelled lines.
+  "deployables/corten-pilot/admin/src/operations/views/attention_page.css",
+  "deployables/corten-pilot/admin/src/catalog/views/attention_panel.css",
+]);
+
+/** An admin list's cells, header and lines are TableSheet's, so one table reads like the next. */
+export function checkLocalTables(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!file.startsWith("deployables/corten-pilot/admin/") || ownTableFiles.has(file)) continue;
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/\bborder-collapse:/g)) {
+      const line = rules.slice(0, rule.index).split("\n").length;
+      violations.push(`${file}:${line}: lay the table on crate::views::TableSheet instead of a page's own rules.`);
+    }
+  }
+  return violations;
+}
+
 /** A choice drawn as a pill is the platform's, so what is chosen looks the same on every page. */
 export function checkLocalChips(sources) {
   const violations = [];
@@ -507,6 +528,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkSharedHoverFill(readAppStyles(rootDir)),
     ...checkTouchHover({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalBadges(styles),
+    ...checkLocalTables(styles),
     ...checkLocalChips(styles),
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),

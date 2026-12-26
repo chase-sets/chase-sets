@@ -36,31 +36,6 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-background);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th,
-.table td {
-  padding: var(--space-3);
-  text-align: start;
-  vertical-align: top;
-  border-bottom: 1px solid var(--color-border);
-}
-.table th {
-  font-weight: 600;
-  white-space: nowrap;
-}
-.table tr:last-child td {
-  border-bottom: 0;
-}
 .key {
   min-inline-size: 12rem;
   overflow-wrap: anywhere;
@@ -81,14 +56,6 @@
 /* Stacked on a phone, a row is one block: a line between rows, not under each of its cells, and a
    row header wraps as its cells do. */
 @media not (--md) {
-  .table tbody :is(th, td) {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-    white-space: normal;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
-  }
   .key,
   .schema {
     min-inline-size: 0;

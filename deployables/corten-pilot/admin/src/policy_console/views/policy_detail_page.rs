@@ -136,9 +136,9 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
             }
             <section class={Card} aria-labelledby="policy-history">
                 <h2 class={PartTitle {}} id="policy-history">{o.policy_detail_history_title()}</h2>
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table}>
+                        <table>
                             <thead>
                                 <tr>
                                     <th scope="col">{o.policy_detail_history_event()}</th>

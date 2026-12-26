@@ -185,7 +185,7 @@ pub fn ReportedPage<'a>(t: Ops, screen: &'a QueueScreen) -> impl Render {
                     <p class={Muted}>{t.reported_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED.tight()}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.reported_queue()}>
                             <thead>
@@ -498,7 +498,7 @@ pub fn RisksPage<'a>(t: Ops, screen: &'a RisksScreen) -> impl Render {
                     <p class={Muted}>{t.risk_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED.tight()}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.risk_queue()}>
                             <thead>

@@ -83,6 +83,10 @@ own padding, which a screen may replace but not remove. Put a form or a status s
 instead of in a second bordered card. A section that only groups its own cards or a table is `flush`;
 `tinted` is for a short grouping that sets its own padding.
 
+A list of records in the admin app is the kit's `Table` on `TableSheet`: `FRAMED` on the page, `PLAIN` in
+a card, which is the box already. Its rows stack under their own headings on a phone.
+`check:corten-paint-drift` refuses a page's own table rules there.
+
 ## Typography And Data
 
 - Lead with the human outcome, then the proof or next action.

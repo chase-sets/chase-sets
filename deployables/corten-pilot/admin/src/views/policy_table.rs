@@ -7,7 +7,7 @@ use platform::{
     ui::table::{CellLabel, Table as KitTable, TableLayout},
 };
 
-use super::{StatusBadge, keep};
+use super::{StatusBadge, TableSheet, keep};
 use crate::{
     api::{Payload, Policy},
     app::{Screen, url},
@@ -57,9 +57,9 @@ pub fn PolicyTable<'a>(
                     <p>{empty_description}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table}>
+                        <table>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.list_policy()}</th>
