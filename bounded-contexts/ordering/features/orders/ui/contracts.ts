@@ -133,7 +133,7 @@ export interface OrderingOrderProjectionDetail extends OrderingOrderProjection {
   money_timeline: OrderingOrderMoneyTimeline;
 }
 
-/** An order as its buyer reads it, without the seller's fees, earnings, terms and ship-from address. */
+/** An order as its buyer reads it, without the seller's fees, earnings, terms, stock and ship-from address. */
 export interface PurchaseListItem extends Omit<
   OrderingOrderProjection,
   | "shipping_allowance_amount"
@@ -150,6 +150,7 @@ export interface PurchaseListItem extends Omit<
 > {}
 export interface PurchaseLine extends Omit<
   OrderingOrderProjectionLine,
+  | "inventory_item_id"
   | "marketplace_sales_fee_percentage_bps"
   | "marketplace_sales_fee_fixed_amount"
   | "marketplace_sales_fee_cap_amount"
@@ -158,9 +159,12 @@ export interface PurchaseLine extends Omit<
   | "seller_net_unit_amount"
   | "seller_net_total_amount"
 > {}
+export interface PurchaseMoneyTimeline extends Omit<OrderingOrderMoneyTimeline, "support_cases"> {
+  support_cases: readonly Omit<OrderingOrderSupportMoneyItem, "active_hold" | "released_at">[];
+}
 export interface PurchaseDetail extends PurchaseListItem {
   lines: readonly PurchaseLine[];
-  money_timeline: OrderingOrderMoneyTimeline;
+  money_timeline: PurchaseMoneyTimeline;
   /** The latest payment started for this purchase. It may still be unconfirmed, or have failed. */
   payment_id?: string | null;
   delivery_summary?: OrderingOrderDeliverySummary;

@@ -153,6 +153,7 @@ const sellerOrderFields = [
 ] as const satisfies readonly (keyof OrderingOrderListRow)[];
 
 type SellerOrderLineField =
+  | "inventory_item_id"
   | "marketplace_sales_fee_percentage_bps"
   | "marketplace_sales_fee_fixed_amount"
   | "marketplace_sales_fee_cap_amount"
@@ -165,10 +166,14 @@ export type OrderingPurchaseListRow = Omit<OrderingOrderListRow, (typeof sellerO
 
 export type OrderingPurchaseLineRow = Omit<OrderingOrderLineRow, SellerOrderLineField>;
 
+/** The order's money as its buyer reads it: whether the seller's earnings are held is the seller's to read. */
+export type OrderingPurchaseMoneyTimeline = Omit<OrderingOrderMoneyTimeline, "support_cases"> &
+  Readonly<{ support_cases: readonly Omit<OrderingOrderSupportMoneyRow, "active_hold" | "released_at">[] }>;
+
 export type OrderingPurchaseDetailRow = OrderingPurchaseListRow &
   Readonly<{
     lines: readonly OrderingPurchaseLineRow[];
-    money_timeline: OrderingOrderMoneyTimeline;
+    money_timeline: OrderingPurchaseMoneyTimeline;
     /** The latest payment started for this order. It may still be unconfirmed, or have failed. */
     payment_id: string | null;
   }>;
@@ -439,6 +444,15 @@ async function getOrderMoneyTimeline(db: PgQueryable, orderId: string): Promise<
   };
 }
 
+function buyerMoneyTimeline(timeline: OrderingOrderMoneyTimeline): OrderingPurchaseMoneyTimeline {
+  return {
+    ...timeline,
+    support_cases: timeline.support_cases.map(
+      ({ active_hold: _held, released_at: _released, ...supportCase }) => supportCase,
+    ),
+  };
+}
+
 export async function listPurchases(
   db: PgQueryable,
   params: Readonly<{ buyerAccountId: string; limit?: number; offset?: number }>,
@@ -526,7 +540,6 @@ export async function getPurchase(
       `SELECT
          line_id,
          listing_id,
-         inventory_item_id,
          catalog_catalog_item_id,
          product_id,
          item_title,
@@ -554,7 +567,7 @@ export async function getPurchase(
   return {
     ...buyerOrder(row),
     lines: linesResult.rows.map((line) => mapOrderLine(line, photoDelivery)),
-    money_timeline: moneyTimeline,
+    money_timeline: buyerMoneyTimeline(moneyTimeline),
     payment_id: paymentResult.rows[0]?.payment_id ?? null,
   };
 }
