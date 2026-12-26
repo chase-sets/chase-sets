@@ -152,7 +152,7 @@ async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<Str
 #[tokio::test]
 async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     let names: Vec<_> = CONTEXTS.iter().map(|context| context.mount.name).collect();
-    assert_eq!(names, ["collections"]);
+    assert_eq!(names, ["collections", "notifications"]);
     let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
     for context in CONTEXTS {
         for rule in context.mount.rules {
@@ -209,6 +209,11 @@ async fn a_handler_gets_the_request_and_its_answer_names_what_it_stored() {
         (status, headers.len(), body.as_str()),
         (200, 0, r#"{"listId":"svl_1"}"#)
     );
+    for (written, id) in [("a:b", "a:b"), ("a%3Ab%2f%C3%A9%25", "a:b/\u{e9}%")] {
+        let line = format!("GET /api/lists/{written}");
+        let (status, _, body) = ask(host, request(&line, &[], ""), &[]).await;
+        assert_eq!((status, body), (200, json!({ "listId": id }).to_string()));
+    }
     let (status, headers, body) = ask(
         host,
         request("HEAD /api/lists/svl_1", &[], ""),
@@ -315,6 +320,7 @@ async fn only_the_routes_listed_are_answered_here() {
         "PUT /api/lists",
         "GET /api/lists/",
         "GET /api/lists/%61",
+        "GET /api/lists/a%00",
         "GET /api",
     ] {
         let (status, _, body) = ask(host, request(line, &[], ""), &[]).await;

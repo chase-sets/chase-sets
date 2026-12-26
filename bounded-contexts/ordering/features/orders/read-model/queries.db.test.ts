@@ -10,6 +10,7 @@ import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { module as orderingModule } from "../../../index";
 import { context, createCheckpointStore, createOrderingOrderRuntimeForTest } from "../api/runtime-test-harness";
+import { readPaidSales } from "./paid-sales";
 import {
   getPendingPaymentOrderPastDeadline,
   getPurchase,
@@ -234,6 +235,33 @@ describeDb("ordering order read-model queries against live Postgres", () => {
       items: [{ order_id: "ord_b" }, { order_id: "ord_c" }],
       total: "unknown",
     });
+  });
+
+  it("reads a seller's paid orders with the total their fees and payout add up to, newest first", async () => {
+    const db = pools.ordering;
+    for (const orderId of ["ord_1", "ord_2", "ord_old", "ord_unpaid", "ord_cancelled"]) {
+      await insertOrderPage(db, { orderId, buyerAccountId: "acc_buyer", sellerAccountId: "acc_seller" });
+      await insertOrderLine(db, { orderId, lineId: `${orderId}_1`, lineIndex: 0, itemTitle: "Charizard" });
+    }
+    await insertOrderLine(db, { orderId: "ord_1", lineId: "ord_1_2", lineIndex: 1, itemTitle: "Blastoise" });
+    await insertOrderPage(db, { orderId: "ord_other", buyerAccountId: "acc_buyer", sellerAccountId: "acc_other" });
+    await db.query(
+      `UPDATE ordering_order_pages
+       SET ready_for_fulfillment_at = now() - CASE order_id WHEN 'ord_1' THEN interval '2 days'
+             WHEN 'ord_old' THEN interval '31 days' ELSE interval '1 day' END,
+           status = CASE order_id WHEN 'ord_unpaid' THEN 'pending-payment' WHEN 'ord_cancelled' THEN 'cancelled'
+             ELSE 'ready-for-fulfillment' END,
+           protection_allowance_amount = '0.20', seller_payout_amount = '22.79', sales_tax_amount = '1.65'`,
+    );
+    await db.query(`UPDATE ordering_order_pages SET display_reference = 'ORD-1' WHERE order_id = 'ord_1'`);
+
+    const sales = await readPaidSales(db, { sellerAccountId: "acc_seller", days: 30, limit: 10 });
+    expect(sales).toMatchObject([
+      { orderId: "ord_2", orderNumber: "ord_2", quantity: 1, gross: 2499, fees: 220 },
+      { orderId: "ord_1", orderNumber: "ORD-1", quantity: 2, gross: 2499, fees: 220 },
+    ]);
+    expect(Date.parse(sales[0]!.paidAt)).toBeGreaterThan(Date.parse(sales[1]!.paidAt));
+    expect(await readPaidSales(db, { sellerAccountId: "acc_seller", days: 30, limit: 1 })).toHaveLength(1);
   });
 
   it("orders item_titles by line_index for a multi-line purchase", async () => {

@@ -1166,6 +1166,16 @@ impl Claim<'_, '_> {
         Ok(())
     }
 
+    /// `check` for work that has to read and plan again when it goes on: it has a
+    /// `limit` of its own, from when it `began`, whatever the slice's jobs before it
+    /// took. The pass's own timeout must leave room for it.
+    pub fn check_since(&self, began: Instant, limit: Duration) -> Result<(), Halt> {
+        if stopping() || began.elapsed() >= limit {
+            return Err(Halt::Pause);
+        }
+        Ok(())
+    }
+
     /// One transaction on the lane's own context, which renews the claim first.
     /// Nothing of it is kept unless its work succeeds. That may run twice
     /// (`Lane::TERMINALS`), and what is still reserved then is `Error::Unsettled`.

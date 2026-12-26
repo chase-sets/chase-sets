@@ -1,7 +1,7 @@
 //! Which requests this process answers itself. The relay sends every other request to the
 //! TypeScript API, so an unlisted method or path always reaches the server that knows it.
 
-use chase_sets_api_mounts::{Context, Mount, Rule};
+use chase_sets_api_mounts::{Context, Mount, Rule, coerce};
 use corten::http::Method;
 use std::fmt;
 
@@ -95,10 +95,11 @@ impl Ownership {
     }
 
     /// The route of a request this process answers. `HEAD` is a `GET` whose body is dropped, as in
-    /// the TypeScript API. A path written any other way than plainly (an escape, a backslash, an
-    /// empty or dot segment, a trailing slash) has none: the TypeScript API decides what it means.
+    /// the TypeScript API. A path the two could read differently has none: the TypeScript API
+    /// decides what it means.
     pub fn route(&self, method: &Method, path: &str) -> Option<Owned> {
-        if !plain(path) {
+        let segments = path.strip_prefix('/')?;
+        if !segments.split('/').all(is_plain) {
             return None;
         }
         let method = if method == Method::HEAD {
@@ -120,14 +121,20 @@ impl Ownership {
     }
 }
 
-fn plain(path: &str) -> bool {
-    path.strip_prefix('/').is_some_and(|rest| {
-        rest.split('/').all(|segment| {
-            !matches!(segment, "" | "." | "..")
-                && segment
-                    .bytes()
-                    .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'%' | b'\\'))
-        })
+/// Whether a segment of a path can be read in one way only. Escapes have to be those
+/// `encodeURIComponent` writes. Such a segment holds a character no fixed segment of a route has,
+/// so it can only be a parameter, to the TypeScript API too, which looks for a route after it has
+/// decoded the path.
+fn is_plain(segment: &str) -> bool {
+    if !segment.contains('%') {
+        return !matches!(segment, "" | "." | "..")
+            && segment
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && byte != b'\\');
+    }
+    coerce::decode_uri_component(segment).is_some_and(|text| {
+        !text.contains(char::is_control)
+            && coerce::encode_uri_component(&text).eq_ignore_ascii_case(segment)
     })
 }
 
@@ -216,6 +223,9 @@ mod tests {
             (Method::HEAD, "/api/lists", "/api/lists"),
             (Method::GET, "/api/lists/svl_1", "/api/lists/{listId}"),
             (Method::GET, "/api/lists/recent", "/api/lists/recent"),
+            (Method::GET, "/api/lists/a:b", "/api/lists/{listId}"),
+            (Method::GET, "/api/lists/a%3Ab", "/api/lists/{listId}"),
+            (Method::GET, "/api/lists/%c3%A9%2F", "/api/lists/{listId}"),
             (
                 Method::POST,
                 "/api/lists/svl_1/lines",
@@ -249,6 +259,14 @@ mod tests {
             "//api/lists",
             "/api//lists",
             "/api/lists/%73vl_1",
+            "/api/lists/rec%65nt",
+            "/api/lists/a:b%3A",
+            "/api/lists/%2E",
+            "/api/lists/%2e%2e",
+            "/api/lists/a%00",
+            "/api/lists/a%0D",
+            "/api/lists/%ff",
+            "/api/lists/%3",
             "/api/list%73",
             "/api/lists/a\\b",
             "/api/lists/.",

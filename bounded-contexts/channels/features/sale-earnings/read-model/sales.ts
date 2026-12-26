@@ -10,6 +10,8 @@ export type SoldOrder = Readonly<{
   lines: readonly (SoldLine | null)[];
   /** The channel says the seller sent it. */
   shipped: boolean;
+  /** What its labels cost, for a sale whose own record says. Null while that is not settled. */
+  postage?: number | null;
 }>;
 type Connections = Readonly<Record<SaleChannel, readonly string[]>>;
 
@@ -24,10 +26,10 @@ export async function readSaleConnections(db: PgQueryable, accountId: string): P
   );
   const of = (channel: SaleChannel) =>
     rows.filter((row) => row.provider_key === channel).map((row) => row.connection_id);
-  return { tcgplayer: of("tcgplayer"), ebay: of("ebay") };
+  return { tcgplayer: of("tcgplayer"), ebay: of("ebay"), "chase-sets": [] };
 }
 
-/** The seller's orders sold in the last `days` days and not cancelled, newest first. */
+/** The newest orders each connected channel sold in the last `days` days and did not cancel, at most `limit` of each. */
 export async function readSoldOrders(
   db: PgQueryable,
   accountId: string,
@@ -52,9 +54,7 @@ export async function readSoldOrders(
       shipped: shippedStatuses.has(order.status),
     }),
   );
-  return [...tcgplayer, ...(await readEbayOrders(db, accountId, connections.ebay, days, limit))]
-    .sort((left, right) => Date.parse(right.sale.soldAt) - Date.parse(left.sale.soldAt))
-    .slice(0, limit);
+  return [...tcgplayer, ...(await readEbayOrders(db, accountId, connections.ebay, days, limit))];
 }
 
 type EbayRow = {

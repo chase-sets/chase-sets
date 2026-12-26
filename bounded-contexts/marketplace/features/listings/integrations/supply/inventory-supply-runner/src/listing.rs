@@ -104,7 +104,7 @@ pub struct Listing {
     pub status: Status,
     /// `quantityCap`, a positive whole number.
     pub cap: i64,
-    item: String,
+    pub item: String,
     pub catalog_item: Option<String>,
     pub product: Option<String>,
     options: Value,
@@ -228,9 +228,14 @@ impl Listing {
         self.block = None;
     }
 
+    /// `pauseReason`: none for a listing that is not paused.
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_ref().and_then(Value::as_str)
+    }
+
     /// Whether it is paused, and for this reason.
     pub fn paused_for(&self, reason: &str) -> bool {
-        self.reason.as_ref().and_then(Value::as_str) == Some(reason)
+        self.reason() == Some(reason)
     }
 
     fn capacity_paused(&self) -> bool {

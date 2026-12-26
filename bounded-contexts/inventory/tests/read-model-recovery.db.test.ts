@@ -28,6 +28,8 @@ import type { ProjectorHandlerContext } from "@chase-sets/event-core/projector";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { buildInventoryItemLedgerProjectionHandlers } from "../features/inventory-items/read-model/ledger-projection";
 import { inventoryItemSchemaMigrations } from "../features/inventory-items/read-model/schema";
+import { readShippedOrderStock } from "../features/inventory-items/read-model/shipped-order-stock";
+import { readSoldStockCosts } from "../features/inventory-items/read-model/sold-stock-costs";
 import { withInventorySystemHoldReleaseAuthority } from "../features/holds/api/runtime";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
@@ -602,6 +604,49 @@ describeDb("Inventory retained-checkpoint read-model recovery", () => {
         expect.objectContaining({ kind: "adjusted", quantity_delta: -1, reason_code: "sale-consumed" }),
       ]),
     );
+  });
+
+  it("reads the stock each shipped order took, once per reduction and for its own seller only", async () => {
+    const itemId = await sale("shipped-order-stock");
+    await settle();
+    const hold = async (orderId: string, line: number, quantity: number) => {
+      const { holdId } = await services.holds.createHold(
+        {
+          accountId,
+          itemId,
+          quantity,
+          reason: "Shipped order",
+          purpose: "order",
+          sourceRef: { orderId, reservationRequestId: `rsv_${orderId}_${line}` },
+        },
+        withInventoryMutationAttempt(context, randomUUID()),
+      );
+      await settle();
+      return `inventory.hold-${holdId}`;
+    };
+    const command = {
+      type: "ConsumeInventoryHold" as const,
+      consumedAt: "2026-10-28T00:00:00Z",
+      consumptionReason: "dispatch",
+    };
+    // Two lines of one order from the same stock, and another order that has not shipped.
+    for (const streamId of [await hold("ord_shipped", 0, 2), await hold("ord_shipped", 1, 1)]) {
+      await services.holds.commandHandler({ streamId, command, context });
+    }
+    await hold("ord_waiting", 0, 1);
+    await settle();
+
+    const orders = ["ord_shipped", "ord_waiting"];
+    const taken = await readShippedOrderStock(pools.inventory, accountId, orders);
+    expect(taken.map(({ orderId, itemId: item, quantity }) => [orderId, item, quantity])).toEqual([
+      ["ord_shipped", itemId, 2],
+      ["ord_shipped", itemId, 1],
+    ]);
+    // Each is a reduction whose cost Inventory answers for.
+    const costs = await readSoldStockCosts(pools.inventory, accountId, taken);
+    expect([...costs.keys()].sort()).toEqual(taken.map((reduction) => reduction.eventId).sort());
+    expect(await readShippedOrderStock(pools.inventory, "acc_other", orders)).toEqual([]);
+    expect(await readShippedOrderStock(pools.inventory, accountId, [])).toEqual([]);
   });
 
   it("retained consumption handoff", async () => {

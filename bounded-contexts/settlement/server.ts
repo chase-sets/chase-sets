@@ -79,6 +79,8 @@ export {
   getProtectionReserveSummary,
   type ProtectionReserveSummary,
 } from "./features/wallets/read-model/protection-reserve-summary";
+/** What orders took from their seller's wallet, for the sale earnings `platform-api` assembles for Channels. */
+export { readSaleCharges, type SaleCharges } from "./features/wallets/read-model/sale-charges";
 
 export {
   createSettlementAccountLinkageCloserRunners,

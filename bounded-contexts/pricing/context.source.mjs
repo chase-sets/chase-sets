@@ -1059,7 +1059,7 @@ export const contextManifest = {
     "request-support": {
       classification: "support",
       purpose:
-        "Name the Marketplace listing services that Pricing features receive through their host ports, and build the gateway a host serves them from.",
+        "Name the Marketplace listing services and inputs that Pricing features receive through their host ports.",
       expectedConsumers: ["bulk-reprice-ingestion", "recommendations", "repricing-engine"],
       crossCuttingRuntimeComposition: true,
     },

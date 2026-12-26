@@ -44,7 +44,7 @@ export const mcpToolCatalog = [
     name: "channels.get-sale-earnings",
     title: "Get Sale Earnings",
     description:
-      "Read what TCGplayer and eBay sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
+      "Read what TCGplayer, eBay and Chase Sets sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
     availability: "available",
     serviceId: "channels",
     risk: "read",
@@ -127,7 +127,7 @@ export const mcpToolCatalog = [
             },
             fees: {
               type: "integer",
-              description: "Sales whose TCGplayer or eBay fees are not known.",
+              description: "Sales whose fees are not known.",
             },
             postage: {
               type: "integer",
@@ -142,7 +142,7 @@ export const mcpToolCatalog = [
         gross: {
           type: "string",
           description:
-            "Order totals of the complete sales before refunds, in US dollars. eBay's leave out the sales tax eBay collects.",
+            "Order totals of the complete sales before refunds, in US dollars. eBay's and Chase Sets' leave out sales tax.",
         },
         refund: {
           type: "string",
@@ -150,7 +150,8 @@ export const mcpToolCatalog = [
         },
         fees: {
           type: "string",
-          description: "Fees TCGplayer and eBay reported on the complete sales, in US dollars.",
+          description:
+            "Fees on the complete sales, in US dollars: what TCGplayer and eBay reported, and the Chase Sets sales fee with the seller's part of Order Protection.",
         },
         postage: {
           type: "string",
@@ -168,7 +169,7 @@ export const mcpToolCatalog = [
         estimated: {
           type: "boolean",
           description:
-            "True when a total includes an estimated cost, a stamped letter at stampCost, or a refund whose fees may change.",
+            "True when a total includes an estimated cost, a stamped letter at stampCost, or a refund, after which fees or cards may have come back.",
         },
         stampCost: {
           type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
@@ -206,7 +207,7 @@ export const mcpToolCatalog = [
               channel: {
                 type: "string",
                 description: "Where the order was sold.",
-                enum: ["tcgplayer", "ebay"],
+                enum: ["tcgplayer", "ebay", "chase-sets"],
               },
               orderNumber: {
                 type: "string",
@@ -214,7 +215,7 @@ export const mcpToolCatalog = [
               },
               soldAt: {
                 type: "string",
-                description: "When the order was placed.",
+                description: "When the order was placed, or paid for on Chase Sets.",
               },
               quantity: {
                 type: "integer",
@@ -223,7 +224,7 @@ export const mcpToolCatalog = [
               gross: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
                 description:
-                  "The order total before refunds, in US dollars. For eBay, items and delivery after discounts, without the sales tax eBay collects.",
+                  "The order total before refunds, in US dollars. For eBay, items and delivery after discounts, without the sales tax eBay collects. For Chase Sets, items and the shipping paid to the seller.",
               },
               refund: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
@@ -231,7 +232,8 @@ export const mcpToolCatalog = [
               },
               fees: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
-                description: "The fees TCGplayer or eBay reported on the order, in US dollars.",
+                description:
+                  "The fees TCGplayer or eBay reported on the order, or the Chase Sets sales fee and the seller's part of Order Protection, in US dollars.",
               },
               postage: {
                 type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
