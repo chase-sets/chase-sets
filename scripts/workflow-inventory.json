@@ -11103,15 +11103,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -18551,6 +18542,24 @@
               "artifact": null
             },
             {
+              "id": null,
+              "name": null,
+              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Configure staging Kubernetes context",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
               "id": "checkout_release",
               "name": "Check out applied staging release",
               "uses": null,
@@ -18588,15 +18597,6 @@
             },
             {
               "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform init staging platform",
               "uses": null,
               "run": true,
@@ -18606,7 +18606,7 @@
             },
             {
               "id": "advisory_preflight",
-              "name": "Configure staging Kubernetes context",
+              "name": "Wait for staging to admit advisory evidence",
               "uses": null,
               "run": true,
               "if": null,
