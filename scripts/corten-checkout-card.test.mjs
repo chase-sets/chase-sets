@@ -55,6 +55,7 @@ function checkout({ refusal } = {}) {
     calls,
     stripe,
     elements,
+    element,
     form,
     button,
     token,
@@ -83,6 +84,9 @@ describe("paying with a new card at checkout", () => {
       currency: "usd",
       captureMethod: "automatic",
     });
+    expect(view.elements.create).toHaveBeenCalledExactlyOnceWith("payment", {
+      wallets: { applePay: "auto", googlePay: "auto" },
+    });
     expect(view.button.disabled).toBe(false);
     expect(view.calls).toEqual([]);
 
@@ -104,6 +108,16 @@ describe("paying with a new card at checkout", () => {
     expect(view.parts.error.hidden).toBe(false);
     expect(view.parts.error_text.textContent).toBe("Check the card number");
     expect(view.button.disabled).toBe(false);
+  });
+
+  it("takes the earlier card fields down when the page draws them again", async () => {
+    const view = checkout();
+    await view.open();
+    expect(view.element.destroy).not.toHaveBeenCalled();
+    await view.open();
+    expect(view.element.destroy).toHaveBeenCalledOnce();
+    expect(view.elements.create).toHaveBeenCalledTimes(2);
+    expect(view.calls).toEqual([]);
   });
 });
 
