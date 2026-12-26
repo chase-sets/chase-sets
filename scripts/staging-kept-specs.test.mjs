@@ -32,6 +32,9 @@ function keptSpecGateInvocations() {
     const specs = [...gate.run.matchAll(/^\s+(deployables\/\S+\.spec\.ts)(?:\s+\\)?$/gmu)].map(([, path]) => path);
     return [
       system,
+      "exec",
+      "playwright",
+      "test",
       ...specs,
       `--project=${project}`,
       `--output=artifacts/playwright/test-results/${system}`,
@@ -76,7 +79,7 @@ writeFileSync(process.env.STUB_EVIDENCE, JSON.stringify({ args: process.argv.sli
 import { join } from "node:path";
 const args = process.argv.slice(2);
 const system = process.env.CHASE_SETS_BROWSER_E2E_SYSTEM;
-appendFileSync(process.env.STUB_CALLS, JSON.stringify([system, ...args.slice(3)]) + "\n");
+appendFileSync(process.env.STUB_CALLS, JSON.stringify([system, ...args]) + "\n");
 const { ADMIN_WEB_URL, MARKETPLACE_WEB_URL, PUBLIC_WEB_URL } = process.env;
 writeFileSync(process.env.STUB_HOSTS, JSON.stringify({ ADMIN_WEB_URL, MARKETPLACE_WEB_URL, PUBLIC_WEB_URL }));
 const marker = process.env.STUB_MARKER;

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Runs the kept Corten browser specs against the deployed staging hosts and prepares their responsive evidence.
-# The staging advisory workflow takes this file and staging-kept-spec-report.mjs from its own commit and runs it
-# from the root of the applied release's checkout, which holds the specs, their tools and the Terraform root.
+# Usage: staging-kept-specs.sh <release checkout>, from a directory that holds scripts/staging-kept-spec-report.mjs.
+# The staging advisory workflow takes both files from its own commit; the applied release's checkout holds the
+# specs, their tools and the Terraform root.
 set -euo pipefail
-scripts_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+scripts_root="$PWD"
+cd "$1"
 platform_root="infrastructure/digitalocean/platform"
 missing_trust_inputs=()
 for name in PLATFORM_ADMIN_EMAIL PLATFORM_ADMIN_PASSWORD; do

@@ -7500,7 +7500,8 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingCriticalFlowStep).toContain(
       [
         'git archive "$GITHUB_SHA" scripts/staging-kept-specs.sh scripts/staging-kept-spec-report.mjs | tar -x -C "$runner"',
-        'bash "$runner/scripts/staging-kept-specs.sh"',
+        'cd "$runner"',
+        'bash scripts/staging-kept-specs.sh "$GITHUB_WORKSPACE"',
       ].join("\n          "),
     );
     expect(stagingCriticalFlowStep).toContain("MARKETPLACE_E2E_EMAIL");
