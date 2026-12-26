@@ -360,7 +360,8 @@ describe("render platform Helm values", () => {
         { name: requirement, value: "false" },
       ]);
     }
-    // The chart default is false, so the deploy has to pass the environment's own value.
+    // The chart default is false, so the deploy has to pass the environment's own value. deploy-runtime-env.test.mjs
+    // runs this step and checks what it passes.
     const { env, steps } = parseYaml(readFileSync(".github/workflows/platform-production.yml", "utf8")).jobs[
       "deploy-production"
     ];
@@ -369,9 +370,7 @@ describe("render platform Helm values", () => {
     );
     const deploy = steps.filter((step) => step.run?.includes("platform:kubernetes-deployment -- deploy"));
     expect(deploy).toHaveLength(1);
-    expect(deploy[0].run).toContain(
-      `--runtime-env "${requirement}=\${TF_VAR_tax_provider_backed_quotes_required:-false}"`,
-    );
+    expect(deploy[0].run).toContain("node scripts/deploy-runtime-env.mjs production ");
   });
 
   it("uses EasyPost's versioned API in every environment", () => {

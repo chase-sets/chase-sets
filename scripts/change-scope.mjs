@@ -539,6 +539,8 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/support/request-support/product-selection",
   "bounded-contexts/collections/features/saved-lists/api/collections-api",
   "bounded-contexts/notifications/features/notification-center/api/notifications-api",
+  "bounded-contexts/settlement/features/payouts/api/settlement-api",
+  "bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows",
   "deployables/platform-api/native",
   "infrastructure/bounded-context-runtime/native-api-mounts",
   "infrastructure/event-core-postgres/native-event-store",

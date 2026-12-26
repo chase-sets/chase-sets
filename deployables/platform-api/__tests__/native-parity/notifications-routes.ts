@@ -19,13 +19,13 @@ const preferring = ({ at }: Bench, key: string, body: unknown, more: More = {}) 
   at(`/preferences/${key}`, "owner", { method: "POST", body, ...more });
 
 export const callers = (bench: Bench) =>
-  everyCaller(bench, [
+  everyCaller(bench, "accounts.view", [
     ["GET", "/center", 200],
     ["GET", "/center/unread-count", 200],
     ["POST", `/center/${encodeURIComponent(deliveries.missing)}/read`, 200],
     ["POST", "/center/read-all", 200],
     ["GET", "/preferences", 200],
-    ["POST", "/preferences/email", 200, { enabled: true }],
+    ["POST", "/preferences/email", 200, { body: { enabled: true } }],
   ]);
 
 export async function reads({ compare, at }: Bench) {

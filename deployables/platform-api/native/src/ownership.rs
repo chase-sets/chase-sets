@@ -107,6 +107,13 @@ impl Ownership {
         } else {
             method
         };
+        let mut relayed = self
+            .contexts
+            .iter()
+            .flat_map(|context| context.mount.relayed);
+        if relayed.any(|one| one.method == *method && matches(one.path, path)) {
+            return None;
+        }
         let serves = |route: &&Route| {
             let rule = route.owned.rule;
             rule.method == *method && matches(rule.path, path)
@@ -163,7 +170,7 @@ fn matches(template: &str, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Access, Refusals, Waits};
+    use chase_sets_api_mounts::{Access, Refusals, Relayed, Waits};
 
     const fn rule(method: Method, path: &'static str) -> Rule {
         Rule {
@@ -186,6 +193,22 @@ mod tests {
                 rule(Method::GET, "/api/lists/{listId}"),
                 rule(Method::GET, "/api/lists/recent"),
                 rule(Method::POST, "/api/lists/{listId}/lines"),
+                rule(Method::DELETE, "/api/lists/{listId}/lines/{lineId}"),
+                rule(Method::DELETE, "/api/lists/recent/lines/last"),
+            ],
+            relayed: &[
+                Relayed {
+                    method: Method::GET,
+                    path: "/api/lists/forecast",
+                },
+                Relayed {
+                    method: Method::POST,
+                    path: "/api/lists/recent/lines",
+                },
+                Relayed {
+                    method: Method::DELETE,
+                    path: "/api/lists/recent/lines/{lineId}",
+                },
             ],
             projections: &[],
         },
@@ -196,6 +219,7 @@ mod tests {
         mount: &Mount {
             name: "other",
             rules: &[rule(Method::POST, "/api/other")],
+            relayed: &[],
             projections: &[],
         },
         reads: &[],
@@ -248,6 +272,63 @@ mod tests {
             (Method::POST, "/api/other"),
         ] {
             assert_eq!(path(&ownership, method, unowned), None, "{unowned}");
+        }
+    }
+
+    #[test]
+    fn a_relayed_path_is_not_taken_by_the_parameter_beside_it() {
+        let ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
+        for (method, given, owned) in [
+            (Method::GET, "/api/lists/forecast", None),
+            (Method::HEAD, "/api/lists/forecast", None),
+            (Method::POST, "/api/lists/recent/lines", None),
+            (Method::DELETE, "/api/lists/recent/lines/7", None),
+            // It wins over a rule that is more specific than itself.
+            (Method::DELETE, "/api/lists/recent/lines/last", None),
+            // Only the method and the whole path that are listed.
+            (
+                Method::GET,
+                "/api/lists/forecasts",
+                Some("/api/lists/{listId}"),
+            ),
+            (
+                Method::GET,
+                "/api/lists/Forecast",
+                Some("/api/lists/{listId}"),
+            ),
+            (
+                Method::POST,
+                "/api/lists/forecast/lines",
+                Some("/api/lists/{listId}/lines"),
+            ),
+            (
+                Method::DELETE,
+                "/api/lists/svl_1/lines/last",
+                Some("/api/lists/{listId}/lines/{lineId}"),
+            ),
+        ] {
+            assert_eq!(path(&ownership, method, given), owned, "{given}");
+        }
+        // It is no route of the context, so there is nothing to hand back.
+        assert_eq!(
+            Ownership::new(&[&LISTS], "lists", "GET /api/lists/forecast").unwrap_err(),
+            OwnershipRefused::UnknownRoute("GET /api/lists/forecast".into())
+        );
+    }
+
+    /// An entry that no rule would answer for says nothing, so it is a mistake.
+    #[test]
+    fn a_known_context_relays_only_what_its_rules_would_take() {
+        for context in crate::CONTEXTS {
+            let Mount { rules, relayed, .. } = context.mount;
+            for Relayed { method, path } in *relayed {
+                let mut same = rules.iter().filter(|rule| rule.method == *method);
+                assert!(
+                    same.clone().any(|rule| matches(rule.path, path)),
+                    "{method} {path}"
+                );
+                assert!(same.all(|rule| rule.path != *path), "{method} {path}");
+            }
         }
     }
 

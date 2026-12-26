@@ -5084,6 +5084,64 @@ describe("platform Kubernetes deployment", () => {
     expect(ordinary).not.toHaveProperty("failedRollbackRecovery");
   });
 
+  it("only reports the pending repair of a failed-rollback tail in a check", async () => {
+    const calls = [];
+    const target = await captureKubernetesRollbackTarget({
+      ...failedRollbackCaptureOptions(calls, failedRollbackAdmissionCompletions()),
+      checkOnly: true,
+    });
+    expect(target).toEqual({ repairPending: { targetRevision: 413 } });
+    // The same admission reads as the repair, and nothing after them.
+    expect(calls).toHaveLength(failedRollbackAdmissionCompletions().length);
+    expect(calls.every((call) => ["history", "get"].includes(call.args[0]))).toBe(true);
+
+    await expect(
+      captureKubernetesRollbackTarget({
+        ...failedRollbackCaptureOptions(
+          [],
+          [
+            failedRollbackAdmissionCompletions()[0],
+            { code: 0, stdout: JSON.stringify(supersededCandidateValues) },
+            { code: 0, stdout: JSON.stringify(supersededCandidateValues) },
+          ],
+        ),
+        checkOnly: true,
+      }),
+    ).rejects.toThrow("does not match captured rollback identity");
+
+    const [captured, checked] = await Promise.all(
+      [false, true].map((checkOnly) =>
+        captureKubernetesRollbackTarget({
+          ...failedRollbackCaptureOptions([], failedRollbackCaptureCompletions()),
+          checkOnly,
+        }),
+      ),
+    );
+    expect(checked).toEqual(captured);
+  });
+
+  it("prints a check's pending repair and writes no record or step output", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "platform-rollback-check-"));
+    const record = join(directory, "production-rollback-target.json");
+    const output = join(directory, "github-output");
+    const calls = [];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const code = await platformKubernetesDeployment.runPlatformKubernetesDeploymentCli(
+        ["--", "capture-rollback-target", "--check-only"],
+        { PLATFORM_KUBERNETES_ROLLBACK_TARGET_OUT: record, GITHUB_OUTPUT: output },
+        failedRollbackCaptureOptions(calls, failedRollbackAdmissionCompletions()),
+      );
+      expect(code).toBe(0);
+      expect(JSON.parse(log.mock.calls.flat().join(""))).toEqual({ repairPending: { targetRevision: 413 } });
+      expect(calls.some((call) => call.args[0] === "rollback")).toBe(false);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      log.mockRestore();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("refuses failed-rollback recovery on any mismatch and stops on a failed heal", async () => {
     const admission = failedRollbackAdmissionCompletions();
     const refusals = [
@@ -5572,10 +5630,12 @@ describe("platform Kubernetes deployment", () => {
           `--digest=${rollbackIndexDigest}`,
           "--index-manifest=artifacts/production-rollback-index.json",
           "--platform=linux/amd64",
+          "--check-only",
         ],
         {},
       ),
     ).toMatchObject({
+      checkOnly: true,
       command: "capture-rollback-target",
       digest: rollbackIndexDigest,
       indexManifestPath: "artifacts/production-rollback-index.json",

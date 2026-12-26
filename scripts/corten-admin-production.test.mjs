@@ -240,19 +240,8 @@ describe("Deploy Production wiring for the Corten admin", () => {
       "${{ steps.staging_kubernetes_deploy.outputs.corten_admin_image }}",
     );
     expect(deploy.env.CORTEN_ADMIN_IMAGE).toBe("${{ needs.deploy-staging.outputs.corten_admin_image }}");
-    expect(deploy.run).toContain(
-      'if [ -n "$CORTEN_ADMIN_IMAGE" ]; then\n  corten_image_args+=(--corten-admin-image "$CORTEN_ADMIN_IMAGE")\nfi',
-    );
-    expect(deploy.run).toContain('  "${corten_image_args[@]}" \\\n  --github-summary "$GITHUB_STEP_SUMMARY" \\\n');
-  });
-
-  it("leaves a failed PROXIES discovery to the deploy script's refusal", () => {
-    // staging-runtime-env.test.mjs runs the query itself and holds it to staging's answers.
-    expect(deploy.run).toContain('ingress_pod_cidrs=""\nif ingress_nodes="$(kubectl');
-    expect(deploy.run).toContain(
-      'else\n  ingress_pod_cidrs=""\n  echo "::warning title=Corten admin PROXIES::The ingress pod CIDRs could not be read; PROXIES is not set."\nfi\nadd_optional_runtime_env "PROXIES" "$ingress_pod_cidrs"',
-    );
-    expect(deploy.run).not.toContain('--runtime-env "PROXIES=');
+    // deploy-runtime-env.test.mjs runs this step: the script it calls sets PROXIES or stops the release.
+    expect(deploy.run).toContain('${CORTEN_ADMIN_IMAGE:+--corten-admin-image "$CORTEN_ADMIN_IMAGE"} \\\n');
   });
 
   it("smokes admin.chasesets.com with the authenticated admin smoke", () => {
