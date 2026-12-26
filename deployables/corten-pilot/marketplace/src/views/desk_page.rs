@@ -25,7 +25,8 @@ use crate::{
     api::{AttentionItem, AttentionQueue, AttentionSource},
     app::url,
     clock::Clock,
-    desk::{DeskMoney, DeskScreen, Kpis, PayoutFigure},
+    desk::{DeskMoney, DeskScreen, EarningsFigure, Kpis, PayoutFigure},
+    sale_earnings::result,
     text::{DeskMsg, MoneyMsg, Pilot},
 };
 
@@ -301,6 +302,23 @@ fn payout(clock: Clock, t: DeskMsg, m: MoneyMsg, next: &PayoutFigure) -> (String
     }
 }
 
+/// What the last 30 days of TCGplayer and eBay sales earned, and what that figure leaves out.
+fn earned(t: DeskMsg, p: Pilot, earnings: &EarningsFigure) -> (String, String) {
+    let EarningsFigure::Known(recent) = earnings else {
+        return (t.kpis_unavailable().to_owned(), String::new());
+    };
+    let counted = recent.complete_count > 0;
+    let left_out = recent.order_count.saturating_sub(recent.complete_count);
+    let value = if counted { result(p, &recent.earned) } else { p.earnings_unknown().to_owned() };
+    let note = [
+        recent.limited.then(|| p.earnings_limited(recent.order_count).to_string()),
+        counted.then(|| p.earnings_recent_from(recent.complete_count).to_string()),
+        (left_out > 0).then(|| p.earnings_recent_left_out(left_out).to_string()),
+        (counted && recent.estimated).then(|| p.earnings_recent_estimate().to_owned()),
+    ];
+    (value, note.into_iter().flatten().collect::<Vec<_>>().join(" "))
+}
+
 /// The seller's figures; the money only for a seller who may see payouts.
 #[component(css = DeskPage)]
 fn Glance<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, kpis: &'a Kpis) -> impl Render {
@@ -326,6 +344,10 @@ fn Glance<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, kpis: &'a Kpis) -
                     // The figure and the page it comes from, by the names the Money page gives them.
                     <Stat label={p.money_balance()} value={balance(held)} note="" tone={StatTone::Neutral} />
                     <Stat label={t.kpis_next_payout()} value={value} note={note} tone={StatTone::Neutral} />
+                }
+                if let Some(earnings) = &kpis.earnings {
+                    let (value, note) = earned(t, p, earnings);
+                    <Stat label={p.earnings_recent_label()} value={value} note={note} tone={StatTone::Neutral} />
                 }
             </dl>
         </section>
@@ -395,6 +417,9 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
                     <h2 id="desk-surfaces-title" class={PartTitle}>{t.surfaces_title()}</h2>
                     <nav class={Places} aria-labelledby="desk-surfaces-title">
                         <a href={url::Sales::default()}>{t.surfaces_sales()}</a>
+                        if screen.may_view_earnings {
+                            <a href={url::SaleEarnings::default()}>{p.earnings_title()}</a>
+                        }
                         <a href={url::SaleShipments::default()}>{t.surfaces_shipments()}</a>
                         <a href={url::SellerListings::default()}>{t.surfaces_listings()}</a>
                         <a href={url::Inventory::default()}>{t.surfaces_inventory()}</a>

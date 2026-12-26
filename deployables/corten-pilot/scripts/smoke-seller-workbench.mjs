@@ -862,6 +862,7 @@ async function panels(width, theme) {
     ["sync-returning", "channeler", "/account/channels/conn_returning", "Manual TCGplayer sync"],
     ["desk", "banker", "/account/desk"],
     ["desk-empty", "empty_shop", "/account/desk"],
+    ["desk-earnings", "earner", "/account/desk", "At a glance"],
     ["desk-error", "lookout", "/account/desk"],
     ["money", "banker", "/account/desk/money"],
     ["money-reader", "payout_reader", "/account/desk/money"],
