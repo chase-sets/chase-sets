@@ -2387,6 +2387,46 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     expect(budget.rows[0]?.changes_reserved).toBe(0);
   });
 
+  it("records every listing of a round too large for one event, and does not repeat it", async () => {
+    const pool = pools.pricing;
+    const { listingIds } = await seedRound(pool, { listingPrices: Array<string>(200).fill("8.00") });
+    const marketplace = gateway(() => "applied");
+    const outcomes = await runSignalRound(pool, "evt_large_round", marketplace);
+
+    expect(outcomes.map(({ listingId }) => listingId).sort()).toEqual([...listingIds].sort());
+    expect(outcomes.filter(({ outcome }) => outcome === "changed")).toHaveLength(100);
+    expect(outcomes.filter(({ skipReason }) => skipReason === "budget-exhausted")).toHaveLength(100);
+
+    const facts = await evaluationFacts(pool);
+    const evaluations = facts.map(({ payload }) => payload as RepricingPolicyEvaluatedEvent["data"]);
+    expect(evaluations.length).toBeGreaterThan(1);
+    expect(new Set(facts.map(({ streamId }) => streamId)).size).toBe(1);
+    expect(new Set(evaluations.map(({ evaluationId }) => evaluationId)).size).toBe(evaluations.length);
+    for (const evaluation of evaluations) {
+      const changed = evaluation.listings.filter(({ outcome }) => outcome === "changed").length;
+      expect(evaluation).toMatchObject({
+        policyId: "rpp_1",
+        listingsEvaluated: evaluation.listings.length,
+        listingsChanged: changed,
+        listingsSkipped: evaluation.listings.length - changed,
+      });
+    }
+
+    const projection = buildRepricingEvaluationProjectionHandlers(pool);
+    for (const fact of facts) await projection["pricing.repricing-policy.evaluated"]!(toTransportEvent(fact));
+    const recorded = await pool.query<{ evaluated: number; changed: number; outcomes: number }>(
+      `SELECT sum(listings_evaluated)::integer AS evaluated, sum(listings_changed)::integer AS changed,
+         (SELECT count(*)::integer FROM pricing_repricing_listing_outcomes) AS outcomes
+       FROM pricing_repricing_policy_evaluations`,
+    );
+    expect(recorded.rows).toEqual([{ evaluated: 200, changed: 100, outcomes: 200 }]);
+
+    // The same trigger again finds the round recorded, so it sends and records nothing.
+    await pool.query("DELETE FROM pricing_repricing_evaluation_jobs");
+    expect(await runSignalRound(pool, "evt_large_round", marketplace)).toHaveLength(200);
+    expect(marketplace.calls).toHaveLength(1);
+  });
+
   it("does not react to an unchanged daily estimate and enqueues each quiet product only once per drift-sweep day", async () => {
     const pool = pools.pricing;
     await seedRound(pool, { listingPrices: ["8.00"] });
