@@ -589,18 +589,18 @@ describe("run e2e suite", () => {
 
   it("routes account admin routes to the Corten admin job", () => {
     expectCortenAdmin("bounded-contexts/identity/routes/admin/accounts-detail.tsx");
-    expectCortenAdmin("bounded-contexts/identity/features/accounts/ui/account-detail-page.tsx");
+    expectCortenAdmin("bounded-contexts/identity/features/accounts/ui/contracts.ts");
   });
 
   it("routes invitation admin routes to the Corten admin job", () => {
     expectCortenAdmin("bounded-contexts/identity/routes/admin/invitations.tsx");
-    expectCortenAdmin("bounded-contexts/identity/features/invitations/ui/invitation-detail-page.tsx");
+    expectCortenAdmin("bounded-contexts/identity/features/invitations/ui/contracts.ts");
   });
 
   it("routes API key admin routes to the Corten admin job", () => {
     expectCortenAdmin("bounded-contexts/identity/routes/admin/api-keys.tsx");
     expectCortenAdmin("bounded-contexts/identity/routes/admin/api-keys-detail.tsx");
-    expectCortenAdmin("bounded-contexts/identity/features/api-keys/ui/api-key-detail-page.tsx");
+    expectCortenAdmin("bounded-contexts/identity/features/api-keys/ui/contracts.ts");
   });
 
   it("keeps route E2E ownership complete or explicitly excluded", () => {

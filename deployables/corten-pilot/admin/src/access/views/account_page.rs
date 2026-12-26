@@ -390,7 +390,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: O
                     }
                 </p>
             }
-            // Identity gives a closed account no badge.
+            // Identity gives a closed account no badge, but lets the one it has be taken away.
             if admin && (assigned || account.status != "closed") {
                 <div class={Actions}>
                     <Act
