@@ -1,14 +1,31 @@
 # Marketplace listing commands for native jobs
 
-What Pricing's recommendation jobs ask of `applyBulkListingPriceUpdates` and
-`createListing`, for a job that runs on the shared runner's `postgres::lane`:
+What Pricing's jobs ask of Marketplace's listings, for a job that runs on the shared
+runner's `postgres::lane`. Its recommendations send:
 
-- `postgres::Prices` gives a seller's listings their prices, one after another.
-- `postgres::create` lists an item as a draft, at an id of the job's own.
+- `postgres::Prices::update`: gives one of a seller's listings a price
+  (`applyBulkListingPriceUpdates`).
+- `postgres::create`: lists an item as a draft, at an id of the job's own
+  (`createListing`).
 
 Each first shows the job the seller's own listing as it is, or that there is none,
 and the job may answer for itself instead. It is asked in the transaction that would
 write the command, so nothing changes in between.
+
+Its repricing rounds send:
+
+- `postgres::Prices::reprice`: gives a listing the price a round planned, unless it
+  changes too little.
+- `postgres::pause`: pauses a listing whose policy waits for input
+  (`pauseListing`).
+- `postgres::publish`: puts such a listing back on sale (`publishListing`).
+
+A round says how it found the listing when it planned: its status, the reason of its
+pause and, for a price, what it costs. A listing that is so no longer is left alone and
+the answer is `Conflict`. Its photos and its offers may have changed. A price that would
+change too little is not held against that, as with the incumbent: it is `Succeeded`, and
+the publish after it finds the change. A publish has to find the version its price left
+the listing at.
 
 This is a library. It has no lease, schedule or checkpoint. The lane that uses it
 names `postgres::TARGET` as its `Lane::TERMINALS`. Each command is one
@@ -18,13 +35,15 @@ incumbent's attempt ids and metadata, so either runtime finds what the other did
 caller learns the version the listing had, and one of four things:
 
 - `Succeeded`: it is done, by this send or an earlier one.
-- `Conflict`: its key already stands for something else.
+- `Conflict`: its key already stands for something else, or the listing is not as
+  the round planned on.
 - `Refused`: Marketplace refuses it, in the words the incumbent uses.
 - `Unknown`: what Marketplace has does not say, or not yet, whether it can be
   done. Nothing was written, and a later send may be decided.
 
-`src/attempt.rs` names a command, `src/price.rs` and `src/create.rs` decide, and
-`src/postgres.rs` reads and appends. The listing, its item's registry and the evidence
+`src/attempt.rs` names a command, `src/price.rs`, `src/create.rs` and `src/engine.rs`
+decide, and `src/postgres.rs` with `src/postgres/engine.rs` reads and appends. The
+listing, its item's registry and the evidence
 policy come from
 `chase-sets-marketplace-inventory-supply-runner`, the item's description from
 `chase-sets-marketplace-inventory-draft-consumer-runner` and the fee terms from
@@ -50,17 +69,28 @@ runtime and domain, whose text the unit tests pin.
   wrong with them: a closed account, none or several in force, or a fee above the
   price.
 - No aggregate snapshot is read or stored. A snapshot is a cache.
+- The incumbent compares a round's listing before it sends the command and then
+  sends the version it read. Here both are one transaction. A listing that changes
+  between the two is compared again.
+- The events of the repricing engine keep their ids. A price's are its key and an
+  index, and one from before events recorded what was asked is known by its amount and
+  its currency.
+- A publish that is refused leaves the listing with what the evidence policy asks of
+  it now, as the incumbent does. A round never plans for a draft, so a publish of one
+  is unknown.
 
 ## Evidence
 
 The unit tests cover each refusal, the hashes of attempts, and what a job sees of a
 listing. `pricing-recommendation-apply-native-runner-parity.db.test.ts`,
-among the worker's tests, runs Pricing's job on these commands against the
-incumbent's own services, on PostgreSQL 18 and 16.
+among the worker's tests, runs Pricing's recommendations on these commands against the
+incumbent's own services, and `pricing-repricing-evaluation-native-runner-parity.db.test.ts`
+there does so with its repricing rounds, both on PostgreSQL 18 and 16.
 
 The login needs, in Marketplace, SELECT on `marketplace_supply_items`,
-`marketplace_supply_locations`, `marketplace_catalog_items`,
-`marketplace_account_pages`, `platform_policy_documents`,
+`marketplace_supply_locations`, `marketplace_supply_holds` (to put a listing on sale
+again), `marketplace_catalog_items`, `marketplace_account_pages`,
+`platform_policy_documents`,
 `platform_policy_document_history` and `event_configuration_store_identity`,
 SELECT and UPDATE on `event_owner_stream_reservations` and
 `event_request_terminals`, SELECT and INSERT on `event_store_events`, SELECT,

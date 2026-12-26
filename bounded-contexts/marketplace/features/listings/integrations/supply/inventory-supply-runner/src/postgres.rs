@@ -7,7 +7,7 @@ pub use chase_sets_projection_runner::postgres::{
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
-    Fact, Replay,
+    Fact, Replay, js,
     postgres::{
         self, Audit, Handler, Projection,
         append::{Context, Decided, now},
@@ -193,14 +193,15 @@ struct Held {
     history: Vec<Fact>,
 }
 
-/// One item's listings while a fact reconciles them. Every append is made on the
-/// fact's own transaction, so what was read stays true but for what is written
-/// here, where the incumbent reads it all again before each command.
-struct Shelf {
+/// One item's listings while a fact reconciles them, or a command puts one of them
+/// on sale. Every append is made on the reader's own transaction, so what was read
+/// stays true but for what is written here, where the incumbent reads it all again
+/// before each command.
+pub struct Shelf {
     item: String,
     /// The capacity registry's stream and the version it is at.
-    stream: String,
-    version: i64,
+    pub stream: String,
+    pub version: i64,
     /// The listings a registry with none is given first.
     unregistered: Vec<String>,
     listings: Vec<Held>,
@@ -211,7 +212,7 @@ struct Shelf {
 
 impl Shelf {
     /// `None` for an item with no supply row, which has nothing to reconcile.
-    async fn load(handler: &Handler<'_>, item: &str) -> Result<Option<Self>, Error> {
+    pub async fn load(handler: &Handler<'_>, item: &str) -> Result<Option<Self>, Error> {
         let rows = read(handler, SUPPLY, item).await?;
         let Some(row) = rows.first() else {
             return Ok(None);
@@ -302,6 +303,40 @@ impl Shelf {
         Ok(())
     }
 
+    /// Whether `listing` can go on sale again beside those that are.
+    pub fn takes(&self, listing: &Listing) -> bool {
+        let mut caps = self.active.clone();
+        caps.push(listing.cap);
+        listing::fit(&caps, self.supply)
+    }
+
+    /// What the registry is told when `listing` changes, first of the listings it
+    /// does not know yet.
+    pub fn registration(&self, listing: &Listing) -> Vec<Decided> {
+        let mut unregistered = self.unregistered.clone();
+        let mut read = self.listings.iter().map(|held| &held.listing.id);
+        if !read.any(|id| *id == listing.id) {
+            unregistered.push(listing.id.clone());
+            js::sort(&mut unregistered);
+        }
+        let mut told = Vec::new();
+        if !unregistered.is_empty() {
+            told.push(Decided {
+                kind: REGISTERED,
+                payload: json!({ "inventoryItemId": self.item, "listingIds": unregistered }),
+            });
+        }
+        told.push(Decided {
+            kind: COMMITTED,
+            payload: json!({
+                "inventoryItemId": self.item,
+                "listingId": listing.id,
+                "quantityCap": listing.cap,
+            }),
+        });
+        told
+    }
+
     /// `commitCapacityBoundListingCommand`'s append. Each listing is written at
     /// most once for a fact, at the version it was read. It goes first: that
     /// closes its owner predicate before any stream head is locked, as the
@@ -318,25 +353,11 @@ impl Shelf {
         handler
             .append(&context, &stream, version(history), events)
             .await?;
-        let mut capacity = Vec::new();
-        let unregistered = std::mem::take(&mut self.unregistered);
-        if !unregistered.is_empty() {
-            capacity.push(Decided {
-                kind: REGISTERED,
-                payload: json!({ "inventoryItemId": self.item, "listingIds": unregistered }),
-            });
-        }
-        capacity.push(Decided {
-            kind: COMMITTED,
-            payload: json!({
-                "inventoryItemId": self.item,
-                "listingId": listing.id,
-                "quantityCap": listing.cap,
-            }),
-        });
+        let capacity = self.registration(listing);
         handler
             .append(&context, &self.stream, self.version, &capacity)
             .await?;
+        self.unregistered.clear();
         self.version += i64::try_from(capacity.len()).map_err(|_| Error::State)?;
         Ok(())
     }

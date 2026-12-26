@@ -12,7 +12,7 @@ use std::f64::consts::LN_2;
 
 /// `DemandCurvePolicyValue`.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Policy {
+pub struct Policy {
     /// From the best condition to the worst, as the provider names them.
     pub conditions: Vec<String>,
     pub half_life_days: f64,
@@ -141,7 +141,7 @@ fn whole(value: Option<&Value>, minimum: f64, maximum: f64) -> Option<f64> {
 
 /// The dials of a pass, from its four policies.
 #[derive(Debug, Clone)]
-pub(crate) struct Dials {
+pub struct Dials {
     pub curve: Policy,
     pub estimate: estimate::Policy,
     /// `minimumTradeSample` and `outlierTrimPercentile` of the stat hygiene.

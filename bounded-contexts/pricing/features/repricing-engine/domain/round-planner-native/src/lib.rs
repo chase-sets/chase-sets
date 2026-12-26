@@ -5,13 +5,14 @@
 mod anchors;
 mod curve;
 mod evaluate;
+mod forecast;
 mod goals;
 mod guardrails;
 mod input;
 mod last_sold;
 mod market;
 mod matching;
-mod money;
+pub mod money;
 mod number;
 mod portfolio;
 mod round;
@@ -32,6 +33,7 @@ use std::{error::Error, fmt};
 pub use anchors::{AnchorSource, AnchorTrace, ExhaustedAnchor, GoalTrace, Stratum};
 pub use curve::{Forecast, ForecastStatus};
 pub use evaluate::{Action, Clamps, Evaluation, Flag, SkipReason};
+pub use forecast::{ConditionSales, ForecastCurve, SellTime, forecasts};
 pub use goals::{
     Decision, Feature, Goal, GoalUnavailable, Parameter, Parameters, Rationale, goals,
 };

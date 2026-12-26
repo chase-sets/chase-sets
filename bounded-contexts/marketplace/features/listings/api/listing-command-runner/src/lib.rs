@@ -1,12 +1,13 @@
 //! Marketplace's listing commands as another context's job sends them: each does
 //! its work once for its key, however often the job sends it. They are what
-//! Pricing's jobs ask of `applyBulkListingPriceUpdates` and `createListing`. See
-//! the README for how they behave.
+//! Pricing's recommendations and repricing rounds ask of a seller's listings. See the
+//! README for how they behave.
 use sha2::{Digest, Sha256};
 
 mod address;
 pub mod attempt;
 pub mod create;
+pub mod engine;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod price;
@@ -68,9 +69,11 @@ pub enum Decision {
     /// It is done, by this send or an earlier one. `no_op` where the listing was
     /// that way already, or there.
     Succeeded { version: i64, no_op: bool },
-    /// Its key already stands for something else.
+    /// Its key already stands for something else, or the listing is not as the
+    /// repricing engine planned on.
     Conflict(String),
-    /// Marketplace refuses it, in these words. Nothing was written.
+    /// Marketplace refuses it, in these words. Nothing was written, but that a
+    /// refused publish records what the evidence policy asks.
     Refused(String),
     /// What Marketplace has does not say, or not yet, whether it can be done.
     /// Nothing was written, and a later send may be decided.

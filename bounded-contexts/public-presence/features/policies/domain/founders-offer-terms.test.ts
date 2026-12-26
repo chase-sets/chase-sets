@@ -678,7 +678,7 @@ describe("founders clause-level source authority", () => {
       expect(() => assertCitations(artifact, { [path]: mutant })).toThrow("Current standard schedule:");
     }
   });
-  it("preserves all three Pricing callers through the shared client and the real bulk route", () => {
+  it("preserves all three Pricing callers through Marketplace's own bulk price service, which the bulk route shares", () => {
     const callers: Citation[] = [
       [
         "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts:858-858",
@@ -699,14 +699,19 @@ describe("founders clause-level source authority", () => {
         /\.applyBulkListingPriceUpdates\(\{ \.\.\.batch, updates: unknownUpdates \}\)/,
       ],
       [
-        "bounded-contexts/pricing/support/request-support/marketplace-listings.ts:34-34",
-        /applyBulkListingPriceUpdates: \(body, options\) => marketplaceApi.applyBulkListingPriceUpdates\(body, options\)/,
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:198-213",
+        /marketplaceListingGatewayForAccount: \(accountId\)/,
+        /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
-        "bounded-contexts/marketplace/client.ts:735-767",
-        /async applyBulkListingPriceUpdates/,
-        /"\/account\/listings\/prices\/bulk"/,
-        /method: "POST"/,
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:265-284",
+        /marketplaceGatewayForAccount: \(accountId\)/,
+        /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
+      ],
+      [
+        "bounded-contexts/pricing/support/runtime-support/worker-jobs.ts:342-357",
+        /marketplaceListingGatewayForAccount: \(accountId\)/,
+        /marketplace\.listings!\.applyBulkListingPriceUpdates!\(/,
       ],
       [
         "bounded-contexts/marketplace/features/listings/api/route.ts:1644-1676",

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { createChaseSetsSalesReader } from "./chase-sets-sales";
 import { createPlatformListingTargetAuthority } from "./listing-target-authority";
 import {
   createUcpOAuthMetadataRoutes,
@@ -656,6 +657,15 @@ export function createPlatformApiHost(
         ? {
             readOrderPostage: (input: Parameters<typeof readOrderPostage>[1]) =>
               readOrderPostage(fulfillmentPool, input),
+          }
+        : {}),
+      ...(orderingPool && settlementPool && inventoryPool
+        ? {
+            readChaseSetsSales: createChaseSetsSalesReader({
+              ordering: orderingPool,
+              settlement: settlementPool,
+              inventory: inventoryPool,
+            }),
           }
         : {}),
       ...(marketplacePool

@@ -141,6 +141,70 @@ fn listing_goals_decide_as_the_pinned_app_did() {
     }
 }
 
+/// The TypeScript's own answers on x86-64 Linux, for weeks on either side of
+/// every edge: one begins after the price, one straddles the start of each window,
+/// and one ends on the day each window starts.
+#[test]
+fn a_goals_price_has_the_forecasts_the_typescript_gave_it() {
+    const DAY: i64 = 86_400_000;
+    let priced_at = 1_787_227_200_000;
+    let midnight = priced_at - DAY / 2;
+    let sales = [(-1, 50), (0, 1), (91, 2), (98, 4), (364, 8), (371, 16)].map(|(days, count)| {
+        ConditionSales {
+            week_start: midnight - days * DAY,
+            transactions: count,
+        }
+    });
+    let goal = |days, status| GoalTrace {
+        goal_id: "fixed-percentile",
+        goal_version: 1,
+        curve_version: 1,
+        equivalent_percentile: 50.0,
+        forecast_median_sell_days: days,
+        forecast_status: status,
+        unprofitable: false,
+    };
+    let interpolated = goal(Some(12.5), ForecastStatus::Interpolated);
+    let of_curve = json!({ "medianSellDays": 12.5, "model": "m1" });
+    let of_sales = json!({
+        "buyer-choice": { "medianSellDays": 38.15941404752415, "model": "2026-08-11-cohort" },
+        "condition-rate": { "medianSellDays": 37.37860351464001, "model": "annual-buckets-v1" },
+    });
+    let mut all = of_sales.clone();
+    all["curve"] = of_curve.clone();
+
+    let curves = read(CURVES);
+    let observed = DemandCurve::deserialize(&curves["curves"]["observed"]).unwrap();
+    let truncated = DemandCurve::deserialize(&curves["curves"]["truncated-supply"]).unwrap();
+    for (curve, goal, expected) in [
+        (&observed, &interpolated, &all),
+        (&truncated, &interpolated, &json!({ "curve": of_curve })),
+        (
+            &observed,
+            &goal(Some(12.5), ForecastStatus::Unavailable),
+            &of_sales,
+        ),
+        (
+            &observed,
+            &goal(Some(0.0), ForecastStatus::LowerBound),
+            &of_sales,
+        ),
+    ] {
+        let curve = ForecastCurve {
+            model: "m1",
+            points: &curve.points,
+            sales: &sales,
+        };
+        let answered = forecasts(goal, "4.60", priced_at, Some(&curve)).unwrap();
+        assert_eq!(&json!(answered), expected);
+    }
+    assert!(
+        forecasts(&interpolated, "4.60", priced_at, None)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 fn scaled(amount: &str, scale: &Value) -> String {
     js::to_fixed_2(amount.parse::<f64>().unwrap() * scale.as_f64().unwrap())
 }
@@ -598,6 +662,30 @@ fn the_incumbent_sources_are_the_ones_ported() {
             ),
             140,
             0x404c_ff72_9b5b_772b,
+        ),
+        (
+            "buyer choice forecast",
+            from(
+                include_str!("../../../../forecast-ledger/domain/buyer-choice.ts"),
+                "export const BUYER_CHOICE_CALIBRATION",
+            ),
+            1890,
+            0x61be_bab4_743b_99aa,
+        ),
+        (
+            "condition rate forecast",
+            include_str!("../../../../forecast-ledger/domain/condition-rate.ts"),
+            2222,
+            0xeb5b_e29c_5cb1_e233,
+        ),
+        (
+            "forecast kinds",
+            from(
+                include_str!("../../../../forecast-ledger/domain/forecast-kinds.ts"),
+                "export function withForecasts<",
+            ),
+            2696,
+            0x65f5_d119_9a26_cfa2,
         ),
         (
             "economics",

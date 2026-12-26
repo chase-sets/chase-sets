@@ -9,6 +9,8 @@ use chase_sets_marketplace_listing_stock_runner::terms::{Account, Policy, Terms}
 use chase_sets_projection_runner::{Fact, Stamped};
 use serde_json::{Value, json};
 
+mod engine;
+
 const AT: &str = "2026-12-24T08:00:00.000Z";
 const SELLER: &str = "acc_seller";
 
@@ -673,6 +675,42 @@ fn the_rules_are_the_incumbent_text() {
             "function ensurePositiveInteger(",
             "function normalizePercentageBps(",
             0x3435_c68a_35e3_f1a0,
+        ),
+        (
+            DOMAIN_TS,
+            "function isWithinMinimumListingPriceChange(",
+            end,
+            0x3870_2656_9df5_846e,
+        ),
+        (
+            DOMAIN_TS,
+            "    case \"RefreshListingEvidenceRequirements\":",
+            "    case \"AutoUnlistListing\": {",
+            0x59a7_c38e_863f_01bd,
+        ),
+        (
+            RUNTIME_TS,
+            "  async function appendAttemptCommand<",
+            "  const listingOwner = {",
+            0xef10_2c12_4b42_3fab,
+        ),
+        (
+            RUNTIME_TS,
+            "  async function commitCapacityBoundListingCommand(",
+            "\n  }\n",
+            0x0f61_f9b3_c9a8_4c2c,
+        ),
+        (
+            RUNTIME_TS,
+            "    publishListing: async (",
+            "    operatorUnlistListing: async (",
+            0x151a_56b2_f38a_f38c,
+        ),
+        (
+            ATTEMPT_TS,
+            "export function isRepricingEngineKey(",
+            end,
+            0x4b9a_0cdc_2d36_6fbd,
         ),
         (
             DOMAIN_TS,

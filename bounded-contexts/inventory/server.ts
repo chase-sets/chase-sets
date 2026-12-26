@@ -9,6 +9,7 @@ export {
   createStorageLocationAuthorityBinding,
 } from "./features/storage-locations/api/authority";
 export { readSoldStockCosts } from "./features/inventory-items/read-model/sold-stock-costs";
+export { readShippedOrderStock } from "./features/inventory-items/read-model/shipped-order-stock";
 export { createInventoryItemGradedCardAuthority } from "./features/inventory-items/api/graded-card-authority";
 export { createInventoryCurrentItemAuthority } from "./features/inventory-items/api/current-item-authority";
 export {

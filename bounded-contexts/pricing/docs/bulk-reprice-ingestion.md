@@ -93,7 +93,7 @@ stage its deletion with `git add -u -- bounded-contexts/pricing/features/bulk-re
 | `scripts/check-structure/policy-console-registration.test.mjs` | Remove only `bulkRepriceIngestionPolicy` from the fixed registration expectations and update the test title to five policies. Lower the exact cross-context registration and corresponding missing-wiring violation counts by one each (currently 32 to 31 and 33 to 32). Keep coverage for all remaining policies and do not add an exception. |
 | `scripts/check-structure/marketplace-listing-price-pair-callers.test.mjs` | Remove only the Bulk Reprice Ingestion runtime entry from `registeredCallers`. Keep the worker, recommendation and repricing-engine entries. |
 | `scripts/check-structure/marketplace-attempt-callers.mjs` | Retire the two Bulk Reprice Ingestion caller-identity entries and the `wave-outcomes.ts` special case. Keep the unrelated caller rules. |
-| `bounded-contexts/public-presence/features/policies/domain/founders-offer-terms.test.ts` | Remove the two Bulk Reprice Ingestion citations (`api/runtime.ts` and `api/wave-outcomes.ts`) and change the shared bulk route test title to two Pricing callers. Keep the remaining Pricing callers and the shared client and Marketplace route assertions. |
+| `bounded-contexts/public-presence/features/policies/domain/founders-offer-terms.test.ts` | Remove the two Bulk Reprice Ingestion citations (`api/runtime.ts` and `api/wave-outcomes.ts`) and change the shared bulk route test title to two Pricing callers. Keep the remaining Pricing callers and the Marketplace route assertions. |
 
 The Corten Pilot owner must retire the feature's Pilot callers before the source copy and route go
 away. In the same removal change, regenerate the Pilot copy and link exports via

@@ -5,19 +5,10 @@ import {
   encodeFreshWriteReceipt,
   type FreshWriteReceipt,
 } from "@chase-sets/http/responses";
+import type { Bench } from "./bench";
+import { id, type CallerName } from "./callers";
 import { addition, newList } from "./collections-additions";
-import type { Bench } from "./collections-bench";
-import {
-  captures,
-  configured,
-  guests,
-  id,
-  items,
-  lists,
-  options,
-  plain,
-  type CallerName,
-} from "./collections-fixtures";
+import { captures, configured, guests, items, lists, options, plain } from "./collections-fixtures";
 import type { Answers, Ask, Door } from "./compare";
 import type { Side } from "./databases";
 
