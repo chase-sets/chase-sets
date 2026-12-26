@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 // Ends the staging advisory's scenario seed. The seed pauses the staging worker, so whatever happened to its Job, this
-// waits until nothing of it runs, lets the worker start again and removes the Job's access. It imports only Node
-// built-ins because the advisory extracts this one file from the workflow's commit; the release command it starts comes
-// from the applied release in the workspace.
+// waits until nothing of it runs, lets the worker start again and removes the Job's access. When the cluster does not
+// show that the seed has ended, the worker stays paused and the step fails. It imports only Node built-ins because the
+// advisory extracts this one file from the workflow's commit; the release command it starts comes from the applied
+// release in the workspace.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, realpathSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-// Longer than the seed Job's own deadline, and short enough to clean up inside the step's 15 minutes.
-export const JOB_WAIT_SECONDS = 840;
+// Longer than the seed Job's own deadline. It leaves 70 seconds of the step's 15 minutes to delete the Job and clean up,
+// which very slow answers from the cluster can still exceed.
+export const JOB_WAIT_SECONDS = 830;
 export const JOB_DELETE_SECONDS = 45;
 const POLL_MS = 10_000;
 
@@ -66,7 +68,7 @@ export async function endStagingScenarioSeed(
   if (env.ADVISORY_CANCELLED === "true") deleteJob();
   let seed = readSeed();
   while (!seed.over && now() < deadline) {
-    await sleep(POLL_MS);
+    await sleep(Math.min(POLL_MS, deadline - now()));
     seed = readSeed();
   }
   if (!seed.over) {
@@ -74,7 +76,7 @@ export async function endStagingScenarioSeed(
     deleteJob();
     seed = readSeed();
   } else if (seed.job === null) {
-    problems.push("the Job was deleted before it finished");
+    problems.push("the Job no longer exists");
   }
 
   // A release that started meanwhile owns the pause itself, so only this Job's own pause is lifted.

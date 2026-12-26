@@ -17,6 +17,13 @@ const complete = { status: { conditions: [{ type: "Complete", status: "True" }] 
 const failed = { status: { conditions: [{ type: "Failed", status: "True" }] } };
 const active = { status: { active: 1 } };
 const pod = (phase) => ({ status: { phase } });
+// Lifting the pause of a deleted Job rests on these answers, so the stand-in cluster accepts no other question.
+const readOptions = ["--ignore-not-found=true", "--request-timeout=10s", "-o", "json", "-n", "staging"];
+const reads = {
+  "get job": ["get", "job", jobName, ...readOptions],
+  "get pods": ["get", "pods", "-l", `batch.kubernetes.io/job-name=${jobName}`, ...readOptions],
+  "get scaledobject": ["get", "scaledobject", "platform-chase-sets-platform-platform-worker", ...readOptions],
+};
 
 // A cluster whose Job and pods go away when the Job is deleted, unless `stuck`. `later` replaces its state on a poll.
 async function clean({
@@ -26,6 +33,8 @@ async function clean({
   stuck = false,
   later = [],
   exits = {},
+  garbled = "",
+  readMs = 0,
   env = {},
 } = {}) {
   const state = { job, pods };
@@ -47,9 +56,15 @@ async function clean({
         const name = command === "node" ? "release" : `${args[0]} ${args[1]}`;
         if (command === "kubectl") expect(args.slice(-2)).toEqual(["-n", "staging"]);
         expect(Boolean(capture), name).toBe(name.startsWith("get "));
-        if (!name.startsWith("get ")) calls.push([name, ...args.slice(command === "node" ? 1 : 2)].join(" "));
+        if (name.startsWith("get ")) {
+          expect(args).toEqual(reads[name]);
+          clock += readMs;
+        } else {
+          calls.push([name, ...args.slice(command === "node" ? 1 : 2)].join(" "));
+        }
         const exit = exits[name] ?? 0;
         if (exit !== 0) return { exit, stdout: "" };
+        if (name === garbled) return { exit, stdout: '{"items":' };
         if (name === "delete job" && !stuck) Object.assign(state, { job: null, pods: [] });
         const value = {
           "get job": state.job,
@@ -105,7 +120,7 @@ describe("staging scenario seed cleanup", () => {
     const result = await clean({ job: active, pods: [pod("Running")], env: { ADVISORY_CANCELLED: "true" } });
 
     expect(result).toEqual({
-      problems: ["the Job was deleted before it finished"],
+      problems: ["the Job no longer exists"],
       calls: [deleteJob, release(false), deleteAccess],
       seconds: 0,
     });
@@ -115,7 +130,7 @@ describe("staging scenario seed cleanup", () => {
     const result = await clean({ job: null, pods: [pod("Running")], later: [{ pods: [] }] });
 
     expect(result).toEqual({
-      problems: ["the Job was deleted before it finished"],
+      problems: ["the Job no longer exists"],
       calls: [release(false), deleteAccess],
       seconds: 10,
     });
@@ -131,10 +146,24 @@ describe("staging scenario seed cleanup", () => {
     });
   });
 
+  it("does not let slow answers stretch the wait by another poll", async () => {
+    const { seconds } = await clean({ job: active, pods: [pod("Running")], readMs: 3000 });
+
+    // The Job and its pods are read at the end of the wait and again after the deletion, then the worker once.
+    expect(seconds).toBe(JOB_WAIT_SECONDS + 5 * 3);
+  });
+
   it.each([
     ["the Job survives its deletion", { job: active, pods: [pod("Running")], stuck: true }],
     ["the Job cannot be read", { exits: { "get job": 1 } }],
     ["its pods cannot be read", { exits: { "get pods": 1 } }],
+    ["the answer about the Job is garbled", { garbled: "get job" }],
+    ["the answer about its pods is garbled", { garbled: "get pods" }],
+    ["a pod of a deleted Job is still pending", { job: null, pods: [pod("Pending")], stuck: true }],
+    [
+      "the Job's end is not confirmed",
+      { job: { status: { conditions: [{ type: "Complete", status: "False" }] } }, stuck: true },
+    ],
   ])("keeps the worker paused when %s", async (_name, options) => {
     const result = await clean(options);
 
@@ -151,6 +180,14 @@ describe("staging scenario seed cleanup", () => {
     ["delete rolebinding,role,serviceaccount", "the Job's access could not be removed", [release(true), deleteAccess]],
   ])("reports a failed %s and still finishes", async (name, problem, calls) => {
     expect(await clean({ exits: { [name]: 1 } })).toEqual({ problems: [problem], calls, seconds: 0 });
+  });
+
+  it("does not guess who holds the pause from a garbled answer", async () => {
+    expect(await clean({ garbled: "get scaledobject" })).toEqual({
+      problems: ["the worker's pause could not be read"],
+      calls: [deleteAccess],
+      seconds: 0,
+    });
   });
 
   it.each(Object.keys(runEnv))("refuses to run without %s", async (name) => {
