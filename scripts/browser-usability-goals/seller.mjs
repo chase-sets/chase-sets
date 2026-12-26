@@ -25,8 +25,6 @@ export default {
       },
       paths: [
         "bounded-contexts/fulfillment/features/seller-checkout-readiness/",
-        "bounded-contexts/fulfillment/client.ts",
-        "bounded-contexts/fulfillment/support/request-support/",
         "contracts/auth-context/",
         "bounded-contexts/checkout/features/sell-list/",
       ],

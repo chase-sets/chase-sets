@@ -1,4 +1,4 @@
-/* Packing slips (the design system's PackingSlipPrintDocument). On screen each slip is a white
+/* Packing slips. On screen each slip is a white
    sheet the shape of its paper, in the theme's page; on a phone the slips fill the width, the
    addresses and the header stack, and each item row stacks with its quantity labelled. Printed,
    only the slips are left (the top bar hides itself), each a page of its own size: US letter or a

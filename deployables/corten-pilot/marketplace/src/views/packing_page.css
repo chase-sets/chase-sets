@@ -1,4 +1,4 @@
-/* Packing a shipment (Fulfillment's shipment-packing-page.tsx). One column on a phone, where the
+/* Packing a shipment. One column on a phone, where the
    footer that finishes packing stays at the bottom of the screen; the checklist beside the
    shipment's details from 64rem. Every control is at least 2.75rem tall, and long titles and
    references wrap instead of widening the page. */

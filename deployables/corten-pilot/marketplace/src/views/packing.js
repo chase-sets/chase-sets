@@ -61,7 +61,7 @@ export function restore(check, account, shipment, settled, unsettled) {
 
 /**
  * The command center's `restore`: it holds many shipments, so it looks at every record this
- * account's browser keeps, as marketplace's `ShipmentMutationBoundary` does. It forgets the write
+ * account's browser keeps. It forgets the write
  * this answer settles on `shipment`, and asks the page to check the first other record it finds,
  * one at a time. A write the page checked and could not confirm stays remembered.
  *

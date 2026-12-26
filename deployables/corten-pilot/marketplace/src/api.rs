@@ -4402,7 +4402,7 @@ pub struct OrderDetail {
     pub review_outcome: Option<ReviewOutcome>,
 }
 
-/// Where an order ships (`AddressSnapshot`, the lines `AddressBlock` shows).
+/// Where an order ships (`AddressSnapshot`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AddressSnapshot {

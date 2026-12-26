@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { IconButton, Pagination, Toolbar, ToolbarButton } from "../components/actions";
-import { DataTable, TaskLineItem, type DataColumn } from "../components/data-display";
+import { DataTable, type DataColumn } from "../components/data-display";
 import { Calendar, Checkbox, PasswordInput, RadioGroup, Switch, TagInput } from "../components/forms";
 import { ChaseRoot } from "../theme/provider";
 
@@ -64,13 +64,6 @@ describe("design-system touch targets", () => {
           selectedKeys={new Set<string>()}
           onSelectionChange={() => undefined}
         />
-        <TaskLineItem
-          title="Alpha"
-          quantity={1}
-          checked={false}
-          checkboxLabel="Pack Alpha"
-          onCheckedChange={() => undefined}
-        />
       </ChaseRoot>,
     );
 
@@ -98,7 +91,5 @@ describe("design-system touch targets", () => {
     expect(selectAllCheckbox.className).toContain("h-4");
     expect(selectAllCheckbox.className).toContain("w-4");
     expectSquareTarget(selectAllCheckbox.closest("label") as HTMLElement);
-
-    expectSquareTarget(screen.getByRole("button", { name: "Pack Alpha" }));
   });
 });

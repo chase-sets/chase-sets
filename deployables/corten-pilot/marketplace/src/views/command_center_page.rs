@@ -1,7 +1,7 @@
-//! The seller's command center, after Fulfillment's `fulfillment-command-center-page.tsx`: the
-//! heading, what the last action did, the shipments with a problem, what the sales-channel orders
-//! need, then each other bucket with shipments in it, in the API's order, or that nothing needs the
-//! seller. Each shipment is a card named by what is in it, with its status, buyer, the day it was
+//! The seller's command center: the heading, what the last action did, the shipments with a
+//! problem, what the sales-channel orders need, then each other bucket with shipments in it, in the
+//! API's order, or that nothing needs the seller.
+//! Each shipment is a card named by what is in it, with its status, buyer, the day it was
 //! paid, its reference and any exception, its one next action, the others under More actions, and
 //! Open shipment.
 //!
@@ -137,7 +137,7 @@ fn item_caption(t: ShipmentsMsg, p: Pilot, clock: Clock, item: &CommandCenterIte
     paid.into_iter().chain(reference).collect::<Vec<_>>().join(" \u{b7} ")
 }
 
-/// The command center (`FulfillmentCommandCenterPage`), or while it is catching up with an
+/// The command center, or while it is catching up with an
 /// action, the page that says so.
 #[component(css)]
 pub fn CommandCenterPage<'a>(

@@ -1,4 +1,4 @@
-//! Seller shipping setup (Fulfillment's `ShippingSetupPage`): the title, Back to Sell List, why the
+//! Seller shipping setup: the title, Back to Sell List, why the
 //! last save or read failed, and then either the request to open the Sell List first (no one's
 //! setup), Retry (the setup could not be read), or whether the platform supports the saved setup
 //! and the form.

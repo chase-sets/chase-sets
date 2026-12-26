@@ -309,9 +309,6 @@
       "@chase-sets/design-system/popover": [
         "./packages/design-system/src/components/feedback/popover.tsx"
       ],
-      "@chase-sets/design-system/print": [
-        "./packages/design-system/src/components/print/index.ts"
-      ],
       "@chase-sets/design-system/product-options": [
         "./packages/design-system/src/components/data-display/product-options.tsx"
       ],

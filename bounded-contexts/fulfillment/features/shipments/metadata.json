@@ -255,106 +255,6 @@
         "authoritativeResponse": "bounded-contexts/fulfillment/features/shipments/api/route.ts builds each mutation response from the Fulfillment shipment command result before any projection read; platform API commit receipt headers attach to those responses when mounted.",
         "tests": ["bounded-contexts/fulfillment/features/shipments/api/route.test.ts"]
       }
-    },
-    {
-      "id": "fulfillment.seller-shipment-detail-fresh-read",
-      "owner": "fulfillment",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-detail-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-detail-page.tsx:H2df726441e2a#2",
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-detail-page.tsx:H2df726441e2a#3",
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-detail-page.tsx:H2df726441e2a#4",
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-detail-page.tsx:H2df726441e2a#5",
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-detail-page.tsx:H2df726441e2a#6",
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-detail-page.tsx:H2df726441e2a#7",
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-detail-page.tsx:H2df726441e2a#8"
-      ],
-      "visibleDestination": {
-        "routeId": "account-sale-shipment",
-        "apiContextName": "fulfillment",
-        "apiRoutePath": "/account/sales/shipments/:id",
-        "readModelTables": [
-          "fulfillment_shipment_pages",
-          "fulfillment_shipment_line_pages",
-          "fulfillment_shipment_exception_pages",
-          "fulfillment_shipment_conflict_pages",
-          "fulfillment_label_address_override_audit_pages",
-          "fulfillment_postage_label_operations",
-          "fulfillment_postage_provider_events"
-        ],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Seller shipment detail redirects carry the Fulfillment command receipt as afterWrite; the loader forwards the receipt to the Fulfillment API freshness gate and renders temporary shipment update recovery for fresh 404 or projection_freshness_timeout responses."
-        }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/fulfillment/features/shipments/ui/packing-slip-page.test.tsx"]
-      }
-    },
-    {
-      "id": "fulfillment.seller-shipment-packing-fresh-read",
-      "owner": "fulfillment",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-packing-page.tsx:H2df726441e2a#1",
-        "post-form:bounded-contexts/fulfillment/features/shipments/ui/shipment-packing-page.tsx:Ha72c19094e96#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-sale-shipment-packing",
-        "apiContextName": "fulfillment",
-        "apiRoutePath": "/account/sales/shipments/:id",
-        "readModelTables": [
-          "fulfillment_shipment_pages",
-          "fulfillment_shipment_line_pages",
-          "fulfillment_shipment_exception_pages",
-          "fulfillment_label_address_override_audit_pages",
-          "fulfillment_postage_label_operations",
-          "fulfillment_postage_provider_events"
-        ],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "Packing start and complete redirects carry the Fulfillment command receipt as afterWrite; seller shipment loaders forward the receipt and show temporary shipment recovery while the packing projection catches up."
-        }
-      },
-      "proof": {
-        "tests": ["bounded-contexts/fulfillment/features/shipments/ui/packing-slip-page.test.tsx"]
-      }
-    },
-    {
-      "id": "fulfillment.packing-line-optimistic-correction",
-      "owner": "fulfillment",
-      "risk": "important",
-      "strategy": "optimistic-with-correction",
-      "surfaces": [
-        "raw-fetch:bounded-contexts/fulfillment/features/shipments/ui/shipment-packing-page.tsx:POST Hd5352f45e551#1"
-      ],
-      "visibleDestination": {
-        "routeId": "account-sale-shipment-packing",
-        "description": "Packing line quantity controls update the visible packed count immediately, serialize each line's newest write with a per-line request sequence, reconcile to the command snapshot, and roll back only the latest failed write."
-      },
-      "proof": {
-        "correction": "shipment-packing-page.tsx applies the requested packed quantity optimistically, ignores stale command responses for superseded per-line requests, reconciles to the returned line confirmedQuantity snapshot, rolls back failed latest writes, and keeps complete-packing disabled while writes are in flight.",
-        "tests": ["bounded-contexts/fulfillment/features/shipments/ui/shipment-packing-optimistic-correction.test.tsx"]
-      }
-    },
-    {
-      "id": "fulfillment.shipment-mutation-owner-recovery-fetch",
-      "owner": "fulfillment",
-      "risk": "important",
-      "strategy": "snapshot-return",
-      "surfaces": [
-        "raw-fetch:bounded-contexts/fulfillment/features/shipments/ui/shipment-mutation-boundary.tsx:GET H086ffdc28797#1"
-      ],
-      "visibleDestination": {
-        "description": "The one automatic recovery GET returns only the Fulfillment owner receipt and current Shipment authority; it never retries a mutation."
-      },
-      "proof": {
-        "authoritativeResponse": "shipment-mutation-boundary.tsx addresses the Fulfillment mutation-recovery route with the retained owner key in the header and classifies only its bounded response.",
-        "tests": ["bounded-contexts/fulfillment/features/shipments/api/route.test.ts"]
-      }
     }
   ],
   "navigation": [
@@ -645,27 +545,6 @@
     ],
     "requiredDuringBootstrap": false,
     "resetStrategy": "replay-only"
-  },
-  "commandCenterActions": {
-    "id": "fulfillment.command-center-shipment-actions",
-    "owner": "fulfillment",
-    "risk": "important",
-    "strategy": "snapshot-return",
-    "surfaces": [
-      "post-form:bounded-contexts/fulfillment/features/shipments/ui/fulfillment-command-center-page.tsx:H1abed2c1c746#1",
-      "post-form:bounded-contexts/fulfillment/features/shipments/ui/fulfillment-command-center-page.tsx:H1abed2c1c746#2",
-      "post-form:bounded-contexts/fulfillment/features/shipments/ui/fulfillment-command-center-page.tsx:H1abed2c1c746#3"
-    ],
-    "visibleDestination": {
-      "description": "The fulfillment command center dispatches each named shipment action to the seller shipment command endpoints, which return authoritative command snapshots with shipment id and aggregate version. The work-ordered queue re-derives from those snapshots on reload and is treated as refreshable operational context, not a claimed inline read."
-    },
-    "proof": {
-      "authoritativeResponse": "runShipmentCommandCenterAction gates each action through the shipment-action state machine, then calls the seller shipment command endpoints whose responses are built from the Fulfillment command result before any projection read; the route redirects only after those authoritative responses succeed and surfaces command errors without claiming completion.",
-      "tests": [
-        "bounded-contexts/fulfillment/features/shipments/domain/shipment-action.test.ts",
-        "bounded-contexts/fulfillment/features/shipments/ui/fulfillment-command-center-page.test.tsx"
-      ]
-    }
   },
   "notificationOutbox": {
     "portName": "notificationOutbox",

@@ -25,7 +25,6 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { parseAdmissionIdentity } from "@chase-sets/order-groups";
 import { ShipmentAdmissionBusyError } from "../domain/common";
 import { ShipmentHistoryPoisonedError } from "../domain/mutation-attempt";
-import { runShipmentCommandCenterAction } from "../ui/command-center-route-adapter";
 
 describe("Shipment Group admission authority", () => {
   const now = "2026-10-04T00:00:00.000Z";
@@ -1087,27 +1086,23 @@ async function recordFraudSignal(harness: Awaited<ReturnType<typeof raceHarness>
 const overLengthCancellationReason = "x".repeat(4097);
 
 describe("fulfillment shipment runtime", () => {
-  it("refuses a stale command-center exception for a cancelled shipment and keeps it cancelled", async () => {
+  it("refuses a stale page's exception for a cancelled shipment and keeps it cancelled", async () => {
     const harness = await raceHarness("cancelled");
     const before = harness.readAllEvents().filter((event) => event.streamId === "fulfillment.shipment-shp_race");
-    const api = {
-      raiseShipmentException: (
-        shipmentId: string,
-        body: { exceptionType: string; notes: string | null },
-        mutationAttemptId: string,
-      ) =>
-        harness.services.raiseShipmentException(
-          { shipmentId, sellerAccountId: "acc_seller", ...body, mutationAttemptId },
-          harness.context,
-        ),
-    };
-    const form = new FormData();
-    form.set("shipmentId", "shp_race");
-    form.set("mutationAttemptId", "218f47d2-9d2a-4d68-8f33-6fb718c7829c");
 
-    const outcome = await runShipmentCommandCenterAction(api as never, "raise-exception", form);
+    await expect(
+      harness.services.raiseShipmentException(
+        {
+          shipmentId: "shp_race",
+          sellerAccountId: "acc_seller",
+          exceptionType: "other",
+          notes: null,
+          mutationAttemptId: "218f47d2-9d2a-4d68-8f33-6fb718c7829c",
+        },
+        harness.context,
+      ),
+    ).rejects.toThrow("Shipment mutation was refused safely (shipment-cancelled).");
 
-    expect(outcome).toEqual({ ok: false, error: "Shipment mutation was refused safely (shipment-cancelled)." });
     const after = harness.readAllEvents().filter((event) => event.streamId === "fulfillment.shipment-shp_race");
     expect(after).toEqual(before);
     expect(after.some((event) => event.eventType === "fulfillment.shipment.exception-raised")).toBe(false);
@@ -1115,7 +1110,7 @@ describe("fulfillment shipment runtime", () => {
   });
 
   it.each(["cancelled", "label-attached"] as const)(
-    "refuses a command-center label purchase for a stored %s shipment behind a lagging awaiting-label row",
+    "refuses a label purchase for a stored %s shipment behind a lagging awaiting-label row",
     async (storedStatus) => {
       const memory = createInMemoryEventStore();
       const postageWrites: string[] = [];
@@ -1166,20 +1161,19 @@ describe("fulfillment shipment runtime", () => {
         await seedAttachedShipmentAggregate(services, context);
       }
       const before = memory.readAllEvents().filter((event) => event.streamId === "fulfillment.shipment-shp_1");
-      const api = {
-        purchaseUspsLabel: (shipmentId: string, body: Record<string, unknown>, mutationAttemptId: string) =>
-          services.purchaseUspsLabel(
-            { shipmentId, sellerAccountId: "acc_seller", ...body, mutationAttemptId } as never,
-            context,
-          ),
-      };
-      const form = new FormData();
-      form.set("shipmentId", "shp_1");
-      form.set("mutationAttemptId", "218f47d2-9d2a-4d68-8f33-6fb718c7829c");
 
-      const outcome = await runShipmentCommandCenterAction(api as never, "buy-label", form);
+      await expect(
+        services.purchaseUspsLabel(
+          {
+            shipmentId: "shp_1",
+            sellerAccountId: "acc_seller",
+            serviceLevel: "USPS_GROUND_ADVANTAGE",
+            mutationAttemptId: "218f47d2-9d2a-4d68-8f33-6fb718c7829c",
+          } as never,
+          context,
+        ),
+      ).rejects.toThrow(`Cannot buy label a shipment that is ${storedStatus}.`);
 
-      expect(outcome).toEqual({ ok: false, error: `Cannot buy label a shipment that is ${storedStatus}.` });
       expect(postageLabelProvider.purchaseUspsLabel).not.toHaveBeenCalled();
       expect(postageWrites).toEqual([]);
       expect(memory.readAllEvents().filter((event) => event.streamId === "fulfillment.shipment-shp_1")).toEqual(before);
