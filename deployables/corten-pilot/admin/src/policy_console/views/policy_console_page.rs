@@ -6,7 +6,7 @@ use corten::prelude::*;
 use platform::callout::Callout;
 use platform::{
     buttons::outline,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::table::{CellLabel, Table as KitTable, TableLayout},
 };
 
@@ -29,8 +29,8 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
     let not_set = || o.policy_not_set().to_owned();
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{o.policy_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{o.policy_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{o.policy_title()}</h1>
                 <p class={Muted}>{o.policy_description()}</p>
             </header>

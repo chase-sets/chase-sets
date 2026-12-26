@@ -6,7 +6,7 @@ use corten::prelude::*;
 use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     ui::table::CellLabel,
 };
 
@@ -58,9 +58,9 @@ pub fn SyncBatchPage<C: Render>(children: C) -> impl Render {
 #[component(css = SyncBatchPage)]
 fn Heading<'a>(t: Cat, back: &'a str) -> impl Render {
     html! {
-        <div class={Header}>
-            <div>
-                <p class={Eyebrow}>{t.ssb_ui_page_catalog_operations()}</p>
+        <div class={HeadRow {}}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.ssb_ui_page_catalog_operations()}</p>
                 <h1 class={(PageTitle {}, Apart)}>{t.ssb_ui_page_title()}</h1>
                 <p class={Lead}>{t.ssb_ui_page_description()}</p>
             </div>

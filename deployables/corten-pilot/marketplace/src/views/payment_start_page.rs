@@ -10,7 +10,7 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -63,9 +63,9 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
         .collect::<Vec<_>>();
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.secure_checkout()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.secure_checkout()}</p>
                     <h1 class={PageTitle {}}>{t.start_payment()}</h1>
                     <p class={Muted}>{t.review_the_purchases_created_by_checkout()}</p>
                 </div>
@@ -372,9 +372,9 @@ fn Purchase<'a>(t: PaymentStartMsg, p: Pilot, order: &'a PaymentOrder) -> impl R
 pub fn PaymentStartMissing(t: PaymentStartMsg) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.secure_checkout()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.secure_checkout()}</p>
                     <h1 class={PageTitle {}}>{t.purchase_not_found()}</h1>
                 </div>
                 <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>

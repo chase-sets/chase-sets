@@ -15,7 +15,7 @@ use platform::ui::{
 };
 use platform::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{HeadRow, HeadStack, PageTitle, PartTitle},
 };
 
 use crate::{
@@ -132,8 +132,8 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a Setu
     );
     let f = SetupForm::FIELDS;
     html! {
-        <header class={Header}>
-            <div class={Tight}>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{p.payout_account_title()}</h1>
                 <p class={Muted}>{p.payout_account_description()}</p>
             </div>

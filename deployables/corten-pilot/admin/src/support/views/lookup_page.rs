@@ -6,7 +6,7 @@ use corten::prelude::*;
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{HeadStack, PageTitle, PartTitle},
     ui::badge::BadgeTone,
 };
 
@@ -15,7 +15,7 @@ use crate::{support::LookupScreen, text::Sup, views::toned};
 #[component(css)]
 pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             <h1 class={PageTitle {}}>{t.lookup_title()}</h1>
             <p class={Muted}>{t.lookup_description()}</p>
         </header>

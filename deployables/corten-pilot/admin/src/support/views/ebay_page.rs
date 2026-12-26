@@ -8,7 +8,7 @@ use corten::{
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::primary,
-    heading::{PageTitle, PartTitle},
+    heading::{HeadStack, PageTitle, PartTitle},
 };
 
 use crate::{
@@ -25,7 +25,7 @@ fn when(t: Sup, at: &str) -> String {
 pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
     let f = crate::support::ebay::LookupForm::FIELDS;
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             <h1 class={PageTitle {}}>{t.ebay_title()}</h1>
             <p class={Muted}>{t.ebay_description()}</p>
         </header>

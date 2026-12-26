@@ -10,7 +10,7 @@ use corten::{form::Within, i18n::Currency, prelude::*};
 
 use platform::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
@@ -172,7 +172,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
         _ => (p.money_payout_step_paid(), p.money_payout_arrives().to_owned(), todo()),
     });
     html! {
-        <header class={Header}>
+        <header class={(HeadRow {}, Header)}>
             <h1 class={PageTitle {}}>{t.detail_payout_title(&payout.display_reference)}</h1>
             <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>
                 {p.money_payout_back()}
@@ -249,7 +249,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
 #[component(css = MoneyPage)]
 pub fn PayoutPreparing(p: Pilot) -> impl Render {
     html! {
-        <header class={Header}>
+        <header class={(HeadRow {}, Header)}>
             <h1 class={PageTitle {}}>{p.money_payout_preparing()}</h1>
             <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>
                 {p.money_payout_back()}
@@ -276,8 +276,8 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
         },
     );
     html! {
-        <header class={Header}>
-            <div class={Tight}>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{t.page_title()}</h1>
                 <p class={Muted}>{p.money_description()}</p>
             </div>

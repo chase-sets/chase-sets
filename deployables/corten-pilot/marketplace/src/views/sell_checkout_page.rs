@@ -19,7 +19,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     callout::{Callout, CalloutApart},
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -286,9 +286,9 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
     let count = t.signed_summary_count(quantity).to_string();
     let back = url::SellList::PATH;
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{w.eyebrow}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{w.eyebrow}</p>
                 <h1 class={PageTitle {}}>{w.title}</h1>
                 // A confirm not known to have finished may already have sold something, so neither this
                 // nor the summary says that nothing is sold yet.
@@ -869,9 +869,9 @@ pub fn SellConfirmationPage<'a>(
     ];
     let recorded_at = clock.moment(&confirmation.confirmed_at);
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.signed_eyebrow()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.signed_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </div>

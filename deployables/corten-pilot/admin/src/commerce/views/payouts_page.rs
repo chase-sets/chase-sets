@@ -8,7 +8,7 @@ use corten::{
 };
 
 use platform::{
-    heading::PageTitle,
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle},
     ui::{
         alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
         button::{Button as KitButton, ButtonSize, ButtonVariant},
@@ -110,9 +110,9 @@ pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<
     ];
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div>
-                    <p class={Eyebrow}>{t.mh_operations()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.mh_operations()}</p>
                     <h1 class={PageTitle {}}>{t.mh_money_health()}</h1>
                     <p class={Muted}>{t.mh_review_payout_demand_reconciliation_history_and()}</p>
                 </div>
@@ -477,9 +477,9 @@ pub fn PayoutOperationsPage<'a>(
     let words = live_words(o);
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div>
-                    <p class={Eyebrow}>{t.po_settlement()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.po_settlement()}</p>
                     <h1 class={PageTitle {}}>{t.po_payout_operations()}</h1>
                     <p class={Muted}>{t.po_monitor_payouts_that_may_need_provider()}</p>
                 </div>

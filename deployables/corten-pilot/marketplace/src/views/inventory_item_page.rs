@@ -13,14 +13,12 @@ use std::time::{Duration, SystemTime};
 use corten::{i18n::parse_timestamp, prelude::*, view::Id};
 use platform::{
     callout::{Callout, CalloutApart},
-    glyphs,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         chip::{Chip, Chips},
-        icon::Icon,
         motion::{Effect, Motion},
     },
 };
@@ -205,12 +203,9 @@ pub fn InventoryItemPage<'a>(
     let title = item.item_title.as_deref().unwrap_or(&item.catalog_catalog_item_id);
     let sale = drafts.sale();
     html! {
-        <header class={(Header, Motion {effect: Effect::Controls})}>
-            <div class={Heading}>
-                <p class={Eyebrow}>
-                    <Icon glyph={glyphs::STORE} />
-                    {t.item_seller()}
-                </p>
+        <header class={(HeadRow {}, Header, Motion {effect: Effect::Controls})}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.item_seller()}</p>
                 <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &item.item_subtitle {
                     <p class={Muted}>{subtitle}</p>

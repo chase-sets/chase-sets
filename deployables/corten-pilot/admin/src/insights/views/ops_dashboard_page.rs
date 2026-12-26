@@ -9,7 +9,7 @@ use corten::{
 };
 use platform::{
     buttons::outline,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue, StatValue},
     ui::{
         badge::BadgeTone,
@@ -149,8 +149,8 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
     };
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{o.od_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{o.od_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{o.od_title()}</h1>
                 <p class={Muted}>{o.od_description()}</p>
             </header>

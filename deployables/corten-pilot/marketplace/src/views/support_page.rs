@@ -14,7 +14,7 @@ use corten_ui::RequiredWhen;
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::NumericValue,
     ui::badge::{Badge, BadgeEmphasis},
 };
@@ -167,9 +167,9 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
     let done = result(t, screen.action.as_deref());
     let actions = screen.offer_decision || !screen.responses.is_empty() || screen.review;
     html! {
-        <header class={Header}>
-            <div class={Tight}>
-                <p class={Eyebrow}>{t.page_eyebrow()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.page_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{&request.flow.title}</h1>
                 <p class={Muted}>{reference}</p>
             </div>

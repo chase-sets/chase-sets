@@ -8,7 +8,7 @@ use corten::{SubmitKey, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
 };
 
@@ -29,8 +29,8 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
     html! {
         if !screen.available {
             // Pricing has it switched off: say so, and offer nothing that would fail.
-            <header class={Header}>
-                <p class={Eyebrow}>{t.bulk_seller()}</p>
+            <header class={(HeadStack {}, Header)}>
+                <p class={Eyebrow {}}>{t.bulk_seller()}</p>
                 <h1 class={PageTitle {}}>{t.bulk_bulk_reprice()}</h1>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>
                     <a class={outline()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
@@ -41,8 +41,8 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
                 <p>{t.bulk_unavailable()}</p>
             </div>
         } else {
-            <header class={Header}>
-                <p class={Eyebrow}>{t.bulk_seller()}</p>
+            <header class={(HeadStack {}, Header)}>
+                <p class={Eyebrow {}}>{t.bulk_seller()}</p>
                 <h1 class={PageTitle {}}>{t.bulk_bulk_reprice()}</h1>
                 <p class={Muted}>{t.bulk_upload_a_csv()}</p>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>

@@ -14,7 +14,7 @@ use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::{Callout, CalloutApart, CalloutBeside},
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
@@ -99,9 +99,9 @@ pub fn InventoryPage<'a>(
     let may_add = screen.can_record_sale;
     let adding = create.started() || screen.nothing_in_stock();
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.list_seller()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.list_seller()}</p>
                 <h1 class={PageTitle {}}>{t.list_inventory()}</h1>
                 <p class={Muted}>{t.list_manage_private_seller_stock_availability_and()}</p>
             </div>

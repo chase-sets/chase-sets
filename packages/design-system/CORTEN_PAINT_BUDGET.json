@@ -52,7 +52,6 @@
     "deployables/corten-pilot/public/static/style.css": 1
   },
   "washes": {
-    "deployables/corten-pilot/admin/src/operations/views/attention_page.css": 2,
     "deployables/corten-pilot/admin/static/style.css": 1,
     "deployables/corten-pilot/marketplace/src/views/bulk_cart_sheet.css": 1,
     "deployables/corten-pilot/marketplace/src/views/listing_evidence.css": 1,

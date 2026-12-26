@@ -19,7 +19,7 @@ use corten_ui::CheckboxGroup;
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{HeadStack, PageTitle, PartTitle},
     theme::gap_2,
     ui::{
         accordion::Accordion,
@@ -119,7 +119,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
     let opened = screen.ask.opened.as_deref().filter(|o| !o.is_empty());
     let none = screen.buyer.is_empty() && screen.seller.is_empty();
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             <h1 class={PageTitle {}}>{t.list_title()}</h1>
             <p class={Muted}>{t.list_description()}</p>
         </header>

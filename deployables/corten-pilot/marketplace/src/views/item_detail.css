@@ -74,14 +74,6 @@
 .summary .save:has(.error) {
   grid-column: 1/-1;
 }
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.09em;
-  font-weight: 600;
-}
 .subtitle {
   margin: 0;
   color: var(--color-text-secondary);

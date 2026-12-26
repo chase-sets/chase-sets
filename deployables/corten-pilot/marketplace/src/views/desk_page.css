@@ -2,11 +2,7 @@
    queue, and from 48rem a row is one line: its urgency, its summary and its link. Every link is at
    least --control-height tall, and nothing is wider than the screen. */
 .header {
-  display: grid;
-  gap: var(--space-1);
-  max-width: 48rem;
   margin-block-end: var(--space-5);
-  min-width: 0;
 }
 .muted {
   margin: 0;

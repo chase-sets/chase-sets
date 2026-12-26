@@ -2,30 +2,6 @@
   display: grid;
   gap: var(--space-5);
 }
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.tight {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-  max-width: 48rem;
-}
-.tight p {
-  margin: 0;
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);

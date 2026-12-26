@@ -4,7 +4,7 @@
 //! block of labelled lines) and the order protection reserve.
 use corten::prelude::*;
 use platform::{
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
@@ -44,8 +44,8 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
     let reserve = &s.protection_reserve;
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{o.oe_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{o.oe_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{o.oe_title()}</h1>
                 <p class={Muted}>{o.oe_description()}</p>
             </header>

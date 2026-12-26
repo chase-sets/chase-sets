@@ -22535,7 +22535,7 @@ async fn the_checkout_shows_the_session_payments_quote_the_wallet_and_the_saved_
         "Payments' quote, not one the page makes: {page}"
     );
     // Before a payment starts, the way back is to the cart.
-    let head = html.split(r#"class="checkout-page__header""#).nth(1).unwrap().split("</header>").next().unwrap();
+    let head = html.split(r#"class="page-title__head-row""#).nth(1).unwrap().split("</header>").next().unwrap();
     assert!(head.contains("Back to buy cart") && !head.contains("Go to purchases"), "{head}");
     assert!(
         html.contains(r#"data-total><span class="numeric-value__amount">$638.83</span></dd>"#),
@@ -22777,7 +22777,7 @@ async fn pay_now_confirms_what_was_reviewed_and_the_page_shows_the_payment() {
     assert!(html.contains(r#"href="/account/payments/pay_1""#), "the pilot's payment page: {html}");
     assert!(!html.contains(r#"value="confirm-checkout""#), "{html}");
     // The cart no longer leads anywhere useful: the header goes to the account's purchases.
-    let head = html.split(r#"class="checkout-page__header""#).nth(1).unwrap().split("</header>").next().unwrap();
+    let head = html.split(r#"class="page-title__head-row""#).nth(1).unwrap().split("</header>").next().unwrap();
     assert_eq!(hrefs(head, "Go to purchases"), ["/account/purchases"], "{head}");
     assert!(!head.contains("Back to buy cart"), "{head}");
 }
@@ -35115,7 +35115,7 @@ async fn a_guests_started_payment_continues_on_the_guest_payment_page() {
     assert!(html.contains(r#"href="/checkout/payments/pay_1""#), "{html}");
     assert!(!html.contains(r#"href="/account/payments/pay_1""#), "{html}");
     // A guest has no purchases page, and the cart no longer holds the order: the header has neither.
-    let head = html.split(r#"class="checkout-page__header""#).nth(1).unwrap().split("</header>").next().unwrap();
+    let head = html.split(r#"class="page-title__head-row""#).nth(1).unwrap().split("</header>").next().unwrap();
     assert!(!head.contains("<a "), "{head}");
 }
 

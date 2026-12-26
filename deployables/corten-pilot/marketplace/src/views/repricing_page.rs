@@ -15,7 +15,7 @@ use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -271,8 +271,8 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a Re
     let health = url::PricingHealth::default();
     let recommendations = url::Recommendations::default().href();
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.list_eyebrow()}</p>
+        <header class={(HeadStack {}, Header)}>
+            <p class={Eyebrow {}}>{t.list_eyebrow()}</p>
             <h1 class={PageTitle {}}>{t.list_caption()}</h1>
             <p class={Muted}>{t.list_description()}</p>
             <nav class={Row} aria-label={p.repricing_pages()}>
@@ -1446,8 +1446,8 @@ fn price(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&str>) -> Str
 #[component(css = RepricingPage)]
 pub fn RepricingPolicyCatchingUp(t: RepricingMsg, refresh: String) -> impl Render {
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.detail_eyebrow()}</p>
+        <header class={(HeadStack {}, Header)}>
+            <p class={Eyebrow {}}>{t.detail_eyebrow()}</p>
             <h1 class={PageTitle {}}>{t.shared_catching_up_title()}</h1>
             <nav class={Row}>
                 <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
@@ -1514,8 +1514,8 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
         (t.detail_field_updated(), updated),
     ];
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.detail_eyebrow()}</p>
+        <header class={(HeadStack {}, Header)}>
+            <p class={Eyebrow {}}>{t.detail_eyebrow()}</p>
             <h1 class={PageTitle {}}>{name}</h1>
             <p class={Row}>
                 <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>

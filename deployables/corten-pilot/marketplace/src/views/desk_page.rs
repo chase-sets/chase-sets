@@ -9,7 +9,7 @@
 //! figures and the places move beside the queue.
 use corten::prelude::*;
 use platform::{
-    heading::{PageTitle, PartTitle},
+    heading::{HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
@@ -388,7 +388,7 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a
     let (first, rest) = queue.items.split_at(queue.items.len().min(SHOWN));
     let rows = u64::try_from(rest.len()).unwrap_or(u64::MAX);
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             <h1 class={PageTitle {}}>{t.title()}</h1>
             <p class={Muted}>{t.description()}</p>
         </header>

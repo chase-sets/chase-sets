@@ -1,6 +1,6 @@
 use corten::prelude::*;
 use platform::{
-    heading::PageTitle,
+    heading::{HeadRow, PageTitle},
     ui::table::{CellLabel, Table as KitTable, TableLayout},
 };
 
@@ -25,7 +25,7 @@ use crate::{
 #[component(css)]
 pub fn ListPage<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     html! {
-        <header class={Header}>
+        <header class={(HeadRow {}, Header)}>
             <h1 class={PageTitle {}}>{title}</h1>
             <div class={Actions}>{children}</div>
         </header>

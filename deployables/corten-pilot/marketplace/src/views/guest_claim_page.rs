@@ -12,7 +12,7 @@ use platform::{
     auth::{PASSKEY_LABEL, passkey},
     buttons::{outline, primary},
     callout::Callout,
-    heading::PageTitle,
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -29,9 +29,9 @@ pub fn GuestClaimPage<'a>(t: PaymentMsg, p: Pilot, screen: &'a ClaimScreen) -> i
     let payment = url::GuestPayment { id: &screen.payment_id, place: GuestPlace::default() };
     html! {
         <div class={(Page, Narrow)}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.secure_checkout()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.secure_checkout()}</p>
                     <h1 class={PageTitle {}}>{title(t, screen)}</h1>
                 </div>
             </header>

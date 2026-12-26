@@ -7,7 +7,7 @@ use corten::{
 };
 use platform::{
     buttons::outline,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     search::{SearchBox, SearchGlyph},
     ui::{
         badge::BadgeTone,
@@ -64,9 +64,9 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
     let sorts = [("updated", t.admin_sort_updated()), ("referrals", t.admin_sort_referrals())];
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div>
-                    <p class={Eyebrow}>{t.admin_eyebrow()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.admin_eyebrow()}</p>
                     <h1 class={PageTitle {}}>{t.admin_title()}</h1>
                     <p class={Muted}>{t.admin_description()}</p>
                 </div>

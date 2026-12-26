@@ -6,7 +6,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
@@ -88,8 +88,8 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
         None => t.cfa_empty().to_owned(),
     };
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.cfa_title()}</p>
+        <header class={(HeadStack {}, Header)}>
+            <p class={Eyebrow {}}>{t.fb_eyebrow()}</p>
             <h1 class={PageTitle {}}>{t.cfa_title()}</h1>
             <p class={Muted}>{t.cfa_description()}</p>
         </header>

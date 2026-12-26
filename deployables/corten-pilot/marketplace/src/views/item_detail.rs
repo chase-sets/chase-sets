@@ -11,7 +11,7 @@ use platform::{
     buttons::{outline, primary},
     callout::Callout,
     chart::{self, Chart, TimeSeries},
-    heading::{PageTitle, PartTitle, SubTitle},
+    heading::{Eyebrow, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
@@ -442,7 +442,7 @@ pub fn ItemDetail<'a>(
             <header class={Summary}>
                 <div class={Identity}>
                     if let Some(blueprint) = &item.blueprint {
-                        <p class={Eyebrow}>{&blueprint.name}</p>
+                        <p class={Eyebrow {}}>{&blueprint.name}</p>
                     }
                     <h1 class={PageTitle {}}>{&item.title}</h1>
                     if let Some(subtitle) = &item.subtitle {

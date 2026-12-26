@@ -40,3 +40,35 @@
 .reading-title:focus {
   outline: none;
 }
+.eyebrow {
+  margin: 0;
+  color: var(--color-primary);
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+.head-stack {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 48rem;
+}
+.head-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  align-items: flex-start;
+  justify-content: space-between;
+  min-width: 0;
+}
+.head-stack > p {
+  margin: 0;
+}
+/* The words give way to the actions until a phone's width, where the actions drop below. */
+.head-row > .head-stack {
+  flex: 1 1 18rem;
+}

@@ -14,7 +14,7 @@ use corten::{
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
@@ -106,8 +106,8 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
     let f = ConnectForm::FIELDS;
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.connections_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.connections_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{t.connections_title()}</h1>
                 <p class={Muted}>{t.connections_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
@@ -239,8 +239,8 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
     let f = ConnectionForm::FIELDS;
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.connections_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.connections_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{provider_word(t, &connection.provider_key)}</h1>
                 <p class={Muted}>{t.connections_connection_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
@@ -1252,7 +1252,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
     let settled = matches!(screen.state, EbayState::Connected | EbayState::PendingSetup);
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{if live.is_some() { t.ebay_title_connected() } else { t.ebay_title() }}</h1>
                 if live.is_none() { <p class={Muted}>{t.ebay_description()}</p> }
                 if screen.test_account {
@@ -1410,8 +1410,8 @@ pub fn EbayMatchesPage<'a>(
     let f = crate::ebay_matches::Choices::FIELDS;
     html! {
         <section id={EbayMatchesId} class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.ebay_matches_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.ebay_matches_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
@@ -1600,8 +1600,8 @@ pub fn EbayNewListingsPage<'a>(
     let problems = listings.map(|listings| p.ebay_new_problems(listings.blocked()).to_string()).unwrap_or_default();
     html! {
         <section id={EbayNewListingsId} class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.ebay_matches_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.ebay_matches_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{p.ebay_new_title()}</h1>
                 <p class={Muted}>{p.ebay_new_intro()}</p>
             </header>
@@ -1998,8 +1998,8 @@ fn OfferFacts<'a>(t: ChannelsMsg, row: &'a crate::ebay_matches::Listing) -> impl
 pub fn ChannelsPending<'a>(t: ChannelsMsg, p: Pilot, words: &'a str, refresh: &'a str) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.connections_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.connections_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{t.connections_connection_title()}</h1>
             </header>
             <div class={Callout::INFO} role="status">
@@ -2036,8 +2036,8 @@ fn sync_tone(connection: &ChannelPublicationSummary) -> BadgeTone {
 pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [ChannelPublicationSummary]) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.publication_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.publication_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{t.publication_title()}</h1>
                 <p class={Muted}>{t.publication_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
@@ -2092,8 +2092,8 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
     let title = screen.detail.as_ref().map_or(t.publication_connection_title(), |d| provider_word(t, &d.connection.provider_key));
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.publication_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.publication_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{title}</h1>
                 if screen.detail.as_ref().is_some_and(|d| d.connection.sync_available && !d.connection.sync_waits()) {
                     <p class={Muted}>{t.publication_connection_description()}</p>

@@ -9,7 +9,7 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     buttons::primary,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::{
         badge::BadgeTone,
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -94,8 +94,8 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
     ];
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.rr_inventory()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.rr_inventory()}</p>
                 <h1 class={PageTitle {}}>{t.rr_title()}</h1>
                 <p class={Muted}>{t.rr_description()}</p>
             </header>

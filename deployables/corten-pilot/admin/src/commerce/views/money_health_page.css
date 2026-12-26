@@ -5,18 +5,6 @@
   gap: var(--space-4);
   min-width: 0;
 }
-.header {
-  display: grid;
-  gap: var(--space-3);
-}
-.eyebrow {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-secondary);
-}
 .muted {
   margin: 0;
   font-size: 0.875rem;
@@ -75,10 +63,4 @@
   border: 1px dashed var(--color-border-strong);
   border-radius: var(--radius-lg);
   text-align: center;
-}
-@media (min-width: 40rem) {
-  .header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-  }
 }

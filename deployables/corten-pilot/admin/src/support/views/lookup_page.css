@@ -1,6 +1,4 @@
 .header {
-  display: grid;
-  gap: var(--space-1);
   margin-block-end: var(--space-5);
 }
 .part {

@@ -24,7 +24,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::{Callout, CalloutBeside},
-    heading::{PageTitle, PartTitle, SubTitle},
+    heading::{Eyebrow, PageTitle, PartTitle, SubTitle},
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
     ui::{
@@ -215,7 +215,7 @@ fn PackingView<'a>(
         <div class={Page}>
             <header class={Heading}>
                 <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                    <p class={Eyebrow}>{t.packing_seller()}</p>
+                    <p class={Eyebrow {}}>{t.packing_seller()}</p>
                     <h1 class={PageTitle {}}>{t.packing_title()}</h1>
                     <p class={Muted}>{&description}</p>
                 </div>

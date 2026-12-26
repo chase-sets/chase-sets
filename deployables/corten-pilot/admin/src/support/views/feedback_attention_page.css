@@ -1,15 +1,5 @@
 .header {
-  display: grid;
-  gap: var(--space-1);
   margin-block-end: var(--space-5);
-}
-.eyebrow {
-  margin: 0;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-secondary);
 }
 .muted {
   margin: 0;

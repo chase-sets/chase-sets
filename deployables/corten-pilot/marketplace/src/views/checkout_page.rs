@@ -36,7 +36,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -210,9 +210,9 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
     let items = item_count(t, screen);
     html! {
         <div class={Checkout} data-checkout>
-            <header class={Header}>
-                <div class={HeaderText}>
-                    <p class={Eyebrow}>{t.page_secure_checkout()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.page_secure_checkout()}</p>
                     <h1 class={PageTitle {}}>{t.page_checkout()}</h1>
                     // Orders waiting for payment take no change, so nothing here invites one.
                     if screen.session.payment_id.is_none() && !screen.cancelled && !screen.settled {
@@ -1264,9 +1264,9 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Confirmatio
     };
     html! {
         <div class={Checkout} data-confirmation={&screen.session_id}>
-            <header class={Header}>
-                <div class={HeaderText}>
-                    <p class={Eyebrow}>{t.confirmation_eyebrow()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.confirmation_eyebrow()}</p>
                     <h1 class={PageTitle {}}>{t.confirmation_title()}</h1>
                     if copy.ready {
                         <p class={Muted}>{t.confirmation_description()}</p>

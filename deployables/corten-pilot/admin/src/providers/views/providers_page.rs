@@ -8,7 +8,7 @@ use corten::{
 use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
 use platform::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{HeadStack, PageTitle, PartTitle},
 };
 
 use crate::{
@@ -219,7 +219,7 @@ fn Line<'a>(o: Ops, req: &'a Req, row: &'a Connection) -> impl Render {
 pub fn ProvidersPage<'a>(o: Ops, req: &'a Req, snapshot: &'a Snapshot) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{o.pc_title()}</h1>
                 <p class={Muted}>{o.pc_description()}</p>
             </header>

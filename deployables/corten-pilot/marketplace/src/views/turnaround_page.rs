@@ -3,7 +3,7 @@
 use corten::{i18n::Decimal, prelude::*, style::Class};
 use platform::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
 };
 
@@ -148,9 +148,9 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
     let currencies = report.map_or_else(Vec::new, |r| ranked(&r.currencies));
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.eyebrow()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.eyebrow()}</p>
                     <h1 class={PageTitle {}}>{t.title()}</h1>
                     <p class={Muted}>{t.description()}</p>
                 </div>

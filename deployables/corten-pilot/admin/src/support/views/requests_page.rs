@@ -8,7 +8,7 @@
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::{Callout, CalloutApart},
-    heading::{LeadTitle, PageTitle, PartTitle, SubTitle},
+    heading::{HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
         badge::BadgeTone,
@@ -230,7 +230,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
         chips.push(t.ops_overdue_filter_chip().to_owned());
     }
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             <h1 class={PageTitle {}}>{t.ops_title()}</h1>
             <p class={Muted}>{t.ops_description()}</p>
         </header>

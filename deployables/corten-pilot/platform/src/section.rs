@@ -1,7 +1,7 @@
 use crate::ui::card::{CardPanel, CardSize, CardSurface};
 use crate::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
 };
 use corten::prelude::*;
 
@@ -22,9 +22,9 @@ pub fn Section<'a, C: Render>(title: &'a str, children: C) -> impl Render {
 #[component(css = Section)]
 pub fn PageHeader<'a>(eyebrow: &'a str, title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             if !eyebrow.is_empty() {
-                <p class={Eyebrow}>{eyebrow}</p>
+                <p class={Eyebrow {}}>{eyebrow}</p>
             }
             <h1 class={PageTitle {}}>{title}</h1>
             <p class={Description}>{description}</p>

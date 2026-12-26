@@ -1,11 +1,6 @@
 /* Mobile first: one column at every width, no wider than Stripe's form reads well, every control at
    least --control-height tall. Stripe's component fills its place's width and its own height. */
 .header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: end;
-  justify-content: space-between;
   margin-block-end: var(--space-5);
 }
 .muted {

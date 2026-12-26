@@ -10,7 +10,7 @@ use corten::{
 use platform::{
     buttons::outline,
     callout::{Callout, CalloutApart},
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
@@ -168,8 +168,8 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
     let consent_words = |v: &str| consent(t, v).to_owned();
     let version_words = |v: &str| version(t, v);
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.csat_eyebrow()}</p>
+        <header class={(HeadStack {}, Header)}>
+            <p class={Eyebrow {}}>{t.csat_eyebrow()}</p>
             <h1 class={PageTitle {}}>{t.csat_title()}</h1>
             <p class={Muted}>{t.csat_description()}</p>
         </header>

@@ -7,7 +7,7 @@ use corten::prelude::*;
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::outline,
-    heading::{PageTitle, PartTitle, SubTitle},
+    heading::{Eyebrow, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
         stack::{Gap, Stack as KitStack},
@@ -126,7 +126,7 @@ fn ScopeHeader<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen, refused: Option<&'
         .to_string();
     html! {
         <div class={Header}>
-            <p class={Eyebrow}>{&eyebrow}</p>
+            <p class={Eyebrow {}}>{&eyebrow}</p>
             <TonePill text={&s.lifecycle_status} tone={lifecycle_tone(&s.lifecycle_status)} />
         </div>
         <p class={Lead}>{t.scope_detail_description()}</p>

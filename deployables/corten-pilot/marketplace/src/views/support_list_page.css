@@ -1,8 +1,6 @@
 /* Mobile first: one column, every control at least --control-height tall and nothing wider than
    the screen. A table is a list of cards, each cell with its column's name, until 48rem. */
 .header {
-  display: grid;
-  gap: var(--space-1);
   margin-block-end: var(--space-5);
 }
 .muted {

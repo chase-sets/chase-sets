@@ -28,14 +28,6 @@
   align-items: start;
   justify-content: space-between;
 }
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;

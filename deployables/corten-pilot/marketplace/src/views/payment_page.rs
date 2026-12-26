@@ -31,7 +31,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     money::cents,
     numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
@@ -163,9 +163,9 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
     let retry = url::BuyerPaymentNew { place: crate::payment_start::StartPlace::of(&payment.order_ids) };
     html! {
         <div id={PaymentContentId} class={Page} data-payment={&payment.payment_id} data-status={&payment.status}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.secure_checkout()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.secure_checkout()}</p>
                     <h1 class={PageTitle {}}>{title}</h1>
                     if let Some(says) = says {
                         <p>{says}</p>
@@ -567,9 +567,9 @@ pub enum NoticeNext {
 pub fn PaymentNotice(t: PaymentMsg, p: Pilot, title: &'static str, says: &'static str, next: NoticeNext) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.secure_checkout()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.secure_checkout()}</p>
                     <h1 class={PageTitle {}}>{title}</h1>
                 </div>
                 if next == NoticeNext::Purchases {

@@ -41,3 +41,22 @@ pub fn SubTitle() -> impl ClassList {
 pub fn ReadingTitle() -> impl ClassList {
     ReadingTitle
 }
+
+/// The small line above a page's title that says which part of the app the page belongs to. It never
+/// repeats the title.
+#[component(css = PageTitle)]
+pub fn Eyebrow() -> impl ClassList {
+    Eyebrow
+}
+
+/// A page's head: its eyebrow, its title and what the page is for, one under the other.
+#[component(css = PageTitle)]
+pub fn HeadStack() -> impl ClassList {
+    HeadStack
+}
+
+/// A page's head with its actions beside the `HeadStack`, or under it where there is no room.
+#[component(css = PageTitle)]
+pub fn HeadRow() -> impl ClassList {
+    HeadRow
+}

@@ -6,6 +6,7 @@ import {
   checkLocalBadges,
   checkLocalChips,
   checkLocalPhoneSummaries,
+  checkLocalEyebrows,
   checkLocalTables,
   checkPluralMarks,
   checkQuietOpeners,
@@ -178,6 +179,16 @@ describe("Corten paint drift guard", () => {
     ]);
     expect(checkLocalTables(file("admin/src/views/table_sheet"))).toEqual([]);
     expect(checkLocalTables(file("marketplace/src/views/repricing_page"))).toEqual([]);
+  });
+
+  it("keeps one look for the line above a title", () => {
+    const line = "/* .eyebrow */\n.eyebrow {\n  color: var(--color-text-secondary);\n}";
+    const file = (path) => ({ [`deployables/corten-pilot/${path}.css`]: line });
+    expect(checkLocalEyebrows(file("admin/src/growth/views/promo_page"))).toEqual([
+      "deployables/corten-pilot/admin/src/growth/views/promo_page.css:2: draw .eyebrow with platform::heading::Eyebrow instead of a page's own rule.",
+    ]);
+    expect(checkLocalEyebrows(file("public/src/views/home_page"))).toEqual([]);
+    expect(checkLocalEyebrows(file("platform/src/page_title"))).toEqual([]);
   });
 
   it("holds the marketplace's statuses and tags to the kit's badge", () => {

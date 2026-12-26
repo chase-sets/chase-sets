@@ -125,7 +125,6 @@ export function checkSpotlightTheme(sources) {
 const storyPages = new Set([
   `${governedPrefix}public/src/views/home_page.rs`,
   `${governedPrefix}marketplace/src/views/search_page.rs`,
-  `${governedPrefix}admin/src/operations/views/attention_page.rs`,
 ]);
 
 /**
@@ -242,6 +241,23 @@ export function checkLocalChips(sources) {
     for (const rule of rules.matchAll(/\.chip(?![\w-])/g)) {
       const line = rules.slice(0, rule.index).split("\n").length;
       violations.push(`${file}:${line}: draw .chip with platform::ui::chip::Chip instead of a page's own rule.`);
+    }
+  }
+  return violations;
+}
+
+/**
+ * The line above a title is the platform's, so it has one size and one color on every page. The two story
+ * pages set their own beside a headline of their own.
+ */
+export function checkLocalEyebrows(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!badgeApps.some((app) => file.startsWith(app)) || storyPages.has(file.replace(/css$/, "rs"))) continue;
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/\.(eyebrow|kicker)(?![\w-])/g)) {
+      const line = rules.slice(0, rule.index).split("\n").length;
+      violations.push(`${file}:${line}: draw .${rule[1]} with platform::heading::Eyebrow instead of a page's own rule.`);
     }
   }
   return violations;
@@ -530,6 +546,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkLocalBadges(styles),
     ...checkLocalTables(styles),
     ...checkLocalChips(styles),
+    ...checkLocalEyebrows(styles),
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalPhoneSummaries(styles),

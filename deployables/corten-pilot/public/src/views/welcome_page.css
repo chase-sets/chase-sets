@@ -11,14 +11,6 @@
   gap: var(--space-2);
   max-width: 48rem;
 }
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);

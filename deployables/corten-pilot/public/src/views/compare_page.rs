@@ -11,7 +11,7 @@ use corten::{
 
 use platform::{
     buttons::{outline, primary},
-    heading::{LeadTitle, PartTitle, ReadingTitle},
+    heading::{Eyebrow, LeadTitle, PartTitle, ReadingTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -71,7 +71,7 @@ pub fn ComparePage<'a>(
     html! {
         <div class={Page} on:connect={handlers::compare(target)} on:click={handlers::compared(event, target)}>
             <header class={Header}>
-                <p class={Eyebrow}>{c.eyebrow()}</p>
+                <p class={Eyebrow {}}>{c.eyebrow()}</p>
                 <h1 class={ReadingTitle {}}>{compare::title_of(c, competitor)}</h1>
                 <p class={Muted}>{&description}</p>
             </header>
@@ -333,7 +333,7 @@ pub fn ContactPage(c: CompareMsg) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
-                <p class={Eyebrow}>{c.contact_eyebrow()}</p>
+                <p class={Eyebrow {}}>{c.contact_eyebrow()}</p>
                 <h1 class={ReadingTitle {}}>{c.contact_title()}</h1>
                 <p class={Muted}>{c.contact_description()}</p>
             </header>

@@ -10,7 +10,7 @@ use corten::prelude::*;
 use corten_ui::{Copied, CopyButton};
 use platform::{
     buttons::{outline, primary},
-    heading::{LeadTitle, PartTitle, ReadingTitle},
+    heading::{Eyebrow, LeadTitle, PartTitle, ReadingTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
@@ -58,7 +58,7 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
             on:connect={handlers::welcome(target)}
         >
             <header class={Header}>
-                <p class={Eyebrow}>{t.welcome_eyebrow()}</p>
+                <p class={Eyebrow {}}>{t.welcome_eyebrow()}</p>
                 <h1 class={ReadingTitle {}}>{t.waitlist_success_title()}</h1>
                 <p class={Muted}>{t.waitlist_success_description()}</p>
             </header>

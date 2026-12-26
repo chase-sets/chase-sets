@@ -4,10 +4,6 @@
   gap: var(--space-4);
   min-width: 0;
 }
-.header {
-  display: grid;
-  gap: var(--space-3);
-}
 .muted {
   margin: 0;
   font-size: 0.875rem;
@@ -49,9 +45,4 @@
   border: 1px dashed var(--color-border-strong);
   border-radius: var(--radius-lg);
   text-align: center;
-}
-@media (min-width: 40rem) {
-  .header {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

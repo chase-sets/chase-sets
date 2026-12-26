@@ -8,7 +8,7 @@ use platform::callout::Callout;
 use platform::{
     auth::{Kind, Membership, Method, passkey},
     buttons::{outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{HeadStack, PageTitle, PartTitle},
 };
 
 use crate::{
@@ -23,7 +23,7 @@ use crate::{
 pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen, workspace: &'a WorkspaceStart) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{t.page_sign_in()}</h1>
                 <p class={Muted}>{t.page_use_social_email_or_phone()}</p>
             </header>
@@ -225,7 +225,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
     let f = SelectForm::FIELDS;
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{t.select_choose_account()}</h1>
                 <p class={Muted}>{t.select_this_user_can_act_for_more()}</p>
             </header>
@@ -255,7 +255,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
 pub fn MagicLinkFailed<'a>(t: SignInMsg, title: &'a str, description: &'a str, again: &'a url::SignIn) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </header>

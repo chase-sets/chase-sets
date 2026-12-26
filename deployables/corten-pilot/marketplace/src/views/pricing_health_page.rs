@@ -15,7 +15,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue, StatValue},
     surface::{Elevation, Surface},
     ui::{
@@ -254,7 +254,7 @@ pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'
     let w = Words { t, p, clock };
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{t.pricing_health()}</h1>
                 <p class={Muted}>{p.health_intro()}</p>
                 <p><a href={url::Repricing::default()}>{t.health_back()}</a></p>
@@ -534,7 +534,7 @@ fn Next<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> impl
                 data-pricing-health-advice={data.recommendation.as_ref().map_or("compare-goals", |r| r.kind.as_str())}
                 data-surface-role="pricing-next"
             >
-                <h3 id="pricing-health-next" class={Eyebrow}>{p.health_next()}</h3>
+                <h3 id="pricing-health-next" class={Eyebrow {}}>{p.health_next()}</h3>
                 <p class={SubTitle}>{title}</p>
                 <p>{text.join(" ")}</p>
                 match go {

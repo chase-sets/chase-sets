@@ -11,7 +11,7 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
-    heading::{LeadTitle, PageTitle, PartTitle, SubTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
 };
 
 use crate::{
@@ -446,9 +446,9 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
     let chosen_account = sent("create-agreement").map_or_else(|| chosen(&screen.accounts, asked), |s| s.account_id.as_str());
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div>
-                    <p class={Eyebrow}>{t.ct_eyebrow()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.ct_eyebrow()}</p>
                     <h1 class={PageTitle {}}>{t.ct_title()}</h1>
                     <p class={Muted}>{t.ct_description()}</p>
                 </div>
