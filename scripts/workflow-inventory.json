@@ -12926,7 +12926,7 @@
       },
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}"
+        "group": "platform-registry-mutation"
       },
       "jobs": [
         {
@@ -13189,103 +13189,6 @@
             }
           ],
           "secretReferences": []
-        },
-        {
-          "id": "decommission-live-plan",
-          "name": "App Platform Decommission Live Plans",
-          "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''",
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 30,
-          "environment": "${{ github.ref_name == 'main' && 'production' || 'preview' }}",
-          "permissions": {
-            "contents": "read"
-          },
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Prepare Terraform provider cache",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Restore locked Terraform providers",
-              "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Plan retained diagnostic DNS state",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Plan retired staging and production applications",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Summarize and upload decommission plans",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "app-platform-decommission-live-plans",
-                "path": "artifacts/decommission-live-plans/*.txt",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            }
-          ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
         },
         {
           "id": "deploy-production",
@@ -15382,7 +15285,7 @@
           "id": "reconcile-production-marker",
           "name": "Reconcile Production Marker Only",
           "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.decommission_plan_only != true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''",
+          "if": "github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 30,
@@ -15618,7 +15521,7 @@
           "id": "resolve-release",
           "name": "Resolve Release",
           "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' && (inputs.staging_recovery_only == true ||\n inputs.staging_recovery_image_digests != '' ||\n (inputs.decommission_plan_only != true && inputs.reconcile_marker_only != true))",
+          "if": "github.event_name == 'workflow_dispatch' && (inputs.staging_recovery_only == true ||\n inputs.staging_recovery_image_digests != '' ||\n inputs.reconcile_marker_only != true)",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 35,

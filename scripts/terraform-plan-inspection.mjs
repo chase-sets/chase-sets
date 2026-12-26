@@ -771,29 +771,6 @@ async function main(argv) {
     return;
   }
 
-  if (command === "list-destructive-changes") {
-    const [tfplanJsonPath] = args;
-    if (!tfplanJsonPath) {
-      throw new Error("Usage: node ./scripts/terraform-plan-inspection.mjs list-destructive-changes <tfplan-json>");
-    }
-    for (const change of destructiveResourceChanges(readTerraformPlanJson(tfplanJsonPath))) {
-      console.log(change.address);
-    }
-    return;
-  }
-
-  if (command === "fingerprint-destructive-changes") {
-    const [tfplanJsonPath] = args;
-    if (!tfplanJsonPath) {
-      throw new Error(
-        "Usage: node ./scripts/terraform-plan-inspection.mjs fingerprint-destructive-changes <tfplan-json>",
-      );
-    }
-    const changes = destructiveResourceChanges(readTerraformPlanJson(tfplanJsonPath));
-    console.log(destructiveChangesApprovalFingerprint(changes));
-    return;
-  }
-
   if (command === "postgres-cluster-id") {
     const [tfplanPath] = args;
     if (!tfplanPath) {
@@ -810,7 +787,7 @@ async function main(argv) {
   }
 
   throw new Error(
-    "Usage: node ./scripts/terraform-plan-inspection.mjs <assert-no-destructive-changes|assert-staging-preview-pool-only|assert-postgres-major-unchanged|list-destructive-changes|fingerprint-destructive-changes|postgres-cluster-id|summarize-plan>",
+    "Usage: node ./scripts/terraform-plan-inspection.mjs <assert-no-destructive-changes|assert-staging-preview-pool-only|assert-postgres-major-unchanged|postgres-cluster-id|summarize-plan>",
   );
 }
 

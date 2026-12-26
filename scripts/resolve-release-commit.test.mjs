@@ -188,6 +188,25 @@ describe("resolve release commit", () => {
     }
   });
 
+  it("dispatches and reads only inputs that Platform Deploy declares", () => {
+    const source = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
+    const declared = Object.keys(parse(source).on.workflow_dispatch.inputs);
+    // An undeclared input reads as empty, so a guard on one would pass without checking anything.
+    const read = new Set([...source.matchAll(/\binputs\.([a-z_]+)/g)].map(([, name]) => name));
+    expect([...read].filter((name) => !declared.includes(name))).toEqual([]);
+
+    const dispatcher = parse(readFileSync(resolve(".github/workflows/platform-release-candidate.yml"), "utf8"));
+    const { run } = dispatcher.jobs["dispatch-release-candidate"].steps.find(
+      ({ name }) => name === "Dispatch automatic release",
+    );
+    const passed = [...run.matchAll(/--field ([a-z_]+)=/g)].map(([, name]) => name);
+    expect(passed).toEqual(["release_ref", "dispatch_source", "dispatch_run_id", "dispatch_attempt"]);
+    expect(passed.filter((name) => !declared.includes(name))).toEqual([]);
+
+    // The retired App Platform plan ran outside the release group. Undeclared, a dispatch naming it is invalid.
+    expect(declared).not.toContain("decommission_plan_only");
+  });
+
   it("coalesces waiting pushes without cancelling active dispatch or promotion", () => {
     const workflow = readFileSync(resolve(".github/workflows/platform-production.yml"), "utf8");
     const dispatcherWorkflow = readFileSync(resolve(".github/workflows/platform-release-candidate.yml"), "utf8");
@@ -195,10 +214,7 @@ describe("resolve release commit", () => {
     const staging = workflowJob(workflow, "deploy-staging");
     const production = workflowJob(workflow, "deploy-production");
 
-    expect(workflow).toContain(
-      "group: ${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}",
-    );
-    expect(workflow).toContain("cancel-in-progress: false");
+    expect(parse(workflow).concurrency).toEqual({ group: "platform-registry-mutation", "cancel-in-progress": false });
     expect(dispatcherWorkflow).toContain("name: Platform Release Candidate Dispatch");
     expect(parse(dispatcherWorkflow).jobs["dispatch-release-candidate"].concurrency).toEqual({
       group: "platform-release-candidate",

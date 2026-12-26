@@ -1902,7 +1902,6 @@ describe("Platform Deploy staging recovery", () => {
       reconcile_marker_only: true,
       marker_source_run_id: "123",
       marker_source_attempt: "1",
-      decommission_plan_only: true,
       catalog_provider_send_window_enabled: true,
       agent_grant_revocation_activation: "staging",
     }).map(([name, value]) => ({ label: name, override: { [name]: value } })),
@@ -1925,7 +1924,6 @@ describe("Platform Deploy staging recovery", () => {
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(pass ? 0 : 1);
     expect(admitted("reconcile-production-marker", selected)).toBe(false);
-    expect(admitted("decommission-live-plan", selected)).toBe(false);
     if (!pass) {
       const failed = { ...needs, "resolve-release": jobResult("failure"), "build-image": jobResult("skipped") };
       for (const job of [
@@ -2268,15 +2266,12 @@ describe("Platform Deploy staging recovery", () => {
       "resolve-release": jobResult("failure"),
     };
     expect(admitted("notify-production-deploy-incident", inputs, failedResolve)).toBe(true);
-    for (const [input, job] of [
-      ["reconcile_marker_only", "reconcile-production-marker"],
-      ["decommission_plan_only", "decommission-live-plan"],
-    ]) {
-      const mistaken = { ...inputs, [input]: true, staging_recovery_image_digests: digests.join(",") };
+    {
+      const mistaken = { ...inputs, reconcile_marker_only: true, staging_recovery_image_digests: digests.join(",") };
       expect(admitted("resolve-release", mistaken)).toBe(true);
       expect(evalExpression(validation.if, mistaken)).toBe(true);
-      expect(admitted(job, mistaken)).toBe(false);
-      expect(admitted("notify-production-deploy-incident", mistaken, failedResolve), input).toBe(false);
+      expect(admitted("reconcile-production-marker", mistaken)).toBe(false);
+      expect(admitted("notify-production-deploy-incident", mistaken, failedResolve)).toBe(false);
     }
   });
 
@@ -2401,7 +2396,7 @@ describe("Platform Deploy staging recovery", () => {
     }
   });
 
-  it("preserves the default-off deploy, emergency, marker, decommission and CA branches", () => {
+  it("preserves the default-off deploy, emergency, marker and CA branches", () => {
     expect(matrixEnvironments(inputs)).toEqual(["staging", "production"]);
     const omitted = { ...inputs, staging_recovery_only: undefined };
     expect(matrixEnvironments(omitted)).toEqual(["staging", "production"]);
@@ -2418,14 +2413,9 @@ describe("Platform Deploy staging recovery", () => {
       expect(admitted("deploy-production", selected)).toBe(true);
       expect(evalExpression(resolve.steps.find((step) => step.id === "recovery_mode").if, selected)).toBe(true);
     }
-    for (const [input, job] of [
-      ["reconcile_marker_only", "reconcile-production-marker"],
-      ["decommission_plan_only", "decommission-live-plan"],
-    ]) {
-      const selected = { ...inputs, [input]: true };
-      expect(admitted(job, selected)).toBe(true);
-      expect(admitted("resolve-release", selected)).toBe(false);
-    }
+    const markerOnly = { ...inputs, reconcile_marker_only: true };
+    expect(admitted("reconcile-production-marker", markerOnly)).toBe(true);
+    expect(admitted("resolve-release", markerOnly)).toBe(false);
     const noDeploy = { ...needs, "resolve-release": jobResult("success", { deployment_required: "false" }) };
     expect(admitted("reconcile-managed-postgres-ca-staging", inputs, noDeploy)).toBe(true);
     expect(admitted("reconcile-managed-postgres-ca-production", inputs, noDeploy)).toBe(true);
@@ -2930,24 +2920,6 @@ function productionMarketplacePlanFixture({ runtimeProfile, served, publicEnable
     valid,
     changedResources: marketplaceServed ? ['digitalocean_record.app_serving["marketplace"]'] : [],
     launchApprovalChecksRead: publicEnabled,
-  };
-}
-
-function classifyProductionDecommissionState(state, publicEnabled) {
-  const instances = (type, name) =>
-    state.resources
-      .filter((resource) => resource.type === type && resource.name === name)
-      .flatMap((resource) => resource.instances ?? []);
-  const marketplaceRecordPresent = instances("digitalocean_record", "app_serving").some(
-    (instance) => instance.index_key === "marketplace",
-  );
-  const hasCheckoutPool = instances("digitalocean_database_connection_pool", "contexts").some(
-    (instance) => instance.index_key === "checkout",
-  );
-  return {
-    marketplaceServed: marketplaceRecordPresent && !publicEnabled,
-    marketplacePublic: publicEnabled,
-    runtimeProfile: publicEnabled ? "public" : hasCheckoutPool ? "proof" : "landing",
   };
 }
 
@@ -3829,10 +3801,6 @@ describe("DigitalOcean platform configuration", () => {
   it("threads served-marketplace configuration and provider credentials through plan and apply", () => {
     const stagingJob = workflowJob(platformProductionWorkflow, "deploy-staging");
     const productionJob = workflowJob(platformProductionWorkflow, "deploy-production");
-    const decommissionPlan = workflowStep(
-      platformProductionWorkflow,
-      "Plan retired staging and production applications",
-    );
 
     const platformPlanApplySteps = [
       workflowStep(stagingJob, "Terraform plan"),
@@ -3845,7 +3813,7 @@ describe("DigitalOcean platform configuration", () => {
       expect(step).toContain("TF_VAR_production_marketplace_served:");
     }
 
-    for (const step of [...platformPlanApplySteps, decommissionPlan]) {
+    for (const step of platformPlanApplySteps) {
       expect(carriesExactProviderCredentials(step)).toBe(true);
       for (const binding of [
         "TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}",
@@ -3856,7 +3824,6 @@ describe("DigitalOcean platform configuration", () => {
       }
     }
 
-    expect(decommissionPlan).toContain('TF_VAR_production_marketplace_served="$marketplace_served"');
     expect(productionJob).toContain(
       "PRODUCTION_MARKETPLACE_SERVED: ${{ vars.PRODUCTION_MARKETPLACE_SERVED || 'false' }}",
     );
@@ -3913,45 +3880,6 @@ describe("DigitalOcean platform configuration", () => {
     for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
   });
 
-  it("classifies invited marketplace state independently from public launch", () => {
-    const invitedState = {
-      resources: [
-        { type: "digitalocean_record", name: "app_serving", instances: [{ index_key: "marketplace" }] },
-        {
-          type: "digitalocean_database_connection_pool",
-          name: "contexts",
-          instances: [{ index_key: "checkout" }],
-        },
-      ],
-    };
-    expect(classifyProductionDecommissionState(invitedState, false)).toEqual({
-      marketplaceServed: true,
-      marketplacePublic: false,
-      runtimeProfile: "proof",
-    });
-    expect(classifyProductionDecommissionState(invitedState, true)).toEqual({
-      marketplaceServed: false,
-      marketplacePublic: true,
-      runtimeProfile: "public",
-    });
-
-    const decommissionPlan = workflowStep(
-      platformProductionWorkflow,
-      "Plan retired staging and production applications",
-    );
-    expect(decommissionPlan).toContain('marketplace_record_present="$(jq -r');
-    expect(decommissionPlan).toContain('marketplace_public="${PRODUCTION_MARKETPLACE_PUBLIC_ENABLED:-false}"');
-    expect(decommissionPlan).toContain('if [ "$marketplace_public" = "true" ]; then');
-    expect(decommissionPlan).toContain('elif [ "$has_checkout_pool" = "true" ]; then');
-    expect(decommissionPlan).toContain(
-      'if [ "$marketplace_record_present" = "true" ] && [ "$marketplace_public" = "false" ]; then',
-    );
-    expect(decommissionPlan).not.toContain('marketplace_public="$(jq -r');
-    expect(decommissionPlan).not.toMatch(
-      /PRODUCTION_MARKETPLACE_(?:PROMOTION|CHECKOUT|LAUNCH|SUPPORT|FULFILLMENT|TRANSACTIONAL|TAX)/,
-    );
-  });
-
   it("captures served-not-public route and invitation-gate smoke evidence", () => {
     const evidenceInit = workflowStep(
       platformProductionWorkflow,
@@ -4002,21 +3930,6 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformMain).toContain("threshold  = 1");
     expect(environmentDnsVariables).not.toMatch(/app_serving/);
     expect(environmentDnsMain).not.toMatch(/staging_app_alias/);
-  });
-
-  it("keeps decommission planning read-only with the exact owner approval", () => {
-    const decommissionJob = workflowJob(platformProductionWorkflow, "decommission-live-plan");
-    expect(decommissionJob).toContain("landing/staging.tfstate");
-    expect(decommissionJob).toContain("landing/production.tfstate");
-    expect(decommissionJob).toContain("digitalocean_app.platform");
-    expect(decommissionJob).toContain("terraform_data.production_app_platform_parking_preparation[0]");
-    expect(decommissionJob).toContain("terraform_data.production_serving_dns_ttl_preparation[0]");
-    expect(decommissionJob).toContain("sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29");
-    expect(decommissionJob).not.toMatch(/terraform\s+apply/);
-    expect(decommissionJob.match(/show -json .*> "\$plan_json"/g)).toHaveLength(2);
-    expect(decommissionJob.match(/plan_json="\$\{RUNNER_TEMP\}\//g)).toHaveLength(2);
-    expect(decommissionJob).toContain("path: artifacts/decommission-live-plans/*.txt");
-    expect(existsSync(resolve(".github/deployment/production-destructive-change-approved.md"))).toBe(true);
   });
 
   it("requires the active matching approval for the staging delete gate", () => {
@@ -4873,7 +4786,7 @@ console.log("db-prod-1");
 
     expect(platformRegistryCleanupWorkflow).toContain("actions: read");
     expect(platformRegistryCleanupWorkflow).toContain("group: platform-registry-mutation");
-    expect(platformProductionWorkflow).toContain("|| 'platform-registry-mutation' }}");
+    expect(platformProductionWorkflow).toContain("group: platform-registry-mutation");
     expect(platformStagingResetWorkflow).toContain("group: platform-registry-mutation");
     expect(platformStagingResetWorkflow).toContain("group: platform-deploy-staging");
     expect(platformRegistryCleanupWorkflow).toContain("DOCR garbage collection makes the registry read-only");
