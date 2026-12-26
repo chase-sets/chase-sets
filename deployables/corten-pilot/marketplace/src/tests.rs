@@ -22756,6 +22756,7 @@ async fn orders_waiting_for_payment_show_their_address_and_shipping_and_offer_no
             assert!(page.contains("Payable total $638.83"), "{guest} {page}");
             assert!(!html.contains(r#"data-step="delivery""#) && !html.contains(r#"data-step="shipping""#), "{guest} {html}");
             assert!(!page.contains("Edit "), "nothing to open: {guest} {page}");
+            assert!(!page.contains("change anything you need") && !page.contains("Fill in your details"), "{guest} {page}");
             assert!(!page.contains("Update totals") && !page.contains("Totals need refresh"), "{guest} {page}");
             assert!(!page.contains("Back to buy cart"), "the cart no longer holds it: {guest} {page}");
             assert!(html.contains(r#"data-commit="pay""#), "{guest} {html}");

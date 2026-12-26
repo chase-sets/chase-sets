@@ -1722,7 +1722,7 @@ async function checkoutAwaitingPayment(js, theme, forcedColors = "none") {
   await capture(page, "checkout-awaiting-payment-1280", theme, js);
   await page.setViewportSize({ width: 390, height: 844 });
   if (js) await expect(check).toBeHidden();
-  await page.getByLabel("Payment method", { exact: true }).selectOption("bank-account");
+  await page.getByRole("combobox", { name: "Payment method", exact: true }).selectOption("bank-account");
   if (js) {
     await expect(pay).toBeHidden();
     await expect(page.locator("[data-checkout-stale]")).toContainText("You changed how you\u2019ll pay");

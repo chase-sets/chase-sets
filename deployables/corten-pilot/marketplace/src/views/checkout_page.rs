@@ -213,7 +213,8 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                 <div class={HeaderText}>
                     <p class={Eyebrow}>{t.page_secure_checkout()}</p>
                     <h1 class={Title}>{t.page_checkout()}</h1>
-                    if screen.session.payment_id.is_none() && !screen.cancelled {
+                    // Orders waiting for payment take no change, so nothing here invites one.
+                    if screen.session.payment_id.is_none() && !screen.cancelled && !screen.settled {
                         <p class={Muted}>
                             {if screen.offer {
                                 t.page_confirm_shipping_place_purchase_intent()
