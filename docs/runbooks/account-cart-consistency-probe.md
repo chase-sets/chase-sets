@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Use `scripts/account-cart-consistency-probe.mjs` to record release evidence for account cart post-write consistency without storing account, cart, checkout, token, or URL identifiers. The script is intentionally a doc-backed observation probe: the Checkout/runtime owner supplies a redacted observation from a browser smoke, runtime test, or deployed probe, and the script turns it into a stable gate artifact.
+Use `scripts/account-cart-consistency-probe.mjs` to record release evidence for account cart post-write consistency without storing account, cart, checkout, token, or URL identifiers. The script is intentionally a doc-backed observation probe: the Checkout/runtime owner supplies a redacted observation from a browser smoke, runtime test, or deployed probe, and the script turns it into a stable evidence artifact.
 
 The script does not create live cart mutations. Full automation needs account-cart fixture ownership, cleanup, and route selectors from the runtime/UI owner. Until that exists, this artifact is the privacy-safe handoff format for issue #1810 closeout evidence.
 
