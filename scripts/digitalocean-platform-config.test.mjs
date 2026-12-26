@@ -2215,10 +2215,10 @@ describe("Platform Deploy staging recovery", () => {
     expect(admitted("notify-production-deploy-incident", inputs, deferred)).toBe(false);
   });
 
-  it("reports a staging release that ended unapplied without being superseded, or whose record failed", () => {
-    const unapplied = (superseded, record = "success") => ({
+  it("reports a staging release that ended unapplied without being superseded, or with a failed job", () => {
+    const unapplied = (superseded, record = "success", staging = "success") => ({
       ...needs,
-      "deploy-staging": jobResult("success", { deployed: "false", applied: "false", superseded }),
+      "deploy-staging": jobResult(staging, { deployed: "false", applied: "false", superseded }),
       "deploy-production": jobResult("skipped"),
       "record-staging-release-health": jobResult(record),
     });
@@ -2227,6 +2227,7 @@ describe("Platform Deploy staging recovery", () => {
       [unapplied("false"), true],
       [unapplied("true", "failure"), true],
       [unapplied("true", "cancelled"), true],
+      [unapplied("true", "success", "failure"), true],
     ]) {
       expect(admitted("notify-production-deploy-incident", inputs, results)).toBe(reported);
     }
