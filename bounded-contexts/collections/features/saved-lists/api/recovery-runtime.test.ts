@@ -173,8 +173,17 @@ describe("retained-recovery-expiry-fence regression proofs", () => {
     { kind: "existing", listId: "svl_probe" },
     { kind: "existing", listId: "other" },
     { kind: "other", listId: "svl_01K0A000000000000000000001" },
-    { kind: "new", listId: "svl_probe", createCommandId: "slc_create", title: "List" },
-    { kind: "new", listId: "svl_01K0A000000000000000000001", createCommandId: "slc_create" },
+    { kind: "new", listId: "svl_probe", createCommandId: "slc_01K0A000000000000000000001", title: "List" },
+    { kind: "new", listId: "svl_01K0A000000000000000000001", createCommandId: "slc_01K0A000000000000000000001" },
+    { kind: "new", listId: "svl_01K0A000000000000000000001", title: "List" },
+    { kind: "new", listId: "svl_01K0A000000000000000000001", createCommandId: "slc_create", title: "List" },
+    {
+      kind: "new",
+      listId: "svl_01K0A000000000000000000001",
+      createCommandId: "sll_01K0A000000000000000000001",
+      title: "List",
+    },
+    { kind: "new", listId: "svl_01K0A000000000000000000001", createCommandId: `slc_${"0".repeat(300)}`, title: "List" },
   ])("refuses the destination %j before reading an operation", async (destination) => {
     const { service, query } = await expiryHarness(operationRow("prepared"));
     await expect(

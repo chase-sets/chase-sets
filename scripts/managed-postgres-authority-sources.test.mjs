@@ -110,126 +110,10 @@ const discoveryImagePublisherDelta = [
     purpose: "digitalocean-ops",
   },
 ];
-// The read-only Discovery category decode census exports only the Catalog database URL, behind its confirmation job.
-const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-category-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery alert-page decode census exports only the Discovery database URL, behind its confirmation job.
-const discoveryAlertPageDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-alert-page-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery feed-row decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
-const discoveryFeedRowDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-feed-row-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery alert notification decode census exports only the Marketplace database URL, behind its confirmation job.
-const discoveryAlertNotificationDecodeCensusDelta = [
-  "DIGITALOCEAN_ACCESS_TOKEN",
-  "SPACES_ACCESS_ID",
-  "SPACES_SECRET_KEY",
-].map((secretName) => ({
-  file: ".github/workflows/discovery-alert-notification-decode-census.yml",
-  jobId: "census",
-  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-  secretName,
-  purpose: "managed-postgres-boundary",
-}));
-// The read-only support affected-line decode census exports only the Ordering and Payments database URLs, behind its confirmation job.
-const supportAffectedLineDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/support-affected-line-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only platform policy decode census exports only the ten policy-adopting context database URLs, behind its confirmation job.
-const platformPolicyDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/platform-policy-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery market decode census exports only the six market source context database URLs, behind its confirmation job.
-const discoveryMarketDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-market-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery item-detail decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
-const discoveryItemDetailDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-item-detail-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Inventory channel allocation decode census exports only the Inventory database URL, behind its confirmation job.
-const inventoryChannelAllocationDecodeCensusDelta = [
-  "DIGITALOCEAN_ACCESS_TOKEN",
-  "SPACES_ACCESS_ID",
-  "SPACES_SECRET_KEY",
-].map((secretName) => ({
-  file: ".github/workflows/inventory-channel-allocation-decode-census.yml",
-  jobId: "census",
-  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-  secretName,
-  purpose: "managed-postgres-boundary",
-}));
 // The read-only native group census exports only the context database URLs its planned groups read, behind its confirmation job.
 const nativeGroupCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
     file: ".github/workflows/native-group-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery offer-standing decode census exports only the Marketplace and Discovery database URLs, behind its confirmation job.
-const discoveryOfferStandingDecodeCensusDelta = [
-  "DIGITALOCEAN_ACCESS_TOKEN",
-  "SPACES_ACCESS_ID",
-  "SPACES_SECRET_KEY",
-].map((secretName) => ({
-  file: ".github/workflows/discovery-offer-standing-decode-census.yml",
-  jobId: "census",
-  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-  secretName,
-  purpose: "managed-postgres-boundary",
-}));
-// The read-only Discovery picker decode census exports only the Collections database URL, behind its confirmation job.
-const discoveryPickerDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-picker-decode-census.yml",
     jobId: "census",
     stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
     secretName,
@@ -709,33 +593,21 @@ const credentialHealthDelta = [
     purpose: "credential-rotation",
   })),
 ];
-// #10045 delta: the staging cluster add-on dispatch's state-read context step and its step-local DigitalOcean token.
+// #10045 delta: the staging cluster add-on dispatch's step-local DigitalOcean token.
 const stagingClusterAddonsWorkflow = ".github/workflows/platform-staging-cluster-addons.yml";
 const stagingClusterAddonsJob = "apply-staging-cluster-addons";
 const stagingClusterAddonsDelta = [
-  ...[
-    ["DIGITALOCEAN_ACCESS_TOKEN", "digitalocean-ops"],
-    ["SPACES_ACCESS_ID", "spaces-evidence"],
-    ["SPACES_SECRET_KEY", "spaces-evidence"],
-  ].map(([secretName, purpose]) => ({
-    file: stagingClusterAddonsWorkflow,
-    jobId: stagingClusterAddonsJob,
-    stepAnchor: "name:Configure staging Kubernetes context#7",
-    secretName,
-    purpose,
-  })),
-  ...[
-    "name:Probe DigitalOcean token presence#10",
-    "name:Apply staging cluster add-ons#11",
-    "name:Scan evidence for the DigitalOcean token#15",
-  ].map((stepAnchor) => ({
-    file: stagingClusterAddonsWorkflow,
-    jobId: stagingClusterAddonsJob,
-    stepAnchor,
-    secretName: "DIGITALOCEAN_ACCESS_TOKEN",
-    purpose: "digitalocean-ops",
-  })),
-];
+  "name:Configure staging Kubernetes context#6",
+  "name:Probe DigitalOcean token presence#10",
+  "name:Apply staging cluster add-ons#11",
+  "name:Scan evidence for the DigitalOcean token#15",
+].map((stepAnchor) => ({
+  file: stagingClusterAddonsWorkflow,
+  jobId: stagingClusterAddonsJob,
+  stepAnchor,
+  secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+  purpose: "digitalocean-ops",
+}));
 // #9800 reviewed delta: the protected Collections anonymous-owner redaction runner's database boundary grants.
 const collectionsAnonymousOwnerRedactionDelta = [
   "DIGITALOCEAN_ACCESS_TOKEN",
@@ -1063,6 +935,336 @@ function applyRestorePointKeyStepMoves(record) {
   const position = Number(named[2]);
   if (position !== 24 && position < 28) return record;
   return { ...record, stepAnchor: `${named[1]}${position + 1}` };
+}
+
+// The account-cart canary and its evidence upload leave the staging deploy with their grants. Later named steps move up
+// two positions and later uploads one occurrence.
+function removeAccountCartCanary(grants) {
+  const upload = "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a";
+  const removedSteps = ["name:Staging account-cart freshness canary#49", `${upload}#6`];
+  const inJob = (record) => record.file === workflowPath && record.jobId === "deploy-staging";
+  const removed = (record) => inJob(record) && removedSteps.includes(record.stepAnchor);
+  expect(multiset(grants.filter(removed))).toEqual(
+    multiset(
+      removedSteps.flatMap((stepAnchor) =>
+        ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map((secretName) => ({
+          file: workflowPath,
+          jobId: "deploy-staging",
+          stepAnchor,
+          secretName,
+          purpose: "terraform-infra",
+        })),
+      ),
+    ),
+  );
+  return grants
+    .filter((record) => !removed(record))
+    .map((record) => {
+      if (!inJob(record)) return record;
+      const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+      if (named) {
+        const position = Number(named[2]);
+        return position > 50 ? { ...record, stepAnchor: `${named[1]}${position - 2}` } : record;
+      }
+      const occurrence = record.stepAnchor.startsWith(`${upload}#`)
+        ? Number(record.stepAnchor.slice(upload.length + 1))
+        : 0;
+      return occurrence > 6 ? { ...record, stepAnchor: `${upload}#${occurrence - 1}` } : record;
+    });
+}
+
+// Terraform reads its provider variables only to plan or apply, so every other release step drops the three grants
+// behind them. Steps that also hold the AWS_* or DIGITALOCEAN_ACCESS_TOKEN bindings keep those grants.
+const idleTerraformCredentialSteps = [
+  [
+    "decommission-live-plan",
+    "terraform-infra",
+    [
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+      "name:Summarize and upload decommission plans#7",
+    ],
+  ],
+  [
+    "deploy-production",
+    "terraform-infra",
+    [
+      "uses:./.github/actions/setup-pnpm-workspace",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#2",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#4",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#6",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+      "name:Configure Git defaults#1",
+      "name:Check out release commit#3",
+      "name:Record production start#4",
+      "name:Evaluate production release lock#5",
+      "name:Validate production configuration#6",
+      "name:Install dependencies#8",
+      "name:Install staged doctl binary#13",
+      "name:Verify promoted platform runtime image#14",
+      "name:Initialize production environment DNS#15",
+      "name:Validate production environment DNS#16",
+      "name:Terraform init#19",
+      "name:Terraform format#20",
+      "name:Clean up expired restore-point forks#23",
+      "name:Create production database restore point#25",
+      "name:Install Argo Rollouts kubectl plugin for production#26",
+      "name:Install production DOKS ingress and certificate add-ons#27",
+      "name:Capture production rollback target#30",
+      "name:Export production Kubernetes database URLs#34",
+      "name:Evaluate production rollback readiness#37",
+      "name:Deploy production Kubernetes release#38",
+      "name:Capture production Kubernetes deploy diagnostics#39",
+      "name:Verify production DOKS live hosts and certificate#41",
+      "name:Wait for production domains#42",
+      "name:Production post-deploy readiness gate#45",
+      "name:Remove managed Postgres CA#46",
+      "name:Smoke check#47",
+      "name:Stage 1 production canary#48",
+      "name:Promote production Argo Rollouts#49",
+      "name:Abort production Argo Rollouts#52",
+      "name:Capture post-cutover production Kubernetes diagnostics#53",
+      "name:Roll back production Kubernetes release#54",
+      "name:Mark production release#56",
+      "name:Write promoted release handoff#57",
+      "name:Resolve terminal release state#61",
+      "name:Resolve release health metadata#62",
+      "name:Resolve CI retry metadata#63",
+      "name:Classify production deployment failure#64",
+      "name:Write release health summary#65",
+    ],
+  ],
+  [
+    "deploy-production",
+    "managed-postgres-boundary",
+    [
+      "uses:./.github/actions/export-managed-postgres-authority",
+      "uses:./.github/actions/export-managed-postgres-authority#2",
+    ],
+  ],
+  [
+    "deploy-staging",
+    "terraform-infra",
+    [
+      "uses:./.github/actions/setup-pnpm-workspace",
+      "uses:actions/cache@caa296126883cff596d87d8935842f9db880ef25#2",
+      "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#2",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#3",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#4",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#5",
+      "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a#7",
+      "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
+      "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+      "name:Record staging start#1",
+      "name:Configure Git defaults#2",
+      "name:Check out release commit#4",
+      "name:Validate staging configuration#5",
+      "name:Install dependencies#7",
+      "name:Package staged doctl binary#12",
+      "name:Terraform init staging environment DNS#14",
+      "name:Terraform format staging environment DNS#15",
+      "name:Terraform validate staging environment DNS#16",
+      "name:Activate immutable release before staging mutation#17",
+      "name:Verify immutable active release image#19",
+      "name:Terraform init#20",
+      "name:Terraform format#21",
+      "name:Install Argo Rollouts kubectl plugin for staging#30",
+      "name:Install Argo Rollouts controller and CRDs for staging#31",
+      "name:Export staging Kubernetes database URLs#32",
+      "name:Deploy staging Kubernetes release#36",
+      "name:Capture staging Kubernetes deploy diagnostics#37",
+      "name:Wait for staging ingress URLs#39",
+      "name:Dispatch advisory staging evidence#40",
+      "name:Smoke check#41",
+      "name:Resolve Playwright Chromium version#42",
+      "name:Await staging projection convergence#45",
+      "name:Staging Buy Now freshness probes#46",
+      "name:Staging Stripe money smoke#49",
+      "name:Promote staging Argo Rollouts#50",
+      "name:Abort staging Argo Rollouts#51",
+      "name:Classify staging deployment failure#55",
+      "name:Mark staging applied#57",
+      "name:Record staging completion#58",
+    ],
+  ],
+  ["deploy-staging", "managed-postgres-boundary", ["uses:./.github/actions/export-managed-postgres-authority"]],
+  [
+    "reconcile-managed-postgres-ca-production",
+    "terraform-infra",
+    ["name:Configure managed Postgres CA reconciliation Kubernetes context#8"],
+  ],
+  [
+    "reconcile-managed-postgres-ca-production",
+    "managed-postgres-boundary",
+    ["uses:./.github/actions/export-managed-postgres-authority"],
+  ],
+  [
+    "reconcile-managed-postgres-ca-staging",
+    "managed-postgres-boundary",
+    ["uses:./.github/actions/export-managed-postgres-authority"],
+  ],
+];
+// The runtime secret steps pass the Spaces pair on by name and never the token.
+const idleTerraformTokenSteps = [
+  ["deploy-staging", "name:Apply staging Kubernetes runtime secrets#33"],
+  ["deploy-production", "name:Apply production Kubernetes runtime secrets#35"],
+];
+function removeIdleTerraformCredentials(grants) {
+  const secrets = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"];
+  const removals = [
+    ...idleTerraformCredentialSteps.flatMap(([jobId, purpose, stepAnchors]) =>
+      stepAnchors.flatMap((stepAnchor) => secrets.map((secretName) => ({ jobId, stepAnchor, secretName, purpose }))),
+    ),
+    ...idleTerraformTokenSteps.map(([jobId, stepAnchor]) => ({
+      jobId,
+      stepAnchor,
+      secretName: "DIGITALOCEAN_ACCESS_TOKEN",
+      purpose: "terraform-infra",
+    })),
+  ];
+  const current = [...grants];
+  for (const record of removals) {
+    const removal = multiset([{ file: workflowPath, ...record }])[0];
+    const index = current.findIndex((candidate) => multiset([candidate])[0] === removal);
+    expect(index, removal).toBeGreaterThanOrEqual(0);
+    current.splice(index, 1);
+  }
+  return current;
+}
+
+// These jobs ask DigitalOcean for the staging cluster instead of reading Terraform state, so only the lookup and the
+// steps in `keeps` still receive a provider credential. A job without listed moves drops Terraform before its first
+// named step here, so each of them moves up one.
+const stagingClusterLookups = new Map(
+  [
+    [
+      "platform-preview-cleanup",
+      "discover-preview-cleanup",
+      "Configure staging Kubernetes context for preview sweep#7",
+    ],
+    ["platform-preview-cleanup", "discover-stale-verification", "Configure verification sweep Kubernetes context#4"],
+    ["platform-preview-cleanup", "destroy-stale-verification", "Configure verification cleanup Kubernetes context#5"],
+    ["platform-preview-cleanup", "discover-stale-gate", "Configure gate sweep Kubernetes context#4"],
+    ["platform-preview-cleanup", "destroy-stale-gate", "Configure gate cleanup Kubernetes context#5"],
+    ["platform-preview-cleanup", idleDraftRetirementJob, idleDraftRetirementContextStep.replace("name:", "")],
+    ["platform-preview-pool-census", "census", "Configure staging Kubernetes context (read-only)#5"],
+    ["platform-preview-wildcard-tls", previewWildcardJob, "Configure staging Kubernetes context#5"],
+    ["platform-staging-helm-recovery", "staging-helm-recovery", "Configure staging Kubernetes context#6"],
+    ["platform-staging-rollback-drill", "staging-rollback-drill", "Configure staging Kubernetes context#6"],
+    ["platform-staging-evidence-window", "staging-evidence-window", "Configure staging Kubernetes context#7", {}],
+    [
+      "platform-staging-evidence-window-cleanup",
+      "evidence-window-cleanup",
+      "Configure staging Kubernetes context#6",
+      {},
+    ],
+    ["platform-preview-cleanup-worker", "destroy-preview", "Configure preview Kubernetes context#7", {}],
+    // The drills look the cluster up before they check out the release under test.
+    [
+      "platform-staging-bootstrap-hook-drill",
+      "staging-bootstrap-hook-drill",
+      "Configure staging Kubernetes context#7",
+      { "name:Configure staging Kubernetes context#7": "name:Configure staging Kubernetes context#4" },
+    ],
+    [
+      "platform-staging-wake-drills",
+      "staging-wake-drill",
+      "Configure staging Kubernetes context#9",
+      {
+        "name:Configure staging Kubernetes context#9": "name:Configure staging Kubernetes context#4",
+        "name:Resolve staging drill domains#8": "name:Resolve staging drill domains#9",
+      },
+    ],
+    // So does the advisory, whose wait for admission keeps the old step's place.
+    [
+      "platform-staging-advisory-evidence",
+      "staging-advisory-evidence",
+      "Configure staging Kubernetes context#8",
+      {
+        "name:Configure staging Kubernetes context#8": "name:Configure staging Kubernetes context#3",
+        "name:Terraform init staging platform#7": "name:Terraform init staging platform#8",
+        "name:Seed staging Kubernetes scenario data#9": "name:Seed staging Kubernetes scenario data#10",
+        "name:Staging marketplace critical flows#14": "name:Staging marketplace critical flows#15",
+      },
+    ],
+    [
+      "platform-pr",
+      "preview-deploy-smoke",
+      "Configure preview Kubernetes context#10",
+      {
+        "name:Build and push platform image#9": "name:Build and push platform image#8",
+        "name:Configure preview Kubernetes context#10": "name:Configure preview Kubernetes context#9",
+        "name:Apply preview Kubernetes runtime secrets#13": "name:Apply preview Kubernetes runtime secrets#12",
+        "name:Smoke check#19": "name:Smoke check#18",
+        "name:Stripe money smoke#20": "name:Stripe money smoke#19",
+      },
+    ],
+    ["platform-ephemeral-verification", "verify-release", "Configure verification Kubernetes context#10"],
+    // The release jobs still run Terraform, so only their lookup steps give credentials up.
+    [
+      "platform-production",
+      "reconcile-managed-postgres-ca-staging",
+      "Configure managed Postgres CA reconciliation Kubernetes context#7",
+      {},
+      true,
+    ],
+    ["platform-production", "deploy-staging", "Configure staging Kubernetes context#27", {}, true],
+  ].map(([workflow, jobId, step, moved, onlyLookup = false]) => [
+    `.github/workflows/${workflow}.yml#${jobId}`,
+    { step: `name:${step}`, moved, onlyLookup },
+  ]),
+);
+const stagingClusterLookupKeeps = new Set([
+  "name:Resolve cleanup targets#8",
+  "name:Converge staging preview DNS-01 token and renewal#6",
+  "name:Delete preview DNS records#9",
+  "name:Import live preview database cluster into cleanup state#13",
+  "name:Terraform destroy#14",
+  "name:Retire empty preview Terraform state#15",
+  "name:Resolve staging drill domains#8",
+  "name:Resolve staging smoke domains#8",
+  "name:Terraform init staging platform#7",
+  "name:Seed staging Kubernetes scenario data#9",
+  "name:Staging marketplace critical flows#14",
+  "name:Validate preview configuration#3",
+  "name:Build and push platform image#9",
+  "name:Apply preview Kubernetes runtime secrets#13",
+  "name:Apply verification Kubernetes runtime secrets#14",
+  "uses:./.github/actions/export-managed-postgres-authority",
+]);
+
+function movedStagingClusterStep(stepAnchor, moved) {
+  if (moved) return moved[stepAnchor] ?? stepAnchor;
+  if (!stepAnchor.startsWith("name:")) return stepAnchor;
+  return stepAnchor.replace(/\d+$/, (position) => String(Number(position) - 1));
+}
+
+function applyStagingClusterLookups(grants) {
+  const granted = new Set();
+  return grants.flatMap((record) => {
+    const job = `${record.file}#${record.jobId}`;
+    const lookup = stagingClusterLookups.get(job);
+    if (!lookup || record.stepAnchor === "job") return [record];
+    const moved = { ...record, stepAnchor: movedStagingClusterStep(record.stepAnchor, lookup.moved) };
+    if (!["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].includes(record.secretName)) {
+      return [moved];
+    }
+    if (lookup.onlyLookup && record.stepAnchor !== lookup.step) return [moved];
+    if (record.stepAnchor === lookup.step || record.stepAnchor.startsWith("uses:digitalocean/action-doctl@")) {
+      const step = `${job}#${record.stepAnchor}`;
+      if (record.secretName !== "DIGITALOCEAN_ACCESS_TOKEN" || granted.has(step)) return [];
+      granted.add(step);
+    } else if (!stagingClusterLookupKeeps.has(record.stepAnchor)) {
+      return [];
+    }
+    return [moved];
+  });
 }
 
 function movePreviewCleanupWorker(record) {
@@ -1621,17 +1823,6 @@ describe("managed Postgres authority source generator", () => {
         .concat(postgresConvergencePreflightDelta)
         .concat(discoveryImagePublisherDelta)
         .map(applyKedaManagedPostgresCaStepInsertions)
-        .concat(discoveryCategoryDecodeCensusDelta)
-        .concat(discoveryPickerDecodeCensusDelta)
-        .concat(discoveryItemDetailDecodeCensusDelta)
-        .concat(inventoryChannelAllocationDecodeCensusDelta)
-        .concat(discoveryFeedRowDecodeCensusDelta)
-        .concat(discoveryAlertPageDecodeCensusDelta)
-        .concat(discoveryOfferStandingDecodeCensusDelta)
-        .concat(discoveryAlertNotificationDecodeCensusDelta)
-        .concat(supportAffectedLineDecodeCensusDelta)
-        .concat(platformPolicyDecodeCensusDelta)
-        .concat(discoveryMarketDecodeCensusDelta)
         .concat(nativeGroupCensusDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
@@ -1640,10 +1831,14 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = applyErroredStateStorage(removeDeploymentBuilders(expected.grants))
-      .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
-      .map(moveReviewedPreviewCleanupAnchors)
-      .map(applyRestorePointKeyStepMoves);
+    expected.grants = removeIdleTerraformCredentials(
+      applyStagingClusterLookups(
+        removeAccountCartCanary(applyErroredStateStorage(removeDeploymentBuilders(expected.grants))),
+      )
+        .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
+        .map(moveReviewedPreviewCleanupAnchors)
+        .map(applyRestorePointKeyStepMoves),
+    );
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
     expect(generated.grants.filter(isCatalogKeyring)).toEqual([]);

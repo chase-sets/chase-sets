@@ -576,6 +576,70 @@ describe("Channel Fulfillment Record committed authority", () => {
     expect(await documents()).toMatchObject({ packageCount: 1, omittedCount: 0, packages: [slip] });
   });
 
+  it("counts the orders and shipments a seller still has to ship", async () => {
+    const order = (providerKey: "tcgplayer" | "ebay", externalOrderReference: string) => ({
+      providerKey,
+      connectionId: "con_1",
+      externalOrderReference,
+    });
+    const shipped = order("tcgplayer", "shipped");
+    const { unshippedOrders } = fulfillment.createServices(pool, {
+      ...ports(),
+      channelUnshippedOrderResolver: async (account) =>
+        account === accepted.accountId ? [order("tcgplayer", "waiting"), shipped, order("ebay", "waiting")] : [],
+    }).channelFulfillment;
+    const recordId = channelFulfillmentRecordId({ ...shipped, accountId: accepted.accountId });
+    await createPostgresEventStore({ pool }).appendToStream({
+      streamId: `fulfillment.channel-fulfillment-record-${recordId}`,
+      expectedVersion: "no_stream",
+      wakeSourceContextName: "fulfillment",
+      context: {
+        tenantId: "tnt_channels_worker",
+        audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
+      } as never,
+      events: [
+        recordDispatchedEvent({
+          recordId,
+          sellerAccountId: accepted.accountId,
+          packageId: recordId,
+          labelReference: "lbl_1",
+          trackingIdentifier: null,
+          dispatchedAt: "2026-12-22T10:00:00.000Z",
+        }),
+      ],
+    });
+    const shipments: readonly (readonly [string, string, string | null])[] = [
+      [accepted.accountId, "awaiting-package", null],
+      [accepted.accountId, "packing", null],
+      [accepted.accountId, "awaiting-label", null],
+      [accepted.accountId, "label-attached", null],
+      [accepted.accountId, "exception", null],
+      [accepted.accountId, "exception", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "dispatched", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "delivered", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "returned", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "cancelled", null],
+      ["acc_other", "awaiting-package", null],
+    ];
+    for (const [index, [seller, status, dispatchedAt]] of shipments.entries())
+      await pool.query(
+        `INSERT INTO fulfillment_shipment_pages (
+           shipment_id, tenant_id, order_id, buyer_account_id, seller_account_id, shipping_option,
+           display_reference, status, package_status, dispatched_at, created_at, updated_at
+         ) VALUES ($1, 'tnt_1', $1, 'acc_buyer', $2, 'standard', $1, $3, 'awaiting-package', $4, now(), now())`,
+        [`shp_${index}`, seller, status, dispatchedAt],
+      );
+    expect(await unshippedOrders(accepted.accountId)).toEqual({
+      channels: [
+        { providerKey: "ebay", orders: 1 },
+        { providerKey: "tcgplayer", orders: 1 },
+      ],
+      shipments: 5,
+    });
+    expect(await unshippedOrders("acc_other")).toEqual({ channels: [], shipments: 1 });
+    expect(await unshippedOrders("acc_none")).toEqual({ channels: [], shipments: 0 });
+  });
+
   it("lists a batch confirmed in parts while a package in any part is still open", async () => {
     const { observationHandlers } = fulfillment.createServices(pool, ports()).channelFulfillment;
     const type = "channels.order-fulfillment-observation.accepted";

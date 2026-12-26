@@ -25,6 +25,7 @@ import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-se
 import {
   createNoopPostageProviderWebhookGateway,
   PostageLabelProviderError,
+  type BoughtLabelReference,
   type PostageAddress,
   type PostageLabelProvider,
   type PostageOperationSubjectKind,
@@ -126,7 +127,14 @@ const refusedBeforeBuying = "refused-before-buying";
 const providerNotPurchased = "provider-not-purchased";
 const postageAccountChanged = "postage-account-changed";
 const unboughtReasons: ReadonlySet<string> = new Set([refusedBeforeBuying, providerNotPurchased]);
+const labelOfAnotherAccount =
+  "We changed postage accounts after this label was bought, so it can't be voided here. Contact support to void it.";
+const voidOfAnotherAccount =
+  "We changed postage accounts after this label was bought, so we can't check its refund here. Contact support before you use the label.";
 const labelNotNeeded = "This shipment no longer needs the label from this purchase. You were not charged for it.";
+const labelUninsured = "label-uninsured";
+const labelUninsuredMessage =
+  "The carrier sold this label without the insurance this shipment needs, so we didn't use it and will ask for a refund. You weren't charged for it. You can buy a new label. If this happens again, contact support.";
 
 type ShipmentRuntimeDeps = Readonly<{
   eventStore: EventStore;
@@ -273,7 +281,8 @@ export type FulfillmentShipmentServices = Readonly<{
     params: Readonly<{
       shipmentId: string;
       sellerAccountId: string;
-      serviceLevel: string;
+      /** Left out, the package decides: First for a letter or flat, Ground Advantage for a parcel. */
+      serviceLevel?: string | null;
       sender?: PostageAddress | null;
       recipient?: PostageAddress | null;
       overrideReason?: string | null;
@@ -529,7 +538,7 @@ async function findSubjectForPostageProviderEvent(
          NULL::text AS matched_void_operation_id,
          NULL::text AS matched_void_operation_status,
          NULL::integer AS matched_void_operation_lifecycle_generation,
-         NULL::timestamptz AS matched_void_operation_updated_at,
+         NULL::text AS matched_void_operation_updated_at,
          CASE WHEN $3::boolean THEN 1 ELSE 0 END AS match_priority,
          page.updated_at
        FROM fulfillment_shipment_pages AS page
@@ -568,7 +577,11 @@ async function findSubjectForPostageProviderEvent(
          operation.operation_id AS matched_void_operation_id,
          operation.status AS matched_void_operation_status,
          operation.lifecycle_generation AS matched_void_operation_lifecycle_generation,
-         operation.updated_at AS matched_void_operation_updated_at,
+         -- As text to the microsecond: a time read as a date loses the last three digits, and the
+         -- void is then not found again when a step that stamps it with now() touched it last.
+         to_char(
+           operation.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+         ) AS matched_void_operation_updated_at,
          0 AS match_priority,
          operation.updated_at
        FROM fulfillment_postage_label_operations AS operation
@@ -617,7 +630,7 @@ async function findSubjectForPostageProviderEvent(
          NULL::text AS matched_void_operation_id,
          NULL::text AS matched_void_operation_status,
          NULL::integer AS matched_void_operation_lifecycle_generation,
-         NULL::timestamptz AS matched_void_operation_updated_at,
+         NULL::text AS matched_void_operation_updated_at,
          0 AS match_priority,
          operation.updated_at
        FROM fulfillment_postage_label_operations AS operation
@@ -933,8 +946,17 @@ async function applyPostageProviderRefundEvent(
     return "recorded";
   }
 
-  // The shipment never had this label, so only the void itself learns what became of it.
-  if (shipment.matched_void_operation_kind === "orphan-label-void") {
+  const postageProviderLabelId = shipment.refund_postage_provider_label_id?.trim() || null;
+  // The seller's void never heard the carrier answer, so the shipment still shows the label as bought.
+  const voidUnrecorded =
+    shipment.matched_void_operation_kind === "void-label" &&
+    shipment.label_status === "purchased" &&
+    postageProviderLabelId !== null &&
+    shipment.postage_provider_label_id === postageProviderLabelId;
+  const unusedLabel = shipment.matched_void_operation_kind === "orphan-label-void";
+
+  // The shipment never had this label, or left with it since, so only the void itself learns what became of it.
+  if (unusedLabel || (voidUnrecorded && shipment.status !== "label-attached")) {
     const known = normalizeProviderRefundStatus(shipment.matched_void_operation_refund_status);
     if (known === refundStatus) return "terminal-refund-status-ignored";
     if (known) throw new ShipmentLabelRefundTerminalConflictError();
@@ -942,7 +964,6 @@ async function applyPostageProviderRefundEvent(
     return refundStatus === "refunded" ? "refund-refunded" : "refund-rejected";
   }
 
-  const postageProviderLabelId = shipment.refund_postage_provider_label_id?.trim() || null;
   if (!postageProviderLabelId) {
     throw new ShipmentHistoryPoisonedError("postage-refund-original-label-missing");
   }
@@ -954,13 +975,21 @@ async function applyPostageProviderRefundEvent(
 
   const result = await commandHandler({
     streamId: `fulfillment.shipment-${shipment.shipment_id}`,
-    command: {
-      type: "RecordShipmentLabelRefundStatus",
-      postageProviderLabelId,
-      refundStatus,
-      refundReference: event.providerObjectReference,
-      resolvedAt: event.occurredAt,
-    },
+    command: voidUnrecorded
+      ? {
+          type: "VoidShipmentLabel",
+          postageProviderLabelId,
+          refundStatus,
+          refundReference: event.providerObjectReference,
+          voidedAt: event.occurredAt,
+        }
+      : {
+          type: "RecordShipmentLabelRefundStatus",
+          postageProviderLabelId,
+          refundStatus,
+          refundReference: event.providerObjectReference,
+          resolvedAt: event.occurredAt,
+        },
     context,
   });
 
@@ -1096,6 +1125,11 @@ function postageLabelFailureErrorCode(error: unknown) {
 
 function isLetterMailServiceLevel(serviceLevel: string) {
   return ["first", "letter", "usps_first", "usps_first_class_mail"].includes(serviceLevel.trim().toLowerCase());
+}
+
+/** USPS sells Ground Advantage for packages only. */
+function defaultUspsServiceLevel(pkg: PostagePackage) {
+  return pkg.mailpieceClass === "letter" || pkg.mailpieceClass === "flat" ? "First" : "USPS_GROUND_ADVANTAGE";
 }
 
 function assertPostagePolicyCompliance(
@@ -1411,6 +1445,10 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       return new FulfillmentDomainError(`Postage label ${action} outcome is ambiguous; reconciliation is required.`);
     }
     if (operation.closed_reason === "label-voided") return new FulfillmentDomainError(labelNotNeeded);
+    if (operation.closed_reason === labelUninsured) return new FulfillmentDomainError(labelUninsuredMessage);
+    if (action === "void" && operation.closed_reason === postageAccountChanged) {
+      return new FulfillmentDomainError(voidOfAnotherAccount);
+    }
     if (operation.status === "failed-safe" && unboughtReasons.has(operation.closed_reason ?? "")) {
       return new FulfillmentDomainError("The carrier sold no label for this purchase. Start a new one.");
     }
@@ -1846,6 +1884,58 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     return error instanceof PostageLabelProviderError && error.nothingBought ? error : null;
   }
 
+  /** The label a purchase bought without the insurance it asked for, or null when the error names none. */
+  function uninsuredBoughtLabel(error: unknown) {
+    return error instanceof PostageLabelProviderError && error.capability === "insurance" ? error.boughtLabel : null;
+  }
+
+  /**
+   * Ends a purchase whose label came without the insurance asked for. The label is never used: the
+   * purchase closes and, in the same statement, the label gets the one void it can have, so no stop
+   * in between leaves it bought and unclaimed. The shipment keeps the reason and can have another
+   * label. False when the claim lapsed first and nothing changed.
+   */
+  async function giveBackUninsuredLabel(
+    claim: ClaimedPostageOperation,
+    from: "invoking" | "ambiguous",
+    label: BoughtLabelReference,
+    context: EventStoreContext,
+  ) {
+    const unused = await voidUnusedPurchasedLabel(deps.db, {
+      claim,
+      from,
+      closedReason: labelUninsured,
+      request: { purchaseOperationId: claim.operation_id, ...label },
+    });
+    if (!unused) return false;
+    // The platform bears a refund the carrier refuses, so an operator must see when this keeps happening.
+    console.warn("A label was sold without the insurance asked for.", {
+      shipmentId: claim.subject_id,
+      operationId: claim.operation_id,
+      providerShipmentId: label.providerShipmentId,
+    });
+    try {
+      await commandHandler({
+        streamId: `fulfillment.shipment-${claim.subject_id}`,
+        command: {
+          type: "RecordShipmentLabelPurchaseFailed",
+          postageProviderName: claim.provider_name,
+          postageProviderMode: claim.provider_mode,
+          errorCode: "postage_label_uninsured",
+          errorMessage: labelUninsuredMessage,
+          failedAt: new Date().toISOString(),
+        },
+        context,
+      });
+    } catch (error) {
+      // A shipment that no longer waits for a label has no use for the reason.
+      if (!(error instanceof FulfillmentDomainError)) throw error;
+    }
+    // While the carrier cannot be asked the void stays open, and the reconciliation asks.
+    await settleUnusedLabelVoid(unused).catch(() => undefined);
+    return true;
+  }
+
   /**
    * Finds out what became of a purchase whose answer never came, by asking the carrier for the label
    * bought with its key. It never buys: a label found is attached, or voided when the shipment no
@@ -1862,10 +1952,20 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       return "ambiguous";
     }
     const { insuranceAmount } = postageOperationRequestRecord(operation);
-    const label = await postageLabelProvider.recoverPurchasedUspsLabel({
-      idempotencyKey: operation.provider_idempotency_key,
-      insuranceAmount: typeof insuranceAmount === "string" ? insuranceAmount : null,
-    });
+    let label: PurchasedPostageLabel | null;
+    try {
+      label = await postageLabelProvider.recoverPurchasedUspsLabel({
+        idempotencyKey: operation.provider_idempotency_key,
+        insuranceAmount: typeof insuranceAmount === "string" ? insuranceAmount : null,
+      });
+    } catch (error) {
+      const uninsured = uninsuredBoughtLabel(error);
+      if (!uninsured) throw error;
+      const found = await claimAmbiguousPostageOperation(deps.db, operation);
+      if (!found) return "pending";
+      const context = systemContextForOperation(operation);
+      return (await giveBackUninsuredLabel(found, "ambiguous", uninsured, context)) ? "closed" : "pending";
+    }
     if (!label && Date.now() - new Date(operation.updated_at).getTime() < unknownPurchaseWaitMs) return "ambiguous";
     const claim = await claimAmbiguousPostageOperation(deps.db, operation);
     if (!claim) return "pending";
@@ -1894,6 +1994,65 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     });
     if (!succeeded) return "pending";
     return finalizeAuthoritativePostageOperation(succeeded, succeeded as never);
+  }
+
+  /**
+   * Finds out what became of a seller's void whose answer never came. The provider reads how the
+   * refund stands before it asks, so the carrier is asked once however the first request ended.
+   * A shipment that left with the label since keeps it, and the carrier is not asked. Another
+   * account can do neither, so it leaves the void alone until its own is clearly gone, then closes
+   * it: nobody will hear of that refund here, and the seller is told to ask support.
+   */
+  async function settleUnknownVoid(operation: PostageOperationAuthority) {
+    const accountChanged = fromAnotherPostageAccount(operation);
+    if (accountChanged && Date.now() - new Date(operation.updated_at).getTime() < replacedAccountWaitMs) {
+      return "ambiguous";
+    }
+    if (!accountChanged && !postageLabelProvider.refundUspsShipment) return "ambiguous";
+    const claim = await claimAmbiguousPostageOperation(deps.db, operation);
+    if (!claim) return "pending";
+    const { state } = await repository.load(`fulfillment.shipment-${claim.subject_id}`);
+    // The carrier's own message may have put the answer on the shipment already.
+    const recorded = state.labelStatus === "voided" || state.labelStatus === "void-rejected";
+    const refusal = recorded && !accountChanged ? null : staleReservationRefusal(claim, state);
+    if (refusal || !postageLabelProvider.refundUspsShipment) {
+      const closed = await transitionPostageOperation(deps.db, {
+        claim,
+        from: "ambiguous",
+        to: "failed-safe",
+        closedReason: refusal ?? postageAccountChanged,
+        completedAt: new Date().toISOString(),
+      });
+      return closed ? "closed" : "pending";
+    }
+    const request = postageOperationRequestRecord(claim);
+    let refund: UspsShipmentRefund;
+    try {
+      refund = await postageLabelProvider.refundUspsShipment({
+        providerShipmentId: String(request.providerShipmentId),
+      });
+    } catch (error) {
+      await releasePostageOperationClaim(deps.db, claim);
+      throw error;
+    }
+    const answered = await transitionPostageOperation(deps.db, {
+      claim,
+      from: "ambiguous",
+      to: "provider-succeeded",
+      providerInvoked: true,
+      providerShipmentId: String(request.providerShipmentId),
+      providerLabelId: String(request.providerLabelId),
+      trackingIdentifier: String(request.trackingIdentifier),
+      providerResult: {
+        providerName: claim.provider_name,
+        providerMode: claim.provider_mode,
+        refundReference: refund.refundReference,
+        refundStatus: refund.status,
+        voidedAt: new Date().toISOString(),
+      },
+    });
+    if (!answered) return "pending";
+    return finalizeAuthoritativePostageOperation(answered, answered as never);
   }
 
   async function invokeReservedPostageOperation(operation: PostageOperationAuthority, state: FulfillmentShipmentState) {
@@ -1967,6 +2126,13 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           { reason: refusedBeforeBuying, errorCode: unbought.name, message: unbought.message },
           systemContextForOperation(operation),
         ))
+      ) {
+        return null;
+      }
+      const uninsured = operation.operation_kind === "purchase-usps-label" ? uninsuredBoughtLabel(error) : null;
+      if (
+        uninsured &&
+        (await giveBackUninsuredLabel(claim, "invoking", uninsured, systemContextForOperation(operation)))
       ) {
         return null;
       }
@@ -2546,11 +2712,12 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       const sender = postageAddressFromSnapshot(submittedSender);
       const recipient = postageAddressFromSnapshot(submittedRecipient);
       const labelPackage = params.package ?? postagePackageFromShippingPlan(shipment.shipping_plan_snapshot);
+      const serviceLevel = params.serviceLevel ?? defaultUspsServiceLevel(labelPackage);
       const deliveryConfirmation = postageDeliveryConfirmationFromShippingPlan(shipment.shipping_plan_snapshot);
       const insuranceAmount = postageInsuranceAmountFromShippingPlan(shipment.shipping_plan_snapshot);
       const labelSize = postageLabelSizeFromPackage(labelPackage);
       try {
-        assertPostagePolicyCompliance(shipment.shipping_plan_snapshot, labelPackage, params.serviceLevel);
+        assertPostagePolicyCompliance(shipment.shipping_plan_snapshot, labelPackage, serviceLevel);
       } catch (error) {
         await commandHandler({
           streamId: `fulfillment.shipment-${params.shipmentId}`,
@@ -2569,7 +2736,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       const authoritativeRequest = postageLabelOperationRequest({
         subjectKind: "shipment",
         subjectId: params.shipmentId,
-        serviceLevel: params.serviceLevel,
+        serviceLevel,
         deliveryConfirmation,
         insuranceAmount,
         labelSize,
@@ -2712,7 +2879,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             subjectKind: "shipment",
             subjectId: params.shipmentId,
             idempotencyKey: operation.provider_idempotency_key!,
-            serviceLevel: params.serviceLevel,
+            serviceLevel,
             deliveryConfirmation,
             insuranceAmount,
             labelSize,
@@ -2732,6 +2899,10 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             ))
           ) {
             throw new FulfillmentDomainError(unbought.message);
+          }
+          const uninsured = uninsuredBoughtLabel(error);
+          if (uninsured && (await giveBackUninsuredLabel(claim, "invoking", uninsured, context))) {
+            throw new FulfillmentDomainError(labelUninsuredMessage);
           }
           await transitionPostageOperation(deps.db, {
             claim,
@@ -2811,7 +2982,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         request: postageLabelOperationRequest({
           subjectKind: "shipment",
           subjectId: params.shipmentId,
-          serviceLevel: params.serviceLevel,
+          serviceLevel,
           deliveryConfirmation,
           insuranceAmount,
           labelSize,
@@ -2871,7 +3042,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           subjectKind: "shipment",
           subjectId: params.shipmentId,
           idempotencyKey: operationKey,
-          serviceLevel: params.serviceLevel,
+          serviceLevel,
           deliveryConfirmation,
           insuranceAmount,
           labelSize,
@@ -2948,7 +3119,10 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           if (!claim) return { outcome: "pending" };
           return { outcome: await finalizeAuthoritativePostageOperation(claim, claim) };
         }
-        if (operation.status === "ambiguous") return { outcome: await settleUnknownPurchase(operation) };
+        if (operation.status === "ambiguous") {
+          const settle = operation.operation_kind === "void-label" ? settleUnknownVoid : settleUnknownPurchase;
+          return { outcome: await settle(operation) };
+        }
         return { outcome: "effect-applied" };
       } catch (error) {
         if (error instanceof ShipmentHistoryPoisonedError) {
@@ -3063,6 +3237,13 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         refundStatus: "submitted",
         voidedAt: voidRequestedAt,
       });
+      // The configured account knows nothing of the label, so its answer would never settle the void.
+      const boughtElsewhere =
+        shipment.postage_provider_name &&
+        shipment.postage_provider_mode &&
+        (shipment.postage_provider_name !== postageLabelProvider.providerName ||
+          shipment.postage_provider_mode !== postageLabelProvider.providerMode);
+      if (boughtElsewhere && !params.mutationAttemptId) throw new FulfillmentDomainError(labelOfAnotherAccount);
       if (params.mutationAttemptId) {
         const tenantId = String(context.tenantId);
         assertCompleteHistoryTenant(loaded.storedEvents, tenantId);
@@ -3072,6 +3253,17 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           subjectKind: "shipment",
           key: params.mutationAttemptId,
         });
+        // A repeat of a void made before the change still gets that void's answer.
+        const repeated =
+          boughtElsewhere &&
+          (await findPostageOperationByDigest(deps.db, {
+            tenantId,
+            sellerAccountId: params.sellerAccountId,
+            subjectKind: "shipment",
+            subjectId: params.shipmentId,
+            keyDigest,
+          }));
+        if (boughtElsewhere && !repeated) throw new FulfillmentDomainError(labelOfAnotherAccount);
         const targetKey = `void:${params.shipmentId}:${shipment.postage_provider_label_id}`;
         const request = {
           providerShipmentId: shipment.postage_provider_shipment_id,

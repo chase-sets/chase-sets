@@ -233,6 +233,22 @@ pub fn beyond(shown: usize, total: Option<u64>) -> Option<u64> {
     total.filter(|total| *total > shown as u64)
 }
 
+/// What a seller still has to ship (Fulfillment's `UnshippedOrders`): counts only.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct Unshipped {
+    /// Each channel with orders to ship.
+    pub channels: Vec<ChannelOrders>,
+    /// Shipments of Chase Sets orders that have not left.
+    pub shipments: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelOrders {
+    pub provider_key: String,
+    pub orders: u64,
+}
+
 /// The records a workspace read includes even beyond its first page (`AccountAccessHubFocus`):
 /// the user, membership, invitation or API key its address was opened for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -316,6 +332,12 @@ pub async fn list<T: DeserializeOwned>(caller: &Caller<'_>, kind: Kind, query: &
 /// (`GET /api/identity/access-hub/accounts/{id}?userId&membershipId&invitationId&apiKeyId`).
 pub async fn hub(caller: &Caller<'_>, id: &str, focus: &Focus) -> Result<Hub, ApiError> {
     caller.read(&format!("/api/identity/access-hub/accounts/{}{}", segment(id), focus.query()), CONTEXT).await
+}
+
+/// What the account still has to ship, for a platform admin about to close it
+/// (`GET /api/marketplace/operations/accounts/{id}/unshipped-orders`).
+pub async fn unshipped(caller: &Caller<'_>, id: &str) -> Result<Unshipped, ApiError> {
+    caller.read(&format!("/api/marketplace/operations/accounts/{}/unshipped-orders", segment(id)), "fulfillment").await
 }
 
 /// A write under `/api/identity` (`rest`, its segments already escaped): its receipt.

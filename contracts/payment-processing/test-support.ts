@@ -165,6 +165,8 @@ export function createFakePaymentProcessorGateway(
         outcome: processorStatus === "succeeded" ? "captured" : "pending",
         occurredAt: new Date().toISOString(),
         internalPaymentId: input.paymentId,
+        amount: input.amount,
+        currencyCode: input.currencyCode,
       };
       paymentResults.set(processorPaymentReference, result);
       paymentResultsByPaymentId.set(input.paymentId, result);

@@ -14,6 +14,10 @@ use std::collections::HashMap;
 /// Why requests ask for no more than a new price and availability.
 const PATCHED: [&str; 3] = ["price", "availability", "seller-availability"];
 pub const EMPTY: &str = "Eligible Google Shopping feed row is missing payload or payload hash.";
+/// What a row says whose own write PostgreSQL refused.
+pub const UNSYNCED: &str = "Google Shopping sync row failed.";
+/// Likewise, of a question about what Google made of it.
+pub const UNCHECKED: &str = "Google Shopping diagnostics refresh failed.";
 
 /// `GoogleShoppingFeedRowForSync`.
 #[derive(Debug, Clone, Default, PartialEq)]

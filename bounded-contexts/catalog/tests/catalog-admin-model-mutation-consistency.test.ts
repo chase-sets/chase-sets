@@ -113,6 +113,7 @@ function createBulkLifecycle() {
         { id: "cat_beta", label: "Beta", status: "active", outcome: "blocked", reason: "not deprecated" },
       ],
     })),
+    resolveSelection: vi.fn(async (selection: unknown) => selection),
     execute: vi.fn(),
   };
 }

@@ -1,11 +1,15 @@
-import { readCompleteStream, type CompleteStreamReader } from "@chase-sets/event-core/complete-stream";
+import {
+  EventStreamInvalidHistoryError,
+  readCompleteStream,
+  type CompleteStreamReader,
+} from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   inventoryHoldReleaseReasons,
   type InventoryHoldOrderSourceRef,
 } from "@chase-sets/event-core/public-event-payloads";
-import { InventoryDomainError } from "./common";
+import { InventoryDomainError, StockHistoryUnreadableError } from "./common";
 
 export type InventoryStockHold = Readonly<{
   holdId: string;
@@ -22,13 +26,14 @@ type HoldStreamRow = { stream_id: string; total: string; current_version: string
 const pageSize = 250;
 
 function requireHistory(condition: unknown): asserts condition {
-  if (!condition) throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
+  if (!condition) throw new StockHistoryUnreadableError();
 }
 
 export async function readInventoryStockHistory(eventStore: CompleteStreamReader, streamId: string) {
   try {
     return await readCompleteStream(eventStore, { streamId });
-  } catch {
+  } catch (error) {
+    if (error instanceof EventStreamInvalidHistoryError) throw new StockHistoryUnreadableError();
     throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
   }
 }

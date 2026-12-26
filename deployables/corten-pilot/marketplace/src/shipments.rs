@@ -30,6 +30,7 @@ use crate::{
     },
     app::{Shared, read_failed, sign_in, url},
     auth::{Shipper, Viewer},
+    clock::Clock,
     packing::{Failed, Outcome, check, failed},
     recovery::attempt_text,
     text::ShipmentsMsg,
@@ -286,6 +287,7 @@ async fn shipment(
     receipt: Option<Receipt>,
     view: View,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let shipment = match caller.shipment(side, id).await {
         Ok(shipment) => shipment,
@@ -305,7 +307,7 @@ async fn shipment(
         Side::Buyer => t.shipment_shipment_marketplace(),
         Side::Seller => t.sale_shipment_sale_shipment_marketplace(),
     };
-    let view = html! { <views::ShipmentPage t={t} p={req.t()} viewer={viewer} screen={&screen} /> };
+    let view = html! { <views::ShipmentPage t={t} p={req.t()} clock={clock} viewer={viewer} screen={&screen} /> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={title} head="">{view}</Layout> };
     if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
 }

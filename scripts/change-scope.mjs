@@ -212,16 +212,18 @@ const cortenPublicBrowserPatterns = [
 ];
 const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
 // The served Corten images build with the pilot workspace lock, which resolves these local
-// dependency manifests even though the Discovery service is packaged separately.
-const cortenReleaseCargoManifestPatterns = [
+// dependency manifests even though the Discovery service is packaged separately. The marketplace's
+// image also compiles the telemetry crate.
+const cortenReleaseCargoPatterns = [
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/Cargo\.toml$/,
   /^infrastructure\/event-core-postgres\/native\/Cargo\.toml$/,
+  /^infrastructure\/observability\/native\/(?:Cargo\.toml|src\/.*\.rs)$/,
 ];
 // The Corten pilot check is required for the apps, their build and export files, the action,
 // and the sources that feed the marketplace route and analytics exports.
 const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
-  ...cortenReleaseCargoManifestPatterns,
+  ...cortenReleaseCargoPatterns,
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/src\/.*\.rs$/,
   /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
   /^infrastructure\/event-core-postgres\/native\/src\/.*\.rs$/,
@@ -259,12 +261,15 @@ const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
 // category-host-sources stage projects (scripts/native-host-sources.mjs). Their sources ship in
 // the platform image.
 export const categoryHostImageCrates = Object.freeze([
+  "bounded-contexts/auth/features/agent-grants/api/revocation-recovery-runner",
   "bounded-contexts/auth/features/sessions/read-model/session-runner",
   "bounded-contexts/auth/support/auth-support/identity-account-capability-runner",
   "bounded-contexts/auth/support/auth-support/identity-account-runner",
   "bounded-contexts/auth/support/auth-support/identity-invitation-runner",
   "bounded-contexts/auth/support/auth-support/identity-membership-runner",
   "bounded-contexts/auth/support/auth-support/identity-user-runner",
+  "bounded-contexts/auth/support/ucp-support/agent-webhooks/dispatch-runner",
+  "bounded-contexts/auth/support/ucp-support/agent-webhooks/order-webhook-runner",
   "bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner",
   "bounded-contexts/catalog/features/alias-equivalence/read-model/alias-runner",
   "bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner",
@@ -282,22 +287,35 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner",
   "bounded-contexts/catalog/features/product-measures/read-model/measure-resolution-runner",
   "bounded-contexts/catalog/features/product-measures/read-model/measures-runner",
+  "bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner",
   "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner",
   "bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner",
   "bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner",
   "bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner",
+  "bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner",
   "bounded-contexts/channels/features/connection-health/api/connection-health-runner",
   "bounded-contexts/channels/features/connections/read-model/connection-runner",
   "bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner",
+  "bounded-contexts/channels/features/ebay-account-deletion/api/deletion-consumer-runner",
   "bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner",
+  "bounded-contexts/channels/features/ebay-connection/api/credential-refresh-runner",
+  "bounded-contexts/channels/features/ebay-connection/api/ebay-client",
+  "bounded-contexts/channels/features/ebay-connection/api/listing-check-runner",
+  "bounded-contexts/channels/features/ebay-connection/api/setup-check-runner",
   "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner",
+  "bounded-contexts/channels/features/ebay-orders/api/orders-runner",
   "bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner",
   "bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner",
+  "bounded-contexts/channels/features/live-export-snapshot/api/live-export-snapshot-runner",
   "bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner",
   "bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner",
+  "bounded-contexts/channels/features/outbound-sync/api/outbound-operations-runner",
   "bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner",
+  "bounded-contexts/channels/features/reconciliation/api/drift-reconciliation-runner",
   "bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner",
+  "bounded-contexts/channels/features/tcgplayer-orders/api/tcgplayer-order-runner",
   "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner",
+  "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner",
   "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
   "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
   "bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner",
@@ -314,6 +332,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner",
   "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-runner",
   "bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner",
+  "bounded-contexts/commercial-terms/support/runtime-support/policy-document-runner",
   "bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner",
   "bounded-contexts/customer-feedback/features/cases/integrations/case-reaction-runner",
   "bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner",
@@ -367,10 +386,16 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/identity/features/users/read-model/user-runner",
   "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection",
   "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
+  "bounded-contexts/inventory/features/channel-sales/api/channel-sale-recorder",
+  "bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-read-port",
   "bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner",
   "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
   "bounded-contexts/inventory/features/holds/read-model/hold-runner",
+  "bounded-contexts/inventory/features/import-batches/api/draft-listing-delivery-runner",
+  "bounded-contexts/inventory/features/import-batches/api/import-batch-jobs-runner",
   "bounded-contexts/inventory/features/import-batches/api/import-retention-runner",
+  "bounded-contexts/inventory/features/import-batches/api/live-export-checker",
+  "bounded-contexts/inventory/features/import-batches/domain/native-draft-listing-message",
   "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner",
   "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner",
   "bounded-contexts/inventory/features/inventory-items/read-model/item-runner",
@@ -382,6 +407,9 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner",
   "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner",
   "bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner",
+  "bounded-contexts/marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser",
+  "bounded-contexts/marketplace/features/listings/api/inventory-draft-consumer-runner",
+  "bounded-contexts/marketplace/features/listings/api/listing-command-runner",
   "bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner",
   "bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner",
   "bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner",
@@ -390,6 +418,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner",
   "bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-runner",
   "bounded-contexts/marketplace/features/listings/read-model/listing-runner",
+  "bounded-contexts/marketplace/features/offer-payment-authorization/integrations/payments/payment-instrument-runner",
   "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
   "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
   "bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner",
@@ -434,6 +463,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner",
   "bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner",
   "bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner",
+  "bounded-contexts/platform-operations/features/support-requests/api/evidence-cleanup-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/inventory-collision/hold-collision-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/shipment-source-runner",
   "bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner",
@@ -446,22 +476,29 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner",
   "bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner",
   "bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner",
+  "bounded-contexts/pricing/features/economics/api/economics-resolver-native",
   "bounded-contexts/pricing/features/economics/read-model/economics-override-runner",
   "bounded-contexts/pricing/features/forecast-ledger/read-model/forecast-ledger-runner",
   "bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner",
   "bounded-contexts/pricing/features/market-rollups/read-model/market-rollups-runner",
   "bounded-contexts/pricing/features/market-trades/integrations/source/market-trades-runner",
   "bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner",
+  "bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner",
+  "bounded-contexts/pricing/features/recommendations/api/recommendation-jobs-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/inventory-input-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner",
   "bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner",
   "bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner",
+  "bounded-contexts/pricing/features/repricing-engine/api/evaluation-jobs-runner",
+  "bounded-contexts/pricing/features/repricing-engine/domain/round-planner-native",
   "bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-runner",
   "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner",
+  "bounded-contexts/pricing/features/repricing-engine/read-model/round-inputs-native",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
+  "bounded-contexts/pricing/support/runtime-support/native-js-math",
   "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
   "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
   "bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner",
@@ -487,6 +524,7 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/event-core-postgres/native-reported-content",
   "infrastructure/event-core-postgres/native-review-scoring",
   "infrastructure/google-merchant/native",
+  "infrastructure/object-storage/native",
   "infrastructure/platform-policy/native-fresh-window",
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
@@ -501,6 +539,7 @@ const categoryHostImagePatterns = categoryHostImageCrates.map(
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
 const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
+  /^deployables\/platform-api\/native\//,
 ];
 const imageAssetPatterns = [
   /^\.dockerignore$/,
@@ -764,9 +803,7 @@ export function classifyChanges({
     ? normalizedFiles.filter((file) => file !== platformPrWorkflow)
     : normalizedFiles;
   const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles);
-  const cortenReleaseCargoManifestChanged = normalizedFiles.some((file) =>
-    matchesAny(file, cortenReleaseCargoManifestPatterns),
-  );
+  const cortenReleaseCargoChanged = normalizedFiles.some((file) => matchesAny(file, cortenReleaseCargoPatterns));
   const selectedE2eSuiteIds = new Set();
   const exposurePostureCategories = new Set();
   const integrationRisk = classifyIntegrationRisk({ changedFiles: normalizedFiles });
@@ -923,7 +960,7 @@ export function classifyChanges({
   const terraformRequired = terraformChanged || deploymentScriptChanged;
   const deployRequired =
     dockerImageRequired ||
-    cortenReleaseCargoManifestChanged ||
+    cortenReleaseCargoChanged ||
     deploymentScriptChanged ||
     previewDeployTerraformChanged ||
     helmChanged;
@@ -1100,26 +1137,36 @@ function readChangeSet(base, head, options) {
   return { changedFiles, comparisonBase: mergeBase };
 }
 
-function checkPlatformPrChange(comparisonBase, head, options, changedFiles, check) {
+/**
+ * Reads both versions of the workflow, or returns undefined when it was not simply modified. The hosted
+ * checkout downloads old file contents on demand. A failed download throws, so that Change Scope fails:
+ * carrying on would leave out unit tests, and the full scope has no changed-file list for the guards.
+ */
+function readPlatformPrChange(comparisonBase, head, options, changedFiles) {
+  if (!changedFiles.includes(platformPrWorkflow)) return undefined;
   const exec = options.execFileSync ?? execFileSync;
-  const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
+  const git = (...args) =>
+    exec("git", args, { cwd: options.cwd ?? repoRoot, encoding: "utf8", maxBuffer: 1024 * 1024 });
+  const diffRef = `${comparisonBase}...${head}`;
+  // Refuse a narrower selection if Git quoted or split any path.
+  const names = git("diff", "--no-renames", "--name-only", "-z", diffRef);
+  if (names !== `${changedFiles.join("\0")}\0`) return undefined;
+  const status = git("diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow).trim();
+  if (status !== `M\t${platformPrWorkflow}`) return undefined;
+  return {
+    before: git("show", `${comparisonBase}:${platformPrWorkflow}`),
+    after: git("show", `${head}:${platformPrWorkflow}`),
+    readSetupAction: () => {
+      const before = git("show", `${comparisonBase}:${setupPnpmAction}`);
+      return before === git("show", `${head}:${setupPnpmAction}`) ? before : undefined;
+    },
+  };
+}
+
+function checkPlatformPrChange(change, check) {
+  if (!change) return false;
   try {
-    const diffRef = `${comparisonBase}...${head}`;
-    // Refuse a narrower selection if Git quoted or split any path.
-    const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
-    if (names !== `${changedFiles.join("\0")}\0`) return false;
-    const status = exec(
-      "git",
-      ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
-      gitOptions,
-    ).trim();
-    if (status !== `M\t${platformPrWorkflow}`) return false;
-    const readBlob = (ref, file) => exec("git", ["show", `${ref}:${file}`], { ...gitOptions, maxBuffer: 1024 * 1024 });
-    const readSetupAction = () => {
-      const before = readBlob(comparisonBase, setupPnpmAction);
-      return before === readBlob(head, setupPnpmAction) ? before : undefined;
-    };
-    return check(readBlob(comparisonBase, platformPrWorkflow), readBlob(head, platformPrWorkflow), { readSetupAction });
+    return check(change.before, change.after, { readSetupAction: change.readSetupAction });
   } catch {
     return false;
   }
@@ -1200,16 +1247,14 @@ export function resolveChangeScope(base, head, options = {}) {
       fallbackReason: reason,
     };
   }
+  const platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
   // Selected browser steps run in their own jobs. Let the remaining paths
   // select cluster, Compose or neither, without changing any other gate.
   if (
     inventoryComplete &&
-    changedFiles.includes(platformPrWorkflow) &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
-      onlySelectedBrowserStepsChanged(before, after, scope),
-    )
+    checkPlatformPrChange(platformPrChange, (before, after) => onlySelectedBrowserStepsChanged(before, after, scope))
   ) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
     const other = classifyChanges({ ...input, changedFiles: otherFiles });
@@ -1236,7 +1281,7 @@ export function resolveChangeScope(base, head, options = {}) {
     inventoryComplete &&
     hasDbCapability("@chase-sets/discovery") &&
     hasDbCapability("@chase-sets/app-platform-api") &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, platformPrChangeDoesNotAffectDb)
+    checkPlatformPrChange(platformPrChange, platformPrChangeDoesNotAffectDb)
   ) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.

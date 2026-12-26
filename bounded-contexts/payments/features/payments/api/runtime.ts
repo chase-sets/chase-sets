@@ -17,10 +17,16 @@ import {
   type ProviderWebhookTelemetry,
   type ProviderWebhookTelemetryEvent,
 } from "@chase-sets/http/provider-errors";
-import { decideWebhookPayment, paymentWebhookErrorFromUnknown, paymentWebhookFailureCause } from "./webhook-errors";
+import {
+  decideWebhookPayment,
+  PaymentWebhookInvariant,
+  paymentWebhookErrorFromUnknown,
+  paymentWebhookFailureCause,
+} from "./webhook-errors";
 import {
   paymentLockKey,
   withPaymentLock,
+  type PaymentTransaction,
   type PaymentTransactionRunner,
   type PaymentWebhookRunner,
   type PaymentWebhookResult,
@@ -31,14 +37,17 @@ import {
   addMoney,
   assert,
   compareMoney,
+  isCapturedInFull,
   normalizeCurrencyCode,
   normalizeMoneyAmount,
   normalizeOrderIds,
+  normalizeOptionalText,
   normalizeRequiredText,
   PaymentsDomainError,
   subtractMoney,
   type RefundId,
 } from "../../../support/runtime-support/common";
+import { checkoutAffordancePayloads } from "./checkout-affordances";
 import { checkoutUnavailableReasonLabel } from "./reason-codes";
 import { cardAuthenticationPolicy, type CardAuthenticationPolicyValue } from "../domain/card-authentication-policy";
 import { isDeferredCheckoutPayment } from "../domain/deferred-checkout-payment";
@@ -79,6 +88,7 @@ import {
 } from "../integrations/fraud-alerts/fraud-alert-projection";
 import { buildPaymentProjectionHandlers } from "../read-model/projection";
 import {
+  assignSavedCheckoutInstrumentsToSetupGrant,
   getAccountPayment,
   getPaymentById,
   findPaymentIdByProcessorReference,
@@ -93,6 +103,9 @@ import {
   listPaymentProviderEvents,
   listPaymentProviderIdempotencyKeys,
   listPaymentProviderOperationsNeedingReconciliation,
+  listParkedRefundEffectOperations,
+  listUnconfirmedRefundEffectOperations,
+  markRefundEffectOperationChecked,
   listPaymentsNeedingReconciliation,
   listSavedCheckoutInstruments,
   getPaymentAccountRiskSource,
@@ -100,6 +113,7 @@ import {
   markSavedCheckoutInstrumentRemoved,
   removeSavedCheckoutInstrumentForAgentGrant,
   markPaymentCreationReservationInactive,
+  restorePaymentCreationReservation,
   recordSavedCheckoutInstrumentAudit,
   recordRevokedAgentGrant,
   recordSavedCheckoutSetupSession,
@@ -108,6 +122,8 @@ import {
   recordPaymentProviderOperationFailed,
   recordPaymentProviderOperationPending,
   recordPaymentProviderOperationSucceeded,
+  completeRefundEffectOperation,
+  releaseProviderOperationClaims,
   enqueueWebhookProviderOperation,
   reservePaymentCreation,
   claimPaymentCreations,
@@ -147,7 +163,18 @@ import {
   type RecordPaymentCreationCommand,
   type SellerPayoutComponent,
 } from "../domain/domain";
-import { prepareRefund, refundAggregate } from "../../refunds/api/runtime";
+import {
+  prepareRefund,
+  refundAggregate,
+  refundEffectOperationKey,
+  submitRefundEffectOperation,
+} from "../../refunds/api/runtime";
+import {
+  recordRefundEffectAtProcessor,
+  refundFailedAtProcessor,
+  refundIdOfEffectOperation,
+} from "../../refunds/integrations/refund-effect-retry";
+import type { WaitingRefundEffectAttention } from "../../refunds/integrations/refund-effect-waits";
 import {
   fraudRefundOperationKey,
   revokedGrantDetachOperationKey,
@@ -193,7 +220,24 @@ type PaymentRuntimeDeps = Readonly<{
   webhookTelemetry?: ProviderWebhookTelemetry;
   /** Where Listing photos are served from now; absent leaves order photo galleries empty. */
   listingPhotoDelivery?: ListingPhotoDelivery;
+  /**
+   * Refund decisions that wait on a read model. Each reconciliation pass takes up the ones whose
+   * read model may have caught up, and lists the ones that have waited too long.
+   */
+  refundEffectWaits?: Readonly<{
+    takeUp: () => Promise<void>;
+    listOverdue: () => Promise<
+      Readonly<{ listed: readonly WaitingRefundEffectAttention[]; unlisted: WaitingRefundEffectAttention | null }>
+    >;
+  }>;
 }>;
+
+// A refund handed to the processor is normally reported back within moments. One still unreported
+// after this long is looked up at the processor, a few each pass.
+const UNCONFIRMED_REFUND_LOOKUP_AFTER_MS = 60 * 60 * 1000;
+const UNCONFIRMED_REFUND_LOOKUPS_PER_PASS = 10;
+// A refund the processor could not be asked about is listed once it has gone unreported this long.
+const UNCONFIRMED_REFUND_UNANSWERED_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Resolves the checkout processing-fee policy in effect at quote time from
@@ -272,8 +316,9 @@ type SavedCheckoutInstrumentReadiness = "ready" | "setup-required" | "removed";
 type SavedCheckoutConfirmationExperience = "trusted-payment-step" | "off-session-token";
 
 type PaymentReconciliationAttentionItem = Readonly<{
-  kind: "payment" | "provider-operation" | "creation-reservation";
+  kind: "payment" | "provider-operation" | "creation-reservation" | "refund-effect";
   payment_id?: string | null;
+  order_id?: string | null;
   operation_key?: string | null;
   processor_payment_reference?: string | null;
   provider_status?: string | null;
@@ -368,6 +413,20 @@ function providerResultMismatch(
   }
   return null;
 }
+
+/** Why a capture the processor reports cannot be recorded as this payment, if anything. */
+function captureMismatch(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult): string | null {
+  if (result.outcome !== "captured") return null;
+  // Once a capture is recorded, a refund or dispute follows its own events.
+  if (!payment.captured_at && result.returnedMoney) {
+    return "Provider returned some or all of the captured money before the capture was recorded.";
+  }
+  return isCapturedInFull(result, { amount: payment.processor_amount, currencyCode: payment.currency_code })
+    ? null
+    : "Provider reports a different captured amount or currency for the payment.";
+}
+
+const checkoutRecoverySource = "checkout-recovery";
 
 function checkoutRecoveryReference(
   params: Readonly<{
@@ -523,6 +582,18 @@ function buildSellerPayoutComponents(
       },
     ];
   });
+}
+
+function isSameLiabilityShift(
+  recorded: PaymentState["liabilityShiftOutcomes"][number],
+  reported: NonNullable<ProcessorPaymentReconciliationResult["liabilityShiftOutcome"]>,
+) {
+  return (
+    recorded.status === reported.status &&
+    recorded.authenticationResult === normalizeOptionalText(reported.authenticationResult) &&
+    recorded.radarRiskLevel === normalizeOptionalText(reported.radarRiskLevel) &&
+    recorded.threeDSecureRequested === (reported.threeDSecureRequested ?? null)
+  );
 }
 
 function fraudRefundId(providerEventId: string): RefundId {
@@ -1096,6 +1167,8 @@ async function ensureProviderCustomer(
   });
 }
 
+// Callers run this in a transaction that holds the account's lock, so the grant read and the stored
+// method are one unit against a revocation, which records the grant under the same lock.
 async function persistProcessorSavedPaymentMethod(
   deps: Pick<PaymentRuntimeDeps, "db">,
   params: Readonly<{
@@ -1194,6 +1267,45 @@ async function persistProcessorSavedPaymentMethod(
   return { instrument, operationKey: null };
 }
 
+const sellerPaymentFields = [
+  "marketplace_sales_fee_amount",
+  "seller_net_amount",
+  "seller_payout_amount",
+  "seller_payouts",
+] as const satisfies readonly (keyof PaymentDetailRow)[];
+
+const riskPaymentFields = [
+  "three_d_secure_request",
+  "three_d_secure_reason_codes",
+  "liability_shift_status",
+  "liability_shift_authentication_result",
+  "liability_shift_radar_risk_level",
+  "liability_shift_recorded_at",
+] as const satisfies readonly (keyof PaymentDetailRow)[];
+
+type PaymentAnswerFields = Readonly<{
+  processor_publishable_key: string | null;
+  provider_events: readonly PaymentProviderEventRow[];
+}>;
+
+export type StartedPaymentRow = Omit<PaymentDetailRow, (typeof riskPaymentFields)[number]> & PaymentAnswerFields;
+
+export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]>;
+
+function withoutFields(payment: object, fields: readonly string[]) {
+  return Object.fromEntries(Object.entries(payment).filter(([field]) => !fields.includes(field)));
+}
+
+/** A payment as its buyer reads it, without the seller's money and our own risk checks. */
+export function buyerPayment(payment: BuyerPaymentRow) {
+  return withoutFields(payment, [...sellerPaymentFields, ...riskPaymentFields]) as BuyerPaymentRow;
+}
+
+/** A payment as its start answers it. An earlier release of Checkout still requires the seller's money here. */
+export function startedPayment(payment: StartedPaymentRow) {
+  return withoutFields(payment, riskPaymentFields) as StartedPaymentRow;
+}
+
 export type PaymentServices = Readonly<{
   commandHandler: CommandHandler<PaymentCommand, PaymentState, PaymentEvent>;
   createAccountPayment: (
@@ -1217,6 +1329,8 @@ export type PaymentServices = Readonly<{
         userAgent?: string | null;
       }> | null;
       agenticPayment?: AgenticProcessorPaymentInput["agenticPayment"] | null;
+      /** Set by `recoverCheckoutPayment` only, never from a request. */
+      declinedPaymentsClosed?: true;
     }>,
     context: EventStoreContext,
   ) => Promise<
@@ -1313,14 +1427,7 @@ export type PaymentServices = Readonly<{
     paymentId: string,
     accountId: string,
     readProcessorStatus?: boolean,
-  ) => Promise<
-    | (PaymentDetailRow &
-        Readonly<{
-          processor_publishable_key: string | null;
-          provider_events: readonly PaymentProviderEventRow[];
-        }>)
-    | null
-  >;
+  ) => Promise<BuyerPaymentRow | null>;
   reconcileOrderPaymentBeforeDeadline: ReconcileOrderPaymentBeforeDeadline;
   getCheckoutPaymentStart: (
     sessionId: string,
@@ -1512,6 +1619,59 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     });
   }
 
+  /**
+   * The name of the payment a retry of these orders asks for, and that payment if it has started. A payment that
+   * failed or was cancelled is followed by one named after it, so the buyer can try again. One that is open, paid or
+   * uncertain keeps its name, so a repeated request finds it instead of starting another.
+   */
+  async function findCheckoutRecovery(params: Parameters<typeof checkoutRecoveryReference>[0]) {
+    const firstReference = checkoutRecoveryReference(params);
+    let reference = firstReference;
+    for (;;) {
+      const named =
+        (await getPaymentBySource(deps.db, checkoutRecoverySource, reference, params.accountId)) ??
+        (await getActivePaymentCreationReservationBySource(deps.db, checkoutRecoverySource, reference, true));
+      const payment = named
+        ? await loadExistingPaymentSnapshot(named.payment_id as PaymentId, params.accountId)
+        : undefined;
+      if (!payment || (payment.status !== "failed" && payment.status !== "cancelled")) {
+        return { reference, payment: payment ?? null };
+      }
+      reference = `${firstReference}:after:${payment.payment_id}`;
+    }
+  }
+
+  /**
+   * Ends the declined payments of these orders at the processor. Their pages may still be open and could take the
+   * money after the next payment did. Refuses while the processor cannot say that one is over.
+   */
+  async function closeDeclinedPayments(
+    params: Readonly<{ accountId: AccountId; orderIds: readonly OrderId[]; buyerInline: boolean }>,
+    context: EventStoreContext,
+  ) {
+    const unknown = () => paymentCreationInProgress(params.buyerInline);
+    const paymentIds = new Set<string>();
+    for (const orderId of params.orderIds) {
+      for (const id of await listPaymentIdsForOrderDeadline(deps.db, orderId, params.accountId, true))
+        paymentIds.add(id);
+    }
+    for (const id of paymentIds) {
+      const { state } = await readPaymentState(id);
+      if (state.buyerAccountId !== params.accountId || state.status !== "failed") continue;
+      // The buyer never had a page for a payment the processor refused to make.
+      if (state.failureCode === "payment_creation_rejected" && !state.providerAttachedAt) continue;
+      const payment = paymentStateToDetailRow(state);
+      const reference = payment.processor_payment_reference;
+      if (!reference || payment.processor_payment_kind === "balance-credit") continue;
+      const closure = await deps.processorGateway.closePayment(reference).catch(() => null);
+      const result = closure && verifiedProviderResult(payment, closure.result);
+      if (!result) throw unknown();
+      if (hasNothingLeftToRecord(payment, result)) continue;
+      if (!closure.closed && result.outcome !== "captured") throw unknown();
+      if ((await applyProviderPaymentResult(payment, result, context)).attention) throw unknown();
+    }
+  }
+
   async function waitForExistingPaymentSnapshot(
     paymentId: PaymentId,
     accountId: AccountId,
@@ -1555,28 +1715,56 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     };
   }
 
+  /**
+   * Every change to an account's saved methods, and every publication of them, holds this lock from
+   * its reads to its commit. Never call the processor while holding it.
+   */
+  const withAccountLock = <T>(accountId: AccountId, work: (transaction: PaymentTransaction) => Promise<T>) =>
+    deps.runPaymentTransaction(async (transaction) => {
+      await transaction.lock(`account:${accountId}`);
+      return work(transaction);
+    });
+
+  /** The payloads that publish the account's saved methods, in order. The transaction holds the account's lock. */
+  const readCheckoutAffordancePayloads = async (
+    db: PaymentTransaction["db"],
+    accountId: AccountId,
+    publishedAt: string,
+  ) =>
+    checkoutAffordancePayloads(
+      accountId,
+      (await listSavedCheckoutInstruments(db, accountId)).map(mapCheckoutAffordanceInstrument),
+      publishedAt,
+    );
+
+  /** The account's saved methods as readers see them, without the times that saving one again moves. */
+  const savedMethodsWithoutTimes = async (db: PaymentTransaction["db"], accountId: AccountId) =>
+    JSON.stringify(
+      (await listSavedCheckoutInstruments(db, accountId))
+        .map((row) => ({ ...mapCheckoutAffordanceInstrument(row), removedAt: null, updatedAt: null }))
+        .sort((left, right) => (left.instrumentId < right.instrumentId ? -1 : 1)),
+    );
+
+  /**
+   * Publishes the account's saved methods, for that account whoever caused the change. The transaction
+   * holds the account's lock.
+   */
   async function publishCheckoutAffordances(
     accountId: AccountId,
     context: EventStoreContext,
-    store: Pick<PaymentRuntimeDeps, "db" | "eventStore"> = deps,
+    store: PaymentTransaction,
   ) {
-    const instruments = await listSavedCheckoutInstruments(store.db, accountId);
     const publishedAt = new Date().toISOString();
+    const payloads = await readCheckoutAffordancePayloads(store.db, accountId, publishedAt);
     await store.eventStore.appendToStream({
       streamId: `payments.checkout-affordances-${accountId}`,
       expectedVersion: "any",
-      events: [
-        {
-          eventType: "payments.checkout-affordances-published",
-          payload: {
-            accountId,
-            savedCheckoutInstruments: instruments.map(mapCheckoutAffordanceInstrument),
-            publishedAt,
-          } as never,
-          occurredAt: publishedAt as never,
-        },
-      ],
-      context,
+      events: payloads.map((payload) => ({
+        eventType: "payments.checkout-affordances-published",
+        payload: payload as never,
+        occurredAt: publishedAt as never,
+      })),
+      context: { ...context, audit: { ...context.audit, forAccountId: accountId } },
     });
   }
 
@@ -1641,7 +1829,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           const { state } = await repository.load(`payments.payment-${candidate.payment_id}`);
           const payment = state.paymentId ? paymentStateToDetailRow(state) : projected;
           if (!payment) throw new Error("Payment reconciliation target was not found.");
-          const mismatch = providerResultMismatch(payment, result);
+          if (hasNothingLeftToRecord(payment, result)) return { repaired: false, attention: null };
+          const mismatch = providerResultMismatch(payment, result) ?? captureMismatch(payment, result);
           if (mismatch) {
             return {
               repaired: false,
@@ -1673,6 +1862,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           }
 
           await lock(`account:${payment.buyer_account_id}`);
+          if (result.outcome === "captured" && payment.status === "failed") {
+            await holdOrdersAgain({ db, eventStore }, payment, result.occurredAt);
+          }
           const outcome = await commandHandler({
             streamId: `payments.payment-${payment.payment_id}`,
             command,
@@ -1686,7 +1878,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             });
           }
           let repaired = outcome.newEvents.length > 0;
-          if (result.liabilityShiftOutcome) {
+          const lastLiability = outcome.state.liabilityShiftOutcomes.at(-1);
+          if (
+            result.liabilityShiftOutcome &&
+            !(lastLiability && isSameLiabilityShift(lastLiability, result.liabilityShiftOutcome))
+          ) {
             const liabilityOutcome = await commandHandler({
               streamId: `payments.payment-${payment.payment_id}`,
               command: {
@@ -1712,10 +1908,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 })
               )?.provider_customer_reference;
             if (customer) {
+              const accountId = payment.buyer_account_id as AccountId;
+              const before = await savedMethodsWithoutTimes(db, accountId);
               await persistProcessorSavedPaymentMethod(
                 { db },
                 {
-                  accountId: payment.buyer_account_id as AccountId,
+                  accountId,
                   providerCustomerReference: customer,
                   savedPaymentMethod: result.savedPaymentMethod,
                   consentId: result.savedPaymentConsentId ?? null,
@@ -1724,6 +1922,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   auditAction: "payment-reconciliation-saved",
                 },
               );
+              // A payment whose page is behind comes back on every pass, and saves the same method again.
+              if (outcome.newEvents.length > 0 || before !== (await savedMethodsWithoutTimes(db, accountId)))
+                await publishCheckoutAffordances(accountId, context, { db, eventStore, lock });
             }
           }
           return { repaired, attention: null };
@@ -1756,6 +1957,67 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     }
   }
 
+  /**
+   * Refunds that were handed to the processor and whose completion was never recorded here. The
+   * processor's report normally records it; when the report does not arrive, the processor is asked
+   * and the refund is listed for an operator unless it is still under way there. Nothing is sent
+   * and nothing is recorded as issued from this answer.
+   */
+  async function unconfirmedRefundAttention(): Promise<PaymentReconciliationAttentionItem[]> {
+    const items: PaymentReconciliationAttentionItem[] = [];
+    const { operations, more } = await listUnconfirmedRefundEffectOperations(deps.db, {
+      olderThanMs: UNCONFIRMED_REFUND_LOOKUP_AFTER_MS,
+      limit: UNCONFIRMED_REFUND_LOOKUPS_PER_PASS,
+    });
+    for (const operation of operations) {
+      const refundId = refundIdOfEffectOperation(operation.operation_key);
+      let held: Awaited<ReturnType<NonNullable<PaymentProcessorGateway["retrievePaymentRefunds"]>>> | null = null;
+      if (operation.processor_payment_reference) {
+        try {
+          held =
+            (await deps.processorGateway.retrievePaymentRefunds?.({
+              refundId,
+              paymentId: operation.payment_id as PaymentId,
+              processorPaymentReference: operation.processor_payment_reference,
+            })) ?? null;
+        } catch {
+          held = null;
+        }
+      }
+      await markRefundEffectOperationChecked(deps.db, operation.operation_key);
+      const refund = held?.refunds.find((entry) => entry.refundId === refundId);
+      let reason: string | null = null;
+      if (!held) {
+        const unanswered =
+          Date.now() - new Date(operation.completed_at).getTime() >= UNCONFIRMED_REFUND_UNANSWERED_AFTER_MS;
+        reason = unanswered
+          ? `Refund ${refundId} was handed to the payment processor more than a day ago and is not recorded as issued. The processor could not be asked about it; look it up there.`
+          : null;
+      } else if (!refund) {
+        reason = `Refund ${refundId} was handed to the payment processor, which no longer holds it, so it did not reach the buyer. It needs manual review.`;
+      } else if (compareMoney(refund.amount, operation.amount) !== 0) {
+        reason = `The payment processor holds refund ${refundId} for an amount other than the one recorded here. It needs manual review.`;
+      } else if (refund.processorStatus === "succeeded") {
+        reason = `Refund ${refundId} is completed at the payment processor and is not recorded as issued here, because the processor's report of it has not been applied. Escalate to the Payments owner.`;
+      }
+      if (reason) {
+        items.push({
+          kind: "provider-operation",
+          payment_id: operation.payment_id,
+          operation_key: operation.operation_key,
+          reason,
+        });
+      }
+    }
+    if (more > 0) {
+      items.push({
+        kind: "provider-operation",
+        reason: `${more} more ${more === 1 ? "refund" : "refunds"} handed to the payment processor ${more === 1 ? "is" : "are"} not recorded as issued and ${more === 1 ? "was" : "were"} not checked in this pass.`,
+      });
+    }
+    return items;
+  }
+
   async function reconcileProviderOperation(
     operation: PaymentProviderOperationRow,
     context: EventStoreContext,
@@ -1766,10 +2028,17 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       attention: PaymentReconciliationAttentionItem | null;
     }>
   > {
-    if (operation.operation_kind === "early-fraud-refund" || operation.operation_kind === "revoked-grant-detach") {
+    if (
+      operation.operation_kind === "refund-effect" ||
+      operation.operation_kind === "early-fraud-refund" ||
+      operation.operation_kind === "revoked-grant-detach"
+    ) {
       let reason: string | null;
       try {
-        reason = await submitWebhookProviderOperation(deps, operation);
+        reason =
+          operation.operation_kind === "refund-effect"
+            ? await submitRefundEffectOperation(deps, operation, context)
+            : await submitWebhookProviderOperation(deps, operation);
       } catch {
         return {
           resolved: false,
@@ -2045,8 +2314,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         return null;
       }
       const result = await deps.processorGateway.retrieveSetupSessionResult(setupSession.processor_setup_reference);
-      const committed = await deps.runPaymentTransaction(async (transaction) => {
-        await transaction.lock(`account:${accountId}`);
+      const committed = await withAccountLock(accountId, async (transaction) => {
         await completeSavedCheckoutSetupSession(transaction.db, {
           processorSetupReference: setupSession.processor_setup_reference,
           processorStatus: result.processorStatus,
@@ -2077,6 +2345,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         // nothing, and an interruption commits no effect at all.
         return deps.runPaymentTransaction(async (transaction) => {
           await transaction.lock(attempt.streamId);
+          await transaction.lock(`account:${instrument.account_id}`);
           const current = await attempt.read(transaction.eventStore);
           const lookup = { accountId: instrument.account_id, instrumentId: instrument.instrument_id };
           const target = await getSavedCheckoutInstrument(transaction.db, lookup);
@@ -2108,7 +2377,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         if (history.state === "completed" || !instrument) return instrument;
         const accountId = instrument.account_id as AccountId;
         // Remove never re-sends: a locally removed instrument completes with zero detach and zero audit.
+        // It publishes, because the attempt that removed it may have stopped before it did.
         if (instrument.readiness === "removed") {
+          await withAccountLock(accountId, (transaction) =>
+            publishCheckoutAffordances(accountId, context, transaction),
+          );
           await attempt.complete({ instrumentId: instrument.instrument_id, auditId: null });
           return instrument;
         }
@@ -2120,15 +2393,17 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             throw processorAttemptFailure(error);
           }
         }
-        await markSavedCheckoutInstrumentRemoved(deps.db, { accountId, instrumentId: instrument.instrument_id });
-        await recordSavedCheckoutInstrumentAudit(deps.db, {
-          auditId: attempt.auditId,
-          instrumentId: instrument.instrument_id,
-          accountId,
-          action: "removed",
-          performedByAccountId: accountId,
+        await withAccountLock(accountId, async ({ db }) => {
+          await markSavedCheckoutInstrumentRemoved(db, { accountId, instrumentId: instrument.instrument_id });
+          await recordSavedCheckoutInstrumentAudit(db, {
+            auditId: attempt.auditId,
+            instrumentId: instrument.instrument_id,
+            accountId,
+            action: "removed",
+            performedByAccountId: accountId,
+          });
         });
-        await publishCheckoutAffordances(accountId, context);
+        await withAccountLock(accountId, (transaction) => publishCheckoutAffordances(accountId, context, transaction));
         await attempt.complete({ instrumentId: instrument.instrument_id, auditId: attempt.auditId });
         return getSavedCheckoutInstrument(deps.db, { accountId, instrumentId: instrument.instrument_id });
       }),
@@ -2171,45 +2446,90 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         if (!deps.eventStore.appendToStreams) throw new Error("agent_grant_cleanup_wiring_missing");
         if (await completed()) return { detached: 0, alreadyRemoved: 0, instrumentIds: [] };
       }
-      await recordRevokedAgentGrant(deps.db, { accountId, agentGrantId, revokedAt });
+      // Every save holds the account's lock from its grant read to its commit. Recording under the
+      // same lock orders the two: a save that committed first is swept below, and a save that starts
+      // afterwards reads the grant as revoked and stores the method as removed.
+      await withAccountLock(accountId, async ({ db }) => {
+        await recordRevokedAgentGrant(db, { accountId, agentGrantId, revokedAt });
+        await assignSavedCheckoutInstrumentsToSetupGrant(db, { accountId, agentGrantId });
+      });
       const instrumentIds: string[] = [];
       let alreadyRemoved = 0;
       let detached = 0;
-      let afterInstrumentId = "";
-      for (;;) {
-        const instruments = await listSavedCheckoutInstrumentsForAgentGrant(deps.db, {
-          accountId,
-          agentGrantId,
-          ...(owner ? { revokedAt, afterInstrumentId } : {}),
-        });
-        if (owner && Buffer.byteLength(JSON.stringify(instruments), "utf8") > 1024 * 1024)
-          throw new Error("agent_grant_cleanup_page_over_limit");
-        for (const instrument of instruments) {
-          if (owner) {
-            const wasRemoved = instrument.readiness === "removed";
-            if (
-              await removeSavedCheckoutInstrumentForAgentGrant(deps.db, {
-                accountId,
-                agentGrantId,
-                instrumentId: instrument.instrument_id,
-                revokedAt,
-              })
-            ) {
-              instrumentIds.push(instrument.instrument_id);
-              if (wasRemoved) alreadyRemoved += 1;
+      if (owner) {
+        for (let afterInstrumentId = ""; ; ) {
+          // Each page is read and removed under the lock, so nothing can write a method back from an
+          // older read. A page that does not commit is read again by the next run.
+          const page = await withAccountLock(accountId, async ({ db }) => {
+            const instruments = await listSavedCheckoutInstrumentsForAgentGrant(db, {
+              accountId,
+              agentGrantId,
+              revokedAt,
+              afterInstrumentId,
+            });
+            if (Buffer.byteLength(JSON.stringify(instruments), "utf8") > 1024 * 1024)
+              throw new Error("agent_grant_cleanup_page_over_limit");
+            const removed: Readonly<{ instrumentId: string; wasRemoved: boolean }>[] = [];
+            for (const instrument of instruments) {
+              const wasRemoved = instrument.readiness === "removed";
+              if (
+                await removeSavedCheckoutInstrumentForAgentGrant(db, {
+                  accountId,
+                  agentGrantId,
+                  instrumentId: instrument.instrument_id,
+                  revokedAt,
+                })
+              )
+                removed.push({ instrumentId: instrument.instrument_id, wasRemoved });
             }
-            continue;
-          }
-          if (instrument.provider_reference) {
-            await deps.processorGateway.detachSavedPaymentMethod(instrument.provider_reference);
-            detached += 1;
-          }
-          await markSavedCheckoutInstrumentRemoved(deps.db, {
+            return { instruments, removed };
+          });
+          instrumentIds.push(...page.removed.map((method) => method.instrumentId));
+          alreadyRemoved += page.removed.filter((method) => method.wasRemoved).length;
+          if (page.instruments.length < 500) break;
+          const next = page.instruments.at(-1)!.instrument_id;
+          if (next <= afterInstrumentId) throw new Error("agent_grant_cleanup_cursor_invalid");
+          afterInstrumentId = next;
+        }
+        try {
+          await withAccountLock(accountId, async ({ db, eventStore }) => {
+            const payloads = await readCheckoutAffordancePayloads(db, accountId, revokedAt);
+            await eventStore.appendToStreams!([
+              {
+                streamId: `payments.checkout-affordances-${accountId}`,
+                expectedVersion: "any",
+                context,
+                events: payloads.map((payload) => ({
+                  eventType: "payments.checkout-affordances-published",
+                  payload,
+                })),
+              },
+              {
+                streamId,
+                expectedVersion: 0,
+                context,
+                events: [{ eventType: "payments.agent-grant-cleanup.completed", payload: completionPayload }],
+              },
+            ]);
+          });
+        } catch (error) {
+          if (!(await completed())) throw error;
+        }
+        return { detached, alreadyRemoved, instrumentIds };
+      }
+
+      for (const instrument of await listSavedCheckoutInstrumentsForAgentGrant(deps.db, { accountId, agentGrantId })) {
+        if (instrument.provider_reference) {
+          await deps.processorGateway.detachSavedPaymentMethod(instrument.provider_reference);
+          detached += 1;
+        }
+        await withAccountLock(accountId, async ({ db }) => {
+          await markSavedCheckoutInstrumentRemoved(db, {
             accountId,
             instrumentId: instrument.instrument_id,
             timestamp: revokedAt,
           });
-          await recordSavedCheckoutInstrumentAudit(deps.db, {
+          await recordSavedCheckoutInstrumentAudit(db, {
             auditId: `audit_agent_grant_revoked_${agentGrantId}_${instrument.instrument_id}`,
             instrumentId: instrument.instrument_id,
             accountId,
@@ -2218,46 +2538,15 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             performedByAccountId: accountId,
             createdAt: revokedAt,
           });
-          instrumentIds.push(instrument.instrument_id);
-        }
-        if (!owner || instruments.length < 500) break;
-        const next = instruments.at(-1)!.instrument_id;
-        if (next <= afterInstrumentId) throw new Error("agent_grant_cleanup_cursor_invalid");
-        afterInstrumentId = next;
+        });
+        instrumentIds.push(instrument.instrument_id);
       }
-
-      if (owner) {
-        const allInstruments = await listSavedCheckoutInstruments(deps.db, accountId);
-        try {
-          await deps.eventStore.appendToStreams!([
-            {
-              streamId: `payments.checkout-affordances-${accountId}`,
-              expectedVersion: "any",
-              context,
-              events: [
-                {
-                  eventType: "payments.checkout-affordances-published",
-                  payload: {
-                    accountId,
-                    savedCheckoutInstruments: allInstruments.map(mapCheckoutAffordanceInstrument),
-                    publishedAt: revokedAt,
-                  },
-                },
-              ],
-            },
-            {
-              streamId,
-              expectedVersion: 0,
-              context,
-              events: [{ eventType: "payments.agent-grant-cleanup.completed", payload: completionPayload }],
-            },
-          ]);
-        } catch (error) {
-          if (!(await completed())) throw error;
-        }
-      } else if (instrumentIds.length > 0) {
-        await publishCheckoutAffordances(accountId, context);
-      }
+      // An earlier run may have removed methods and stopped before it published them.
+      await withAccountLock(accountId, async (transaction) => {
+        const saved = await listSavedCheckoutInstruments(transaction.db, accountId);
+        if (saved.some((instrument) => instrument.agent_grant_id === agentGrantId))
+          await publishCheckoutAffordances(accountId, context, transaction);
+      });
 
       return {
         detached,
@@ -2272,33 +2561,43 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       let updated = 0;
       let removed = 0;
       for (const { instrument, providerMethod } of answered) {
-        if (!providerMethod || providerMethod.removed) {
-          await markSavedCheckoutInstrumentRemoved(deps.db, { accountId, instrumentId: instrument.instrument_id });
-          removed += 1;
-          updated += 1;
-          continue;
-        }
-        await upsertSavedCheckoutInstrument(deps.db, {
-          instrumentId: instrument.instrument_id,
-          accountId,
-          paymentMethodCategory: providerMethod.paymentMethodCategory,
-          provider: providerMethod.processorName,
-          providerCustomerReference: providerMethod.providerCustomerReference ?? instrument.provider_customer_reference,
-          providerReference: providerMethod.providerReference,
-          providerFingerprint: providerMethod.paymentMethodFingerprint ?? instrument.provider_fingerprint ?? null,
-          displayLabel: providerMethod.displayLabel,
-          confirmationExperience: instrument.confirmation_experience,
-          readiness: providerMethod.readiness,
-          allowRedisplay: providerMethod.allowRedisplay,
-          consentId: instrument.consent_id,
-          consentText: instrument.consent_text,
-          isDefault: instrument.is_default,
+        // The processor was asked without the account's lock. Read the method again under it, so
+        // one that was removed meanwhile stays removed and the row keeps its agent grant.
+        const change = await withAccountLock(accountId, async ({ db }) => {
+          const current = await getSavedCheckoutInstrument(db, {
+            accountId,
+            instrumentId: instrument.instrument_id,
+          });
+          if (!current || current.readiness === "removed") return null;
+          if (!providerMethod || providerMethod.removed) {
+            await markSavedCheckoutInstrumentRemoved(db, { accountId, instrumentId: instrument.instrument_id });
+            return "removed";
+          }
+          await upsertSavedCheckoutInstrument(db, {
+            instrumentId: current.instrument_id,
+            accountId,
+            agentGrantId: current.agent_grant_id,
+            paymentMethodCategory: providerMethod.paymentMethodCategory,
+            provider: providerMethod.processorName,
+            providerCustomerReference: providerMethod.providerCustomerReference ?? current.provider_customer_reference,
+            providerReference: providerMethod.providerReference,
+            providerFingerprint: providerMethod.paymentMethodFingerprint ?? current.provider_fingerprint ?? null,
+            displayLabel: providerMethod.displayLabel,
+            confirmationExperience: current.confirmation_experience,
+            readiness: providerMethod.readiness,
+            allowRedisplay: providerMethod.allowRedisplay,
+            consentId: current.consent_id,
+            consentText: current.consent_text,
+            isDefault: current.is_default,
+          });
+          return "refreshed";
         });
-        updated += 1;
+        if (change) updated += 1;
+        if (change === "removed") removed += 1;
       }
 
       if (updated > 0) {
-        await publishCheckoutAffordances(accountId, context);
+        await withAccountLock(accountId, (transaction) => publishCheckoutAffordances(accountId, context, transaction));
       }
       // The methods that were answered are saved; the caller still learns the refresh was incomplete.
       if (failure) throw failure.reason;
@@ -2421,6 +2720,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       }
       const retry = await findRetry();
       if (retry) return retry;
+      // A retried checkout payment closed them before it chose its name.
+      if (!params.declinedPaymentsClosed) {
+        await closeDeclinedPayments({ accountId, orderIds, buyerInline: Boolean(confirmationTokenId) }, context);
+        const paidSince = await findRetry();
+        if (paidSince) return paidSince;
+      }
 
       const currencyCode = normalizeCurrencyCode(requestedCurrencyCode);
       const orders = await loadOrdersForNewPayment(deps.db, orderIds, accountId);
@@ -2753,29 +3058,38 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       if (result.kind === "rejected") throw paymentCreationRejected();
       throw paymentCreationInProgress(branch === "buyer-inline");
     },
-    recoverCheckoutPayment(params, context) {
+    async recoverCheckoutPayment(params, context) {
       const orderIds = normalizeOrderIds(params.orderIds);
       const currencyCode = (params.currencyCode ?? "usd").trim().toLowerCase();
       const requestedBalanceCreditAmount = normalizeMoneyAmount(params.requestedBalanceCreditAmount ?? "0.00", {
         fieldName: "Balance credit amount",
         allowZero: true,
       });
+      const paymentMethodCategory = normalizeMarketplaceCheckoutFeePaymentMethodCategory(params.paymentMethodCategory);
+      const names = {
+        accountId: params.accountId,
+        orderIds,
+        currencyCode,
+        requestedBalanceCreditAmount,
+        paymentMethodCategory,
+      };
+      let recovery = await findCheckoutRecovery(names);
+      if (!recovery.payment) {
+        await closeDeclinedPayments({ accountId: params.accountId, orderIds, buyerInline: false }, context);
+        // One of them can turn out to be paid.
+        recovery = await findCheckoutRecovery(names);
+      }
       return this.createAccountPayment(
         {
           ...params,
           orderIds,
           currencyCode,
           requestedBalanceCreditAmount,
-          paymentMethodCategory: normalizeMarketplaceCheckoutFeePaymentMethodCategory(params.paymentMethodCategory),
+          paymentMethodCategory,
           agenticPayment: params.agenticPayment ?? null,
-          sourceContext: "checkout-recovery",
-          sourceReferenceId: checkoutRecoveryReference({
-            accountId: params.accountId,
-            orderIds,
-            currencyCode,
-            requestedBalanceCreditAmount,
-            paymentMethodCategory: normalizeMarketplaceCheckoutFeePaymentMethodCategory(params.paymentMethodCategory),
-          }),
+          sourceContext: checkoutRecoverySource,
+          sourceReferenceId: recovery.reference,
+          declinedPaymentsClosed: true,
         },
         context,
       );
@@ -2795,19 +3109,18 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         requestedBalanceCreditAmount,
         paymentMethodCategory: params.paymentMethodCategory,
       });
-      const recoveryReferenceId = checkoutRecoveryReference({
+      const recovery = await findCheckoutRecovery({
         accountId,
         orderIds,
         currencyCode,
         requestedBalanceCreditAmount,
         paymentMethodCategory: normalizeMarketplaceCheckoutFeePaymentMethodCategory(params.paymentMethodCategory),
       });
-      const existing = await getPaymentBySource(deps.db, "checkout-recovery", recoveryReferenceId, accountId);
 
       return {
-        recovery_reference_id: recoveryReferenceId,
+        recovery_reference_id: recovery.reference,
         can_recover: checkoutStatus.can_start_payment,
-        recommended_action: existing
+        recommended_action: recovery.payment
           ? "use-existing-payment"
           : checkoutStatus.can_start_payment
             ? "start-payment"
@@ -2842,6 +3155,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         providerObjectReference: payment.processor_payment_reference,
         internalPaymentId: payment.payment_id,
       });
+      let shown = payment;
       if (readProcessorStatus && payment.processor_payment_reference && isDeferredCheckoutPayment(payment)) {
         const current = await deps.processorGateway
           .retrievePaymentResult(payment.processor_payment_reference)
@@ -2851,17 +3165,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         const matched =
           current?.internalPaymentId === payment.payment_id &&
           current.processorPaymentReference === payment.processor_payment_reference;
-        return exposePayment(
-          {
-            ...payment,
-            processor_status: matched ? current.processorStatus : payment.processor_status,
-            processor_redirect_url:
-              matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
-          },
-          providerEvents,
-        );
+        shown = {
+          ...payment,
+          processor_status: matched ? current.processorStatus : payment.processor_status,
+          processor_redirect_url:
+            matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
+        };
       }
-      return exposePayment(payment, providerEvents);
+      return buyerPayment(exposePayment(shown, providerEvents));
     },
     async getPaymentMoneyTimeline(params) {
       const payment = await getAccountPayment(deps.db, params.paymentId, params.accountId);
@@ -2983,13 +3294,24 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         ...(await sweepPaymentCreationReservations(deps, { startedAt, limit: params?.limit }, reconciliationContext)),
       ];
       const payments = await listPaymentsNeedingReconciliation(deps.db, params);
-      const providerOperations = await listPaymentProviderOperationsNeedingReconciliation(deps.db, params);
       const creationOwnerId = createId("claim");
-      const creations = await claimPaymentCreations(deps.db, creationOwnerId, params?.limit, params?.claimTtlMs);
+      const creationLimit = Math.max(1, Math.min(params?.limit ?? 100, 500));
+      const checkedCreations: string[] = [];
       let repaired = 0;
       let providerOperationsResolved = 0;
 
-      for (const { payment_id, operation_key } of creations) {
+      // Claimed one at a time, so a claim does not run out while the ones before it are checked.
+      while (checkedCreations.length < creationLimit) {
+        const [creation] = await claimPaymentCreations(
+          deps.db,
+          creationOwnerId,
+          1,
+          params?.claimTtlMs,
+          checkedCreations,
+        );
+        if (!creation) break;
+        const { payment_id, operation_key } = creation;
+        checkedCreations.push(operation_key);
         try {
           const outcome = await creationRecovery.reconcile(
             {
@@ -3046,7 +3368,24 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
       }
 
+      // Refund decisions that waited on a read model are made first, so a refund one of them
+      // reserves is submitted by this same pass.
+      try {
+        await deps.refundEffectWaits?.takeUp();
+      } catch {
+        // They keep waiting and are taken up by the next pass.
+      }
+
+      // Provider operations are claimed only now, so the lookups above do not use up their claims.
+      const claimTtlMs = params?.claimTtlMs ?? 120_000;
+      const submitUntil = Date.now() + claimTtlMs - Math.min(30_000, claimTtlMs / 2);
+      const providerOperations = await listPaymentProviderOperationsNeedingReconciliation(deps.db, params);
+      const reportedOperationKeys = new Set<string>();
+      let providerOperationsReached = 0;
       for (const operation of providerOperations) {
+        // A claim that lapsed could be taken by another pass, so this one stops while its claims still hold.
+        if (params?.claimOwnerId && Date.now() >= submitUntil) break;
+        providerOperationsReached += 1;
         const outcome = await reconcileProviderOperation(operation, reconciliationContext);
         if (outcome.resolved) {
           providerOperationsResolved += 1;
@@ -3056,15 +3395,46 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
         if (outcome.attention) {
           attentionItems.push(outcome.attention);
+          reportedOperationKeys.add(operation.operation_key);
         }
       }
+      if (params?.claimOwnerId) {
+        await releaseProviderOperationClaims(deps.db, {
+          operationKeys: providerOperations
+            .slice(providerOperationsReached)
+            .map((operation) => operation.operation_key),
+          ownerId: params.claimOwnerId,
+        });
+      }
+
+      // A parked refund stays in every pass's attention until an operator resumes it or the processor reports it.
+      const parkedRefunds = await listParkedRefundEffectOperations(deps.db);
+      for (const parked of parkedRefunds.listed) {
+        if (parked.operation_key && reportedOperationKeys.has(parked.operation_key)) continue;
+        attentionItems.push({ kind: "provider-operation", ...parked });
+      }
+      // The list is capped, so a pass that leaves parked refunds out says how many.
+      if (parkedRefunds.unlisted) {
+        attentionItems.push({ kind: "provider-operation", ...parkedRefunds.unlisted });
+      }
+
+      // A refund decision that still waits on a read model stays in every pass's attention too.
+      const waitingRefunds = await deps.refundEffectWaits?.listOverdue();
+      for (const waiting of waitingRefunds?.listed ?? []) {
+        attentionItems.push({ kind: "refund-effect", ...waiting });
+      }
+      if (waitingRefunds?.unlisted) {
+        attentionItems.push({ kind: "refund-effect", ...waitingRefunds.unlisted });
+      }
+
+      attentionItems.push(...(await unconfirmedRefundAttention()));
 
       const result = {
         checked: payments.length,
         repaired,
         attention: attentionItems.length,
         payment_ids: payments.map((payment) => payment.payment_id),
-        provider_operations_checked: providerOperations.length + creations.length,
+        provider_operations_checked: providerOperationsReached + checkedCreations.length,
         provider_operations_resolved: providerOperationsResolved,
         attention_items: attentionItems,
       };
@@ -3181,6 +3551,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 auditAction: "setup-webhook-saved",
               });
               operationKey = saved.operationKey;
+              await publishCheckoutAffordances(setupSession.account_id as AccountId, context, transaction);
             }
             return { received: true, ignored: false };
           }
@@ -3224,6 +3595,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 performedByAccountId: instrument.account_id,
                 createdAt: webhookEvent.occurredAt,
               });
+              await publishCheckoutAffordances(instrument.account_id as AccountId, context, transaction);
             }
             return { received: true, ignored: !instrument };
           }
@@ -3231,7 +3603,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             return { received: true, ignored: false };
           }
           if (webhookEvent.kind === "payment-refunded" && webhookEvent.processorStatus !== "succeeded") {
-            return { received: true, ignored: true };
+            return refundFailedAtProcessor(transaction, refundAggregate(deps.eventStore), webhookEvent, context);
           }
 
           const paymentId =
@@ -3271,6 +3643,15 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           }
           await transaction.lock(`account:${payment.buyer_account_id}`);
           const streamId = `payments.payment-${payment.payment_id}`;
+          // Reconciliation reports a capture whose money already went back. Part of it may be in dispute, which
+          // needs the capture on record, so only a payment that had failed is refused for that.
+          if (
+            webhookEvent.kind === "payment-captured" &&
+            !payment.captured_at &&
+            (webhookEvent.returnedMoney === "all" || (webhookEvent.returnedMoney && state.status === "failed"))
+          ) {
+            throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
+          }
           if (state.creation) {
             if (state.status === "provider-pending") {
               const outcome =
@@ -3331,7 +3712,15 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 context,
               });
               break;
-            case "payment-captured":
+            case "payment-captured": {
+              if (state.status === "failed") {
+                try {
+                  await holdOrdersAgain(deps, payment, webhookEvent.occurredAt);
+                } catch (error) {
+                  if (!(error instanceof PaymentsDomainError)) throw error;
+                  throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
+                }
+              }
               if (webhookEvent.savedPaymentMethod) {
                 const customer =
                   webhookEvent.savedPaymentMethod.providerCustomerReference ??
@@ -3351,6 +3740,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                     isDefault: true,
                     auditAction: "payment-consent-saved",
                   });
+                  await publishCheckoutAffordances(payment.buyer_account_id as AccountId, context, transaction);
                 }
               }
               await commandHandler({
@@ -3363,6 +3753,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 context,
               });
               break;
+            }
             case "payment-failed":
               await commandHandler({
                 streamId,
@@ -3455,6 +3846,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                     issuedAt: webhookEvent.occurredAt,
                   },
                   context,
+                });
+                // Nothing is left waiting on a refund the processor holds, whether it was still being
+                // submitted or had been parked for an operator.
+                const closedAt = new Date().toISOString();
+                const effectOrderId = refund.orderIds[0];
+                if (effectOrderId) {
+                  await recordRefundEffectAtProcessor(transaction.db, {
+                    orderId: effectOrderId,
+                    refundId,
+                    amount,
+                    now: closedAt,
+                  });
+                }
+                await completeRefundEffectOperation(transaction.db, {
+                  operationKey: refundEffectOperationKey(refundId),
+                  providerObjectReference: processorRefundReference,
+                  completedAt: closedAt,
                 });
               }
               await commandHandler({
@@ -3661,6 +4069,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
       }
 
+      // A failed payment that was captured after all is recorded only when no other payment is open for its orders.
+      payments.sort((left, right) => Number(left.status === "failed") - Number(right.status === "failed"));
       let open = false;
       for (const payment of payments) {
         if (unreachable) break;
@@ -3686,6 +4096,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               ? await deps.processorGateway.closePayment(reference)
               : null;
           const current = closure ? verifiedProviderResult(payment, closure.result) : found;
+          if (current && hasNothingLeftToRecord(payment, current)) continue;
           if (current?.outcome === "captured") {
             confirmedCapture = true;
             const outcome = await applyProviderPaymentResult(payment, current, context);
@@ -3784,6 +4195,38 @@ async function loadOrdersForNewPayment(db: PgQueryable, orderIds: readonly Order
     if (earlier.length === 0) throw new PaymentsDomainError("The time to pay for this order has passed.");
   }
   return orders;
+}
+
+/**
+ * Lets a payment that failed be recorded as captured. An order takes one captured payment, and after the failure the
+ * buyer can have started another one.
+ */
+async function holdOrdersAgain(
+  { db, eventStore }: Pick<PaymentRuntimeDeps, "db" | "eventStore">,
+  payment: PaymentDetailRow,
+  updatedAt: string,
+) {
+  const message = "This payment was captured after it failed and its orders have another payment.";
+  const { repository } = paymentAggregate(eventStore);
+  for (const orderId of payment.order_ids) {
+    for (const id of await listPaymentIdsForOrderDeadline(db, orderId, payment.buyer_account_id)) {
+      if (id === payment.payment_id) continue;
+      const { status } = (await repository.load(`payments.payment-${id}`)).state;
+      assert(status === "failed" || status === "cancelled", message);
+    }
+  }
+  // A payment that started since then has reserved the orders.
+  assert(await restorePaymentCreationReservation(db, { paymentId: payment.payment_id, updatedAt }), message);
+}
+
+/** The payment failed and the processor refunded all it captured, so both sides agree that nothing was paid. */
+function hasNothingLeftToRecord(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult) {
+  return (
+    payment.status === "failed" &&
+    result.outcome === "captured" &&
+    result.returnedMoney === "all" &&
+    !providerResultMismatch(payment, result)
+  );
 }
 
 function verifiedProviderResult(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult | null) {

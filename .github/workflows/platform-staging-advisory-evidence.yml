@@ -52,6 +52,19 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
+        env:
+          NODE_OPTIONS: --no-deprecation
+        with:
+          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+
+      # The applied release can be older than this script, so the lookup runs before that release is checked out.
+      - name: Configure staging Kubernetes context
+        timeout-minutes: 2
+        env:
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        run: ./scripts/use-staging-cluster.sh
+
       - name: Check out applied staging release
         id: checkout_release
         env:
@@ -91,12 +104,6 @@ jobs:
         env:
           NODE_OPTIONS: --no-deprecation
 
-      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
-        env:
-          NODE_OPTIONS: --no-deprecation
-        with:
-          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-
       - name: Terraform init staging platform
         working-directory: infrastructure/digitalocean/platform
         env:
@@ -115,15 +122,11 @@ jobs:
             -backend-config=use_path_style=true \
             -backend-config=use_lockfile=true
 
-      - name: Configure staging Kubernetes context
+      - name: Wait for staging to admit advisory evidence
         id: advisory_preflight
         continue-on-error: true
         timeout-minutes: 50
-        working-directory: infrastructure/digitalocean/doks
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
@@ -132,37 +135,6 @@ jobs:
           GITHUB_API_URL: https://api.github.com
         run: |
           set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-          kubeconfig="${RUNNER_TEMP}/chase-sets-staging-advisory.kubeconfig"
-          terraform output -raw kubeconfig > "$kubeconfig" || true
-          chmod 600 "$kubeconfig"
-          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
-            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
-            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
-            if [ -n "$cluster_id" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-            elif [ -n "$cluster_name" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
-            else
-              echo "DOKS state exposes neither cluster_id nor cluster_name." >&2
-              exit 1
-            fi
-            chmod 600 "$kubeconfig"
-          fi
-          KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
-          export KUBECONFIG="$kubeconfig"
-          cd ../../..
           protocol="$(node infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs --protocol-version 2>/dev/null || true)"
           if [ "$protocol" != "owner-fenced-seed-yield/v1" ]; then
             echo "advisory preflight refused: owner-fenced-seed-yield/v1 marker is absent" >&2
@@ -175,198 +147,12 @@ jobs:
             exit 1
           fi
           export ADVISORY_WAIT_POLL_MS=30000
-          node --input-type=module - wait-admit <<'NODE'
-          import { appendFileSync } from "node:fs";
-          import { execFile } from "node:child_process";
-          import { promisify } from "node:util";
-          import { pathToFileURL } from "node:url";
-
-          const { parsePlatformImageRef, readGitHubActiveWorkflowRuns, readHelmOperationCensus } = await import(
-            pathToFileURL(`${process.env.GITHUB_WORKSPACE ?? process.cwd()}/scripts/platform-kubernetes-deployment.mjs`)
-          );
-
-          const execFileAsync = promisify(execFile);
-          const output = (name, value) => appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${String(value ?? "").replaceAll(/[\r\n]+/g, " ")}\n`);
-          const activeRunStatuses = new Set(["requested", "pending", "queued", "in_progress", "waiting"]);
-          const activeJobStatuses = new Set(["queued", "in_progress", "waiting", "requested", "pending"]);
-          const productionStagingJobs = new Set(["Reconcile Managed Postgres CA (staging)", "Deploy Staging"]);
-          const members = [
-            "platform-preview-wildcard-tls.yml",
-            "platform-production.yml",
-            "platform-staging-admin-qa-actor-fixtures.yml",
-            "platform-staging-bootstrap-hook-drill.yml",
-            "platform-staging-cluster-addons.yml",
-            "platform-staging-evidence-window.yml",
-            "platform-staging-helm-recovery.yml",
-            "platform-staging-representative-commerce-state.yml",
-            "platform-staging-reset.yml",
-            "platform-staging-rollback-drill.yml",
-          ];
-          const memberSet = new Set(members);
-          const workflowName = (run) => String(run.path ?? "").split("/").at(-1);
-          const scopeJobs = (workflow, jobs) =>
-            workflow === "platform-production.yml" ? jobs.filter((job) => productionStagingJobs.has(job.name)) : jobs;
-          const parseTime = (value) => {
-            const parsed = Date.parse(String(value ?? ""));
-            return Number.isFinite(parsed) ? parsed : null;
-          };
-          const authorityError = (error) => {
-            const message = String(error?.message ?? error);
-            if (/HTTP (403|429)|rate.?limit/i.test(message)) return "GitHub authority rate limit";
-            // Name the evaluator's own bounded refusals; any other error stays generic because its text is not ours.
-            return /^GitHub authority (?:read failed with HTTP \d{3}|(?:job )?census )/.test(message) ? message : "GitHub authority read failed";
-          };
-          const safeError = (error) => (error instanceof Error && error.message.startsWith("advisory ") ? error.message : authorityError(error));
-          const api = async (path) => {
-            const response = await fetch(`${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
-              headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${process.env.GH_TOKEN}`, "X-GitHub-Api-Version": "2022-11-28" },
-            });
-            if (!response.ok) throw new Error(`GitHub authority read failed with HTTP ${response.status}`);
-            return response.json();
-          };
-          // GitHub can list fewer jobs than it counts while a running deploy adds one, so read again before refusing.
-          const readJobs = async (run, workflow, attempt) => {
-            for (let read = 1; ; read += 1) {
-              const body = await api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100&page=1`);
-              const countable = Array.isArray(body.jobs) && Number.isSafeInteger(body.total_count) && body.total_count >= 0 && body.total_count <= 100;
-              if (countable && body.jobs.length === body.total_count) return body.jobs;
-              if (!countable || read === 4) {
-                throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
-              }
-              await new Promise((resolve) => setTimeout(resolve, Number(process.env.ADVISORY_JOB_REREAD_MS ?? 5000)));
-            }
-          };
-          const jobsFor = async (run, workflow) =>
-            scopeJobs(workflow, await readJobs(run, workflow, run.run_attempt ?? run.runAttempt ?? 1));
-          const queryRuns = async (workflow, lowerBound) => {
-            const created = encodeURIComponent(`>=${new Date(lowerBound).toISOString()}`);
-            const page = await api(`actions/workflows/${workflow}/runs?created=${created}&per_page=100&page=1`);
-            if (!Array.isArray(page.workflow_runs) || !Number.isSafeInteger(page.total_count) || page.total_count < 0 || page.total_count > 100 || page.workflow_runs.length !== page.total_count) {
-              throw new Error(`GitHub authority census is incomplete for ${workflow}`);
-            }
-            return page.workflow_runs;
-          };
-          const jobIsActive = (job, run) => activeJobStatuses.has(job.status) || (activeRunStatuses.has(run.status) && !job.completed_at && !job.conclusion);
-          const jobOverlaps = (job, from, to) => {
-            const started = parseTime(job.started_at);
-            const completed = parseTime(job.completed_at);
-            return started !== null && started < to && (completed === null || completed > from);
-          };
-          const censusMembers = async ({ from, to }) => {
-            const lowerBound = from - 90 * 60 * 1000;
-            for (const workflow of members) {
-              const runs = await queryRuns(workflow, lowerBound);
-              for (const run of runs) {
-                if (String(run.id) === String(process.env.GITHUB_RUN_ID)) continue;
-                const jobs = await jobsFor(run, workflow);
-                if (jobs.some((job) => jobIsActive(job, run))) {
-                  return `staging member ${workflow} run ${run.id} has an active or queued job`;
-                }
-                if (jobs.some((job) => jobOverlaps(job, from, to))) {
-                  return `staging member ${workflow} run ${run.id} overlaps the evidence window`;
-                }
-              }
-            }
-            return null;
-          };
-          const stagingRunIsActive = async (run) => {
-            const workflow = workflowName(run);
-            if (!memberSet.has(workflow)) return false;
-            const jobs = await jobsFor(run, workflow);
-            return jobs.some((job) => jobIsActive(job, run));
-          };
-          const currentAdmission = () => {
-            const startedAt = parseTime(process.env.ADVISORY_JOB_STARTED_AT);
-            if (startedAt === null) throw new Error("advisory preflight authority unknown: job-start anchor missing");
-            const deadline = startedAt + 37 * 60 * 1000;
-            return { deadline, pollMs: Number(process.env.ADVISORY_WAIT_POLL_MS ?? 30000) };
-          };
-          const waitForAdmission = async () => {
-            const { deadline, pollMs } = currentAdmission();
-            let blockedRun;
-            while (true) {
-              // Recheck the known blocker before paying for another full member census.
-              if (!blockedRun || !(await stagingRunIsActive(blockedRun))) {
-                const runs = await readGitHubActiveWorkflowRuns(members);
-                blockedRun = null;
-                for (const run of runs) {
-                  if (String(run.id) === String(process.env.GITHUB_RUN_ID)) continue;
-                  if (await stagingRunIsActive(run)) {
-                    blockedRun = run;
-                    break;
-                  }
-                }
-                if (!blockedRun) return { admissionAt: new Date().toISOString(), runs };
-              }
-              if (Date.now() >= deadline) throw new Error("advisory preflight refused: staging member wait timed out");
-              await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, Math.max(1, deadline - Date.now()))));
-            }
-          };
-          const observedIdentity = async () => {
-            const requested = parsePlatformImageRef(process.env.PLATFORM_IMAGE);
-            const values = JSON.parse((await execFileAsync("helm", ["get", "values", "chase-sets-platform", "--namespace", "chase-sets-platform", "--output", "json"])).stdout);
-            const image = values?.global?.image;
-            const observed = {
-              releaseCommit: image?.tag ?? null,
-              platformImage: image ? `${image.registry}/${image.registryName}/${image.repository}:${image.tag}` : null,
-              platformImageDigest: image?.digest ?? null,
-            };
-            if (!image || image.registry !== requested.registry || image.registryName !== requested.registryName || image.repository !== requested.repository || image.tag !== requested.tag || image.digest !== process.env.PLATFORM_IMAGE_DIGEST) {
-              const error = new Error("advisory preflight refused: applied staging release identity does not match requested inputs");
-              error.observed = observed;
-              throw error;
-            }
-            return observed;
-          };
-          const refusal = (status, reason, observed = {}) => {
-            output("freshness_status", status);
-            output("freshness_reason", reason);
-            output("error", reason);
-            output("admission_outcome", status === "unknown" ? "unknown" : "refused");
-            output("observed_release_commit", observed.releaseCommit);
-            output("observed_platform_image", observed.platformImage);
-            output("observed_platform_image_digest", observed.platformImageDigest);
-            throw new Error(reason);
-          };
-          const runPreflight = async () => {
-            const admission = await waitForAdmission();
-            const observed = await observedIdentity();
-            const helmCensus = await readHelmOperationCensus({ release: "chase-sets-platform", namespace: "chase-sets-platform" });
-            if (helmCensus.activeOperations.length > 0) {
-              refusal("stale", `advisory preflight refused: active Helm hook ${helmCensus.activeOperations.map(({ kind, name }) => `${kind}/${name}`).join(", ")}`, observed);
-            }
-            const memberOverlap = await censusMembers({ from: parseTime(admission.admissionAt), to: parseTime(admission.admissionAt) });
-            if (memberOverlap) refusal("stale", `advisory preflight refused: ${memberOverlap}`, observed);
-            output("admission_at", admission.admissionAt);
-            output("admission_outcome", "admitted");
-            output("freshness_status", "unknown");
-            output("freshness_reason", "post-window advisory qualification is owned by Slice B");
-            output("observed_release_commit", observed.releaseCommit);
-            output("observed_platform_image", observed.platformImage);
-            output("observed_platform_image_digest", observed.platformImageDigest);
-            output("error", "");
-          };
-          const mode = process.argv[2] ?? "wait-admit";
-          if (mode !== "wait-admit") throw new Error(`unsupported advisory evaluator mode: ${mode}`);
-          {
-            try {
-              await runPreflight();
-            } catch (error) {
-              const refused = error instanceof Error && error.message.startsWith("advisory preflight refused");
-              const reason = refused ? error.message : `advisory preflight authority unknown: ${safeError(error)}`;
-              output("freshness_status", refused ? "stale" : "unknown");
-              output("freshness_reason", reason);
-              output("error", reason);
-              output("admission_outcome", refused ? "refused" : "unknown");
-              if (error?.observed) {
-                output("observed_release_commit", error.observed.releaseCommit);
-                output("observed_platform_image", error.observed.platformImage);
-                output("observed_platform_image_digest", error.observed.platformImageDigest);
-              }
-              throw error;
-            }
-          }
-          NODE
+          # The applied release can be older than this script, so it comes from the workflow's commit.
+          evaluator="$RUNNER_TEMP/staging-advisory-evaluator"
+          mkdir -p "$evaluator"
+          git archive "$GITHUB_SHA" scripts/staging-advisory-evaluator.mjs | tar -x -C "$evaluator"
+          cd "$evaluator"
+          node scripts/staging-advisory-evaluator.mjs wait-admit
 
       - name: Seed staging Kubernetes scenario data
         id: scenario_seed
@@ -419,63 +205,12 @@ jobs:
           ADVISORY_CANCELLED: ${{ job.status == 'cancelled' }}
         run: |
           set -euo pipefail
-          ns="$CHASE_SETS_KUBERNETES_NAMESPACE"
-          job="${CHASE_SETS_HELM_RELEASE}-scenario-seed-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          pods="app.kubernetes.io/instance=${CHASE_SETS_HELM_RELEASE},app.kubernetes.io/component=scenario-seed,batch.kubernetes.io/job-name=${job}"
-          deadline=$(( $(date +%s) + 840 ))
-          missing_job=false
-          if [ "$ADVISORY_CANCELLED" = "true" ]; then
-            kubectl delete job "$job" -n "$ns" --cascade=foreground --wait=true --ignore-not-found=true
-          fi
-          while true; do
-            status="$(kubectl get job "$job" -n "$ns" --ignore-not-found=true -o json)"
-            active="$(kubectl get pods -n "$ns" -l "$pods" \
-              --field-selector=status.phase!=Succeeded,status.phase!=Failed -o name)"
-            if [ -z "$status" ]; then
-              echo "::error::scenario-seed Job was deleted before owner-fenced cleanup; advisory evidence is stale." >&2
-              echo "cleanup_outcome=stale" >> "$GITHUB_OUTPUT"
-              echo "stale_consumed=true" >> "$GITHUB_OUTPUT"
-              missing_job=true
-              break
-            fi
-            if { [ -z "$status" ] || jq -e '(.status.succeeded // 0) > 0 or
-                any(.status.conditions[]?; (.type == "Complete" or .type == "Failed") and .status == "True")' <<< "$status" >/dev/null; } \
-                && [ -z "$active" ]; then
-              break
-            fi
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "::error::scenario-seed Job still active; deleting it before owner-fenced cleanup" >&2
-              kubectl delete job "$job" -n "$ns" --cascade=foreground --wait=true --ignore-not-found=true
-              echo "cleanup_outcome=stale" >> "$GITHUB_OUTPUT"
-              echo "stale_consumed=true" >> "$GITHUB_OUTPUT"
-              missing_job=true
-              break
-            fi
-            sleep 10
-          done
-          owner="$(kubectl get scaledobject "$CHASE_SETS_HELM_RELEASE-chase-sets-platform-platform-worker" -n "$ns" --ignore-not-found=true -o jsonpath='{.metadata.annotations.chase-sets\.com/quiesce-owner}' 2>/dev/null || true)"
-          release_failed=false
-          cleanup_failed=false
-          if [ "$owner" = "scenario-seed:$job" ]; then
-            # Keep the release subcommand indirect: it mutates no image and the registry guard's pull-selector rule is not applicable.
-            scenario_seed_release_command="scenario-seed-release"
-            if ! node ./scripts/platform-kubernetes-deployment.mjs "$scenario_seed_release_command" \
-              --job-name "$job" --namespace "$ns" --release "$CHASE_SETS_HELM_RELEASE" --reclaim true; then
-              echo "::error::scenario-seed owner/CAS cleanup refused; advisory evidence is stale." >&2
-              release_failed=true
-              echo "cleanup_outcome=stale" >> "$GITHUB_OUTPUT"
-              echo "stale_consumed=true" >> "$GITHUB_OUTPUT"
-            fi
-          fi
-          if ! kubectl delete rolebinding,role,serviceaccount -n "$ns" \
-            -l "app.kubernetes.io/instance=${CHASE_SETS_HELM_RELEASE},app.kubernetes.io/component=scenario-seed-quiesce,chase-sets.com/scenario-seed-job=${job}" \
-            --ignore-not-found=true; then
-            echo "::error::scenario-seed RBAC cleanup failed; advisory evidence is stale." >&2
-            cleanup_failed=true
-            echo "cleanup_outcome=stale" >> "$GITHUB_OUTPUT"
-            echo "stale_consumed=true" >> "$GITHUB_OUTPUT"
-          fi
-          if [ "$release_failed" = "true" ] || [ "$cleanup_failed" = "true" ] || [ "$missing_job" = "true" ]; then exit 1; fi
+          # The applied release can be older than this script, so it comes from the workflow's commit.
+          cleanup="$RUNNER_TEMP/staging-scenario-seed-cleanup"
+          mkdir -p "$cleanup"
+          git archive "$GITHUB_SHA" scripts/staging-scenario-seed-cleanup.mjs | tar -x -C "$cleanup"
+          cd "$cleanup"
+          node scripts/staging-scenario-seed-cleanup.mjs "$GITHUB_WORKSPACE"
 
       - name: Resolve Playwright Chromium version
         id: staging-playwright-chromium
@@ -514,7 +249,6 @@ jobs:
         if: steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome == 'success' && steps.await_scenario_seed.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 16
-        working-directory: infrastructure/digitalocean/platform
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
@@ -534,256 +268,12 @@ jobs:
           RELEASE_COMMIT: ${{ inputs.release_commit }}
         run: |
           set -euo pipefail
-          missing_trust_inputs=()
-          for name in PLATFORM_ADMIN_EMAIL PLATFORM_ADMIN_PASSWORD; do
-            if [ -z "${!name:-}" ]; then
-              missing_trust_inputs+=("$name")
-            fi
-          done
-          if [ "${#missing_trust_inputs[@]}" -gt 0 ]; then
-            printf 'credentials-not-threaded: staging marketplace E2E missing required trust inputs: %s\n' "${missing_trust_inputs[*]}" >&2
-            exit 1
-          fi
-          admin_domain="$(terraform output -raw admin_domain)"
-          marketplace_domain="$(terraform output -json marketplace_domains | jq -r '.[0] // empty')"
-          landing_domain="$(terraform output -raw landing_domain)"
-          if [ -z "$admin_domain" ] || [ -z "$marketplace_domain" ] || [ -z "$landing_domain" ]; then
-            echo "Required staging admin, marketplace, or landing domain was not present in Terraform outputs." >&2
-            exit 1
-          fi
-          cd ../../..
-          export ADMIN_WEB_URL="https://${admin_domain}" MARKETPLACE_WEB_URL="https://${marketplace_domain}" PUBLIC_WEB_URL="https://${landing_domain}"
-          # Corten serves all three staging hosts, so each host runs the same kept spec list as its Corten
-          # browser gate in platform-pr.yml, under that gate's system flag; marketplace-web and admin-web
-          # contracts are skipped or not run there. Every list runs even when an earlier one fails.
-          # Each list has its own time budget, so an overrun list is stopped with time left to report what
-          # failed, and cannot use up the time of the lists after it. The native wait (at most 135s) and the
-          # three budgets (180s, 420s and 120s, each plus a 10s kill grace) fit inside the step's 16 minutes.
-          # Staging pages show live values (an admin spec shows a freshly created API key before revoking it, and
-          # builds locators from it), so nothing Playwright prints reaches this log: its output streams are
-          # discarded and each list writes a JSON report to its own file. A reader then prints only repo-derived
-          # metadata (counts, failed spec lines, projects, titles, statuses) plus a fixed error category, and an
-          # error location only when it is one of the list's own spec files. Any reader failure prints a fixed line.
-          declare -A list_budget_seconds=([corten-marketplace]=180 [corten-admin]=420 [corten-public]=120)
-          # The scenario seed leaves the native Discovery host's groups to the host. Wait, bounded and
-          # before the lists' budgets start, for its category and search groups to report caught up
-          # before the lists search the seeded items. The gate checks its budget between polls, so a hard
-          # timeout bounds a hung request. It exits 0 when its budget runs out and nonzero only when it
-          # cannot run; the hard timeout ends it with 124 (or 137 after the kill grace), reported as not
-          # finishing in time. Only its convergence fields are printed. In every case the lists still run.
-          native_gate="${RUNNER_TEMP}/native-discovery-convergence.json"
-          native_status=0
-          timeout --kill-after=5s 130s node ./scripts/guest-buy-now-freshness-probe.mjs \
-            --convergence-gate \
-            --environment staging \
-            --admin-base-url "https://${admin_domain}" \
-            --convergence-budget-ms 120000 \
-            --convergence-poll-interval-ms 5000 \
-            --convergence-projection-names "discovery-category-projection,discovery-search-item-projection" \
-            --out "$native_gate" >/dev/null 2>&1 || native_status=$?
-          if [ "$native_status" -eq 124 ] || [ "$native_status" -eq 137 ]; then
-            echo "The native Discovery convergence wait did not finish within 130s; running the lists anyway." >&2
-          elif [ "$native_status" -ne 0 ]; then
-            echo "The native Discovery convergence wait could not run; running the lists anyway." >&2
-          fi
-          echo "Native Discovery host converged: $(jq -r 'if .gate.converged == null then "unknown" else (.gate.converged | tostring) end' "$native_gate" 2>/dev/null || echo unknown), after ms: $(jq -r '.gate.convergedAfterMs // "none"' "$native_gate" 2>/dev/null || echo none)"
-          reports_dir="${RUNNER_TEMP}/staging-kept-specs"
-          rm -rf "$reports_dir"
-          mkdir -p "$reports_dir"
-          failed_lists=()
-          # Playwright empties its output directory when a run starts, so each list writes to its own: the
-          # responsive evidence check below reads all three.
-          run_kept_specs() {
-            local system="$1" project="$2" budget report progress
-            shift 2
-            budget="${list_budget_seconds[$system]}"
-            report="${reports_dir}/${system}.json"
-            progress="${reports_dir}/${system}.progress.jsonl"
-            echo "::group::Staging ${system} kept specs"
-            if ! CHASE_SETS_BROWSER_E2E_SYSTEM="$system" PLAYWRIGHT_JSON_OUTPUT_FILE="$report" \
-              PLAYWRIGHT_PROGRESS_FILE="$progress" \
-              timeout --kill-after=10s "${budget}s" \
-              pnpm exec playwright test "$@" --project="$project" \
-              --output="artifacts/playwright/test-results/${system}" \
-              --reporter=json,./scripts/lib/playwright-progress-reporter.ts >/dev/null 2>&1; then
-              failed_lists+=("$system")
-            fi
-            print_kept_spec_report "$system" "$report" "$progress" "$@" 2>/dev/null ||
-              echo "${system}: the Playwright report was unreadable; details withheld."
-            echo "::endgroup::"
-          }
-          print_kept_spec_report() {
-            node --input-type=module - "$@" <<'NODE'
-          import { existsSync, readFileSync } from "node:fs";
-          import { relative } from "node:path";
-
-          const [system, reportPath, progressPath, ...specs] = process.argv.slice(2);
-          const lines = [];
-          try {
-            if (!existsSync(reportPath)) {
-              lines.push(`${system}: no Playwright report; the run ended before reporting (deadline, setup failure or crash).`);
-              // The progress lines name what finished and what was still running when the run ended. Only the
-              // list's own spec files and lines, fixed statuses and whole-second durations are printed; never a title.
-              const knownSpecs = new Set(specs);
-              const statuses = new Set(["passed", "failed", "timedOut", "skipped", "interrupted"]);
-              const tests = new Map();
-              const entries = existsSync(progressPath) ? readFileSync(progressPath, "utf8").split("\n") : [];
-              for (const text of entries) {
-                let entry;
-                try {
-                  entry = JSON.parse(text);
-                } catch {
-                  continue;
-                }
-                if (!knownSpecs.has(entry?.file) || !Number.isSafeInteger(entry?.line)) continue;
-                // Tests generated at one source line share it, so the opaque test id keys them; it is never printed.
-                if (typeof entry.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(entry.id)) continue;
-                const key = entry.id;
-                const where = `${entry.file}:${entry.line}`;
-                const attempts = (Number.isSafeInteger(entry.retry) ? entry.retry : 0) + 1;
-                if (entry.event === "begin")
-                  tests.set(key, { where, attempts, status: null, ms: tests.get(key)?.ms ?? 0 });
-                else if (entry.event === "end" && tests.get(key)?.where === where)
-                  tests.set(key, {
-                    where,
-                    attempts,
-                    status: statuses.has(entry.status) ? entry.status : "unknown",
-                    ms: (tests.get(key).ms ?? 0) + (Number.isFinite(entry.durationMs) ? entry.durationMs : 0),
-                  });
-              }
-              const ended = [...tests.values()].filter((test) => test.status !== null);
-              const tally = (status) => ended.filter((test) => test.status === status).length;
-              lines.push(
-                `  before it ended: ${ended.length} finished (${tally("passed")} passed, ${ended.length - tally("passed") - tally("skipped")} not passed, ${tally("skipped")} skipped)`,
-              );
-              for (const test of tests.values()) {
-                const key = test.where;
-                const seconds = Math.round(test.ms / 1000);
-                if (test.status === null) lines.push(`  unfinished ${key}: attempt ${test.attempts} was running`);
-                else if (test.status !== "passed" && test.status !== "skipped")
-                  lines.push(`  not passed ${key}: ${test.status} after ${test.attempts} attempt(s), ${seconds}s`);
-                else if (seconds >= 60) lines.push(`  slow ${key}: ${test.status} in ${seconds}s`);
-              }
-            } else {
-              const report = JSON.parse(readFileSync(reportPath, "utf8"));
-              const knownSpecs = new Set(specs);
-              const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : "?");
-              const stats = report.stats ?? {};
-              const seconds = Number.isFinite(stats.duration) ? Math.round(stats.duration / 1000) : "?";
-              lines.push(
-                `${system}: ${count(stats.expected)} passed, ${count(stats.unexpected)} failed, ${count(stats.flaky)} flaky, ${count(stats.skipped)} skipped in ${seconds}s`,
-              );
-              // Fixed categories only: the matched text is never printed.
-              const category = (error) => {
-                const first = String(error?.message ?? "")
-                  .replace(/\u001b\[[0-9;]*m/gu, "")
-                  .split("\n")[0]
-                  .replace(/^\w*Error: /u, "")
-                  .trim();
-                if (/^Test timeout of \d+ms exceeded/u.test(first)) return "test-timeout";
-                if (/^expect\(/u.test(first)) return "assertion";
-                if (/: Timeout \d+ms exceeded/u.test(first)) return "action-timeout";
-                if (/net::ERR_/u.test(first)) return "network-error";
-                return "other";
-              };
-              // Only the list's own spec files are printed; any other path (support files, stack-derived names) is withheld.
-              const where = (location) => {
-                const file = relative(process.cwd(), String(location?.file ?? "")).replaceAll("\\", "/");
-                return knownSpecs.has(file) && Number.isSafeInteger(location?.line) ? `${file}:${location.line}` : "location withheld";
-              };
-              const statuses = new Set(["passed", "failed", "timedOut", "skipped", "interrupted"]);
-              const walk = (suite, titles) => {
-                const path = suite.title && suite.title !== suite.file ? [...titles, String(suite.title)] : titles;
-                for (const spec of suite.specs ?? []) {
-                  for (const test of spec.tests ?? []) {
-                    if (test.status !== "unexpected") continue;
-                    const results = Array.isArray(test.results) ? test.results : [];
-                    const last = results.at(-1);
-                    const error = last?.errors?.[0] ?? last?.error;
-                    const specLine = knownSpecs.has(spec.file) && Number.isSafeInteger(spec.line) ? `${spec.file}:${spec.line}` : "unlisted spec";
-                    const project = /^[a-z][a-z-]*$/u.test(String(test.projectName)) ? test.projectName : "unknown project";
-                    const status = statuses.has(last?.status) ? last.status : "unknown";
-                    lines.push(
-                      `  failed ${specLine} [${project}] ${[...path, String(spec.title)].join(" > ")}: ${status} after ${results.length} attempt(s); ${category(error)} at ${where(error?.location)}`,
-                    );
-                  }
-                }
-                for (const child of suite.suites ?? []) walk(child, path);
-              };
-              for (const suite of report.suites ?? []) walk(suite, []);
-              for (const error of report.errors ?? []) lines.push(`  run error: ${category(error)} at ${where(error?.location)}`);
-            }
-          } catch {
-            lines.length = 0;
-            lines.push(`${system}: the Playwright report was unreadable; details withheld.`);
-          }
-          console.log(lines.join("\n"));
-          NODE
-          }
-          run_kept_specs corten-marketplace marketplace-chromium \
-            deployables/corten-pilot/e2e/critical-flows.spec.ts \
-            deployables/corten-pilot/e2e/buyer-purchase-journey.spec.ts \
-            deployables/corten-pilot/e2e/marketplace-navigation.spec.ts \
-            deployables/corten-pilot/e2e/marketplace-shell-header.spec.ts \
-            deployables/corten-pilot/e2e/responsive-evidence-contract.spec.ts \
-            deployables/corten-pilot/e2e/search-scroll-restoration.spec.ts
-          run_kept_specs corten-admin admin-web-chromium \
-            deployables/corten-pilot/e2e/admin/access-account-badges.spec.ts \
-            deployables/corten-pilot/e2e/admin/access-api-keys.spec.ts \
-            deployables/corten-pilot/e2e/admin/access-invitations.spec.ts \
-            deployables/corten-pilot/e2e/admin/access-sessions.spec.ts \
-            deployables/corten-pilot/e2e/admin/access-users-memberships.spec.ts \
-            deployables/corten-pilot/e2e/admin/admin-cross-cutting-topology.spec.ts \
-            deployables/corten-pilot/e2e/admin/admin-tablet-navigation.spec.ts \
-            deployables/corten-pilot/e2e/admin/auth-shell-rbac.spec.ts \
-            deployables/corten-pilot/e2e/admin/catalog-import-job-status-filter.spec.ts \
-            deployables/corten-pilot/e2e/admin/catalog-integrations.spec.ts \
-            deployables/corten-pilot/e2e/admin/catalog-modeling.spec.ts \
-            deployables/corten-pilot/e2e/admin/catalog-provider-job-diagnostics.spec.ts \
-            deployables/corten-pilot/e2e/admin/catalog-scopes.spec.ts \
-            deployables/corten-pilot/e2e/admin/commerce-commercial-terms.spec.ts \
-            deployables/corten-pilot/e2e/admin/commerce-postage-policies.spec.ts \
-            deployables/corten-pilot/e2e/admin/commerce-wallet-adjustments.spec.ts \
-            deployables/corten-pilot/e2e/admin/growth-google-shopping-waitlist.spec.ts \
-            deployables/corten-pilot/e2e/admin/growth-promo-bar.spec.ts \
-            deployables/corten-pilot/e2e/admin/platform-projection-operations.spec.ts \
-            deployables/corten-pilot/e2e/admin/support-platform-feedback.spec.ts \
-            deployables/corten-pilot/e2e/admin/support-requests.spec.ts
-          run_kept_specs corten-public public-web-chromium \
-            deployables/corten-pilot/e2e/public/landing-disclosure.spec.ts \
-            deployables/corten-pilot/e2e/public/privacy-policy.spec.ts \
-            deployables/corten-pilot/e2e/public/public-shell-gutter.spec.ts
-          if [ "${#failed_lists[@]}" -gt 0 ]; then
-            echo "::error::Staging kept browser specs failed: ${failed_lists[*]}" >&2
-            exit 1
-          fi
-          checkout_tree="$(git rev-parse --verify "${RELEASE_COMMIT}^{tree}")"
-          checkout_parents="$(git show -s --diff-merges=off --format=%P "$RELEASE_COMMIT")"
-          executed_base="$(printf '%s\n' "$checkout_parents" | awk '{print $1}')"
-          [ -n "$executed_base" ] || { echo "The released commit has no parent; retained evidence cannot bind to a release history." >&2; exit 1; }
-          export RESPONSIVE_EVIDENCE_PRODUCER_OUTCOME=success
-          export RESPONSIVE_EVIDENCE_PRODUCER_REPORTS="${RUNNER_TEMP}/staging-kept-specs/corten-marketplace.json:${RUNNER_TEMP}/staging-kept-specs/corten-admin.json:${RUNNER_TEMP}/staging-kept-specs/corten-public.json"
-          export RESPONSIVE_EVIDENCE_SOURCE_HEAD_SHA="$RELEASE_COMMIT"
-          export RESPONSIVE_EVIDENCE_SOURCE_HEAD_TREE_SHA="$checkout_tree"
-          export RESPONSIVE_EVIDENCE_CHECKOUT_SHA="$RELEASE_COMMIT"
-          export RESPONSIVE_EVIDENCE_CHECKOUT_TREE_SHA="$checkout_tree"
-          export RESPONSIVE_EVIDENCE_CHECKOUT_PARENTS="$checkout_parents"
-          export RESPONSIVE_EVIDENCE_EXECUTED_BASE_SHA="$executed_base"
-          executed_base_tree="$(git rev-parse --verify "${executed_base}^{tree}")"
-          export RESPONSIVE_EVIDENCE_EXECUTED_BASE_TREE_SHA="$executed_base_tree"
-          export RESPONSIVE_EVIDENCE_EVENT_BASE_SHA="$executed_base"
-          export GITHUB_WORKFLOW="${GITHUB_WORKFLOW:-Platform Staging Advisory Evidence}"
-          export GITHUB_WORKFLOW_REF="${GITHUB_WORKFLOW_REF:-.github/workflows/platform-staging-advisory-evidence.yml}"
-          export GITHUB_WORKFLOW_SHA="${GITHUB_WORKFLOW_SHA:-$RELEASE_COMMIT}"
-          export GITHUB_JOB="staging-advisory-evidence"
-          export RESPONSIVE_EVIDENCE_JOB_INDEX=0
-          export GITHUB_RUN_ID="${GITHUB_RUN_ID:-${{ github.run_id }}}"
-          export GITHUB_RUN_ATTEMPT="${GITHUB_RUN_ATTEMPT:-${{ github.run_attempt }}}"
-          export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-${{ github.repository }}}"
-          node ./scripts/validate-responsive-evidence-artifacts.mjs --prepare-hosted-artifact --suite-batch=staging-advisory \
-            --artifact-root=artifacts/playwright/test-results/corten-marketplace \
-            --artifact-root=artifacts/playwright/test-results/corten-admin \
-            --artifact-root=artifacts/playwright/test-results/corten-public
+          # The applied release can be older than these scripts, so they come from the workflow's commit.
+          runner="$RUNNER_TEMP/staging-kept-specs-runner"
+          mkdir -p "$runner"
+          git archive "$GITHUB_SHA" scripts/staging-kept-specs.sh scripts/staging-kept-spec-report.mjs | tar -x -C "$runner"
+          cd "$runner"
+          bash scripts/staging-kept-specs.sh "$GITHUB_WORKSPACE"
 
       - name: Run post-window evaluator
         id: post_window
@@ -802,260 +292,12 @@ jobs:
           SCENARIO_SEED_CLEANUP_OUTCOME: ${{ steps.await_scenario_seed.outputs.cleanup_outcome || '' }}
         run: |
           set -euo pipefail
-          node --input-type=module - post-window <<'NODE'
-          import { appendFileSync } from "node:fs";
-          import { execFile } from "node:child_process";
-          import { promisify } from "node:util";
-          import { pathToFileURL } from "node:url";
-
-          const { parsePlatformImageRef, readGitHubActiveWorkflowRuns } = await import(
-            pathToFileURL(`${process.env.GITHUB_WORKSPACE ?? process.cwd()}/scripts/platform-kubernetes-deployment.mjs`)
-          );
-          const execFileAsync = promisify(execFile);
-          const mode = process.argv[2] ?? "post-window";
-          if (!(mode === "post-window")) throw new Error(`unsupported advisory evaluator mode: ${mode}`);
-          const output = (name, value) =>
-            appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${String(value ?? "").replaceAll(/[\r\n]+/g, " ")}\n`);
-          const activeRunStatuses = new Set(["requested", "pending", "queued", "in_progress", "waiting"]);
-          const activeJobStatuses = new Set(["queued", "in_progress", "waiting", "requested", "pending"]);
-          const nonExecutingTerminalConclusions = new Set(["skipped"]);
-          const productionStagingJobs = new Set(["Reconcile Managed Postgres CA (staging)", "Deploy Staging"]);
-          // A day-after CA run proves it was a no-op by its own job record: it compares the versions of everything
-          // it can write (runtime Secret, KEDA CA ConfigMaps, keda-operator generation) before and after its
-          // writes, and its confirmation step runs only when they are equal and no pod template was reconciled.
-          // Any other shape, including runs recorded before that step existed, still counts as a mutation.
-          const unchangedCaReconcileSteps = {
-            succeeded: ["Confirm the staging CA reconciliation changed nothing"],
-            skipped: ["Reconcile managed Postgres CA pod templates"],
-          };
-          const isUnchangedCaReconcile = (workflow, job) => {
-            if (workflow !== "platform-production.yml" || job.name !== "Reconcile Managed Postgres CA (staging)") return false;
-            if (job.status !== "completed" || job.conclusion !== "success" || !Array.isArray(job.steps)) return false;
-            const only = (name) => {
-              const matches = job.steps.filter((step) => step?.name === name);
-              return matches.length === 1 && matches[0].status === "completed" ? matches[0] : null;
-            };
-            return (
-              unchangedCaReconcileSteps.succeeded.every((name) => only(name)?.conclusion === "success") &&
-              unchangedCaReconcileSteps.skipped.every((name) => only(name)?.conclusion === "skipped")
-            );
-          };
-          const members = [
-            "platform-preview-wildcard-tls.yml",
-            "platform-production.yml",
-            "platform-staging-admin-qa-actor-fixtures.yml",
-            "platform-staging-bootstrap-hook-drill.yml",
-            "platform-staging-cluster-addons.yml",
-            "platform-staging-evidence-window.yml",
-            "platform-staging-helm-recovery.yml",
-            "platform-staging-representative-commerce-state.yml",
-            "platform-staging-reset.yml",
-            "platform-staging-rollback-drill.yml",
-          ];
-          const memberSet = new Set(members);
-          const workflowName = (run) => String(run.path ?? "").split("/").at(-1);
-          const scopeJobs = (workflow, jobs) =>
-            workflow === "platform-production.yml" ? jobs.filter((job) => productionStagingJobs.has(job.name)) : jobs;
-          const parseTime = (value) => {
-            const parsed = Date.parse(String(value ?? ""));
-            return Number.isFinite(parsed) ? parsed : null;
-          };
-          const api = async (path) => {
-            const response = await fetch(`${process.env.GITHUB_API_URL}/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
-              headers: {
-                Accept: "application/vnd.github+json",
-                Authorization: `Bearer ${process.env.GH_TOKEN}`,
-                "X-GitHub-Api-Version": "2022-11-28",
-              },
-            });
-            if (!response.ok) throw new Error(`GitHub authority read failed with HTTP ${response.status}`);
-            return response.json();
-          };
-          // GitHub serves at most 1,000 results of a filtered run listing, so a longer creation window is read in
-          // halves. Each part must match its own total, and the halves must add up to the whole. The request budget is
-          // per workflow: at about 116 deploy runs a day, the 30-day window takes about 39 requests.
-          const queryRuns = async (workflow, from, to) => {
-            const pageSize = 100;
-            const resultCeiling = 1_000;
-            const totalCeiling = 2_500;
-            const requestBudget = 80;
-            const incomplete = () => new Error(`GitHub authority census is incomplete for ${workflow}`);
-            const instant = (second) => new Date(second * 1000).toISOString().replace(".000Z", "Z");
-            const ids = new Set();
-            let requests = 0;
-            const readPage = async (first, last, pageNumber) => {
-              requests += 1;
-              if (requests > requestBudget) throw incomplete();
-              const created = encodeURIComponent(`${instant(first)}..${instant(last)}`);
-              const page = await api(`actions/workflows/${workflow}/runs?created=${created}&per_page=${pageSize}&page=${pageNumber}`);
-              if (!Array.isArray(page.workflow_runs) || page.workflow_runs.length > pageSize || !Number.isSafeInteger(page.total_count) || page.total_count < 0) {
-                throw incomplete();
-              }
-              return page;
-            };
-            const createdBetween = async (first, last) => {
-              let page = await readPage(first, last, 1);
-              const expectedTotal = page.total_count;
-              if (expectedTotal > resultCeiling) {
-                if (first >= last) throw incomplete();
-                const middle = Math.floor((first + last) / 2);
-                const halves = [...(await createdBetween(first, middle)), ...(await createdBetween(middle + 1, last))];
-                // GitHub stops counting at 2,500, so that total only says there are at least as many runs.
-                if (expectedTotal === totalCeiling ? halves.length < expectedTotal : halves.length !== expectedTotal) throw incomplete();
-                return halves;
-              }
-              const runs = [];
-              for (let pageNumber = 1; ; pageNumber += 1) {
-                if (pageNumber > 1) page = await readPage(first, last, pageNumber);
-                if (page.total_count !== expectedTotal) throw incomplete();
-                for (const run of page.workflow_runs) {
-                  if (!Number.isSafeInteger(run?.id) || ids.has(run.id)) throw incomplete();
-                  ids.add(run.id);
-                  runs.push(run);
-                }
-                if (runs.length === expectedTotal) return runs;
-                if (page.workflow_runs.length === 0 || runs.length > expectedTotal) throw incomplete();
-              }
-            };
-            return createdBetween(Math.floor(from / 1000) - 30 * 24 * 60 * 60, Math.ceil(to / 1000));
-          };
-          // GitHub can list fewer jobs than it counts while a running deploy adds one, so read again before refusing.
-          const readJobs = async (run, workflow, attempt) => {
-            for (let read = 1; ; read += 1) {
-              const body = await api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100&page=1`);
-              const countable = Array.isArray(body.jobs) && Number.isSafeInteger(body.total_count) && body.total_count >= 0 && body.total_count <= 100;
-              if (countable && body.jobs.length === body.total_count) return body.jobs;
-              if (!countable || read === 4) {
-                throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
-              }
-              await new Promise((resolve) => setTimeout(resolve, Number(process.env.ADVISORY_JOB_REREAD_MS ?? 5000)));
-            }
-          };
-          // Read every attempt: a re-run's latest attempt can report an unchanged CA reconcile and a skipped deploy
-          // while an earlier attempt of the same run changed staging inside the window.
-          const jobsFor = async (run, workflow) => {
-            const latestAttempt = run.run_attempt ?? run.runAttempt ?? 1;
-            if (!Number.isSafeInteger(latestAttempt) || latestAttempt < 1) {
-              throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
-            }
-            const jobs = [];
-            for (let attempt = 1; attempt <= latestAttempt; attempt += 1) {
-              jobs.push(...(await readJobs(run, workflow, attempt)));
-            }
-            return scopeJobs(workflow, jobs);
-          };
-          const observedIdentity = async () => {
-            const requested = parsePlatformImageRef(process.env.PLATFORM_IMAGE);
-            const values = JSON.parse((await execFileAsync("helm", ["get", "values", "chase-sets-platform", "--namespace", "chase-sets-platform", "--output", "json"])).stdout);
-            const image = values?.global?.image;
-            const observed = {
-              releaseCommit: image?.tag ?? null,
-              platformImage: image ? `${image.registry}/${image.registryName}/${image.repository}:${image.tag}` : null,
-              platformImageDigest: image?.digest ?? null,
-            };
-            if (!image || !/^[0-9a-f]{40}$/.test(String(image.tag ?? "")) || !/^sha256:[0-9a-f]{64}$/.test(String(image.digest ?? "")) || !image.registry || !image.registryName || !image.repository) {
-              throw new Error("advisory post-window authority unknown: applied Helm identity is unreadable");
-            }
-            return { observed, superseded: image.registry !== requested.registry || image.registryName !== requested.registryName || image.repository !== requested.repository || image.tag !== requested.tag || image.digest !== process.env.PLATFORM_IMAGE_DIGEST };
-          };
-          const runPostWindow = async () => {
-            const from = parseTime(process.env.ADMISSION_AT);
-            if (from === null) throw new Error("advisory post-window authority unknown: admission timestamp missing");
-            const publicationAt = new Date().toISOString();
-            const to = parseTime(publicationAt);
-            output("publication_at", publicationAt);
-            const seedOutcome = process.env.SCENARIO_SEED_OUTCOME ?? "skipped";
-            const awaitOutcome = process.env.AWAIT_SCENARIO_SEED_OUTCOME ?? "skipped";
-            const cleanupOutcome = process.env.SCENARIO_SEED_CLEANUP_OUTCOME ?? "";
-            if (seedOutcome !== "success" || awaitOutcome !== "success" || cleanupOutcome === "stale") {
-              const reason = cleanupOutcome === "stale"
-                ? "scenario-seed cleanup was stale or preempted"
-                : `scenario-seed evidence was not successful (seed=${seedOutcome}, cleanup=${awaitOutcome})`;
-              output("freshness_status", "stale");
-              output("freshness_reason", reason);
-              output("error", reason);
-              throw new Error(`advisory post-window stale: ${reason}`);
-            }
-            const { observed, superseded } = await observedIdentity();
-            output("observed_release_commit", observed.releaseCommit);
-            output("observed_platform_image", observed.platformImage);
-            output("observed_platform_image_digest", observed.platformImageDigest);
-            output("observed_superseding_identity", superseded ? "true" : "false");
-            const census = [];
-            let staleReason = superseded ? "applied staging identity was superseded during the evidence window" : "";
-            const activeRuns = await readGitHubActiveWorkflowRuns(members, {
-              env: { ...process.env, GITHUB_TOKEN: process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN },
-            });
-            const activeMemberRuns = new Map();
-            for (const run of activeRuns) {
-              const workflow = workflowName(run);
-              if (memberSet.has(workflow) && String(run.id) !== String(process.env.GITHUB_RUN_ID)) activeMemberRuns.set(String(run.id), { run, workflow });
-            }
-            for (const workflow of members) {
-              for (const run of await queryRuns(workflow, from, to)) {
-                if (String(run.id) === String(process.env.GITHUB_RUN_ID)) continue;
-                if (!Number.isSafeInteger(run.id) || !run.path || !run.run_attempt) throw new Error(`GitHub authority census returned malformed ${workflow} run`);
-                const runStarted = parseTime(run.run_started_at);
-                const updated = parseTime(run.updated_at);
-                const candidate = activeMemberRuns.has(String(run.id)) || (updated !== null && updated > from) || (runStarted !== null && runStarted < to && runStarted > from);
-                if (!candidate) continue;
-                const jobs = await jobsFor(run, workflow);
-                for (const job of jobs) {
-                  const started = parseTime(job.started_at);
-                  const completed = parseTime(job.completed_at);
-                  const nonExecuting = job.status === "completed" && nonExecutingTerminalConclusions.has(job.conclusion);
-                  if (!nonExecuting && (started === null || (completed !== null && completed < started))) throw new Error(`GitHub authority job census returned unsafe timestamps for ${workflow} run ${run.id}`);
-                  // A skipped job never ran; GitHub still stamps it with a zero-length span when its run reaches it.
-                  if (nonExecuting) continue;
-                  const active = activeJobStatuses.has(job.status) || (activeRunStatuses.has(run.status) && completed === null && !job.conclusion);
-                  const overlap = started < to && (completed === null || completed > from);
-                  if (overlap && isUnchangedCaReconcile(workflow, job)) {
-                    census.push({ workflow, runId: run.id, job: job.name, conclusion: job.conclusion, status: job.status, unchanged: true });
-                    continue;
-                  }
-                  if (active && overlap) staleReason ||= `${workflow} run ${run.id} remained active at publication`;
-                  if (overlap && (job.conclusion === "cancelled" || job.conclusion === "failure" || job.conclusion === "timed_out")) {
-                    staleReason ||= `${workflow} run ${run.id} job ${job.name} ended ${job.conclusion} in the evidence window`;
-                  }
-                  if (overlap && /rollback|recovery|reset|seed|bootstrap|\bca\b|certificate/i.test(`${workflow} ${job.name}`)) {
-                    staleReason ||= `${workflow} run ${run.id} job ${job.name} mutated staging during the evidence window`;
-                  }
-                  if (overlap) staleReason ||= `${workflow} run ${run.id} job ${job.name} overlaps the evidence window`;
-                  if (overlap) census.push({ workflow, runId: run.id, job: job.name, conclusion: job.conclusion ?? null, status: job.status });
-                }
-              }
-            }
-            for (const { run, workflow } of activeMemberRuns.values()) {
-              const jobs = await jobsFor(run, workflow);
-              if (jobs.some((job) => activeJobStatuses.has(job.status) || (activeRunStatuses.has(run.status) && !job.completed_at && !job.conclusion))) {
-                staleReason ||= `${workflow} run ${run.id} remained active at publication`;
-              }
-            }
-            output("window_census", JSON.stringify({ admissionAt: new Date(from).toISOString(), publicationAt, overlaps: census }));
-            if (staleReason) {
-              output("freshness_status", "stale");
-              output("freshness_reason", staleReason);
-              output("error", staleReason);
-              throw new Error(`advisory post-window stale: ${staleReason}`);
-            }
-            output("freshness_status", "fresh");
-            output("freshness_reason", "complete staging evidence window contained no staging mutation");
-            output("error", "");
-          };
-          try {
-            await runPostWindow();
-          } catch (error) {
-            const message = String(error?.message ?? error);
-            const stale = message.startsWith("advisory post-window stale:");
-            // Name the evaluator's own bounded refusals; any other error stays generic because its text is not ours.
-            const refusal = /^GitHub authority (?:read failed with HTTP \d{3}|(?:job )?census )/.test(message) ? message : "GitHub authority read failed";
-            const reason = stale ? message.slice("advisory post-window stale: ".length) : message.startsWith("advisory post-window authority unknown:") ? message : `advisory post-window authority unknown: ${refusal}`;
-            output("freshness_status", stale ? "stale" : "unknown");
-            output("freshness_reason", reason);
-            output("error", reason);
-            throw error;
-          }
-          NODE
+          # The applied release can be older than this script, so it comes from the workflow's commit.
+          evaluator="$RUNNER_TEMP/staging-advisory-evaluator"
+          mkdir -p "$evaluator"
+          git archive "$GITHUB_SHA" scripts/staging-advisory-evaluator.mjs | tar -x -C "$evaluator"
+          cd "$evaluator"
+          node scripts/staging-advisory-evaluator.mjs post-window
 
       - name: Summarize staging advisory evidence
         id: summarize
@@ -1063,6 +305,8 @@ jobs:
         timeout-minutes: 3
         env:
           RELEASE_COMMIT: ${{ inputs.release_commit }}
+          PLATFORM_IMAGE: ${{ inputs.platform_image }}
+          PLATFORM_IMAGE_DIGEST: ${{ inputs.platform_image_digest }}
           SCENARIO_SEED_OUTCOME: ${{ steps.scenario_seed.outcome || 'skipped' }}
           MARKETPLACE_E2E_OUTCOME: ${{ steps.marketplace_e2e.outcome || 'skipped' }}
           ADVISORY_PREFLIGHT_OUTCOME: ${{ steps.advisory_preflight.outcome || 'skipped' }}
@@ -1080,68 +324,12 @@ jobs:
           POST_WINDOW_PUBLICATION_AT: ${{ steps.post_window.outputs.publication_at || '' }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || {
-            echo "Advisory evidence requires a full release commit SHA." >&2
-            exit 1
-          }
-          mkdir -p artifacts/staging-advisory-evidence
-          checked_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          # The seed CLI writes this record on failure too, so the pod's bootstrap error survives the
-          # continue-on-error step and reaches both the step summary and the advisory incident comment.
-          scenario_seed_error=""
-          if [ -f artifacts/staging-advisory-evidence/scenario-seed.json ]; then
-            scenario_seed_error="$(jq -r '.bootstrapError // empty' artifacts/staging-advisory-evidence/scenario-seed.json)"
-          fi
-          {
-            echo "scenario_seed_error<<SCENARIO_SEED_ERROR_EOF"
-            echo "$scenario_seed_error"
-            echo "SCENARIO_SEED_ERROR_EOF"
-          } >> "$GITHUB_OUTPUT"
-          failed_phases="$(jq -cn \
-            --arg advisoryPreflight "${ADVISORY_PREFLIGHT_OUTCOME:-skipped}" \
-            --arg scenarioSeed "${SCENARIO_SEED_OUTCOME:-skipped}" \
-            --arg marketplaceE2e "${MARKETPLACE_E2E_OUTCOME:-skipped}" \
-            '[if $advisoryPreflight == "success" then empty else "advisory-preflight" end, if $scenarioSeed == "success" then empty else "scenario-seed" end, if $marketplaceE2e == "success" then empty else "marketplace-e2e" end]')"
-          jq -n \
-            --arg checkedAt "$checked_at" \
-            --arg releaseCommit "$RELEASE_COMMIT" \
-            --arg platformImage "${{ inputs.platform_image }}" \
-            --arg platformImageDigest "${{ inputs.platform_image_digest }}" \
-            --arg advisoryPreflight "${ADVISORY_PREFLIGHT_OUTCOME:-skipped}" \
-            --arg advisoryPreflightError "${ADVISORY_PREFLIGHT_ERROR:-none captured}" \
-             --arg postWindow "${POST_WINDOW_OUTCOME:-skipped}" \
-             --arg postWindowError "${POST_WINDOW_ERROR:-none captured}" \
-             --arg publicationAt "${POST_WINDOW_PUBLICATION_AT:-}" \
-             --arg observedSupersedingIdentity "${OBSERVED_SUPERSEDING_IDENTITY:-}" \
-             --arg windowCensus "${WINDOW_CENSUS}" \
-            --arg admissionOutcome "${ADMISSION_OUTCOME:-unknown}" \
-            --arg freshnessStatus "${FRESHNESS_STATUS:-unknown}" \
-            --arg freshnessReason "${FRESHNESS_REASON:-preflight did not complete}" \
-            --arg observedReleaseCommit "${OBSERVED_RELEASE_COMMIT:-}" \
-            --arg observedPlatformImage "${OBSERVED_PLATFORM_IMAGE:-}" \
-            --arg observedPlatformImageDigest "${OBSERVED_PLATFORM_IMAGE_DIGEST:-}" \
-            --arg scenarioSeed "${SCENARIO_SEED_OUTCOME:-skipped}" \
-            --arg marketplaceE2e "${MARKETPLACE_E2E_OUTCOME:-skipped}" \
-            --argjson failedPhases "$failed_phases" \
-             '{schemaVersion:"staging-advisory-evidence/v2",checkedAt:$checkedAt,releaseCommit:$releaseCommit,platformImage:$platformImage,platformImageDigest:$platformImageDigest,admission:{outcome:$admissionOutcome,error:$advisoryPreflightError},freshness:{status:$freshnessStatus,reason:$freshnessReason,requested:{releaseCommit:$releaseCommit,platformImage:$platformImage,platformImageDigest:$platformImageDigest},observed:{releaseCommit:$observedReleaseCommit,platformImage:$observedPlatformImage,platformImageDigest:$observedPlatformImageDigest,supersedingIdentity:(if $observedSupersedingIdentity == "true" then true elif $observedSupersedingIdentity == "false" then false else null end)},publicationAt:$publicationAt,windowCensus:($windowCensus|fromjson)},postWindow:{outcome:$postWindow,error:$postWindowError},scenarioSeed:{outcome:$scenarioSeed},marketplaceE2e:{outcome:$marketplaceE2e},failedPhases:$failedPhases}' \
-            > artifacts/staging-advisory-evidence/summary.json
-          {
-            echo "## Staging advisory evidence"
-            echo ""
-            echo "| Evidence | Outcome | Promotion impact |"
-            echo "| --- | --- | --- |"
-            echo "| Scenario seed | ${SCENARIO_SEED_OUTCOME} | Advisory |"
-            echo "| Marketplace deployed E2E | ${MARKETPLACE_E2E_OUTCOME} | Advisory |"
-            echo ""
-            echo "Scenario seed bootstrap error: ${scenario_seed_error:-none captured}"
-            echo "Post-window freshness: ${FRESHNESS_STATUS:-unknown} — ${FRESHNESS_REASON:-post-window did not complete}"
-            echo "Observed release: ${OBSERVED_RELEASE_COMMIT:-unknown}@${OBSERVED_PLATFORM_IMAGE_DIGEST:-unknown}"
-            echo "Published at (UTC): ${POST_WINDOW_PUBLICATION_AT:-unknown}"
-            echo ""
-            echo "Release: $RELEASE_COMMIT@${{ inputs.platform_image_digest }}"
-            echo ""
-            echo "Failures remain visible here and through the deduplicated advisory incident; they do not govern production promotion."
-          } >> "$GITHUB_STEP_SUMMARY"
+          # The applied release can be older than this script, so it comes from the workflow's commit.
+          summary="$RUNNER_TEMP/staging-advisory-summary"
+          mkdir -p "$summary"
+          git archive "$GITHUB_SHA" scripts/staging-advisory-summary.mjs | tar -x -C "$summary"
+          cd "$summary"
+          node scripts/staging-advisory-summary.mjs "$GITHUB_WORKSPACE"
 
       - name: Upload staging advisory evidence
         if: always()

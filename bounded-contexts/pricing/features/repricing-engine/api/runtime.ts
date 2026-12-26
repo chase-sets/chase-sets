@@ -4,15 +4,25 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
+import {
+  EVENT_STORE_MAX_PAYLOAD_BYTES,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+  type PostgresEventStore,
+} from "@chase-sets/event-core-postgres";
 import { RowLeaseContendedError, RowLeaseLostError, withRowLease } from "@chase-sets/event-core-postgres/row-lease";
-import { createPostgresDurableJobStore, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
+import {
+  createPostgresDurableJobStore,
+  toDurableJobPublicSnapshot,
+  type DurableJobRecord,
+} from "@chase-sets/platform-runtime/durable-job-store";
 import { createPolicyResolver } from "@chase-sets/platform-policy/resolver";
 import { demandCurvePolicy } from "../../market-estimates/domain/demand-curve-policy";
 import { marketEstimatePolicy } from "../../market-estimates/domain/estimate-policy";
 import { marketStatHygienePolicy } from "../../market-trades/domain/stat-hygiene-policy";
 import { providerObservationPolicy } from "../../price-signals/domain/provider-observation-policy";
-import { moneyToCents } from "@chase-sets/primitives/money";
+import { moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type { EconomicsServices } from "../../economics/api/services";
 import {
   forecastKindDefinitions,
@@ -29,6 +39,7 @@ import {
   reserveProductRoundCooldown,
 } from "../read-model/product-round-state";
 import type { RepricingListingEvaluation } from "../domain/evaluate";
+import { evaluationParts } from "../domain/evaluation-parts";
 import {
   planRepricingRound,
   planRepricingShadows,
@@ -66,6 +77,8 @@ const REPRICING_EVALUATION_JOB_KIND = "repricing-evaluation";
 const DAILY_SWEEP_NAME = "assigned-products";
 const DEFAULT_SWEEP_LIMIT = 500;
 const MAX_POSTGRES_INTEGER = 2_147_483_647;
+/** Marketplace refuses a longer repricing key (its `listing-attempt.ts`). */
+const MARKETPLACE_REPRICING_KEY_MAX_LENGTH = 512;
 
 const REPRICING_SYSTEM_CONTEXT: EventStoreContext = {
   tenantId: "tnt_identity" as never,
@@ -88,11 +101,16 @@ type RepricingEvaluationJobPayload = Readonly<{
   trigger: RepricingEvaluationTrigger;
 }>;
 
+/** The listings a job reserved a daily change for, by evaluation. */
+type ReservedChanges = Readonly<Record<string, Readonly<{ day: string; listingIds: readonly string[] }>>>;
+
 type RepricingEvaluationJobProgress = Readonly<{
   phase: "queued" | "evaluating" | "completed" | "failed";
   policiesEvaluated: number;
   listingsEvaluated: number;
   listingsChanged: number;
+  /** Kept while the job runs, so that a job claimed again does not reserve the same changes a second time. */
+  changesReserved?: ReservedChanges;
 }>;
 
 type RepricingEvaluationJobResult = Readonly<{
@@ -119,13 +137,25 @@ type RepricingPriceUpdate = ListingPriceBatch["updates"][number] &
     idempotencyKey: string;
   }>;
 
+/** What a round compares with the listing it planned on before it writes over that listing. */
+type CurrentListing = Readonly<{
+  version: number;
+  status: string;
+  pauseReason: string | null;
+  priceAmount: string | null;
+  priceCurrencyCode: string | null;
+}>;
+
 export type RepricingMarketplaceGateway = Readonly<{
+  /** The listing as Marketplace holds it now, or null when the account has no such listing. */
+  readListing: (listingId: string) => Promise<CurrentListing | null>;
   applyBulkListingPriceUpdates: (
     body: Omit<ListingPriceBatch, "accountId" | "updates"> & Readonly<{ updates: readonly RepricingPriceUpdate[] }>,
   ) => Promise<{
     items: readonly Readonly<{
       listingId: string;
       outcome: "applied" | "no_op" | "conflict" | "error" | "unknown";
+      version: number;
       message?: string;
     }>[];
   }>;
@@ -190,15 +220,28 @@ export type RepricingEngineServices = ReturnType<typeof createRepricingDryRunSer
     projectors: readonly ProjectionHandlerSet[];
   }>;
 
-export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): RepricingEngineServices {
-  const jobStore = createPostgresDurableJobStore<
+function evaluationJobStore(db: PgQueryable) {
+  return createPostgresDurableJobStore<
     RepricingEvaluationJobPayload,
     RepricingEvaluationJobProgress,
     RepricingEvaluationJobResult
-  >(deps.db, {
-    jobsTable: "pricing_repricing_evaluation_jobs",
-    eventsTable: "pricing_repricing_evaluation_job_events",
-  });
+  >(
+    db,
+    {
+      jobsTable: "pricing_repricing_evaluation_jobs",
+      eventsTable: "pricing_repricing_evaluation_job_events",
+    },
+    {
+      eventSnapshot: (job) => {
+        const { changesReserved: _changesReserved, ...progress } = job.progress;
+        return toDurableJobPublicSnapshot({ ...job, progress });
+      },
+    },
+  );
+}
+
+export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): RepricingEngineServices {
+  const jobStore = evaluationJobStore(deps.db);
   const factCodec = createPassthroughDomainEventCodec<RepricingPolicyEvaluatedEvent>();
   const policyResolver = createPolicyResolver({ db: deps.db });
   const resolvePolicy = async (): Promise<RepricingEnginePolicyValue> =>
@@ -384,6 +427,7 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
       policiesEvaluated: 0,
       listingsEvaluated: 0,
       listingsChanged: 0,
+      ...(claimed.progress.changesReserved ? { changesReserved: claimed.progress.changesReserved } : {}),
     };
     const requireClaim = (owned: boolean) => {
       if (!owned) {
@@ -422,7 +466,19 @@ export function createRepricingEngineRuntime(deps: RepricingEngineRuntimeDeps): 
         deps,
         factCodec,
         claimed,
-        input,
+        {
+          ...input,
+          saveReservedChanges: async (client, changesReserved) =>
+            requireClaim(
+              // Only `query`: the store would open its own transaction on anything that can connect.
+              await evaluationJobStore({ query: client.query.bind(client) }).updateProgress({
+                jobId: claimed.jobId,
+                claimOwnerId: input.claimOwnerId,
+                claimTtlMs: input.claimTtlMs,
+                progress: { ...progress, changesReserved },
+              }),
+            ),
+        },
         await resolvePolicy(),
       );
       requireClaim(
@@ -542,8 +598,8 @@ async function executeProductRound(
         );
       } catch (error) {
         // Until a write commits or a Marketplace call starts, the round has changed nothing, so the same trigger
-        // can run again later; afterwards a retry would reserve budget or call Marketplace a second time. Read
-        // wrappers such as RepricingDemandCurveReadError keep the contention as their cause.
+        // can run again later; afterwards the round fails. Read wrappers such as RepricingDemandCurveReadError keep
+        // the contention as their cause.
         const contention = effectPossible ? null : contentionCause(error);
         if (contention) throw new ProductRoundContendedBeforeEffects(contention);
         throw error;
@@ -559,6 +615,8 @@ async function executeAdmittedProductRound(
   input: Readonly<{
     marketplaceGatewayForAccount: (accountId: string) => RepricingMarketplaceGateway;
     throwIfLeaseLost?: () => void;
+    /** Records on the job, in the transaction that reserves them, which changes it holds. */
+    saveReservedChanges: (client: PgQueryable, changesReserved: ReservedChanges) => Promise<void>;
     /** Confirms the product lease on the server; awaited immediately before each Marketplace call and fact append. */
     confirmLease?: () => Promise<void>;
     /** Called once a round write has committed or immediately before a Marketplace call. */
@@ -574,13 +632,6 @@ async function executeAdmittedProductRound(
     marketEstimate: (await sellerPolicyResolver.resolvePolicy(marketEstimatePolicy)).value,
     statHygiene: (await sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy)).value,
     providerObservation: (await sellerPolicyResolver.resolvePolicy(providerObservationPolicy)).value,
-  };
-  const confirmLeaseWithinMarketplaceHandling = async () => {
-    try {
-      await input.confirmLease?.();
-    } catch (error) {
-      throw new LeaseConfirmationFailure(error);
-    }
   };
   const round = await loadRepricingRoundInputs(deps.db, {
     product: { catalogItemId: job.payload.catalogItemId, productId: job.payload.productId },
@@ -610,17 +661,21 @@ async function executeAdmittedProductRound(
     byPolicy.set(listing.policyId, entries);
   });
 
-  type PolicyPlan = Readonly<{
+  const budgetDay = nowIso.slice(0, 10);
+  const changesReserved = job.progress.changesReserved ?? {};
+  type RoundEntry = Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>;
+  type PendingPolicy = Readonly<{
     policyId: string;
-    entries: readonly Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>[];
-    first: Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>;
+    entries: readonly RoundEntry[];
+    first: RoundEntry;
     evaluationId: string;
     streamId: string;
-    reserved: number;
-    allowedIds: ReadonlySet<string>;
-    commandEntries: readonly Readonly<{ listing: RepricingRoundListing; evaluation: RepricingListingEvaluation }>[];
+    eligible: readonly RoundEntry[];
+    /** Listings an earlier run of this job already reserved a change of today for. */
+    heldIds: ReadonlySet<string>;
+    missingIds: readonly string[];
   }>;
-  const plans: PolicyPlan[] = [];
+  const pending: PendingPolicy[] = [];
   for (const [policyId, entries] of byPolicy) {
     input.throwIfLeaseLost?.();
     const first = entries[0]!;
@@ -632,26 +687,50 @@ async function executeAdmittedProductRound(
     const eligible = entries
       .filter((entry) => entry.evaluation.targetPriceAmount !== null)
       .sort((left, right) => left.listing.listingId.localeCompare(right.listing.listingId));
-    const reserved = await reserveDailyChanges(
-      deps.db,
-      first.listing.sellerAccountId,
-      nowIso.slice(0, 10),
-      first.listing.maxChangesPerDay,
-      eligible.length,
-    );
-    if (eligible.length > 0) input.markEffectPossible?.();
-    const allowedIds = new Set(eligible.slice(0, reserved).map((entry) => entry.listing.listingId));
-    plans.push({
-      policyId,
-      entries,
-      first,
-      evaluationId,
-      streamId,
-      reserved,
+    const before = changesReserved[evaluationId];
+    const heldIds: ReadonlySet<string> = new Set(before?.day === budgetDay ? before.listingIds : []);
+    const missingIds = eligible.map((entry) => entry.listing.listingId).filter((listingId) => !heldIds.has(listingId));
+    pending.push({ policyId, entries, first, evaluationId, streamId, eligible, heldIds, missingIds });
+  }
+  const addedIds = new Map<string, readonly string[]>();
+  if (pending.some(({ missingIds }) => missingIds.length > 0)) {
+    await withPgTransaction(deps.db, async (client) => {
+      const reserved: Record<string, ReservedChanges[string]> = { ...changesReserved };
+      // Sellers in one order, so that two rounds never wait for each other's budgets.
+      const bySeller = [...pending].sort((left, right) =>
+        left.first.listing.sellerAccountId.localeCompare(right.first.listing.sellerAccountId),
+      );
+      for (const { first, evaluationId, heldIds, missingIds } of bySeller) {
+        const { sellerAccountId, maxChangesPerDay } = first.listing;
+        const added = missingIds.slice(
+          0,
+          await reserveDailyChangesInTransaction(
+            client,
+            sellerAccountId,
+            budgetDay,
+            maxChangesPerDay,
+            missingIds.length,
+          ),
+        );
+        if (added.length === 0) continue;
+        addedIds.set(evaluationId, added);
+        reserved[evaluationId] = { day: budgetDay, listingIds: [...heldIds, ...added] };
+      }
+      await input.saveReservedChanges(client, reserved);
+    });
+    input.markEffectPossible?.();
+  }
+  const plans = pending.map(({ eligible, missingIds: _missingIds, ...policyPlan }) => {
+    const allowedIds: ReadonlySet<string> = new Set([
+      ...policyPlan.heldIds,
+      ...(addedIds.get(policyPlan.evaluationId) ?? []),
+    ]);
+    return {
+      ...policyPlan,
       allowedIds,
       commandEntries: eligible.filter((entry) => allowedIds.has(entry.listing.listingId)),
-    });
-  }
+    };
+  });
 
   type CommandOutcome = Readonly<{
     listingId: string;
@@ -703,17 +782,32 @@ async function executeAdmittedProductRound(
           repauseCooldownListingIds.add(entry.listing.listingId);
           continue;
         }
+        const expectedVersion = await writableListingVersion(gateway, entry.listing, "pause");
         await input.confirmLease?.();
         input.markEffectPossible?.();
-        await gateway.pauseListing(entry.listing.listingId, {
-          reason: "policy-input-missing",
-          idempotencyKey: buildMarketplaceMutationIdempotencyKey(
-            job.payload.trigger.eventId,
-            job.payload.productId,
-            entry.listing.listingId,
-            "pause",
-          ),
-        });
+        try {
+          await gateway.pauseListing(entry.listing.listingId, {
+            reason: "policy-input-missing",
+            expectedVersion,
+            idempotencyKey: buildMarketplaceMutationIdempotencyKey(
+              job.payload.trigger.eventId,
+              job.payload.productId,
+              entry.listing.listingId,
+              "pause",
+            ),
+          });
+        } catch (error) {
+          if (error instanceof RowLeaseLostError) throw error;
+          const conflict = isConcurrencyConflict(error);
+          if (!conflict) logListingFailure("pause", entry.listing.listingId, error);
+          // The product's other listings and sellers still get their round.
+          outcomesByListingId.set(entry.listing.listingId, {
+            listingId: entry.listing.listingId,
+            outcome: conflict ? "conflict" : "error",
+            message: error instanceof Error ? error.message : String(error),
+          });
+          continue;
+        }
         await recordPolicyListingPaused(deps.db, entry.listing, nowIso);
       } else if (entry.listing.listingStatus === "paused" && entry.evaluation.targetPriceAmount !== null) {
         if (await isPolicyPauseResumeReady(deps.db, entry.listing, nowIso, policy.pauseResumeStableHours)) {
@@ -731,24 +825,23 @@ async function executeAdmittedProductRound(
         message: "Listing price is incomplete. A seller-authored currency is required.",
       });
     }
-    accountCommands.push(
-      ...plan.commandEntries
-        .filter((entry) => !resumeWaitingListingIds.has(entry.listing.listingId))
-        .filter((entry) => entry.listing.priceCurrencyCode !== null)
-        .map((entry) => ({
-          listingId: entry.listing.listingId,
-          priceAmount: entry.evaluation.targetPriceAmount!,
-          priceCurrencyCode: entry.listing.priceCurrencyCode!,
-          expectedVersion: entry.listing.listingVersion,
-          minimumChange: entry.evaluation.tolerance,
-          idempotencyKey: buildMarketplaceMutationIdempotencyKey(
-            job.payload.trigger.eventId,
-            job.payload.productId,
-            entry.listing.listingId,
-            "price",
-          ),
-        })),
-    );
+    for (const { listing, evaluation } of plan.commandEntries) {
+      if (resumeWaitingListingIds.has(listing.listingId) || listing.priceCurrencyCode === null) continue;
+      input.throwIfLeaseLost?.();
+      accountCommands.push({
+        listingId: listing.listingId,
+        priceAmount: evaluation.targetPriceAmount!,
+        priceCurrencyCode: listing.priceCurrencyCode,
+        expectedVersion: await writableListingVersion(gateway, listing, "price"),
+        minimumChange: evaluation.tolerance,
+        idempotencyKey: buildMarketplaceMutationIdempotencyKey(
+          job.payload.trigger.eventId,
+          job.payload.productId,
+          listing.listingId,
+          "price",
+        ),
+      });
+    }
     commandsByAccount.set(plan.first.listing.sellerAccountId, accountCommands);
   }
   // Exactly one command-path call per account in the simultaneous product
@@ -760,56 +853,76 @@ async function executeAdmittedProductRound(
     }
     await input.confirmLease?.();
     input.markEffectPossible?.();
+    let priced: Awaited<ReturnType<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>>["items"];
     try {
-      const result = await input.marketplaceGatewayForAccount(accountId).applyBulkListingPriceUpdates({ updates });
-      result.items.forEach((outcome) => outcomesByListingId.set(outcome.listingId, outcome));
-      for (const outcome of result.items) {
-        if (
-          resumeEligibleListingIds.has(outcome.listingId) &&
-          (outcome.outcome === "applied" || outcome.outcome === "no_op")
-        ) {
-          await confirmLeaseWithinMarketplaceHandling();
-          await input.marketplaceGatewayForAccount(accountId).publishListing(outcome.listingId, {
-            idempotencyKey: buildMarketplaceMutationIdempotencyKey(
-              job.payload.trigger.eventId,
-              job.payload.productId,
-              outcome.listingId,
-              "publish",
-            ),
-          });
-          await recordPolicyListingResumed(deps.db, outcome.listingId, nowIso);
-          outcomesByListingId.set(outcome.listingId, { listingId: outcome.listingId, outcome: "applied" });
-        }
-      }
+      priced = (await input.marketplaceGatewayForAccount(accountId).applyBulkListingPriceUpdates({ updates })).items;
     } catch (error) {
-      // A lost product lease or a failed confirmation ends the round; neither is a Marketplace command error, so
-      // applied outcomes are not rewritten and their daily budget is not refunded.
-      if (error instanceof LeaseConfirmationFailure) throw error.failure;
+      // A lost product lease ends the round; it is not a Marketplace command error.
       if (error instanceof RowLeaseLostError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       updates.forEach((update) =>
         outcomesByListingId.set(update.listingId, { listingId: update.listingId, outcome: "error", message }),
       );
+      continue;
+    }
+    priced.forEach((outcome) => outcomesByListingId.set(outcome.listingId, outcome));
+    const sentVersions = new Map(updates.map((update) => [update.listingId, update.expectedVersion]));
+    for (const { listingId, outcome, version } of priced) {
+      if (!resumeEligibleListingIds.has(listingId) || (outcome !== "applied" && outcome !== "no_op")) {
+        continue;
+      }
+      // Outside the handling below: a failed confirmation ends the round and leaves the outcomes so far as they are.
+      await input.confirmLease?.();
+      try {
+        await input.marketplaceGatewayForAccount(accountId).publishListing(listingId, {
+          // A price that changed nothing was not checked against the version it was sent with, so the publish is.
+          expectedVersion: outcome === "applied" ? version : sentVersions.get(listingId),
+          idempotencyKey: buildMarketplaceMutationIdempotencyKey(
+            job.payload.trigger.eventId,
+            job.payload.productId,
+            listingId,
+            "publish",
+          ),
+        });
+      } catch (error) {
+        if (error instanceof RowLeaseLostError) throw error;
+        logListingFailure("resume-publish", listingId, error);
+        // An applied price stays a change, for the daily budget and the spiral breaker. The listing stays paused and
+        // the next round tries again.
+        if (outcome === "no_op") {
+          const message = error instanceof Error ? error.message : String(error);
+          outcomesByListingId.set(listingId, {
+            listingId,
+            outcome: isConcurrencyConflict(error) ? "conflict" : "error",
+            message,
+          });
+        }
+        continue;
+      }
+      outcomesByListingId.set(listingId, { listingId, outcome: "applied" });
+      try {
+        await recordPolicyListingResumed(deps.db, listingId, nowIso);
+      } catch (error) {
+        if (error instanceof RowLeaseLostError) throw error;
+        logListingFailure("resume-record", listingId, error);
+      }
     }
   }
 
   let policiesEvaluated = 0;
   let listingsEvaluated = 0;
   let listingsChanged = 0;
-  const facts: Array<{ streamId: string; fact: RepricingPolicyEvaluatedEvent }> = [];
+  const facts: Array<{ streamId: string; fact: RepricingPolicyEvaluatedEvent; unusedChanges: number }> = [];
   for (const plan of plans) {
     input.throwIfLeaseLost?.();
     const changed = plan.commandEntries.filter(
       (entry) => outcomesByListingId.get(entry.listing.listingId)?.outcome === "applied",
     ).length;
-    if (plan.reserved > changed) {
-      await refundDailyChanges(
-        deps.db,
-        plan.first.listing.sellerAccountId,
-        nowIso.slice(0, 10),
-        plan.reserved - changed,
-      );
-    }
+    // What an earlier run of this round reserved stays used: that run may have changed the listing or put it back on
+    // sale, and no answer to this run rules that out.
+    const unusedChanges = [...plan.allowedIds].filter(
+      (listingId) => !plan.heldIds.has(listingId) && outcomesByListingId.get(listingId)?.outcome !== "applied",
+    ).length;
 
     const sourceFor = (listingId: string): RepricingPolicyListingTrace["marketSource"] => {
       const listing = plan.entries.find(({ listing }) => listing.listingId === listingId)?.listing;
@@ -826,17 +939,24 @@ async function executeAdmittedProductRound(
       if (frozenUntil) {
         return { ...trace(evaluation, "skipped", "spiral-breaker-frozen"), frozenUntil };
       }
+      if (preconditionFailedPolicyIds.has(plan.policyId)) {
+        return trace(evaluation, "skipped", "policy-precondition-failed");
+      }
       if (evaluation.action === "pause") {
         if (repauseCooldownListingIds.has(listing.listingId)) {
           return trace(evaluation, "skipped", "repause-cooldown");
         }
-        return trace(evaluation, "pause-requested", "terminal-pause");
+        switch (outcomesByListingId.get(listing.listingId)?.outcome) {
+          case "conflict":
+            return trace(evaluation, "skipped", "manual-edit-conflict");
+          case "error":
+            return trace(evaluation, "skipped", "command-error");
+          default:
+            return trace(evaluation, "pause-requested", "terminal-pause");
+        }
       }
       if (evaluation.action === "notify-only") {
         return trace(evaluation, "notify-only", "terminal-notify-only");
-      }
-      if (preconditionFailedPolicyIds.has(plan.policyId)) {
-        return trace(evaluation, "skipped", "policy-precondition-failed");
       }
       if (evaluation.targetPriceAmount === null) {
         return trace(
@@ -901,7 +1021,7 @@ async function executeAdmittedProductRound(
         evaluatedAt,
       },
     };
-    facts.push({ streamId: plan.streamId, fact });
+    facts.push({ streamId: plan.streamId, fact, unusedChanges });
     policiesEvaluated += 1;
     listingsEvaluated += traces.length;
     listingsChanged += changed;
@@ -930,7 +1050,7 @@ async function executeAdmittedProductRound(
         deps.pricingPredicateConsumerPool,
       )
     : null;
-  for (const { streamId, fact } of facts) {
+  for (const { streamId, fact, unusedChanges } of facts) {
     const retainedFact: RepricingPolicyEvaluatedEvent = trip
       ? {
           ...fact,
@@ -945,18 +1065,24 @@ async function executeAdmittedProductRound(
           },
         }
       : fact;
+    // Prices are already changed here, so a policy with too many listings for one event is recorded in several.
+    const parts = evaluationParts(retainedFact.data, EVENT_STORE_MAX_PAYLOAD_BYTES);
     await input.confirmLease?.();
     try {
       // The append commits through the round's fenced pool, so a round that lost its lease after confirming
       // appends nothing. Confirmation stays outside the transaction: it must not wait on a second connection.
-      await withPgTransaction(deps.db, (client) =>
-        deps.eventStore.appendToStreamInTransaction(client, {
+      // Unused changes go back with the fact: a round that stops before this commit has given nothing back.
+      await withPgTransaction(deps.db, async (client) => {
+        if (unusedChanges > 0) {
+          await refundDailyChanges(client, fact.data.sellerAccountId, budgetDay, unusedChanges);
+        }
+        await deps.eventStore.appendToStreamInTransaction(client, {
           streamId,
           expectedVersion: "no_stream",
-          events: [factCodec.encode(retainedFact)],
+          events: parts.map((data) => factCodec.encode({ ...retainedFact, data })),
           context: REPRICING_SYSTEM_CONTEXT,
-        }),
-      );
+        });
+      });
       input.markEffectPossible?.();
     } catch (error) {
       if (!isConcurrencyConflict(error)) {
@@ -980,20 +1106,6 @@ async function executeAdmittedProductRound(
         ]
       : [],
   };
-}
-
-async function reserveDailyChanges(
-  db: PgTransactionalPool,
-  sellerAccountId: string,
-  day: string,
-  limit: number,
-  requested: number,
-): Promise<number> {
-  return requested === 0
-    ? 0
-    : withPgTransaction(db, (client) =>
-        reserveDailyChangesInTransaction(client, sellerAccountId, day, limit, requested),
-      );
 }
 
 function evaluationJobId(eventId: string): string {
@@ -1035,9 +1147,37 @@ function buildMarketplaceMutationIdempotencyKey(
     return createHash("sha256")
       .update(JSON.stringify(["repricing", triggerEventId, productId, listingId, action]))
       .digest("hex");
-  return `repricing:${encodeURIComponent(triggerEventId)}:${encodeURIComponent(productId)}:${encodeURIComponent(
+  const key = `repricing:${encodeURIComponent(triggerEventId)}:${encodeURIComponent(productId)}:${encodeURIComponent(
     listingId,
   )}:${action}`;
+  // A daily sweep's trigger names the product too, so a product with several options (a graded card) runs past the limit.
+  return key.length <= MARKETPLACE_REPRICING_KEY_MAX_LENGTH
+    ? key
+    : `repricing:sha256:${createHash("sha256").update(key).digest("hex")}`;
+}
+
+/**
+ * The version a command may write over: the listing's own while what the command depends on is still what the round
+ * planned on. Pricing records a listing's version only for the changes it reads, so photos, accepted offers and other
+ * changes leave it behind. When the listing did change, a version it has moved past: Marketplace then refuses the
+ * command, or answers with the write an earlier run of this round already made.
+ */
+async function writableListingVersion(
+  gateway: Pick<RepricingMarketplaceGateway, "readListing">,
+  listing: RepricingRoundListing,
+  command: "price" | "pause",
+): Promise<number> {
+  // A failed read is not the listing's answer; the command that follows gives one.
+  const current = await gateway.readListing(listing.listingId).catch(() => null);
+  if (current === null) return listing.listingVersion;
+  const unchanged =
+    current.status === listing.listingStatus &&
+    current.pauseReason === listing.pauseReason &&
+    (command === "pause" ||
+      (current.priceCurrencyCode === listing.priceCurrencyCode &&
+        current.priceAmount !== null &&
+        tryMoneyToCents(current.priceAmount) === moneyToCents(listing.priceAmount)));
+  return unchanged ? current.version : Math.min(listing.listingVersion, current.version - 1);
 }
 
 async function recordPolicyListingPaused(
@@ -1150,11 +1290,17 @@ class ProductRoundContendedBeforeEffects extends Error {
   }
 }
 
-/** Carries a lease confirmation failure, transient or not, past the Marketplace command error handling. */
-class LeaseConfirmationFailure extends Error {
-  constructor(readonly failure: unknown) {
-    super("Product round lease confirmation failed.");
-  }
+/** One listing could not be paused or put back on sale, or it is back on sale and that could not be noted. */
+function logListingFailure(
+  step: "pause" | "resume-publish" | "resume-record",
+  listingId: string,
+  error: unknown,
+): void {
+  console.warn(`pricing.repricing.${step}-failed`, {
+    listingId,
+    errorName: error instanceof Error ? error.name : "unknown",
+    errorCode: (error as Readonly<{ code?: unknown }> | null)?.code ?? null,
+  });
 }
 
 function isConcurrencyConflict(error: unknown): error is EventStoreError {

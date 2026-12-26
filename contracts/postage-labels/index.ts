@@ -10,6 +10,13 @@ export type PostageLabelCapability =
   | "label-document"
   | "tracking";
 
+/** What names a bought label to its provider, so that it can be given back. */
+export type BoughtLabelReference = Readonly<{
+  providerShipmentId: string;
+  providerLabelId: string;
+  trackingIdentifier: string | null;
+}>;
+
 export class PostageLabelProviderError extends Error {
   readonly kind: PostageLabelProviderErrorKind;
   readonly capability: PostageLabelCapability | null;
@@ -20,6 +27,8 @@ export class PostageLabelProviderError extends Error {
   /** The provider's own error code. Unlike the message, which can repeat an address, it may be logged. */
   readonly providerCode: string | null;
   readonly httpStatus: number | null;
+  /** The label that was bought but cannot be used as asked. Its caller gives it back. */
+  readonly boughtLabel: BoughtLabelReference | null;
 
   constructor(input: {
     kind: PostageLabelProviderErrorKind;
@@ -30,6 +39,7 @@ export class PostageLabelProviderError extends Error {
     nothingBought?: boolean;
     providerCode?: string | null;
     httpStatus?: number | null;
+    boughtLabel?: BoughtLabelReference | null;
     cause?: unknown;
   }) {
     super(input.message, { cause: input.cause });
@@ -46,6 +56,7 @@ export class PostageLabelProviderError extends Error {
     this.nothingBought = input.nothingBought ?? false;
     this.providerCode = input.providerCode ?? null;
     this.httpStatus = input.httpStatus ?? null;
+    this.boughtLabel = input.boughtLabel ?? null;
   }
 }
 

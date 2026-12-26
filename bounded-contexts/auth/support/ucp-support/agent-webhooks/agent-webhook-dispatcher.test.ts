@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import type { ClientRequest } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import type {
   AgentWebhookOutbox,
@@ -9,9 +11,14 @@ import {
   createAgentWebhookDispatcher,
   createPinnedAgentWebhookSender,
   defaultAgentWebhookRetryDelayMs,
+  type AgentWebhookRequest,
   type AgentWebhookSendRequest,
 } from "./agent-webhook-dispatcher";
-import { AGENT_WEBHOOK_SIGNATURE_HEADER, verifyAgentWebhookSignature } from "./webhook-signing";
+import {
+  AGENT_WEBHOOK_ID_HEADER,
+  AGENT_WEBHOOK_SIGNATURE_HEADER,
+  verifyAgentWebhookSignature,
+} from "./webhook-signing";
 import type { AgentGrantRevocations } from "@chase-sets/identity/server";
 const allowedFence: AgentGrantRevocations["withActiveGrants"] = async (_account, _client, ids, work) =>
   ids.length ? work(ids) : null;
@@ -40,17 +47,26 @@ function claimed(overrides: Partial<ClaimedAgentWebhookDelivery> = {}): ClaimedA
   };
 }
 
-function fakeOutbox(deliveries: readonly ClaimedAgentWebhookDelivery[], renew = true) {
+/**
+ * An outbox that hands out `deliveries`. `beginAttempt` answers each delivery's own attempt count,
+ * so a fixture's `attemptCount` is the attempt in progress; `held: false` answers that the claim is
+ * no longer this owner's.
+ */
+function fakeOutbox(deliveries: readonly ClaimedAgentWebhookDelivery[], held = true) {
   const sent: MarkAgentWebhookDeliverySentInput[] = [];
   const failed: MarkAgentWebhookDeliveryFailedInput[] = [];
   const outbox = {
     claimPendingDeliveries: vi.fn(async () => deliveries),
-    renewClaim: vi.fn(async () => renew),
+    beginAttempt: vi.fn(async (input: { deliveryId: string }) =>
+      held ? (deliveries.find((delivery) => delivery.deliveryId === input.deliveryId)?.attemptCount ?? 1) : null,
+    ),
     markDelivered: vi.fn(async (input: MarkAgentWebhookDeliverySentInput) => {
       sent.push(input);
+      return true;
     }),
     markFailed: vi.fn(async (input: MarkAgentWebhookDeliveryFailedInput) => {
       failed.push(input);
+      return true;
     }),
   } as unknown as AgentWebhookOutbox;
   return { outbox, sent, failed };
@@ -348,6 +364,7 @@ describe("agent webhook dispatcher", () => {
     for (const host of hosts) {
       expect(recorded(`${host}:retry`), host).toEqual({
         deliveryId: `${host}:retry`,
+        claimOwnerId: "worker-1",
         error: "callback_destination_refused",
         responseStatus: null,
         retryAt: new Date(now().getTime() + defaultAgentWebhookRetryDelayMs(2)).toISOString(),
@@ -355,6 +372,7 @@ describe("agent webhook dispatcher", () => {
       });
       expect(recorded(`${host}:last`), host).toEqual({
         deliveryId: `${host}:last`,
+        claimOwnerId: "worker-1",
         error: "callback_destination_refused",
         responseStatus: null,
         retryAt: null,
@@ -415,6 +433,77 @@ describe("agent webhook dispatcher", () => {
     ]);
   });
 
+  it("counts a 421 answer as a failed attempt and sends a complete, newly signed request on the retry", async () => {
+    const posts: { headers: Record<string, string>; body: string; at: Date }[] = [];
+    const answers = [421, 202];
+    let clock = now();
+    // A transport that records each POST and answers in turn. No socket is opened.
+    const request: AgentWebhookRequest = (_url, options, callback) => {
+      const client = new EventEmitter() as ClientRequest;
+      client.end = ((body?: unknown) => {
+        posts.push({
+          headers: options.headers as Record<string, string>,
+          body: (body as Buffer).toString("utf8"),
+          at: clock,
+        });
+        const response = Object.assign(new EventEmitter(), {
+          statusCode: answers[posts.length - 1],
+          headers: {},
+          destroy: () => undefined,
+        });
+        queueMicrotask(() => callback(response as never));
+        return client;
+      }) as never;
+      // The request is written once its connection is made.
+      queueMicrotask(() => client.emit("socket", { connecting: false }));
+      return client;
+    };
+    const send = createPinnedAgentWebhookSender({ lookup: async () => [{ address: "8.8.8.8", family: 4 }], request });
+    const run = (outbox: AgentWebhookOutbox) =>
+      createAgentWebhookDispatcher({
+        outbox,
+        withActiveGrants: allowedFence,
+        resolveSigningSecret: async () => "whsec_secret",
+        send,
+        claimOwnerId: "worker-1",
+        now: () => clock,
+      }).runOnce();
+
+    const first = fakeOutbox([claimed()]);
+    await run(first.outbox);
+
+    expect(posts).toHaveLength(1);
+    expect(first.sent).toHaveLength(0);
+    expect(first.failed).toEqual([
+      expect.objectContaining({
+        error: "callback responded 421",
+        responseStatus: 421,
+        retryAt: new Date(now().getTime() + defaultAgentWebhookRetryDelayMs(1)).toISOString(),
+      }),
+    ]);
+
+    clock = new Date(first.failed[0].retryAt!);
+    const second = fakeOutbox([claimed({ attemptCount: 2 })]);
+    await run(second.outbox);
+
+    expect(posts).toHaveLength(2);
+    expect(second.sent).toEqual([expect.objectContaining({ responseStatus: 202 })]);
+    for (const post of posts) {
+      expect(post.body).toBe(claimed().payloadJson);
+      expect(post.headers["content-length"]).toBe(String(Buffer.byteLength(claimed().payloadJson, "utf8")));
+      expect(post.headers[AGENT_WEBHOOK_ID_HEADER]).toBe(claimed().deliveryId);
+      expect(
+        verifyAgentWebhookSignature({
+          signingSecret: "whsec_secret",
+          body: post.body,
+          header: post.headers[AGENT_WEBHOOK_SIGNATURE_HEADER],
+          nowSeconds: Math.floor(post.at.getTime() / 1000),
+        }),
+      ).toBe(true);
+    }
+    expect(posts[1].headers[AGENT_WEBHOOK_SIGNATURE_HEADER]).not.toBe(posts[0].headers[AGENT_WEBHOOK_SIGNATURE_HEADER]);
+  });
+
   it("dead-letters immediately when the signing secret is gone", async () => {
     const { outbox, failed } = fakeOutbox([claimed()]);
     const send = vi.fn(async () => ({ status: 200 }));
@@ -434,7 +523,90 @@ describe("agent webhook dispatcher", () => {
     expect(failed[0].error).toContain("signing secret");
   });
 
-  it("skips a delivery whose claim could not be renewed", async () => {
+  it("stores every result under the claim it was sent with", async () => {
+    const { outbox, sent, failed } = fakeOutbox([
+      claimed({ deliveryId: "answers_2xx" }),
+      claimed({ deliveryId: "answers_5xx" }),
+      claimed({ deliveryId: "refused_url" }),
+      claimed({ deliveryId: "transport_fails" }),
+      claimed({ deliveryId: "grant_revoked", grantIds: [] }),
+    ]);
+    const answers: Record<string, () => Promise<{ status: number } | { refused: "destination"; retry: boolean }>> = {
+      answers_2xx: async () => ({ status: 200 }),
+      answers_5xx: async () => ({ status: 500 }),
+      refused_url: async () => ({ refused: "destination", retry: false }),
+      transport_fails: async () => {
+        throw new Error("synthetic-network-error");
+      },
+    };
+    await createAgentWebhookDispatcher({
+      outbox,
+      withActiveGrants: allowedFence,
+      resolveSigningSecret: async () => "whsec_secret",
+      send: (request) => answers[request.headers[AGENT_WEBHOOK_ID_HEADER]]!(),
+      claimOwnerId: "worker-1",
+      now,
+    }).runOnce();
+
+    expect(sent).toEqual([expect.objectContaining({ deliveryId: "answers_2xx", claimOwnerId: "worker-1" })]);
+    expect(failed.map((entry) => [entry.deliveryId, entry.claimOwnerId])).toEqual([
+      ["answers_5xx", "worker-1"],
+      ["refused_url", "worker-1"],
+      ["transport_fails", "worker-1"],
+      ["grant_revoked", "worker-1"],
+    ]);
+  });
+
+  it("times the retry from the attempt counted when the send started", async () => {
+    const { outbox, failed } = fakeOutbox([
+      claimed({ deliveryId: "second_attempt", attemptCount: 1 }),
+      claimed({ deliveryId: "last_attempt", attemptCount: 7, maxAttempts: 8 }),
+    ]);
+    // The claim carries the attempts already made; starting the send counts one more.
+    vi.mocked(outbox.beginAttempt).mockImplementation(async ({ deliveryId }) =>
+      deliveryId === "second_attempt" ? 2 : 8,
+    );
+    await createAgentWebhookDispatcher({
+      outbox,
+      withActiveGrants: allowedFence,
+      resolveSigningSecret: async () => "whsec_secret",
+      send: async () => ({ status: 503 }),
+      claimOwnerId: "worker-1",
+      now,
+    }).runOnce();
+
+    expect(outbox.beginAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({ deliveryId: "second_attempt", claimOwnerId: "worker-1" }),
+    );
+    expect(failed).toEqual([
+      expect.objectContaining({
+        deliveryId: "second_attempt",
+        retryAt: new Date(now().getTime() + defaultAgentWebhookRetryDelayMs(2)).toISOString(),
+      }),
+      expect.objectContaining({ deliveryId: "last_attempt", retryAt: null }),
+    ]);
+  });
+
+  it("leaves an accepted delivery whose result could not be stored to claim recovery, and records no failure", async () => {
+    const { outbox, failed } = fakeOutbox([claimed(), claimed({ deliveryId: "delivery_2" })]);
+    vi.mocked(outbox.markDelivered).mockRejectedValueOnce(new Error("synthetic-private-storage-error"));
+    const send = vi.fn(async () => ({ status: 200 }));
+    const dispatcher = createAgentWebhookDispatcher({
+      outbox,
+      withActiveGrants: allowedFence,
+      resolveSigningSecret: async () => "whsec_secret",
+      send,
+      claimOwnerId: "worker-1",
+      now,
+    });
+
+    await expect(dispatcher.runOnce()).rejects.toThrow("agent_webhook_delivery_recovery_pending");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(outbox.markDelivered).toHaveBeenCalledTimes(2);
+    expect(failed).toHaveLength(0);
+  });
+
+  it("skips a delivery whose claim is no longer this worker's", async () => {
     const { outbox, sent, failed } = fakeOutbox([claimed()], false);
     const send = vi.fn(async () => ({ status: 200 }));
     const dispatcher = createAgentWebhookDispatcher({

@@ -76,15 +76,9 @@ pub async fn run_drain_fenced<D: Drain>(
     Ok(pass.unwrap_or(JobPass::Contended))
 }
 
-async fn claimed<D: Drain>(
-    drain: &D,
-    schedule: &Schedule,
-    interval_ms: i32,
-    control: &Client,
-    target: &Transactions<'_>,
-) -> Result<JobPass, Error> {
-    let started = Instant::now();
-    let name = schedule.name;
+/// `job::claim`, but for a minute at most, so a run that is never recorded as
+/// complete is due again then.
+pub(super) async fn claim(control: &Client, name: &str, interval_ms: i32) -> Result<bool, Error> {
     control
         .execute(ENROL, &[&name, &interval_ms])
         .await
@@ -93,7 +87,28 @@ async fn claimed<D: Drain>(
         .execute(CLAIM, &[&name, &interval_ms])
         .await
         .map_err(|_| Error::Lease)?;
-    if claimed == 0 {
+    Ok(claimed != 0)
+}
+
+/// Records that the claimed run finished, and is next due an interval after it
+/// started.
+pub(super) async fn complete(control: &Client, name: &str) -> Result<(), Error> {
+    control
+        .execute(COMPLETE, &[&name])
+        .await
+        .map(|_| ())
+        .map_err(|_| Error::Lease)
+}
+
+async fn claimed<D: Drain>(
+    drain: &D,
+    schedule: &Schedule,
+    interval_ms: i32,
+    control: &Client,
+    target: &Transactions<'_>,
+) -> Result<JobPass, Error> {
+    let started = Instant::now();
+    if !claim(control, schedule.name, interval_ms).await? {
         return Ok(JobPass::NotDue);
     }
     let start = target
@@ -111,10 +126,7 @@ async fn claimed<D: Drain>(
         }
     };
     if !remaining {
-        control
-            .execute(COMPLETE, &[&name])
-            .await
-            .map_err(|_| Error::Lease)?;
+        complete(control, schedule.name).await?;
     }
     Ok(JobPass::Ran {
         due: changed + u64::from(remaining),

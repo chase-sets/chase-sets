@@ -140,6 +140,30 @@ describe("settlement payout readiness MCP handlers", () => {
     );
   });
 
+  it.each([
+    ["longer than 200 characters", "k".repeat(201), "The idempotency key must be 200 characters or fewer."],
+    [
+      "that a provider request header cannot carry",
+      "link-\u{1F0CF}",
+      "The idempotency key can use only letters without accents, digits, spaces and common punctuation.",
+    ],
+  ])("refuses an idempotency key %s before contacting the provider", async (_name, idempotencyKey, message) => {
+    const fakeServices = services();
+    const handlers = createSettlementPayoutReadinessMcpHandlers(fakeServices);
+
+    await expect(
+      handlers.toolHandlers["settlement.create-payout-onboarding-link"]?.(
+        mcpRequest({
+          accountId: "acc_1",
+          returnUrl: "https://app.test/account/payouts/setup/return",
+          refreshUrl: "https://app.test/account/payouts/setup/refresh",
+          idempotencyKey,
+        }),
+      ),
+    ).rejects.toThrow(message);
+    expect(fakeServices.createHostedPayoutSetupLink).not.toHaveBeenCalled();
+  });
+
   it("rejects non-HTTPS hosted link return targets", async () => {
     const fakeServices = services();
     const handlers = createSettlementPayoutReadinessMcpHandlers(fakeServices);

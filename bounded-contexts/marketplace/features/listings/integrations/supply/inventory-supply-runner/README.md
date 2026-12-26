@@ -23,6 +23,9 @@ sell then reconciles the item's listings, as `reconcileInventoryCapacity` does:
   beside those on sale. It must have a price and a shipping measure, its seller must not be
   away, and its photos and seller must satisfy the Listing Evidence Policy in
   force at that moment. Otherwise the listing records what it waits for, once.
+- Units that ship leave the item's total in one fact and their hold in the next,
+  which Inventory writes together. Only the second reconciles, because between
+  the two the units count twice.
 - Each change appends to the listing's stream and to
   `marketplace.inventory-listing-capacity-<item>`, on the group's own target
   transaction. The rows, both appends, the ledger row and the checkpoint commit

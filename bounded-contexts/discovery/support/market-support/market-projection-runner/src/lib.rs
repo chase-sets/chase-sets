@@ -22,7 +22,7 @@ pub const CATALOG_EVENT_TYPES: [&str; 3] = [
     "catalog.catalog-item.product-measures-publication-part-recorded",
     "catalog.catalog-item.product-measures-publication-completed",
 ];
-pub const INVENTORY_EVENT_TYPES: [&str; 10] = [
+pub const INVENTORY_EVENT_TYPES: [&str; 11] = [
     "inventory.storage-location.created",
     "inventory.storage-location.updated",
     "inventory.storage-location.archived",
@@ -33,6 +33,7 @@ pub const INVENTORY_EVENT_TYPES: [&str; 10] = [
     "inventory.hold.extended",
     "inventory.hold.released",
     "inventory.hold.expired",
+    "inventory.hold.consumed",
 ];
 pub const CHECKOUT_EVENT_TYPES: [&str; 4] = [
     "checkout.sell-list.line-added",
@@ -88,7 +89,6 @@ pub const ORDERING_ORDER: u32 = 31;
 
 pub mod decode;
 pub mod listing_json;
-pub use chase_sets_projection_runner::measures;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub use chase_sets_review_scoring_facts as scoring;

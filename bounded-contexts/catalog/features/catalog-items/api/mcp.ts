@@ -271,7 +271,7 @@ export function createCatalogItemMcpHandlers(
         return authoringJobs.enqueue({
           kind: "catalog.authoring.items.lifecycle",
           action: input.action,
-          selection: input.selection,
+          selection: await services.bulkLifecycle.resolveSelection(input.selection),
           context: createActorEventStoreContext(scoped),
         });
       },
@@ -286,7 +286,7 @@ export function createCatalogItemMcpHandlers(
         return authoringJobs.enqueue({
           kind: "catalog.authoring.items.edit",
           action: input.operation.action,
-          selection: input.selection,
+          selection: await services.bulkLifecycle.resolveSelection(input.selection),
           operation: input.operation,
           context: createActorEventStoreContext(scoped),
         });

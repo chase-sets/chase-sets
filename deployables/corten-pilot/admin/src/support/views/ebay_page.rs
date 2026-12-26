@@ -5,6 +5,8 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::buttons::primary;
+use platform::callout::{Callout, CalloutApart};
 
 use crate::{
     support::ebay::{EbayScreen, MAX_USER_ID, url},
@@ -31,11 +33,11 @@ pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
                     <span>{t.ebay_user_id()}</span>
                     <input type="text" name={f.user_id} required autocomplete="off" spellcheck="false" maxlength={MAX_USER_ID}>
                 </label>
-                <button type="submit" class={Button}>{t.ebay_lookup()}</button>
+                <button type="submit" class={primary()}>{t.ebay_lookup()}</button>
             </form>
         </section>
         if screen.failed {
-            <p class={Alert} role="alert">{t.ebay_error()}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{t.ebay_error()}</p>
         }
         if let Some(matches) = &screen.matches {
             <section class={Part}>

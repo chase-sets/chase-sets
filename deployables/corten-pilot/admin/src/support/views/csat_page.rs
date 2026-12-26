@@ -7,15 +7,21 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::callout::{Callout, CalloutApart};
+use platform::{
+    buttons::{outline, primary},
+    ui::{
+        badge::BadgeTone,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 use serde_json::Value;
 
 use crate::{
     support::csat::{CONSENTS, CsatScreen, EXPORT_REASONS, ExportForm, OUTCOMES, RATINGS, ROLES, STATES, SURVEY, Slice, url},
     text::{Pilot, Sup},
+    views::toned,
 };
 
 /// A rate as admin-web shows it: a whole percent, else why there is none.
@@ -179,7 +185,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
         <section class={Part}>
             <h2 class={Heading}>{t.csat_filters()}</h2>
             if let Some(reason) = &screen.refused {
-                <p class={Alert} role="alert">
+                <p class={Callout::DANGER} role="alert">
                     <strong>{t.csat_refused_title()}</strong>
                     {" "}
                     {refusal(t, reason)}
@@ -244,7 +250,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                         words={&consent_words}
                     />
                 </div>
-                <button type="submit" class={Button}>{t.csat_apply()}</button>
+                <button type="submit" class={primary()}>{t.csat_apply()}</button>
             </form>
             if screen.can_export && screen.dashboard.is_some() {
                 let e = ExportForm::FIELDS;
@@ -260,7 +266,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                             </select>
                         </label>
                     </div>
-                    <button type="submit" class={(Button, Secondary)}>{t.csat_export()}</button>
+                    <button type="submit" class={outline()}>{t.csat_export()}</button>
                 </form>
             }
         </section>
@@ -339,7 +345,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                                             </td>
                                             <td>
                                                 <CellLabel>{t.csat_state()}</CellLabel>
-                                                <span class={Pill}>{state(t, &item.state)}</span>
+                                                <span class={toned(BadgeTone::Neutral)}>{state(t, &item.state)}</span>
                                             </td>
                                             <td>
                                                 <CellLabel>{t.csat_version()}</CellLabel>
@@ -367,10 +373,10 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 if data.queue.previous_cursor.is_some() || data.queue.next_cursor.is_some() {
                     <nav class={Pages} aria-label={t.csat_queue()}>
                         if let Some(cursor) = &data.queue.previous_cursor {
-                            <a class={(Button, Secondary)} href={chosen.at(Some((cursor, "previous")))}>{t.csat_previous()}</a>
+                            <a class={outline()} href={chosen.at(Some((cursor, "previous")))}>{t.csat_previous()}</a>
                         }
                         if let Some(cursor) = &data.queue.next_cursor {
-                            <a class={Button} href={chosen.at(Some((cursor, "next")))}>{t.csat_next()}</a>
+                            <a class={primary()} href={chosen.at(Some((cursor, "next")))}>{t.csat_next()}</a>
                         }
                     </nav>
                 }
@@ -385,7 +391,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 <p class={Muted}>{t.csat_safe_export()}</p>
             </section>
         } else if screen.refused.is_none() {
-            <p class={Alert} role="alert">{p.error_failed()}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{p.error_failed()}</p>
         }
     }
 }

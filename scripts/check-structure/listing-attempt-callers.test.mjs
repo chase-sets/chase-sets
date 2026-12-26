@@ -33,8 +33,8 @@ describe("Listing caller guard fail-closed evidence", () => {
       };
       expect(await discover(source)).toEqual(declared);
       const mutant = source.replace(
-        'listingRequest("listing.create", { ...body })',
-        'listingRequest("listing.create", body)',
+        'listingCommandInput("listing.create", { ...body })',
+        'listingCommandInput("listing.create", body)',
       );
       expect(mutant).not.toBe(source);
       expect(await discover(mutant)).not.toEqual(declared);
@@ -43,13 +43,16 @@ describe("Listing caller guard fail-closed evidence", () => {
     }
   });
 
-  it("rejects a key-removal form mutant rather than trusting a known path", () => {
-    const path = "bounded-contexts/inventory/features/inventory-items/ui/list-from-inventory-drawer.tsx";
-    const source = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-    const check = (text) =>
-      unpartitionedListingAttemptCallers(enumerateListingAttemptCallers([{ path, source: text }]));
-    expect(check(source)).toEqual([]);
-    expect(check(source.replace(/<HiddenInput name="idempotencyKey"[^>]+\/>/, ""))).toHaveLength(1);
+  it("rejects a Listing form, keyed or not, because no page here sends one", () => {
+    const path = "bounded-contexts/marketplace/features/listings/ui/listing-create-page.tsx";
+    const check = (key) =>
+      unpartitionedListingAttemptCallers(
+        enumerateListingAttemptCallers([
+          { path, source: `<RouterForm>${key}<HiddenInput name="intent" value="create-listing" /></RouterForm>` },
+        ]),
+      );
+    expect(check('<HiddenInput name="idempotencyKey" value={key} />')).toHaveLength(1);
+    expect(check("")).toHaveLength(1);
   });
   it("rejects keyless non-null and aliased commands outside the planned directory inventory", () => {
     for (const source of ["api.createListing!({});", "const send = api.publishListing; send(id, {});"]) {

@@ -9,6 +9,11 @@ use corten::{
     prelude::*,
 };
 
+use platform::{
+    buttons::{outline, primary},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
+
 use super::home_page::{Icon, IconName, WaitlistFormId, handlers};
 use crate::{
     compare::{self, Calculator, Competitor, MAX_CARDS, Schedule},
@@ -90,8 +95,8 @@ pub fn ComparePage<'a>(
                             for (row, ours, theirs) in &rows {
                                 <tr>
                                     <th scope="row">{*row}</th>
-                                    <td>{ours}</td>
-                                    <td>{theirs}</td>
+                                    <td data-label={t.home_fee_calculator_column_chase_sets()}>{ours}</td>
+                                    <td data-label={name}>{theirs}</td>
                                 </tr>
                             }
                         </tbody>
@@ -129,14 +134,14 @@ pub fn ComparePage<'a>(
                 <p class={Muted}>{c.cta_text()}</p>
                 <div class={Actions}>
                     <a
-                        class={(Button, Primary)}
+                        class={primary()}
                         href={crate::app::url::files::Home.at(WaitlistFormId)}
                         data-cta={&section}
                         data-target="waitlist_form"
                     >
                         {t.nav_waitlist()}
                     </a>
-                    <a class={(Button, Secondary)} href={crate::app::url::sales_fees::SalesFees.href()}>{t.nav_seller_fees()}</a>
+                    <a class={outline()} href={crate::app::url::sales_fees::SalesFees.href()}>{t.nav_seller_fees()}</a>
                 </div>
             </div>
             <p class={Note}>
@@ -147,13 +152,16 @@ pub fn ComparePage<'a>(
 }
 
 /// The calculator (`FeeCalculatorWorkbench`): the price and the card count, the three
-/// marketplaces' fees and what the seller keeps, the cap's note, Copy share link, the founders'
+/// marketplaces' fees, Order Protection and what the seller keeps before shipping, the cap's
+/// note, Copy share link, the founders'
 /// window, the sources and the other compare page. Drawn again on each calculation.
 #[component(css = ComparePage)]
 pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Calculator) -> impl Patch + 'a {
     let schedule = calculator.schedule;
     let rate = compare::percent(schedule.bps);
     let cap = money(t, schedule.cap);
+    // The seller's share for Order Protection and shipping, which Order Protection comes out of.
+    let share = compare::percent(schedule.allowance);
     let outcomes = calculator.outcomes();
     let total = calculator.price.zip(calculator.cards).map(|(p, n)| money(t, p * i64::from(n)));
     let other = calculator.competitor.other();
@@ -215,7 +223,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
                     </div>
                 </div>
                 <div class={Actions} on:connect={handlers::conceal(target)}>
-                    <button class={(Button, Secondary)} type="submit">{p.compare_calculate()}</button>
+                    <button class={outline()} type="submit">{p.compare_calculate()}</button>
                 </div>
             </form>
             if let (Some((ours, tcgplayer, ebay)), Some(total), Some(price), Some(cards)) =
@@ -251,14 +259,25 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
                                     <td class={Amount}>{money(t, ebay.processing)}</td>
                                 </tr>
                                 <tr>
+                                    <th scope="row">{t.home_fee_calculator_row_protection()}</th>
+                                    <td class={Amount}>{money(t, ours.protection)}</td>
+                                    <td>{t.home_fee_calculator_row_protection_competitor()}</td>
+                                    <td>{t.home_fee_calculator_row_protection_competitor()}</td>
+                                </tr>
+                                <tr>
                                     <th scope="row">{t.home_fee_calculator_row_you_keep()}</th>
-                                    <td class={Amount}><span class={Kept}>{money(t, ours.kept)}</span></td>
+                                    <td class={Amount}>
+                                        <span class={(Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }, Kept)}>
+                                            {money(t, ours.kept)}
+                                        </span>
+                                    </td>
                                     <td class={Amount}>{money(t, tcgplayer.kept)}</td>
                                     <td class={Amount}>{money(t, ebay.kept)}</td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
+                    <p class={Note}>{t.home_fee_calculator_protection_note(&share)}</p>
                     if ours.capped {
                         <p class={Note} data-testid="fee-calculator-cap-note">
                             {t.home_fee_calculator_cap_note(crate::text::home_msg::HomeFeeCalculatorCapNote { rate: &rate, uncapped: money(t, schedule.uncapped(price)), cap: &cap })}
@@ -267,7 +286,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
                     if let Some(share) = &calculator.share {
                         <div class={Actions}>
                             <button
-                                class={(Button, Secondary, Small)}
+                                class={outline()}
                                 type="button"
                                 hidden
                                 data-value={share}
@@ -283,8 +302,10 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
             }
             <div class={Card}>
                 <div class={Actions}>
-                    <span class={Badge}>{t.home_fee_calculator_founders_badge()}</span>
-                    <a class={(Button, Secondary, Small)} href={crate::app::url::Founders.href()}>
+                    <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>
+                        {t.home_fee_calculator_founders_badge()}
+                    </span>
+                    <a class={outline()} href={crate::app::url::Founders.href()}>
                         {t.home_fee_calculator_founders_action()}
                     </a>
                 </div>
@@ -293,7 +314,7 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
             <p class={Note}>{t.home_fee_calculator_source_note()}</p>
             <div>
                 <a
-                    class={(Button, Secondary, Small)}
+                    class={outline()}
                     href={other.path()}
                     data-cta="fee_calculator"
                     data-target={format!("compare_{}", other.slug())}

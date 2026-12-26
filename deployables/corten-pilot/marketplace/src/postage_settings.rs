@@ -7,13 +7,16 @@ use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
-use platform::ui::{
-    alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
-    button::{Button, ButtonSize, ButtonVariant},
-    field::Field,
-    input::Input,
-    input_group::{Adornment, InputGroup},
-    select::Select,
+use platform::{
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
+        button::{Button, ButtonSize, ButtonVariant},
+        field::Field,
+        input::Input,
+        input_group::Adornment,
+        select::Select,
+    },
+    unit_box::UnitBox,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -300,7 +303,7 @@ pub fn PostageSettingsPage<'a>(
                     </Field>
                     for (name, label, value, hint, range) in &weights {
                         <Field id={e.id(*name)} label={label} hint={hint} error={e.message(*name)}>
-                            <span class={InputGroup {}}>
+                            <span class={UnitBox {}}>
                                 <input
                                     class={Input {}}
                                     type="number"

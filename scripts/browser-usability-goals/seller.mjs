@@ -25,8 +25,6 @@ export default {
       },
       paths: [
         "bounded-contexts/fulfillment/features/seller-checkout-readiness/",
-        "bounded-contexts/fulfillment/client.ts",
-        "bounded-contexts/fulfillment/support/request-support/",
         "contracts/auth-context/",
         "bounded-contexts/checkout/features/sell-list/",
       ],
@@ -69,7 +67,7 @@ export default {
       routes: {},
       paths: [
         "bounded-contexts/marketplace/features/seller-desk/",
-        "bounded-contexts/marketplace/support/route-support/account-desk/",
+        "deployables/corten-pilot/marketplace/src/views/desk_page.rs",
         "contracts/seller-desk/",
         "contracts/seller-attention-queue/",
       ],

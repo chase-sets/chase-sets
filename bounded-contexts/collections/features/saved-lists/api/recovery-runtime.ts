@@ -683,6 +683,7 @@ function requestedDestination(target: SavedListDestination): SavedListDestinatio
   try {
     const destination = canonicalDestination(target);
     parseStrictTypedUlid(destination.listId, "svl");
+    if (destination.kind === "new") parseStrictTypedUlid(destination.createCommandId, "slc");
     return destination;
   } catch {
     throw new SavedListRecoveryError("invalid-request");

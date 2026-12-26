@@ -230,7 +230,7 @@ export function createFulfillmentReturnLabelPurchaseReconciliationRunners({
             limit: 100,
           });
           for (const problem of problems) {
-            logger.warn("A stale return label purchase was not reconciled.", {
+            logger.warn("A return label purchase or refund was not settled.", {
               type: "fulfillment.return-label-purchase-reconciliation",
               ...problem,
             });

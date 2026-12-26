@@ -1,0 +1,297 @@
+//! Hands a request this process does not own to the TypeScript API, and its answer back.
+//!
+//! It is a layer around the whole Corten app rather than a route: a relayed request meets none of
+//! Corten's stages, so the caller sees the TypeScript API's own status, headers and bytes, and a
+//! stream runs for as long as that API keeps it open.
+
+use crate::{
+    errors,
+    native::{Matched, Native},
+    ownership::Ownership,
+};
+use corten::http::{
+    Body, HeaderMap, HeaderName, HeaderValue, Request, Response, StatusCode, Uri, header, uri,
+};
+use hyper_util::{
+    client::legacy::{Client, connect::HttpConnector},
+    rt::{TokioExecutor, TokioTimer},
+};
+use std::{
+    convert::Infallible,
+    fmt,
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    task::{Context, Poll},
+    time::Duration,
+};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Node closes a connection that has been idle for five seconds. Letting go of it first keeps a
+/// request from being written to one that is about to close.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// What Kubernetes asks of this process itself. The TypeScript API answers the same checks for
+/// itself under `/api/health`, which is relayed.
+const OWN_HEALTH: [&str; 2] = ["/health/live", "/health/ready"];
+
+/// Headers about one connection rather than the message (RFC 9110, 7.6.1).
+const HOP_BY_HOP: [HeaderName; 8] = [
+    header::CONNECTION,
+    HeaderName::from_static("keep-alive"),
+    HeaderName::from_static("proxy-connection"),
+    header::PROXY_AUTHENTICATE,
+    header::TE,
+    header::TRAILER,
+    header::TRANSFER_ENCODING,
+    header::UPGRADE,
+];
+
+/// The TypeScript API's address: `http://platform-api:8080`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Upstream(uri::Authority);
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct UpstreamRefused;
+
+impl fmt::Display for UpstreamRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the upstream is an http:// address with a host, a port and nothing else")
+    }
+}
+
+impl std::str::FromStr for Upstream {
+    type Err = UpstreamRefused;
+
+    fn from_str(value: &str) -> Result<Self, UpstreamRefused> {
+        let uri: Uri = value.parse().map_err(|_| UpstreamRefused)?;
+        let authority = uri.authority().ok_or(UpstreamRefused)?;
+        let plain = uri.scheme() == Some(&uri::Scheme::HTTP)
+            && uri.path_and_query().is_none_or(|rest| rest.as_str() == "/")
+            && !authority.as_str().contains('@')
+            && !authority.host().is_empty()
+            && authority.port_u16().is_some_and(|port| port != 0);
+        plain
+            .then(|| Self(authority.clone()))
+            .ok_or(UpstreamRefused)
+    }
+}
+
+struct Shared {
+    upstream: Upstream,
+    ownership: Ownership,
+    native: Native,
+    client: Client<HttpConnector, Body>,
+}
+
+/// The layer that decides, before any other step, who answers a request.
+#[derive(Clone)]
+pub struct Relay(Arc<Shared>);
+
+impl Relay {
+    pub fn new(upstream: Upstream, ownership: Ownership, native: Native) -> Self {
+        let mut connector = HttpConnector::new();
+        connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
+        connector.set_nodelay(true);
+        // The client asks again only for a request it never began to write, so nothing the upstream
+        // may have seen is sent twice.
+        let client = Client::builder(TokioExecutor::new())
+            .pool_idle_timeout(IDLE_TIMEOUT)
+            .pool_timer(TokioTimer::new())
+            .build(connector);
+        Self(Arc::new(Shared {
+            upstream,
+            ownership,
+            native,
+            client,
+        }))
+    }
+
+    async fn forward(&self, mut request: Request) -> Response {
+        let method = request.method().clone();
+        let path = request
+            .uri()
+            .path_and_query()
+            .cloned()
+            .unwrap_or_else(|| uri::PathAndQuery::from_static("/"));
+        let target = Uri::builder()
+            .scheme(uri::Scheme::HTTP)
+            .authority(self.0.upstream.0.clone())
+            .path_and_query(path)
+            .build();
+        let Ok(target) = target else {
+            return unavailable();
+        };
+        *request.uri_mut() = target;
+        drop_connection_headers(request.headers_mut());
+        // Corten has already told a waiting client to go on.
+        request.headers_mut().remove(header::EXPECT);
+        match self.0.client.request(request).await {
+            Ok(answer) => {
+                let (mut parts, body) = answer.into_parts();
+                drop_connection_headers(&mut parts.headers);
+                parts.extensions.clear();
+                Response::from_parts(parts, Body::new(body))
+            }
+            Err(error) => {
+                // Never the target or the cause's own text: a query may hold a token.
+                tracing::error!(%method, connect = error.is_connect(), "Relayed request got no answer.");
+                unavailable()
+            }
+        }
+    }
+}
+
+/// The TypeScript API did not answer. A request that was already written may still have taken
+/// effect, so a caller treats a refused write as one with an unknown outcome.
+fn unavailable() -> Response {
+    let mut response = errors::failure(
+        StatusCode::BAD_GATEWAY,
+        "upstream_unavailable",
+        "The service is temporarily unavailable. Please try again.",
+    );
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn drop_connection_headers(headers: &mut HeaderMap) {
+    let named: Vec<HeaderName> = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .filter_map(|name| name.trim().parse::<HeaderName>().ok())
+        // A message's length and host are never one connection's to take away, and neither is where
+        // it came from.
+        .filter(|name| {
+            !["content-length", "host", "x-forwarded-for", "x-real-ip"].contains(&name.as_str())
+        })
+        .collect();
+    for name in named.iter().chain(&HOP_BY_HOP) {
+        headers.remove(name);
+    }
+}
+
+impl<S> tower::Layer<S> for Relay {
+    type Service = Relayed<S>;
+
+    fn layer(&self, inner: S) -> Relayed<S> {
+        Relayed {
+            inner,
+            relay: self.clone(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Relayed<S> {
+    inner: S,
+    relay: Relay,
+}
+
+impl<S> tower::Service<Request> for Relayed<S>
+where
+    S: tower::Service<Request, Response = Response, Error = Infallible>,
+    S::Future: Send + 'static,
+{
+    type Response = Response;
+    type Error = Infallible;
+    type Future = Pin<Box<dyn Future<Output = Result<Response, Infallible>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, mut request: Request) -> Self::Future {
+        let path = request.uri().path();
+        if OWN_HEALTH.contains(&path) {
+            return Box::pin(self.inner.call(request));
+        }
+        if let Some(owned) = self.relay.0.ownership.route(request.method(), path) {
+            let native = self.relay.0.native.clone();
+            request.extensions_mut().insert(Matched { native, owned });
+            return Box::pin(self.inner.call(request));
+        }
+        let relay = self.relay.clone();
+        Box::pin(async move { Ok(relay.forward(request).await) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_http_address_is_an_upstream() {
+        for fine in [
+            "http://platform-api:8080",
+            "http://127.0.0.1:3001/",
+            "http://[::1]:3001",
+        ] {
+            assert!(fine.parse::<Upstream>().is_ok(), "{fine}");
+        }
+        for refused in [
+            "",
+            "platform-api:8080",
+            "https://platform-api:8080",
+            "http://platform-api",
+            "http://platform-api:0",
+            "http://platform-api:8080/api",
+            "http://platform-api:8080/?a=b",
+            "http://user:secret@platform-api:8080",
+            "http://:8080",
+        ] {
+            assert_eq!(
+                refused.parse::<Upstream>(),
+                Err(UpstreamRefused),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn headers_about_one_connection_stop_here() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("connection", "keep-alive, X-Per-Hop , content-length, host"),
+            ("connection", "x-forwarded-for, x-real-ip"),
+            ("connection", "x-second"),
+            ("keep-alive", "timeout=5"),
+            ("x-per-hop", "1"),
+            ("x-second", "1"),
+            ("transfer-encoding", "chunked"),
+            ("te", "trailers"),
+            ("upgrade", "h2c"),
+            ("host", "chasesets.test"),
+            ("content-length", "12"),
+            ("x-forwarded-for", "203.0.113.7"),
+            ("x-forwarded-for", "10.0.0.1"),
+            ("x-real-ip", "203.0.113.7"),
+            ("authorization", "Bearer token"),
+        ] {
+            headers.append(
+                name.parse::<HeaderName>().unwrap(),
+                HeaderValue::from_static(value),
+            );
+        }
+        drop_connection_headers(&mut headers);
+        let mut left: Vec<_> = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.to_str().unwrap()))
+            .collect();
+        left.sort_unstable();
+        assert_eq!(
+            left,
+            [
+                ("authorization", "Bearer token"),
+                ("content-length", "12"),
+                ("host", "chasesets.test"),
+                ("x-forwarded-for", "10.0.0.1"),
+                ("x-forwarded-for", "203.0.113.7"),
+                ("x-real-ip", "203.0.113.7"),
+            ]
+        );
+    }
+}

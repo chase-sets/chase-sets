@@ -1,4 +1,4 @@
-import type { MarketplaceApiClient } from "../../../support/request-support/marketplace-listings";
+import type { MarketplaceBulkListingPriceUpdateInput } from "../../../support/request-support/marketplace-listings";
 import { createHash } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -96,7 +96,7 @@ export type BulkRepriceListingOutcome = Readonly<{
 
 export type BulkRepriceMarketplaceListingGateway = Readonly<{
   applyBulkListingPriceUpdates: (
-    ...args: Parameters<MarketplaceApiClient["applyBulkListingPriceUpdates"]>
+    body: Readonly<{ batchId: string; updates: readonly MarketplaceBulkListingPriceUpdateInput[] }>,
   ) => Promise<Readonly<{ items: readonly BulkRepriceListingOutcome[] }>>;
 }>;
 

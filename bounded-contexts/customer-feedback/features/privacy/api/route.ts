@@ -1,5 +1,6 @@
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { readCommandKey } from "@chase-sets/primitives/command-key";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { Hono } from "hono";
@@ -43,8 +44,12 @@ export function buildCustomerFeedbackPrivacyApi(runtime: PrivacyRuntime) {
       return c.json({ error: { code: "invalid_redaction_scope" } }, 400);
     }
     const reason = privacyReason(body.reason);
-    if (!reason || !body.idempotencyKey?.trim()) {
+    if (!reason || typeof body.idempotencyKey !== "string" || !body.idempotencyKey.trim()) {
       return c.json({ error: { code: "redaction_reason_and_idempotency_required" } }, 400);
+    }
+    const { key: idempotencyKey, error: keyError } = readCommandKey(body.idempotencyKey);
+    if (keyError !== null) {
+      return c.json({ error: { code: "invalid_idempotency_key", message: keyError } }, 400);
     }
     const invitation = await runtime.redact(
       c.req.param("invitationId"),
@@ -52,7 +57,7 @@ export function buildCustomerFeedbackPrivacyApi(runtime: PrivacyRuntime) {
         scope: body.scope as CustomerFeedbackRedactionScope,
         reason,
         actorId: actor.userId,
-        idempotencyKey: body.idempotencyKey,
+        idempotencyKey,
         redactedAt: new Date().toISOString(),
       },
       eventContext(actor),

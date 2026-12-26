@@ -104,8 +104,12 @@ describe("Pricing worker seller audit composition", () => {
       let appends = 0;
       const listings: Pick<
         MarketplaceListingServices,
-        "applyBulkListingPriceUpdates" | "pauseListing" | "publishListing"
+        "applyBulkListingPriceUpdates" | "loadOwnedListing" | "pauseListing" | "publishListing"
       > = {
+        loadOwnedListing: async ({ listingId, accountId }) =>
+          listingId === target.targetId && accountId === batch.accountId
+            ? { state: { ...initialMarketplaceListingState, status: "paused", pauseReason: "seller" }, version: 7 }
+            : null,
         pauseListing: async (params) => {
           expect(params).toMatchObject(
             listingCommandInput("listing.pause", {
@@ -192,6 +196,12 @@ describe("Pricing worker seller audit composition", () => {
         auditGateway(input.marketplaceListingGatewayForAccount(batch.accountId));
       const processEvaluation: RepricingEngineServices["processNextEvaluationJob"] = async (input) => {
         const gateway = input.marketplaceGatewayForAccount(batch.accountId);
+        expect(await gateway.readListing(target.targetId)).toMatchObject({
+          status: "paused",
+          pauseReason: "seller",
+          version: 7,
+        });
+        expect(await gateway.readListing("lst_other")).toBeNull();
         await gateway.pauseListing(target.targetId, {
           idempotencyKey: batch.batchId,
           reason: "policy-input-missing",

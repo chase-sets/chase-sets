@@ -131,6 +131,7 @@ describe("channels-services-production-ports", () => {
       readInventoryCutoverHold: expect.any(Function),
       readSoldStockCosts: expect.any(Function),
       readOrderPostage: expect.any(Function),
+      readChaseSetsSales: expect.any(Function),
     });
     expect(bindRecorder).not.toHaveBeenCalled();
 

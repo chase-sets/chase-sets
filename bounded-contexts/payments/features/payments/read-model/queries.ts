@@ -342,7 +342,7 @@ export async function getPaymentById(db: PgQueryable, paymentId: string): Promis
 
 /**
  * Payments of the order that were captured or that the processor could still capture, a declined one included.
- * `includeEnded` adds the cancelled ones and the ones whose creation was rejected.
+ * `includeEnded` adds the cancelled ones, the ones whose creation was rejected and a declined one without a page yet.
  */
 export async function listPaymentIdsForOrderDeadline(
   db: PgQueryable,
@@ -353,7 +353,8 @@ export async function listPaymentIdsForOrderDeadline(
   const result = await db.query<{ payment_id: string }>(
     `SELECT payment_id
      FROM payments_payment_creation_reservations
-     WHERE status = 'active' AND buyer_account_id = $2 AND order_ids ? $1
+     WHERE (status = 'active' OR ($4::boolean AND status = 'failed'))
+       AND buyer_account_id = $2 AND order_ids ? $1
      UNION
      SELECT payment.payment_id
      FROM payments_payment_orders AS link
@@ -387,19 +388,82 @@ export async function getCapturedPaymentByOrderId(db: PgQueryable, orderId: stri
   return row ? mapPaymentRow(row) : null;
 }
 
-export async function getOrderPaymentInput(
+/**
+ * The payments of this order that can still be captured and that their payment page does not show
+ * as captured. The record made when a payment is created names its orders and is written before the
+ * Payment's first event, so it does not wait on any projection; it stays active for as long as the
+ * payment can be captured. With the buyer known the lookup is narrowed to that buyer's payments.
+ */
+export async function listPaymentsOfOrderNotCapturedOnPaymentPage(
   db: PgQueryable,
-  orderId: string,
-): Promise<Readonly<{ order_id: string; total_amount: string }> | null> {
-  const result = await db.query<{ order_id: string; total_amount: string }>(
-    `SELECT order_id, total_amount::text AS total_amount
-     FROM payments_order_inputs
+  params: Readonly<{ orderId: string; buyerAccountId: string | null }>,
+): Promise<string[]> {
+  const result = await db.query<{ payment_id: string }>(
+    `SELECT reservation.payment_id
+     FROM payments_payment_creation_reservations AS reservation
+     WHERE reservation.status = 'active'
+       ${params.buyerAccountId === null ? "" : "AND reservation.buyer_account_id = $2"}
+       AND reservation.order_ids ? $1
+       AND NOT EXISTS (
+         SELECT 1
+         FROM payments_payment_pages AS page
+         WHERE page.payment_id = reservation.payment_id
+           AND page.captured_at IS NOT NULL
+       )
+     ORDER BY reservation.payment_id`,
+    params.buyerAccountId === null ? [params.orderId] : [params.orderId, params.buyerAccountId],
+  );
+
+  return result.rows.map((row) => row.payment_id);
+}
+
+/** What Payments has read of an order: its total, who bought it, and whether its cancellation has been read. */
+export type OrderPaymentInputRow = Readonly<{
+  order_id: string;
+  total_amount: string;
+  buyer_account_id: string;
+  status: string;
+  cancelled_at: string | null;
+}>;
+
+const orderPaymentInputSelect = `SELECT
+       order_id,
+       total_amount::text AS total_amount,
+       buyer_account_id,
+       status,
+       cancelled_at::text AS cancelled_at
+     FROM payments_order_inputs`;
+
+export async function getOrderPaymentInput(db: PgQueryable, orderId: string): Promise<OrderPaymentInputRow | null> {
+  const result = await db.query<OrderPaymentInputRow>(
+    `${orderPaymentInputSelect}
      WHERE order_id = $1`,
     [orderId],
   );
 
   return result.rows[0] ?? null;
 }
+
+export async function listOrderPaymentInputs(
+  db: PgQueryable,
+  orderIds: readonly string[],
+): Promise<Map<string, OrderPaymentInputRow>> {
+  if (orderIds.length === 0) {
+    return new Map();
+  }
+
+  const result = await db.query<OrderPaymentInputRow>(
+    `${orderPaymentInputSelect}
+     WHERE order_id = ANY($1)`,
+    [orderIds],
+  );
+
+  return new Map(result.rows.map((row) => [row.order_id, row]));
+}
+
+/** Whether Payments has read the order's cancellation. Reading the order again from its first event clears it until the cancellation is read again. */
+export const orderCancellationIsRead = (input: Pick<OrderPaymentInputRow, "status" | "cancelled_at">) =>
+  input.status === "cancelled" || (input.cancelled_at ?? null) !== null;
 
 export async function findPaymentIdByProcessorReference(
   db: PgQueryable,
@@ -475,11 +539,12 @@ export async function getActivePaymentByOrderSet(
   return row ? mapPaymentRow(row) : null;
 }
 
+/** `includeRecordedEnded` adds a reservation that has ended if its payment was recorded. */
 export async function getActivePaymentCreationReservationBySource(
   db: PgQueryable,
   sourceContext: string,
   sourceReferenceId: string,
-  includeRecordedFailures = false,
+  includeRecordedEnded = false,
 ): Promise<PaymentCreationReservationRow | null> {
   const result = await db.query<PaymentCreationReservationRawRow>(
     `SELECT
@@ -495,14 +560,14 @@ export async function getActivePaymentCreationReservationBySource(
      FROM payments_payment_creation_reservations
      WHERE source_context = $1
        AND source_reference_id = $2
-       AND (status = 'active' OR ($3 AND status = 'failed' AND EXISTS (
+       AND (status = 'active' OR ($3 AND EXISTS (
          SELECT 1 FROM payments_provider_operations AS operation
          WHERE operation.operation_key = 'payment:' || payments_payment_creation_reservations.payment_id || ':create'
            AND operation.creation_protocol = 'record-before-send'
        )))
      ORDER BY created_at ASC, payment_id ASC
      LIMIT 1`,
-    [sourceContext, sourceReferenceId, includeRecordedFailures],
+    [sourceContext, sourceReferenceId, includeRecordedEnded],
   );
 
   const row = result.rows[0];
@@ -632,6 +697,37 @@ export async function markPaymentCreationReservationInactive(
        AND status = 'active'`,
     [params.paymentId, params.status, params.updatedAt ?? new Date().toISOString()],
   );
+}
+
+/**
+ * A payment captured after it failed holds its orders again, so another payment for them finds it. Answers false,
+ * without a change, when another payment holds one of them. Record the capture only after true.
+ */
+export async function restorePaymentCreationReservation(
+  db: PgQueryable,
+  params: Readonly<{ paymentId: string; updatedAt: string }>,
+): Promise<boolean> {
+  const others = await db.query(
+    `SELECT other.payment_id
+     FROM payments_payment_creation_reservations AS reservation
+     JOIN payments_payment_creation_reservations AS other
+       ON (other.buyer_account_id = reservation.buyer_account_id
+           AND other.order_ids ?| ARRAY(SELECT jsonb_array_elements_text(reservation.order_ids)))
+       OR (other.source_context = reservation.source_context
+           AND other.source_reference_id = reservation.source_reference_id)
+     WHERE reservation.payment_id = $1 AND other.payment_id <> $1 AND other.status = 'active'
+     LIMIT 1`,
+    [params.paymentId],
+  );
+  if (others.rows.length > 0) return false;
+  await db.query(
+    `UPDATE payments_payment_creation_reservations
+     SET status = 'active',
+         updated_at = $2
+     WHERE payment_id = $1 AND status = 'failed'`,
+    [params.paymentId, params.updatedAt],
+  );
+  return true;
 }
 
 export async function listPaymentCreationReservationsForSweep(
@@ -904,6 +1000,44 @@ export async function recordRevokedAgentGrant(
      ON CONFLICT (account_id, agent_grant_id) DO UPDATE
      SET revoked_at = LEAST(payments_revoked_agent_grants.revoked_at, EXCLUDED.revoked_at)`,
     [params.accountId, params.agentGrantId, params.revokedAt],
+  );
+}
+
+/**
+ * Names the grant on the account's methods that its setups saved, when the row names none. A method
+ * belongs to the agent of its latest setup that had one, found by the consent the row or its audit
+ * keeps. Run it with the account's lock, before listing the grant's methods.
+ */
+export async function assignSavedCheckoutInstrumentsToSetupGrant(
+  db: PgQueryable,
+  params: Readonly<{ accountId: string; agentGrantId: string }>,
+) {
+  await db.query(
+    `UPDATE payments_saved_checkout_instruments AS instrument
+     SET agent_grant_id = $2
+     WHERE instrument.account_id = $1
+       AND instrument.agent_grant_id IS NULL
+       AND instrument.readiness <> 'removed'
+       AND $2 = (
+         SELECT setup.agent_grant_id
+         FROM payments_saved_checkout_setup_sessions AS setup
+         WHERE setup.account_id = $1
+           AND setup.agent_grant_id IS NOT NULL
+           AND (
+             setup.consent_id = instrument.consent_id
+             OR EXISTS (
+               SELECT 1
+               FROM payments_saved_checkout_instrument_audit AS audit
+               WHERE audit.account_id = $1
+                 AND audit.instrument_id = instrument.instrument_id
+                 AND audit.action IN ('setup-completed', 'setup-webhook-saved')
+                 AND audit.reason = setup.consent_id
+             )
+           )
+         ORDER BY setup.completed_at DESC NULLS LAST, setup.created_at DESC, setup.setup_reference_id DESC
+         LIMIT 1
+       )`,
+    [params.accountId, params.agentGrantId],
   );
 }
 
@@ -1395,7 +1529,11 @@ export async function recordPaymentProviderOperationPending(
   );
 }
 
-export const webhookProviderOperationKinds = ["early-fraud-refund", "revoked-grant-detach"] as const;
+/**
+ * Provider operations that are recorded in the transaction that decides them and submitted only
+ * after it commits. Reconciliation claims each one before it submits it again.
+ */
+export const webhookProviderOperationKinds = ["early-fraud-refund", "revoked-grant-detach", "refund-effect"] as const;
 
 export type PaymentCreationClaim = Readonly<{
   operation_key: string;
@@ -1417,7 +1555,13 @@ export async function recordRequestPaymentCreationClaim(db: PgQueryable, operati
   );
 }
 
-export async function claimPaymentCreations(db: PgQueryable, ownerId: string, limit?: number, ttlMs = 120_000) {
+export async function claimPaymentCreations(
+  db: PgQueryable,
+  ownerId: string,
+  limit?: number,
+  ttlMs = 120_000,
+  excludedOperationKeys: readonly string[] = [],
+) {
   const result = await db.query<Pick<PaymentCreationClaim, "operation_key" | "payment_id">>(
     `WITH candidates AS (
        SELECT operation.operation_key
@@ -1426,6 +1570,7 @@ export async function claimPaymentCreations(db: PgQueryable, ownerId: string, li
          AND claim.work_kind = 'payment-creation'
        WHERE operation.creation_protocol = 'record-before-send' AND operation.status = 'pending'
          AND claim.claim_expires_at <= clock_timestamp()
+         AND operation.operation_key <> ALL($4::text[])
        ORDER BY claim.claim_expires_at, operation.operation_key
        LIMIT $2 FOR UPDATE OF claim SKIP LOCKED
      ), claimed AS (
@@ -1437,7 +1582,7 @@ export async function claimPaymentCreations(db: PgQueryable, ownerId: string, li
      )
      SELECT operation_key, payment_id FROM payments_provider_operations
      WHERE operation_key IN (SELECT entity_id FROM claimed)`,
-    [ownerId, Math.max(1, Math.min(limit ?? 100, 500)), ttlMs],
+    [ownerId, Math.max(1, Math.min(limit ?? 100, 500)), ttlMs, excludedOperationKeys],
   );
   return result.rows;
 }
@@ -1503,6 +1648,12 @@ export async function finishPaymentCreationRun(
   return result.rows[0]?.creation_failures ?? 0;
 }
 
+/**
+ * Marks an operation that only a release able to submit it may select. A release from before the
+ * operation's kind existed reads only unmarked operations, so it leaves these alone.
+ */
+export const RESERVE_BEFORE_SEND_PROTOCOL = "reserve-before-send";
+
 export async function enqueueWebhookProviderOperation(
   db: PgQueryable,
   operation: Readonly<{
@@ -1512,13 +1663,14 @@ export async function enqueueWebhookProviderOperation(
     accountId: string;
     paymentId?: string;
     targetReference: string;
+    creationProtocol?: typeof RESERVE_BEFORE_SEND_PROTOCOL;
   }>,
 ) {
   await db.query(
     `INSERT INTO payments_provider_operations (
        operation_key, provider_name, operation_kind, account_id, payment_id, idempotency_key,
-       provider_object_reference, status, created_at, updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $1, $6, 'pending', now(), now())
+       provider_object_reference, status, created_at, updated_at, creation_protocol
+     ) VALUES ($1, $2, $3, $4, $5, $1, $6, 'pending', now(), now(), $7)
      ON CONFLICT (operation_key) DO NOTHING`,
     [
       operation.key,
@@ -1527,9 +1679,21 @@ export async function enqueueWebhookProviderOperation(
       operation.accountId,
       operation.paymentId ?? null,
       operation.targetReference,
+      operation.creationProtocol ?? null,
     ],
   );
   return operation.key;
+}
+
+export async function getPaymentProviderOperationStatus(
+  db: PgQueryable,
+  operationKey: string,
+): Promise<PaymentProviderOperationRow["status"] | null> {
+  const result = await db.query<Pick<PaymentProviderOperationRow, "status">>(
+    `SELECT status FROM payments_provider_operations WHERE operation_key = $1`,
+    [operationKey],
+  );
+  return result.rows[0]?.status ?? null;
 }
 
 export async function recordPaymentProviderOperationSucceeded(
@@ -1541,6 +1705,7 @@ export async function recordPaymentProviderOperationSucceeded(
   }>,
 ) {
   const timestamp = operation.completedAt ?? new Date().toISOString();
+  // An operation that is reserved before it is sent ends once; a late answer does not reopen it.
   await db.query(
     `UPDATE payments_provider_operations
      SET status = 'succeeded',
@@ -1548,9 +1713,253 @@ export async function recordPaymentProviderOperationSucceeded(
          error_message = NULL,
          completed_at = $3,
          updated_at = $3
-     WHERE operation_key = $1`,
-    [operation.operationKey, operation.providerObjectReference, timestamp],
+     WHERE operation_key = $1
+       AND (status = 'pending' OR operation_kind <> ALL($4::text[]))`,
+    [operation.operationKey, operation.providerObjectReference, timestamp, webhookProviderOperationKinds],
   );
+}
+
+/**
+ * Puts off the next submission of a reserved operation after one that did not complete: five
+ * minutes at first, doubling each time, an hour at most. It also moves the operation behind the
+ * ones that have waited longer.
+ */
+export async function deferWebhookProviderOperationRetry(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; errorMessage: string }>,
+) {
+  await db.query(
+    `UPDATE payments_work_claims
+     SET claim_expires_at = now() + LEAST(
+           interval '60 minutes',
+           interval '5 minutes' * power(2, LEAST(GREATEST(attempts, 1), 8) - 1)
+         ),
+         last_error = $2,
+         updated_at = now()
+     WHERE work_kind = 'payment-webhook-effect'
+       AND entity_id = $1`,
+    [operation.operationKey, operation.errorMessage.slice(0, 500)],
+  );
+  await db.query(
+    `UPDATE payments_provider_operations
+     SET updated_at = now()
+     WHERE operation_key = $1
+       AND status = 'pending'`,
+    [operation.operationKey],
+  );
+}
+
+/** Hands back operations a reconciliation pass claimed and could not reach, without counting an attempt. */
+export async function releaseProviderOperationClaims(
+  db: PgQueryable,
+  claims: Readonly<{ operationKeys: readonly string[]; ownerId: string }>,
+) {
+  if (claims.operationKeys.length === 0) return;
+  await db.query(
+    `UPDATE payments_work_claims
+     SET claim_expires_at = now(),
+         attempts = GREATEST(attempts - 1, 0),
+         updated_at = now()
+     WHERE entity_id = ANY($1::text[])
+       AND owner_id = $2
+       AND work_kind IN ('payment-webhook-effect', 'payment-provider-operation-reconciliation')`,
+    [claims.operationKeys, claims.ownerId],
+  );
+}
+
+const refundEffectOperationColumns = `operation_key, provider_name, operation_kind, account_id, payment_id, idempotency_key,
+            status, provider_object_reference, error_message, created_at, updated_at, completed_at`;
+
+/** The provider operation that submits a refund reserved by a refund effect. `lock` holds its row for the transaction. */
+export async function getRefundEffectOperation(
+  db: PgQueryable,
+  operationKey: string,
+  options: Readonly<{ lock?: boolean }> = {},
+): Promise<PaymentProviderOperationRow | null> {
+  const result = await db.query<PaymentProviderOperationRow>(
+    `SELECT ${refundEffectOperationColumns}
+     FROM payments_provider_operations
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'${options.lock ? "\n     FOR UPDATE" : ""}`,
+    [operationKey],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** One parked refund, or the parked refunds a capped list left out, as a reconciliation pass reports it. */
+export type ParkedRefundAttention = Readonly<{
+  payment_id: string | null;
+  operation_key: string | null;
+  reason: string;
+}>;
+
+/**
+ * Refunds that stopped being submitted and wait for an operator, oldest first. The list is capped;
+ * `unlisted` says how many more are waiting when it was cut short, so none goes unreported.
+ */
+export async function listParkedRefundEffectOperations(
+  db: PgQueryable,
+  limit = 100,
+): Promise<Readonly<{ listed: readonly ParkedRefundAttention[]; unlisted: ParkedRefundAttention | null }>> {
+  const result = await db.query<
+    Pick<PaymentProviderOperationRow, "operation_key" | "payment_id" | "error_message"> & { total: number | string }
+  >(
+    `SELECT operation_key, payment_id, error_message, count(*) OVER () AS total
+     FROM payments_provider_operations
+     WHERE status = 'failed'
+       AND operation_kind = 'refund-effect'
+     ORDER BY updated_at ASC, operation_key ASC
+     LIMIT $1`,
+    [Math.max(1, Math.min(limit, 500))],
+  );
+  const more = Number(result.rows[0]?.total ?? 0) - result.rows.length;
+  return {
+    listed: result.rows.map((row) => ({
+      payment_id: row.payment_id,
+      operation_key: row.operation_key,
+      reason: row.error_message ?? "Refund is parked until an operator resumes it.",
+    })),
+    unlisted:
+      more > 0
+        ? {
+            payment_id: null,
+            operation_key: null,
+            reason: `${more} more parked ${more === 1 ? "refund is" : "refunds are"} waiting for an operator and ${more === 1 ? "is" : "are"} not listed here.`,
+          }
+        : null,
+  };
+}
+
+/** A refund that was handed to the payment processor and is not recorded as issued yet. */
+export type UnconfirmedRefundEffectOperation = Readonly<{
+  operation_key: string;
+  refund_id: string;
+  payment_id: string;
+  amount: string;
+  processor_payment_reference: string | null;
+  completed_at: string;
+}>;
+
+/**
+ * Refunds handed to the processor at least `olderThanMs` ago whose completion is still not recorded
+ * here, least recently checked first. `more` says how many were left for a later pass.
+ */
+export async function listUnconfirmedRefundEffectOperations(
+  db: PgQueryable,
+  options: Readonly<{ olderThanMs: number; limit: number }>,
+): Promise<Readonly<{ operations: readonly UnconfirmedRefundEffectOperation[]; more: number }>> {
+  const result = await db.query<UnconfirmedRefundEffectOperation & { total: number | string }>(
+    `SELECT operation.operation_key,
+            refund.refund_id,
+            refund.payment_id,
+            refund.amount::text AS amount,
+            payment.processor_payment_reference,
+            operation.completed_at,
+            count(*) OVER () AS total
+     FROM payments_provider_operations operation
+     JOIN payments_refund_pages refund
+       ON operation.operation_key = 'payments:refund:' || refund.refund_id
+     LEFT JOIN payments_payment_pages payment
+       ON payment.payment_id = refund.payment_id
+     WHERE operation.operation_kind = 'refund-effect'
+       AND operation.status = 'succeeded'
+       AND operation.completed_at <= now() - ($1::double precision * interval '1 millisecond')
+       AND refund.status = 'requested'
+     ORDER BY operation.updated_at ASC, operation.operation_key ASC
+     LIMIT $2`,
+    [options.olderThanMs, Math.max(1, Math.min(options.limit, 100))],
+  );
+  return {
+    operations: result.rows.map(({ total: _total, ...operation }) => operation),
+    more: Number(result.rows[0]?.total ?? 0) - result.rows.length,
+  };
+}
+
+/** Notes that a refund handed to the processor was just checked there, so the ones not checked yet come first next time. */
+export async function markRefundEffectOperationChecked(db: PgQueryable, operationKey: string) {
+  await db.query(
+    `UPDATE payments_provider_operations
+     SET updated_at = now()
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'
+       AND status = 'succeeded'`,
+    [operationKey],
+  );
+}
+
+/**
+ * Parks a refund's provider operation after the processor accepted the refund and then failed it.
+ * The operation points at the payment again, so a resumed submission is sent against the payment.
+ */
+export async function parkSubmittedRefundEffectOperation(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; targetReference: string; errorMessage: string; parkedAt: string }>,
+) {
+  await db.query(
+    `UPDATE payments_provider_operations
+     SET status = 'failed',
+         provider_object_reference = $2,
+         error_message = $3,
+         completed_at = $4,
+         updated_at = $4
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'
+       AND status = 'succeeded'`,
+    [operation.operationKey, operation.targetReference, operation.errorMessage, operation.parkedAt],
+  );
+}
+
+/** Ends a refund's provider operation, pending or parked, once the processor is known to hold the refund. */
+export async function completeRefundEffectOperation(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; providerObjectReference: string; completedAt: string }>,
+) {
+  await db.query(
+    `UPDATE payments_provider_operations
+     SET status = 'succeeded',
+         provider_object_reference = $2,
+         error_message = NULL,
+         completed_at = $3,
+         updated_at = $3
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'
+       AND status IN ('pending', 'failed')`,
+    [operation.operationKey, operation.providerObjectReference, operation.completedAt],
+  );
+}
+
+/**
+ * Puts a parked refund's provider operation back in line for submission under the given processor
+ * idempotency key, due at once and with its retry delay starting over. Returns false when it was not parked.
+ */
+export async function reopenParkedRefundEffectOperation(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; idempotencyKey: string; reopenedAt: string }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE payments_provider_operations
+     SET status = 'pending',
+         idempotency_key = $2,
+         error_message = NULL,
+         completed_at = NULL,
+         updated_at = $3
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'
+       AND status = 'failed'
+     RETURNING operation_key`,
+    [operation.operationKey, operation.idempotencyKey, operation.reopenedAt],
+  );
+  if (result.rows.length === 0) return false;
+  await db.query(
+    `UPDATE payments_work_claims
+     SET claim_expires_at = now(),
+         attempts = 0,
+         updated_at = now()
+     WHERE work_kind = 'payment-webhook-effect'
+       AND entity_id = $1`,
+    [operation.operationKey],
+  );
+  return true;
 }
 
 export async function recordPaymentProviderOperationFailed(
@@ -1609,7 +2018,8 @@ export async function listPaymentProviderOperationsNeedingReconciliation(
                      ELSE 'payment-provider-operation-reconciliation' END AS work_kind
          FROM payments_provider_operations AS operation
          WHERE status = 'pending'
-           AND creation_protocol IS NULL
+           AND (creation_protocol IS NULL
+                OR (creation_protocol = '${RESERVE_BEFORE_SEND_PROTOCOL}' AND operation_kind = ANY($5::text[])))
            AND ($4::text IS NULL OR (operation_key = $4 AND operation_kind = ANY($5::text[])))
            AND (
              (operation_kind <> ALL($5::text[]) AND updated_at < now() - INTERVAL '15 minutes')
@@ -1729,6 +2139,25 @@ export async function listPaymentProviderIdempotencyKeys(
   return result.rows;
 }
 
+// Pending and failed payments each wait in their own line, longest unchecked first. A pass takes three pending ones for
+// every failed one, and either line gets the room the other leaves.
+const paymentReconciliationCandidates = `candidates AS (
+  SELECT payment_id
+  FROM (
+    SELECT page.payment_id, page.status,
+           row_number() OVER (
+             PARTITION BY page.status ORDER BY claim.updated_at ASC NULLS FIRST, page.updated_at, page.payment_id
+           ) AS turn
+    FROM payments_payment_pages AS page
+    LEFT JOIN payments_work_claims AS claim
+      ON claim.work_kind = 'payment-reconciliation' AND claim.entity_id = page.payment_id
+    WHERE (page.status = 'pending-confirmation' AND page.updated_at < NOW() - INTERVAL '15 minutes')
+       OR (page.status = 'failed' AND page.processor_payment_kind <> 'balance-credit')
+  ) AS waiting
+  ORDER BY CASE status WHEN 'failed' THEN turn * 3 ELSE turn END, status DESC, payment_id
+  LIMIT $1
+)`;
+
 export async function listPaymentsNeedingReconciliation(
   db: PgQueryable,
   params: Readonly<{ limit?: number; claimOwnerId?: string; claimTtlMs?: number }> = {},
@@ -1736,20 +2165,7 @@ export async function listPaymentsNeedingReconciliation(
   const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
   if (params.claimOwnerId) {
     const result = await db.query<PaymentPageRow>(
-      `WITH candidates AS (
-         SELECT payment_id
-         FROM payments_payment_pages
-         WHERE (
-           status = 'pending-confirmation'
-           AND updated_at < NOW() - INTERVAL '15 minutes'
-         )
-         OR (
-           status = 'failed'
-           AND processor_payment_kind <> 'balance-credit'
-         )
-         ORDER BY updated_at ASC, payment_id ASC
-         LIMIT $1
-       ),
+      `WITH ${paymentReconciliationCandidates},
        claimed AS (
          INSERT INTO payments_work_claims (
            work_kind,
@@ -1779,7 +2195,7 @@ export async function listPaymentsNeedingReconciliation(
        )
        ${paymentSelect}
        WHERE payment_id IN (SELECT entity_id FROM claimed)
-       ORDER BY updated_at ASC, payment_id ASC`,
+       ORDER BY status DESC, updated_at ASC, payment_id ASC`,
       [limit, params.claimOwnerId, params.claimTtlMs ?? 120_000],
     );
 
@@ -1787,17 +2203,10 @@ export async function listPaymentsNeedingReconciliation(
   }
 
   const result = await db.query<PaymentPageRow>(
-    `${paymentSelect}
-     WHERE (
-       status = 'pending-confirmation'
-       AND updated_at < NOW() - INTERVAL '15 minutes'
-     )
-     OR (
-       status = 'failed'
-       AND processor_payment_kind <> 'balance-credit'
-     )
-     ORDER BY updated_at ASC, payment_id ASC
-     LIMIT $1`,
+    `WITH ${paymentReconciliationCandidates}
+     ${paymentSelect}
+     WHERE payment_id IN (SELECT payment_id FROM candidates)
+     ORDER BY status DESC, updated_at ASC, payment_id ASC`,
     [limit],
   );
 

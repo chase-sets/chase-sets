@@ -7,6 +7,7 @@
 use corten::{SubmitKey, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
+    callout::Callout,
     ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
 };
 
@@ -34,7 +35,7 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
                     <a class={outline()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
                 </nav>
             </header>
-            <div class={Banner} data-tone="info" role="status">
+            <div class={(Callout::INFO, Apart)} role="status">
                 <p class={Strong}>{t.bulk_bulk_reprice()}</p>
                 <p>{t.bulk_unavailable()}</p>
             </div>
@@ -49,7 +50,7 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
                 </nav>
             </header>
             if let Some(error) = &screen.error {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={(Callout::DANGER, Apart)} role="alert">
                     <p class={Strong}>{t.bulk_bulk_reprice()}</p>
                     <p>{error}</p>
                 </div>

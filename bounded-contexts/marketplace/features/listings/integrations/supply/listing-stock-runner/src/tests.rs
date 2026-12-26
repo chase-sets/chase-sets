@@ -1,6 +1,6 @@
 use super::*;
 use crate::follower::Follower;
-use crate::terms::{Account, Cents, Policy, tranche};
+use crate::terms::{Account, Cents, Policy, requote, tranche};
 use serde_json::json;
 
 const AT: &str = "2026-12-24T08:00:00.000Z";
@@ -380,9 +380,56 @@ fn a_founder_needs_a_free_agreement_while_the_window_is_open() {
         "2026-11-30 00:00:00+00",
         None
     ));
-    // Compared as text, a window is open from its first day and closed on its last.
-    assert!(!quote("2026-12-24 23:00:00+00", open.1, None));
-    assert!(quote(open.0, "2026-12-24 23:00:00+00", None));
+    // Its start is in a window and its end is not, to the millisecond.
+    let (now, next) = ("2026-12-24 08:00:00.0009+00", "2026-12-24 08:00:00.001+00");
+    assert!(!quote(now, open.1, None));
+    assert!(quote(next, open.1, None));
+    assert!(!quote(open.0, next, None));
+    assert!(quote(open.0, now, None));
+    assert!(!quote(
+        "2026-12-24 02:00:00-06",
+        "2026-12-24 09:00:00+00",
+        None
+    ));
+    // An end that is no time refuses a window that has begun.
+    let free = agreement(0, "0.00");
+    assert!(!quote(open.0, "infinity", Some(&free)));
+    assert!(quote(next, "infinity", None));
+}
+
+/// The terms in force at another price are not asked for.
+#[test]
+fn a_stored_lock_is_quoted_again_by_its_own_terms() {
+    let at = |price: &str| tranche(3, price, &seller(), Some(&schedule()), None, AT).unwrap();
+    let requoted = |lock: &Value, price: &str| requote(lock, Cents::parse(price).unwrap());
+    for price in ["10.00", "10.01", "260.00"] {
+        assert_eq!(requoted(&at("10.00"), price), Ok(at(price)));
+    }
+    let agreed = agreement(500, "0.10");
+    let agreed = |price| tranche(1, price, &seller(), None, Some(&agreed), AT).unwrap();
+    assert_eq!(requoted(&agreed("10.00"), "1000"), Ok(agreed("1000.00")));
+    // A fee above the price leaves the seller less than nothing.
+    assert_eq!(requoted(&at("10.00"), "0.10"), Err(Stop::Poison));
+
+    let terms = "/terms/marketplaceSalesFeePercentageBps";
+    for (member, odd) in [
+        ("/unitCount", json!(0)),
+        ("/unitCount", json!(1.5)),
+        (terms, json!(10_001)),
+        (terms, json!("950")),
+        ("/terms/marketplaceSalesFeeFixedAmount", Value::Null),
+        ("/terms/marketplaceSalesFeeCapAmount", json!("0.00")),
+        ("/terms/shippingAllowancePercentageBps", json!(-1)),
+        ("/terms/termsResolvedAt", json!(" ")),
+    ] {
+        let mut lock = at("10.00");
+        *lock.pointer_mut(member).unwrap() = odd;
+        assert_eq!(requoted(&lock, "10.00"), Err(Stop::Poison), "{member}");
+    }
+    let mut uncapped = at("10.00");
+    let terms = uncapped["terms"].as_object_mut().unwrap();
+    terms.remove("marketplaceSalesFeeCapAmount");
+    assert_eq!(requoted(&uncapped, "10.00"), Err(Stop::Poison));
 }
 
 #[test]

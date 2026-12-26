@@ -6,6 +6,6 @@
     "examples/marketplace_collections_pause_runner_parity.rs": "bad87941d6c07c4ec603aaebaccc391ee8d318466d0f0c3b31ef8f5459786dd3",
     "src/lib.rs": "42c3938db23b8a37c782d142f83d5801422aeafc76acd1166ccb67fceeb6ca5b",
     "src/postgres.rs": "d0050a5e618bc28b8d0e8ae1fa0f8205ac9c464bacb9df45cd2baef4b7fcdd2d",
-    "src/tests.rs": "0cc3af8dc048cf0d56bb7807c91b59bc42c682ba26701585a5985f08be9b9491"
+    "src/tests.rs": "639227c10f42d425908cb3c17455dd8daf0bd02da79e84d113000b57773e48b5"
   }
 }

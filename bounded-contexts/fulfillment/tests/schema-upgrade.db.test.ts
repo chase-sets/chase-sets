@@ -158,6 +158,45 @@ describeDb("fulfillment schema upgrades", () => {
     expect(migration.rows).toEqual([{ migration_id: "20260718_fulfillment_return_shipment_label_columns" }]);
   });
 
+  it("lets a retained return label ledger hold the void of an unused label", async () => {
+    const pool = pools.fulfillment;
+    const migrationId = "20261225_fulfillment_unused_return_label_void";
+    const insert = (kind: string) =>
+      pool.query(
+        `INSERT INTO fulfillment_return_shipment_label_operations
+           (operation_key, operation_kind, return_shipment_id, remedy_id, provider_name, provider_mode, idempotency_key,
+            status, created_at, updated_at)
+         VALUES ($1, $1, 'rsh_1', 'rmd_1', 'carrier', 'test', $1, 'succeeded', now(), now())`,
+        [kind],
+      );
+    const checks = async () =>
+      (
+        await pool.query<{ conname: string; definition: string; convalidated: boolean }>(
+          `SELECT conname, pg_get_constraintdef(oid) AS definition, convalidated
+           FROM pg_constraint
+           WHERE conrelid = 'fulfillment_return_shipment_label_operations'::regclass AND contype = 'c'
+           ORDER BY conname`,
+        )
+      ).rows;
+    await bootstrapContextDatabase(fulfillmentModule, pool);
+    const fresh = await checks();
+    expect(fresh).toHaveLength(2);
+
+    // The table as it was first created, so that the check has the name PostgreSQL gave it.
+    await pool.query(`ALTER TABLE fulfillment_return_shipment_label_operations DROP COLUMN operation_kind`);
+    await pool.query(`ALTER TABLE fulfillment_return_shipment_label_operations
+      ADD COLUMN operation_kind text NOT NULL CHECK (operation_kind IN ('purchase-label', 'void-label'))`);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+    await insert("purchase-label");
+    await insert("void-label");
+    await expect(insert("orphan-label-void")).rejects.toThrow("operation_kind_check");
+    await bootstrapContextDatabase(fulfillmentModule, pool);
+
+    expect(await checks()).toEqual(fresh);
+    await insert("orphan-label-void");
+    await expect(insert("another-kind")).rejects.toThrow("operation_kind_check");
+  });
+
   it("executes the bounded Shipment operation and provider-event queries documented for operators", async () => {
     const pool = pools.fulfillment;
     await bootstrapContextDatabase(fulfillmentModule, pool);

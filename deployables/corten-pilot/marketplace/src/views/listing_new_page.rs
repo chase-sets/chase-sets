@@ -10,15 +10,18 @@
 //! the form again rather than choosing a match or writing. With JavaScript the parts that change
 //! (`NewListingParts`) are patched, and the photo input, outside them, keeps its files.
 use corten::{i18n::Currency, prelude::*};
-use platform::buttons::{ghost, outline, primary};
+use platform::{
+    buttons::{ghost, outline, primary},
+    callout::Callout,
+};
 
-use super::{fold::Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
+use super::{Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
 use crate::{
     api::{SupplyItem, TermsPreview},
     app::url,
     items,
     listing_new::{Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES, STOCK, USD},
-    text::{ListingNewMsg, Pilot},
+    text::{InventoryMsg, ListingNewMsg, Pilot},
 };
 
 corten::script::script!(pub mod handlers = "listing_new.js");
@@ -86,7 +89,7 @@ fn inventory_label(t: ListingNewMsg, item: &SupplyItem) -> String {
 
 /// The page: the header, then the form.
 #[component(css)]
-pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Render {
+pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Render {
     let f = ListingFields::FIELDS;
     let back = url::SellerListings::default().href();
     html! {
@@ -128,7 +131,7 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
                 </div>
             </div>
             <div class={Columns}>
-                <ProductPart t={t} p={p} screen={screen} />
+                <ProductPart t={t} p={p} m={m} screen={screen} />
                 <div class={Column}>
                     <PhotosPart t={t} screen={screen} />
                     <ReadinessPart t={t} p={p} screen={screen} />
@@ -143,21 +146,22 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
                     <a href={&on_marketplace("/contact")}>{t.guidance_contact_support()}</a>
                 </p>
             </div>
-            <ActionsPart t={t} screen={screen} />
-            <div role="status">
+            // What the price pays is read before the buttons that create the listing, not under them.
+            <div class={FeesRegion} role="status">
                 <FeesPart t={t} p={p} screen={screen} />
             </div>
+            <ActionsPart t={t} screen={screen} />
         </form>
     }
 }
 
 /// The parts a `GET` of the form or a refused create redraws in place, as a patch.
 #[component(css = NewListingPage)]
-pub fn NewListingParts<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
+pub fn NewListingParts<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Patch {
     html! {
         <FormRefusalPart t={t} p={p} screen={screen} />
         <NoticePart t={t} p={p} screen={screen} />
-        <ProductPart t={t} p={p} screen={screen} />
+        <ProductPart t={t} p={p} m={m} screen={screen} />
         <PhotosPart t={t} screen={screen} />
         <ReadinessPart t={t} p={p} screen={screen} />
         <ActionsPart t={t} screen={screen} />
@@ -189,14 +193,15 @@ fn PhotosPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch 
     }
 }
 
-/// A refusal and the recovery steps. The form error supplies its own alert.
+/// A refusal and the recovery steps. The form error supplies its own alert, and takes the focus as
+/// no field does.
 #[component(css = NewListingPage)]
 fn FormRefusalPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
     let draft = screen.draft_saved.as_deref().map(|id| crate::seller_listing::at(id, None, None).href());
     html! {
         <div id={ListingFormRefusalId} class={FormRefusal}>
             if !screen.errors.is_empty() {
-                <div class={Banner} data-tone="danger" tabindex="-1">
+                <div class={Callout::DANGER} tabindex="-1" autofocus={screen.errors.form().is_some()}>
                     <p class={Strong}>
                         {if draft.is_some() { p.listing_new_draft_title() } else { p.listing_new_check_title() }}
                     </p>
@@ -221,20 +226,20 @@ fn NoticePart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> i
     html! {
         <div id={NoticeMessageId} class={NoticeMessage}>
             if let Some(notice) = &screen.notice {
-                <div class={Banner} data-tone="danger">
+                <div class={Callout::DANGER}>
                     <p class={Strong}>{p.listing_new_check_title()}</p>
                     <p>{notice}</p>
                 </div>
             }
             if let Some(item) = selected {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.page_advanced_inventory_selected()}</p>
                     <p>{inventory_label(t, item)}</p>
                     <p>{t.page_the_listing_will_use_this_inventory()}</p>
                 </div>
             }
             if screen.blocks_creation() {
-                <div class={Banner} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <p class={Strong}>{t.page_shipping_measure_missing()}</p>
                     <p>{t.error_shipping_measure_missing()}</p>
                 </div>
@@ -245,14 +250,14 @@ fn NoticePart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> i
 
 /// The product, price, quantity, ship-from, and the advanced inventory and limits.
 #[component(css = NewListingPage)]
-fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
+fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Patch {
     let f = ListingFields::FIELDS;
     let e = screen.errors.within(ListingFormId);
     let d = &screen.draft;
     let stocked = !d.inventory_item_id.is_empty();
     html! {
         <div id={ProductId} class={Column}>
-            <CatalogPicker t={t} p={p} screen={screen} />
+            <CatalogPicker t={t} p={p} m={m} screen={screen} />
             <div class={Grid}>
                 <label class={Field}>
                     <span class={Label}>{p.listing_new_price()}</span>
@@ -405,7 +410,7 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
 
 /// The catalog search and its matches, or the chosen item and its options.
 #[component(css = NewListingPage)]
-fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Render {
+fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Render {
     let f = ListingFields::FIELDS;
     let d = &screen.draft;
     let status = match &screen.catalog {
@@ -430,8 +435,12 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                         {p.listing_new_change_item()}
                     </button>
                 </div>
+                // Not twice: a listing refused for this says it at the top of the form.
+                if screen.catalog.inactive() && screen.errors.form() != Some(m.list_catalog_item_not_active()) {
+                    <div class={Callout::WARNING}><p>{m.list_catalog_item_not_active()}</p></div>
+                }
                 if *reset {
-                    <div class={Banner} data-tone="warning"><p>{t.page_product_options_changed()}</p></div>
+                    <div class={Callout::WARNING}><p>{t.page_product_options_changed()}</p></div>
                 }
                 if let Some(schema) = &item.product_schema {
                     <div class={Grid}>
@@ -536,7 +545,7 @@ fn ReadinessPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
     html! {
         <div id={ReadinessId} class={Column}>
             if let Some(readiness) = &screen.readiness {
-                <div class={Banner} data-tone={if readiness.ready { "success" } else { "warning" }}>
+                <div class={if readiness.ready { Callout::SUCCESS } else { Callout::WARNING }}>
                     if readiness.ready {
                         <p class={Strong}>{t.evidence_ready_title()}</p>
                         <p>{t.evidence_ready_description()}</p>
@@ -551,7 +560,7 @@ fn ReadinessPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                 </div>
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             } else {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     if screen.draft.inventory_item_id.is_empty() {
                         <p class={Strong}>{t.evidence_readiness_pending_title()}</p>
                         <p>{t.evidence_readiness_select_inventory()}</p>

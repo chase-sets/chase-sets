@@ -1,3 +1,4 @@
+export type { ChaseSetsSale } from "./features/sale-earnings/api/runtime";
 export { composeChannelOrderFulfillmentReference } from "./features/order-fulfillment-observations/domain/fulfillment-reference";
 export {
   parseEbayOAuthConfiguration,
@@ -7,6 +8,7 @@ export {
   acceptedChannelSkus,
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
+  listUnshippedChannelOrders,
   readReadyChannelPickSales,
 } from "./features/order-fulfillment-observations/read-model/pick-sales";
 export { readAcceptedReadyToShipMembership } from "./features/order-fulfillment-observations/api/runtime";
@@ -84,6 +86,8 @@ export {
 export { connectorAuditMiddleware } from "./features/connector-feed/api/routes";
 export { recordConnectorAudit } from "./features/connector-feed/read-model/audit";
 export { reserveReadyToShipCanary } from "./features/outbound-sync/api/ready-to-ship-canary";
+export { ebayListingChecksWaitingSql } from "./features/ebay-connection/read-model/waiting-listing-checks";
+export { outboundWorkWaitingSql } from "./features/outbound-sync/read-model/waiting-work";
 export type {
   ConnectorAuditEntry,
   ConnectorAuditReason,

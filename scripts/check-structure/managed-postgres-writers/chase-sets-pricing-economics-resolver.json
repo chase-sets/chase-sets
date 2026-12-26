@@ -1,0 +1,23 @@
+{
+  "dir": "bounded-contexts/pricing/features/economics/api/economics-resolver-native",
+  "holds": "The Pricing Economics resolver reads a page's stock, purchase and sale history, checkpoints, override streams and policy documents, and what Commercial Terms charges each seller, and writes nothing.",
+  "manifest": "c3d3f0fa4bcc932d3bc1fb01ea372f6c6af01bdbca0de46f320b1302f1cf2a95",
+  "consumers": {
+    "examples/pricing_economics_database_parity.rs": "95233a08e3fb0aaf23cad4704da8ca2bf614135479d028284fc4a358ab1cfad5",
+    "examples/pricing_economics_parity.rs": "bbf50bc500528917f5c9375018eb7c28eb4938f6d115f9be41b6823c30234038",
+    "src/cost.rs": "95e8a89dcacb9ff68d7ec95cf0db6de3392b949a5fa6ac9a949dafb1adcd5ce9",
+    "src/cycle.rs": "94ee1620924894871d7c57d91169cb95ea21d6e7bd3be76912519de2231ccf08",
+    "src/evidence.rs": "576a549412f861d3c2f489a9c31ce397ed6cedf70b4f5737bd313e592e055421",
+    "src/fact.rs": "2addb1256facc885c6fc266bd1c390a05bfa551eba9ae3a6681261a3d01ad7d8",
+    "src/instant.rs": "8a6dfff6d331f6f3f3c1625e5a8d8e02aeefb9376803203635ccbb89f024c3c0",
+    "src/lib.rs": "4356991ddb8ec6b6cca63193188b4f894e66e146a3ced5a714395c9008c03ac5",
+    "src/moment.rs": "23924201b70ebb111dbb0c33d85d75ee3213d73bd5d74f80e20b7ad79c510e2e",
+    "src/overhead.rs": "7cc1d38d39324c48b75ebffc9cc9d4b83bdae0243662f1ad6facf780b7a7fd98",
+    "src/overrides.rs": "c8aa650f1ffa9ce5f91dac3b53d5371e696c7d95c11de7236724fef5880b5f60",
+    "src/policy.rs": "acaa574709e618e41ab04ec53e700fc3f1e54fc7a26b920ef2ab929758d7084b",
+    "src/postgres.rs": "51217195cf219b289855813e41ac439f55727adb39f89691b371c627baef5a77",
+    "src/resolution.rs": "7e77c4da8e9cf92dbf8eecfbf0687b0c596b3f24d84c2f03aa7a545dab48fad3",
+    "src/terms.rs": "d01fbbe8dbb76e7328217c9157c82cbaf3e2a66a622badb1382bbf01e0b904b1",
+    "src/tests.rs": "d0e7aa17779f102cdbba97e0286fd064ebb4c9dbdaed382e6463c685ae027599"
+  }
+}

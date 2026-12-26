@@ -7,10 +7,14 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
-    visually_hidden::VisuallyHidden,
+use platform::{
+    buttons::primary,
+    ui::{
+        badge::BadgeTone,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+        visually_hidden::VisuallyHidden,
+    },
 };
 
 use super::{date, usd};
@@ -20,6 +24,7 @@ use crate::{
         ratio_percent,
     },
     text::{Ops, Pilot},
+    views::toned,
 };
 
 /// The chart's box, as admin-web's `TimeSeriesChart` draws it: 640 by 220 with 12 of padding.
@@ -166,7 +171,7 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                             }
                         </select>
                     </label>
-                    <button class={Button} type="submit">{o.projections_apply_filters()}</button>
+                    <button class={primary()} type="submit">{o.projections_apply_filters()}</button>
                 </form>
                 <p class={Muted}>
                     {o.oe_window_range(crate::text::ops::OeWindowRange { from: &date(o, &s.from), to: &date(o, &s.to) }).to_string()}
@@ -274,9 +279,9 @@ pub fn OpsDashboardPage<'a>(o: Ops, p: Pilot, screen: &'a OpsScreen) -> impl Ren
                                             <td>
                                                 <CellLabel>{o.od_status()}</CellLabel>
                                                 if run.status == "drift-alarm" {
-                                                    <span class={(Pill, Bad)}>{o.od_status_drift_alarm()}</span>
+                                                    <span class={toned(BadgeTone::Destructive)}>{o.od_status_drift_alarm()}</span>
                                                 } else {
-                                                    <span class={(Pill, Good)}>{o.od_status_ok()}</span>
+                                                    <span class={toned(BadgeTone::Success)}>{o.od_status_ok()}</span>
                                                 }
                                             </td>
                                             <td>

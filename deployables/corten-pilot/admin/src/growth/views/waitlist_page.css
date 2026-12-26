@@ -82,56 +82,10 @@
 .field input[type="search"] {
   font-weight: 400;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  justify-self: start;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-background);
-  color: var(--color-text);
-}
 .pills {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-}
-.pill {
-  display: inline-flex;
-  align-items: center;
-  max-inline-size: 100%;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.good {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-  border-color: var(--color-success);
-}
-.neutral {
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  border-color: var(--color-border-strong);
-}
-.accent {
-  background: var(--color-info-soft);
-  color: var(--color-info);
-  border-color: var(--color-info);
 }
 .scroll {
   overflow-x: auto;
@@ -195,4 +149,7 @@
   .table tbody tr:not(:last-child) {
     border-bottom: 1px solid var(--color-border);
   }
+}
+.filters > button {
+  justify-self: start;
 }

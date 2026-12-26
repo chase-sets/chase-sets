@@ -129,11 +129,17 @@ describeDb("provider scope discovery runtime db", () => {
     profileVersions?: readonly CatalogProviderIntegrationProfileVersionRecord[];
     cadenceConfig?: readonly ProviderRefreshCadenceConfig[];
     failQueryKinds?: readonly string[];
+    failMappingFor?: string;
     queryIntegrationOptions?: ProviderScopeDiscoveryPorts["queryIntegrationOptions"];
   }) {
     const eventStore = createPostgresEventStore({ pool: pools.catalog });
     const checkpointStore = createPostgresProjectionStore({ db: pools.catalog });
-    const deps = { eventStore, checkpointStore, db: pools.catalog } as const;
+    const deps = {
+      eventStore,
+      checkpointStore,
+      db: pools.catalog,
+      extensionObservationPool: pools.catalog,
+    } as const;
     const providerScopeMappings = createProviderScopeMappingRuntime(deps);
     const queryCalls: string[] = [];
     const queryRequests: Parameters<ProviderScopeDiscoveryPorts["queryIntegrationOptions"]>[0][] = [];
@@ -178,6 +184,28 @@ describeDb("provider scope discovery runtime db", () => {
           );
         },
         providerScopeMappingCommandHandler: providerScopeMappings.commandHandler,
+        providerScopeMappingCommandHandlerInTransaction: (transaction) => {
+          const { commandHandler } = createProviderScopeMappingRuntime({
+            ...deps,
+            db: transaction,
+            eventStore: {
+              ...eventStore,
+              readStream: (read) => eventStore.readStreamInTransaction(transaction, read),
+              appendToStream: (append) => eventStore.appendToStreamInTransaction(transaction, append),
+              appendToStreams: (appends) => eventStore.appendToStreamsInTransaction(transaction, appends),
+            },
+          });
+          return async (command) => {
+            if (
+              input.failMappingFor &&
+              command.command.type === "ProposeProviderScopeMapping" &&
+              command.command.candidate.evidence.externalId === input.failMappingFor
+            ) {
+              throw new Error("mapping refused");
+            }
+            return commandHandler(command);
+          };
+        },
         referenceRecordCommandHandler: createReferenceDataRuntime(deps).referenceRecordCommandHandler,
       },
       input.cadenceConfig ?? testCadence,
@@ -782,6 +810,94 @@ INSERT INTO catalog_provider_scope_observations (
     const schedule = (await runtime.listRefreshSchedules()).find((entry) => entry.providerKey === "tcgdex");
     expect(schedule?.lastRunStatus).toBe("failed");
     expect(schedule?.lastRunError).toContain("provider transport unavailable");
+  });
+
+  it("leaves the outcome of a run that started later than the scheduled one", async () => {
+    let released = () => {};
+    const waiting = new Promise<void>((resolve) => (released = resolve));
+    let asked = () => {};
+    const askedOnce = new Promise<void>((resolve) => (asked = resolve));
+    const scheduled = buildRuntime({
+      optionPagesByQueryKind: {},
+      queryIntegrationOptions: async () => {
+        asked();
+        await waiting;
+        throw new Error("the older run failed");
+      },
+    }).runtime.processScheduledRefresh({ context: TEST_CONTEXT });
+    await askedOnce;
+
+    const { runtime } = buildRuntime({ optionPagesByQueryKind: {} });
+    await expect(
+      runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT, triggeredBy: "user:test" }),
+    ).resolves.toMatchObject({ status: "succeeded" });
+    released();
+    await expect(scheduled).resolves.toMatchObject({ failures: 1 });
+
+    const schedule = (await runtime.listRefreshSchedules()).find((entry) => entry.providerKey === "tcgdex");
+    expect(schedule).toMatchObject({ lastRunStatus: "succeeded", lastRunError: null, lastRunTriggeredBy: "user:test" });
+  });
+
+  it("gives a manual run the provider's turn while it runs, until a newer run takes it", async () => {
+    let released = () => {};
+    const waiting = new Promise<void>((resolve) => (released = resolve));
+    let asked = () => {};
+    const askedOnce = new Promise<void>((resolve) => (asked = resolve));
+    const older = buildRuntime({
+      optionPagesByQueryKind: {},
+      queryIntegrationOptions: async () => {
+        asked();
+        await waiting;
+        throw new Error("the older run failed");
+      },
+    }).runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT, triggeredBy: "user:older" });
+    await askedOnce;
+
+    const { runtime } = buildRuntime({ optionPagesByQueryKind: {} });
+    await expect(runtime.processScheduledRefresh({ context: TEST_CONTEXT })).resolves.toMatchObject({
+      providersDue: 0,
+    });
+    await runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT, triggeredBy: "user:newer" });
+    released();
+    await expect(older).resolves.toMatchObject({ status: "failed" });
+
+    const schedule = (await runtime.listRefreshSchedules()).find((entry) => entry.providerKey === "tcgdex");
+    expect(schedule).toMatchObject({
+      lastRunStatus: "succeeded",
+      lastRunError: null,
+      lastRunTriggeredBy: "user:newer",
+    });
+  });
+
+  it("keeps nothing of a set whose mapping could not be written, and proposes it on the next run", async () => {
+    const optionPagesByQueryKind = {
+      expansions: [
+        { value: "sv04.5", label: "Paldean Fates", parentValue: "sv", metadata: { abbreviation: "PAF" } },
+        { value: "sv06", label: "Twilight Masquerade", parentValue: "sv", metadata: { abbreviation: "TWM" } },
+      ],
+    };
+    const refresh = (failMappingFor?: string) =>
+      buildRuntime({
+        optionPagesByQueryKind,
+        ...(failMappingFor ? { failMappingFor } : {}),
+      }).runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT });
+    const kept = async () => {
+      const { rows } = await pools.catalog.query<{ observations: number; proposals: number; mappings: number }>(
+        `SELECT (SELECT count(*)::int FROM catalog_provider_scope_observations WHERE scope_kind = 'expansion') AS observations,
+                (SELECT count(*)::int FROM catalog_scope_record_proposals) AS proposals,
+                (SELECT count(*)::int FROM event_store_events
+                 WHERE stream_id LIKE 'catalog.provider-scope-mapping-%') AS mappings`,
+      );
+      return rows[0];
+    };
+
+    await expect(refresh("sv06")).resolves.toMatchObject({ status: "failed", errorMessage: "mapping refused" });
+    await expect(kept()).resolves.toEqual({ observations: 0, proposals: 0, mappings: 0 });
+
+    await expect(refresh()).resolves.toMatchObject({ status: "succeeded", mappingsProposed: 2 });
+    await expect(kept()).resolves.toEqual({ observations: 2, proposals: 2, mappings: 2 });
+
+    await expect(refresh()).resolves.toMatchObject({ status: "succeeded", mappingsProposed: 0 });
   });
 
   it("supports an explicit manual run for manual-only providers", async () => {

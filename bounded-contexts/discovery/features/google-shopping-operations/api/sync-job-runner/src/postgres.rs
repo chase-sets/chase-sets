@@ -1,3 +1,6 @@
+pub(crate) mod feed;
+pub mod lanes;
+
 use crate::{Queued, Settings, context, diagnostics, maintenance, notification};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass};
 use chase_sets_projection_runner::postgres::{
@@ -135,13 +138,7 @@ impl Job for Diagnostics {
     type Item = Queued;
 
     async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Queued>, Error> {
-        let count = handler.prepare(SUBMITTED).await?;
-        let rows = handler.query(&count, &[]).await?;
-        let rows: i32 = rows
-            .first()
-            .and_then(|row| row.try_get(0).ok())
-            .ok_or(Error::State)?;
-        let rows = u64::try_from(rows).map_err(|_| Error::State)?;
+        let rows = feed::count(handler, SUBMITTED).await?;
         let Settings {
             mode,
             diagnostics_batch,

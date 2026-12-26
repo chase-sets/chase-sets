@@ -1,8 +1,9 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { captureResponsiveEvidence } from "@chase-sets/playwright-evidence";
 import { signInWithPassword } from "./support/auth";
+import { expectEarlyBackShowsItsPage } from "./support/early-back";
 import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
-import { onCortenMarketplace } from "./support/system";
+import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // #9551: owner-manifest navigation for the seeded owner seller, whose permissions cover every
 // Marketplace contribution. The unit parity and active matrices live in app/routes/layout.test.tsx.
@@ -88,14 +89,11 @@ async function expectNotificationsRoute(page: Page) {
 async function expectPopulatedBottomNav(page: Page, testInfo: TestInfo, viewportWidth: number) {
   const bottom = bottomNav(page);
   await expect(bottom).toBeVisible();
-  for (const label of ["Browse", "Alerts", "Seller money"]) {
+  for (const label of ["Browse", "Alerts", "Money"]) {
     await expect(bottom.getByRole("link", { name: label, exact: true }), label).toBeVisible();
   }
   await expect(bottom.getByRole("link", { name: /^Buy Cart/ })).toBeVisible();
-  await expect(bottom.getByRole("link", { name: "Seller money", exact: true })).toHaveAttribute(
-    "href",
-    "/account/desk/money",
-  );
+  await expect(bottom.getByRole("link", { name: "Money", exact: true })).toHaveAttribute("href", "/account/desk/money");
   const topLevel = await bottom.evaluate(
     (root) =>
       [...root.querySelectorAll("a, details")].filter((element) => !element.parentElement?.closest("details")).length,
@@ -176,6 +174,17 @@ test.describe("marketplace page wait", () => {
   });
 });
 
+test.describe("marketplace early Back", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("Back before the next page has loaded shows the page it names @marketplace-seller @browser-e2e-seed", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    await expectEarlyBackShowsItsPage(page);
+  });
+});
+
 test.describe("marketplace owner navigation", () => {
   test("records Marketplace owner navigation at 1280x900 @marketplace-account @browser-e2e-seed", async ({
     page,
@@ -194,16 +203,13 @@ test.describe("marketplace owner navigation", () => {
       "Sell List",
       "Pricing",
       "Channels",
-      "Seller money",
+      "Money",
       "Support",
       "Notifications",
     ]) {
       await expect(top.getByRole("link", { name: label, exact: true }), label).toBeVisible();
     }
-    await expect(top.getByRole("link", { name: "Seller money", exact: true })).toHaveAttribute(
-      "href",
-      "/account/desk/money",
-    );
+    await expect(top.getByRole("link", { name: "Money", exact: true })).toHaveAttribute("href", "/account/desk/money");
     await expect(top.getByRole("link", { name: /^Buy Cart/ })).toBeVisible();
     await expectUnclipped(top, testInfo, "top-nav-1280");
     await captureResponsiveEvidence({ page, testInfo, claimId: "marketplace-navigation-desktop-1280" });

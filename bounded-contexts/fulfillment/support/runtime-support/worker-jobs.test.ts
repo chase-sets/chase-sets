@@ -186,7 +186,7 @@ describe("return shipment passes", () => {
       "purchase reconciliation",
       createFulfillmentReturnLabelPurchaseReconciliationRunners,
       "fulfillment.return-label-purchase-reconciliation",
-      "A stale return label purchase was not reconciled.",
+      "A return label purchase or refund was not settled.",
     ],
   ])("names each return shipment the %s left behind", async (_name, createRunners, type, message) => {
     const problem = { returnShipmentId: "rsh_1", detail: "Error" };

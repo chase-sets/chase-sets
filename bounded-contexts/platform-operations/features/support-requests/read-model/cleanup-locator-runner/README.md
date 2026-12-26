@@ -14,7 +14,8 @@ statement and replay rules to the incumbent's text. The host serves it as the
 `evidence-locator` group, off unless the worker lists it.
 
 The locator finds cleanup candidates. It never authorizes a deletion: the
-cleanup process replays the operation itself before it acts.
+cleanup process replays the operation itself before it acts. The native cleanup
+(`api/evidence-cleanup-runner`) does so with this crate's `operation` module.
 
 For each of the eleven attachment operation facts, the incumbent
 `buildSupportEvidenceCleanupLocatorHandlers` reads the operation's complete

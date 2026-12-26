@@ -189,6 +189,8 @@ After every release touching Catalog, Marketplace, Discovery, Public Presence, O
 
 Platform Worker submits Google Shopping rows through the Merchant API v1 client. The client uses the validated worker config for the Merchant account id, API data source id, target country, content language, feed label, and dry-run setting.
 
+When `WORKER_NATIVE_JOBS` lists one of the three Google Shopping lanes, the worker's native host works through that lane's jobs with a client of its own. It takes the same settings and checks the production approval reference again. [Projection Operations](./projection-operations.md) says when the host takes a lane, what it does differently and how to hand the lane back.
+
 The client supports:
 
 - full `productInputs:insert` submissions for eligible feed rows;

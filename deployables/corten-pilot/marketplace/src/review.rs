@@ -31,8 +31,9 @@ use serde_json::json;
 use crate::{
     accounts::{ReviewNotice, Role},
     api::{ApiError, Caller as ApiCaller, ReviewCalls as _, ReviewItem},
-    app::{Shared, read_failed, sign_in, url},
+    app::{LISTINGS_VIEW, ORDERS_VIEW, Shared, read_failed, sign_in, url},
     auth::{ReviewMember, Viewer},
+    clock::Clock,
     marketplace_attempt::{self, Locked, Observed},
     recovery::attempt_text,
     reviews::{self, ReportInput, Reported},
@@ -67,6 +68,9 @@ pub struct ReviewScreen {
     pub review: ReviewItem,
     #[serde(skip)]
     pub viewer_account: String,
+    /// Whether the reader may open the order (`opens_order`), so View order is not a refused page.
+    #[serde(skip)]
+    pub opens_order: bool,
     #[serde(skip)]
     pub report: Option<ReviewNotice>,
     #[serde(skip)]
@@ -82,6 +86,25 @@ pub fn owns(review: &ReviewItem, account: &str) -> bool {
 pub fn role_in(review: &ReviewItem, account: &str) -> Role {
     let author = if review.author_role == "seller" { Role::Seller } else { Role::Buyer };
     if owns(review, account) { author } else { author.other() }
+}
+
+/// Whether `viewer` may open the order of a review it had `role` in: a purchase needs `orders.view`, a
+/// sale `listings.view` as well (`OrderBuyer`, `OrderSeller`). A reader without it gets no link.
+pub fn opens_order(viewer: &Viewer, role: Role) -> bool {
+    let actor = &viewer.actor;
+    match role {
+        Role::Buyer => actor.can(ORDERS_VIEW),
+        Role::Seller => actor.can(ORDERS_VIEW) && actor.can(LISTINGS_VIEW),
+    }
+}
+
+/// The order of a review `account` had `role` in: a purchase for a buyer, a sale for a seller.
+pub fn order_href(review: &ReviewItem, role: Role) -> String {
+    let id = review.order_id.as_str();
+    match role {
+        Role::Buyer => url::Purchase { id, after: Default::default() }.href(),
+        Role::Seller => url::Sale { id, after: Default::default() }.href(),
+    }
 }
 
 /// The name of the other person in the review's order, when the API has one.
@@ -108,11 +131,7 @@ impl ReviewScreen {
 
     /// The order the review is about: a purchase for a buyer, a sale for a seller.
     pub fn order_href(&self) -> String {
-        let id = self.review.order_id.as_str();
-        match self.role() {
-            Role::Buyer => url::Purchase { id, after: Default::default() }.href(),
-            Role::Seller => url::Sale { id, after: Default::default() }.href(),
-        }
+        order_href(&self.review, self.role())
     }
 
     /// Report review's place: on someone else's active, revealed review that is not held and whose
@@ -162,7 +181,9 @@ async fn read(caller: &ApiCaller<'_>, viewer: &Viewer, id: &str, fresh: bool) ->
     let review = caller.review(id).await;
     REVIEW.read(&review, fresh);
     let review = review?;
-    Ok(ReviewScreen { review, viewer_account: viewer.actor.account_id.clone(), report: None, reply: None })
+    let account = viewer.actor.account_id.clone();
+    let opens_order = opens_order(viewer, role_in(&review, &account));
+    Ok(ReviewScreen { review, viewer_account: account, opens_order, report: None, reply: None })
 }
 
 /// A review the API does not have is not found; any other failed read is the list's answer.
@@ -174,8 +195,9 @@ fn failed(req: &Req, viewer: &Viewer, error: ApiError) -> HtmlResult {
 }
 
 fn render(req: &Req, viewer: &Viewer, screen: &ReviewScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: ReviewsMsg = req.t();
-    let view = html! { <views::ReviewPage t={t} p={req.t()} screen={screen} /> };
+    let view = html! { <views::ReviewPage t={t} p={req.t()} clock={clock} screen={screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_detail_review_marketplace()} head={()}>{view}</Layout>
     };

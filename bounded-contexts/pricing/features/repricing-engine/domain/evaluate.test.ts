@@ -36,6 +36,14 @@ function listing(overrides: Partial<RepricingListingEvaluationInput> = {}): Repr
   };
 }
 
+const recentSales: RepricingMarketInputSnapshot["recentSales"] = ["10.50", "30.00", "11.00"].map((amount, index) => ({
+  amount,
+  currencyCode: "USD",
+  soldAt: `2026-07-1${6 - index}T00:00:00.000Z`,
+  sellerAccountId: "acc_other",
+  buyerAccountId: `acc_buyer_${index}`,
+}));
+
 function snapshot(overrides: Partial<RepricingMarketInputSnapshot> = {}): RepricingMarketInputSnapshot {
   return {
     catalogItemId: "cat_1",
@@ -43,7 +51,7 @@ function snapshot(overrides: Partial<RepricingMarketInputSnapshot> = {}): Repric
     capturedAt: "2026-07-17T12:00:00.000Z",
     hardAskOutlierPriceRatio: 10,
     marketEstimate: { amount: "12.00", currencyCode: "USD", freshUntil: "2026-07-18T00:00:00.000Z" },
-    lastSold: { amount: "11.00", currencyCode: "USD", freshUntil: "2026-08-01T00:00:00.000Z" },
+    recentSales,
     competingAsks: [
       {
         listingId: "lst_policy",
@@ -180,6 +188,7 @@ describe("any-ask band", () => {
       amount: "11.00",
       stratum: "last-sold",
       contributingListingCount: 0,
+      sales: recentSales.map(({ amount, soldAt }) => ({ amount, soldAt })),
     });
     expect(result.action).toBe("update-price");
     expect(result.flags).toEqual([]);
@@ -607,17 +616,30 @@ describe("repricing product-round evaluation", () => {
     expect(result.targetPriceAmount).toBe("98.99");
   });
 
-  it("treats a stale last-sold fallback as exhausted", () => {
-    const result = evaluateRepricingListing(
-      listing({ rules: [{ conditions: [], directive: { ...directive, anchorChain: [{ source: "last-sold" }] } }] }),
-      snapshot({
-        competingAsks: [],
-        lastSold: { amount: "11.00", currencyCode: "USD", freshUntil: "2026-07-17T11:59:59.999Z" },
-      }),
-    );
+  it("goes on past last-sold when it has too few sales, and stops when their currency is not known", () => {
+    const evaluate = (sales: RepricingMarketInputSnapshot["recentSales"]) =>
+      evaluateRepricingListing(
+        listing({
+          rules: [
+            {
+              conditions: [],
+              directive: { ...directive, anchorChain: [{ source: "last-sold" }, { source: "market-estimate" }] },
+            },
+          ],
+        }),
+        snapshot({ competingAsks: [], recentSales: sales }),
+      );
 
-    expect(result.action).toBe("hold");
-    expect(result.exhaustedAnchors).toEqual([{ source: "last-sold", state: "stale" }]);
+    const few = evaluate(recentSales.slice(1));
+    expect(few.exhaustedAnchors).toEqual([{ source: "last-sold", state: "absent", reason: "too-few-sales" }]);
+    expect(few.anchor?.source).toBe("market-estimate");
+
+    const unknown = evaluate([{ ...recentSales[0]!, currencyCode: null }, ...recentSales.slice(1)]);
+    expect(unknown).toMatchObject({
+      action: "no-reprice",
+      skipReason: "currency-input-incomplete-or-mismatched",
+      exhaustedAnchors: [{ source: "last-sold", state: "currency-incomplete" }],
+    });
   });
 
   it("selects the first matching rule and evaluates fallback-price terminals through the same clamp/tolerance path", () => {

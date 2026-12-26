@@ -563,6 +563,35 @@ it.skipIf(!config)(
         }
         console.info("c, o: array and object binds stall the native group; the incumbent applies them on handback");
 
+        // A list too long for one event arrives as consecutive events in one
+        // append, each with the kept instruments and a part of the removed
+        // ones. The last event's list is what both sides keep.
+        const splitAt = "2026-12-04T00:00:00.000Z";
+        const removed = { readiness: "removed", checkoutEligible: false, removedAt: splitAt };
+        const keptCards = [card("ins_1", { isDefault: true }), card("ins_2")];
+        await store.appendToStream({
+          streamId: stream("acc_p"),
+          expectedVersion: "any",
+          context,
+          events: ["ins_3", "ins_4"].map((id) => ({
+            eventType: "payments.checkout-affordances-published",
+            payload: {
+              accountId: "acc_p",
+              savedCheckoutInstruments: [...keptCards, card(id, removed)],
+              publishedAt: splitAt,
+            },
+          })),
+        });
+        note("p", await probe());
+        await ts();
+        await parity();
+        expect((await affordances(native)).instruments.filter((i) => i.account_id === "acc_p")).toMatchObject([
+          { instrument_id: "ins_1", is_default: true, readiness: "ready", last_stream_version: 2 },
+          { instrument_id: "ins_2", readiness: "ready", last_stream_version: 2 },
+          { instrument_id: "ins_4", readiness: "removed", last_stream_version: 2 },
+        ]);
+        console.info("p: a publication split over two events ends with the last event's list");
+
         // A lost recovery marker with blocked streams and the stalled facts in
         // the history: both truncate and replay and complete no rebuild. The
         // native replay stalls at the array fact, so its rebuild needs a handback.
@@ -579,9 +608,11 @@ it.skipIf(!config)(
         const stalledGeneration = { state: "rebuilding", rebuilding: true, projection_revision: 1 };
         expect(await generation(native)).toEqual(stalledGeneration);
         expect(await generation(inc)).toEqual(stalledGeneration);
+        // The stalled replay reaches neither the array fact nor anything after it.
+        const unreached = ["acc_c2", "acc_o", "acc_p"];
         const without = (a: Awaited<ReturnType<typeof affordances>>) => ({
-          accounts: a.accounts.filter((r) => !["acc_c2", "acc_o"].includes(String(r.account_id))),
-          instruments: a.instruments.filter((r) => !["acc_c2", "acc_o"].includes(String(r.account_id))),
+          accounts: a.accounts.filter((r) => !unreached.includes(String(r.account_id))),
+          instruments: a.instruments.filter((r) => !unreached.includes(String(r.account_id))),
         });
         expect(await affordances(native)).toEqual(without(await affordances(inc)));
         // Each side took one operator retry above, so retry counts match too.
@@ -614,6 +645,7 @@ it.skipIf(!config)(
         "o-native=page refused",
         "o-incumbent=1",
         "o-resume=applied 20 0",
+        "p=applied 22 2",
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'checkout.checkout.payment-affordance-projection' cannot complete rebuild with blocked streams.",
       ]);

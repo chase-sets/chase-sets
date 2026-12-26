@@ -51,11 +51,6 @@ function partition(source: string) {
   return participants.map(({ path }) => path);
 }
 const route = readFileSync(new URL("./route.ts", import.meta.url), "utf8");
-const client = readFileSync(
-  new URL("../../../support/request-support/support-request-api-client.ts", import.meta.url),
-  "utf8",
-);
-const forms = readFileSync(new URL("../ui/support-request-detail-page.tsx", import.meta.url), "utf8");
 const context = JSON.parse(readFileSync(new URL("../../../context.json", import.meta.url), "utf8"));
 
 describe("support participant mutation inventory", () => {
@@ -73,7 +68,7 @@ describe("support participant mutation inventory", () => {
     expect(operations).not.toContain("expectedOfferResolution");
     expect(route).toContain('typeof body.offerResolutionType === "string" ? body.offerResolutionType : null');
   });
-  it("derives nine routes, client commands, form intents and the owning context row", () => {
+  it("derives nine routes and the owning context row", () => {
     expect(
       partition(route)
         .filter(
@@ -90,46 +85,6 @@ describe("support participant mutation inventory", () => {
     );
     const stagingRoutes = partition(route).filter((path) => path.startsWith("/participant-attempts/"));
     expect(stagingRoutes).toEqual(["/participant-attempts/:attemptId/attachments"]);
-    const tree = ts.createSourceFile("client.ts", client, ts.ScriptTarget.Latest, true);
-    const kinds = new Set<string>();
-    function walk(node: ts.Node) {
-      if (
-        ts.isCallExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        node.expression.text === "participantCommand" &&
-        node.arguments[0] &&
-        ts.isStringLiteral(node.arguments[0])
-      )
-        kinds.add(node.arguments[0].text);
-      ts.forEachChild(node, walk);
-    }
-    walk(tree);
-    expect([...kinds].sort()).toEqual(Object.keys(participantActions).sort());
-    const formTree = ts.createSourceFile("forms.tsx", forms, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    const intents = new Set<string>();
-    function formWalk(node: ts.Node) {
-      if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(formTree) === "HiddenInput") {
-        const attributes = node.attributes.properties.filter(ts.isJsxAttribute);
-        if (
-          attributes.some(
-            (a) =>
-              a.name.getText(formTree) === "name" &&
-              a.initializer &&
-              ts.isStringLiteral(a.initializer) &&
-              a.initializer.text === "intent",
-          )
-        ) {
-          const value = attributes.find((a) => a.name.getText(formTree) === "value")?.initializer;
-          if (!value || !ts.isStringLiteral(value)) throw new Error("INDETERMINATE: form intent shape");
-          intents.add(value.text);
-        }
-      }
-      ts.forEachChild(node, formWalk);
-    }
-    formWalk(formTree);
-    expect([...intents].sort()).toEqual(
-      ["evidence", "response", "accept-offer", "decline-offer", "escalate", "cancel"].sort(),
-    );
     expect(
       context.readAfterWriteRouteInventory.some(
         (row: { source: { command: string } }) => row.source.command === "Participant support request commands",

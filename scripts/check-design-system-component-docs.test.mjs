@@ -23,16 +23,26 @@ describe("design-system component documentation guard", () => {
     const result = checkDesignSystemComponentDocs({
       repoRoot: fixture({
         declaration: "/** Existing purpose. */\nexport function Existing() {}\n",
-        baseline: { version: 1, exports: ["Existing"], undocumentedPurpose: [] },
+        baseline: { version: 1, exports: ["Existing"] },
       }),
     });
     expect(result.passed).toBe(true);
+  });
+  it("rejects an export without a purpose comment", () => {
+    const result = checkDesignSystemComponentDocs({
+      repoRoot: fixture({
+        declaration: "export function Existing() {}\n",
+        baseline: { version: 1, exports: ["Existing"] },
+      }),
+    });
+    expect(result.passed).toBe(false);
+    expect(result.violations.join("\n")).toMatch(/Existing has no purpose comment/);
   });
   it("rejects a new export until it is documented and baselined", () => {
     const result = checkDesignSystemComponentDocs({
       repoRoot: fixture({
         declaration: "/** New thing purpose. */\nexport function NewThing() {}\n",
-        baseline: { version: 1, exports: ["Existing"], undocumentedPurpose: ["Existing"] },
+        baseline: { version: 1, exports: ["Existing"] },
       }),
     });
     expect(result.passed).toBe(false);
@@ -42,7 +52,7 @@ describe("design-system component documentation guard", () => {
     const result = checkDesignSystemComponentDocs({
       repoRoot: fixture({
         declaration: "/** Existing purpose. */\nexport function Existing() {}\n",
-        baseline: { version: 1, exports: ["Existing", "Removed"], undocumentedPurpose: [] },
+        baseline: { version: 1, exports: ["Existing", "Removed"] },
       }),
     });
     expect(result.passed).toBe(false);
@@ -52,7 +62,7 @@ describe("design-system component documentation guard", () => {
     const result = checkDesignSystemComponentDocs({
       repoRoot: fixture({
         declaration: "/** Existing purpose. */\nexport function Existing() {}\n",
-        baseline: { version: 1, exports: ["Existing", "Existing"], undocumentedPurpose: [] },
+        baseline: { version: 1, exports: ["Existing", "Existing"] },
       }),
     });
     expect(result.passed).toBe(false);

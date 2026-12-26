@@ -46,6 +46,16 @@ Loopback callbacks (`http://` or `https://` to `localhost`, `*.localhost`, `127.
 
 The address rule lives in `@chase-sets/platform-runtime/outbound-destination` and is the one the UCP platform profile resolver uses.
 
+## Attempts and repeated deliveries
+
+Delivery is at least once. A receiver can get the same order update more than once, so it should de-duplicate on `Agent-Webhook-Id`.
+
+- `Agent-Webhook-Id` is the delivery's id. It is set when the update is enqueued, from the client, the source event and the order, and it is the same on every attempt and every repeat of that delivery. The signature and its timestamp are new on each attempt.
+- A repeat happens when the receiver answered 2xx but the answer could not be stored, or when a worker stopped after sending and before storing. The delivery stays claimed, another worker takes it when the claim lapses, and it is sent again with the same id.
+- A worker claims a batch and sends it in order. An attempt is counted when its send starts, not when the delivery is claimed, so a delivery whose claim lapses before its turn uses none of its attempts (8 by default).
+- A result is stored only for the worker that holds the claim. A worker whose claim was taken over stores nothing, and the worker that took it over decides the outcome.
+- A delivery whose last allowed attempt started and never stored a result ends as `failed` with `delivery_outcome_unknown`.
+
 ## Revocation Support
 
 The support release preserves dormant token and Account revocation, including the existing Account cleanup and detach behavior. Activation is an explicit deployment-pipeline action, not application startup. Its privileged Identity command requires fresh complete API/worker evidence and a membership admission fence through the atomic activation append. Existing dormant requests must settle; an unresolved request on a serving instance refuses activation. Revoked Grants are adopted for local recovery with their recorded time and reason, not assumed complete.

@@ -134,32 +134,9 @@
   margin: 0;
   font-weight: 600;
 }
-.pill {
-  display: inline-block;
-  padding: 0 var(--space-2);
-  border-radius: 999px;
-  font-size: 0.8125rem;
-  font-weight: 600;
-}
-.success {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.warning {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
 .named {
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--space-1);
   align-items: center;
-}
-.badge {
-  padding: 0 var(--space-2);
-  border-radius: 999px;
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
 }

@@ -5,7 +5,7 @@
   "consumers": {
     "examples/discovery_embedding_enrichment_runner_parity.rs": "071a754dea5196b2b6097a1f3d3476270695f831756bfdb9056271259b676088",
     "src/lib.rs": "4ff0e05ae26d70036c07766e6eaebf2fd3f1ad54270832bb36fde79b71810f03",
-    "src/postgres.rs": "7e84b90c65b574e85dbd5a54f4ca74a20ef5ef3bf7db6be7edd19ecb85d40a1d",
+    "src/postgres.rs": "315456c2519f10e95116e2ba6fa84390658b57af87104ddc514d67da8483e7a0",
     "src/tests.rs": "52fa15c699aa70c10c69b1310c4c69b8f9326cdc2dbfa8549a80ac24eeda9e07"
   }
 }
