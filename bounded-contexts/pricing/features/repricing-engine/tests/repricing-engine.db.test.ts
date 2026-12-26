@@ -492,6 +492,18 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         { listing_id: listingIds[1] },
       ]);
     });
+
+    it("ends the round when the product lease is lost while a listing is being paused", async () => {
+      const pool = pools.pricing;
+      const { listingIds } = await seedRound(pool, { listingPrices: ["8.00", "8.00"], rule: pausingRule });
+      await pool.query("DELETE FROM pricing_market_price_estimates");
+      const lost = new RowLeaseLostError("synthetic_round_leases");
+      const marketplace = reading({}, () => {
+        throw lost;
+      });
+      await expect(runSignalRound(pool, "evt_lease_lost", marketplace)).rejects.toBe(lost);
+      expect(marketplace.expectedVersions).toEqual([["pause", listingIds[0], 7]]);
+    });
   });
 
   it("keeps a graded card's daily sweep price key within what Marketplace accepts", async () => {

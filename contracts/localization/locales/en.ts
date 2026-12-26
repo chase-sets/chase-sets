@@ -11082,7 +11082,7 @@ export const englishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.shipping_unsold": "None sold at {price} since {date}.",
   "pricing.features.repricingPolicies.ui.activity.skip.anchorChainExhausted": "No starting price available",
   "pricing.features.repricingPolicies.ui.activity.skip.budgetExhausted": "Daily change limit reached",
-  "pricing.features.repricingPolicies.ui.activity.skip.commandError": "Price update failed",
+  "pricing.features.repricingPolicies.ui.activity.skip.commandError": "The change didn't go through",
   "pricing.features.repricingPolicies.ui.activity.skip.currencyInputIncompleteOrMismatched": "A price is missing or in another currency",
   "pricing.features.repricingPolicies.ui.activity.skip.domainNoOp": "No change needed",
   "pricing.features.repricingPolicies.ui.activity.skip.hopelessForecastHold": "Price kept: a sale looks unlikely soon",
