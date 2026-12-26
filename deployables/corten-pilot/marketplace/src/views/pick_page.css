@@ -116,18 +116,28 @@
   margin: 0;
   padding-inline-start: var(--space-5);
 }
-/* Progress stays in view above the bottom bar while the picker works down a long list. */
+/* Progress stays in view above the bottom bar while the picker works down a long list, so the count
+   with focus stops above it. */
+.page:has(.footer) {
+  --page-bar-height: 7.5rem;
+}
 .footer {
   position: sticky;
-  bottom: var(--shell-bottom-nav-height, 0px);
+  bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
   z-index: 1;
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
+}
+/* The navigation's height is 0 here, so the footer keeps off the screen's edge by itself. */
+@media (--md) {
+  .footer {
+    bottom: calc(var(--shell-bottom-nav-height, 0px) + var(--space-3));
+  }
 }
 .saving {
   display: none;

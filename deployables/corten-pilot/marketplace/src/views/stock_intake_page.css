@@ -180,7 +180,7 @@
   box-shadow: var(--shadow-sm);
 }
 /* A field reached by keyboard is never under that bar, nor a fold's title brought into view. */
-.form :is(input, select, summary, summary *, a, .pager button) {
+.form :is(input, select, summary, summary *, a, .find button, .pager button) {
   scroll-margin-block-end: calc(
     var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--control-height) + 2 * var(--space-4)
   );
