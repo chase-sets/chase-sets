@@ -19,7 +19,6 @@ const directReasonBearers = [
   "bounded-contexts/inventory/features/inventory-items/domain/domain.ts",
   "bounded-contexts/inventory/features/inventory-items/read-model/ledger-projection.ts",
   "bounded-contexts/inventory/features/inventory-items/read-model/queries.ts",
-  "bounded-contexts/inventory/features/inventory-items/ui/contracts.ts",
   "bounded-contexts/inventory/features/hold-collisions/api/runtime.ts",
   "bounded-contexts/inventory/support/runtime-support/inventory-adjustment-idempotency.ts",
 ] as const;
@@ -62,8 +61,8 @@ function ledgerKinds() {
 }
 
 describe("external channel sale caller and generated-surface inventory", () => {
-  it("retains all twelve direct adjustment-reason bearers", () => {
-    expect(directReasonBearers).toHaveLength(12);
+  it("retains all eleven direct adjustment-reason bearers", () => {
+    expect(directReasonBearers).toHaveLength(11);
     for (const file of directReasonBearers) {
       expect(source(file), file).toMatch(
         /Inventory(?:CallerSelectable)?AdjustmentReason|inventory(?:CallerSelectable)?AdjustmentReasons/,

@@ -131,7 +131,7 @@ const repairControls = [
   ["F1-K2", "export function route(svc: H) { const k = method as keyof H; return svc[k]; }", "FAMILY_DYNAMIC_KEY"],
   [
     "F1-K6",
-    'export function route(c: ReturnType<typeof createInventoryApiClient>) { return c[method as "createHold"]; }',
+    'export function route(c: ReturnType<typeof createInventoryApiClient>) { return c[method as "createCheckoutReservation"]; }',
     "FAMILY_DYNAMIC_KEY",
   ],
   [
@@ -1017,8 +1017,9 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // Both ways to import a row share one function that creates or adjusts its stock (four retained callers became two).
     // Deleting the React inventory pages nothing served removed three retained callers.
     // Deleting the React channel pages removed their reader of a seller's storage locations (retained reader).
+    // Inventory's client keeps only the reservations Checkout makes, so its locations client left (retained caller).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      136, 123, 13,
+      135, 122, 13,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);

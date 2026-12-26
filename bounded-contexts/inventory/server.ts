@@ -17,14 +17,6 @@ export {
 } from "./support/runtime-support/services";
 export { InventoryStockChangePending } from "./features/inventory-items/api/stock-reservations";
 export type { InventoryStockAuthority, InventoryStockTarget } from "./features/inventory-items/api/stock-authority";
-export type {
-  InventoryAccountSellerSkuItemResolution,
-  InventoryCatalogItemSnapshot,
-  InventoryEnsuredListingStock,
-  InventoryItemDetail,
-  InventoryItemListItem,
-  InventoryListingStockSnapshot,
-} from "./support/request-support/api-client";
 export type { InventoryServices } from "./support/runtime-support/services";
 export type { InventoryCheckoutReservationAuthority } from "./features/holds/api/checkout-reservation-authority";
 export type {
@@ -90,7 +82,6 @@ export type {
   InventorySavedListImportSourceSnapshot,
   PreparedInventorySavedListImportBatch,
 } from "./features/import-batches/api/saved-list-import";
-export type { InventoryRestockDecision } from "./features/restock-decisions/api/contracts";
 export { createImportResolutionAttentionSourceFromReadModel } from "./features/import-batches/read-model/seller-attention-source";
 export { inventorySeedIds } from "./support/seed-support/ids";
 export { createInventoryRepresentativeSeedServices } from "./support/seed-support/representative-services";
