@@ -553,7 +553,12 @@ describe("Platform Deploy PostgreSQL major unchanged guard", () => {
       });
       expect(rejected.stderr).not.toContain(secret);
       writeFileSync(fixture, `not JSON: ${secret}`);
-      for (const command of ["assert-postgres-major-unchanged", "summarize-plan"]) {
+      for (const command of [
+        "assert-postgres-major-unchanged",
+        "summarize-plan",
+        "list-destructive-changes",
+        "fingerprint-destructive-changes",
+      ]) {
         const result = run(command);
         expect(result).toMatchObject({ status: 1, stdout: "" });
         expect(result.stderr.trim()).toBe("Could not read Terraform plan JSON.");
