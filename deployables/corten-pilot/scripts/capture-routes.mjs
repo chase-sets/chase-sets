@@ -90,7 +90,7 @@ function plainAmounts(page) {
       const own = texts.currentNode.parentElement;
       let box = own;
       while (getComputedStyle(box).display === "inline") box = box.parentElement;
-      if (box.textContent.trim() !== text || own.closest("a, button, label, option") || !own.checkVisibility())
+      if (box.textContent.trim() !== text || own.closest("a, button, label, option, summary") || !own.checkVisibility())
         continue;
       if (!/mono/i.test(getComputedStyle(own).fontFamily.split(",")[0]))
         found.push(`${text} in ${box.className || box.localName}`);

@@ -530,7 +530,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                         </span>
                         <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                     </p>
-                    <p class={Big}>{&offer_price}</p>
+                    <p class={Big}><NumericValue value={&offer_price} /></p>
                     <p class={Muted}>
                         {t.detail_offer_is_percentage_of_ask(crate::text::offer_matches_msg::DetailOfferIsPercentageOfAsk { percentage: &bps(t, offer.offer_to_listing_price_bps), gap: &gap(t, &offer.offer_price_gap_amount) })}
                     </p>
@@ -551,7 +551,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                         </div>
                         <div>
                             <dt>{t.detail_listing_price().trim_end_matches([':', ' '])}</dt>
-                            <dd>{&listing_price}</dd>
+                            <dd><NumericValue value={&listing_price} /></dd>
                         </div>
                         <div>
                             <dt>{t.detail_quantity_requested().trim_end_matches([':', ' '])}</dt>
@@ -626,11 +626,11 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTe
             <dl class={Facts}>
                 <div>
                     <dt>{label(t.detail_offer_price())}</dt>
-                    <dd>{offer_price}</dd>
+                    <dd><NumericValue value={offer_price} /></dd>
                 </div>
                 <div>
                     <dt>{label(t.detail_marketplace_fee())}</dt>
-                    <dd>{usd(terms.marketplace_sales_fee_unit_amount.as_deref())}</dd>
+                    <dd><NumericValue value={&usd(terms.marketplace_sales_fee_unit_amount.as_deref())} /></dd>
                 </div>
                 if terms.agreement_id.is_some() {
                     <div>
@@ -640,7 +640,7 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTe
                 }
                 <div class={Sum}>
                     <dt>{label(t.detail_seller_net())}</dt>
-                    <dd>{usd(terms.seller_net_unit_amount.as_deref())}</dd>
+                    <dd><NumericValue value={&usd(terms.seller_net_unit_amount.as_deref())} /></dd>
                 </div>
             </dl>
             <p class={Hint}>{t.detail_payout_basis()}</p>

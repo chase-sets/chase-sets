@@ -15,7 +15,7 @@ use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
-    numeric_value::NumericValue,
+    numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
@@ -1336,7 +1336,7 @@ fn rule_summary(
     p: Pilot,
     rule: &RepricingRule,
     categories: Option<&[RepricingCategory]>,
-) -> Vec<(&'static str, String)> {
+) -> Vec<(&'static str, MoneyDisplay)> {
     let d = &rule.directive;
     let cur = d.currency_code.as_deref();
     let unknown = || p.repricing_unknown_setting().to_owned();
@@ -1354,20 +1354,21 @@ fn rule_summary(
         RepricingOffset::Other => unknown(),
     };
     let floor = match &d.floor {
-        RepricingFloor::Absolute { amount } => money(t, amount, cur),
-        RepricingFloor::CostBasisPlusMargin { margin_percent, absolute_fallback_amount } => t
-            .body_floor_cost_basis_plus_margin(crate::text::repricing_msg::BodyFloorCostBasisPlusMargin {
+        RepricingFloor::Absolute { amount } => MoneyDisplay::Formatted(money(t, amount, cur)),
+        RepricingFloor::CostBasisPlusMargin { margin_percent, absolute_fallback_amount } => MoneyDisplay::Fallback(
+            t.body_floor_cost_basis_plus_margin(crate::text::repricing_msg::BodyFloorCostBasisPlusMargin {
                 percent: &num(*margin_percent),
                 amount: &money(t, absolute_fallback_amount, cur),
             })
             .to_string(),
-        RepricingFloor::Other => unknown(),
+        ),
+        RepricingFloor::Other => MoneyDisplay::Fallback(unknown()),
     };
     let ceiling = match &d.ceiling {
-        None => t.body_ceiling_none().to_owned(),
-        Some(RepricingCeiling::Absolute { amount }) => money(t, amount, cur),
-        Some(RepricingCeiling::Percent { percent }) => t.body_ceiling_percent(&num(*percent)).to_string(),
-        Some(RepricingCeiling::Other) => unknown(),
+        None => MoneyDisplay::Fallback(t.body_ceiling_none().to_owned()),
+        Some(RepricingCeiling::Absolute { amount }) => MoneyDisplay::Formatted(money(t, amount, cur)),
+        Some(RepricingCeiling::Percent { percent }) => MoneyDisplay::Fallback(t.body_ceiling_percent(&num(*percent)).to_string()),
+        Some(RepricingCeiling::Other) => MoneyDisplay::Fallback(unknown()),
     };
     let tolerance = match &d.tolerance {
         RepricingTolerance::Percent { percent } => t.body_tolerance_percent(&num(*percent)).to_string(),
@@ -1394,16 +1395,17 @@ fn rule_summary(
         RepricingTerminal::NotifyOnly => t.body_terminal_notify_only().to_owned(),
         RepricingTerminal::Other => unknown(),
     };
+    let words = MoneyDisplay::Fallback;
     vec![
-        (t.body_rule_when(), when),
-        (t.body_rule_anchor(), anchor_chain(t, p, &d.anchor_chain)),
-        (t.body_rule_offset(), offset),
+        (t.body_rule_when(), words(when)),
+        (t.body_rule_anchor(), words(anchor_chain(t, p, &d.anchor_chain))),
+        (t.body_rule_offset(), words(offset)),
         (t.body_rule_floor(), floor),
         (t.body_rule_ceiling(), ceiling),
-        (t.body_rule_tolerance(), tolerance),
-        (t.body_rule_rounding(), rounding),
-        (t.body_rule_max_move(), max_move),
-        (t.body_rule_terminal(), terminal),
+        (t.body_rule_tolerance(), words(tolerance)),
+        (t.body_rule_rounding(), words(rounding)),
+        (t.body_rule_max_move(), words(max_move)),
+        (t.body_rule_terminal(), words(terminal)),
     ]
 }
 

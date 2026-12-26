@@ -110,7 +110,7 @@ pub fn FactList<C: Render>(children: C) -> impl Render {
 }
 
 #[component(css = AccountHeader)]
-pub fn Fact<'a>(name: &'a str, value: &'a str) -> impl Render {
+pub fn Fact<'a, V: Render>(name: &'a str, value: V) -> impl Render {
     html! {
         <div class={FactRow}>
             <dt>{name}</dt>

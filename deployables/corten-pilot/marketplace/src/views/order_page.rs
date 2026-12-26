@@ -16,7 +16,7 @@ use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
     glyphs,
-    numeric_value::NumericValue,
+    numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
     theme::gap_1,
     ui::{
@@ -1048,21 +1048,25 @@ fn destination(p: Pilot, order: &OrderDetail) -> Vec<String> {
 }
 
 /// What happened to the buyer's money: paid, then each refund as it went.
-fn events(clock: Clock, t: OrdersMsg, order: &OrderDetail) -> Vec<(&'static str, Option<String>, String)> {
+fn events(clock: Clock, t: OrdersMsg, order: &OrderDetail) -> Vec<(&'static str, Option<MoneyDisplay>, String)> {
     let mut events = Vec::new();
     if let Some(paid) = &order.ready_for_fulfillment_at {
         events.push((t.money_paid(), None, clock.moment(paid)));
     }
     for refund in order.money_timeline.iter().flat_map(|m| &m.refunds) {
-        let amount = refund.amount.as_deref().map(|a| money(t, a, &refund.currency_code));
+        let amount = refund.amount.as_deref().map(|a| money(t, a, &refund.currency_code).into());
         events.push((t.money_refund_requested(), amount, clock.moment(&refund.requested_at)));
         match (refund.status.as_str(), &refund.issued_at, &refund.failed_at) {
-            ("issued", Some(at), _) => {
-                events.push((t.money_refund_issued(), Some(t.money_refund_issued_eta().to_owned()), clock.moment(at)))
-            }
-            ("failed", _, Some(at)) => {
-                events.push((t.money_refund_failed(), Some(t.money_refund_failed_support().to_owned()), clock.moment(at)))
-            }
+            ("issued", Some(at), _) => events.push((
+                t.money_refund_issued(),
+                Some(MoneyDisplay::Fallback(t.money_refund_issued_eta().to_owned())),
+                clock.moment(at),
+            )),
+            ("failed", _, Some(at)) => events.push((
+                t.money_refund_failed(),
+                Some(MoneyDisplay::Fallback(t.money_refund_failed_support().to_owned())),
+                clock.moment(at),
+            )),
             _ => {}
         }
     }
