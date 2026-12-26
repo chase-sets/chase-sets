@@ -9459,7 +9459,6 @@ pub struct PaymentOrder {
     pub seller_payout_amount: String,
     pub sales_tax_amount: Option<String>,
     pub status: String,
-    pub payment_deadline_at: Option<String>,
     /// The seller's condition photos committed when an offer was accepted, a set per line.
     pub listing_evidence: Vec<PaymentEvidence>,
 }
