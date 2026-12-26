@@ -292,6 +292,8 @@ pub enum Notice {
     FulfillmentChanged(Option<String>),
     QuoteRequired,
     ReviewUpdated,
+    /// The orders exist and only the payment is left.
+    AwaitingPayment,
     /// A saved address and a saved method that pays in one step.
     FastCheckout {
         address: String,
@@ -489,6 +491,9 @@ pub struct Screen {
     pub preview: Option<FulfillmentPreview>,
     /// A session that creates orders but recorded no preview yet.
     pub preview_missing: bool,
+    /// Its orders exist and wait for payment: the page shows what they were made with and offers
+    /// no change Checkout would refuse.
+    pub settled: bool,
     pub payment: Option<PaymentPreview>,
     pub recorded_payment: Option<PaymentSummary>,
     pub wallet: Option<Wallet>,
@@ -643,6 +648,12 @@ fn committed(session: &CheckoutSession) -> bool {
     session.payment_id.is_some() || session.submitted_offer_id.is_some() || !session.order_ids.is_empty()
 }
 
+/// Whether the session made its orders and no payment started: Checkout refuses every shipping,
+/// address, preview and authenticity change from then on, but how to pay can still change.
+fn settled(session: &CheckoutSession) -> bool {
+    needs_payment_start(session) && !session.order_ids.is_empty()
+}
+
 /// Why a buyer cannot start a payment (`CheckoutPaymentStartRefusalCode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaymentStartRefusal {
@@ -714,9 +725,11 @@ impl Screen {
         let cancelled = session.cancelled_at.is_some();
         let guest_contact = guest_contact.filter(|_| guest && !offer);
         let creates_orders = !offer;
-        let preview = if expired || !creates_orders { None } else { session.fulfillment_preview_snapshot.clone() };
-        let preview_missing =
-            !expired && !cancelled && creates_orders && preview.is_none() && committed_quote(&session).is_none();
+        let settled = settled(&session);
+        let live = session.fulfillment_preview_snapshot.as_ref().filter(|_| !expired && creates_orders);
+        // Once the orders exist the live preview is gone, and the quote they kept says what they cost.
+        let preview = live.or_else(|| committed_quote(&session).filter(|_| settled)).cloned();
+        let preview_missing = !expired && !cancelled && creates_orders && preview.is_none();
         let (addresses, instruments) = if offer { (Vec::new(), Vec::new()) } else { (addresses, instruments) };
         let wallet_unavailable = matches!(wallet, WalletRead::Unavailable);
         let wallet = match wallet {
@@ -751,7 +764,8 @@ impl Screen {
         let method = instrument.as_ref().map_or(selected.clone(), |i| i.payment_method_category.clone());
         let instruments: Vec<SavedInstrument> = ready.into_iter().filter(|i| i.payment_method_category == method).collect();
 
-        // The form starts from the session's address, else the default saved one.
+        // The form starts from the session's address, else the default saved one; the orders' own
+        // address is the session's alone.
         let saved = addresses
             .iter()
             .find(|a| Some(&a.shipping_address_id) == session.shipping_address_id.as_ref())
@@ -759,45 +773,47 @@ impl Screen {
             .or_else(|| addresses.first());
         let address = match (&session.shipping_address, saved) {
             (Some(address), _) => address.clone(),
-            (None, Some(saved)) => from_saved(saved),
-            (None, None) => SessionAddress { country: "US".into(), ..SessionAddress::default() },
+            (None, Some(saved)) if !settled => from_saved(saved),
+            _ => SessionAddress { country: "US".into(), ..SessionAddress::default() },
         };
 
         let edit = place.edit();
         let first_group = preview.as_ref().and_then(|p| p.seller_groups.first()).is_some();
         // A guest's steps other than its contact are never rows (`signedInBuyCheckout`), and its
         // contact cannot be opened again (`canEditCollapsedContact`). A purchase intent's steps are
-        // all forms, and it has no shipping or payment step.
-        let rows = !guest && !offer;
+        // all forms, and it has no shipping or payment step. Once the orders exist everyone's address
+        // and shipping are rows, with nothing to open.
+        let rows = settled || (!guest && !offer);
         // Only Auth's answer, never a shipping value, makes a guest's contact ready.
         let contact = match &guest_contact {
             Some(held) => matches!(held, GuestContact::Bound { .. }),
             None => rows && address.email.as_deref().is_some_and(|e| !e.trim().is_empty()),
         };
         let delivery = rows && complete(&address);
-        let first_group = rows && first_group;
+        let first_group = rows && (first_group || settled);
         let payment_ready = rows && instrument.is_some();
         let steps = Steps {
             contact,
             delivery,
             shipping: first_group,
             payment: payment_ready,
-            show_contact: !contact || (!guest && edit == Some(Edit::Contact)),
-            show_delivery: !delivery || edit == Some(Edit::Delivery),
-            show_shipping: !offer && (!first_group || edit == Some(Edit::Shipping)),
+            show_contact: if settled { guest && !contact } else { !contact || (!guest && edit == Some(Edit::Contact)) },
+            show_delivery: !settled && (!delivery || edit == Some(Edit::Delivery)),
+            show_shipping: !offer && !settled && (!first_group || edit == Some(Edit::Shipping)),
             show_payment: !offer && (!payment_ready || edit == Some(Edit::Payment)),
         };
 
         let lines = session.lines.len();
         let ready_count = preview.as_ref().map_or(lines, |p| p.ready_line_keys.len());
         let unavailable = preview.as_ref().map_or(0, |p| p.unavailable_lines.len().max(p.unavailable_line_keys.len()));
-        let can_confirm = if offer { lines > 0 } else { ready_count > 0 && unavailable == 0 };
+        let unavailable = if settled { 0 } else { unavailable };
+        let can_confirm = if offer || settled { lines > 0 } else { ready_count > 0 && unavailable == 0 };
         let needs_quote = !offer && !has_payment && payment.is_none();
-        let changed = match (&preview, &session.fulfillment_preview_revision) {
+        let changed = match (live, &session.fulfillment_preview_revision) {
             (Some(p), Some(recorded)) => p.revision.as_ref().is_some_and(|r| r != recorded),
             _ => false,
         };
-        let reasons = preview.as_ref().map(|p| p.material_change_reasons.join(" ")).filter(|r| !r.is_empty());
+        let reasons = live.map(|p| p.material_change_reasons.join(" ")).filter(|r| !r.is_empty());
         let acknowledged = reasons.is_some() || changed;
         // While orders wait for payment, Pay now posts the revision and acknowledgement they were
         // bound to, as the session kept them (`confirmationPreviewRevision`,
@@ -822,6 +838,8 @@ impl Screen {
             None
         } else if unavailable > 0 {
             Some(Notice::CartReview(unavailable))
+        } else if settled {
+            Some(Notice::AwaitingPayment)
         } else if acknowledged {
             Some(Notice::FulfillmentChanged(reasons))
         } else if place.quote.as_deref() == Some("required") {
@@ -845,6 +863,7 @@ impl Screen {
             offer,
             preview,
             preview_missing,
+            settled,
             payment,
             recorded_payment,
             wallet,
@@ -1481,6 +1500,11 @@ pub(crate) async fn write(
                 Ok(session) => session,
                 Err(error) => return refused(error, here).await,
             };
+            // Checkout refuses these writes once anything was made from the review. The page read
+            // again still prices the payment method chosen here.
+            if committed(&session) {
+                return back(Place::after(None, &visible));
+            }
             let writes = async {
                 let a = select_shipping_option(&caller, &session, &option).await?;
                 let b = caller.select_shipping_address(&id, &address).await?;
@@ -1544,6 +1568,11 @@ pub(crate) async fn write(
                 };
                 let refused = Answer::Refused(StatusCode::FORBIDDEN, message.to_owned());
                 return render(&req, &viewer, &config, &headers, client, &id, here, refused).await;
+            }
+            // Without a script the form can show another payment method than the one its total is for:
+            // it is priced first, as a review not yet ordered is.
+            if settled(&session) && visible != quoted {
+                return back(Place::after(None, &visible));
             }
             let committed = committed(&session);
             // A guest's confirm can still be refused for its contact after the save above, so a
