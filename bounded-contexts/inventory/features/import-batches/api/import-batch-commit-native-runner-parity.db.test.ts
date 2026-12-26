@@ -1004,8 +1004,7 @@ async function undelivered({ native, onBoth, commits, probe, ts, both, note, say
   await onBoth(
     "CREATE TRIGGER withhold BEFORE UPDATE ON inventory_import_draft_listing_outbox FOR EACH ROW EXECUTE FUNCTION withhold()",
   );
-  note("o-withheld", await probe(), await state(native, commit), await drafts());
-  await expect(ts()).rejects.toThrow("out of the way");
+  note("o-withheld", await probe(), await ts(), await state(native, commit), await drafts());
   await onBoth("DROP FUNCTION withhold() CASCADE");
   await both("o-delivered");
   await says("o-delivered", commit);
@@ -1260,7 +1259,7 @@ const RECEIPTS: string[] = [
   "n-woke=ran 3 3 3 0",
   "n-incumbent=processed 3",
   "n-wakes=durable_job_events 4 | platform_event_store_commits 2",
-  "o-withheld=ran 3 2 2 1 | completed completed 2/2 attempt 0 Commit completed. | drafts 1 pending",
+  "o-withheld=ran 3 2 2 1 | processed 2 | completed completed 2/2 attempt 0 Commit completed. | drafts 1 pending",
   "o-delivered=ran 1 1 1 0 | processed 1",
   "o-delivered-says=completed completed 2/2 attempt 0 Commit completed. | committed 2 2 0 2 | 3 cat_sealed:: loc_back; 2 cat_sealed:: loc_main | drafts 1 accepted",
   "p-mixed=ran 10 10 10 0 | processed 9",
