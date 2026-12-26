@@ -108,11 +108,13 @@ const digest = (payload: unknown) => createHash("sha256").update(canonical(paylo
 
 const { setTimeout, clearTimeout, setInterval, clearInterval } = globalThis;
 const realTimers = { setTimeout, clearTimeout, setInterval, clearInterval };
+const { digest: hash, importKey, encrypt, decrypt } = crypto.subtle;
+const realCiphers = Object.entries({ digest: hash, importKey, encrypt, decrypt });
 
 /**
  * Simulated time. A one-shot timer fires once nothing else is moving, so request spacing, lease and cooldown
- * waits take no real time and still happen in order. Time never jumps over work: the worker gives its database
- * one second to open, and a jump would end that second while the database is still opening.
+ * waits take no real time and still happen in order. Time stops at every timer on the way: the worker gives its
+ * database one second to open, and one long jump would end that second while the database is still opening.
  */
 function installClock(start: number) {
   const realDelay = realTimers.setTimeout;
@@ -781,8 +783,8 @@ export async function startConnectorLoop(artifact: string) {
     throw new Error("connector-loop-socket-refused");
   });
   // Web Crypto works on its own threads, so the clock has to be told that it is busy.
-  const ciphers = (["digest", "importKey", "encrypt", "decrypt"] as const).map((name) => {
-    const run = crypto.subtle[name] as (...input: unknown[]) => Promise<unknown>;
+  const ciphers = realCiphers.map(([name, cipher]) => {
+    const run = cipher as (...input: unknown[]) => Promise<unknown>;
     return vi.spyOn(crypto.subtle, name as "digest").mockImplementation(async (...input: unknown[]) => {
       clock.activity.inFlight += 1;
       try {
