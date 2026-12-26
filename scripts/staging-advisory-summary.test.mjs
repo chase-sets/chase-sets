@@ -148,6 +148,31 @@ Failures remain visible here and through the deduplicated advisory incident; the
 `);
   });
 
+  // The evaluator lists the day-after CA reconciliation it found unchanged and still calls the evidence fresh.
+  it.each([
+    ["accepts fresh evidence that lists a job which changed nothing", [{ unchanged: true }], []],
+    ["rejects fresh evidence that lists any other job", [{}], ["staging-summary-invalid"]],
+    ["rejects fresh evidence that lists both kinds", [{ unchanged: true }, {}], ["staging-summary-invalid"]],
+    ["rejects a job marked with anything but true", [{ unchanged: false }], ["staging-summary-invalid"]],
+    [
+      "rejects a failed job marked as unchanged",
+      [{ unchanged: true, conclusion: "failure" }],
+      ["staging-summary-invalid"],
+    ],
+    [
+      "rejects a running job marked as unchanged",
+      [{ unchanged: true, status: "in_progress" }],
+      ["staging-summary-invalid"],
+    ],
+  ])("delivery health %s", (_name, marks, problems) => {
+    const job = "Reconcile Managed Postgres CA (staging)";
+    const entry = { workflow: "platform-production.yml", runId: 2001, job, conclusion: "success", status: "completed" };
+    const windowCensus = { ...census, overlaps: marks.map((mark) => ({ ...entry, ...mark })) };
+    const { evidence } = summarize(passed, { env: { WINDOW_CENSUS: JSON.stringify(windowCensus) } });
+    expect(evidence.freshness.windowCensus).toEqual(windowCensus);
+    expect(validateStagingAdvisorySummary(evidence)).toEqual(problems);
+  });
+
   it("still records a run that was refused before it collected anything", () => {
     const { status, stderr, evidence, report } = summarize({
       advisory_preflight: {
