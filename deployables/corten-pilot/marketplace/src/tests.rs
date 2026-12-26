@@ -6204,6 +6204,19 @@ async fn check_out_brings_the_guest_cart_along_and_forgets_it() {
 }
 
 #[tokio::test]
+async fn a_cookie_that_names_no_guest_cart_is_never_presented_as_one() {
+    let pilot = Pilot::new().await;
+    let mut req = post(CHECK_OUT, "buyer", DECLINED, false);
+    req.headers_mut().insert(header::COOKIE, "chase_sets_session=buyer; chase_sets_anonymous_cart=acc_other".parse().unwrap());
+    let (status, _, body) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    let calls = checkout_calls(&pilot);
+    let paths: Vec<_> = calls.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(paths, ["/api/marketplace/account/cart/readiness", "/api/marketplace/account/checkout-sessions"]);
+    assert!(calls.iter().all(|c| !c.headers.contains_key("x-checkout-anonymous-cart-id")), "{calls:?}");
+}
+
+#[tokio::test]
 async fn a_checkout_the_api_refuses_is_the_cart_with_its_reason() {
     let pilot = Pilot::new().await;
     for script in [false, true] {
@@ -30509,6 +30522,8 @@ fn connector_pairing_api(method: &str, id: &str, rest: &str, body: &str, asked: 
 /// `ebay_sold_quiet` no managed listings and `ebay_sold_over` is disconnected; every other
 /// connection answers without sales, as Channels does without `orders.view`.
 ///
+/// Channels stopped renewing the access of `ebay_worn` (active), `ebay_sold_denied` and `ebay_off`.
+///
 /// All of these are test accounts (consent lists three scopes, six with publication) but
 /// `ebay_real` (disconnected) and `ebay_real_empty` (pending, no payment policy). `ebay_bare`
 /// is answered as a Channels from before real accounts does, without its environment.
@@ -30701,7 +30716,7 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
         ("GET", connection) => {
             let id = connection.strip_prefix("connections/")?;
             let (status, available) = match id {
-                "conn_active" | "ebay_checking" => ("active", true),
+                "conn_active" | "ebay_checking" | "ebay_worn" => ("active", true),
                 "ebay_sold" | "ebay_sold_behind" | "ebay_sold_locked" | "ebay_sold_quiet" => ("active", true),
                 "ebay_paused" | "ebay_sold_denied" => ("paused", true),
                 "ebay_pending" | "ebay_partial" | "ebay_empty" | "ebay_broken" => ("pending-setup", true),
@@ -30717,7 +30732,8 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             };
             let environment = if id.starts_with("ebay_real") { "production" } else { "sandbox" };
             let mut connection = json!({ "capabilities": [], "remoteRevocation": null, "environment": environment,
-                                         "status": status, "authorizationAvailable": available, "sales": ebay_sales(id) });
+                                         "status": status, "authorizationAvailable": available, "sales": ebay_sales(id),
+                                         "renewalNeeded": matches!(id, "ebay_worn" | "ebay_sold_denied" | "ebay_off") });
             if id == "ebay_bare" {
                 connection.as_object_mut().unwrap().remove("environment");
             }
@@ -32397,6 +32413,26 @@ async fn ebay_authorize_goes_only_to_ebays_consent_and_disconnect_draws_the_conn
     assert!(pilot.stand.calls.lock().unwrap().iter().any(|c| c.path == "/api/channels/connections/conn_active/disconnect"));
     let (status, _, _) = pilot.send(post(EBAY_SCREEN, "channel_reader", "intent=authorize&publication=false", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn ebay_asks_once_for_access_that_channels_stopped_renewing() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("{EBAY_SCREEN}?connectionId={id}");
+    let asks = "Chase Sets needs access to your eBay account again";
+    let (status, _, html) = pilot.send(get(&at("ebay_worn"), Some("sales_switcher"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(text(&html).contains(asks), "{html}");
+    let card = html.split(asks).nth(1).unwrap().split("</form>").next().unwrap();
+    assert!(
+        card.contains(r#"name="intent" value="authorize""#) && card.contains(r#"name="connectionId" value="ebay_worn""#),
+        "{card}"
+    );
+    // Not while it is renewed, after a disconnect, or where the sales already ask for the same.
+    for id in ["conn_active", "ebay_off", "ebay_sold_denied"] {
+        let (_, _, html) = pilot.send(get(&at(id), Some("sales_switcher"))).await;
+        assert!(!text(&html).contains(asks), "{id}: {html}");
+    }
 }
 
 #[tokio::test]

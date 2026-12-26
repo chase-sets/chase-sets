@@ -43,7 +43,7 @@ import {
   type CurrentEbayCredential,
   type CurrentEbayEnvelope,
 } from "./credential-refresh";
-import { retireCredentialRefresh } from "../read-model/refresh-schedule";
+import { credentialRenewalStopped, retireCredentialRefresh } from "../read-model/refresh-schedule";
 import { createConnectionHealthRuntime } from "../../connection-health/api/runtime";
 import { resolveChannelHealthPolicy } from "../../connection-health/api/policy";
 import { createConnectorLivenessReader } from "../../connector-feed/read-model/liveness";
@@ -515,7 +515,12 @@ export function createEbayConnectionRuntime(deps: {
         );
         const loaded = await connection(db, target.connectionId);
         if (!result.rows[0] || loaded.state.accountId !== target.accountId) return null;
-        return { ...result.rows[0], environment: binding.environment, status: loaded.state.status };
+        return {
+          ...result.rows[0],
+          environment: binding.environment,
+          status: loaded.state.status,
+          renewalNeeded: await credentialRenewalStopped(db, target.connectionId),
+        };
       });
     },
     withCurrentCredential,

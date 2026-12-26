@@ -450,6 +450,15 @@ describe("listing on eBay what it does not have yet", () => {
     expect(s.ebay.published).toEqual(["itmalpha"]);
   });
 
+  it("waits without using up a try while the seller has to renew eBay access", async () => {
+    const s = await readyShop(["alpha"]);
+    await s.list("ready");
+    await f.damage(s.target.connectionId);
+    expect(await s.process()).toBe(1);
+    expect(await s.rows()).toMatchObject([{ listing_id: "lst_alpha", attempts: 0, publishing_at: null }]);
+    expect(s.ebay.items.size).toBe(0);
+  });
+
   it("publishes each listing once when two workers look at the same time", async () => {
     const s = await readyShop(["alpha", "beta"]);
     await s.list("ready");

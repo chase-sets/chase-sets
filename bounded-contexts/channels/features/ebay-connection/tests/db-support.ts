@@ -10,8 +10,11 @@ import type { EbayOAuthProvider } from "../api/provider";
 import { parseEbayOAuthConfiguration } from "../domain/configuration";
 import { testContext } from "../../connections/tests/test-support";
 import { payload } from "../../credentials/tests/fixtures";
+import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
+import { encodeEnvelopeAad } from "../../credentials/domain/codecs";
 import type { ChannelCredentialKeyring } from "../../credentials/domain/contracts";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import { sealSecretEnvelope } from "@chase-sets/platform-runtime/secret-envelope";
 import { module as channelsModule } from "../../../index";
 
 export const owner = "acc_owner";
@@ -98,5 +101,21 @@ export function fixture(suffix: string) {
         "SELECT row_id,token_generation,connection_id FROM channels_connection_credentials ORDER BY row_id",
       )
     ).rows;
-  return { db, runtime, authorize, connect, envelopes };
+  /** Leaves an envelope that opens with its key, but whose contents are no tokens. */
+  async function damage(connectionId: string) {
+    const { row_id } = (await envelopes()).find(({ connection_id }) => connection_id === connectionId)!;
+    const envelope = (await createChannelCredentialRuntime(keys()).readMetadata(db(), row_id))!;
+    const sealed = sealSecretEnvelope(
+      keys().keys.get(envelope.keyId)!,
+      encodeEnvelopeAad(envelope),
+      Buffer.from("synthetic-no-tokens"),
+    );
+    await db().query("UPDATE channels_connection_credentials SET iv=$2,ciphertext=$3,tag=$4 WHERE row_id=$1", [
+      row_id,
+      sealed.iv,
+      sealed.ciphertext,
+      sealed.tag,
+    ]);
+  }
+  return { db, runtime, authorize, connect, envelopes, damage };
 }

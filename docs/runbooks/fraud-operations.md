@@ -49,7 +49,7 @@ Operator response:
   - No status, or status 409, 429, 502, 503 or 504: the processor did not answer, was busy or was unavailable for the whole hour. Retry the blocked stream once it is available again. Submit the evidence in the dashboard if the deadline does not allow the wait.
   - Status 401, 403 or 404: the key is wrong, lacks a permission, or belongs to another account or mode. Fix it, then retry the blocked stream.
   - Any other status: Stripe can repeat the same answer for at least 24 hours. Submit the evidence in the dashboard, then retry the blocked stream.
-  - The dispute closed and no evidence was submitted: nothing can be sent any more, and a retry blocks the stream again. No money depends on this record. Note it on the incident, and submit evidence by hand for any later dispute on the same Payment, because the blocked stream holds it back too.
+  - The dispute closed and no evidence was submitted: nothing can be sent any more. Retry the blocked stream. When the processor answers status 400 or 500 again, Payments looks the dispute up, sees that it closed and ends the work. The Payment's history then shows no submitted evidence, and the `dispute-evidence-submit` operation is `failed` with the reason. No money depends on this record.
 - If the processor dispute is won, confirm Settlement posted the matching dispute release. If it is open or lost, confirm pending holds or clawbacks remain in place.
 
 ## Shipping and Return Evidence

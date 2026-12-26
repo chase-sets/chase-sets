@@ -137,7 +137,9 @@ const ENTRY_WRITE_SHAPES: readonly Readonly<{ name: string; pattern: RegExp }>[]
 /**
  * The entry census: each tracked caller and why it is safe. Attempt-producing
  * callers send one caller-created key per deliberate submission; the seed is
- * exempt because it starts one fixed Session id only when none exists.
+ * exempt because it starts one fixed Session id only when none exists. The
+ * Corten marketplace's checkout start is the browser's client entry; its
+ * `checkout_entry.rs` mints and hashes the key.
  */
 const EXPECTED_ENTRY_PARTITION: readonly CallerRow[] = [
   {
@@ -149,11 +151,6 @@ const EXPECTED_ENTRY_PARTITION: readonly CallerRow[] = [
     path: "bounded-contexts/checkout/features/sessions/api/route.ts",
     classification: "attempt-producing",
     shapes: ["session entry service", "buy-now preparation"],
-  },
-  {
-    path: "bounded-contexts/checkout/support/route-support/buy-checkout-readiness/checkout-start-entry.ts",
-    classification: "attempt-producing",
-    shapes: ["client entry"],
   },
   // Seed starts checkoutSeedIds.sessions.startedCart only when loadSeedSessionState reads it absent.
   {
@@ -470,7 +467,6 @@ describe("checkout attempt caller partition", () => {
           "mcp:checkout.add-cart-line cart.add-line",
           "mcp:checkout.remove-cart-line cart.remove-line",
           "mcp:checkout.update-cart-line cart.update-line",
-          "route-action:account-cart cart.commands",
           "session-order-cart-cleanup cart.session-cleanup",
         ].sort(),
       );
@@ -499,13 +495,13 @@ describe("checkout attempt caller partition", () => {
     ).toEqual(
       [
         "POST /checkout-sessions checkout-entry session",
-        "route-action:checkout-start checkout-entry session",
-        "route-action:checkout-start guest checkout-entry session",
+        "corten-marketplace:checkout-start checkout-entry session",
+        "corten-marketplace:checkout-start guest checkout-entry session",
         "ucp:create_checkout checkout-entry session",
       ].sort(),
     );
     expect((row.exempt as readonly { surface: string }[]).map((exemption) => exemption.surface)).toEqual([
-      "post-form:cart-page Checkout to /checkout/buy/readiness",
+      "corten-marketplace:cart Check out",
     ]);
   });
 });

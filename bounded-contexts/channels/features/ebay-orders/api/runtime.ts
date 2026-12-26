@@ -1,4 +1,5 @@
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
+import { isDamagedCredential } from "../../credentials/domain/contracts";
 import type { EbayGrant } from "../../ebay-connection/domain/configuration";
 import { EbaySetupError } from "../../ebay-connection/domain/setup-material";
 import { EbayConnectionError } from "../../ebay-connection/domain/oauth";
@@ -103,8 +104,8 @@ export function createEbayOrderRuntime(deps: {
         accessToken: material.accessToken,
       }))
       .catch((error: unknown) => {
-        // The grant is being renewed or was just replaced. Connection health owns telling the seller.
-        if (error instanceof EbaySetupError || error instanceof EbayConnectionError)
+        // The grant is being renewed, was just replaced or is damaged. Connection health owns telling the seller.
+        if (error instanceof EbaySetupError || error instanceof EbayConnectionError || isDamagedCredential(error))
           throw new EbayOrderReadError("unavailable");
         throw error;
       });
