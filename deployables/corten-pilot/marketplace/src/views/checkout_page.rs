@@ -245,7 +245,14 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     <a class={outline()} href={url::Purchases::default()}>{p.recorded_payment_purchases()}</a>
                 }
             </header>
-            if empty {
+            // Its totals are left out: nothing here can be paid any more.
+            if screen.cancelled {
+                <section class={Callout::SUCCESS} aria-labelledby="checkout-cancelled">
+                    <h2 class={Strong} id="checkout-cancelled">{t.page_checkout_cancelled()}</h2>
+                    <p role="status">{p.checkout_cancelled_text()}</p>
+                    <p><a class={outline()} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
+                </section>
+            } else if empty {
                 <section class={(Panel, Lost)}>
                     <p class={Strong}>{t.page_your_cart_is_empty()}</p>
                     <p class={Muted}>{t.page_add_a_product_before_starting_checkout()}</p>
@@ -257,7 +264,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                 </PhoneSummary>
                 <div class={Flow}>
                     <section class={(Main, Surface { elevation: Elevation::Flush })} data-surface-role="checkout-workflow">
-                        if screen.session.payment_id.is_none() && !screen.cancelled {
+                        if screen.session.payment_id.is_none() {
                             <Stepper t={t} p={p} screen={screen} />
                         }
                         if let Some(error) = &screen.error {
@@ -265,7 +272,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                                 <p class={Strong}>{t.page_checkout_issue()}</p>
                                 <p>{error}</p>
                             </div>
-                        } else if screen.expired && !screen.cancelled {
+                        } else if screen.expired {
                             <div class={Callout::DANGER} role="alert" data-checkout-error>
                                 <p class={Strong}>{t.recovery_checkout_handoff_expired()}</p>
                                 <p>{t.recovery_checkout_handoff_expired_description()}</p>
@@ -291,13 +298,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                             </section>
                         }
                         <PageNotice t={t} p={p} screen={screen} />
-                        if screen.cancelled {
-                            <section class={Callout::SUCCESS} aria-labelledby="checkout-cancelled">
-                                <h2 class={Strong} id="checkout-cancelled">{t.page_checkout_cancelled()}</h2>
-                                <p role="status">{p.checkout_cancelled_text()}</p>
-                                <p><a class={outline()} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
-                            </section>
-                        } else if !screen.expired {
+                        if !screen.expired {
                             if let Some(payment) = &screen.session.payment_id {
                                 <Confirmation t={t} screen={screen} payment={payment} copy={copy} />
                             } else {
@@ -313,7 +314,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         <Summary t={t} screen={screen} in_disclosure={false} />
                     </aside>
                 </div>
-                if !screen.expired && !screen.cancelled && screen.session.payment_id.is_none() {
+                if !screen.expired && screen.session.payment_id.is_none() {
                     <StickyBar t={t} p={p} screen={screen} />
                 }
             }
@@ -492,7 +493,7 @@ fn PageNotice<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
                 <p>{description}</p>
             </div>
         }
-        if !screen.offer && !blocked && !screen.cancelled {
+        if !screen.offer && !blocked {
             <div class={(Callout::WARNING, StaleOnly)} role="status" data-checkout-stale>
                 <p class={Strong}>{t.page_totals_need_refresh()}</p>
                 <p>{t.page_totals_need_refresh_description()}</p>

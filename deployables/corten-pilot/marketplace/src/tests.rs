@@ -22314,6 +22314,7 @@ async fn a_checkout_that_ordered_nothing_can_be_cancelled_and_lets_its_stock_go(
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Checkout cancelled Nothing was ordered or charged."), "{page}");
+    assert!(!page.contains("Payable total") && !page.contains("Order summary"), "nothing to pay: {page}");
     assert!(!html.contains(r#"name="intent""#) && !page.contains("Pay now"), "nothing left to send: {html}");
 
     // One whose orders exist is cancelled from the purchases, as Checkout answers.
