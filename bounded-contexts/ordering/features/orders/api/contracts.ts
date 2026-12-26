@@ -64,6 +64,11 @@ export type PreviewCheckoutFulfillmentRequest = Omit<CreateCheckoutOrdersRequest
     shippingAddress?: CreateCheckoutOrdersRequest["shippingAddress"] | null;
   }>;
 
+export type FindCheckoutOrdersRequest = Pick<CreateCheckoutOrdersRequest, "checkoutSessionId" | "sourceType">;
+
+/** The orders a checkout already became; none while they are still being created. */
+export type FindCheckoutOrdersResponse = Readonly<{ orderIds: string[] }>;
+
 export type CheckoutFulfillmentPreview = Readonly<{
   revision: string;
   optimizationGoal: "lowest-total" | "fewest-shipments";

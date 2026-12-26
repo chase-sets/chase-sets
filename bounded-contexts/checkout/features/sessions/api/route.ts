@@ -26,7 +26,9 @@ import type { CheckoutSessionRow } from "../read-model/queries";
 import {
   createCheckoutOrdersThroughOrdering,
   createCheckoutInventoryReservations,
+  findUnrecordedCheckoutHolds,
   createCheckoutPaymentThroughPayments,
+  findCheckoutOrdersThroughOrdering,
   isPaymentConfirmationTokenId,
   normalizeRequestedBalanceCreditAmount,
   previewCheckoutFulfillmentThroughOrdering,
@@ -1246,6 +1248,23 @@ export function createAccountCheckoutSessionRoutes(
     };
     const writeSources: unknown[] = [];
     let deferredPaymentRecorded = false;
+    const fulfillmentPreviewStale = (staleSession: CheckoutSessionRow) => {
+      recordChangedEconomicsReview(
+        checkoutObservabilityTelemetry,
+        access.actor,
+        staleSession,
+        "fulfillment-preview-stale",
+      );
+      return c.json(
+        {
+          error: {
+            code: "fulfillment_preview_stale",
+            message: t("checkout.features.sessions.api.route.fulfillment.preview.stale"),
+          },
+        },
+        409,
+      );
+    };
 
     try {
       assertNoUnsupportedCustomerEconomicsInput(body);
@@ -1375,21 +1394,7 @@ export function createAccountCheckoutSessionRoutes(
         fulfillmentPreviewRevision !== session.fulfillment_preview_revision &&
         !acknowledgedMaterialChanges
       ) {
-        recordChangedEconomicsReview(
-          checkoutObservabilityTelemetry,
-          access.actor,
-          session,
-          "fulfillment-preview-stale",
-        );
-        return c.json(
-          {
-            error: {
-              code: "fulfillment_preview_stale",
-              message: t("checkout.features.sessions.api.route.fulfillment.preview.stale"),
-            },
-          },
-          409,
-        );
+        return fulfillmentPreviewStale(session);
       }
 
       if (session.order_ids.length === 0) {
@@ -1453,20 +1458,99 @@ export function createAccountCheckoutSessionRoutes(
           writeSources.push(cleanupResult);
           session = cleanupResult.session;
           orderIds = [...session.order_ids];
-        } else {
-          const reservationAttempt = await createCheckoutInventoryReservations(c.req.raw, readySession);
+        }
+        const recordOrders = async (
+          orders: Readonly<{ orderIds: readonly string[]; readyLineKeys: readonly string[]; writeResult?: unknown }>,
+        ) => {
+          const ordersResult = await services.recordOrdersCreated(
+            {
+              sessionId,
+              accountId: access.actor.accountId as AccountId,
+              orderIds: orders.orderIds,
+              fulfilledLineKeys: orders.readyLineKeys,
+              orderWriteCommitPositions: orderingCommitPositionsFromSource(orders.writeResult),
+              orderHash: checkoutConfirmationBinding(confirmationInput, readySession).orderHash,
+              fulfillmentPreviewRevision,
+              acknowledgedMaterialChanges,
+            },
+            context,
+          );
+          writeSources.push(ordersResult);
+          session = ordersResult.session;
+          orderIds = [...ordersResult.session.order_ids];
+        };
+        if (orderIds.length === 0 && readySession.checkout_reservations.length > 0) {
+          // Holds on record mean an earlier confirm got this far. If it created the orders and lost the
+          // answer, they have taken this checkout's stock, and a new preview would call it gone.
+          const earlierOrderIds = await findCheckoutOrdersThroughOrdering(c.req.raw, readySession);
+          if (earlierOrderIds.length > 0) {
+            const quote = await services.getLastRecordedQuote(sessionId, access.actor.accountId);
+            await recordOrders({ orderIds: earlierOrderIds, readyLineKeys: quote?.readyLineKeys ?? [] });
+          }
+        }
+        if (orderIds.length === 0) {
+          const earlierQuote = await services.getLastRecordedQuote(sessionId, access.actor.accountId);
+          let reservingSession = readySession;
+          let nextPreview = await previewCheckoutFulfillmentThroughOrdering(c.req.raw, readySession);
+          if (earlierQuote && nextPreview?.revision !== earlierQuote.revision) {
+            // An earlier confirm may have placed holds and never heard so. This is asked before the new
+            // preview is recorded, because only the quote those holds were placed for leads to them.
+            const lostHolds = await findUnrecordedCheckoutHolds(c.req.raw, readySession, earlierQuote);
+            if (lostHolds.length > 0) {
+              const foundResult = await services.recordCheckoutReservations(
+                {
+                  sessionId,
+                  accountId: access.actor.accountId as AccountId,
+                  reservations: [...readySession.checkout_reservations, ...lostHolds],
+                },
+                context,
+              );
+              writeSources.push(foundResult);
+              reservingSession = {
+                ...readySession,
+                checkout_reservations: foundResult.session.checkout_reservations,
+              };
+              nextPreview = await previewCheckoutFulfillmentThroughOrdering(c.req.raw, reservingSession);
+            }
+          }
+          // Saving the address cleared the preview. Record what is about to be ordered: Inventory lets a
+          // checkout hold only stock its own events name, and the order is created from the same preview.
+          const previewResult = await recordCheckoutFulfillmentPreviewSnapshot(
+            c.req.raw,
+            services,
+            reservingSession,
+            access.actor.accountId as AccountId,
+            context,
+            { fulfillmentPreviewSnapshot: nextPreview, fulfillmentPreviewRevision: nextPreview?.revision },
+          );
+          writeSources.push(previewResult);
+          const preview = previewResult.session.fulfillment_preview_snapshot;
+          if (!preview) {
+            throw fulfillmentPreviewRevisionRequired();
+          }
+          if (
+            fulfillmentPreviewRevision &&
+            fulfillmentPreviewRevision !== preview.revision &&
+            !acknowledgedMaterialChanges
+          ) {
+            return fulfillmentPreviewStale(previewResult.session);
+          }
+          const reservationAttempt = await createCheckoutInventoryReservations(c.req.raw, reservingSession, preview);
           const checkoutReservations = [...reservationAttempt.reservations];
-          if (checkoutReservations.length > 0) {
+          const recordedReservations = [...reservationAttempt.ended, ...checkoutReservations];
+          if (recordedReservations.length > 0) {
             const reservationResult = await services.recordCheckoutReservations(
               {
                 sessionId,
                 accountId: access.actor.accountId as AccountId,
-                reservations: checkoutReservations,
+                reservations: recordedReservations,
               },
               context,
             );
             writeSources.push(reservationResult);
           }
+          // Only now, so that the next confirm knows the holds this one did place.
+          if (reservationAttempt.failure) throw reservationAttempt.failure.error;
           if (reservationAttempt.unavailableLines.length > 0) {
             return c.json(
               {
@@ -1480,30 +1564,14 @@ export function createAccountCheckoutSessionRoutes(
               409,
             );
           }
-          const checkoutOrders = await createCheckoutOrdersThroughOrdering(c.req.raw, readySession, {
+          const checkoutOrders = await createCheckoutOrdersThroughOrdering(c.req.raw, readySession, preview, {
             fulfillmentPreviewRevision,
             acknowledgedMaterialChanges,
             checkoutReservations,
           });
-          orderIds = checkoutOrders.orderIds;
           orderCreationWriteResult = checkoutOrders.writeResult;
           writeSources.push(orderCreationWriteResult);
-          const ordersResult = await services.recordOrdersCreated(
-            {
-              sessionId,
-              accountId: access.actor.accountId as AccountId,
-              orderIds,
-              fulfilledLineKeys: checkoutOrders.readyLineKeys,
-              orderWriteCommitPositions: orderingCommitPositionsFromSource(orderCreationWriteResult),
-              orderHash: checkoutConfirmationBinding(confirmationInput, readySession).orderHash,
-              fulfillmentPreviewRevision,
-              acknowledgedMaterialChanges,
-            },
-            context,
-          );
-          writeSources.push(ordersResult);
-          session = ordersResult.session;
-          orderIds = [...session.order_ids];
+          await recordOrders(checkoutOrders);
         }
       }
 

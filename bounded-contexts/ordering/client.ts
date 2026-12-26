@@ -6,6 +6,8 @@ import type {
   CheckoutFulfillmentPreview,
   CreateCheckoutOrdersRequest,
   CreateCheckoutOrdersResponse,
+  FindCheckoutOrdersRequest,
+  FindCheckoutOrdersResponse,
   PreviewCheckoutFulfillmentRequest,
 } from "./features/orders/api/contracts";
 
@@ -52,6 +54,9 @@ export function createOrderingApiClient({ baseUrl, fetch }: OrderingApiClientOpt
     },
     async previewCheckoutFulfillment(body: PreviewCheckoutFulfillmentRequest): Promise<CheckoutFulfillmentPreview> {
       return parseJsonResponse(await client.account.purchases.checkout.preview.$post({ json: body }));
+    },
+    async findCheckoutOrders(query: FindCheckoutOrdersRequest): Promise<FindCheckoutOrdersResponse> {
+      return parseJsonResponse(await client.account.purchases.checkout.orders.$get({ query }));
     },
   };
 }
