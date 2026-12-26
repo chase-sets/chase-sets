@@ -339,8 +339,8 @@ echo "$LIVE"
 
   it("still runs when it is started through a linked directory", () => {
     const root = mkdtempSync(join(tmpdir(), "synthetic-staging-capacity-link-"));
+    symlinkSync(resolve("scripts"), join(root, "linked"), "junction");
     try {
-      symlinkSync(resolve("scripts"), join(root, "linked"), "junction");
       const result = spawnSync(process.execPath, [join(root, "linked/staging-database-capacity.mjs")], {
         encoding: "utf8",
       });
