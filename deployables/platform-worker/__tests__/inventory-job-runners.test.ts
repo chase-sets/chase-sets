@@ -107,7 +107,7 @@ describe("inventory checkout hold expiry worker runner", () => {
     return { runner: runner!, logger, controlPlane, sweepDueCheckoutHolds };
   };
 
-  it("sweeps once a minute under the tenant every seller's stock is kept in and names what it could not end", async () => {
+  it("sweeps once a minute as the system and names what it could not end", async () => {
     const { runner, logger, controlPlane, sweepDueCheckoutHolds } = setUp({
       checked: 3,
       expired: 1,
@@ -118,7 +118,7 @@ describe("inventory checkout hold expiry worker runner", () => {
     expect(controlPlane.claimScheduledRunner).toHaveBeenCalledExactlyOnceWith({ runnerName: type, intervalMs: 60_000 });
     expect(sweepDueCheckoutHolds).toHaveBeenCalledExactlyOnceWith(
       {},
-      expect.objectContaining({ tenantId: "tnt_identity" }),
+      expect.objectContaining({ audit: expect.objectContaining({ performedByUserId: "usr_identity_system" }) }),
     );
     expect(logger.warn).toHaveBeenCalledExactlyOnceWith("A lapsed checkout hold was not ended.", {
       type,

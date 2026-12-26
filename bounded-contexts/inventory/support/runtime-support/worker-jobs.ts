@@ -7,7 +7,7 @@ import {
 } from "@chase-sets/platform-runtime/worker-jobs";
 import type { InventoryServices } from "./services";
 
-/** Every seller's Inventory events are under this tenant. A pass that ends a Hold also names its seller. */
+/** Who a pass acts as. Each Hold is ended under its own tenant and seller account. */
 const SYSTEM_CONTEXT = {
   tenantId: "tnt_identity" as never,
   audit: {

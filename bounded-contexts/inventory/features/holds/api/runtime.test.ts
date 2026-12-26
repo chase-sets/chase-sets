@@ -688,11 +688,16 @@ describe("inventory hold runtime", () => {
 
   describe("lapsed checkout holds", () => {
     const now = "2026-07-07T00:01:00.000Z";
-    async function placeCheckoutHold(eventStore: EventStore, holdId: string, accountId = "acc_seller") {
+    async function placeCheckoutHold(
+      eventStore: EventStore,
+      holdId: string,
+      accountId = "acc_seller",
+      placedIn: typeof context = context,
+    ) {
       await eventStore.appendToStream({
         streamId: `inventory.hold-${holdId}`,
         expectedVersion: "no_stream",
-        context,
+        context: placedIn,
         events: [
           {
             eventType: "inventory.hold.placed",
@@ -715,7 +720,7 @@ describe("inventory hold runtime", () => {
     async function setUp() {
       const { eventStore, readAllEvents } = createInMemoryEventStore();
       for (const holdId of ["hld_released", "hld_extended", "hld_lapsed"]) await placeCheckoutHold(eventStore, holdId);
-      const listed = ["hld_released", "hld_extended", "hld_lapsed"].map((hold_id) => ({ hold_id }));
+      const listed = ["hld_released", "hld_extended", "hld_lapsed"].map((hold_id) => ({ hold_id, expires_at: now }));
       const db = createInventoryDb({ holdRows: listed });
       const services = createInventoryHoldRuntime({ eventStore, db, checkpointStore: {} as never });
       await services.commandHandler({
@@ -745,13 +750,53 @@ describe("inventory hold runtime", () => {
       expect(expired().map((event) => event.payload.holdId)).toEqual(["hld_lapsed"]);
     });
 
-    it("ends every seller's lapsed holds under the seller's account and goes on past one it cannot end", async () => {
+    it.each(["concurrency conflict", "refusal"])(
+      "goes on when somebody else ends a hold between its check and its end (%s)",
+      async (kind) => {
+        const { eventStore, db, listed, expired } = await setUp();
+        await placeCheckoutHold(eventStore, "hld_raced");
+        listed.unshift({ hold_id: "hld_raced", expires_at: now });
+        const streamId = "inventory.hold-hld_raced";
+        const endElsewhere = () =>
+          eventStore.appendToStream({
+            streamId,
+            expectedVersion: 1,
+            context,
+            events: [{ eventType: "inventory.hold.expired", payload: { holdId: "hld_raced", expiredAt: now } }],
+          });
+        let reads = 0;
+        const racing = createInventoryHoldRuntime({
+          eventStore: {
+            ...eventStore,
+            readStream: async (input) => {
+              if (kind === "refusal" && input.streamId === streamId && ++reads === 2) await endElsewhere();
+              return eventStore.readStream(input);
+            },
+            appendToStream: async (input) => {
+              if (kind === "concurrency conflict" && input.streamId === streamId) await endElsewhere();
+              return eventStore.appendToStream(input);
+            },
+          },
+          db,
+          checkpointStore: {} as never,
+        });
+        await expect(racing.expireDueCheckoutHolds({ now, accountId: "acc_seller" }, context)).resolves.toEqual([
+          { holdId: "hld_lapsed", version: 2 },
+        ]);
+        expect(expired().map((event) => event.payload.holdId)).toEqual(["hld_raced", "hld_lapsed"]);
+      },
+    );
+
+    it("ends every seller's lapsed holds under its own tenant and account and goes on past one it cannot end", async () => {
       const { eventStore, db, listed, expired } = await setUp();
-      await placeCheckoutHold(eventStore, "hld_other_seller", "acc_other");
+      await placeCheckoutHold(eventStore, "hld_other_seller", "acc_other", {
+        ...context,
+        tenantId: "tnt_other" as TenantId,
+      });
       await placeCheckoutHold(eventStore, "hld_busy");
       await placeCheckoutHold(eventStore, "hld_broken");
-      listed.unshift({ hold_id: "hld_broken" }, { hold_id: "hld_busy" });
-      listed.push({ hold_id: "hld_other_seller" });
+      listed.unshift({ hold_id: "hld_broken", expires_at: now }, { hold_id: "hld_busy", expires_at: now });
+      listed.push({ hold_id: "hld_other_seller", expires_at: now });
       const refusals = new Map<string, Error>([
         ["inventory.hold-hld_busy", Object.assign(new Error("moved"), { code: "concurrency_conflict" })],
         ["inventory.hold-hld_broken", new TypeError("a detail that stays out of the log")],
@@ -769,7 +814,7 @@ describe("inventory hold runtime", () => {
         checkpointStore: {} as never,
       });
       const system = {
-        tenantId: context.tenantId,
+        tenantId: "tnt_system" as TenantId,
         audit: { performedByUserId: "usr_system" as UserId, forAccountId: "acc_system" as AccountId },
       };
 
@@ -781,17 +826,25 @@ describe("inventory hold runtime", () => {
       });
       expect(expired()).toEqual([
         expect.objectContaining({
+          tenantId: "tnt_test",
           performedByUserId: "usr_system",
           forAccountId: "acc_seller",
           payload: { holdId: "hld_lapsed", expiredAt: now },
         }),
         expect.objectContaining({
+          tenantId: "tnt_other",
           performedByUserId: "usr_system",
           forAccountId: "acc_other",
           payload: { holdId: "hld_other_seller", expiredAt: now },
         }),
       ]);
-      expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining("FROM inventory_holds"), [now, 500, null]);
+      expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining("FROM inventory_holds"), [
+        now,
+        500,
+        null,
+        null,
+        null,
+      ]);
     });
   });
 });

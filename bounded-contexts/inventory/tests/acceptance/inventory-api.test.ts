@@ -985,14 +985,20 @@ describe("inventory api", () => {
       tenantId: inventoryContext.tenantId,
       audit: { performedByUserId: "usr_sweep" as never, forAccountId: "acc_sweep" as never },
     };
-    await expect(services.holds.sweepDueCheckoutHolds({ now }, system)).resolves.toEqual({
+    // One hold a page: the pass goes on until nothing is left.
+    await expect(services.holds.sweepDueCheckoutHolds({ now, pageSize: 1 }, system)).resolves.toEqual({
       checked: 3,
       expired: 2,
       skipped: 1,
       problems: [],
     });
-    // Nothing more is due, even before the read model catches up.
-    await expect(services.holds.sweepDueCheckoutHolds({ now }, system)).resolves.toMatchObject({ expired: 0 });
+    // The read model still lists all three, but none is ended twice.
+    await expect(services.holds.sweepDueCheckoutHolds({ now }, system)).resolves.toEqual({
+      checked: 3,
+      expired: 0,
+      skipped: 3,
+      problems: [],
+    });
     await drainContextProcesses({ subscriptionRunners });
 
     const events = await pools.inventory.query<{ stream_id: string; user_id: string; account_id: string }>(

@@ -84,24 +84,28 @@ export async function getInventoryCheckoutHold(db: PgQueryable, holdId: string, 
   return result.rows[0] ?? null;
 }
 
+export type DueInventoryCheckoutHold = Readonly<{ hold_id: string; expires_at: string }>;
+
 /**
  * The checkout holds this read model lists as lapsed, longest lapsed first. It can be behind, so
  * check a hold's own stream before ending it. Served by `inventory_holds_checkout_expiry_idx`.
+ * `after` is the last row of the page before.
  */
 export async function listDueInventoryCheckoutHolds(
   db: PgQueryable,
-  input: Readonly<{ now: string; limit: number; accountId: string | null }>,
-): Promise<readonly string[]> {
-  const result = await db.query<{ hold_id: string }>(
-    `SELECT hold_id
+  input: Readonly<{ now: string; limit: number; accountId: string | null; after?: DueInventoryCheckoutHold }>,
+): Promise<readonly DueInventoryCheckoutHold[]> {
+  const result = await db.query<DueInventoryCheckoutHold>(
+    `SELECT hold_id, expires_at::text AS expires_at
      FROM inventory_holds
      WHERE status = 'active'
        AND purpose = 'checkout'
        AND expires_at <= $1
        AND ($3::text IS NULL OR account_id = $3)
-     ORDER BY expires_at ASC, hold_id ASC
+       AND ($4::text IS NULL OR (expires_at, hold_id) > ($4::timestamptz, $5::text))
+     ORDER BY inventory_holds.expires_at ASC, hold_id ASC
      LIMIT $2`,
-    [input.now, Math.max(1, Math.min(500, Math.trunc(input.limit))), input.accountId],
+    [input.now, input.limit, input.accountId, input.after?.expires_at ?? null, input.after?.hold_id ?? null],
   );
-  return result.rows.map((row) => row.hold_id);
+  return result.rows;
 }
