@@ -95,6 +95,7 @@ Some explanations help a few people and would crowd out the work for everyone el
 - Say it in one plain sentence beside the fact it explains. When that is not enough, put the rest where the person acts on it: the Buy Cart, the Sell List, or checkout.
 - A longer explanation goes behind a link or a fold that names its topic, such as `Estimated payout`, never `More info`. Link to the policy page when it affects money or expectations.
 - Never use a tooltip alone: a phone has no pointer, and these explanations affect buying, selling, payout, or alert expectations.
+- Never put private contact details, a shipping destination, account-specific agreement ids, fee quote fingerprints or raw provider payloads in an explanation.
 
 ## Market Book
 

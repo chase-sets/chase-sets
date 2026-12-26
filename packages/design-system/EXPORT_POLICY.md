@@ -10,6 +10,5 @@ production user. `scripts/check-design-system-dead-exports.mjs` checks it.
   guard does not check that part, so a change that removes it removes the entry too.
 - An export read another way, such as a brand asset a script renders, is listed with that reason.
 
-The guard fails on entries for exports that are gone or that a page now uses, on duplicate symbols and
-on blank reasons. The generated
-[Component Index](COMPONENT_INDEX.md) lists the purpose and a current user of each export.
+The guard fails on entries for exports that are gone or that a page now uses, and on blank reasons. The
+generated [Component Index](COMPONENT_INDEX.md) lists the purpose and a current user of each export.

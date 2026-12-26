@@ -34,7 +34,7 @@ const usedInsideThePackage = Object.entries({
   Cluster: "MarketplaceEmptyState",
   cx: "nearly every component",
   EmptyState: "MarketplaceState",
-  Eyebrow: "PageSection and page headers",
+  Eyebrow: "PageHeader",
   FlexItem: "Banner",
   Grid: "CheckoutConfirmationPanel and DetailConfidenceModule",
   Icon: "buttons, fields and notices",
