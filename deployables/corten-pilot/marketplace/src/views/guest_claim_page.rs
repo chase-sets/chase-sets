@@ -1,13 +1,12 @@
-//! Save this order's page (Auth's `GuestPaymentClaimRoute` and its `GuestClaimPrompt`, see
-//! `guest_claim`), drawn with the payment page's stylesheet: the title (Save this order only where the
-//! prompt can save it, otherwise the order's account options), then for a paid order whose contact
-//! Auth reports bound, the prompt. It says why the last claim did not save the order, then
-//! offers a passkey for the contact's email (the shared passkey step creates it and sends the form
-//! with its credential; without a script the form comes without one and the page says so) and a
-//! claim link emailed there, saying once sent that it was, with the token to type where the page
-//! shows it. A paid order with no bound contact says it cannot be saved now, and one not paid yet
-//! that it can be saved after payment; both link back to the payment. One column, as wide as a
-//! form reads well.
+//! Save this order's page (see `guest_claim`), drawn with the payment page's stylesheet: the title
+//! (Save this order only where the prompt can save it, otherwise the order's account options), then
+//! for a paid order whose contact Auth reports bound, the prompt. It says why the last claim did not
+//! save the order, then offers a passkey for the contact's email (the shared passkey step creates it
+//! and sends the form with its credential; without a script the form comes without one and the page
+//! says so) and a claim link emailed there, saying once sent that it was, with the token to type
+//! where the page shows it. A paid order with no bound contact says it cannot be saved now, and one
+//! not paid yet that it can be saved after payment; both link back to the payment. One column, as
+//! wide as a form reads well.
 use corten::prelude::*;
 use platform::{
     auth::{PASSKEY_LABEL, passkey},
@@ -70,7 +69,7 @@ pub(crate) fn title(t: PaymentMsg, screen: &ClaimScreen) -> &'static str {
     if screen.claim.is_some() { t.save_this_order() } else { t.account_options() }
 }
 
-/// The prompt (`GuestClaimPrompt`): why the last claim did not save the order, the passkey form,
+/// The prompt: why the last claim did not save the order, the passkey form,
 /// the claim link's, and the token's where the page shows it.
 #[component(css = super::payment_page::PaymentPage)]
 fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a str>) -> impl Render {

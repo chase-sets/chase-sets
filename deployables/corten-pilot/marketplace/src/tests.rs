@@ -13998,7 +13998,8 @@ fn every_agent_activity_reason_has_its_own_sentence() {
 /// The stand-in UCP OAuth routes. Grants: `lpa_one` (active, with a mandate, a webhook and
 /// activity; revocation is an attempt), `lpa_old` (revoked, named by its address, cleanup done),
 /// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured, and its
-/// saved webhook address is one updates are not sent to), `lpa_failing_{reason}` (active, or revoked for
+/// saved webhook address is one updates are not sent to), `lpa_uncapped` (active, with no daily cap and a
+/// saved payment method allowed), `lpa_failing_{reason}` (active, or revoked for
 /// `revoked`; the last update to its webhook failed for that reason) and `lpa_gone` (not this account's). A revoke of `lpa_one` is done for `DONE`, answered for another
 /// attempt for `ANOTHER`, a conflict for `CONFLICTED`, not answered in JSON for `UNANSWERED` (its
 /// lookup says done), and not past its first phase otherwise. The consent `tok_ok` is the seller's
@@ -14012,12 +14013,22 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     let error = |status: StatusCode, code: &str| (status, Json(json!({ "error": code }))).into_response();
     let query = uri.query().unwrap_or_default();
+    let uncapped = || {
+        let mut grant = grant("lpa_uncapped", "active", Some("Uncapped Assistant"), true);
+        grant["spending_mandate"]["daily_cap_cents"] = Value::Null;
+        grant["spending_mandate"]["allowed_rails"] = json!(["stored-pm"]);
+        grant
+    };
     Some(match (method.as_str(), rest) {
         ("GET", "/authorizations") => Json(json!({ "authorizations": [
             grant("lpa_one", "active", Some("Synthetic Assistant"), true),
             grant("lpa_old", "revoked", None, false),
+            uncapped(),
         ] }))
         .into_response(),
+        ("GET", "/authorizations/lpa_uncapped") => {
+            Json(json!({ "authorization": uncapped(), "revocation_active": true, "revocation_available": true })).into_response()
+        }
         ("GET", "/authorizations/lpa_one") => Json(json!({
             "authorization": grant("lpa_one", "active", Some("Synthetic Assistant"), true), "revocation_active": true, "revocation_available": true,
         }))
@@ -14115,7 +14126,8 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
         ("GET", "/consent") => match query {
             "consent_token=tok_ok" => Json(json!({ "consent": {
                 "clientName": "Synthetic Assistant", "redirectOrigin": "https://agent.example", "sessionId": "ses_consent",
-                "accountId": "acc_seller", "accountName": "Synthetic Shop", "scopes": ["catalog:read", "operations:read"],
+                "accountId": "acc_seller", "accountName": "Synthetic Shop",
+                "scopes": ["catalog:read", "dev.ucp.shopping.checkout:manage", "operations:read"],
                 "operatorGrantExpiresAt": "2026-11-05T12:00:00.000Z",
                 "memberships": [{ "accountId": "acc_seller", "accountName": "Synthetic Shop" }, { "accountId": "acc_two", "accountName": "Second Shop" }],
                 "authorizePath": "/ucp/oauth/authorize?response_type=code&client_id=cli_1&redirect_uri=https%3A%2F%2Fagent.example%2Fcb&scope=catalog%3Aread&code_challenge=abc&code_challenge_method=S256",
@@ -14200,6 +14212,10 @@ async fn the_list_shows_each_grant_and_how_to_connect_an_assistant() {
         "{shown}"
     );
     assert!(shown.contains("https://old.example Revoked Permissions 3 Spend Can&#39;t pay for anything"), "{shown}");
+    assert!(
+        shown.contains("Uncapped Assistant Active Permissions 3 Spend $12.50 today Connected"),
+        "with no daily cap, no cap is named: {shown}"
+    );
     assert!(html.contains(r#"href="/account/agents/lpa_one""#) && html.contains(r#"href="/account/agents/lpa_old""#), "{html}");
     assert_eq!(
         html.matches(r#"<details class="fold__fold">"#).count(),
@@ -14214,6 +14230,12 @@ async fn the_list_shows_each_grant_and_how_to_connect_an_assistant() {
 #[tokio::test]
 async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_uncapped"), Some("buyer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"name="daily_cap_amount" value="""#), "no daily cap is an empty field: {html}");
+    assert!(html.contains(r#"value="stored-pm" checked"#) && !html.contains(r#"value="handoff-only" checked"#), "{html}");
+    assert!(text(&html).contains("Saved payment method"), "a way to pay is named, not coded: {}", text(&html));
+
     let (status, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_one"), Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
@@ -14451,12 +14473,19 @@ async fn a_consent_keeps_its_token_to_this_site_and_lets_its_forms_reach_the_age
     assert!(shown.contains("Agent name Synthetic Assistant This name is provided by the client"), "{shown}");
     assert!(shown.contains("Redirect destination https://agent.example Active account Synthetic Shop"), "{shown}");
     assert!(shown.contains("Platform operations Read platform operations - Run read-only operator tools."), "{shown}");
+    assert!(
+        shown.contains("Checkout Manage checkout - Read cart and checkout state, and update it after confirmation.")
+            && !shown.contains("Read checkout"),
+        "a scope that can change a checkout never reads as one that only reads it: {shown}"
+    );
     assert!(shown.contains("Platform operations access expires on Nov 5, 2026"), "{shown}");
     assert_eq!(html.matches(r#"action="/ucp/oauth/authorize""#).count(), 2, "Approve and Deny: {html}");
     assert!(
         html.contains(r#"name="decision" value="approve""#) && html.contains(r#"name="consent_token" value="tok_ok""#),
         "{html}"
     );
+    assert!(html.contains(r#"name="decision" value="deny""#), "{html}");
+    assert!(!html.contains(r#"name="redirect_uri""#), "where the answer goes is the API's to know, not the form's: {html}");
     assert!(shown.contains("Use Second Shop") && !shown.contains("Use Synthetic Shop"), "only the other account: {shown}");
 
     let (status, _, html) = pilot.send(get(&format!("{AGENTS}/consent?consent_token=tok_used"), Some("buyer"))).await;

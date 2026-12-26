@@ -129,7 +129,7 @@ fn spent(grant: &AgentGrant) -> Option<&GrantSpend> {
     grant.spend.as_ref().filter(|s| s.daily_cents > 0 || s.monthly_cents > 0)
 }
 
-/// The list's spend line (`agentGrantSpendSummary`): today's spend, of the daily cap when there is one.
+/// The list's spend line: today's spend, of the daily cap when there is one.
 fn spend_summary(t: AgentsMsg, p: Pilot, grant: &AgentGrant) -> String {
     match (&grant.spending_mandate, spent(grant)) {
         (Some(mandate), Some(spend)) if mandate.daily_cap_cents.is_none() => {

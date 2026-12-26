@@ -770,7 +770,8 @@ fn identity_api(method: &Method, rest: &str, body: &str) -> Response {
 }
 
 /// Auth's sessions: one of 120 in the list; `ses_1` active with two accounts, `ses_solo` active with
-/// only its own, `ses_old` revoked, and a switch to `acc_gone` refused.
+/// only its own, `ses_old` revoked, `ses_new` and `ses_odd` in a status the console does not know (a
+/// plain code, and one it must not repeat), and a switch to `acc_gone` refused.
 fn auth_sessions(method: &Method, rest: &str, body: &str) -> Response {
     let session = |id: &str, status: &str| {
         json!({
@@ -784,6 +785,8 @@ fn auth_sessions(method: &Method, rest: &str, body: &str) -> Response {
         (Method::GET, "") => Json(json!({ "items": [session("ses_1", "active")], "total": 120, "count": 1 })).into_response(),
         (Method::GET, "/ses_1") => Json(session("ses_1", "active")).into_response(),
         (Method::GET, "/ses_old") => Json(session("ses_old", "revoked")).into_response(),
+        (Method::GET, "/ses_new") => Json(session("ses_new", "paused-by-staff")).into_response(),
+        (Method::GET, "/ses_odd") => Json(session("ses_odd", "Paused_By token=abc")).into_response(),
         (Method::GET, "/ses_solo") => {
             let mut solo = session("ses_solo", "active");
             solo["available_account_ids"] = json!(["acc_1"]);
@@ -7168,7 +7171,16 @@ async fn sessions_list_and_page_read_auth_as_admin_web_does() {
     assert!(html.contains(r#"value="revoke""#), "{html}");
     let (_, _, html) = pilot.send(get("/access/sessions/ses_old", Some("access-staff"))).await;
     assert!(!html.contains(r#"value="revoke""#), "a revoked session has no forms: {html}");
+    let (_, _, html) = pilot.send(get("/access/sessions/ses_new", Some("access-staff"))).await;
+    assert!(html.contains("Unrecognized Session status: Paused By Staff"), "a status it does not know is readable: {html}");
+    let (_, _, html) = pilot.send(get("/access/sessions/ses_odd", Some("access-staff"))).await;
+    assert!(html.contains("Unrecognized Session status<") && !html.contains("token=abc"), "and never repeated raw: {html}");
     assert_eq!(pilot.send(get("/access/sessions/ses_none", Some("access-staff"))).await.0, StatusCode::NOT_FOUND);
+
+    let (status, _, html) = pilot.send(get("/access/sessions?status=bogus", Some("access-staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let asked = pilot.calls_to("/api/auth/sessions").pop().unwrap().path;
+    assert_eq!(asked, "/api/auth/sessions?limit=50&offset=0", "a status it does not list filters nothing");
 }
 
 #[tokio::test]
