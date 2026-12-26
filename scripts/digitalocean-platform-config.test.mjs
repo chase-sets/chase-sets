@@ -1,8 +1,17 @@
 import { createServer } from "node:http";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { standbyContexts } from "./postgres-convergence-preflight.mjs";
 import { describe, expect, it } from "vitest";
@@ -4126,7 +4135,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(run).not.toContain('"production-marker:');
   });
 
-  function runRestorePointStep(planInspection, env) {
+  function runRestorePointStep(planInspection, env, { productionMarker = "" } = {}) {
     const { run } = parse(platformProductionWorkflow).jobs["deploy-production"].steps.find(
       (step) => step.name === "Create production database restore point",
     );
@@ -4138,13 +4147,25 @@ describe("DigitalOcean platform configuration", () => {
       writeFileSync(join(root, "scripts/terraform-plan-inspection.mjs"), planInspection);
       const stepDirectory = join(root, "infrastructure/digitalocean/platform");
       mkdirSync(stepDirectory, { recursive: true });
-      mkdirSync(join(root, "runner-temp"));
+      const toolDirectory = join(root, "runner-temp/production-db-restore-point");
+      mkdirSync(toolDirectory, { recursive: true });
+      if (productionMarker) {
+        // Node under Helm's name: `helm history ...` then runs the `history` script where the step calls it.
+        copyFileSync(process.execPath, join(root, process.platform === "win32" ? "helm.exe" : "helm"));
+        writeFileSync(join(toolDirectory, "history"), 'console.log(\'[{"revision":6},{"revision":7}]\');\n');
+      }
+      const pathName = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH");
       const result = spawnSync(operatorBash, ["-s"], {
-        // The git stand-in serves the working tree's files, and only for the workflow commit the step must name. Any
-        // other call fails, so no marker resolves and the real script stays away from Helm and DigitalOcean.
+        // The git stand-in serves the working tree's files, and only for the workflow commit the step must name. A
+        // marker resolves only from the production branch and only when a test sets one. Without one the real script
+        // stays away from Helm and DigitalOcean.
         input: [
           "terraform() { return 98; }",
           "git() {",
+          '  if [ "$*" = "rev-parse --verify origin/production" ] && [ -n "$PRODUCTION_MARKER" ]; then',
+          '    echo "$PRODUCTION_MARKER"',
+          "    return",
+          "  fi",
           '  [ "$1" = archive ] && [ "$2" = "$GITHUB_SHA" ] || return 97',
           "  shift 2",
           '  (cd "$TOOL_SOURCE" && tar -cf - "$@")',
@@ -4169,6 +4190,8 @@ describe("DigitalOcean platform configuration", () => {
           PRODUCTION_DB_RESTORE_POINT_BYPASS: "false",
           PRODUCTION_DB_RESTORE_POINT_SKIP: "false",
           PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "",
+          PRODUCTION_MARKER: productionMarker,
+          [pathName]: `${root}${delimiter}${process.env[pathName]}`,
           ...env,
         },
         encoding: "utf8",
@@ -4207,7 +4230,8 @@ console.log("db-prod-1");
   it("refuses a release whose production cluster or pre-migrate state is unknown, and records why", () => {
     const { status, log, record, output } = runRestorePointStep(planWithoutCluster, {});
     expect(status, log).toBe(1);
-    expect(log).toContain("synthetic: no cluster in the plan");
+    expect(log).toContain("::warning::The saved plan did not name the production database cluster.");
+    expect(log).not.toContain("synthetic");
     expect(record).toMatchObject({
       result: "failure",
       errors: [
@@ -4216,6 +4240,24 @@ console.log("db-prod-1");
       ],
     });
     expect(output).toContain("restore_point_result=failure\n");
+  });
+
+  it("keys the restore point to the commit the production branch names", () => {
+    const productionMarker = "d".repeat(40);
+    const { status, log, record } = runRestorePointStep(
+      planWithCluster,
+      {
+        PRODUCTION_DB_RESTORE_POINT_BYPASS: "true",
+        RELEASE_MODE: "emergency",
+        EMERGENCY_RELEASE_REFERENCE: "synthetic",
+      },
+      { productionMarker },
+    );
+    expect(status, log).toBe(0);
+    expect(record).toMatchObject({
+      result: "bypassed",
+      preMigrateState: { key: `production-marker:${productionMarker}/helm-revision:7` },
+    });
   });
 
   it("lets an audited emergency bypass continue without a known cluster or state", () => {

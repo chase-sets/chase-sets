@@ -22,7 +22,8 @@ function commandOutput(command, args) {
   return new Promise((resolve, reject) => {
     execFile(command, args, { maxBuffer: 50 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error) {
-        const message = stderr.trim() || stdout.trim() || error.message;
+        // Never stdout: it holds the plan, which may contain secrets.
+        const message = stderr.trim() || error.message;
         const commandError = new Error(`${command} ${args.join(" ")} failed: ${message}`);
         Object.assign(commandError, { exitCode: error.code, signal: error.signal, stdout, stderr });
         reject(commandError);
@@ -411,14 +412,17 @@ export function assertNoDestructiveChanges(plan, options = {}) {
   );
 }
 
-export async function readPostgresClusterIdFromPlan(tfplanPath, options = {}) {
+async function readSavedPlan(tfplanPath, options) {
   const output = await (options.commandOutput ?? commandOutput)("terraform", ["show", "-json", tfplanPath]);
-  return postgresClusterIdFromPlan(JSON.parse(output));
+  return parsePlanJson(() => output);
+}
+
+export async function readPostgresClusterIdFromPlan(tfplanPath, options = {}) {
+  return postgresClusterIdFromPlan(await readSavedPlan(tfplanPath, options));
 }
 
 export async function assertTerraformPlanSafe(tfplanPath, options = {}) {
-  const output = await (options.commandOutput ?? commandOutput)("terraform", ["show", "-json", tfplanPath]);
-  return assertNoDestructiveChanges(JSON.parse(output), options);
+  return assertNoDestructiveChanges(await readSavedPlan(tfplanPath, options), options);
 }
 
 // Terraform mirrors nested collections in after_unknown, even when every leaf is known.
@@ -692,8 +696,12 @@ export function assertStagingPreviewPoolOnly(plan) {
 }
 
 function readTerraformPlanJson(tfplanJsonPath) {
+  return parsePlanJson(() => readFileSync(tfplanJsonPath, "utf8"));
+}
+
+function parsePlanJson(read) {
   try {
-    return JSON.parse(readFileSync(tfplanJsonPath, "utf8"));
+    return JSON.parse(read());
   } catch {
     // JSON parse errors can include excerpts from the plan, which may contain secrets.
     throw new Error("Could not read Terraform plan JSON.");

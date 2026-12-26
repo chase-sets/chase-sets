@@ -3335,7 +3335,8 @@ jobs:
           git fetch origin production || true
           production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
           # This step gets no Terraform state credentials. The saved plan names the cluster without them.
-          source_cluster_id="$(node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan || true)"
+          source_cluster_id="$(node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan 2>/dev/null || true)"
+          [ -n "$source_cluster_id" ] || echo "::warning::The saved plan did not name the production database cluster."
 
           cd ../../..
           # The release can be older than the options below, so the script comes from the workflow's commit.
