@@ -1873,36 +1873,7 @@ jobs:
           node ../../../scripts/terraform-plan-inspection.mjs summarize-plan artifacts/terraform-plans/staging-tfplan.json --title="Staging Terraform plan" >> "$GITHUB_STEP_SUMMARY"
           echo "plan_written=true" >> "$GITHUB_OUTPUT"
           node ../../../scripts/terraform-plan-inspection.mjs assert-postgres-major-unchanged artifacts/terraform-plans/staging-tfplan.json
-          # A capacity change must be an isolated in-place increase, never a fresh cluster or a downgrade.
-          if ! jq -e '
-            [.resource_changes[] | select(.type == "digitalocean_database_cluster")] as $clusters |
-            .complete == true and .errored == false and ($clusters | length) == 1 and
-            ($clusters[0] | .address == "digitalocean_database_cluster.postgres[0]" and
-              .mode == "managed" and .previous_address == null and .deposed == null and
-              .change.importing == null and (.change.before.id | type == "string" and length > 0) and
-              .change.before.id == .change.after.id and
-              .change.before.name == "chase-sets-staging-postgres" and
-              .change.after.name == .change.before.name and .change.after.size == "db-s-6vcpu-16gb" and
-              .change.after.node_count == 1 and .change.after.region == "nyc3" and
-              .change.after.engine == "pg" and .change.after.version == "18" and
-              (.change.actions == ["no-op"] or .change.actions == ["update"])) and
-            ($clusters[0].change | if .actions == ["no-op"] then
-              .before == .after
-            else
-              .actions == ["update"] and
-              ((.before.size == "db-s-2vcpu-4gb" and .after.size == "db-s-6vcpu-16gb") or
-                (.before.size == "db-s-4vcpu-8gb" and .after.size == "db-s-6vcpu-16gb") or
-                (.before.size == "db-s-6vcpu-16gb" and .after.size == "db-s-6vcpu-16gb")) and
-              ((.after.storage_size_mib | tonumber) == 296960) and
-              ((.before.storage_size_mib | tonumber) <= (.after.storage_size_mib | tonumber)) and
-              (.before | del(.size, .storage_size_mib)) == (.after | del(.size, .storage_size_mib)) and
-              (.before.size != .after.size or .before.storage_size_mib != .after.storage_size_mib)
-            end) and
-            all(.resource_changes[]; .address == $clusters[0].address or
-              .change.actions == ["no-op"] or .change.actions == ["read"])' artifacts/terraform-plans/staging-tfplan.json >/dev/null; then
-            echo "Staging database plan is outside the reviewed capacity transition." >&2
-            exit 1
-          fi
+          node ../../../scripts/staging-database-capacity.mjs check-plan artifacts/terraform-plans/staging-tfplan.json
           node ../../../scripts/terraform-plan-inspection.mjs assert-no-destructive-changes tfplan --allow-file="../../../${DESTRUCTIVE_CHANGE_ALLOW_FILE}"
 
       - name: Upload staging Terraform plan
@@ -1935,53 +1906,7 @@ jobs:
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)
           # Do not give Helm credit for the configured connection budget until the provider confirms it.
           cluster_id="$(terraform output -raw postgres_cluster_id)"
-          capacity_reason="ok"
-          if [[ ! "$cluster_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]; then
-            capacity_reason="terraform-output"
-          elif ! jq -e --arg id "$cluster_id" 'any(.resource_changes[];
-            .address == "digitalocean_database_cluster.postgres[0]" and .change.before.id == $id)' \
-            artifacts/terraform-plans/staging-tfplan.json >/dev/null; then
-            capacity_reason="terraform-plan"
-          else
-            provider_json="$(mktemp)"
-            trap 'rm -f "$provider_json"' EXIT
-            capacity_attempt=0
-            while :; do
-              : >"$provider_json"
-              if ! doctl databases get "$cluster_id" --output json >"$provider_json"; then
-                capacity_reason="provider-read"
-              elif ! capacity_reason="$(jq -r --arg id "$cluster_id" '
-                    if type != "array" then "provider-shape"
-                    elif length != 1 then "provider-count"
-                    else .[0] |
-                      if .id != $id then "id"
-                      elif .name != "chase-sets-staging-postgres" then "name"
-                      elif .region != "nyc3" then "region"
-                      elif .engine != "pg" then "engine"
-                      elif .version != "18" then "version"
-                      elif .size != "db-s-6vcpu-16gb" then "size"
-                      elif .num_nodes != 1 then "nodes"
-                      elif .status != "online" then "status"
-                      elif (.storage_size_mib | type) != "number" or .storage_size_mib < 296960 then "storage"
-                      else "ok"
-                      end
-                    end' "$provider_json")"; then
-                capacity_reason="provider-shape"
-              fi
-              if [[ "$capacity_reason" == "ok" || ( "$capacity_reason" != "status" && "$capacity_reason" != "storage" ) || "$capacity_attempt" -ge 9 ]]; then
-                break
-              fi
-              capacity_attempt=$((capacity_attempt + 1))
-              echo "Staging database capacity is settling; retrying provider check (attempt $((capacity_attempt + 1))/10)." >&2
-              sleep 15
-            done
-            rm -f "$provider_json"
-            trap - EXIT
-          fi
-          if [[ "$capacity_reason" != "ok" ]]; then
-            echo "Staging database capacity is not verified (reason=${capacity_reason}); refusing application deployment." >&2
-            exit 1
-          fi
+          node ../../../scripts/staging-database-capacity.mjs verify-live artifacts/terraform-plans/staging-tfplan.json "$cluster_id"
 
       - name: Store staging Terraform errored state
         if: (failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'
