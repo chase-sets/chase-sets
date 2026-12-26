@@ -95,6 +95,7 @@ const registeredBuyNowPriceHandoffs = new Map([
       "match source.price() {\n        Some((amount, currency)) => money(t, amount, currency),",
       "None => MoneyDisplay::Fallback(p.start_price_unknown().to_owned())",
       "let (amount, currency) = source.price()?;",
+      "cents % 100), currency))",
     ],
   ],
 ]);
