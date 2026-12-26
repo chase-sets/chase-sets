@@ -583,7 +583,6 @@
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--color-spotlight-background) 74%, transparent);
   font: 600 clamp(0.75rem, 3.5cqw, 1rem)/1 var(--font-display);
-  font-variant-numeric: tabular-nums;
 }
 .picker-title {
   position: absolute;

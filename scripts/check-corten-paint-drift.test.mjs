@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkChosenFill,
+  checkFigureFace,
   checkLocalBadges,
   checkLocalChips,
   checkLocalPhoneSummaries,
@@ -238,6 +239,25 @@ describe("Corten paint drift guard", () => {
     ).toEqual(
       [2, 3, 4].map(
         (line) => `${page}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`,
+      ),
+    );
+  });
+
+  it("sets figures in the figure face and leaves words to the headings'", () => {
+    const page = "deployables/corten-pilot/marketplace/src/views/search_page.css";
+    expect(
+      checkFigureFace({
+        [page]: [
+          ".total { font: 600 1rem/1 var(--font-mono); font-variant-numeric: tabular-nums; }",
+          ".title { font: 600 1rem/1 var(--font-display); /* tabular-nums */ }",
+          ".facts { font-variant-numeric: tabular-nums; }",
+        ].join("\n"),
+      }),
+    ).toEqual([]);
+    const rule = ".total { font: 600 1rem/1 var(--font-display); font-variant-numeric: tabular-nums; }";
+    expect(checkFigureFace({ [page]: [rule, ".row { gap: 0; }", rule].join("\n") })).toEqual(
+      [1, 3].map(
+        (line) => `${page}:${line}: set a figure in --font-mono; words in --font-display need no tabular-nums.`,
       ),
     );
   });

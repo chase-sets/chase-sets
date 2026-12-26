@@ -313,7 +313,6 @@
   margin: 0;
   font: 600 1.125rem/1.1 var(--font-display);
   letter-spacing: -0.035em;
-  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .dock-actions {

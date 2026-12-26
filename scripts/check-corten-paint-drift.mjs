@@ -214,12 +214,31 @@ export function checkChosenFill(sources) {
   const violations = [];
   for (const [file, source] of Object.entries(sources)) {
     const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
-    for (const [rule, selector, styles] of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      const [, selector, styles] = rule;
       if (!/\[aria-(?:current|pressed|selected)\b/.test(selector) || /\[aria-current="step"\]/.test(selector)) continue;
       const fill = /(?:^|[;\s])background(?:-color)?\s*:\s*var\(--(?:primary|color-primary|color-text|foreground)\)/;
       if (!fill.test(styles)) continue;
-      const line = rules.slice(0, rules.indexOf(rule) + selector.search(/\S/)).split("\n").length;
+      const line = rules.slice(0, rule.index + selector.search(/\S/)).split("\n").length;
       violations.push(`${file}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`);
+    }
+  }
+  return violations;
+}
+
+/**
+ * Digits that line up are figures, and figures have one face. A rule that asks for both the figures
+ * and the headings' face is one of the two: a figure in the wrong face, or words with no digits to line up.
+ */
+export function checkFigureFace(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      const [, selector, styles] = rule;
+      if (!/\btabular-nums\b/.test(styles) || !/var\(--font-display\)/.test(styles)) continue;
+      const line = rules.slice(0, rule.index + selector.search(/\S/)).split("\n").length;
+      violations.push(`${file}:${line}: set a figure in --font-mono; words in --font-display need no tabular-nums.`);
     }
   }
   return violations;
@@ -372,6 +391,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkLocalBadges(styles),
     ...checkLocalChips(styles),
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
+    ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalPhoneSummaries(styles),
   ].sort();
   return {
