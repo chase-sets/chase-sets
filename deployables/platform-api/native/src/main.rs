@@ -1,4 +1,4 @@
-//! The platform API's native host. No deployed image or ingress names it.
+//! The platform API's native host. The platform image holds it, and no chart or ingress starts it.
 
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
 use std::{env, io, process::ExitCode};

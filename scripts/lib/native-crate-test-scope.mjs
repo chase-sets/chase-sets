@@ -20,8 +20,9 @@ import { fileURLToPath } from "node:url";
 const rootDir = fileURLToPath(new URL("../../", import.meta.url));
 
 const crateRoots = ["bounded-contexts", "infrastructure"];
-// No image holds the platform API's native host yet, so nothing else runs its tests. The platform
-// worker's native host is tested where its image is built, and the Corten pilot by a job of its own.
+// The image build compiles the platform API's native host without running its tests, which read the
+// TypeScript it answers for. The platform worker's native host is tested where its image is built, and
+// the Corten pilot by a job of its own.
 const hostCrates = ["deployables/platform-api/native"];
 const skippedDirectories = new Set(["node_modules", "target", "dist", "coverage"]);
 
