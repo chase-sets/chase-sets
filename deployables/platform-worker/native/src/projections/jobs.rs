@@ -101,7 +101,7 @@ jobs! {
     "marketplace.managed-offer-work" => managed_offers::run_work, ManagedOfferWork, FURTHER;
     "marketplace.managed-offer-recovery" => managed_offers::run_recovery, ManagedOfferRecovery;
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
-    "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
+    "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds, FURTHER;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
     "settlement.liability-reconciliation" => liability::run_liability_reconciliation, LiabilityReconciliation;
     "pricing.market-rollups-closer" => market_rollups::run_market_rollups, MarketRollups;

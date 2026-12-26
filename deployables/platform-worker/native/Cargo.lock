@@ -3179,6 +3179,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-clearance-window",
  "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-support-hold-runner",
  "serde_json",
  "tokio",
  "url",

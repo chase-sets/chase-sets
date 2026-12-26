@@ -165,9 +165,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "settlement",
     intervalKey: "spendHoldSweepIntervalMs",
   }),
-  // Settlement: makes a seller's pending proceeds available once their clearance window has passed.
+  // Settlement: makes a seller's pending proceeds available once their clearance window has passed. It waits
+  // while the support hold projection has an event to apply, so it also reads that projection's other sources.
   "settlement.seller-funds-release": Object.freeze({
     targetContextName: "settlement",
+    furtherContextNames: Object.freeze(["payments", "platform-operations"] as const),
     intervalKey: "sellerFundsReleaseIntervalMs",
   }),
   // Settlement: publishes which accounts share a payment instrument or an address.
