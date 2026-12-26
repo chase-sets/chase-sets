@@ -247,7 +247,7 @@ fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Default
 /// the page has no fields to draw and only says the payment is in progress.
 pub fn deferred_checkout(payment: &AccountPayment) -> bool {
     payment.source_context.as_deref() == Some("checkout")
-        && payment.processor_payment_kind == "payment-intent"
+        && payment.processor_payment_kind.as_deref() == Some("payment-intent")
         && payment.processor_client_secret.is_none()
         && payment.saved_checkout_instrument_id.is_none()
 }
