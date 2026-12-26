@@ -1,0 +1,19 @@
+{
+  "dir": "bounded-contexts/channels/features/reconciliation/api/drift-reconciliation-runner",
+  "holds": "Binds the job that compares sellers' TCGplayer listings with what Chase Sets wants of them to the shared runner. It records each run in the connection's history and row, keeps what differs and what is missing for the seller, queues what the seller chose to have sent again, and tells the connection's health whether its Live exports can be used.",
+  "manifest": "a08ea292438393936ebf8ba7ee6335d05c96d8bfef98931865de39e6a08e9aac",
+  "consumers": {
+    "examples/channels_drift_reconciliation_parity.rs": "e18cc80d8335e6e6155dd4e7e8d9c3db7b6b2e0113953421049bd647ab0fb7b9",
+    "src/age.rs": "ca64b2bfe89a864ee911c726276a22c21237418120cd5527db130a6be0c0ccf1",
+    "src/generation.rs": "c31ea9d8a8c1bad03eb994153829a37ad00a541c8d42d6fa5f6c183868fa9dbc",
+    "src/history.rs": "d9b25473d6e5030d058b558d66bf14fc34ccf685fe6a5890f33451fe74ccf255",
+    "src/lib.rs": "a9c7f941733a97f13d4422e3b66db197cb32de0d5699e88427a90fbe691445f0",
+    "src/material.rs": "78bef273652fbbf092a1f22c97af597946dd118f7f240d6a4fafb88148d42bb9",
+    "src/policy.rs": "d153528273e815f5e53880c180a112c2b25755c2623cd0a259ed88ac51b3a69e",
+    "src/postgres.rs": "690d04fb16a3550a424785667bc4e468d4d2711180ef9e02dfc1ce0141a8ceef",
+    "src/postgres/claim.rs": "e0a871b73745d8c36b6b3081d4a8ef22573de0e40bdabd27db6ef1285b3ceadb",
+    "src/postgres/compare.rs": "8a67e04131454a8a317c892a073823d650f40eeb485f9f595381ae41a85c56e5",
+    "src/postgres/evidence.rs": "8c65165c0bd08d596ccb33f820f8472ddd5b99c61e870c7fbee17a976a2b53e1",
+    "src/tests.rs": "a2e21aa836cd737e26122b8a7854a487123ac464aaf11dabafcce07c988e632b"
+  }
+}

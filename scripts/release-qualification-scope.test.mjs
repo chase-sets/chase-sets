@@ -1055,9 +1055,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // admin-web. A seller's listing differences add their rules and their reads, both under
       // features/reconciliation/ and both persistent. The native eBay setup reconciliation runner added its
       // six source and manifest files, and the native GMV and liability reconciliation
-      // runners six each. The script that seeds staging commerce after a deploy is persistent too.
-      discovered: 182,
-      persistentCount: 178,
+      // runners six each. The script that seeds staging commerce after a deploy is persistent too. The
+      // native runner that compares sellers' TCGplayer listings added fourteen, all persistent.
+      discovered: 196,
+      persistentCount: 192,
       ruledCount: 4,
     });
   });

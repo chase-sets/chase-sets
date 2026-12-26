@@ -24,10 +24,10 @@ import { createPrivateKey } from "node:crypto";
  * what allows the worker to delete them and the bucket they are in. Any other that waits
  * on a server outside our databases says that it asks outside. One that looks for
  * something wrong acts only when it finds it, so its pass is then a warning. A long one
- * works through many products or cards one at a time, for seconds where the others take
- * milliseconds. One that keeps its contexts open holds a session on each until its pass
- * ends, where the others that share the projections' admission open one further context
- * at a time. A lane of durable work has its TypeScript runner's name,
+ * works through many products, cards or connections one at a time, for seconds where the
+ * others take milliseconds. One that keeps its contexts open holds a session on each
+ * until its pass ends, where the others that share the projections' admission open one
+ * further context at a time. A lane of durable work has its TypeScript runner's name,
  * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`; one
  * that says `lane` instead has a name of its own and stands in for its workflow's only lane.
  *
@@ -345,6 +345,26 @@ export const NATIVE_JOBS = Object.freeze({
   "channels-order-fulfillment-observations": Object.freeze({
     targetContextName: "channels",
     intervalMs: 60_000,
+  }),
+  // Channels: takes the orders sellers' connectors read from TCGplayer out of the sellers' stock.
+  "channels-tcgplayer-orders": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["inventory", "marketplace"] as const),
+    intervalMs: 60_000,
+    long: true,
+  }),
+  // Channels: works on the TCGplayer Live exports sellers' connectors sent, and on what waits for one.
+  "channels-live-export-snapshots": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["inventory", "marketplace"] as const),
+    intervalMs: 60_000,
+    long: true,
+  }),
+  // Channels: compares what each seller's channel shows with what Chase Sets wants of the listings it put there.
+  "channels-drift-reconciliation": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 60_000,
+    long: true,
   }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({

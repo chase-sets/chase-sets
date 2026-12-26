@@ -385,7 +385,7 @@ async fn stocked(
     full: &Full<'_>,
     line: &Line<'_>,
 ) -> Result<Option<(String, Listed)>, Error> {
-    let Some(target) = sale_target(handler, scope, line, full.ordered_at).await? else {
+    let Ok(target) = sale_target(handler, scope, line.sku, full.ordered_at).await? else {
         return Ok(None);
     };
     let listed = listed_item(handler, scope, &target.listing).await?;

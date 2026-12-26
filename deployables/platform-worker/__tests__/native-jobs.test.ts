@@ -962,6 +962,10 @@ describe("native scheduled jobs", () => {
       EMBEDDING,
       // Each can ask Google about every row of the feed.
       ...GOOGLE_LANES,
+      // Channels', each of which goes through many sellers' connections.
+      "channels-tcgplayer-orders",
+      "channels-live-export-snapshots",
+      "channels-drift-reconciliation",
       // Up to 50 of a seller's cards a pass.
       REMATCH,
       // Asks up to seven providers for their whole lists.

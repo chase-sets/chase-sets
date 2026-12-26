@@ -105,6 +105,7 @@ fn stored(stream: &str, events: &[(&str, Value)]) -> Vec<Stored> {
             head,
             kind: (*kind).into(),
             payload: payload.clone(),
+            recorded: version * 10,
             ours: true,
             tenant: "tnt_1".into(),
             account: "acc_1".into(),
@@ -713,7 +714,7 @@ fn stock_that_already_left_opens_one_restock_decision() {
 
 #[test]
 fn an_item_is_the_sellers_and_its_history_adds_up() {
-    let created = json!({ "itemId": "itm_1", "accountId": "acc_1", "totalQuantity": 5 });
+    let created = json!({ "itemId": "itm_1", "accountId": "acc_1", "totalQuantity": 5, "storageLocationId": "loc_1" });
     let read = |events: &[(&str, Value)]| {
         stock::item(&stored("inventory.item-itm_1", events), "itm_1", "acc_1")
     };
@@ -735,6 +736,7 @@ fn an_item_is_the_sellers_and_its_history_adds_up() {
     let item = Item {
         version: 4,
         total: 3,
+        location: Some("loc_1".into()),
     };
     assert_eq!(
         read(&[opened.clone(), adjust(-2), claimed(json!({})), sold]),
@@ -804,6 +806,7 @@ fn an_items_history_may_carry_a_channels_label_and_a_holds_may_not() {
     let total = Item {
         version: 4,
         total: 3,
+        location: None,
     };
     let total = Ok(Some(total));
     assert_eq!(read(&item), total);
@@ -820,7 +823,7 @@ fn an_items_history_may_carry_a_channels_label_and_a_holds_may_not() {
         for at in [0, 1] {
             let hold = labelled(&hold, at, tenant, "acc_1");
             assert_eq!(stock::hold(&hold, "itm_1", "acc_1"), Err(Stop::Poison));
-            assert_eq!(stock::held(&hold, "itm_1", "acc_1"), Err(Stop::Poison));
+            assert_eq!(stock::active(&hold, "itm_1", "acc_1"), Err(Stop::Poison));
         }
     }
     for tenant in ["tnt_2", "tnt_channels", ""] {
@@ -870,18 +873,31 @@ fn a_hold_counts_until_it_ends_and_an_unaccountable_one_is_refused() {
         )
     };
     let later = "2026-12-01T01:00:00+00:30";
-    for (events, active) in [
-        (vec![checkout()], true),
-        (vec![ordered()], true),
-        (vec![(PLACED, placed(manual.clone()))], true),
-        (vec![checkout(), extended(1, later), converted()], true),
-        (vec![checkout(), converted(), consumed()], false),
-        (vec![checkout(), expired(AT)], false),
-        (vec![ordered(), released("superseded")], false),
+    let order = Some(["ord_1".to_owned(), "rsv_1".to_owned()]);
+    // The id as it is stored.
+    let spaced = Some([" ord_1 ".to_owned(), "rsv_1".to_owned()]);
+    // Active, for the order, and committed when stored as the first, second or
+    // third event.
+    for (events, active, order, since) in [
+        (vec![checkout()], true, None, 10),
+        (vec![ordered()], true, spaced.clone(), 10),
+        (vec![(PLACED, placed(manual.clone()))], true, None, 10),
+        (
+            vec![checkout(), extended(1, later), converted()],
+            true,
+            order.clone(),
+            30,
+        ),
+        (vec![checkout(), converted(), consumed()], false, order, 20),
+        (vec![checkout(), expired(AT)], false, None, 10),
+        (vec![ordered(), released("superseded")], false, spaced, 10),
     ] {
         let held = Held {
+            id: "hld_1".into(),
             quantity: 2,
             active,
+            order,
+            since,
         };
         assert_eq!(fold(&events), Ok(held), "{events:?}");
     }
@@ -924,7 +940,9 @@ fn only_active_holds_with_whole_histories_are_counted() {
         let events = if ended { &events[..] } else { &events[..1] };
         stored(&format!("inventory.hold-{id}"), events)
     };
-    let count = |events: &[Stored]| stock::held(events, "itm_1", "acc_1");
+    let count = |events: &[Stored]| {
+        stock::active(events, "itm_1", "acc_1").and_then(|holds| stock::held(&holds))
+    };
     assert_eq!(count(&[]), Ok(0));
     let events = [hold("a", false), hold("b", true), hold("c", false)].concat();
     assert_eq!(count(&events), Ok(4));
