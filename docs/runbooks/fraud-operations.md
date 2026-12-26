@@ -43,6 +43,13 @@ Operator response:
 
 - For `created` or `updated` disputes, verify whether evidence was submitted or recorded unavailable.
 - If evidence is unavailable, inspect Fulfillment for missing label purchase, missing tracking identifier, untracked letter mail, or projection lag before escalating.
+- When the processor does not answer, is busy or is unavailable, Payments sends the evidence again on every pass for up to an hour after it recorded the dispute; other disputes wait during that time. After an hour, or at once after a refusal or a server error (status 500), only that Payment's stream is blocked in `payments-dispute-evidence-submission` and the [Durable Stream Alert](./projection-operations.md#durable-stream-alert) fires. When the processor answered, the poison event gives its status and code.
+- For such a blocked stream, look at the dispute in the processor's dashboard first, then at the status in the poison event:
+  - The dashboard already shows submitted evidence: retry the blocked stream. When the processor answers status 400 or 500 again, Payments looks the dispute up and records the evidence as submitted, including evidence an operator submitted.
+  - No status, or status 409, 429, 502, 503 or 504: the processor did not answer, was busy or was unavailable for the whole hour. Retry the blocked stream once it is available again. Submit the evidence in the dashboard if the deadline does not allow the wait.
+  - Status 401, 403 or 404: the key is wrong, lacks a permission, or belongs to another account or mode. Fix it, then retry the blocked stream.
+  - Any other status: Stripe can repeat the same answer for at least 24 hours. Submit the evidence in the dashboard, then retry the blocked stream.
+  - The dispute closed and no evidence was submitted: nothing can be sent any more, and a retry blocks the stream again. No money depends on this record. Note it on the incident, and submit evidence by hand for any later dispute on the same Payment, because the blocked stream holds it back too.
 - If the processor dispute is won, confirm Settlement posted the matching dispute release. If it is open or lost, confirm pending holds or clawbacks remain in place.
 
 ## Shipping and Return Evidence
