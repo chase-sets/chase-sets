@@ -456,13 +456,26 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       expect(marketplace.expectedVersions).toEqual([["pause", listingIds[0], expectedVersion]]);
     });
 
-    it("pauses only the listing it planned on, and finishes the round when another change got there first", async () => {
+    it.each([
+      [
+        "another change got there first",
+        () => createEventStoreError("concurrency_conflict", "The Listing changed after the caller decided."),
+        "manual-edit-conflict",
+        [],
+      ],
+      [
+        "Marketplace fails to pause it",
+        () => new Error("synthetic pause failure"),
+        "command-error",
+        [["pricing.repricing.pause-failed", { listingId: "lst_policy_1", errorName: "Error", errorCode: null }]],
+      ],
+    ] as const)("finishes the round for the other listing when %s", async (_case, failure, skipReason, warnings) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const pool = pools.pricing;
       const { listingIds } = await seedRound(pool, { listingPrices: ["8.00", "8.00"], rule: pausingRule });
       await pool.query("DELETE FROM pricing_market_price_estimates");
       const marketplace = reading({}, (listingId) => {
-        if (listingId === listingIds[0])
-          throw createEventStoreError("concurrency_conflict", "The Listing changed after the caller decided.");
+        if (listingId === listingIds[0]) throw failure();
       });
       const traces = await runSignalRound(pool, "evt_paused_by_seller", marketplace);
       expect(marketplace.expectedVersions).toEqual([
@@ -470,9 +483,11 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         ["pause", listingIds[1], 7],
       ]);
       expect(traces).toEqual([
-        { listingId: listingIds[0], outcome: "skipped", skipReason: "manual-edit-conflict" },
+        { listingId: listingIds[0], outcome: "skipped", skipReason },
         { listingId: listingIds[1], outcome: "pause-requested", skipReason: "terminal-pause" },
       ]);
+      expect(warn.mock.calls).toEqual(warnings);
+      warn.mockRestore();
       expect((await pool.query("SELECT listing_id FROM pricing_repricing_policy_listing_pauses")).rows).toEqual([
         { listing_id: listingIds[1] },
       ]);
@@ -820,7 +835,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     },
   );
 
-  it.each(["acquire", "input", "pause", "fact", "unlock", "input-and-unlock"] as const)(
+  it.each(["acquire", "input", "pause-record", "fact", "unlock", "input-and-unlock"] as const)(
     "preserves the error after %s failure and frees the product lease for recovery",
     async (failure) => {
       vi.useFakeTimers({ toFake: ["Date"] });
@@ -840,7 +855,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           },
         },
       });
-      if (failure === "pause") await pool.query("DELETE FROM pricing_market_price_estimates");
+      if (failure === "pause-record") await pool.query("DELETE FROM pricing_market_price_estimates");
       const originalError = new Error(`synthetic ${failure} failure`);
       const cleanupError = new Error("synthetic unlock failure");
       const store = createPostgresEventStore({ pool });
@@ -863,6 +878,8 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
             throw originalError;
           if (failure === "acquire" && sql.includes(`INSERT INTO ${pricingProductRoundLeaseTable}`))
             throw originalError;
+          if (failure === "pause-record" && sql.includes("INSERT INTO pricing_repricing_policy_listing_pauses"))
+            throw originalError;
           if (sql.startsWith(`DELETE FROM ${pricingProductRoundLeaseTable}`)) {
             if (failure === "unlock") throw originalError;
             if (failure === "input-and-unlock") throw cleanupError;
@@ -870,18 +887,12 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           return next();
         }),
       });
-      const failingGateway = {
-        ...gateway(() => "applied"),
-        pauseListing: async () => {
-          throw originalError;
-        },
-      };
       await runtime.enqueueMarketPriceSignal({ ...signal(`evt_synthetic_failure_${failure}`), ...syntheticProduct });
       await expect(
         runtime.processNextEvaluationJob({
           claimOwnerId: "worker:synthetic-failure",
           claimTtlMs: 30_000,
-          marketplaceGatewayForAccount: () => failingGateway,
+          marketplaceGatewayForAccount: () => gateway(() => "applied"),
         }),
       ).rejects.toBe(originalError);
       if (failure === "unlock" || failure === "input-and-unlock") {

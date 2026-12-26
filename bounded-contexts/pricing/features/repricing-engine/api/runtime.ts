@@ -725,11 +725,14 @@ async function executeAdmittedProductRound(
             ),
           });
         } catch (error) {
-          if (!isConcurrencyConflict(error)) throw error;
+          if (error instanceof RowLeaseLostError) throw error;
+          const conflict = isConcurrencyConflict(error);
+          if (!conflict) logListingFailure("pause", entry.listing.listingId, error);
+          // The product's other listings and sellers still get their round.
           outcomesByListingId.set(entry.listing.listingId, {
             listingId: entry.listing.listingId,
-            outcome: "conflict",
-            message: error.message,
+            outcome: conflict ? "conflict" : "error",
+            message: error instanceof Error ? error.message : String(error),
           });
           continue;
         }
@@ -811,7 +814,7 @@ async function executeAdmittedProductRound(
         });
       } catch (error) {
         if (error instanceof RowLeaseLostError) throw error;
-        logResumeFailure("publish", listingId, error);
+        logListingFailure("resume-publish", listingId, error);
         // An applied price stays a change, for the daily budget and the spiral breaker. The listing stays paused and
         // the next round tries again.
         if (outcome === "no_op") {
@@ -829,7 +832,7 @@ async function executeAdmittedProductRound(
         await recordPolicyListingResumed(deps.db, listingId, nowIso);
       } catch (error) {
         if (error instanceof RowLeaseLostError) throw error;
-        logResumeFailure("record", listingId, error);
+        logListingFailure("resume-record", listingId, error);
       }
     }
   }
@@ -874,10 +877,14 @@ async function executeAdmittedProductRound(
         if (repauseCooldownListingIds.has(listing.listingId)) {
           return trace(evaluation, "skipped", "repause-cooldown");
         }
-        if (outcomesByListingId.get(listing.listingId)?.outcome === "conflict") {
-          return trace(evaluation, "skipped", "manual-edit-conflict");
+        switch (outcomesByListingId.get(listing.listingId)?.outcome) {
+          case "conflict":
+            return trace(evaluation, "skipped", "manual-edit-conflict");
+          case "error":
+            return trace(evaluation, "skipped", "command-error");
+          default:
+            return trace(evaluation, "pause-requested", "terminal-pause");
         }
-        return trace(evaluation, "pause-requested", "terminal-pause");
       }
       if (evaluation.action === "notify-only") {
         return trace(evaluation, "notify-only", "terminal-notify-only");
@@ -1222,9 +1229,13 @@ class ProductRoundContendedBeforeEffects extends Error {
   }
 }
 
-/** One listing could not be put back on sale, or it is back on sale and that could not be noted. */
-function logResumeFailure(step: "publish" | "record", listingId: string, error: unknown): void {
-  console.warn(`pricing.repricing.resume-${step}-failed`, {
+/** One listing could not be paused or put back on sale, or it is back on sale and that could not be noted. */
+function logListingFailure(
+  step: "pause" | "resume-publish" | "resume-record",
+  listingId: string,
+  error: unknown,
+): void {
+  console.warn(`pricing.repricing.${step}-failed`, {
     listingId,
     errorName: error instanceof Error ? error.name : "unknown",
     errorCode: (error as Readonly<{ code?: unknown }> | null)?.code ?? null,
