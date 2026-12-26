@@ -271,7 +271,7 @@
         ],
         "transientRecovery": {
           "kinds": "refreshable-catching-up",
-          "behavior": "After a write the admin redirects to the list with the write's receipt in the address, and the list's read sends that receipt. A projection_freshness_timeout answers 503, and reloading the page repeats the same bounded read while the receipt is valid. Filter branches wait on the detail page and Blueprint tables they read."
+          "behavior": "After Create the admin redirects to the list with the write's receipt in the address, and the list's read sends that receipt. A projection_freshness_timeout answers 503, and reloading the page repeats the same bounded read while the receipt is valid. A bulk change redirects with its job instead, and the list is read without a receipt. Filter branches wait on the detail page and Blueprint tables they read."
         }
       },
       "proof": {
