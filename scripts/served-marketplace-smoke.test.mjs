@@ -92,7 +92,18 @@ describe("served marketplace smoke", () => {
   it.each([
     ["an unavailable page", root, [503, page], "Served marketplace root must return 200; got 503."],
     ["a redirected page", root, [302, page, { location: "/x" }], "Served marketplace root must return 200; got 302."],
-    ["an indexable page", root, [200, "<html/>"], "Served marketplace root must render noindex,nofollow metadata."],
+    [
+      "a page without a robots tag",
+      root,
+      [200, "<html/>"],
+      "Served marketplace root must render noindex,nofollow metadata.",
+    ],
+    [
+      "a page open to search engines",
+      root,
+      [200, page.replace("noindex,nofollow", "index,follow")],
+      "Served marketplace root must render noindex,nofollow metadata.",
+    ],
     ["an accepted registration", register, [201, "{}"], `${refused} 201 missing-code.`],
     ["another refusal", register, [403, '{"error":{"code":"other"}}'], `${refused} 403 other.`],
     [
