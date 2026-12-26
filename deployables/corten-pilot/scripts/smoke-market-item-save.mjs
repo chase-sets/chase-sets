@@ -95,10 +95,7 @@ try {
       `it lands on registration, back to the item with the claim (${intent})`,
     );
     const owner = (await ctx.cookies()).find((c) => c.name === "chase_sets_anonymous_saved_lists")?.value;
-    check(
-      Boolean(owner?.startsWith("anon_cmd_")),
-      `the guest's owner is kept in a cookie (${owner?.slice(0, 9)}...)`,
-    );
+    check(Boolean(owner?.startsWith("anon_cmd_")), `the guest's owner is kept in a cookie (${owner?.slice(0, 9)}...)`);
     check(problems.length === 0, `no errors on the pilot's pages (${problems.join("; ")})`);
     await ctx.close();
   }

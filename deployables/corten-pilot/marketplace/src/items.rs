@@ -51,7 +51,7 @@ use crate::{
     category_names::{self, CategoryName, NamedCategory},
     clock::Clock,
     listing, saving, search, selling,
-    text::ItemMsg,
+    text::{ItemMsg, Pilot},
     views, watching,
 };
 
@@ -986,19 +986,23 @@ pub(crate) async fn page(
             }
         }
     } else if let Some(returned) = saving::returned(session, &unwaited, &headers, &raw, "").await {
-        let input = match returned {
+        let (input, lost) = match returned {
             saving::Returned::Added => {
                 return req.redirect(&url::Item { slug: &id, state: address, after: Default::default() });
             }
             saving::Returned::Waiting(kept) if kept.item == item.catalog_item_id => {
                 let options = kept.options;
                 address = Address { listing: None, offer: None, filtered: !options.is_empty(), options, ..address };
-                kept.input
+                (kept.input, false)
             }
-            // Nothing kept to finish: the dialog opens for the product the address names.
-            saving::Returned::Waiting(_) | saving::Returned::Lost => saving::SaveInput::blank(),
+            // Nothing kept to finish: the dialog says so and opens for the product the address names.
+            saving::Returned::Waiting(_) | saving::Returned::Lost => (saving::SaveInput::blank(), true),
         };
-        notice = Some(BuyNotice::SaveOpen { input });
+        notice = Some(if lost {
+            BuyNotice::SaveRefused { message: req.t::<Pilot>().item_saved_lost().to_owned(), input }
+        } else {
+            BuyNotice::SaveOpen { input }
+        });
     }
     let (terms, history) =
         tokio::join!(offer_terms(session, &caller, &item, &address), market_history(&unwaited, &item, &address));

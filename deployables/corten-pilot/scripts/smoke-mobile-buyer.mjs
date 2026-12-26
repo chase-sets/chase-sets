@@ -1168,10 +1168,15 @@ async function guestReturns(page, js, theme) {
       await expect(dialog).toContainText("Charizard · Raw / Near Mint");
       const add = dialog.getByRole("button", { name: "Add Product", exact: true });
       // In front of the buyer: the product, the lists and the button are on the first screen.
-      if (js || name === "search") {
-        await expect(dialog.getByRole("heading")).toBeInViewport({ ratio: 1 });
-        await expect(add).toBeInViewport({ ratio: 1 });
-      }
+      await expect(dialog.getByRole("heading")).toBeInViewport({ ratio: 1 });
+      await expect(add).toBeInViewport({ ratio: 1 });
+      assert(
+        await add.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        }),
+        `${name}${size} guest return: something covers Add Product`,
+      );
       await capture(page, `guest-return-${name}${size}`, theme, js);
     }
     if (js) await auditPanel(page, dialog, `Guest return ${name}`, theme);

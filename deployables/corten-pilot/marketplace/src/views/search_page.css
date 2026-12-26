@@ -9,6 +9,7 @@
 .page > dialog[open]:not(:modal) {
   position: static;
   margin-inline: auto;
+  border-radius: var(--radius-lg);
 }
 .muted {
   margin: 0;
