@@ -24,7 +24,8 @@ type Calls = Arc<Mutex<Vec<(String, HeaderMap)>>>;
 
 /// Pricing's public market pages: `twilight` has a last sale and asks, and a revised display
 /// policy's `s-maxage` (an hour), `charizard` a series in two currencies and no cache header,
-/// `down` fails, anything else is not found.
+/// `lugia` asks in two currencies, `pikachu` nothing for sale, `down` fails, anything else is not
+/// found.
 async fn pricing(State(calls): State<Calls>, uri: Uri, headers: HeaderMap, body: Bytes) -> Response {
     calls.lock().unwrap().push((uri.path().to_owned(), headers.clone()));
     if uri.path() == "/api/marketplace/items" {
@@ -95,6 +96,20 @@ async fn pricing(State(calls): State<Calls>, uri: Uri, headers: HeaderMap, body:
             "aggregates": [aggregate("USD", "395.00", Some("390.00"), 3, "0.4567"), aggregate("CAD", "520.00", None, 1, "0.1000")],
             "marketState": { "day": "2026-10-26", "activeListingCount": 0, "minAskAmount": null, "openOfferCount": 0, "maxBidAmount": null, "spreadAmount": null },
             "liveAsks": [], "unpricedBuyableListingCount": 1,
+        }))
+        .into_response(),
+        "/api/marketplace/public/market-pages/lugia" => Json(json!({
+            "catalogItemId": "cat_lugia", "title": "Lugia", "subtitle": null, "slug": "lugia", "productId": "p", "series": [], "aggregates": [],
+            "liveAsks": [
+                { "currencyCode": "CAD", "minAskAmount": "18.00", "buyableListingCount": 1 },
+                { "currencyCode": "USD", "minAskAmount": "12.50", "buyableListingCount": 2 },
+            ],
+            "unpricedBuyableListingCount": 1,
+        }))
+        .into_response(),
+        "/api/marketplace/public/market-pages/pikachu" => Json(json!({
+            "catalogItemId": "cat_pikachu", "title": "Pikachu", "subtitle": null, "slug": "pikachu", "productId": "p", "series": [], "aggregates": [],
+            "liveAsks": [], "unpricedBuyableListingCount": 0,
         }))
         .into_response(),
         "/api/marketplace/public/market-pages/down" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -566,6 +581,21 @@ async fn each_currency_has_its_chart_and_stats_and_a_single_day_is_not_a_trend()
     assert_eq!(page.matches("Price unavailable").count(), 1, "{page}");
     // No priced listing: no structured data.
     assert!(!page.contains("application/ld+json"), "{page}");
+}
+
+#[tokio::test]
+async fn each_currency_has_its_own_lowest_ask_and_nothing_for_sale_is_not_a_missing_price() {
+    let site = Site::new(true, "https://chasesets.com").await;
+    let (status, _, page) = site.get("/market/lugia", None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page.matches("Starting at ").count(), 2, "one for each currency: {page}");
+    assert!(page.contains("Starting at $12.50") && page.contains("Starting at CA$18.00"), "{page}");
+    assert!(!page.contains("Price unavailable") && !page.contains("No live asks"), "{page}");
+
+    let (status, _, page) = site.get("/market/pikachu", None).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page.matches("No live asks").count(), 1, "{page}");
+    assert!(!page.contains("Starting at ") && !page.contains("Price unavailable"), "{page}");
 }
 
 #[tokio::test]

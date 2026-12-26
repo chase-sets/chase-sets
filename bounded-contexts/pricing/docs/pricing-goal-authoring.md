@@ -137,9 +137,9 @@ Proof: [Step 9 — Prove every registered Forecast Kind through the Conformance 
 
 The test-only `fixture-flat-offset` goal is registered through the same registry
 port used by the real composition. The Pricing Health surface ([#7709 Compare goals on a Pricing Health surface with a verdict](https://github.com/chase-sets/chase-sets/issues/7709))
-renders it in the registry-driven picker and comparison without a surface edit.
+offers it among its goals and compares it without an edit to either read.
 
-Proof: [Step 10 — Show the fixture goal in Pricing Health picker and comparison](../tests/conformance/fixture-goal-pricing-health.db.test.tsx)
+Proof: [Step 10 — Show the fixture goal in Pricing Health picker and comparison](../tests/conformance/fixture-goal-pricing-health.db.test.ts)
 
 ### Step 11 — Project the fixture goal's incumbent and shadow traces to the Forecast Ledger
 
@@ -172,12 +172,13 @@ declarations to name exactly the registered versions.
 
 ## Before a goal reaches sellers
 
-The seller-facing goal label is copy, not engine code. Add it to
-`repricingGoalLabel` in `features/repricing-policies/ui/policy-copy.ts` and to
-the locale catalogue. `features/repricing-policies/ui/policy-controls.test.ts`
-fails a registered goal whose label is its id. The fixture goal is never shown
-to sellers, so its end-to-end test does not cover this step. The Pricing
-Health surface is proved by Step 10 above; the fixture remains test-only.
+The seller-facing goal label is copy, not engine code. Add it to the locale
+catalogue, once for a policy's rules and once for Pricing Health, and to `goal`
+in the marketplace's `views/repricing_page.rs`.
+`features/repricing-policies/tests/seller-words.test.ts` fails a registered goal
+without both strings. The fixture goal is never shown to sellers, so its
+end-to-end test does not cover this step. The Pricing Health data is proved by
+Step 10 above; the fixture remains test-only.
 
 ## Other registries in the kit
 

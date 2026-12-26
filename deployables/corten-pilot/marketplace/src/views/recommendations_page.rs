@@ -275,7 +275,7 @@ fn Row<'a>(
     field: FieldName<String>,
     price: FieldName<String>,
 ) -> impl Render {
-    let title = row.catalog_item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
+    let title = row.catalog_item_title.as_deref().unwrap_or(t.activity_listing_unnamed());
     let cur = row.market_currency.as_str();
     let done = row.settled();
     let gone = row.catalog_item_status.as_deref().is_some_and(|status| status != "active");

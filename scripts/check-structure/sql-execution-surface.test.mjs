@@ -1024,8 +1024,8 @@ describe("repository-wide SQL execution partition", () => {
         "bounded-contexts/channels/features/credentials/domain/contracts.ts",
         "bounded-contexts/channels/features/credentials/read-model/schema.ts",
         "infrastructure/platform-runtime/secret-envelope.ts",
-        "bounded-contexts/pricing/features/repricing-policies/ui/policy-controls.ts",
-        "bounded-contexts/pricing/features/repricing-policies/ui/presets.ts",
+        "bounded-contexts/pricing/features/repricing-policies/domain/authoring-intent.ts",
+        "bounded-contexts/pricing/features/repricing-policies/domain/domain.ts",
       ]),
     );
     expect(partition.sqlExecuting).toContain("bounded-contexts/channels/features/reconciliation/read-model/detail.ts");

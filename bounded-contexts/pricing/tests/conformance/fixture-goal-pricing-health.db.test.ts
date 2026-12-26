@@ -1,6 +1,4 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   closeMultiContextTestPools,
@@ -10,7 +8,6 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../index";
-import { GoalComparison, GoalPicker } from "../../features/pricing-health/ui/goal-comparison";
 import { dryRunBody, dryRunContext } from "../../features/repricing-engine/tests/dry-run-fixture";
 import {
   comparisonAccountId,
@@ -96,24 +93,11 @@ describeDb("the fixture goal reaches the real Pricing Health registry surface", 
         expect.objectContaining({ goalId: fixtureFlatOffsetGoal.id, goalVersion: fixtureFlatOffsetGoal.version }),
       ]),
     );
-    const picker = renderToStaticMarkup(createElement(GoalPicker, { goals: data!.goals! }));
-    expect(picker).toContain("pricing-health-goal-picker");
-    expect(picker).toContain("fixture-flat-offset");
-
     const runs = await services.health.compare(comparisonAccountId, comparisonPolicyId, dryRunContext);
     expect(runs).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ goalId: fixtureFlatOffsetGoal.id, goalVersion: fixtureFlatOffsetGoal.version }),
       ]),
     );
-    const comparison = renderToStaticMarkup(
-      createElement(GoalComparison, {
-        branch: "comparison",
-        candidates: data?.comparison ?? [],
-        recommendation: { kind: "compare-goals" },
-        goals: data!.goals!,
-      }),
-    );
-    expect(comparison).toContain("pricing-health-goal-comparison");
   });
 });

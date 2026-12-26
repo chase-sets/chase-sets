@@ -1,5 +1,3 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { t } from "@chase-sets/localization";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -17,15 +15,13 @@ import { createRepricingDryRunRoutes } from "../../repricing-engine/api/dry-run-
 import type { RepricingDryRun } from "../../repricing-engine/api/dry-run";
 import type { RepricingPolicyListingTrace } from "../../repricing-engine/domain/fact";
 import { dryRunBody, dryRunContext, seedDryRunListings } from "../../repricing-engine/tests/dry-run-fixture";
-import { DryRunResult } from "../ui/dry-run-result";
-import { repricingClampCopyKeys } from "../ui/activity-copy";
 import { economicsNeverResolved } from "../../repricing-engine/tests/round-capture-fixture";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required.");
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 
-describeDb("integrated 10k rendering", () => {
+describeDb("integrated 10k dry run", () => {
   let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["pricing"], "dry_run_render_7915");
@@ -37,7 +33,7 @@ describeDb("integrated 10k rendering", () => {
   afterAll(async () => {
     await closeMultiContextTestPools(pools);
   });
-  it("renders real handler totals, nonzero clamp/tolerance/bucket SQL counts and advancing bounded samples", async () => {
+  it("returns real handler totals, nonzero clamp/tolerance/bucket SQL counts and advancing bounded samples", async () => {
     const db = pools.pricing;
     await seedDryRunListings(db, 10_000, 1_200);
     await db.query("UPDATE pricing_market_listing_inputs SET quantity_cap = right(listing_id, 4)::integer % 4 + 1");
@@ -135,17 +131,5 @@ describeDb("integrated 10k rendering", () => {
     expect(second).toHaveLength(100);
     expect(second[0]!.listingId > first.at(-1)!.listingId).toBe(true);
     expect(new Set([...first, ...second].map((trace) => trace.listingId)).size).toBe(200);
-    const html = renderToStaticMarkup(<DryRunResult run={run} traces={first} onNext={() => undefined} />);
-    expect(html).toContain("over 10,000 listings");
-    expect(html).toMatch(/Listings checked[\s\S]*?>10,000</);
-    expect(html).toMatch(/Changes too small to make[\s\S]*?>2,500</);
-    for (const key of ["floor", "ceiling", "maxMove"] as const) {
-      expect(html).toContain(`${t(repricingClampCopyKeys[key])}</dt><dd`);
-      expect(html).toMatch(new RegExp(`${t(repricingClampCopyKeys[key])}</dt><dd[^>]*>2,500</dd>`));
-    }
-    expect(html).toContain("Next 100 results");
-    for (const bucket of buckets) expect(html).toContain(new Intl.NumberFormat("en").format(bucket.count));
-    expect(html).toContain(first[0]!.listingId);
-    expect(html).not.toContain(second[0]!.listingId);
   });
 });
