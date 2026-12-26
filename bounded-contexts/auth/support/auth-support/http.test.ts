@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appendAccountSelectionCookie, appendSessionCookie, clearAccountSelectionCookie, readCookie } from "./http";
+import {
+  appendAccountSelectionCookie,
+  appendSessionCookie,
+  clearAccountSelectionCookie,
+  clearGuestCheckoutCookie,
+  clearSessionCookie,
+  readCookie,
+} from "./http";
 
 function setCookieHeaders(write: (headers: Headers, request?: Request) => void) {
   return [
@@ -43,6 +50,11 @@ describe("auth cookie headers", () => {
       ["chase_sets_session=ses%20a%3Bb; Path=/; HttpOnly; SameSite=Lax; Max-Age=3601"],
       ["chase_sets_session=ses%20a%3Bb; Path=/; HttpOnly; SameSite=Lax; Max-Age=3601"],
     ]);
+    expect(setCookieHeaders((headers, request) => clearSessionCookie(headers, request))).toEqual([
+      ["chase_sets_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"],
+      ["chase_sets_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"],
+      ["chase_sets_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"],
+    ]);
   });
 
   it("writes the exact account selection Set-Cookie headers", () => {
@@ -59,6 +71,14 @@ describe("auth cookie headers", () => {
       ["chase_sets_account_selection=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"],
       ["chase_sets_account_selection=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"],
       ["chase_sets_account_selection=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"],
+    ]);
+  });
+
+  it("writes the exact guest checkout clearing Set-Cookie header", () => {
+    expect(setCookieHeaders((headers, request) => clearGuestCheckoutCookie(headers, request))).toEqual([
+      ["chase_sets_guest_checkout=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure"],
+      ["chase_sets_guest_checkout=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"],
+      ["chase_sets_guest_checkout=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"],
     ]);
   });
 });

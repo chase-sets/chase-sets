@@ -1,4 +1,4 @@
-import { parseCookieHeader } from "@chase-sets/auth-context";
+import { AUTH_GUEST_CHECKOUT_COOKIE_NAME, parseCookieHeader } from "@chase-sets/auth-context";
 import { serializeCookie } from "@chase-sets/http/cookies";
 import { AUTH_ACCOUNT_SELECTION_COOKIE_NAME, AUTH_SESSION_COOKIE_NAME } from "../request-support/cookies";
 
@@ -44,6 +44,14 @@ export function appendSessionCookie(headers: Headers, sessionToken: string, expi
   });
 }
 
+/** The Corten apps clear this cookie on sign-out; the privacy policy's evidence cites this one. */
+export function clearSessionCookie(headers: Headers, request?: Request) {
+  appendCookie(headers, AUTH_SESSION_COOKIE_NAME, "", {
+    request,
+    maxAgeSeconds: 0,
+  });
+}
+
 export function appendAccountSelectionCookie(
   headers: Headers,
   selectionToken: string,
@@ -58,6 +66,14 @@ export function appendAccountSelectionCookie(
 
 export function clearAccountSelectionCookie(headers: Headers, request?: Request) {
   appendCookie(headers, AUTH_ACCOUNT_SELECTION_COOKIE_NAME, "", {
+    request,
+    maxAgeSeconds: 0,
+  });
+}
+
+/** The Corten marketplace clears this cookie on a claim or sign-out; the privacy policy's evidence cites this one. */
+export function clearGuestCheckoutCookie(headers: Headers, request?: Request) {
+  appendCookie(headers, AUTH_GUEST_CHECKOUT_COOKIE_NAME, "", {
     request,
     maxAgeSeconds: 0,
   });
