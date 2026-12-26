@@ -1807,11 +1807,6 @@ describe("checkout session routes", () => {
         calculatedPreview: readyBuyNowSupplyPreview(),
         body: { fulfillmentPreviewSnapshot: callerSnapshot },
       },
-      {
-        rejection: "a supplied snapshot with review input and no revision",
-        calculatedPreview: readyBuyNowSupplyPreview(),
-        body: { fulfillmentPreviewSnapshot: callerSnapshot, shippingOption: "standard" },
-      },
     ])("rejects $rejection without recording a preview", async ({ calculatedPreview, body }) => {
       mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(calculatedPreview);
       const services = createServices();
@@ -1826,6 +1821,49 @@ describe("checkout session routes", () => {
         },
       });
       expect(services.recordFulfillmentPreview).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { field: "fulfillmentPreviewSnapshot", revision: undefined },
+      { field: "fulfillmentPreviewSnapshot", revision: "ordering_rev_calculated" },
+      { field: "fulfillmentPreview", revision: undefined },
+    ])(
+      "records Ordering's preview, not the $field a caller posts (revision $revision)",
+      async ({ field, revision }) => {
+        const calculatedPreview = { ...readyBuyNowSupplyPreview(), revision: "ordering_rev_calculated" };
+        mockPreviewCheckoutFulfillmentThroughOrdering.mockResolvedValue(calculatedPreview);
+        const services = createServices();
+
+        const response = await postFulfillmentPreview(services, {
+          [field]: callerSnapshot,
+          fulfillmentPreviewRevision: revision,
+          shippingOption: "standard",
+        });
+
+        expect(response.status).toBe(200);
+        expect(services.recordFulfillmentPreview).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            fulfillmentPreviewRevision: "ordering_rev_calculated",
+            fulfillmentPreviewSnapshot: calculatedPreview,
+          }),
+          expect.any(Object),
+        );
+      },
+    );
+
+    it("records no preview lines when a caller posts a preview with only its revision", async () => {
+      const services = createServices();
+
+      const response = await postFulfillmentPreview(services, {
+        fulfillmentPreviewSnapshot: callerSnapshot,
+        fulfillmentPreviewRevision: callerSnapshot.revision,
+      });
+
+      expect(response.status).toBe(200);
+      expect(services.recordFulfillmentPreview).toHaveBeenCalledExactlyOnceWith(
+        { sessionId: "chk_1", accountId: "acc_buyer", fulfillmentPreviewRevision: "caller_snapshot_rev" },
+        expect.any(Object),
+      );
     });
 
     it("does not calculate a preview from stored session inputs when no review input or revision is posted", async () => {
