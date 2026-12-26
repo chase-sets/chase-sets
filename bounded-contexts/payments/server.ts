@@ -25,7 +25,6 @@ export type {
   MarketplaceCheckoutFeePaymentMethodCategory,
   MarketplaceCheckoutFeeQuote,
 } from "./features/payments/api/marketplace-checkout-fee-policy";
-export type { PaymentsSavedCheckoutInstrument } from "./client";
 export type { PaymentsServices } from "./support/runtime-support/services";
 export type {
   PaymentProcessorGateway,
