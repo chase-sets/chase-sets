@@ -51,12 +51,22 @@ pub struct Rule {
     pub waits: Waits,
 }
 
+/// Requests the TypeScript API goes on answering although a rule of their own mount matches them:
+/// `/payouts/forecast` beside `/payouts/{id}`.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Relayed {
+    pub method: Method,
+    pub path: &'static str,
+}
+
 /// The routes one bounded context moves together, and the projections behind its reads.
 #[derive(Debug)]
 pub struct Mount {
     /// As `PLATFORM_API_NATIVE_CONTEXTS` names it.
     pub name: &'static str,
     pub rules: &'static [Rule],
+    /// These win over every rule. A request that no rule matches needs no entry.
+    pub relayed: &'static [Relayed],
     pub projections: &'static [Projection],
 }
 

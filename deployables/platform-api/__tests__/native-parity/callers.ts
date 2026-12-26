@@ -3,7 +3,9 @@ import { module as authModule } from "@chase-sets/auth";
 import {
   AUTH_GUEST_CHECKOUT_COOKIE_NAME,
   AUTH_SESSION_COOKIE_NAME,
+  resolveAgentOAuthScopedPermissions,
   resolveRolePermissions,
+  type PermissionKey,
 } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -18,22 +20,38 @@ export const accounts = {
   stranger: id("acc", 2),
   recovery: id("acc", 3),
   suspended: id("acc", 4),
+  platform: id("acc", 5),
 } as const;
 
 type Headers = Readonly<Record<string, string>>;
-/** What a caller may do, and so what a route that needs a signed-in caller answers it. */
-type Standing = "allowed" | "forbidden" | "nobody";
-export type Caller = Readonly<{ headers: Headers; standing: Standing }>;
+/** `may` holds the caller's permissions. It is null where the API sees nobody. */
+export type Caller = Readonly<{ headers: Headers; may: readonly string[] | null }>;
+
+/** What opens a route: a permission, any one of several, only being known, or nothing at all. */
+export type Needs = PermissionKey | readonly PermissionKey[] | "a caller" | "nothing";
+
+/** What a caller who may not use a route is answered, or null for one who may. */
+export function refusal({ may }: Caller, needs: Needs): 401 | 403 | null {
+  if (needs === "nothing") return null;
+  if (may === null) return 401;
+  if (needs === "a caller") return null;
+  return [needs].flat().some((permission) => may.includes(permission)) ? null : 403;
+}
 
 const callerNames = [
   "owner",
   "owner by bearer",
   "owner beside cookies nobody can decode",
+  "manager",
+  "fulfillment member",
   "viewer",
   "stranger",
   "recovery",
+  "platform admin",
   "agent",
+  "agent of payouts only",
   "agent of the catalog only",
+  "platform admin's agent of the catalog only",
   "checkout guest",
   "nobody",
   "session behind an empty one",
@@ -87,6 +105,9 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
     [4, accounts.recovery, "owner"],
     [5, accounts.suspended, "owner"],
     [6, accounts.owner, "owner"],
+    [7, accounts.owner, "manager"],
+    [8, accounts.owner, "fulfillment"],
+    [9, accounts.platform, "platform-admin"],
   ] as const;
   for (const [n, account, role] of members) {
     await insert(auth, "auth_identity_user_memberships", {
@@ -133,6 +154,10 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
     });
     return { sessionId, secret, headers: { cookie: `${AUTH_SESSION_COOKIE_NAME}=${secret}` } };
   };
+  const member = async (user: number, headers?: Headers): Promise<Caller> => ({
+    headers: headers ?? (await session(user)).headers,
+    may: resolveRolePermissions(members[user - 1]![2]),
+  });
 
   const owner = await session(1);
   const revoked = await session(1);
@@ -155,21 +180,26 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
   });
 
   let grants = 0;
-  const agent = async (scopes: readonly string[]) => {
+  /** An agent that acts for a member, and may do no more than its scopes and the member may. */
+  const agent = async (scopes: readonly string[], user = 1): Promise<Caller> => {
+    const [, account, role] = members[user - 1]!;
     const secret = token("ucp_at_");
     await insert(identity, "identity_linked_platform_authorizations", {
       authorization_id: id("upa", ++grants),
       platform_profile_url: "https://agent.example.test/profile",
       client_id: "parity-agent",
-      user_id: id("usr", 1),
-      account_id: accounts.owner,
+      user_id: id("usr", user),
+      account_id: account,
       scopes,
       status: "active",
       access_token_hash: hashed(secret),
       access_token_expires_at: inAnHour,
       granted_at: "2026-12-01T00:00:00.000Z",
     });
-    return { authorization: `Bearer ${secret}` };
+    return {
+      headers: { authorization: `Bearer ${secret}` },
+      may: resolveAgentOAuthScopedPermissions(scopes, resolveRolePermissions(role)),
+    };
   };
   const guest = token("guest_");
   await insert(auth, "identity_guest_checkout_tokens", {
@@ -179,21 +209,27 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
     expires_at: inAnHour,
   });
 
-  const allowed = (headers: Headers): Caller => ({ headers, standing: "allowed" });
-  const forbidden = (headers: Headers): Caller => ({ headers, standing: "forbidden" });
-  const nobody = (headers: Headers = {}): Caller => ({ headers, standing: "nobody" });
+  const nobody = (headers: Headers = {}): Caller => ({ headers, may: null });
   const callers: Record<CallerName, Caller> = {
-    owner: allowed(owner.headers),
-    "owner by bearer": allowed({ authorization: `Bearer ${owner.secret}` }),
-    "owner beside cookies nobody can decode": allowed({
+    owner: await member(1, owner.headers),
+    "owner by bearer": await member(1, { authorization: `Bearer ${owner.secret}` }),
+    "owner beside cookies nobody can decode": await member(1, {
       cookie: `theme=%zz; ${owner.headers.cookie}; ${AUTH_SESSION_COOKIE_NAME}=%E0%A4; theme`,
     }),
-    viewer: allowed((await session(2)).headers),
-    stranger: allowed((await session(3)).headers),
-    recovery: allowed((await session(4)).headers),
-    agent: allowed(await agent(["account:read"])),
-    "agent of the catalog only": forbidden(await agent(["catalog:read"])),
-    "checkout guest": forbidden({ cookie: `${AUTH_GUEST_CHECKOUT_COOKIE_NAME}=${guest}` }),
+    manager: await member(7),
+    "fulfillment member": await member(8),
+    viewer: await member(2),
+    stranger: await member(3),
+    recovery: await member(4),
+    "platform admin": await member(9),
+    agent: await agent(["account:read"]),
+    "agent of payouts only": await agent(["payouts:read"]),
+    "agent of the catalog only": await agent(["catalog:read"]),
+    "platform admin's agent of the catalog only": await agent(["catalog:read"], 9),
+    "checkout guest": {
+      headers: { cookie: `${AUTH_GUEST_CHECKOUT_COOKIE_NAME}=${guest}` },
+      may: ["guest-checkout.manage"],
+    },
     nobody: nobody(),
     "session behind an empty one": nobody({ cookie: `${owner.headers.cookie}; ${AUTH_SESSION_COOKIE_NAME}` }),
     "unknown session": nobody({ cookie: `${AUTH_SESSION_COOKIE_NAME}=${token("session_")}` }),

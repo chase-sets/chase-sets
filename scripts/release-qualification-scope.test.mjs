@@ -1060,8 +1060,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // The restock recovery browser seed left with the React page it was for.
       // So did the React panel that listed a channel's differences, under features/reconciliation/.
       // The script that ends the staging advisory's scenario seed is persistent too.
-      discovered: 195,
-      persistentCount: 191,
+      // So is the native read of the wallet adjustment reconciliation report.
+      discovered: 196,
+      persistentCount: 192,
       ruledCount: 4,
     });
   });
