@@ -12,6 +12,7 @@ use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
     heading::{Eyebrow, HeadRow, HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
 };
 
 use crate::{
@@ -80,24 +81,32 @@ fn TermsCompare<'a>(t: Com, title: &'a str, left: &'a str, right: &'a str, rows:
         <section class={Part}>
             <h3 class={SubTitle {}}>{title}</h3>
             <div class={crate::views::TableSheet::FRAMED}>
-                <table class={Table}>
-                    <thead>
-                        <tr>
-                            <th scope="col">{t.ct_term()}</th>
-                            <th scope="col">{left}</th>
-                            <th scope="col">{right}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        for (label, a, b) in rows {
+                <KitTable layout={TableLayout::Stack}>
+                    <table aria-label={title}>
+                        <thead>
                             <tr>
-                                <th scope="row">{label}</th>
-                                <td class={Words}>{a}</td>
-                                <td class={Words}>{b}</td>
+                                <th scope="col">{t.ct_term()}</th>
+                                <th scope="col">{left}</th>
+                                <th scope="col">{right}</th>
                             </tr>
-                        }
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            for (label, a, b) in rows {
+                                <tr>
+                                    <th scope="row">{label}</th>
+                                    <td class={Words}>
+                                        <CellLabel>{left}</CellLabel>
+                                        {a}
+                                    </td>
+                                    <td class={Words}>
+                                        <CellLabel>{right}</CellLabel>
+                                        {b}
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </KitTable>
             </div>
         </section>
     }

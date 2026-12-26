@@ -266,7 +266,10 @@ export function checkLocalEyebrows(sources) {
 // Checkout's way back can also let go of the stock it holds, so there it is a button.
 const ownWayBack = new Set(["deployables/corten-pilot/marketplace/src/views/checkout_page.rs"]);
 
-/** The way back is the first line of a page's head and looks the same on every page. */
+/**
+ * The way back is the first line of a page's head and looks the same on every page. Where going back is the
+ * next thing to do, it is the page's primary button.
+ */
 export function checkWayBack(styles, views) {
   const violations = [];
   for (const [file, source] of Object.entries(styles)) {
@@ -280,7 +283,7 @@ export function checkWayBack(styles, views) {
   for (const [file, source] of Object.entries(views)) {
     if (ownWayBack.has(file)) continue;
     for (const head of source.matchAll(/<header\b[\s\S]*?<\/header>/g)) {
-      for (const link of head[0].matchAll(/<a\b[^>]*>\s*\{[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b/g)) {
+      for (const link of head[0].matchAll(/<a\b(?![^>]*primary\(\))[^>]*>\s*\{[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b/g)) {
         const line = source.slice(0, head.index + link.index).split("\n").length;
         violations.push(`${file}:${line}: put the way back first in the head with platform::heading::BackLink.`);
       }

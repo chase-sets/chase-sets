@@ -283,7 +283,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
     let total = estimated(t, screen.payout_cents());
     let blocked = screen.recovery.is_some() || screen.attempt.is_some();
     // While something else has to happen first, that step leads and this button is not filled.
-    let confirm = || if blocked { outline() } else { primary() };
+    let confirm = move || if blocked { outline() } else { primary() };
     let quantity: u64 = screen.lines.iter().map(|l| l.quantity).sum();
     let count = t.signed_summary_count(quantity).to_string();
     let back = url::SellList::PATH;
@@ -870,23 +870,22 @@ pub fn SellConfirmationPage<'a>(
     html! {
         <header class={(HeadRow {}, Header)}>
             <div class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.signed_eyebrow()}</p>
+                if sold || listed {
+                    <BackLink href={url::SellList::PATH} label={t.signed_back_to_sell_list()} />
+                } else {
+                    <p class={Eyebrow {}}>{t.signed_eyebrow()}</p>
+                }
                 <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </div>
-            <p class={Row}>
-                // Where what was confirmed goes on: a sale, else a listing, else the list it came from.
-                if sold {
-                    <a class={primary()} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
-                } else if listed {
-                    <a class={primary()} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
-                }
-                if sold || listed {
-                    <a class={outline()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
-                } else {
-                    <a class={primary()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
-                }
-            </p>
+            // Where what was confirmed goes on: a sale, else a listing, else the list it came from.
+            if sold {
+                <a class={primary()} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
+            } else if listed {
+                <a class={primary()} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
+            } else {
+                <a class={primary()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+            }
         </header>
         <div class={Layout}>
             <div class={Main}>
