@@ -219,6 +219,21 @@ async fn a_handler_gets_the_request_and_its_answer_names_what_it_stored() {
     assert_eq!(headers, ["content-type: application/json"]);
 }
 
+/// The TypeScript API compresses nothing, so moving a route here changes nothing about its answer.
+#[tokio::test]
+async fn an_answer_is_sent_uncompressed_to_a_caller_that_would_take_it_compressed() {
+    let host = host().await;
+    let id = "svl_".repeat(1024);
+    let get = request(
+        &format!("GET /api/lists/{id}"),
+        &["accept-encoding: br, gzip, zstd"],
+        "",
+    );
+    let (status, headers, body) = ask(host, get, &["content-encoding"]).await;
+    assert_eq!((status, headers.len()), (200, 0), "{headers:?}");
+    assert_eq!(body, format!(r#"{{"listId":"{id}"}}"#));
+}
+
 #[tokio::test]
 async fn nobody_reaches_a_handler_who_may_not() {
     let host = host().await;
