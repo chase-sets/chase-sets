@@ -27,7 +27,7 @@ async function sendShipmentAction(
     case "complete-packing":
       return api.packShipment(shipmentId, { packageCount: 1 }, mutationAttemptId);
     case "buy-label":
-      return api.purchaseUspsLabel(shipmentId, { serviceLevel: "USPS_GROUND_ADVANTAGE" }, mutationAttemptId);
+      return api.purchaseUspsLabel(shipmentId, {}, mutationAttemptId);
     case "void-label":
       return api.voidLabel(shipmentId, mutationAttemptId);
     case "cancel-shipment":
