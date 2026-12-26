@@ -487,6 +487,24 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     expect(await paid(seller.sellerAccountId)).toEqual([501, null, null]);
     await refund("effect-applied");
     expect(await paid(seller.sellerAccountId)).toEqual([501, "none", null]);
+
+    // Until a purchase is over, a label may stand for the order, so it is never "none".
+    const asked4 = { connectionId: "conn_1", providerKey: "tcgplayer", externalOrderReference: "order-4" };
+    const open = channelFulfillmentRecordId({ ...asked4, accountId: seller.sellerAccountId });
+    await buy(open, "production", { batch: "batch_db_3", orders: [open], amountCents: 520 }, false);
+    const answers: Record<string, unknown> = {};
+    for (const status of ["reserved", "invoking", "ambiguous", "provider-succeeded", "failed-safe"]) {
+      await pool.query("UPDATE fulfillment_postage_label_operations SET status=$2 WHERE subject_id=$1", [open, status]);
+      const read = { tenantId: seller.tenantId, accountId: seller.sellerAccountId, orders: [asked4] };
+      [answers[status]] = await readOrderPostage(pool, read);
+    }
+    expect(answers).toEqual({
+      reserved: null,
+      invoking: null,
+      ambiguous: null,
+      "provider-succeeded": null,
+      "failed-safe": "none",
+    });
   });
 
   describe("voiding the label", () => {

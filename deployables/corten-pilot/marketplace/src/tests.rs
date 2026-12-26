@@ -12231,7 +12231,7 @@ async fn what_sales_earned_leads_with_the_total_and_names_every_missing_part() {
         "42 sales are left out",
         "1 has no order total we can use",
         "1 is missing refund details",
-        "41 have no label bought here",
+        "41 are missing their postage cost",
         "1 has a card whose cost isn&#39;t known here",
         "Order SHOP-1 TCGplayer, Dec 12, 2026, items: 2 Earned $6.69",
         "Order 11-22222-33333 eBay, Dec 12, 2026, items: 2 Lost $14.81 Estimate",

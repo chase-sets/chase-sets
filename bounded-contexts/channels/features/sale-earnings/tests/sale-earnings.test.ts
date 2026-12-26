@@ -398,6 +398,21 @@ describe("the stamped letter cost", () => {
     expect(await store.readAll()).toHaveLength(0);
   });
 
+  it.each([
+    ["another account's", "channels.stamp-cost.set", 78, "acc_2"],
+    ["another kind of", "channels.stamp-cost.other", 78, "acc_1"],
+    ["an unreadable", "channels.stamp-cost.set", "78", "acc_1"],
+  ])("never uses %s saved figure", async (_, eventType, cents, forAccountId) => {
+    const { store, costs } = setup();
+    await store.appendToStream({
+      streamId: "channels.stamp-cost-acc_1",
+      expectedVersion: "any",
+      context: { tenantId: "tnt_1", audit: { performedByUserId: "usr_1", forAccountId } } as never,
+      events: [{ eventType, payload: { cents } }],
+    });
+    await expect(costs.read("acc_1")).rejects.toThrow("cannot be read");
+  });
+
   it("reads an amount of at most ten dollars, and fits only an order one letter could hold", () => {
     expect(["0.01", "10.00", "10.01", "x"].map(parseStampCost)).toEqual([1, 1000, undefined, undefined]);
     const fits = (over: Partial<ChannelSale>) => fitsStampedLetter(sale(over));

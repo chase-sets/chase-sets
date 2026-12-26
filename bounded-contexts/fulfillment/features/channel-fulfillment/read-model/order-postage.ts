@@ -26,7 +26,7 @@ export function postageShare(cents: number, orders: number, position: number): n
  * What each order paid for the postage bought here, in US cents and in the order asked. One label for
  * several orders is split evenly. A label the seller gave up counts too, once the carrier refused to
  * refund it. "none" when no label was bought here or its postage came back. Null when a label is being
- * bought, was only a test, or was given up and its postage may still come back.
+ * bought or may have been, was only a test, or was given up and its postage may still come back.
  */
 export async function readOrderPostage(
   db: PgQueryable,
@@ -38,7 +38,8 @@ export async function readOrderPostage(
 ): Promise<readonly OrderPostage[]> {
   if (!input.orders.length) return [];
   const ids = input.orders.map((order) => channelFulfillmentRecordId({ ...order, accountId: input.accountId }));
-  // The statuses are the ones a purchase or a combined order's hold can stand in, and match the indexes.
+  // Labels are found by a purchase that is done or a combined order's hold. The last part finds every
+  // purchase still open: one whose outcome is unknown may have bought a label.
   const { rows } = await db.query<LabelRow>(
     `SELECT label.subject_id AS lead, label.request_json->'orders' AS orders, NULL::text AS voided,
             COALESCE(label.provider_result_json->>'postageAmountCents', label.request_json->>'amountCents')::int AS cents
@@ -72,7 +73,7 @@ export async function readOrderPostage(
        FROM fulfillment_postage_label_operations
       WHERE tenant_id=$1 AND seller_account_id=$2 AND subject_kind='channel-fulfillment-record'
         AND operation_kind='purchase-usps-label' AND subject_id=ANY($3::text[])
-        AND status IN ('reserved','effect-applied')`,
+        AND status IN ('reserved','invoking','ambiguous','provider-succeeded','effect-applied')`,
     [input.tenantId, input.accountId, [...new Set(ids)]],
   );
   // A void the carrier refused stays closed as failed; every other one returned the money or may still.
