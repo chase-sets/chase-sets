@@ -380,6 +380,25 @@ pub async fn record_outcome(
     Ok(true)
 }
 
+/// `resolveChannelPublishableQuantity` on a calling job's transaction: how many of a
+/// listing a connection may offer now. None while its item's stock is not known here.
+/// A listing that is not known here at all is `Error::State`.
+pub async fn publishable(
+    handler: &mut Handler<'_>,
+    connection: &str,
+    listing: &str,
+) -> Result<Option<i64>, Error> {
+    let mut session = Session::new(handler, None);
+    let settings = session.rows(SETTINGS, &[&connection]).await?;
+    let settings = settings.first().map(settled).transpose()?;
+    let quantity = session.quantity(connection, settings.as_ref(), listing);
+    Ok(match quantity.await? {
+        Quantity::Units(units) => Some(units),
+        Quantity::Withheld => Some(0),
+        Quantity::Unavailable => None,
+    })
+}
+
 /// One fact's application, or one command of a calling job. What it reads more
 /// than once stays for it: its own transaction alone could change it.
 struct Session<'s, 'h> {

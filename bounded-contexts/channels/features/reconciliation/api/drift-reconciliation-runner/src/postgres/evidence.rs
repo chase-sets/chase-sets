@@ -8,7 +8,7 @@ use crate::{
     material::{Change, Evidence, Row},
 };
 use chase_sets_channels_live_export_snapshot_runner::links::{external, parse};
-use chase_sets_channels_sync_run_runner::{MemberDigest, REFUSAL_REASONS};
+use chase_sets_channels_sync_run_runner::{MemberDigest, READ_MEMBERS_SQL, member_reads};
 use chase_sets_channels_tcgplayer_order_runner::{record::Record, sale::Sale};
 use chase_sets_projection_runner::postgres::{Error, Handler, steps::Steps};
 use chrono::{DateTime, Utc};
@@ -36,20 +36,7 @@ pub(crate) const IMPORTED: &str = "WITH ranked AS (
        ORDER BY channel_listing_id,run_id LIMIT $2";
 const RUNS: &str = "SELECT run_id,member_count,member_digest,reservation_id FROM channel_sync_runs
      WHERE connection_id=$1 AND state='applied' AND run_id=ANY($2::text[])";
-/// A run's members as `mapMember` reads them, a page at a time.
-const MEMBERS: &str = "SELECT jsonb_build_object('operationId',operation_id,'attemptId',attempt_id,
-       'claimGeneration',claim_generation,'reservationId',reservation_id,'channelListingId',channel_listing_id,
-       'listingId',listing_id,'desiredStateSequence',desired_state_sequence,'listingRevision',listing_revision,
-       'payloadDigest',payload_digest,'ordinal',ordinal,'memberKind',member_kind,'externalKey',external_key,
-       'conditionText',condition_text,'basisSnapshotId',basis_snapshot_id,
-       'basisSnapshotGeneration',basis_snapshot_generation,'basisTotalQuantity',basis_total_quantity,
-       'basisPriceAmountMinor',basis_price_amount_minor,'targetQuantity',target_quantity,
-       'targetPriceAmountMinor',target_price_amount_minor,'csvRow',csv_row_json,'refusalReason',refusal_reason,
-       'mappingDimension',CASE WHEN member_kind='refused' THEN mapping_dimension END,
-       'mappingSourceKey',CASE WHEN member_kind='refused' THEN mapping_source_key END)
-       || CASE WHEN member_kind='already-satisfied'
-          THEN jsonb_build_object('providerAction',provider_action) ELSE '{}'::jsonb END
-     FROM channel_sync_run_rows WHERE run_id=$1 AND ordinal>$2 ORDER BY ordinal LIMIT $3";
+
 pub(crate) const SENT: &str = "WITH newest AS (
        SELECT member.channel_listing_id,member.external_key,member.condition_text,member.target_quantity,
          member.target_price_amount_minor,run.basis_kind,run.sequence,
@@ -290,20 +277,14 @@ async fn members_of(
     let mut after: i32 = -1;
     loop {
         in_time(until)?;
-        let page = rows(handler, MEMBERS, &[&run, &after, &MEMBERS_READ]).await?;
+        let page = rows(handler, READ_MEMBERS_SQL, &[&run, &after, &MEMBERS_READ]).await?;
         for row in &page {
             let member: Value = get(row, 0)?;
-            let text = |key: &str| member[key].as_str();
-            let refused = text("memberKind") == Some("refused");
-            let read = match (text("refusalReason"), member["csvRow"].as_object()) {
-                (Some(reason), None) => refused && REFUSAL_REASONS.contains(&reason),
-                (None, Some(cells)) => !refused && cells.values().all(Value::is_string),
-                (None, None) => text("memberKind") == Some("already-satisfied"),
-                _ => false,
-            };
-            if !read {
+            if !member_reads(&member) {
                 return Err(Error::Handler);
             }
+            let text = |key: &str| member[key].as_str();
+            let refused = text("memberKind") == Some("refused");
             reserved &= text("reservationId") == Some(reservation);
             let listing = text("channelListingId").ok_or(Error::State)?;
             if let Some(named) = named.get_mut(listing) {
