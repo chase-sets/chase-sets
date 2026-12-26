@@ -24,27 +24,6 @@
     {
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
-      "stepAnchor": "name:Retire empty preview Terraform state#14",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Retire empty preview Terraform state#14",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Retire empty preview Terraform state#14",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "terraform-infra"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
       "stepAnchor": "job",
       "secretName": "CHASE_SETS_DISCORD_INVITE_URL",
       "purpose": "application-runtime"
@@ -137,28 +116,7 @@
       "file": ".github/workflows/platform-preview-cleanup-worker.yml",
       "jobId": "destroy-preview",
       "stepAnchor": "name:Delete preview DNS records#9",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Delete preview DNS records#9",
       "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Delete preview DNS records#9",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup-worker.yml",
-      "jobId": "destroy-preview",
-      "stepAnchor": "name:Delete preview DNS records#9",
-      "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },
     {

@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -36,6 +45,8 @@ function workflowRunBlocks(source) {
 }
 
 const gateCommand = "digitalocean-registry-gc-gate.mjs assert-writable";
+// Asks the gate itself; build-release-image.test.mjs proves that a refusal stops its write.
+const releaseImageScript = "scripts/build-release-image.mjs";
 
 function assertStrictGate(lines, gateIndex, writerIndex) {
   const gate = lines[gateIndex];
@@ -73,13 +84,21 @@ function assertSeparatelyGatedWriter(block, gateStepId) {
 
 function assertWriterGates(source, writers) {
   const blocks = workflowRunBlocks(source);
-  for (const { name, writer, gateStep } of writers) {
+  for (const { name, writer, gateStep, script } of writers) {
     const block = blocks.find((entry) => entry.name === name);
     expect(block, `missing writer step ${name}`).toBeDefined();
     const lines = block.text.split(/\r?\n/);
     const writerIndex = writer(lines);
     expect(writerIndex, `missing writer in ${name}`).toBeGreaterThanOrEqual(0);
     expect(block.text).not.toMatch(/\bset\s+\+e\b/);
+    if (script) {
+      assertRequiredStep(block.step);
+      expect(block.text).toMatch(/\bset\s+-euo\s+pipefail\b/);
+      expect(lines.slice(writerIndex).join("\n").trim(), `${name} must end with its script`).toBe(
+        `node ${script} "$GITHUB_WORKSPACE"`,
+      );
+      continue;
+    }
     if (gateStep) {
       expect(lines.slice(0, writerIndex).some((line) => line.includes(gateCommand))).toBe(false);
       assertSeparatelyGatedWriter(block, gateStep);
@@ -105,6 +124,7 @@ function writerBlock(block) {
     .split(/\r?\n/)
     .some(
       (command) =>
+        command.includes(`node ${releaseImageScript}`) ||
         /docker\s+push\b/.test(command) ||
         /docker\s+buildx\s+imagetools\s+create\b/.test(command) ||
         (/docker\s+buildx\s+build\b/.test(command) && /--push\b/.test(command)),
@@ -178,7 +198,8 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
     const blocks = workflowRunBlocks(source);
     const createBlocks = blocks.filter(({ text }) => /doctl\s+registry\s+create\b/.test(text));
     const inspectBlocks = blocks.filter(({ text }) => /docker\s+buildx\s+imagetools\s+inspect\b/.test(text));
-    expect(createBlocks.length).toBeGreaterThan(0);
+    // Production's only one is in its release image script.
+    expect(createBlocks.length > 0).toBe(source === pullRequest);
     expect(inspectBlocks.length).toBeGreaterThan(0);
     for (const block of [...createBlocks, ...inspectBlocks]) {
       const nonWriterCommands = block.text
@@ -190,7 +211,11 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
     }
   }
   const productionWriters = [
-    { name: "Build release image", writer: lineContaining(/docker buildx imagetools create/) },
+    {
+      name: "Build release image",
+      writer: (lines) => lines.findIndex((line) => line.startsWith(`node ${releaseImageScript}`)),
+      script: releaseImageScript,
+    },
     { name: "Push release image", writer: lineContaining(/docker push "\$RELEASE_IMAGE"/) },
     cortenPilotWriter,
   ];
@@ -208,7 +233,15 @@ it("census enumerates every DOCR writer and kills the m4 sibling-writer mutant",
       discovered.map((name) => writers.find((writer) => writer.name === name)),
     );
   }
-  expect(production).toContain("doctl registry create");
+  // Scripts that write images themselves: each one asks the gate first.
+  const scriptWriters = readdirSync("scripts")
+    .filter((name) => /\.(?:mjs|sh)$/.test(name) && !name.endsWith(".test.mjs"))
+    .filter((name) =>
+      /"imagetools",\s*"create"|"docker",\s*\[\s*"push"|docker\s+push\b|imagetools\s+create\b/.test(
+        readFileSync(join("scripts", name), "utf8"),
+      ),
+    );
+  expect(scriptWriters).toEqual(["build-release-image.mjs", "production-release-marker.mjs"]);
   expect(pullRequest).toContain("doctl registry create");
   expect(marker).toContain("assertRegistryWritable");
   expect(marker).toContain("registry-gc-read-only");
