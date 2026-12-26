@@ -20,7 +20,7 @@
     "src/product.rs": "c5310ab5fed03e5e69ba01863119dcc5d4dc2fabc475e8a566d2989fefa7db63",
     "src/reads.rs": "e006d25f9641c443fe01e90fdca00c0da535f034f8a387db74b17b69b3b69d16",
     "src/recovery.rs": "2eca308fc6d5324385db98e2ce3e6501a87fb19886d210d0ceab8a01cd0c9cf9",
-    "src/routes.rs": "93dcc4752a773902a6cd7f23e9549ed48ed38d59519491f701b45b2ab02d1823",
+    "src/routes.rs": "c9faf8bd8ea72dd68529ac6577c1a92a63a1a72a9563dfd8783fbf4ea8b0498c",
     "src/valuation.rs": "0536e6db6ceacd2bf6b61347d29f3d219282de45640ee69f55048f2d978be5ae"
   }
 }
