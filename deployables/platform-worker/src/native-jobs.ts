@@ -1,4 +1,10 @@
 import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module";
+import {
+  parseChannelCredentialKeyring,
+  parseEbayOAuthConfiguration,
+  type ChannelCredentialKeyring,
+  type EbayOAuthConfiguration,
+} from "@chase-sets/channels/server";
 import { normalizePrivateKey, readServiceAccountCredentials } from "@chase-sets/google-merchant/auth";
 import { loadGoogleMerchantConfig } from "@chase-sets/google-merchant/config";
 import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets/notifications/server";
@@ -21,7 +27,9 @@ import { createPrivateKey } from "node:crypto";
  * worker syncs with, and one that sends notifications only once the host knows how the
  * worker sends email. The one that asks Catalog's providers comes with every stop an
  * operator can set on asking them. One that deletes evidence files is served only beside
- * what allows the worker to delete them and the bucket they are in. Any other that waits
+ * what allows the worker to delete them and the bucket they are in. One that works with
+ * sellers' eBay accounts comes with the worker's application at eBay and its keyring, or
+ * with word that it has none. Any other that waits
  * on a server outside our databases says that it asks outside. One that looks for
  * something wrong acts only when it finds it, so its pass is then a warning. A long one
  * works through many products, cards or connections one at a time, for seconds where the
@@ -368,6 +376,29 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 60_000,
     long: true,
   }),
+  // Channels: renews sellers' eBay credentials before they end.
+  "channels.ebay-credential-refresh": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 450_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: ends the connection of an eBay account whose deletion eBay announced, and erases its credential.
+  "channels.ebay-account-deletion-consumer": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["marketplace", "auth"] as const),
+    intervalMs: 3_600_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: takes the orders sellers have on eBay out of the sellers' stock.
+  "channels-ebay-orders": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["inventory", "marketplace"] as const),
+    intervalMs: 60_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
     targetContextName: "inventory",
@@ -559,6 +590,16 @@ type NativeGoogleMerchantAccount = Readonly<{
   secretName: string;
 }>;
 
+/**
+ * What the jobs that work with sellers' eBay accounts use, as this worker has it: its
+ * application at eBay and the keys that sellers' credentials are sealed with. A job does
+ * without either what its TypeScript runner does.
+ */
+export type NativeEbay = Readonly<{
+  application: EbayOAuthConfiguration | null;
+  keyring: ChannelCredentialKeyring | null;
+}>;
+
 /** How a job that sends notifications sends email: not at all, or from one SES account. */
 export type NativeEmail =
   | Readonly<{ provider: "noop" }>
@@ -632,6 +673,10 @@ export function nativeJobAsksCatalogProviders(name: NativeJobName) {
 
 export function nativeJobSends(name: NativeJobName) {
   return "sends" in NATIVE_JOBS[name];
+}
+
+export function nativeJobUsesEbay(name: NativeJobName) {
+  return "usesEbay" in NATIVE_JOBS[name];
 }
 
 export function nativeJobAsksOutside(name: NativeJobName) {
@@ -868,6 +913,46 @@ export function nativeGoogleMerchantEnvironment(merchant: NativeGoogleMerchant):
     NATIVE_GOOGLE_MERCHANT_SECRET_NAME: merchant.secretName,
     ...(approvalReference ? { NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE: approvalReference } : {}),
     ...(merchant.reach === "live" ? { NATIVE_GOOGLE_MERCHANT_CREDENTIAL: merchant.credential } : {}),
+  };
+}
+
+/** A keyring as the worker's own setting writes it; nothing for none. */
+function keyringSetting(keyring: ChannelCredentialKeyring | null) {
+  if (!keyring) return "";
+  const keys = [...keyring.keys].map(([keyId, key]) => ({ keyId, keyBase64: Buffer.from(key).toString("base64") }));
+  return JSON.stringify({ activeKeyId: keyring.activeKeyId, keys });
+}
+
+/**
+ * Whether the host takes this custody (chase_sets_channels_ebay's `Ebay::read` and
+ * `Keyring::read`): what the worker's own configuration would accept again. It refuses its
+ * whole configuration over any other.
+ */
+export function validNativeEbay({ application, keyring }: NativeEbay) {
+  try {
+    const setting = keyringSetting(keyring);
+    parseChannelCredentialKeyring(setting);
+    if (Buffer.byteLength(setting) > 16_384) return false;
+    if (!application) return true;
+    const { environment, clientId, clientSecret, ruName } = application;
+    return parseEbayOAuthConfiguration(environment, clientId, clientSecret, ruName, true) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** The host's settings for its application at eBay and for the keys of sellers' credentials. */
+export function nativeEbayEnvironment({ application, keyring }: NativeEbay): Readonly<Record<string, string>> {
+  return {
+    NATIVE_EBAY_ENVIRONMENT: application?.environment ?? "off",
+    ...(application
+      ? {
+          NATIVE_EBAY_CLIENT_ID: application.clientId,
+          NATIVE_EBAY_CLIENT_SECRET: application.clientSecret,
+          NATIVE_EBAY_RUNAME: application.ruName,
+        }
+      : {}),
+    NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON: keyringSetting(keyring),
   };
 }
 

@@ -1,6 +1,7 @@
 use crate::jobs::{self, HostedJob, JOBS};
 use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
+use chase_sets_channels_ebay::{Custody, Ebay, Environment, Keyring};
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_google_shopping_sync_runner as google;
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
@@ -108,6 +109,9 @@ pub struct Config {
     /// The account the lanes that ask Google use, and how far they may go: present exactly
     /// with one of them.
     pub merchant: Option<Merchant>,
+    /// The eBay application and the keyring of the jobs that work with sellers' eBay
+    /// accounts, as far as the worker has them: present exactly with one of them.
+    pub ebay: Option<Custody>,
     /// How the job that asks Catalog's providers may ask them: present exactly with it.
     pub catalog_providers: Option<provider_scopes::Settings>,
     /// The account the jobs that send notifications email with. None with one of
@@ -281,6 +285,29 @@ pub fn merchant_account(
         Some(reach) if asked => named(reach).map(Some),
         _ => None,
     }
+}
+
+/// What the jobs that work with sellers' eBay accounts use, if there are any. The worker says
+/// of both the application and the keyring that it has none, so one that went missing on the
+/// way refuses the host.
+fn ebay_custody(asked: bool, get: impl Fn(&str) -> Option<String>) -> Option<Option<Custody>> {
+    let environment = get(jobs::EBAY_ENVIRONMENT);
+    let application = jobs::EBAY.map(&get);
+    let keyring = get(jobs::EBAY_KEYRING);
+    if !asked {
+        let alone = [&environment, &keyring].into_iter().chain(&application);
+        return alone.into_iter().all(Option::is_none).then_some(None);
+    }
+    let ebay = match (environment?.as_str(), &application) {
+        ("off", [None, None, None]) => None,
+        (named, [Some(id), Some(secret), Some(ru_name)]) => {
+            let environment = Environment::named(named)?;
+            Some(Ebay::read(environment, Some(id), Some(secret), Some(ru_name), true).ok()??)
+        }
+        _ => return None,
+    };
+    let keyring = Keyring::read(Some(&keyring?)).ok()?;
+    Some(Some(Custody { ebay, keyring }))
 }
 
 impl Config {
@@ -483,6 +510,8 @@ impl Config {
         let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
         let asks = |job: &Scheduled| jobs::MERCHANDISING.contains(&job.job.name());
         let merchant = merchant_account(jobs.iter().any(asks), &get)?;
+        let sells = jobs.iter().any(|j| jobs::SELLING.contains(&j.job.name()));
+        let ebay = ebay_custody(sells, &get)?;
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
             (Some("noop"), settings) if sends && settings.iter().all(Option::is_none) => None,
@@ -636,6 +665,7 @@ impl Config {
             voyage,
             google_shopping,
             merchant,
+            ebay,
             catalog_providers,
             ses,
             evidence,

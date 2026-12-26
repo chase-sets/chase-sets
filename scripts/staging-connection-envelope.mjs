@@ -220,10 +220,13 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
   );
   const advisorySteps = advisory.jobs["staging-advisory-evidence"].steps;
   const awaitStep = advisorySteps.find((step) => step.name === "Await staging scenario-seed Job termination");
-  const awaitRun = String(awaitStep?.run ?? "");
+  // staging-scenario-seed-cleanup.test.mjs covers what the script does with the Job, its pods and the worker.
+  const seedCleanup = "scripts/staging-scenario-seed-cleanup.mjs";
+  const seedCleanupSource = readFileSync(resolve(repoRoot, seedCleanup), "utf8");
   const advisoryResumesWorkerBeforeRbacRemoval =
-    awaitRun.includes("scenario-seed-release") &&
-    awaitRun.indexOf("scenario-seed-release") < awaitRun.indexOf("kubectl delete rolebinding,role,serviceaccount");
+    seedCleanupSource.includes('"scenario-seed-release"') &&
+    seedCleanupSource.indexOf('"scenario-seed-release"') <
+      seedCleanupSource.indexOf('"rolebinding,role,serviceaccount"');
   const seedEnv = manifest.spec.template.spec.containers[0].env;
   const groupFor = (workflow, job) => workflow.jobs[job]?.concurrency?.group ?? workflow.concurrency?.group;
   const doesNotCancel = (workflow, job) =>
@@ -396,14 +399,8 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       advisorySteps.indexOf(awaitStep) === advisorySteps.indexOf(seedStep) + 1 &&
       String(awaitStep.if ?? "").includes("always()") &&
       String(awaitStep.if ?? "").includes("steps.scenario_seed.outcome != 'skipped'") &&
-      awaitRun.includes("app.kubernetes.io/component=scenario-seed") &&
-      awaitRun.includes("kubectl get job") &&
-      awaitRun.includes("kubectl get pods") &&
-      awaitRun.includes('[ -z "$active" ]') &&
-      awaitRun.includes("--cascade=foreground --wait=true") &&
-      advisoryResumesWorkerBeforeRbacRemoval &&
-      awaitRun.includes("chase-sets.com/scenario-seed-job=${job}") &&
-      awaitRun.includes("kubectl delete rolebinding,role,serviceaccount"),
+      String(awaitStep.run ?? "").includes(`node ${seedCleanup} "$GITHUB_WORKSPACE"`) &&
+      advisoryResumesWorkerBeforeRbacRemoval,
     bootstrapQuiescesWorkers:
       bootstrap.job?.quiesce?.enabled === true && bootstrap.job.quiesce.targetComponents?.includes("platform-worker"),
     bootstrapBeforeRollout: bootstrap.job?.hook?.events?.includes("pre-upgrade"),

@@ -610,6 +610,10 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("channels-tcgplayer-orders", true)).toBe(4);
     expect(nativeDispatchPassSessions("channels-live-export-snapshots", true)).toBe(4);
     expect(nativeDispatchPassSessions("channels-drift-reconciliation", true)).toBe(2);
+    // The deletion consumer opens Marketplace's and Auth's beside Channels' and control's, the refresh no other.
+    expect(nativeDispatchPassSessions("channels-ebay-orders", true)).toBe(4);
+    expect(nativeDispatchPassSessions("channels.ebay-account-deletion-consumer", true)).toBe(4);
+    expect(nativeDispatchPassSessions("channels.ebay-credential-refresh", true)).toBe(2);
     // The recovery shares the projections' admission.
     expect(nativeDispatchPassSessions("auth.agent-grant-revocation-recovery", true)).toBe(0);
     // These only queue work for Google, so they pass under the host's own admission.
