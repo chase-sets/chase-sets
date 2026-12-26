@@ -98,42 +98,7 @@ jobs:
 
       - name: Capture and validate Helm revisions
         id: helm_revisions
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/staging-rollback-drill
-          history_path="artifacts/staging-rollback-drill/pre-drill-helm-history.json"
-          helm history "$CHASE_SETS_HELM_RELEASE" \
-            --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --output json > "$history_path"
-
-          original_ca_sha256="$(helm get values "$CHASE_SETS_HELM_RELEASE" --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --output json | jq -r '.global.managedPostgresCaSha256 // empty')"
-          target_ca_sha256="$(helm get values "$CHASE_SETS_HELM_RELEASE" --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --revision "$ROLLBACK_REVISION" --output json | jq -r '.global.managedPostgresCaSha256 // empty')"
-          if ! [[ "$original_ca_sha256" =~ ^[0-9a-f]{64}$ ]] || ! [[ "$target_ca_sha256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "Both rollback drill revisions must be managed-Postgres-CA mount-aware." >&2
-            exit 1
-          fi
-          echo "original_ca_sha256=${original_ca_sha256}" >> "$GITHUB_OUTPUT"
-          echo "target_ca_sha256=${target_ca_sha256}" >> "$GITHUB_OUTPUT"
-
-          node - "$history_path" "$ROLLBACK_REVISION" "$GITHUB_OUTPUT" <<'NODE'
-          const fs = require("node:fs");
-          const [historyPath, requestedRevision, outputPath] = process.argv.slice(2);
-          const history = JSON.parse(fs.readFileSync(historyPath, "utf8"));
-          const byRevision = [...history].sort((left, right) => Number(left.revision) - Number(right.revision));
-          const current = [...byRevision].reverse().find((entry) => entry.status === "deployed") ?? byRevision.at(-1);
-          const target = byRevision.find((entry) => String(entry.revision) === requestedRevision);
-          if (!current?.revision) {
-            throw new Error("Staging Helm history did not include a current revision.");
-          }
-          if (!target) {
-            throw new Error(`Requested rollback revision ${requestedRevision} is not present in Helm history.`);
-          }
-          if (String(current.revision) === requestedRevision) {
-            throw new Error("Requested rollback revision is already the current staging revision.");
-          }
-          fs.appendFileSync(outputPath, `original_revision=${current.revision}\n`);
-          fs.appendFileSync(outputPath, `target_revision=${target.revision}\n`);
-          NODE
+        run: node ./scripts/staging-rollback-drill.mjs revisions
 
       - name: Capture pre-drill DOKS diagnostics
         if: always()
@@ -169,27 +134,9 @@ jobs:
         run: pnpm run smoke:platform -- "$LANDING_URL" "$ADMIN_URL" "$MARKETPLACE_URL"
 
       - name: Verify rollback managed Postgres CA distribution
+        id: rollback_ca
         if: steps.rollback_smoke.outcome == 'success'
-        env:
-          EXPECTED_CA_SHA256: ${{ steps.helm_revisions.outputs.target_ca_sha256 }}
-        run: |
-          set -euo pipefail
-          evidence="artifacts/staging-rollback-drill/rollback-managed-postgres-ca.txt"
-          : > "$evidence"
-          for component in marketplace platform-api platform-worker; do
-            name="${CHASE_SETS_HELM_RELEASE}-chase-sets-platform-${component}"
-            resource="deployment/${name}"
-            if ! kubectl get "$resource" --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" >/dev/null 2>&1; then
-              resource="rollout.argoproj.io/${name}"
-            fi
-            observed="$(kubectl get "$resource" --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --output 'jsonpath={.spec.template.metadata.annotations.chase-sets\.com/managed-postgres-ca-sha256}{"|"}{.spec.template.spec.volumes[?(@.name=="managed-postgres-ca")].secret.secretName}{"|"}{.spec.template.spec.volumes[?(@.name=="managed-postgres-ca")].secret.items[0].key}{"|"}{.spec.template.spec.containers[0].volumeMounts[?(@.name=="managed-postgres-ca")].mountPath}{"|"}{.spec.template.spec.containers[0].volumeMounts[?(@.name=="managed-postgres-ca")].readOnly}')"
-            expected="${EXPECTED_CA_SHA256}|chase-sets-platform-runtime|managed-postgres-ca.crt|/var/run/secrets/chase-sets/managed-postgres|true"
-            if [ "$observed" != "$expected" ]; then
-              echo "Managed Postgres CA rollback distribution mismatch for ${component}." >&2
-              exit 1
-            fi
-            printf '%s|%s\n' "$component" "$observed" >> "$evidence"
-          done
+        run: node ./scripts/staging-rollback-drill.mjs verify-ca rollback "$ROLLBACK_REVISION"
 
       - name: Roll forward staging DOKS Helm release
         id: roll_forward
@@ -214,27 +161,9 @@ jobs:
         run: pnpm run smoke:platform -- "$LANDING_URL" "$ADMIN_URL" "$MARKETPLACE_URL"
 
       - name: Verify restored managed Postgres CA distribution
-        if: steps.roll_forward_smoke.outcome == 'success'
-        env:
-          EXPECTED_CA_SHA256: ${{ steps.helm_revisions.outputs.original_ca_sha256 }}
-        run: |
-          set -euo pipefail
-          evidence="artifacts/staging-rollback-drill/restored-managed-postgres-ca.txt"
-          : > "$evidence"
-          for component in marketplace platform-api platform-worker; do
-            name="${CHASE_SETS_HELM_RELEASE}-chase-sets-platform-${component}"
-            resource="deployment/${name}"
-            if ! kubectl get "$resource" --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" >/dev/null 2>&1; then
-              resource="rollout.argoproj.io/${name}"
-            fi
-            observed="$(kubectl get "$resource" --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --output 'jsonpath={.spec.template.metadata.annotations.chase-sets\.com/managed-postgres-ca-sha256}{"|"}{.spec.template.spec.volumes[?(@.name=="managed-postgres-ca")].secret.secretName}{"|"}{.spec.template.spec.volumes[?(@.name=="managed-postgres-ca")].secret.items[0].key}{"|"}{.spec.template.spec.containers[0].volumeMounts[?(@.name=="managed-postgres-ca")].mountPath}{"|"}{.spec.template.spec.containers[0].volumeMounts[?(@.name=="managed-postgres-ca")].readOnly}')"
-            expected="${EXPECTED_CA_SHA256}|chase-sets-platform-runtime|managed-postgres-ca.crt|/var/run/secrets/chase-sets/managed-postgres|true"
-            if [ "$observed" != "$expected" ]; then
-              echo "Managed Postgres CA restored distribution mismatch for ${component}." >&2
-              exit 1
-            fi
-            printf '%s|%s\n' "$component" "$observed" >> "$evidence"
-          done
+        id: restored_ca
+        if: always() && steps.roll_forward_smoke.outcome == 'success'
+        run: node ./scripts/staging-rollback-drill.mjs verify-ca restored "${{ steps.helm_revisions.outputs.original_revision }}"
 
       - name: Capture post-drill DOKS diagnostics
         if: always()
@@ -248,61 +177,18 @@ jobs:
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --output json > artifacts/staging-rollback-drill/post-drill-helm-history.json || true
 
-      - name: Summarize staging rollback drill
+      - name: Record the staging rollback drill
         if: always()
         env:
           ORIGINAL_REVISION: ${{ steps.helm_revisions.outputs.original_revision }}
           TARGET_REVISION: ${{ steps.helm_revisions.outputs.target_revision }}
           ROLLBACK_OUTCOME: ${{ steps.rollback.outcome }}
           ROLLBACK_SMOKE_OUTCOME: ${{ steps.rollback_smoke.outcome }}
+          ROLLBACK_CA_OUTCOME: ${{ steps.rollback_ca.outcome }}
           ROLL_FORWARD_OUTCOME: ${{ steps.roll_forward.outcome }}
           ROLL_FORWARD_SMOKE_OUTCOME: ${{ steps.roll_forward_smoke.outcome }}
-        run: |
-          set -euo pipefail
-          mkdir -p artifacts/staging-rollback-drill
-          node <<'NODE'
-          const fs = require("node:fs");
-          const path = require("node:path");
-          const artifactPath = "artifacts/staging-rollback-drill/staging-rollback-drill.json";
-          const readJson = (name) => {
-            const file = path.join("artifacts/staging-rollback-drill", name);
-            return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
-          };
-          const phase = (outcome, evidence = null) => ({
-            status: outcome === "success" ? "success" : outcome === "skipped" ? "skipped" : "failure",
-            evidence,
-          });
-          const phases = {
-            rollback: phase(process.env.ROLLBACK_OUTCOME, readJson("rollback.json")),
-            rollbackSmoke: phase(process.env.ROLLBACK_SMOKE_OUTCOME),
-            rollForward: phase(process.env.ROLL_FORWARD_OUTCOME, readJson("roll-forward.json")),
-            rollForwardSmoke: phase(process.env.ROLL_FORWARD_SMOKE_OUTCOME),
-          };
-          const result = Object.values(phases).every((entry) => entry.status === "success") ? "success" : "failure";
-          const record = {
-            schemaVersion: "kubernetes-staging-rollback-drill/v1",
-            checkedAt: new Date().toISOString(),
-            environment: "staging",
-            workflow: {
-              runId: process.env.GITHUB_RUN_ID ?? null,
-              runAttempt: process.env.GITHUB_RUN_ATTEMPT ?? null,
-              commitSha: process.env.GITHUB_SHA ?? null,
-            },
-            release: process.env.CHASE_SETS_HELM_RELEASE,
-            namespace: process.env.CHASE_SETS_KUBERNETES_NAMESPACE,
-            rollbackReference: process.env.ROLLBACK_REFERENCE,
-            originalRevision: process.env.ORIGINAL_REVISION || null,
-            targetRevision: process.env.TARGET_REVISION || null,
-            phases,
-            supportSafe: true,
-            result,
-            errors: Object.entries(phases)
-              .filter(([, entry]) => entry.status !== "success")
-              .map(([name, entry]) => `${name}: ${entry.status}`),
-          };
-          fs.writeFileSync(artifactPath, `${JSON.stringify(record, null, 2)}\n`);
-          console.log(`Staging DOKS rollback drill result: ${result}`);
-          NODE
+          RESTORED_CA_OUTCOME: ${{ steps.restored_ca.outcome }}
+        run: node ./scripts/staging-rollback-drill.mjs record
 
       - name: Upload staging rollback drill evidence
         if: always()
@@ -312,10 +198,6 @@ jobs:
           path: artifacts/staging-rollback-drill
           if-no-files-found: error
           retention-days: 30
-
-      - name: Enforce staging rollback drill result
-        if: always()
-        run: node -e 'const r=require("./artifacts/staging-rollback-drill/staging-rollback-drill.json"); if(r.result!=="success") process.exit(1)'
 
       - name: Report staging rollback drill failure
         if: ${{ failure() }}

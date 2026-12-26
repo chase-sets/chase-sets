@@ -19473,12 +19473,12 @@
               "artifact": null
             },
             {
-              "id": null,
+              "id": "rollback_ca",
               "name": "Verify rollback managed Postgres CA distribution",
               "uses": null,
               "run": true,
               "if": "steps.rollback_smoke.outcome == 'success'",
-              "outputReferences": ["steps.helm_revisions.outputs.target_ca_sha256"],
+              "outputReferences": [],
               "artifact": null
             },
             {
@@ -19503,12 +19503,12 @@
               "artifact": null
             },
             {
-              "id": null,
+              "id": "restored_ca",
               "name": "Verify restored managed Postgres CA distribution",
               "uses": null,
               "run": true,
-              "if": "steps.roll_forward_smoke.outcome == 'success'",
-              "outputReferences": ["steps.helm_revisions.outputs.original_ca_sha256"],
+              "if": "always() && steps.roll_forward_smoke.outcome == 'success'",
+              "outputReferences": ["steps.helm_revisions.outputs.original_revision"],
               "artifact": null
             },
             {
@@ -19522,7 +19522,7 @@
             },
             {
               "id": null,
-              "name": "Summarize staging rollback drill",
+              "name": "Record the staging rollback drill",
               "uses": null,
               "run": true,
               "if": "always()",
@@ -19547,15 +19547,6 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
-            },
-            {
-              "id": null,
-              "name": "Enforce staging rollback drill result",
-              "uses": null,
-              "run": true,
-              "if": "always()",
-              "outputReferences": [],
-              "artifact": null
             },
             {
               "id": null,
