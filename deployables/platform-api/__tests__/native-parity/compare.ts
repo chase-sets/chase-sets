@@ -162,7 +162,6 @@ export const nativeHeaders: Readonly<Record<string, string>> = {
   "cache-control": "private, no-cache",
   "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
   "cross-origin-opener-policy": "same-origin",
-  vary: "accept-encoding",
   "x-content-type-options": "nosniff",
 };
 

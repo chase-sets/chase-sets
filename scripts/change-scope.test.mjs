@@ -237,6 +237,7 @@ const cortenPilotCheckPaths = [
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/(?:src\/.*\.rs|Cargo\.toml)$/,
   /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
   /^infrastructure\/event-core-postgres\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
+  /^infrastructure\/observability\/native\/(?:src\/.*\.rs|Cargo\.toml)$/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,
@@ -5162,6 +5163,8 @@ describe("change-scope", () => {
     ["infrastructure/event-core-postgres/native/src/lib.rs", true, true],
     ["bounded-contexts/discovery/features/search/read-model/suggestion-backend/Cargo.toml", true, false],
     ["infrastructure/event-core-postgres/native/Cargo.toml", true, true],
+    ["infrastructure/observability/native/src/lib.rs", true, false],
+    ["infrastructure/observability/native/Cargo.toml", true, false],
   ])("preserves Corten consumers independently of incumbent image scope: %s", (file, deployRequired, platformImage) => {
     const changedFiles = [file];
     expect(classifyChanges({ changedFiles })).toMatchObject({
