@@ -25,6 +25,7 @@ import {
 } from "../read-model/product-round-state";
 import { pricingProductRoundLeaseTable, pricingRepricingEngineSchemaMigrations } from "../read-model/schema";
 import { createRepricingEngineRuntime, type RepricingMarketplaceGateway } from "../api/runtime";
+import { buildCompetingAskRepricingReactionHandlers } from "../integrations/signal-reactions";
 import { buildRepricingEvaluationProjectionHandlers } from "../read-model/projection";
 import { listAssignedRepricingProducts, loadRepricingRoundInputs } from "../read-model/queries";
 import { buildRepricingHaltProjectionHandlers } from "../../repricing-policies/read-model/halt-projection";
@@ -310,6 +311,52 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     const handlers = { ...buildRepricingPolicyProjectionHandlers(pool), ...buildRepricingHaltProjectionHandlers(pool) };
     for (const stored of await eventStore.readAll()) await handlers[stored.eventType]?.(toTransportEvent(stored));
   }
+
+  it.each(["marketplace.listing.auto-unlisted", "marketplace.listing.operator-unlisted"] as const)(
+    "prices the product again without the listings that %s took off sale",
+    async (removal) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now);
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
+      const runtime = createRepricingEngineRuntime({
+        economics: economicsNeverResolved,
+        db: pool,
+        eventStore: createPostgresEventStore({ pool }),
+      });
+      const inputs = buildPricingMarketplaceInputProjectionHandlers(pool);
+      const reactions = buildCompetingAskRepricingReactionHandlers(runtime);
+      const removed = (listingId: string) => event(removal, {}, `marketplace.listing-${listingId}`, 3);
+      await inputs[removal]!(removed("lst_policy_2"));
+      await inputs[removal]!(removed("lst_competitor"));
+      await reactions[removal]!({
+        ...(removed("lst_competitor") as object),
+        id: "evt_removed",
+        ...context,
+        timing: { occurredAt: now, recordedAt: now },
+      } as never);
+      const marketplace = gateway(() => "applied");
+      expect(
+        await runtime.processNextEvaluationJob({
+          claimOwnerId: "worker:removed",
+          claimTtlMs: 30_000,
+          marketplaceGatewayForAccount: () => marketplace,
+        }),
+      ).toBe(1);
+
+      // The market estimate less a cent, not the removed competitor's 12.00 less a cent.
+      expect(marketplace.calls.flat()).toEqual([
+        expect.objectContaining({ listingId: "lst_policy_1", priceAmount: "10.99" }),
+      ]);
+
+      // A later deliberate publish puts a listing back.
+      await inputs["marketplace.listing.published"]!(
+        event("marketplace.listing.published", {}, "marketplace.listing-lst_policy_2", 4),
+      );
+      const { listings } = await loadRepricingRoundInputs(pool, { product, ...roundCapture() });
+      expect(listings.map(({ listingId }) => listingId)).toEqual(["lst_policy_1", "lst_policy_2"]);
+    },
+  );
 
   it.each(["pause", "halt"] as const)(
     "BEFORE selection %s omits assignments and inputs with no command or fact",

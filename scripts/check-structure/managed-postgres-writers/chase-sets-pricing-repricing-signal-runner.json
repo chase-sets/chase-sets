@@ -4,10 +4,10 @@
   "manifest": "1aa58b4dd75c798e2c30defe25f51dfadf4d742da2f86f589dbfc5a4ffd90564",
   "consumers": {
     "examples/pricing_repricing_signal_runner_parity.rs": "02f2381481ee14838ade5918220e24735ca2f0d31fd71a6c6039de2cc1966b6c",
-    "src/lib.rs": "457d873e1eee4ee46327d270debe3d1422f1c24ad78a1771b1ecbd62b37b3c99",
+    "src/lib.rs": "e3a551c27f5013a528f8c7959ecffb05806d224dce1d9cc000b82d7ce1cee7a3",
     "src/policy.rs": "43a709c7349b445440750aa6206f9056c8d6ecdd0b0890614285eb3a43ecce4e",
     "src/postgres.rs": "1645ca30bf10afb3a159caae04fd5eccf612870f8303b64acd8a43b8517af5a8",
     "src/postgres/drift_sweep.rs": "3c35ee371bdc5e726d22a4bdd74cb603e9b8a7f49ce350082d19b3664a01e971",
-    "src/tests.rs": "13b432bc0534a746b34122f392575345b5fc8dc202d96fab8c8377b46f67f64e"
+    "src/tests.rs": "417d429cc59309acd04e5d88a5472cdc7ddb75015575ef63551fbd61b87464f6"
   }
 }

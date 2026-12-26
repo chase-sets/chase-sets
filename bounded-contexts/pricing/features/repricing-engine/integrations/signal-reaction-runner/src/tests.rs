@@ -196,7 +196,7 @@ fn from<'a>(source: &'a str, start: &str) -> &'a str {
 #[test]
 fn the_incumbent_sources_are_the_ones_ported() {
     for (name, text, length, hash) in [
-        ("handlers", REACTIONS, 3059, 0x609b_e9c2_82e4_ca68),
+        ("handlers", REACTIONS, 3141, 0xae83_c295_2486_b855),
         (
             "rounds",
             between(

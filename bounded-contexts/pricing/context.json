@@ -330,6 +330,8 @@
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.published",
         "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn",
         "marketplace.offer.submitted",
         "marketplace.offer.price-updated",
@@ -545,6 +547,8 @@
         "marketplace.listing.quantity-cap-updated",
         "marketplace.listing.published",
         "marketplace.listing.paused",
+        "marketplace.listing.auto-unlisted",
+        "marketplace.listing.operator-unlisted",
         "marketplace.listing.withdrawn"
       ],
       "order": 31,
