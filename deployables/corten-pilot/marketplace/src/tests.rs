@@ -607,6 +607,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // A buyer: any account has a cart, and none of these may see inventory.
             // `stale`'s session ends before its cart write is sent.
             "other" | "buyer" | "collector" | "blocked" | "empty" | "stale" | "unpresented" | "supply_waiting" => actor(&[]),
+            // A buyer whose cart cannot be read.
+            "cart_down" => actor(&[]),
             "delivered" | "quote_down" | "mismatched" | "wrong_revision" | "missing_switch" => actor(&[]),
             "guest" => actor(&["guest-checkout.manage"]),
             // An account that sees items as a seller and may take offers.
@@ -1190,6 +1192,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     }
     if uri.path() == CART {
         return match waits_for(&headers).as_deref() {
+            _ if session == "cart_down" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
             Some("43") => refusal(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "projection_freshness_timeout",
@@ -5778,6 +5781,22 @@ async fn the_nav_draws_the_carts_count_for_a_member_a_guest_cart_or_none() {
     let (_, _, html) = pilot.send(get("/search", None)).await;
     assert_eq!(cart_badges(&html), [(String::new(), true), (String::new(), true)], "{html}");
     assert_eq!(guest_cart_reads(&pilot).len(), reads, "nothing read without a guest cart");
+}
+
+/// A cart that cannot be read is no reason to lose the page: the shell draws no count.
+#[tokio::test]
+async fn a_page_draws_without_a_count_when_the_cart_cannot_be_read() {
+    let pilot = Pilot::new().await;
+    let after_write = format!("/items/charizard?added={}", receipt_at("44"));
+    // After a write, the read that waits for it fails first, then the one that does not.
+    for (page, reads) in [("/search", 1), (after_write.as_str(), 2)] {
+        let before = pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == CART).count();
+        let (status, _, html) = pilot.send(get(page, Some("cart_down"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_eq!(cart_badges(&html), [(String::new(), true), (String::new(), true)], "{page}: {html}");
+        let after = pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path == CART).count();
+        assert_eq!(after - before, reads, "{page}");
+    }
 }
 
 /// The cart page gives the count its own read found (`gives(CartCount)` on its route), so Corten
