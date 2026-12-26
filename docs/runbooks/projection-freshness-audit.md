@@ -85,7 +85,7 @@ Grafana provisions a `Projection Freshness` dashboard with p95/p99 duration, out
 Safe Checkout session queries:
 
 ```promql
-histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
+histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
 ```
 
 ```promql

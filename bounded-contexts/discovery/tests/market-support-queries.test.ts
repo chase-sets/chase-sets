@@ -85,6 +85,7 @@ const storedOnlyListingFields = [
   "active_held_quantity",
   "product_measure_snapshot",
   "seller_account_status",
+  "listing_cursor",
 ];
 
 describe("discovery public market queries", () => {
@@ -109,9 +110,10 @@ describe("discovery public market queries", () => {
     const query = vi
       .fn()
       .mockResolvedValueOnce({ rows: [activeAccountRow()] })
-      .mockResolvedValueOnce({ rows: [storedListingRow()] })
+      .mockResolvedValueOnce({ rows: [storedListingRow({ listing_cursor: "1~USD~100.00~lst_1" })] })
       .mockResolvedValueOnce({ rows: [{ count: "0" }] })
-      .mockResolvedValueOnce({ rows: [] });
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ count: "0" }] });
     const db = { query } as unknown as PgQueryable;
 
     const account = await getDiscoveryPublicAccountBySlug(db, "seller");
@@ -119,6 +121,31 @@ describe("discovery public market queries", () => {
     expect(account?.listings).toHaveLength(1);
     for (const field of storedOnlyListingFields) expect(account?.listings[0]).not.toHaveProperty(field);
     expect(account?.listings[0]).toMatchObject({ listing_id: "lst_1", visible_quantity: 6 });
+  });
+
+  it("cuts an account's Listings to a page and says where the next one starts", async () => {
+    const rows = Array.from({ length: 25 }, (_, index) =>
+      storedListingRow({ listing_id: `lst_${index}`, listing_cursor: `1~USD~100.00~lst_${index}` }),
+    );
+    const read = async (found: readonly unknown[], count: string | null) => {
+      const query = vi
+        .fn()
+        .mockResolvedValueOnce({ rows: [activeAccountRow()] })
+        .mockResolvedValueOnce({ rows: found })
+        .mockResolvedValueOnce({ rows: [{ count: "0" }] })
+        .mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ count }] });
+      return getDiscoveryPublicAccountBySlug({ query } as unknown as PgQueryable, "seller");
+    };
+
+    const more = await read(rows, "92433");
+    expect(more?.listings).toHaveLength(24);
+    expect(more?.next_listing_cursor).toBe("1~USD~100.00~lst_23");
+    expect(more?.active_listing_count).toBe(92433);
+    const last = await read(rows.slice(0, 24), null);
+    expect(last?.listings).toHaveLength(24);
+    expect(last?.next_listing_cursor).toBeNull();
+    expect(last?.active_listing_count).toBeNull();
   });
 
   it("hides seller listings when seller listing availability is off", async () => {
@@ -141,7 +168,8 @@ describe("discovery public market queries", () => {
             updated_at: "2026-05-12T00:00:00.000Z",
           },
         ],
-      });
+      })
+      .mockResolvedValueOnce({ rows: [{ count: "0" }] });
     const db = { query } as unknown as PgQueryable;
 
     const account = await getDiscoveryPublicAccountBySlug(db, "seller");
@@ -165,7 +193,8 @@ describe("discovery public market queries", () => {
       .mockResolvedValueOnce({ rows: [activeAccountRow()] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ count: "0" }] })
-      .mockResolvedValueOnce({ rows: [] });
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ count: "0" }] });
     const db = { query } as unknown as PgQueryable;
 
     await getDiscoveryPublicAccountBySlug(db, "seller");
@@ -180,7 +209,8 @@ describe("discovery public market queries", () => {
       .mockResolvedValueOnce({ rows: [activeAccountRow()] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ count: "0" }] })
-      .mockResolvedValueOnce({ rows: [] });
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ count: "0" }] });
     const db = { query } as unknown as PgQueryable;
 
     // "As seller" reviews were authored by buyers reviewing this account in
@@ -200,7 +230,8 @@ describe("discovery public market queries", () => {
       .mockResolvedValueOnce({ rows: [activeAccountRow()] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ count: "42" }] })
-      .mockResolvedValueOnce({ rows: [] });
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ count: "0" }] });
     const db = { query } as unknown as PgQueryable;
 
     const account = await getDiscoveryPublicAccountBySlug(db, "seller", { reviewLimit: 5, reviewOffset: 10 });

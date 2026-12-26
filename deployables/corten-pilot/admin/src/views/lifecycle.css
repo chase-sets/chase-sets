@@ -41,23 +41,3 @@
   gap: var(--space-2);
   justify-content: flex-end;
 }
-.cancel {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}
-.warning {
-  background: var(--color-warning);
-  border-color: var(--color-warning);
-  color: var(--color-primary-foreground);
-}
-.danger {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-@media (hover: hover) {
-  .danger:hover:not(:disabled) {
-    background: var(--color-danger-hover);
-  }
-}

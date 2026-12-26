@@ -37,9 +37,10 @@
     /* Keep the footer clear of the sticky CTA. */
     padding-bottom: 5.5rem;
   }
-  /* The landing hero already owns its top inset; reading pages keep theirs. */
+  /* The landing hero already owns its top inset, and its last section its bottom one; reading
+     pages keep theirs. */
   .main:has([data-panel="hero"]) {
-    padding-block-start: 0;
+    padding-block: 0 var(--space-3);
   }
 }
 .skip {

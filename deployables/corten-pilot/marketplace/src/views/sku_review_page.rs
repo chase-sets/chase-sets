@@ -4,6 +4,7 @@
 //! page, so it works without JavaScript.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     glyphs,
     ink_foil::{Density, FoilPanel},
     ui::{
@@ -14,6 +15,7 @@ use platform::{
     },
 };
 
+use super::Fold;
 use crate::{
     api::{ChannelSkuAction as Action, ChannelSkuItem as Item, ChannelSkuItemPage as ItemPage},
     app::url,
@@ -38,6 +40,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
     let waiting = counts.needs_you + counts.awaiting_form;
     let assertion = review.form.assertion.as_deref();
     let raw_default = matches!(assertion, Some("all-raw" | "raw-except-marked"));
+    let answered = if assertion == Some("all-raw") { t.sku_review_raw_all() } else { t.sku_review_raw_except() };
     let place = &screen.place;
     let at = |place: Place| url::SkuReview { place };
     let held_open = at(Place { show: Some("held".to_owned()), held: None, ..place.clone() });
@@ -89,10 +92,10 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
             </header>
             <div role="status">
                 match screen.notice {
-                    Some(Notice::Saved) => { <p class={Saved}>{t.sku_review_saved()}</p> }
-                    Some(Notice::Changed) => { <p class={Warning}>{t.sku_review_changed()}</p> }
-                    Some(Notice::Unseen) => { <p class={Warning}>{t.sku_review_unseen()}</p> }
-                    Some(Notice::Refused) => { <p class={Warning}>{t.sku_review_refused()}</p> }
+                    Some(Notice::Saved) => { <p class={Callout::SUCCESS}>{t.sku_review_saved()}</p> }
+                    Some(Notice::Changed) => { <p class={Callout::WARNING}>{t.sku_review_changed()}</p> }
+                    Some(Notice::Unseen) => { <p class={Callout::WARNING}>{t.sku_review_unseen()}</p> }
+                    Some(Notice::Refused) => { <p class={Callout::WARNING}>{t.sku_review_refused()}</p> }
                     None => {}
                 }
             </div>
@@ -169,14 +172,14 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                 </section>
             }
             if raw_default {
-                <details class={Answered}>
-                    <summary>
-                        if assertion == Some("all-raw") { {t.sku_review_raw_all()} } else { {t.sku_review_raw_except()} }
-                    </summary>
-                    if screen.can_manage {
+                // Changing the answer asks the question again, so it is one step away; a reader has no step.
+                if screen.can_manage {
+                    <Fold title={answered} note={None} open={false}>
                         <FormAnswer screen={screen} assertion="" primary={false} label={t.sku_review_change()} />
-                    }
-                </details>
+                    </Fold>
+                } else {
+                    <p class={Muted}>{answered}</p>
+                }
             }
         </section>
     }

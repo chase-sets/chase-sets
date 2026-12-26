@@ -79,21 +79,55 @@ impl BaseFilter {
         column: &'static str,
         name: &'static str,
         value: &'static str,
+        indexed: bool,
     ) {
         let column = self.scope.column(column);
+        // One condition per field or reference group, the same in every
+        // statement, so each can use the token index on its column and the
+        // planner has the tokens' statistics.
         for (id, selections) in groups {
-            let key_index = self.text(id);
-            let value_index = self.array(selections.clone());
-            self.conditions.push(format!(
-                "EXISTS (
+            let tokens: Option<Vec<String>> = if indexed {
+                selections
+                    .iter()
+                    .map(|selection| facet_token(id, selection))
+                    .collect()
+            } else {
+                None
+            };
+            let Some(tokens) = tokens else {
+                // Dimension values have no token index, and the index holds no
+                // text this long, so compare the stored elements themselves.
+                let key_index = self.text(id);
+                let value_index = self.array(selections.clone());
+                self.conditions.push(format!(
+                    "EXISTS (
                    SELECT 1
                    FROM jsonb_array_elements({column}) AS facet(value)
                    WHERE facet.value->>'{name}' = ${key_index}
                      AND facet.value->>'{value}' = ANY(${value_index}::text[])
                  )"
+                ));
+                continue;
+            };
+            let index = self.array(tokens);
+            self.conditions.push(format!(
+                "discovery_search_facet_tokens({column}, '{name}', '{value}') && ${index}::text[]"
             ));
         }
     }
+}
+
+/// The longest text, in characters, `discovery_search_facet_tokens` keeps. An
+/// index entry has a size limit, so longer texts are left out of the index.
+const FACET_TOKEN_MAX_CHARACTERS: usize = 512;
+
+/// The text `discovery_search_facet_tokens` holds for one stored element: the
+/// id's length in characters, a colon, the id, then the value. The length keeps
+/// two different pairs from sharing a text. `None` when the text is longer than
+/// the function keeps.
+fn facet_token(id: &str, value: &str) -> Option<String> {
+    let token = format!("{}:{id}{value}", id.chars().count());
+    (token.chars().count() <= FACET_TOKEN_MAX_CHARACTERS).then_some(token)
 }
 
 pub(super) fn build(
@@ -257,7 +291,7 @@ fn build_filter(
 
     let mut fields = grouped(request, FacetKind::Field);
     fields.retain(|(id, _)| keep(FacetKind::Field, id));
-    filter.group_conditions(&fields, "field_filter_values", "fieldId", "value");
+    filter.group_conditions(&fields, "field_filter_values", "fieldId", "value", true);
     let mut references = grouped(request, FacetKind::Reference);
     references.retain(|(id, _)| keep(FacetKind::Reference, id));
     filter.group_conditions(
@@ -265,12 +299,14 @@ fn build_filter(
         "reference_filter_values",
         "typeKey",
         "referenceId",
+        true,
     );
     filter.group_conditions(
         &dimension_groups,
         "dimension_filter_values",
         "dimensionId",
         "optionId",
+        false,
     );
 
     if let Some(activity) = request

@@ -59,9 +59,6 @@ It differs from the incumbent in these ways:
   state the incumbent folds. An event of another type ends the pass. One without
   its window, inputs or time counts as changed, and the pass publishes over it,
   where the incumbent throws. Neither side writes one.
-- A power is computed by the host's C library, and by Node for the incumbent.
-  The two differ in the last bits for some inputs. Prices are rounded to cents,
-  so this shows only where a blend falls on half a cent.
 - A pass has 60 seconds and starts no product after 30. It then keeps the cursor
   at the last one it finished, and the next interval goes on from there. A
   statement has 15 seconds.
@@ -105,9 +102,6 @@ It differs from the incumbent in these ways:
   a curve takes, so another member out of its range does not end the pass.
 - It reads only the newest event of a product's stream, whose version and
   fingerprint are all that the incumbent takes of it.
-- A power is computed by the host's C library. A sale that lies on a curve's own
-  price up to the last bit can count on one side and not on the other. The Linux
-  C library and Node on Linux agreed on every one of 600 random curves.
 - Provider sales are ordered by the bytes of their fingerprints. The incumbent
   uses `localeCompare`, which is the same order for lowercase hexadecimal text.
 - A pass has 60 seconds and starts no tuple after 30, and a statement has 15
@@ -135,6 +129,21 @@ Its Pricing target needs SELECT on `platform_policy_documents`,
 `pricing_demand_curve_versions` and `pricing_demand_curve_closer_cursors`;
 INSERT on `pricing_demand_curve_points`; and the event store and control grants
 of the estimates closer.
+
+## Powers, logarithms and exponentials
+
+Both closers compute them with Pricing's `native-js-math`, as Node does on x86-64
+Linux, to the last bit. Builds before that took them from the C library they were
+linked against, which answers some with another last bit. That can move an estimate
+on half a cent by a cent, or count a sale at a curve's own price or not.
+
+- A replay, a recovery or a rebuild of the projection writes the numbers of each fact
+  as they are and calculates none, so it changes no stored value. The subscription
+  version, the revision and the checkpoint must stay as they are.
+- A closer's next pass calculates anew. An estimate that comes out differently is
+  published like any other change. A curve is written only under a new fingerprint,
+  so one of an earlier build is served until its evidence or a policy changes. The
+  fingerprint names `MODEL`, which must stay the incumbent's.
 
 ## Differences from the incumbent's projection
 

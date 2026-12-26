@@ -1,10 +1,9 @@
 import { buildSellListReviewPlan, readinessDecisionsFromReviewPlan } from "./review-plan";
 import type { CheckoutSellOfferMatch } from "../read-model/queries";
 import { describe, expect, it, vi } from "vitest";
-import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { buildTransportEvent, createInMemoryEventStore } from "@chase-sets/event-core/test-support";
-import type { EventStore } from "@chase-sets/event-core/event-store";
+import { createEventStoreError, type EventStore } from "@chase-sets/event-core/event-store";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type {
@@ -15,18 +14,13 @@ import type {
   StoredEvent,
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
-import { createSellListReadinessSnapshot, parseSellListReadinessDecisionInput } from "../domain/readiness";
+import { createSellListReadinessSnapshot } from "../domain/readiness";
 import type { SellListSellerConfirmationEvidence } from "../domain/domain";
 import { listSellListReadinessLines, type CheckoutSellListLineRow } from "../read-model/queries";
 import { createCheckoutSellListRuntime } from "./runtime";
-import { SellListPreparationRefusedError } from "./handoff-contracts";
+import { CheckoutDomainError } from "../../../support/runtime-support/common";
 import { buildCheckoutMarketplaceSellerOptionsProjectionHandlers } from "../../cart/integrations/marketplace/marketplace-projection";
-import * as checkoutRequest from "../../../support/request-support/api-client";
-import * as marketplaceRequest from "@chase-sets/marketplace/server";
-import * as auth from "@chase-sets/platform-runtime/auth";
-import * as postWrite from "@chase-sets/platform-runtime/post-write-tokens";
-import { action as sellCheckoutAction } from "../../../support/route-support/sell-checkout-session/sell-checkout-action";
-import { parseSellerCheckoutChoices } from "../read-model/seller-checkout-owner-reads";
+import { MarketplaceApiError } from "@chase-sets/marketplace/server";
 import {
   checkoutOwnerRuntimeFixture,
   choices,
@@ -1157,6 +1151,11 @@ describe("AC4 composed readiness, pre-confirm and merge timing", () => {
           sourceTimestamp: stamp as never,
         }),
     ],
+    [
+      "ship-from-not-ready",
+      (f: ReturnType<typeof checkoutOwnerRuntimeFixture>) =>
+        f.ports.resolveOrigin.mockResolvedValue({ status: "blocked", fact: "missing" }),
+    ],
     ["payout-setup-required", (f: ReturnType<typeof checkoutOwnerRuntimeFixture>) => f.setPayout("pending")],
     ["payout-unavailable", (f: ReturnType<typeof checkoutOwnerRuntimeFixture>) => f.setPayout("ready", null)],
   ] as const)("refuses preparation with owner reason %s and does not write a preparation", async (reason, block) => {
@@ -1171,8 +1170,8 @@ describe("AC4 composed readiness, pre-confirm and merge timing", () => {
     expect(f.memory.allEvents.map((event) => event.eventType)).toEqual(["checkout.sell-list.review-planned"]);
   });
 
-  it.each(["manual", "saved", "smart-match", "pg-versions", "missing-fulfillment", "evidence-drift"])(
-    "runs the fully-ready selected offer through the real seller review action and owner reread: %s",
+  it.each(["manual", "saved", "smart-match", "pg-versions", "evidence-drift"])(
+    "confirms the reviewed line after an owner reread, while the accepted Offer changes underneath it: %s",
     async (scenario) => {
       const f = checkoutOwnerRuntimeFixture();
       const line =
@@ -1184,17 +1183,7 @@ describe("AC4 composed readiness, pre-confirm and merge timing", () => {
         f.setLines([{ ...line, offer_stream_version: "1" as never, listing_stream_version: "1" as never }]);
         f.setOfferStreamVersion("1");
       }
-      if (scenario === "missing-fulfillment")
-        f.ports.resolveOrigin.mockResolvedValue({ status: "blocked", fact: "missing" });
       await seedSellListAggregate(f.services, [line], f.memory.allEvents);
-      const decisions = {
-        lineActions: [
-          {
-            lineId: fixtureLine.line_id,
-            action: scenario === "smart-match" ? ("smart-match" as const) : ("selected-offer" as const),
-          },
-        ],
-      };
       const issued = await f.services.createReviewReadiness(
         {
           sellerAccountId: "acc_seller",
@@ -1213,203 +1202,63 @@ describe("AC4 composed readiness, pre-confirm and merge timing", () => {
         },
         context,
       );
-      const initial = issued.readiness;
-      const assess = vi.fn(
-        async (
-          body: Parameters<
-            ReturnType<typeof checkoutRequest.createCheckoutRequestApiClient>["createSellListReadiness"]
-          >[0] = {},
-        ) =>
-          body.readinessSnapshotId
-            ? f.services.getReviewReadiness({
-                sellerAccountId: "acc_seller",
-                snapshotId: String(body.readinessSnapshotId),
-                sourceRevision: String(body.readinessSourceRevision),
-                confirmationId: String(body.confirmationId),
-              })
-            : {
-                readiness: await f.services
-                  .createReadinessSnapshot(
-                    {
-                      sellerAccountId: "acc_seller",
-                      decisions: parseSellListReadinessDecisionInput(body),
-                      ...(body.confirmationId ? { confirmationId: String(body.confirmationId) } : {}),
-                      ...(body.entryReadinessSnapshotId
-                        ? { entryReadinessSnapshotId: String(body.entryReadinessSnapshotId) }
-                        : {}),
-                      ...(body.entryReadinessSourceRevision
-                        ? { entryReadinessSourceRevision: String(body.entryReadinessSourceRevision) }
-                        : {}),
-                      ...parseSellerCheckoutChoices(body),
-                    },
-                    context,
-                  )
-                  .catch((error: unknown) => {
-                    if (!(error instanceof SellListPreparationRefusedError)) throw error;
-                    throw new checkoutRequest.CheckoutApiError(400, {
-                      error: { code: error.code, message: error.message, reasons: error.reasons },
-                    });
-                  }),
-              },
-      );
-      const confirm = vi.fn(
-        async (
-          body: Parameters<
-            ReturnType<typeof checkoutRequest.createCheckoutRequestApiClient>["confirmSellListCheckout"]
-          >[0],
-        ) => {
-          try {
-            return await f.services.confirmSellListCheckout(
-              { ...body, sellerAccountId: "acc_seller" as never },
-              context,
-              marketplaceRequest.createMarketplaceRequestApiClient(new Request("http://localhost")),
-            );
-          } catch (error) {
-            throw new checkoutRequest.CheckoutApiError(400, {
-              error: { message: error instanceof Error ? error.message : "Refused" },
-            });
-          }
+      // What seller checkout sends twice: the kept review's decisions, and the ship-from and label choice.
+      const chosen =
+        scenario === "saved" ? { ...choices, shipFrom: { addressId: f.address.shipping_address_id } } : choices;
+      const prepared = await f.services.createReadinessSnapshot(
+        {
+          sellerAccountId: "acc_seller",
+          confirmationId: "slc_reviewed",
+          decisions: issued.decisions,
+          entryReadinessSnapshotId: issued.readiness.snapshotId,
+          entryReadinessSourceRevision: issued.readiness.sourceRevision,
+          ...chosen,
         },
+        context,
       );
-      const spies = [
-        vi.spyOn(auth, "resolveActorFromAuthApi").mockResolvedValue({
-          accountId: "acc_seller",
-          permissions: ["accounts.view"],
-        } as never),
-        vi.spyOn(checkoutRequest, "createCheckoutRequestApiClient").mockReturnValue({
-          getSellList: async () => ({ items: [line] }),
-          listSellListShipFromAddresses: async () => (scenario === "saved" ? [f.address] : []),
-          getSellListPayoutReadiness: async () => ({ status: "ready" }),
-          getSellListConfirmation: (id: string) =>
-            f.services.getConfirmation("acc_seller", id).then((row) => {
-              if (!row) throw new checkoutRequest.CheckoutApiError(404, {});
-              return row;
-            }),
-          createSellListReadiness: assess,
-          confirmSellListCheckout: confirm,
-        } as never),
-        vi.spyOn(marketplaceRequest, "createMarketplaceRequestApiClient").mockReturnValue({
-          acceptOfferMatch: vi.fn(async () => {
-            f.setOfferAvailable(false);
-            if (scenario === "evidence-drift")
-              f.getListingEvidence()!.evidence_requirements.policyHash = "synthetic_policy_changed";
-            const refreshedAt = "2026-11-07T01:02:03.000Z";
-            await buildCheckoutMarketplaceSellerOptionsProjectionHandlers(f.db as never)[
-              "marketplace.listing.evidence-requirements-refreshed"
-            ]!(
-              buildTransportEvent(
-                "marketplace.listing.evidence-requirements-refreshed",
-                {
-                  evidenceRequirements: { ...f.getListingEvidence()!.evidence_requirements, evaluatedAt: refreshedAt },
-                },
-                {
-                  streamId: "marketplace.listing-lst_fixture",
-                  timing: { occurredAt: refreshedAt, recordedAt: refreshedAt },
-                },
-              ),
-            );
-            return { status: "accepted" };
-          }),
-          getOfferAcceptanceAttempt: async (
-            id: string,
-            body: Record<string, unknown> & { sourceActionKey: string },
-          ) => ({
-            schemaVersion: 1,
-            mutationKind: "offer.accept",
-            ownerStatus: "committed",
-            actorBinding: { accountId: "acc_seller" },
-            target: { kind: "offer", id },
-            attemptKeyFingerprint: createHash("sha256").update(body.sourceActionKey).digest("hex"),
-            canonicalRequestHash: await marketplaceRequest.hashMarketplaceRequest(
-              marketplaceRequest.marketplaceOfferCanonicalRequest("offer.accept", { ...body, offerId: id }),
-            ),
-            ownerReceipt: { id, version: 4 },
-          }),
-        } as never),
-        vi
-          .spyOn(postWrite, "navigateAfterWriteFromSourcesWithPlatformPostWriteToken")
-          .mockResolvedValue("/checkout/sell/session/chk_selected/confirmation"),
-      ];
-      try {
-        const form = new URLSearchParams({
-          readinessSnapshotId: initial.snapshotId,
-          readinessSourceRevision: initial.sourceRevision,
-          readinessDecisions: JSON.stringify(decisions),
-          sellListReviewPlan: JSON.stringify({
-            version: 1,
-            lines: [
-              {
-                lineId: fixtureLine.line_id,
-                lineType: line.line_type,
-                itemTitle: fixtureLine.item_title,
-                productId: fixtureLine.product_id,
-                quantity: fixtureLine.quantity,
-                selectedOffer:
-                  scenario === "smart-match"
-                    ? null
-                    : {
-                        offerId: fixtureLine.offer_id,
-                        listingId: fixtureLine.listing_id,
-                        feeQuoteFingerprint: "synthetic_quote",
-                      },
-                productOfferTargets:
-                  scenario === "smart-match"
-                    ? [
-                        {
-                          offerId: fixtureLine.offer_id,
-                          listingId: fixtureLine.listing_id,
-                          feeQuoteFingerprint: "synthetic_quote",
-                          quantity: 1,
-                        },
-                      ]
-                    : [],
-                fallbackListing: null,
-                skippedReasons: [],
-              },
-            ],
-          }),
-          sellerName: choices.shipFrom.name,
-          email: "synthetic@example.com",
-          shipFromAddressId: scenario === "saved" ? f.address.shipping_address_id : "__manual",
-          shipFromName: choices.shipFrom.name,
-          shipFromLine1: choices.shipFrom.line1,
-          shipFromCity: choices.shipFrom.city,
-          shipFromState: choices.shipFrom.state,
-          shipFromPostalCode: choices.shipFrom.postalCode,
-          shipFromCountry: choices.shipFrom.country,
-          payoutMethod: "saved-payout",
-          labelPreference: "prepaid-label",
-          termsAccepted: "accepted",
-        });
-        const result = await sellCheckoutAction({
-          request: new Request("http://localhost/checkout/sell/session/chk_selected", {
-            method: "POST",
-            body: form,
-          }),
-          params: { sessionId: "chk_selected" },
-          context: undefined,
-        } as never);
-        const expectedChoices =
-          scenario === "saved" ? { ...choices, shipFrom: { addressId: f.address.shipping_address_id } } : choices;
-        expect(assess).toHaveBeenLastCalledWith(expect.objectContaining(expectedChoices));
-        if (scenario === "missing-fulfillment") {
-          expect(result).toMatchObject({
-            status: "error",
-            fieldErrors: {
-              form: expect.stringContaining("Seller readiness needs review"),
+      expect(prepared).toMatchObject({
+        status: "ready",
+        unresolvedLineIds: [],
+        sellerReadiness: { status: "ready" },
+      });
+
+      const handoff = marketplaceHandoffFixture();
+      handoff.acceptOfferMatch.mockImplementation(async (offerId) => {
+        f.setOfferAvailable(false);
+        if (scenario === "evidence-drift")
+          f.getListingEvidence()!.evidence_requirements.policyHash = "synthetic_policy_changed";
+        const refreshedAt = "2026-11-07T01:02:03.000Z";
+        await buildCheckoutMarketplaceSellerOptionsProjectionHandlers(f.db as never)[
+          "marketplace.listing.evidence-requirements-refreshed"
+        ]!(
+          buildTransportEvent(
+            "marketplace.listing.evidence-requirements-refreshed",
+            { evidenceRequirements: { ...f.getListingEvidence()!.evidence_requirements, evaluatedAt: refreshedAt } },
+            {
+              streamId: "marketplace.listing-lst_fixture",
+              timing: { occurredAt: refreshedAt, recordedAt: refreshedAt },
             },
-          });
-          expect(f.memory.allEvents.map((event) => event.eventType)).toEqual(["checkout.sell-list.review-planned"]);
-          expect(confirm).not.toHaveBeenCalled();
-          return;
-        }
-        expect(result, JSON.stringify("fieldErrors" in result ? result.fieldErrors : null)).toBeInstanceOf(Response);
-        expect((result as Response).headers.get("Location")).toContain("/confirmation");
-        expect(confirm).toHaveBeenCalledWith(expect.objectContaining(expectedChoices));
-        expect(f.memory.allEvents.map((event) => event.eventType)).toContain("checkout.sell-list.checkout-confirmed");
-      } finally {
-        for (const spy of spies) spy.mockRestore();
-      }
+          ),
+        );
+        return { id: offerId, version: 4 } as never;
+      });
+
+      await expect(
+        f.services.confirmSellListCheckout(
+          {
+            sellerAccountId: "acc_seller" as never,
+            confirmationId: "slc_reviewed",
+            readinessSnapshotId: prepared.snapshotId,
+            readinessSourceRevision: prepared.sourceRevision,
+            readinessDecisions: issued.decisions,
+            ...chosen,
+          },
+          context,
+          handoff,
+        ),
+      ).resolves.toMatchObject({ status: "confirmed" });
+      expect(handoff.acceptOfferMatch).toHaveBeenCalledTimes(1);
+      expect(f.memory.allEvents.map((event) => event.eventType)).toContain("checkout.sell-list.checkout-confirmed");
     },
   );
 
@@ -2095,7 +1944,7 @@ describe("API-owned Marketplace handoff", () => {
   it("handoff refusal stops later lines", async () => {
     const { f, request, marketplace } = await prepared();
     marketplace.acceptOfferMatch.mockRejectedValueOnce(
-      new marketplaceRequest.MarketplaceApiError(409, { error: { code: "fee_quote_stale" } }),
+      new MarketplaceApiError(409, { error: { code: "fee_quote_stale" } }),
     );
     const events = f.memory.allEvents.length;
     await expect(f.services.confirmSellListCheckout(request, context, marketplace)).rejects.toMatchObject({
@@ -2256,6 +2105,26 @@ describe("durable API-owned review plans", () => {
     expect(
       f.memory.allEvents.filter((event) => event.eventType === "checkout.sell-list.handoff-prepared"),
     ).toHaveLength(1);
+  });
+  it("says a Sell List is too long when its preparation does not fit in one event", async () => {
+    const f = checkoutOwnerRuntimeFixture();
+    await seedSellListAggregate(f.services, [fixtureLine], f.memory.allEvents);
+    const services = createCheckoutSellListRuntime({
+      ...f.deps,
+      eventStore: {
+        ...f.deps.eventStore,
+        appendToStreams: async () => {
+          throw createEventStoreError("payload_too_large", "Event payload is 70000 bytes.");
+        },
+      },
+    });
+    const refusal = await prepareSellerConfirmation(services, "slc_too_long", context).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(CheckoutDomainError);
+    expect(refusal).toMatchObject({
+      code: "validation_failed",
+      message:
+        "This Sell List is too long to check out at once. Remove some lines or lower their quantities and try again.",
+    });
   });
   it("prepares, confirms and retries a line stored with 7 units of an Offer for 3", async () => {
     const f = checkoutOwnerRuntimeFixture();

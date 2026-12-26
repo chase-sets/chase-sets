@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { PgPoolClient, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -175,6 +175,34 @@ describe("realtime outbox Postgres integration", () => {
     expect(replay.messages.map((message) => message.payload.changes[0].op)).toEqual(["summary", "remove"]);
   });
 
+  it("fails the write whose wake notice PostgreSQL refused, instead of losing it silently", async () => {
+    await pools.realtime.query(
+      `CREATE FUNCTION public.pg_notify(text, text) RETURNS void LANGUAGE plpgsql
+       AS $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout' USING ERRCODE = '57014'; END $$`,
+    );
+    await expect(
+      withPgTransaction(pools.realtime, async (db) => {
+        await db.query("SET LOCAL search_path = public, pg_catalog");
+        await recordRealtimeProjectionPatch(db, {
+          sourceGlobalPosition: "1",
+          projectionName: "discovery-market-projection",
+          patchKey: "listing:list_1",
+          topics: ["public:market"],
+          patch: {
+            kind: "projection.patch",
+            context: "discovery",
+            projection: "discovery-market-projection",
+            topics: ["public:market"],
+            changes: [
+              { op: "upsert", entity: "discovery.marketListing", id: "list_1", value: { listing_id: "list_1" } },
+            ],
+          },
+        });
+      }),
+    ).rejects.toMatchObject({ code: "57014" });
+    expect((await pools.realtime.query("SELECT 1 FROM realtime_projection_outbox")).rows).toEqual([]);
+  });
+
   it("does not expose a later realtime patch while an earlier outbox id is still in flight", async () => {
     const firstClient = await pools.realtime.connect();
     let firstClientReleased = false;
@@ -274,6 +302,96 @@ describe("realtime outbox Postgres integration", () => {
        FROM realtime_projection_topic_heads`,
     );
     expect(remainingHeads.rows[0]?.count).toBe("0");
+  });
+
+  it("holds the lock while it deletes", async () => {
+    await recordRealtimeProjectionPatch(pools.realtime, {
+      ...patchInput({
+        sourceGlobalPosition: "1",
+        patchKey: "listing:first",
+        listingId: "first",
+        recordedAt: "2020-01-01T00:00:00.000Z",
+      }),
+      retentionMs: 1,
+    });
+    await pools.realtime.query(`
+      CREATE TABLE prune_locks (held integer NOT NULL);
+      CREATE FUNCTION record_prune_locks() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO prune_locks
+          SELECT COUNT(*) FROM pg_locks
+          WHERE locktype = 'advisory' AND objid = 436 AND granted AND pid = pg_backend_pid();
+        RETURN OLD;
+      END $$;
+      CREATE TRIGGER record_prune_locks BEFORE DELETE ON realtime_projection_outbox
+        FOR EACH ROW EXECUTE FUNCTION record_prune_locks();`);
+
+    await expect(pruneExpiredRealtimePatchesWithAdvisoryLock(pools.realtime, "436")).resolves.toBe(1);
+    expect((await pools.realtime.query("SELECT held FROM prune_locks")).rows).toEqual([{ held: 1 }]);
+    const left = await pools.realtime.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 436");
+    expect(left.rows).toEqual([]);
+  });
+  it("lets another connection prune straight away after a failed delete", async () => {
+    await recordRealtimeProjectionPatch(pools.realtime, {
+      ...patchInput({
+        sourceGlobalPosition: "1",
+        patchKey: "listing:first",
+        listingId: "first",
+        recordedAt: "2020-01-01T00:00:00.000Z",
+      }),
+      retentionMs: 1,
+    });
+    await pools.realtime.query(`
+      CREATE FUNCTION refuse_first_prune() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF current_setting('chase_sets.refuse_prune', true) = 'on' THEN
+          RAISE EXCEPTION 'prune refused by test';
+        END IF;
+        RETURN OLD;
+      END $$;
+      CREATE TRIGGER refuse_first_prune BEFORE DELETE ON realtime_projection_outbox
+        FOR EACH ROW EXECUTE FUNCTION refuse_first_prune();`);
+
+    const failing = await pools.realtime.connect();
+    const other = await pools.realtime.connect();
+    try {
+      await failing.query("SET chase_sets.refuse_prune = 'on'");
+      await expect(pruneExpiredRealtimePatchesWithAdvisoryLock(failing, "434")).rejects.toThrow(
+        "prune refused by test",
+      );
+
+      // PostgreSQL reports the error before it aborts the transaction and frees the lock. The next answer
+      // on this connection comes after that.
+      await failing.query("SELECT 1");
+      // The failed connection stays open, as a pooled one does, while another one prunes.
+      await expect(pruneExpiredRealtimePatchesWithAdvisoryLock(other, "434")).resolves.toBe(1);
+    } finally {
+      await failing.query("RESET chase_sets.refuse_prune").catch(() => undefined);
+      failing.release();
+      other.release();
+    }
+  });
+
+  it("skips pruning while another transaction holds the lock", async () => {
+    await recordRealtimeProjectionPatch(pools.realtime, {
+      ...patchInput({
+        sourceGlobalPosition: "1",
+        patchKey: "listing:first",
+        listingId: "first",
+        recordedAt: "2020-01-01T00:00:00.000Z",
+      }),
+      retentionMs: 1,
+    });
+    const holder = await pools.realtime.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(435)");
+      await expect(pruneExpiredRealtimePatchesWithAdvisoryLock(pools.realtime, "435")).resolves.toBe(0);
+      await holder.query("COMMIT");
+      await expect(pruneExpiredRealtimePatchesWithAdvisoryLock(pools.realtime, "435")).resolves.toBe(1);
+    } finally {
+      await cleanupOpenClient(holder, false);
+    }
   });
 });
 

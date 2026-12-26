@@ -4,8 +4,9 @@ import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durabl
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { SettlementApiEnv } from "../../../api";
 import { providerWebhookErrorFromUnknown } from "@chase-sets/http/provider-errors";
-import { toPayoutReconciliationJobStatus, type PayoutCommandSnapshot, type PayoutServices } from "./runtime";
+import { toPayoutReconciliationJobStatus, type PayoutServices } from "./runtime";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
+import { sellerPayout } from "../domain/seller-failure";
 import { buildPayoutOperationsResponse } from "../read-model/payout-operations";
 
 function requirePayoutAccess(
@@ -99,14 +100,6 @@ function providerWebhookFailureResponse(c: { json: (body: unknown, status?: numb
   );
 }
 
-function sellerPayoutSnapshot(payout: PayoutCommandSnapshot): PayoutCommandSnapshot {
-  return {
-    ...payout,
-    provider_failure_code: null,
-    provider_failure_message: null,
-  };
-}
-
 export function createPayoutRoutes(services: PayoutServices) {
   const app = new Hono<SettlementApiEnv>();
 
@@ -130,6 +123,7 @@ export function createPayoutRoutes(services: PayoutServices) {
 
     return c.json({
       ...page,
+      items: page.items.map(sellerPayout),
       count: page.items.length,
       completeness: summary.completeness,
       next_payout: summary.next_payout,
@@ -375,7 +369,7 @@ export function createPayoutRoutes(services: PayoutServices) {
       );
     }
 
-    return c.json(payout);
+    return c.json(sellerPayout(payout));
   });
 
   app.get("/payouts/:id/timeline", async (c) => {
@@ -444,7 +438,7 @@ export function createPayoutRoutes(services: PayoutServices) {
           id: result.payoutId,
           version: result.version,
           status: result.payout.status,
-          payout: sellerPayoutSnapshot(result.payout),
+          payout: sellerPayout(result.payout),
         },
         201,
       );

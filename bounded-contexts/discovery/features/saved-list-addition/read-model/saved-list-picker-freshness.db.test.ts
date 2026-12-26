@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import {
   attachReadConsistencyMiddleware,
@@ -18,11 +18,20 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import type { PostWriteTokenPayload } from "@chase-sets/http/responses";
-import { t } from "@chase-sets/localization";
-import { configurePlatformPostWriteTokenStoreForTests } from "@chase-sets/platform-runtime/post-write-tokens";
-import type { SavedListPickerPreparation, SavedListRouteActionData } from "../ui/contracts";
-import type { SavedListProductSelection } from "@chase-sets/collections/server";
+import {
+  attachResponseMetadata,
+  CHASE_SETS_READ_AFTER_WRITE_HEADER,
+  CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
+  createPostWriteTokenPayloadFromSources,
+  encodeFreshWriteReceipt,
+  type PostWriteTokenPayload,
+} from "@chase-sets/http/responses";
+import {
+  createSavedListAdditionTokens,
+  type AddProductToSavedListRequest,
+  type SavedListAdditionResponse,
+  type SavedListProductSelection,
+} from "@chase-sets/collections/server";
 import { defineBoundedContextModule, type BcApiEntry } from "@chase-sets/bounded-context-module";
 import { contextManifest as collectionsManifest, module as collectionsModule } from "@chase-sets/collections";
 import { contextManifest as discoveryManifest, module as discoveryModule } from "../../../index";
@@ -30,9 +39,7 @@ import type { DiscoveryRecentSavedListsResponse } from "../api/contracts";
 import type { SavedListPickerServices } from "../api/runtime";
 import { assertSavedListPickerParityFixture, readRustSavedListPicker } from "./saved-list-picker-parity.test-support";
 
-// The receipt chain's only test double: helper-side actor resolution reads the
-// same test session cookie that the mounted API actor middleware below reads.
-const testActors = vi.hoisted(() => ({
+const testActors = {
   a: { sessionId: "ses_picker_a", userId: "usr_picker_a", accountId: "acc_picker_a", membershipId: "mbr_picker_a" },
   b: { sessionId: "ses_picker_b", userId: "usr_picker_b", accountId: "acc_picker_b", membershipId: "mbr_picker_b" },
   c: {
@@ -42,26 +49,7 @@ const testActors = vi.hoisted(() => ({
     membershipId: "mbr_picker_c",
     permissions: [],
   },
-}));
-
-vi.mock("@chase-sets/platform-runtime/auth", async () => {
-  const actual = await vi.importActual<typeof import("@chase-sets/platform-runtime/auth")>(
-    "@chase-sets/platform-runtime/auth",
-  );
-  return {
-    ...actual,
-    resolveActorFromAuthApi: async ({ request }: { request: Request }) => {
-      const key = /(?:^|;\s*)picker_test_actor=([ab])/.exec(request.headers.get("cookie") ?? "")?.[1];
-      return key ? testActors[key as "a" | "b"] : null;
-    },
-  };
-});
-
-import {
-  commitSavedListAddition,
-  prepareSavedListAddition,
-  savedListActionError,
-} from "../../../support/request-support/saved-list-addition";
+};
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const pickerParityExecutable = process.env.DISCOVERY_SAVED_LIST_PICKER_PARITY_BINARY;
@@ -74,7 +62,7 @@ const describeDb = databaseBaseUrl ? describe : describe.skip;
 
 const pickerProjectionName = "discovery-saved-list-picker-projection";
 const pickerRoutePath = "/account/saved-lists/recent";
-const hostUrl = "http://marketplace.test/search?q=charizard";
+const pickerPath = `/api/marketplace${pickerRoutePath}`;
 const product: SavedListProductSelection = {
   catalogItemId: "cat_picker" as SavedListProductSelection["catalogItemId"],
   productId: "cat_picker::condition:near-mint" as SavedListProductSelection["productId"],
@@ -96,11 +84,10 @@ const sourceOnlyModule = defineBoundedContextModule({
 });
 
 type ActorKey = keyof typeof testActors;
+type Receipt = PostWriteTokenPayload["receipt"];
 
 let pools: Readonly<Record<"collections" | "discovery" | "sources", PgTransactionalPool>>;
 let databaseNames: Readonly<Record<"collections" | "discovery", string>>;
-let tokenPayloads: Map<string, PostWriteTokenPayload>;
-let restoreTokenStore: () => void;
 
 function actorContext(key: ActorKey) {
   return createAccountUserTestRequestContext({ actor: testActors[key] });
@@ -151,14 +138,12 @@ function compose(
       : mount,
   );
   const audits: ReadConsistencyAuditRecord[] = [];
-  const pickerReads: Request[] = [];
   const app = new Hono<{ Variables: { actor: unknown; context: unknown } }>();
   app.use("*", async (c, next) => {
     const key = /(?:^|;\s*)picker_test_actor=([abc])/.exec(c.req.header("cookie") ?? "")?.[1] as ActorKey | undefined;
     const requestContext = key ? actorContext(key) : null;
     c.set("actor", requestContext?.actor ?? null);
     c.set("context", requestContext?.context ?? null);
-    if (c.req.path.endsWith(pickerRoutePath)) pickerReads.push(c.req.raw.clone());
     await next();
   });
   attachWriteConsistencyMiddleware(app, collectionsMounts, runtime.projectionGroups, { enabled: false });
@@ -172,59 +157,47 @@ function compose(
     (runner) => runner.targetContextName === "discovery" && runner.projectionName === pickerProjectionName,
   )!;
   expect(picker).toBeDefined();
-  // The helpers' forwarded-auth clients reach only this composed app.
-  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => app.request(input, init));
-  return { app, collections, picker, audits, pickerReads };
+  return { app, collections, picker, audits };
 }
 
-async function prepare(actor: ActorKey, postWriteToken: string | null = null) {
-  const url = new URL(hostUrl);
-  if (postWriteToken) url.searchParams.set("postWriteToken", postWriteToken);
-  const request = new Request(url, {
-    method: "POST",
-    headers: { cookie: `picker_test_actor=${actor}` },
-    body: new URLSearchParams({ intent: "prepare-saved-list" }),
+type App = ReturnType<typeof compose>["app"];
+
+/** The recent Lists read a page makes, with the receipt of the write it follows when it has one. */
+async function read(app: App, actor: ActorKey, receipt: Receipt | null = null) {
+  const headers = new Headers({
+    cookie: `picker_test_actor=${actor}`,
+    [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: "discovery",
   });
-  // Route actions consume the body before calling the helper, and catch its
-  // errors exactly like Search and Item Detail do.
-  await request.formData();
-  const response = await prepareSavedListAddition({
-    request,
-    product,
-    productLabel: "Charizard · Near Mint",
-    sourceSurface: "search",
-  }).catch(savedListActionError);
-  return { status: response.status, body: (await response.json()) as SavedListRouteActionData | { error: string } };
+  if (receipt) headers.set(CHASE_SETS_READ_AFTER_WRITE_HEADER, encodeFreshWriteReceipt(receipt));
+  const response = await app.request(pickerPath, { headers });
+  return { status: response.status, body: (await response.json()) as unknown };
 }
 
-async function commit(actor: ActorKey, preparation: SavedListPickerPreparation, title: string) {
-  const formData = new FormData();
-  formData.set("preparation", JSON.stringify(preparation));
-  formData.set("destinationKind", "new");
-  formData.set("newListTitle", title);
-  formData.set("trackedQuantity", "2");
-  const response = await commitSavedListAddition(
-    new Request(hostUrl, { method: "POST", headers: { cookie: `picker_test_actor=${actor}` } }),
-    formData,
-  );
-  const body = (await response.json()) as Extract<SavedListRouteActionData, { status: "saved" }>;
+/** Adds the product to a new List through Collections' own route, returning its receipt. */
+async function commit(app: App, actor: ActorKey, title: string) {
+  const tokens = createSavedListAdditionTokens();
+  const response = await app.request("/api/collections/account/list-additions", {
+    method: "POST",
+    headers: { cookie: `picker_test_actor=${actor}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      destination: { kind: "new", listId: tokens.newListId, createCommandId: tokens.newListCommandId, title },
+      addCommandId: tokens.addCommandId,
+      lineId: tokens.lineId,
+      product,
+      trackedQuantity: 2,
+      sourceSurface: "search",
+    } satisfies AddProductToSavedListRequest),
+  });
   expect(response.status).toBe(200);
-  expect(body.status).toBe("saved");
-  expect(body.postWriteToken).toMatch(/^pwt_picker/);
-  const receipt = tokenPayloads.get(body.postWriteToken!)!.receipt;
-  return { body, token: body.postWriteToken!, receipt };
-}
-
-async function readyPreparation(actor: ActorKey) {
-  const prepared = await prepare(actor);
-  expect(prepared.status).toBe(200);
-  expect(prepared.body).toMatchObject({ status: "ready" });
-  return (prepared.body as Extract<SavedListRouteActionData, { status: "ready" }>).preparation;
+  const result = attachResponseMetadata((await response.json()) as SavedListAdditionResponse, response);
+  const payload = createPostWriteTokenPayloadFromSources([result]);
+  expect(payload).not.toBeNull();
+  return { listId: result.listId, receipt: payload!.receipt };
 }
 
 function recentLists(body: unknown) {
-  expect(body).toMatchObject({ status: "ready" });
-  return (body as Extract<SavedListRouteActionData, { status: "ready" }>).preparation.recentLists;
+  expect(body).toMatchObject({ items: expect.any(Array) });
+  return (body as DiscoveryRecentSavedListsResponse).items;
 }
 
 describeDb("Collections receipt to Discovery Saved List picker on independent stores", () => {
@@ -270,23 +243,7 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
     await bootstrapContextDatabase(sourceOnlyModule, pools.sources);
     await bootstrapContextDatabase(collectionsModule, pools.collections);
     await bootstrapContextDatabase(discoveryModule, pools.discovery);
-    tokenPayloads = new Map();
-    restoreTokenStore = configurePlatformPostWriteTokenStoreForTests({
-      async storePostWriteToken(payload) {
-        const token = `pwt_picker${String(tokenPayloads.size + 1).padStart(16, "0")}`;
-        tokenPayloads.set(token, payload);
-        return token;
-      },
-      async resolvePostWriteToken(token) {
-        return tokenPayloads.get(token) ?? null;
-      },
-    });
   }, 120_000);
-
-  afterEach(() => {
-    restoreTokenStore();
-    vi.unstubAllGlobals();
-  });
 
   afterAll(async () => {
     if (pools) await closeMultiContextTestPools(pools);
@@ -294,7 +251,7 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
 
   it("holds the receipted picker read, then returns the new List on the first read after release", async () => {
     const composed = compose();
-    const committed = await commit("a", await readyPreparation("a"), "New Favorites");
+    const committed = await commit(composed.app, "a", "New Favorites");
     expect(committed.receipt.sources).toHaveLength(1);
     const [source] = committed.receipt.sources;
     expect(source).toMatchObject({ sourceContextName: "collections" });
@@ -310,11 +267,8 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
     expect(commitEvents.rows.at(-1)!.global_position).toBe(source!.maxGlobalPosition);
 
     composed.audits.length = 0;
-    const held = await prepare("a", committed.token);
-    expect(held).toEqual({
-      status: 503,
-      body: { error: t("collections.features.savedLists.ui.addToList.error.description") },
-    });
+    const held = await read(composed.app, "a", committed.receipt);
+    expect(held).toMatchObject({ status: 503, body: { error: { code: "projection_freshness_timeout" } } });
     const receiptedAudit = {
       waitMode: "exact-dependency",
       receiptSourceContextNames: ["collections"],
@@ -327,20 +281,18 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
     const checkpoint = await composed.picker.refreshStatus();
     expect(BigInt(checkpoint.lastGlobalPosition)).toBeGreaterThanOrEqual(BigInt(source!.maxGlobalPosition));
     composed.audits.length = 0;
-    composed.pickerReads.length = 0;
-    const released = await prepare("a", committed.token);
+    const released = await read(composed.app, "a", committed.receipt);
     expect(released.status).toBe(200);
     const firstRead = recentLists(released.body);
     expect(firstRead).toEqual([
       expect.objectContaining({
-        listId: committed.body.result.listId,
+        listId: committed.listId,
         title: "New Favorites",
         lineCount: 1,
         trackedUnitCount: 2,
         version: 2,
       }),
     ]);
-    expect(composed.pickerReads).toHaveLength(1);
     expect(composed.audits).toEqual([expect.objectContaining({ ...receiptedAudit, outcome: "fresh" })]);
     expect(composed.audits[0]!.receiptSourceCount).toBeGreaterThanOrEqual(1);
     console.info(
@@ -368,12 +320,12 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
     );
   });
 
-  it("reads stale Lists without a freshness claim when only the token is omitted", async () => {
+  it("reads stale Lists without a freshness claim when only the receipt is omitted", async () => {
     const composed = compose();
-    await commit("a", await readyPreparation("a"), "New Favorites");
+    await commit(composed.app, "a", "New Favorites");
     composed.audits.length = 0;
 
-    const unreceipted = await prepare("a");
+    const unreceipted = await read(composed.app, "a");
 
     expect(unreceipted.status).toBe(200);
     expect(recentLists(unreceipted.body)).toEqual([]);
@@ -389,10 +341,10 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
 
   it("waits by target context with no exact dependency when only the picker declaration is omitted", async () => {
     const composed = compose({ omitPickerDeclaration: true });
-    const committed = await commit("a", await readyPreparation("a"), "New Favorites");
+    const committed = await commit(composed.app, "a", "New Favorites");
     composed.audits.length = 0;
 
-    const held = await prepare("a", committed.token);
+    const held = await read(composed.app, "a", committed.receipt);
 
     expect(held.status).toBe(503);
     expect(composed.audits).toHaveLength(1);
@@ -405,16 +357,16 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
     expect(composed.audits[0]).not.toMatchObject({ waitMode: "exact-dependency", dependencies: exactPickerDependency });
   });
 
-  it("excludes archived Lists and never shows actor A's Lists to actor B, even with A's token", async () => {
+  it("excludes archived Lists and never shows actor A's Lists to actor B, even with A's receipt", async () => {
     const composed = compose();
-    const archived = await commit("a", await readyPreparation("a"), "Old Favorites");
-    const active = await commit("a", await readyPreparation("a"), "Active Favorites");
+    const archived = await commit(composed.app, "a", "Old Favorites");
+    const active = await commit(composed.app, "a", "Active Favorites");
     type ArchiveInput = Parameters<typeof composed.collections.savedLists.archiveSavedList>[0];
     // The real Collections archive command; the picker learns it only through its runner.
     await composed.collections.savedLists.archiveSavedList(
       {
         commandId: "slc_picker_archive" as ArchiveInput["commandId"],
-        listId: archived.body.result.listId as ArchiveInput["listId"],
+        listId: archived.listId as ArchiveInput["listId"],
         ownerAccountId: testActors.a.accountId as ArchiveInput["ownerAccountId"],
         expectedVersion: 2,
       },
@@ -422,12 +374,12 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
     );
     await composed.picker.runOnce();
 
-    const ownerRead = await prepare("a", active.token);
+    const ownerRead = await read(composed.app, "a", active.receipt);
     expect(ownerRead.status).toBe(200);
     expect(recentLists(ownerRead.body).map((list) => list.title)).toEqual(["Active Favorites"]);
 
-    for (const token of [active.token, null]) {
-      const otherActorRead = await prepare("b", token);
+    for (const receipt of [active.receipt, null]) {
+      const otherActorRead = await read(composed.app, "b", receipt);
       expect(otherActorRead.status).toBe(200);
       expect(recentLists(otherActorRead.body)).toEqual([]);
     }
@@ -439,7 +391,7 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
       if (!pickerParityExecutable) throw new Error("Expected the Saved List parity executable.");
       const executable = pickerParityExecutable;
       const incumbent = compose();
-      const saved = await commit("a", await readyPreparation("a"), "Fresh Favorites");
+      const saved = await commit(incumbent.app, "a", "Fresh Favorites");
       const rustRead = vi.fn(async ({ ownerAccountId }: { ownerAccountId: string }) => {
         const response = (await readRustSavedListPicker(
           executable,
@@ -454,17 +406,14 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
         return response.items;
       });
       const candidate = compose({ savedListPicker: { listRecent: rustRead } });
-      const path = `/api/marketplace${pickerRoutePath}`;
-      const read = (app: typeof candidate.app, actor: ActorKey) =>
-        app.request(path, { headers: { cookie: `picker_test_actor=${actor}` } });
 
       for (const app of [incumbent.app, candidate.app]) {
-        expect((await app.request(path)).status).toBe(401);
+        expect((await app.request(pickerPath)).status).toBe(401);
         expect((await read(app, "c")).status).toBe(403);
       }
       expect(rustRead).not.toHaveBeenCalled();
       candidate.audits.length = 0;
-      expect((await prepare("a", saved.token)).status).toBe(503);
+      expect((await read(candidate.app, "a", saved.receipt)).status).toBe(503);
       expect(rustRead).not.toHaveBeenCalled();
       expect(candidate.audits).toEqual([
         expect.objectContaining({
@@ -476,7 +425,7 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
       await candidate.picker.runOnce();
 
       candidate.audits.length = 0;
-      const released = await prepare("a", saved.token);
+      const released = await read(candidate.app, "a", saved.receipt);
       expect(released.status).toBe(200);
       expect(rustRead).toHaveBeenCalledExactlyOnceWith({ ownerAccountId: testActors.a.accountId });
       expect(candidate.audits).toEqual([
@@ -487,17 +436,11 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
         }),
       ]);
       const firstRead = recentLists(released.body);
-      expect(firstRead.map(({ listId }) => listId)).toEqual([saved.body.result.listId]);
-      const firstIncumbentRead = await read(incumbent.app, "a");
-      expect(firstIncumbentRead.status).toBe(200);
-      await expect(firstIncumbentRead.json()).resolves.toEqual({ items: firstRead, total: 1, count: 1 });
-      const beforeOtherAccountSeed = await read(candidate.app, "b");
-      expect(beforeOtherAccountSeed.status).toBe(200);
-      const empty = await read(incumbent.app, "b");
-      expect(empty.status).toBe(200);
-      const emptyBody: unknown = await empty.json();
-      expect(emptyBody).toEqual({ items: [], total: 0, count: 0 });
-      await expect(beforeOtherAccountSeed.json()).resolves.toEqual(emptyBody);
+      expect(firstRead.map(({ listId }) => listId)).toEqual([saved.listId]);
+      expect(await read(incumbent.app, "a")).toEqual({ status: 200, body: { items: firstRead, total: 1, count: 1 } });
+      const empty = { status: 200, body: { items: [], total: 0, count: 0 } };
+      expect(await read(incumbent.app, "b")).toEqual(empty);
+      expect(await read(candidate.app, "b")).toEqual(empty);
 
       await pools.discovery.query(
         `INSERT INTO discovery_saved_list_picker
@@ -520,12 +463,10 @@ describeDb("Collections receipt to Discovery Saved List picker on independent st
       ] as const) {
         const response = await read(incumbent.app, actor);
         expect(response.status).toBe(200);
-        const expected = (await response.json()) as DiscoveryRecentSavedListsResponse;
+        const expected = response.body as DiscoveryRecentSavedListsResponse;
         expect(expected.items.map(({ listId }) => listId)).toEqual(expectedIds);
         expect([expected.total, expected.count]).toEqual([expectedIds.length, expectedIds.length]);
-        const actual = await read(candidate.app, actor);
-        expect(actual.status).toBe(200);
-        await expect(actual.json()).resolves.toEqual(expected);
+        expect(await read(candidate.app, actor)).toEqual({ status: 200, body: expected });
       }
     },
   );

@@ -142,16 +142,26 @@ Listing publication:
 
 For an imported graded draft, `POST /api/marketplace/account/listings/{id}/certification-number` accepts `certificationNumber` and an `idempotencyKey` (and an optional `requestHash`). It requires `listings.manage` and validates against the active Listing Evidence Policy. It returns `certification-number-set` with the Listing id and version. Invalid values return `400 listing_certification_number_invalid`; ungraded or previously published Listings refuse the command. Publishing a graded draft without a number returns `409 listing_certification_number_required`. Seller-initiated Listing creation still requires a number for graded items. Certification entry is HTTP-only; it has no MCP tool.
 
-Advanced inventory workflows may still call `GET /api/inventory/items` and `GET /api/marketplace/account/listing-inventory` before binding a Listing to a specific existing Inventory Item.
+Advanced inventory workflows may still call `GET /api/inventory/items` and `GET /api/marketplace/account/listing-inventory` before binding a Listing to a specific existing Inventory Item. `GET /api/inventory/items?search={words}` returns the items where every word appears in the title, subtitle, number, printing or the seller's own SKU. Letter case and accents don't matter; the first 100 characters and 8 different words count.
 
 Counting stock in:
 
 1. `GET /api/inventory/stock-intake/cards?catalogItemIds={id},{id}`
-2. `POST /api/inventory/stock-intake`
+2. `POST /api/inventory/stock-intake/cost-preview`
+3. `POST /api/inventory/stock-intake`
 
 The read takes up to 100 Catalog Items and returns every ungraded way to count each one in, such as its conditions, with the `selectedOptions` to send back and the copies already held. `choices` is empty when a card needs more than one choice; create that item with `POST /api/inventory/items`.
 
-The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `selectedOptions` and `quantity`, and optionally one `acquisitionCostAmount` per copy with its `acquisitionCostCurrencyCode`. It requires `inventory.manage` and an `Inventory-Mutation-Attempt` header, like other Inventory writes. Copies are added to stock already held at that location. The request succeeds or fails as a whole: a refused line returns `400 stock_intake_line_refused` with `line.index` and `line.catalogItemId`, and nothing is added. Graded cards are created one at a time so each keeps its certification number. The MCP tools are `inventory.list-intake-cards` and `inventory.add-stock`.
+The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `selectedOptions` and `quantity`, and optionally one `acquisitionCostAmount` per copy with its `acquisitionCostCurrencyCode`. It requires `inventory.manage` and an `Inventory-Mutation-Attempt` header, like other Inventory writes. Copies are added to stock already held at that location. The request succeeds or fails as a whole: a refused line returns `400 stock_intake_line_refused` with `line.index` and `line.catalogItemId`, and nothing is added. Graded cards are created one at a time so each keeps its certification number. The MCP tools are `inventory.list-intake-cards`, `inventory.preview-stock-cost` and `inventory.add-stock`.
+
+Instead of a cost per copy, the write takes one `cost` for all the lines:
+
+- `{"kind":"actual","totalAmount":"25.00","currencyCode":"USD"}` shares a total between the lines, and the shares add up to it to the cent. It is shared by market value when every line has one, and otherwise, or when market values cannot be read, evenly between all copies. `estimated` also takes a total.
+- `{"kind":"market-rate-v2","rateBps":7000,"deductionCents":0}` records 70% of each card's market value as an estimate. Send both numbers. A deduction larger than a card's share makes its estimate zero. The cost of a card without a market value stays unknown.
+
+A new item keeps what its dearest copy cost as its `acquisitionCostAmount`, which repricing floors use. It stays `null` when the share of a total or the estimate is zero. Adding copies to an existing item records their cost on the receipt and leaves the item's own cost as it was, as with a cost per copy. A line whose copies cost more than 9999999999.99 in total is refused.
+
+Send the same `lines` and `cost` to the cost preview first. It adds nothing, needs `inventory.manage`, and returns each line's `marketUnitAmount`, its total and what each copy costs. A `marketUnitAmount` is the current Market Price in US dollars, or `null` when the card has none that is up to date. Send each one back with its line in the write. The write never looks prices up, so the cost recorded is the one that was shown, even when prices have moved since. A rate needs a `marketUnitAmount` on every line, `null` included.
 
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
 
@@ -187,7 +197,7 @@ Sale shipment printing:
 
 Seller fulfillment command center:
 
-1. `GET /api/marketplace/account/sales/shipments/command-center`: the shipments that need the seller now (not cancelled, in a working status or holding a conflict), bucketed as exceptions, ready to dispatch, needs label and needs packing, ordered by the Seller Desk attention policy, each with its next action and disclosed actions. Each action's own command decides its legality against the shipment's stored state.
+1. `GET /api/marketplace/account/sales/shipments/command-center`: the shipments that need the seller now (not cancelled, in a working status or holding a conflict), bucketed as exceptions, ready to dispatch, needs label and needs packing, ordered by the Seller Desk attention policy, each with the title of its first line (`firstItemTitle`, null when it has no line yet) and its next action and disclosed actions. Each action's own command decides its legality against the shipment's stored state.
 
 Notification center:
 

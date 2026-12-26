@@ -1,0 +1,25 @@
+[package]
+name = "chase-sets-channels-ebay-deletion-consumer-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-ebay/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+]
+
+[dependencies]
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+serde_json = "1"
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
+url = "2"
+
+[[example]]
+name = "channels_ebay_deletion_consumer_runner_parity"
+required-features = ["native-postgres"]

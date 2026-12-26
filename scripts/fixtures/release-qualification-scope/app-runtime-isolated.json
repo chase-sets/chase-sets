@@ -5,7 +5,7 @@
   "expectedReasonCodes": ["application_runtime"],
   "files": [
     {
-      "path": "bounded-contexts/marketplace/features/listings/ui/listing-list-page.tsx",
+      "path": "bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx",
       "status": "modified",
       "content": "export function ProviderBadge({ label }) {\n  return label;\n}\n"
     },

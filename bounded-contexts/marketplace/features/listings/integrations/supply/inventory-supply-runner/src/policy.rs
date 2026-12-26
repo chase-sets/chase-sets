@@ -104,11 +104,12 @@ enum Acknowledgment {
     Required,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// `CertificateNumberFormat`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Digits {
-    minimum_digits: u32,
-    maximum_digits: u32,
+pub struct Digits {
+    pub minimum_digits: u32,
+    pub maximum_digits: u32,
 }
 
 /// `ResolvedListingEvidenceRequirements`.
@@ -157,6 +158,9 @@ pub struct Document {
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub requirements: Requirements,
+    /// What a graded card's certification number must be, by every rule that
+    /// matched. No snapshot stores them.
+    pub certificates: Vec<Digits>,
     pub stored: Value,
 }
 
@@ -323,8 +327,12 @@ impl Policy {
         });
         stored["requirementHash"] = hash(&stored)?.into();
         stored["evaluatedAt"] = now.into();
+        let certificates = matched
+            .iter()
+            .filter_map(|rule| rule.outcome.certificate_number);
         Ok(Some(Snapshot {
             requirements,
+            certificates: certificates.collect(),
             stored,
         }))
     }

@@ -1,4 +1,5 @@
 import type { TrustedStorageArea } from "./extension-credential-custody";
+import type { ConnectorFailure } from "./connector-failure";
 import { closedRecord, type ExtensionProfileState, type ExtensionPauseReason } from "./extension-records";
 import type { CoordinatorInput, CoordinatorResult } from "./operation-coordinator";
 
@@ -43,6 +44,11 @@ export type ConnectorStatus = Readonly<{
    * again from the connection page. An accepted claim ends it.
    */
   workRefused?: true;
+  /**
+   * Present only while paired after the extension could not finish its last piece of work: a closed
+   * kind and the time, never what was being worked on. The next success of that sort ends it.
+   */
+  lastFailure?: ConnectorFailure;
 }>;
 /** Who sent an external message, as the browser reports it. */
 export type ConnectorExternalSender = Readonly<{

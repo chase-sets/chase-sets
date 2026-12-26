@@ -25,3 +25,7 @@ url = { version = "2", optional = true }
 [[example]]
 name = "channel_observation_retry_runner_parity"
 required-features = ["native-postgres"]
+
+[[example]]
+name = "channels_order_observations_parity"
+required-features = ["native-postgres"]

@@ -14,6 +14,10 @@ use chase_sets_settlement_fulfillment_source_runner::{postgres::stopped, wallet}
 use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
 
+pub(crate) mod shipments;
+
+pub use shipments::{PostageOperations, run_postage_operations};
+
 const FULFILLMENT: &str = "fulfillment";
 const SETTLEMENT: &str = "settlement";
 /// The context this job opens beyond its own, for the wallets.
@@ -57,19 +61,23 @@ pub(crate) const OPEN_VOIDS: &str = "SELECT operation_id, tenant_id, seller_acco
         AND ((status = 'reserved' AND updated_at < now() - interval '5 minutes')
           OR (status = 'provider-succeeded' AND updated_at < now() - interval '6 hours'))
       ORDER BY updated_at, operation_id LIMIT $3";
-/// `claimReservedPostageOperation` and `claimPostageOperationForFinalization`.
+/// `claimReservedPostageOperation` and `claimPostageOperationForFinalization`, for as
+/// many seconds as the last parameter says.
 pub(crate) const CLAIM: &str = "UPDATE fulfillment_postage_label_operations
      SET claim_token = gen_random_uuid()::text,
          lifecycle_generation = lifecycle_generation + 1,
-         claim_expires_at = $5::text::timestamptz + interval '60 seconds',
+         claim_expires_at = $5::text::timestamptz + $6::integer * interval '1 second',
          updated_at = $5::text::timestamptz
      WHERE operation_id = $1 AND tenant_id = $2 AND lifecycle_generation = $3
        AND status = $4
        AND (claim_token IS NULL OR claim_expires_at <= $5::text::timestamptz)
      RETURNING claim_token";
-/// `releasePostageOperationClaim`.
+/// How long a void is claimed for. The incumbent's `leaseMs`.
+pub(crate) const CLAIM_SECONDS: i32 = 60;
+/// `releasePostageOperationClaim`, with the worker's time, as every other statement here
+/// has it.
 pub(crate) const RELEASE: &str = "UPDATE fulfillment_postage_label_operations
-     SET claim_token = NULL, claim_expires_at = NULL, updated_at = now()
+     SET claim_token = NULL, claim_expires_at = NULL, updated_at = $5::text::timestamptz
      WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3 AND lifecycle_generation = $4";
 /// `transitionPostageOperation` for a void the carrier answered.
 pub(crate) const TRANSITION: &str = "UPDATE fulfillment_postage_label_operations
@@ -186,7 +194,10 @@ async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, void: Void) -> Resul
             let claim = handler.prepare(CLAIM).await?;
             let of: (&str, &str, &str) = (&void.operation, &void.tenant, &void.status);
             let rows = handler
-                .query(&claim, &[&of.0, &of.1, &void.generation, &of.2, &at])
+                .query(
+                    &claim,
+                    &[&of.0, &of.1, &void.generation, &of.2, &at, &CLAIM_SECONDS],
+                )
                 .await?;
             rows.first()
                 .map(|row| row.try_get::<_, String>(0).map_err(|_| Error::State))
@@ -204,11 +215,9 @@ async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, void: Void) -> Resul
     let claim = Claim { void, token };
     let came = follow(steps, easypost, &claim).await;
     if matches!(came, Ok(Came::Waits) | Err(Fault::Failed(_))) {
-        // One that stays claimed lapses in a minute.
-        match release(steps, &claim).await.map_err(Fault::from) {
-            Err(Fault::Ends(error)) => return Err(Fault::Ends(error)),
-            Ok(()) | Err(Fault::Failed(_)) => {}
-        }
+        let Claim { void, token } = &claim;
+        let held = (&*void.operation, &*void.tenant, &**token, void.generation);
+        release(steps, held, &now()?).await?;
     }
     Ok(matches!(came?, Came::Closed))
 }
@@ -361,18 +370,23 @@ async fn transition(
     Ok(moved == 1)
 }
 
-async fn release(steps: &mut Steps<'_>, claim: &Claim) -> Result<(), Error> {
-    steps
-        .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
-            let release = handler.prepare(RELEASE).await?;
-            let Claim { void, token } = claim;
-            handler
-                .execute(
-                    &release,
-                    &[&void.operation, &void.tenant, token, &void.generation],
-                )
-                .await
-                .map(drop)
-        })
-        .await
+/// Gives up the claim on an operation: its ID, its tenant, the claim's token and its
+/// generation. One that stays claimed lapses by itself, so only what ends the pass is an
+/// error.
+async fn release(
+    steps: &mut Steps<'_>,
+    (operation, tenant, token, generation): (&str, &str, &str, i32),
+    at: &str,
+) -> Result<(), Fault> {
+    let released = steps.settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
+        let release = handler.prepare(RELEASE).await?;
+        handler
+            .execute(&release, &[&operation, &tenant, &token, &generation, &at])
+            .await
+            .map(drop)
+    });
+    match released.await.map_err(Fault::from) {
+        Err(Fault::Ends(error)) => Err(Fault::Ends(error)),
+        Ok(()) | Err(Fault::Failed(_)) => Ok(()),
+    }
 }

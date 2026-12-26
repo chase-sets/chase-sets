@@ -1,4 +1,5 @@
 import {
+  createFulfillmentChannelLabelPurchaseReconciliationRunners,
   createFulfillmentPostageOperationReconciliationRunners,
   createFulfillmentPostageLabelVoidReconciliationRunners,
   createFulfillmentReturnShipmentDeadlineSweepRunners,
@@ -23,6 +24,7 @@ import {
   buildFulfillmentAccountProjectionHandlers,
   buildFulfillmentOrderProjectionHandlers,
 } from "./features/shipments/integrations/source/source-projection";
+import { createChannelShippingPreferencesMcpHandlers } from "./features/channel-fulfillment/api/mcp";
 import { createFulfillmentShipmentMcpHandlers } from "./features/shipments/api/mcp";
 import { createFulfillmentReturnIntakeMcpHandlers } from "./features/return-shipments/api/mcp";
 import { buildFulfillmentSupportReturnSourceProjectionHandlers } from "./features/return-shipments/integrations/support/support-source-projection";
@@ -46,7 +48,11 @@ const contextModule = defineBoundedContextModule<FulfillmentServices, PgTransact
     const shipments = createFulfillmentShipmentMcpHandlers(services.shipments);
     const returnIntake = createFulfillmentReturnIntakeMcpHandlers(services.returnShipments);
     return {
-      toolHandlers: { ...shipments.toolHandlers, ...returnIntake.toolHandlers },
+      toolHandlers: {
+        ...createChannelShippingPreferencesMcpHandlers(services.channelFulfillment.shippingPreferences),
+        ...shipments.toolHandlers,
+        ...returnIntake.toolHandlers,
+      },
       resourceHandlers: { ...shipments.resourceHandlers, ...returnIntake.resourceHandlers },
     };
   },
@@ -102,6 +108,7 @@ export const module = {
   workerJobFactories: {
     createFulfillmentPostageOperationReconciliationRunners,
     createFulfillmentPostageLabelVoidReconciliationRunners,
+    createFulfillmentChannelLabelPurchaseReconciliationRunners,
     createFulfillmentReturnShipmentDeadlineSweepRunners,
     createFulfillmentReturnLabelPurchaseReconciliationRunners,
     createFulfillmentSupportReturnLabelRunners,

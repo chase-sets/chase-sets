@@ -17,13 +17,19 @@
 //! the same attempt, so sending it again is the same request (marketplace keys its request by what
 //! it saves, `requestKeys`).
 use corten::{SubmitKey, prelude::*};
-use platform::buttons::{outline, primary};
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+};
 use serde_json::Value;
 
-use super::repricing_page::{DryRunSlot, PresetFields, PresetNames, ReviseFormId, ScopePreview, goal, handlers, keyed, num};
+use super::repricing_page::{
+    DryRunSlot, PresetFields, PresetNames, ReviseFormId, ScopePreview, goal, handlers, keyed, num, unlisted_category,
+};
 use crate::{
     api::RepricingCategory,
     app::url,
+    clock::Clock,
     repricing::configuration_message,
     repricing_body::{self, ANCHORS, CONDITIONS, Op, Tier, condition_number},
     repricing_policy::{Place as PolicyPlace, PolicyForm, ReviseEditor, ReviseScreen},
@@ -88,7 +94,7 @@ fn goal_name(t: RepricingMsg, anchor: &Value) -> String {
 
 /// The editor, or that it could not read what it starts from.
 #[component(css = super::repricing_page::RepricingPage)]
-pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a ReviseEditor) -> impl Patch {
+pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, clock: Clock, id: &'a str, editor: &'a ReviseEditor) -> impl Patch {
     let close = url::RepricingPolicy { id, place: PolicyPlace::default() };
     let retry = url::RepricingPolicy { id, place: PolicyPlace::edit() };
     html! {
@@ -103,9 +109,9 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a Rev
                 <a class={outline()} href={&close}>{p.repricing_close()}</a>
             </div>
             if let ReviseEditor::Ready(screen) = editor {
-                <ReviseBody t={t} p={p} id={Some(id)} screen={screen} />
+                <ReviseBody t={t} p={p} clock={clock} id={Some(id)} screen={screen} />
             } else {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.editor_prerequisites_error()}</p>
                     <p><a href={&retry}>{t.editor_retry()}</a></p>
                 </div>
@@ -117,7 +123,13 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a Rev
 /// The editor's controls, posted to the policy's page, or without a policy (`id`) to the
 /// repricing page.
 #[component(css = super::repricing_page::RepricingPage)]
-pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, screen: &'a ReviseScreen) -> impl Render {
+pub(super) fn ReviseBody<'a>(
+    t: RepricingMsg,
+    p: Pilot,
+    clock: Clock,
+    id: Option<&'a str>,
+    screen: &'a ReviseScreen,
+) -> impl Render {
     let f = PolicyForm::FIELDS;
     let here = match id {
         Some(id) => url::RepricingPolicy { id, place: PolicyPlace::edit() }.href(),
@@ -137,7 +149,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
     };
     html! {
         if !screen.errors.is_empty() {
-            <div class={Banner} data-tone="danger" role="alert" data-repricing-errors="true">
+            <div class={Callout::DANGER} role="alert" data-repricing-errors="true">
                 <p class={Strong}>{t.editor_validation_title()}</p>
                 <ul class={Plain}>
                     for error in &screen.errors {
@@ -147,12 +159,12 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
             </div>
         }
         if screen.unsupported_goal {
-            <div class={Banner} data-tone="warning" role="status" data-repricing-unsupported-goal="true">
+            <div class={Callout::WARNING} role="status" data-repricing-unsupported-goal="true">
                 <p>{t.editor_intent_unsupported_goal()}</p>
             </div>
         }
         if let Some(requested) = &screen.requested {
-            <div class={Banner} data-tone="info" role="status" data-repricing-request={requested.receipt.request_key()}>
+            <div class={Callout::INFO} role="status" data-repricing-request={requested.receipt.request_key()}>
                 <p class={Strong}>{configuration_message(t, &requested.receipt)}</p>
             </div>
         }
@@ -187,6 +199,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                 if let Some(preset) = &screen.preset {
                     <PresetFields
                         t={t}
+                        p={p}
                         editor={preset}
                         facts={&screen.facts}
                         categories={&screen.categories}
@@ -212,11 +225,14 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                                 data-repricing-name="true"
                             >
                         </label>
-                        <ScopeFields t={t} scope={&body["scope"]} categories={&screen.categories} />
+                        if RepricingCategory::indistinct(&screen.categories) && names_category(body) {
+                            <p class={Hint} data-repricing-categories-unread="true">{p.repricing_category_games_unread()}</p>
+                        }
+                        <ScopeFields t={t} p={p} scope={&body["scope"]} categories={&screen.categories} />
                         if tier == Tier::Goal {
                             <GoalFields t={t} body={body} />
                         } else {
-                            <BodyFields t={t} screen={screen} />
+                            <BodyFields t={t} p={p} screen={screen} />
                         }
                     </fieldset>
                 }
@@ -243,22 +259,31 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
             <div class={Tight}>
                 <ScopePreview t={t} preview={screen.preview.as_ref()} />
                 if let Some(run) = &screen.run {
-                    <DryRunSlot t={t} p={p} run={run} />
+                    <DryRunSlot t={t} p={p} clock={clock} run={run} />
                 }
             </div>
         </div>
     }
 }
 
+/// Whether the body's controls show the category list: its scope or a rule's condition is one.
+fn names_category(body: &Value) -> bool {
+    let conditions = |rule: &Value| rule["conditions"].as_array().cloned().unwrap_or_default();
+    mode(&body["scope"], "kind") == "catalog-filter"
+        || body["rules"].as_array().into_iter().flatten().flat_map(conditions).any(|condition| condition["type"] == "category")
+}
+
 /// The scope's controls over the body's scope (`PolicyScopeFields`).
 #[component(css = super::repricing_page::RepricingPage)]
-fn ScopeFields<'a>(t: RepricingMsg, scope: &'a Value, categories: &'a [RepricingCategory]) -> impl Render {
+fn ScopeFields<'a>(t: RepricingMsg, p: Pilot, scope: &'a Value, categories: &'a [RepricingCategory]) -> impl Render {
     let f = PolicyForm::FIELDS;
     let kind = mode(scope, "kind");
     let ids = |key: &str| -> Vec<String> {
         scope[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
     };
     let chosen = ids("categoryIds");
+    let unlisted: Vec<String> =
+        chosen.iter().filter(|id| !categories.iter().any(|category| &category.id == *id)).cloned().collect();
     let listings = ids("listingIds").join(",");
     html! {
         <label class={Field}>
@@ -282,14 +307,14 @@ fn ScopeFields<'a>(t: RepricingMsg, scope: &'a Value, categories: &'a [Repricing
                             value={&category.id}
                             checked={chosen.contains(&category.id)}
                         >
-                        <span>{&category.name}</span>
+                        <span>{category.label()}</span>
                     </label>
                 }
                 // A chosen category the list does not offer stays checked, so the next post keeps it.
-                for id in chosen.iter().filter(|id| !categories.iter().any(|category| &category.id == *id)) {
+                for (n, id) in unlisted.iter().enumerate() {
                     <label class={Check}>
                         <input type="checkbox" name={f.categories} value={id} checked>
-                        <span>{id}</span>
+                        <span>{unlisted_category(p, n + 1, unlisted.len())}</span>
                     </label>
                 }
             </fieldset>
@@ -337,7 +362,7 @@ fn NumberField<'a>(label: &'a str, name: FieldName<String>, value: &'a Value) ->
 /// The structured and advanced controls: Return to simple controls, the exclusions and cap, and
 /// each rule (`PolicyDirectiveFields`, and in the advanced editor its conditions and moves).
 #[component(css = super::repricing_page::RepricingPage)]
-fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
+fn BodyFields<'a>(t: RepricingMsg, p: Pilot, screen: &'a ReviseScreen) -> impl Render {
     let f = PolicyForm::FIELDS;
     let body = &screen.body;
     let advanced = screen.tier == Tier::Advanced;
@@ -372,6 +397,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
         for (index, rule) in rules.iter().enumerate() {
             <RuleFields
                 t={t}
+                p={p}
                 categories={&screen.categories}
                 index={index}
                 rule={rule}
@@ -394,6 +420,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
 #[component(css = super::repricing_page::RepricingPage)]
 fn RuleFields<'a>(
     t: RepricingMsg,
+    p: Pilot,
     categories: &'a [RepricingCategory],
     index: usize,
     rule: &'a Value,
@@ -410,7 +437,14 @@ fn RuleFields<'a>(
             <legend class={PartTitle}>{&legend}</legend>
             if advanced && !last {
                 for (j, condition) in conditions.iter().enumerate() {
-                    <ConditionFields t={t} categories={categories} condition={condition} rule={rule_key} index={place(j)} />
+                    <ConditionFields
+                        t={t}
+                        p={p}
+                        categories={categories}
+                        condition={condition}
+                        rule={rule_key}
+                        index={place(j)}
+                    />
                 }
                 <div class={Actions}>
                     <button type="submit" class={outline()} name={f.op} value={Op::AddCondition(index).value()}>
@@ -439,6 +473,7 @@ fn RuleFields<'a>(
 #[component(css = super::repricing_page::RepricingPage)]
 fn ConditionFields<'a>(
     t: RepricingMsg,
+    p: Pilot,
     categories: &'a [RepricingCategory],
     condition: &'a Value,
     rule: u32,
@@ -469,10 +504,10 @@ fn ConditionFields<'a>(
                         <option value="" selected={category.is_empty()}>{t.editor_choose()}</option>
                         // A category the list does not offer stays chosen, so the next post keeps it.
                         if !category.is_empty() && !categories.iter().any(|option| option.id == category) {
-                            <option value={category} selected>{category}</option>
+                            <option value={category} selected>{unlisted_category(p, 1, 1)}</option>
                         }
                         for option in categories {
-                            <option value={&option.id} selected={option.id == category}>{&option.name}</option>
+                            <option value={&option.id} selected={option.id == category}>{option.label()}</option>
                         }
                     </select>
                 </label>
@@ -821,6 +856,9 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
                     </select>
                 </label>
             }
+            if source == "last-sold" {
+                <p class={Hint} data-repricing-last-sold="true">{t.editor_anchor_last_sold_help()}</p>
+            }
             if source == "comp-percentile" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_percentile()}</span>
@@ -846,7 +884,7 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
                 </label>
             }
             if any {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.editor_band_title()}</p>
                     <p>{t.editor_band_description()}</p>
                 </div>

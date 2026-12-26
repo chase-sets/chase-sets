@@ -485,6 +485,58 @@ fn a_fact_the_incumbent_refuses_makes_the_history_invalid() {
     }
 }
 
+/// What the evidence cleanup takes from an operation beside its state.
+#[test]
+fn an_operation_names_its_owner_and_its_files_and_goes_on_from_there() {
+    let operation = replay(&history(&with(complete(), &[required()]))).unwrap();
+    let manifest = operation.manifest.as_ref().unwrap();
+    assert_eq!(
+        manifest.owner,
+        Owner {
+            tenant: "tnt_1".to_owned(),
+            account: "acc_1".to_owned(),
+            request: "sup_1".to_owned(),
+            operation: OPERATION.to_owned(),
+        }
+    );
+    assert_eq!(manifest.fingerprint, FINGERPRINT);
+    assert_eq!(
+        json!(manifest.references().collect::<Vec<_>>()),
+        references()
+    );
+    assert_eq!(
+        manifest.storage_keys(),
+        [
+            format!(
+                "support-evidence/sup_1/sea_ozwhg25wdzaffoup4fbsqcmhpklrhx36tnljdemorge73hzadyda/{}.jpg",
+                "a".repeat(64)
+            ),
+            format!(
+                "support-evidence/sup_1/sea_uv5jdygjxlkcusem7ad75kfzxisoys5y2ljelu4z43tddtazojua/{}.webp",
+                "b".repeat(64)
+            ),
+        ]
+    );
+    let attachments = include_str!("../../../api/attachments.ts");
+    assert!(attachments.contains("return `support-evidence/${storageSegment(supportRequestId)}/${attachmentId}/${sha256}.${supportEvidenceAttachmentExtension(contentType)}`;"));
+    assert!(attachments.contains(r#"return value.trim().replace(/[^a-zA-Z0-9_-]/g, "_");"#));
+
+    let (kind, claim) = claimed(1);
+    let next = operation.then(kind, &claim).unwrap();
+    assert_eq!(
+        (next.status, next.cleanup_attempts),
+        (Status::CleanupClaimed, 1)
+    );
+    // The operation it came from is as it was.
+    assert_eq!(
+        (operation.status, operation.cleanup_attempts),
+        (Status::CleanupRequired, 0)
+    );
+    let (kind, second) = claimed(2);
+    assert_eq!(operation.then(kind, &second), Err(Stop::Invalid));
+    assert_eq!(next.then(kind, &second).unwrap().cleanup_attempts, 2);
+}
+
 #[test]
 fn a_time_form_the_port_does_not_evaluate_stops_the_pass() {
     let (kind, mut data) = reference();

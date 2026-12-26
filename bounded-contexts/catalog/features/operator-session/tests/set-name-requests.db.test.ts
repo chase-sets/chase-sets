@@ -409,4 +409,28 @@ describeDb("durable Scope Sync set-name requests", () => {
       childJobs: [{ job: { errorMessage: "provider-request-failed" } }],
     });
   });
+
+  it("fails the child at once, as reported by the extension, when the extension broke before it had a result", async () => {
+    const h = await createHarness();
+    await h.pair();
+    const run = await h.enqueue();
+    const { requestId } = (await h.poll())!;
+    expect((await h.answer(requestId, { failure: "extension-unavailable" })).status).toBe(200);
+    expect(await h.snapshot(run.syncRunId)).toMatchObject({
+      status: "failed",
+      childJobs: [{ job: { errorMessage: "extension-unavailable" } }],
+    });
+    const { rows } = await h.pool.query<{ result: { outcomes: unknown[] } }>(
+      "SELECT result FROM catalog_source_observation_integration_durable_jobs WHERE job_id = $1",
+      [run.childJobs[0]!.childJobId],
+    );
+    expect(rows.map(({ result }) => result.outcomes)).toEqual([
+      [
+        expect.objectContaining({
+          reason: "extension-unavailable",
+          extensionFailure: { origin: "extension-reported", endpointCode: null },
+        }),
+      ],
+    ]);
+  });
 });

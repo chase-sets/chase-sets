@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
+import { isDeepStrictEqual } from "node:util";
 import { changeSeedOwnership } from "../infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs";
 import { parse as parseYaml } from "yaml";
 import {
@@ -1137,25 +1138,12 @@ export function selectStableStalePendingUpgrade(history, options = {}) {
 }
 
 const activeActionsRunStatuses = ["requested", "pending", "queued", "in_progress", "waiting"];
+const releaseLaneConcurrency = { group: "platform-registry-mutation", "cancel-in-progress": false };
 const serializedProductionWriterWorkflows = new Map([
-  [
-    "Platform Deploy",
-    {
-      path: ".github/workflows/platform-production.yml",
-      group:
-        "${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}",
-      groupInputs: ["decommission_plan_only"],
-      isolatedJobs: ["decommission-live-plan"],
-    },
-  ],
+  ["Platform Deploy", { path: ".github/workflows/platform-production.yml" }],
   [
     "Platform Production Stale Helm Recovery",
-    {
-      path: ".github/workflows/platform-production-stale-helm-recovery.yml",
-      group: "platform-registry-mutation",
-      groupInputs: [],
-      isolatedJobs: [],
-    },
+    { path: ".github/workflows/platform-production-stale-helm-recovery.yml" },
   ],
 ]);
 // The workflow-name guard in platform-kubernetes-deployment.test.mjs reserves these names at these paths.
@@ -1163,48 +1151,21 @@ const productionWriterWorkflowFiles = [...serializedProductionWriterWorkflows.va
   path.split("/").at(-1),
 );
 
-const isMapping = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const isNonEmptyMapping = (value) => isMapping(value) && Object.keys(value).length > 0;
-const ownMember = (container, key) =>
-  isMapping(container) && Object.hasOwn(container, key) ? container[key] : undefined;
-// Optional members are tagged so legitimate absence is compared, never omitted.
-const taggedPresence = (container, key) =>
-  Object.hasOwn(container, key) ? { present: true, value: container[key] } : { present: false };
+// GitHub evaluates workflow-level concurrency before it creates any job. A definition
+// that names the release group literally therefore waits whatever its jobs, conditions
+// or env say. Any other spelling, or an extra key, proves nothing here.
+const holdsReleaseLane = (workflow, name) =>
+  workflow?.name === name && isDeepStrictEqual(workflow.concurrency, releaseLaneConcurrency);
 
-// Canonical JSON of what decides whether a run waits behind the contract group and
-// what may run when it does not: name, concurrency, the inputs the group reads,
-// inherited workflow env/defaults, every job's if/needs, and isolated jobs verbatim.
-// Steps, env, outputs and other inputs of non-isolated jobs may drift. Missing
-// required structure is null, which never matches.
-function workflowSerializationProjection(workflow, contract) {
-  if (!isMapping(workflow) || typeof workflow.name !== "string" || !workflow.name) return null;
-  const { concurrency, jobs } = workflow;
-  if (!isMapping(concurrency) || concurrency.group !== contract.group || concurrency["cancel-in-progress"] !== false)
-    return null;
-  if (!isNonEmptyMapping(jobs) || !Object.values(jobs).every(isMapping)) return null;
-  const inputs = ownMember(ownMember(workflow.on, "workflow_dispatch"), "inputs");
-  const groupInputs = contract.groupInputs.map((name) => [name, ownMember(inputs, name)]);
-  const isolatedJobs = contract.isolatedJobs.map((id) => [id, ownMember(jobs, id)]);
-  if (![...groupInputs, ...isolatedJobs].every(([, member]) => isNonEmptyMapping(member))) return null;
-  return canonicalJson({
-    name: workflow.name,
-    concurrency,
-    groupInputs: Object.fromEntries(groupInputs),
-    env: taggedPresence(workflow, "env"),
-    defaults: taggedPresence(workflow, "defaults"),
-    jobs: Object.fromEntries(
-      Object.entries(jobs).map(([id, job]) => [
-        id,
-        contract.isolatedJobs.includes(id)
-          ? { isolated: job }
-          : { if: taggedPresence(job, "if"), needs: taggedPresence(job, "needs") },
-      ]),
-    ),
-  });
-}
-
-async function readConcurrencyQueuedWriters(runs, currentRunId, readApi) {
+// Splits the other active runs into those proven to wait behind the current run and
+// those that conflict. Reasons are fixed text: they never quote a run or its definition.
+async function classifyOtherWriters(runs, currentRunId, readApi) {
+  const queued = [];
+  const conflicts = [];
+  const conflict = (run, reason) => conflicts.push({ id: run.id, status: run.status, reason });
+  const classified = () => ({ queued, conflicts: conflicts.sort((left, right) => left.id - right.id) });
   const current = runs.find((run) => String(run.id) === String(currentRunId));
+  const others = runs.filter((run) => run !== current);
   const contract = serializedProductionWriterWorkflows.get(current?.name);
   const hasWorkflowIdentity = (run) =>
     run.path === contract.path &&
@@ -1215,25 +1176,27 @@ async function readConcurrencyQueuedWriters(runs, currentRunId, readApi) {
     /^[0-9a-f]{40}$/.test(run.headSha ?? "") &&
     run.headBranch === "main" &&
     run.event === "workflow_dispatch";
-  if (!contract || current.status !== "in_progress" || !hasWorkflowIdentity(current)) return [];
-  const candidates = runs.filter(
-    (run) =>
-      run.id !== current.id &&
-      run.name === current.name &&
-      run.workflowId === current.workflowId &&
-      ["pending", "queued"].includes(run.status) &&
-      hasWorkflowIdentity(run),
-  );
-  if (candidates.length === 0) return [];
+  if (!contract || current.status !== "in_progress" || !hasWorkflowIdentity(current)) {
+    for (const run of others) conflict(run, "this run could not be confirmed as the running dispatch");
+    return classified();
+  }
+  const candidates = [];
+  for (const run of others) {
+    if (run.name !== current.name) conflict(run, "it is a different production workflow");
+    else if (!["pending", "queued"].includes(run.status)) conflict(run, "it is not waiting to start");
+    else if (run.workflowId !== current.workflowId || !hasWorkflowIdentity(run))
+      conflict(run, "it is not a verified dispatch of this workflow on main");
+    else candidates.push(run);
+  }
+  if (candidates.length === 0) return classified();
+  const refuseUnprovenCurrent = () => {
+    for (const run of candidates) conflict(run, "this run's own workflow definition could not be confirmed");
+    return classified();
+  };
 
-  const source = readFileSync(new URL(`../${contract.path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
-  const workflow = parseYaml(source);
-  const projection = workflowSerializationProjection(workflow, contract);
-  if (projection === null || workflow.name !== current.name) return [];
-
-  const sources = new Map();
-  async function readWorkflowSource(run) {
-    if (!sources.has(run.headSha)) {
+  const definitions = new Map();
+  async function readWorkflowDefinition(run) {
+    if (!definitions.has(run.headSha)) {
       const body = await readApi(`contents/${contract.path}?ref=${run.headSha}`, "workflow source");
       if (body?.type !== "file" || body.encoding !== "base64" || typeof body.content !== "string") {
         throw censusRefusal(
@@ -1241,19 +1204,20 @@ async function readConcurrencyQueuedWriters(runs, currentRunId, readApi) {
           "GitHub Actions workflow source census returned an invalid response.",
         );
       }
-      sources.set(run.headSha, Buffer.from(body.content, "base64").toString("utf8").replaceAll("\r\n", "\n"));
+      definitions.set(run.headSha, parseYaml(Buffer.from(body.content, "base64").toString("utf8")));
     }
-    return sources.get(run.headSha);
+    return definitions.get(run.headSha);
   }
-  // The current run holds the whole-workflow group only while its immutable
-  // definition is the checked contract byte for byte. A successor whose
-  // definition projects equally waits behind that non-cancelling group, and the
-  // alternate decommission group admits only its isolated read-only job. No
-  // clock or run_started_at inference can prove this. Projection drift conflicts.
-  if ((await readWorkflowSource(current)) !== source) return [];
-  const queued = [];
+  // GitHub runs a dispatch from the definition at its head commit, not from the release
+  // commit this job checked out, so each run is proven from its own head. When both name
+  // the group literally and neither cancels, the successor cannot start before this run
+  // ends. No clock or run_started_at inference can prove this. Any other definition conflicts.
+  if (!holdsReleaseLane(await readWorkflowDefinition(current), current.name)) return refuseUnprovenCurrent();
   for (const run of candidates) {
-    if (workflowSerializationProjection(parseYaml(await readWorkflowSource(run)), contract) !== projection) continue;
+    if (!holdsReleaseLane(await readWorkflowDefinition(run), current.name)) {
+      conflict(run, "its workflow definition does not name the constant release group");
+      continue;
+    }
     const body = await readApi(
       `actions/runs/${run.id}/attempts/${run.runAttempt}/jobs?per_page=100&page=1`,
       "job census",
@@ -1268,9 +1232,11 @@ async function readConcurrencyQueuedWriters(runs, currentRunId, readApi) {
     }
     // Zero jobs is stronger than zero started jobs and needs no pagination.
     // Even queued/skipped job records remain conflicting, as do prior attempts.
-    if (body.total_count === 0 && run.runAttempt === 1) queued.push(run);
+    if (body.total_count > 0) conflict(run, "it already has job records");
+    else if (run.runAttempt !== 1) conflict(run, "it is a rerun");
+    else queued.push(run);
   }
-  return queued;
+  return classified();
 }
 
 export function assertExclusiveProductionHelmWriter(census, options = {}) {
@@ -1775,7 +1741,7 @@ async function readProductionWriterCensus(runs, { env, currentRunId, repository,
     runs.push(actionsRunRecord(run));
     runs.sort((left, right) => Number(left.id) - Number(right.id));
   }
-  const concurrencyQueuedRuns = await readConcurrencyQueuedWriters(runs, currentRunId, readApi);
+  const { queued: concurrencyQueuedRuns, conflicts } = await classifyOtherWriters(runs, currentRunId, readApi);
   const queuedIds = new Set(concurrencyQueuedRuns.map((run) => run.id));
   return {
     schemaVersion: "github-actions-production-writer-census/v1",
@@ -1786,6 +1752,7 @@ async function readProductionWriterCensus(runs, { env, currentRunId, repository,
     runs,
     concurrencyQueuedRuns,
     writerRuns: runs.filter((run) => !queuedIds.has(run.id)),
+    conflictingRuns: conflicts,
   };
 }
 

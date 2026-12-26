@@ -1,0 +1,3 @@
+# [corten-run/corten#3716 Kit Tabs neither wrap nor scroll on a phone, so the last tabs stand past the screen's edge and the whole page scrolls sideways](https://github.com/corten-run/corten/issues/3716)
+
+The admin account page has more tabs than fit a phone. [platform/src/ui/tab_strip.rs](../../platform/src/ui/tab_strip.rs) and [tab_strip.css](../../platform/src/ui/tab_strip.css) wrap the kit's `Tabs` and lay them out in equal columns there, and on a line that wraps when wide. Delete both files and their registration, and draw `Tabs` directly, once a pinned Corten keeps every tab in reach on a phone.

@@ -43,6 +43,22 @@ describe("ordering inventory supply projection", () => {
     );
   });
 
+  it("ends a hold whose units shipped", async () => {
+    const query = vi.fn(async () => ({ rows: [], rowCount: 1 }));
+    const handlers = buildOrderingInventorySupplyProjectionHandlers({ query });
+    const fact = event("inventory.hold.consumed", "inventory.hold-inh_1", {
+      holdId: "inh_1",
+      consumedAt: "2026-05-10T00:00:00.000Z",
+      consumptionReason: "Order shipped",
+    });
+    await handlers[fact.type]!({ ...fact, streamVersion: 2 });
+
+    expect(query).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/^UPDATE ordering_inventory_hold_inputs[\s\S]+last_stream_version < \$5$/),
+      ["inh_1", "consumed", "2026-05-10T00:00:00.000Z", "2026-05-09T00:00:00.000Z", 2],
+    );
+  });
+
   it("defers a hold claim until the matching placement in the target transaction", async () => {
     const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
     const fallbackQuery = vi.fn(async () => ({ rows: [], rowCount: 0 }));

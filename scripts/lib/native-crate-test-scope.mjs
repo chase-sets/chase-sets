@@ -1,16 +1,18 @@
-// Selects the native (Rust) crates under bounded-contexts/ and infrastructure/ whose cargo tests a
-// change can affect. Most of them pin a TypeScript incumbent in their own unit tests (include_str! of
-// the incumbent's projection.ts, contracts and fixtures), so a change to that incumbent must run the
-// crate's tests even though no Rust changed.
+// Selects the native (Rust) crates under bounded-contexts/ and infrastructure/, and the platform
+// API's native host, whose cargo tests a change can affect. Most of them pin a TypeScript incumbent
+// in their own unit tests (include_str! of the incumbent's projection.ts, contracts and fixtures), so
+// a change to that incumbent must run the crate's tests even though no Rust changed.
 //
 // A crate's tests read its own files and every file its Rust sources include (include_str!,
 // include_bytes!, include! and #[path]). They also compile the library code of every crate in its
 // Cargo path-dependency closure, with what that code includes; a dependency's tests, examples,
-// benches and Markdown do not reach them. Paths built with concat! from a macro argument become a
-// wildcard, so the selection stays conservative. When the changed files are unknown, every crate is
-// selected; when only the workflow that runs the tests changed, one small crate exercises it.
+// benches and Markdown do not reach them. A crate in a workspace takes its dependencies' versions
+// from the workspace's manifest, so that manifest is one of its inputs. Paths built with concat! from
+// a macro argument become a wildcard, so the selection stays conservative. When the changed files are
+// unknown, every crate is selected; when only the workflow that runs the tests changed, one small
+// crate exercises it.
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -18,6 +20,9 @@ import { fileURLToPath } from "node:url";
 const rootDir = fileURLToPath(new URL("../../", import.meta.url));
 
 const crateRoots = ["bounded-contexts", "infrastructure"];
+// No image holds the platform API's native host yet, so nothing else runs its tests. The platform
+// worker's native host is tested where its image is built, and the Corten pilot by a job of its own.
+const hostCrates = ["deployables/platform-api/native"];
 const skippedDirectories = new Set(["node_modules", "target", "dist", "coverage"]);
 
 export const nativeCrateScopeSelector = "scripts/lib/native-crate-test-scope.mjs";
@@ -38,6 +43,9 @@ function findManifests(root) {
     }
   };
   for (const crateRoot of crateRoots) walk(crateRoot);
+  for (const host of hostCrates) {
+    if (existsSync(path.join(root, ...host.split("/"), "Cargo.toml"))) found.push(host + "/Cargo.toml");
+  }
   return found.sort();
 }
 
@@ -235,16 +243,13 @@ function sorted(values) {
 // path-dependency closure's directories and library includes.
 export async function nativeCrateInputs(root = rootDir, { cargo = "cargo", concurrency = 8 } = {}) {
   const repository = realpathSync(root);
-  const manifests = findManifests(repository);
-  const crateDirectories = new Set(manifests.map((manifest) => path.posix.dirname(manifest)));
-  const metadata = await mapLimited(manifests, concurrency, (manifest) =>
-    cargoMetadata(cargo, path.join(repository, ...manifest.split("/"))),
-  );
+  const tested = findManifests(repository).map((manifest) => path.posix.dirname(manifest));
+  const crateDirectories = new Set(tested);
   const crates = new Map();
-  manifests.forEach((manifest, index) => {
-    const dir = path.posix.dirname(manifest);
-    const canonical = realpathSync(path.join(repository, ...manifest.split("/")));
-    const owner = metadata[index].packages.filter((candidate) => realpathSync(candidate.manifest_path) === canonical);
+  const readCrate = async (dir) => {
+    const canonical = realpathSync(path.join(repository, ...dir.split("/"), "Cargo.toml"));
+    const metadata = await cargoMetadata(cargo, canonical);
+    const owner = metadata.packages.filter((candidate) => realpathSync(candidate.manifest_path) === canonical);
     if (owner.length !== 1) throw new Error("cargo metadata did not describe exactly " + dir + ".");
     const pkg = owner[0];
     for (const target of pkg.targets) {
@@ -270,21 +275,30 @@ export async function nativeCrateInputs(root = rootDir, { cargo = "cargo", concu
         if (!testOnly && !resolved.startsWith(dir + "/")) libraryInputs.add(resolved);
       }
     }
+    const workspace = path.join(realpathSync(metadata.workspace_root), "Cargo.toml");
+    if (workspace !== canonical) {
+      const manifest = relativeInside(repository, workspace, dir + "'s workspace");
+      inputs.add(manifest);
+      libraryInputs.add(manifest);
+    }
     crates.set(dir, { dependencies, inputs, libraryInputs });
-  });
+  };
+  // A path dependency may be a crate that is tested elsewhere. It is read too, but never selected.
+  let unread = tested;
+  while (unread.length > 0) {
+    await mapLimited(unread, concurrency, readCrate);
+    const named = new Set(unread.flatMap((dir) => crates.get(dir).dependencies));
+    unread = [...named].filter((dir) => !crates.has(dir));
+  }
 
-  return sorted(crates.keys()).map((dir) => {
+  return sorted(tested).map((dir) => {
     const closure = new Set();
     const pending = [...crates.get(dir).dependencies];
     while (pending.length > 0) {
       const next = pending.pop();
       if (next === dir || closure.has(next)) continue;
-      const member = crates.get(next);
-      if (!member) {
-        throw new Error(dir + " depends on " + next + ", which is not a crate under " + crateRoots.join(" or ") + ".");
-      }
       closure.add(next);
-      pending.push(...member.dependencies);
+      pending.push(...crates.get(next).dependencies);
     }
     const libraryInputs = new Set();
     for (const member of closure) for (const input of crates.get(member).libraryInputs) libraryInputs.add(input);
@@ -317,8 +331,9 @@ export function selectNativeCrates(crateInputs, changedFiles) {
   ) {
     return all;
   }
+  const directories = new Set(crateInputs.flatMap((entry) => [entry.crate, ...entry.dependencies]));
   const owners = changedFiles.map((file) => {
-    const crate = owningCrate(all, file);
+    const crate = owningCrate(directories, file);
     return { file, crate, testOnly: crate !== undefined && testOnlyCrateFile(file.slice(crate.length + 1)) };
   });
   const selected = crateInputs

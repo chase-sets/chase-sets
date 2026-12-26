@@ -3,6 +3,10 @@
 //! the ids the addition is made with. Its own stylesheet, so a page that patches it in from another
 //! area's handler (search, from `POST /items/{slug}`) has its rules.
 use corten::prelude::*;
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+};
 
 use crate::{
     saving::{self, SaveInput, SaveState},
@@ -46,6 +50,7 @@ pub fn SaveDialog<'a>(
     let typed_title = input.map_or("", |i| i.title.as_str());
     let typed_quantity = input.map(|i| i.quantity.as_str()).filter(|q| !q.is_empty()).unwrap_or("1");
     let from = input.map_or("", |i| i.from.as_str());
+    let claim = input.map_or("", |i| i.claim.as_str());
     html! {
         match save {
             None => <dialog id={SaveToListId} class={Dialog}></dialog>,
@@ -78,9 +83,12 @@ pub fn SaveDialog<'a>(
                                 if !from.is_empty() {
                                     <input type="hidden" name={saving::field::FROM} value={from}>
                                 }
+                                if !claim.is_empty() {
+                                    <input type="hidden" name={saving::field::CLAIM} value={claim}>
+                                }
                                 if let Some(message) = message {
-                                    <div class={Banner} role="alert">
-                                        <p class={(Strong, Error)}>{t.saved_error_title()}</p>
+                                    <div class={Callout::DANGER} role="alert">
+                                        <p class={Strong}>{t.saved_error_title()}</p>
                                         <p>{message}</p>
                                     </div>
                                 }
@@ -148,23 +156,23 @@ pub fn SaveDialog<'a>(
                                     <p class={Muted} id={QUANTITY_HELP}>{t.saved_quantity_description()}</p>
                                 </div>
                                 <div class={Actions}>
-                                    <button type="button" class={Button} command="close" commandfor={SaveToListId}>
+                                    <button type="button" class={outline()} command="close" commandfor={SaveToListId}>
                                         {t.saved_cancel()}
                                     </button>
-                                    <button type="submit" class={(Button, Primary)}>{t.saved_submit()}</button>
+                                    <button type="submit" class={primary()}>{t.saved_submit()}</button>
                                 </div>
                             </form>
                         }
                         _ => {
-                            <div class={Banner} role="alert">
-                                <p class={(Strong, Error)}>{t.saved_error_title()}</p>
+                            <div class={Callout::WARNING} role="alert">
+                                <p class={Strong}>{t.saved_error_title()}</p>
                                 <p>{t.saved_error_description()}</p>
                             </div>
                         }
                     }
                     if !matches!(save, SaveState::Ready { .. }) {
                         <div class={Actions}>
-                            <button type="button" class={Button} command="close" commandfor={SaveToListId}>
+                            <button type="button" class={outline()} command="close" commandfor={SaveToListId}>
                                 {t.saved_cancel()}
                             </button>
                         </div>

@@ -38,6 +38,8 @@ type OrderingSupplyCandidateRow = Readonly<{
   terms_resolved_at: string;
   fee_locks: unknown;
   available_quantity: number;
+  unheld_quantity: number;
+  own_hold_quantities: readonly number[] | null;
   max_units_per_order: number | null;
   max_units_per_day: number | null;
   max_units_per_customer_account: number | null;
@@ -57,13 +59,18 @@ function normalizeVersionSelection(value: readonly VersionSelectedOptionEntry[])
     .filter((entry) => entry.dimensionId && entry.optionId);
 }
 
+/**
+ * Units on hold are not available, except to the checkout that holds them: it passes its own hold ids, as
+ * Checkout records them.
+ */
 export async function listOrderingSupplyCandidates(
   db: PgQueryable,
   demand: MarketplaceDemand & Readonly<{ sellerAccountId?: string }>,
+  ownHoldIds: readonly string[] = [],
 ): Promise<readonly MarketplaceSupplyCandidate[]> {
   const normalizedSelection = normalizeVersionSelection(demand.selectedOptions);
-  const values: unknown[] = [demand.productId.trim()];
-  const sellerClause = demand.sellerAccountId ? "AND listing.seller_account_id = $2" : "";
+  const values: unknown[] = [demand.productId.trim(), ownHoldIds];
+  const sellerClause = demand.sellerAccountId ? "AND listing.seller_account_id = $3" : "";
 
   if (demand.sellerAccountId) {
     values.push(demand.sellerAccountId);
@@ -102,32 +109,36 @@ export async function listOrderingSupplyCandidates(
        LEAST(
          listing.quantity_cap,
          GREATEST(
-           item.total_quantity - COALESCE(active_holds.held_quantity, 0),
+           item.total_quantity - COALESCE(active_holds.held_quantity, 0) + COALESCE(active_holds.own_quantity, 0),
            0
          )
        ) AS available_quantity,
+       GREATEST(item.total_quantity - COALESCE(active_holds.held_quantity, 0), 0) AS unheld_quantity,
+       active_holds.own_hold_quantities,
        listing.updated_at::text AS updated_at
      FROM ordering_market_listing_inputs AS listing
      INNER JOIN ordering_inventory_item_inputs AS item
        ON item.item_id = listing.inventory_item_id
      LEFT JOIN ordering_account_pages AS seller
        ON seller.account_id = listing.seller_account_id
-     LEFT JOIN (
-       SELECT item_id, SUM(quantity)::integer AS held_quantity
-       FROM ordering_inventory_hold_inputs
-       WHERE status = 'active'
-       GROUP BY item_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(hold.quantity)::integer AS held_quantity,
+              SUM(hold.quantity) FILTER (WHERE hold.hold_id = ANY($2::text[]))::integer AS own_quantity,
+              array_agg(hold.quantity) FILTER (WHERE hold.hold_id = ANY($2::text[])) AS own_hold_quantities
+       FROM ordering_inventory_hold_inputs AS hold
+       WHERE hold.item_id = item.item_id
+         AND hold.status = 'active'
      ) AS active_holds
-       ON active_holds.item_id = item.item_id
+       ON true
      LEFT JOIN ordering_seller_order_capacity_inputs AS capacity
        ON capacity.seller_account_id = listing.seller_account_id
-     LEFT JOIN (
-       SELECT seller_account_id, count(*)::integer AS open_count
-       FROM ordering_seller_open_order_claims
-       WHERE status = 'claimed'
-       GROUP BY seller_account_id
+     LEFT JOIN LATERAL (
+       SELECT count(*)::integer AS open_count
+       FROM ordering_seller_open_order_claims AS claim
+       WHERE claim.seller_account_id = listing.seller_account_id
+         AND claim.status = 'claimed'
      ) AS open_claims
-       ON open_claims.seller_account_id = listing.seller_account_id
+       ON true
      WHERE listing.status = 'active'
        AND seller.status = 'active'
        AND listing.seller_listing_availability_status = 'available'
@@ -188,6 +199,7 @@ export async function listOrderingSupplyCandidates(
       termsResolvedAt: row.terms_resolved_at,
       feeLocks: availableFeeLocks(row, row.available_quantity),
       availableQuantity: row.available_quantity,
+      itemStock: { unheldQuantity: row.unheld_quantity, ownHoldQuantities: row.own_hold_quantities ?? [] },
       maxUnitsPerOrder: row.max_units_per_order,
       maxUnitsPerDay: row.max_units_per_day,
       maxUnitsPerCustomerAccount: row.max_units_per_customer_account,
@@ -199,7 +211,7 @@ export async function listOrderingSupplyCandidates(
 export async function getOrderingSupplyCandidateByListingId(
   db: PgQueryable,
   listingId: string,
-  options: Readonly<{ allowCommitted?: boolean }> = {},
+  options: Readonly<{ allowCommitted?: boolean; ownHoldIds?: readonly string[] }> = {},
 ): Promise<MarketplaceSupplyCandidate | null> {
   const currentEligibilitySql = options.allowCommitted
     ? ""
@@ -239,32 +251,36 @@ export async function getOrderingSupplyCandidateByListingId(
        LEAST(
          listing.quantity_cap,
          GREATEST(
-           item.total_quantity - COALESCE(active_holds.held_quantity, 0),
+           item.total_quantity - COALESCE(active_holds.held_quantity, 0) + COALESCE(active_holds.own_quantity, 0),
            0
          )
        ) AS available_quantity,
+       GREATEST(item.total_quantity - COALESCE(active_holds.held_quantity, 0), 0) AS unheld_quantity,
+       active_holds.own_hold_quantities,
        listing.updated_at::text AS updated_at
      FROM ordering_market_listing_inputs AS listing
      INNER JOIN ordering_inventory_item_inputs AS item
        ON item.item_id = listing.inventory_item_id
      LEFT JOIN ordering_account_pages AS seller
        ON seller.account_id = listing.seller_account_id
-     LEFT JOIN (
-       SELECT item_id, SUM(quantity)::integer AS held_quantity
-       FROM ordering_inventory_hold_inputs
-       WHERE status = 'active'
-       GROUP BY item_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(hold.quantity)::integer AS held_quantity,
+              SUM(hold.quantity) FILTER (WHERE hold.hold_id = ANY($2::text[]))::integer AS own_quantity,
+              array_agg(hold.quantity) FILTER (WHERE hold.hold_id = ANY($2::text[])) AS own_hold_quantities
+       FROM ordering_inventory_hold_inputs AS hold
+       WHERE hold.item_id = item.item_id
+         AND hold.status = 'active'
      ) AS active_holds
-       ON active_holds.item_id = item.item_id
+       ON true
      LEFT JOIN ordering_seller_order_capacity_inputs AS capacity
        ON capacity.seller_account_id = listing.seller_account_id
-     LEFT JOIN (
-       SELECT seller_account_id, count(*)::integer AS open_count
-       FROM ordering_seller_open_order_claims
-       WHERE status = 'claimed'
-       GROUP BY seller_account_id
+     LEFT JOIN LATERAL (
+       SELECT count(*)::integer AS open_count
+       FROM ordering_seller_open_order_claims AS claim
+       WHERE claim.seller_account_id = listing.seller_account_id
+         AND claim.status = 'claimed'
      ) AS open_claims
-       ON open_claims.seller_account_id = listing.seller_account_id
+       ON true
      WHERE listing.terms_resolved_at IS NOT NULL
        AND listing.price_currency_code = 'USD'
        AND listing.listing_stream_version > 0
@@ -275,7 +291,7 @@ export async function getOrderingSupplyCandidateByListingId(
        -- seller has since hit capacity re-checks as unavailable.
        AND (capacity.max_open_orders IS NULL OR COALESCE(open_claims.open_count, 0) < capacity.max_open_orders)
        ${currentEligibilitySql}`,
-    [listingId],
+    [listingId, options.ownHoldIds ?? []],
   );
 
   const row = result.rows[0];
@@ -322,6 +338,7 @@ export async function getOrderingSupplyCandidateByListingId(
     termsResolvedAt: row.terms_resolved_at,
     feeLocks: availableFeeLocks(row, row.available_quantity),
     availableQuantity: row.available_quantity,
+    itemStock: { unheldQuantity: row.unheld_quantity, ownHoldQuantities: row.own_hold_quantities ?? [] },
     maxUnitsPerOrder: row.max_units_per_order,
     maxUnitsPerDay: row.max_units_per_day,
     maxUnitsPerCustomerAccount: row.max_units_per_customer_account,

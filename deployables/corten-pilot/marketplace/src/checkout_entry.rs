@@ -1,8 +1,7 @@
-//! A Checkout Session entry, sent once (marketplace's `checkout-start-entry.ts` and the entry
-//! attempt contract, `entry-attempt-contracts.ts`): one caller-created key per deliberate
-//! submission, and after an answer that may have been lost, one lookup of that attempt instead of
-//! sending it again. The owner and the caller hash the same canonical payload from the same body,
-//! so the lookup names exactly what was sent.
+//! A Checkout Session entry, sent once (Checkout's `entry-attempt-contracts.ts`): one
+//! caller-created key per deliberate submission, and after an answer that may have been lost, one
+//! lookup of that attempt instead of sending it again. The owner and the caller hash the same
+//! canonical payload from the same body, so the lookup names exactly what was sent.
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 

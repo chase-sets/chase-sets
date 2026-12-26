@@ -1,6 +1,6 @@
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   createPostgresWorkSignalWaiter,
   emitPostgresWorkSignalNotification,
@@ -1180,7 +1180,7 @@ async function runDurableJobWrite<T>(db: PgQueryable, work: (queryable: PgQuerya
   try {
     await client.query("BEGIN");
     const result = await work(client);
-    await client.query("COMMIT");
+    assertPgCommitted(await client.query("COMMIT"));
     return result;
   } catch (error) {
     await client.query("ROLLBACK");

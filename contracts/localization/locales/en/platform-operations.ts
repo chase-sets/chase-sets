@@ -611,6 +611,7 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.operationsAttention.source.wakeStalledJob": "Wake work",
   "platformOperations.operationsAttention.source.supportRequestDeadline": "Support case",
   "platformOperations.operationsAttention.source.platformFeedbackUnreviewed": "Platform feedback",
+  "platformOperations.operationsAttention.source.orderPaymentOverdue": "Unpaid order",
   "platformOperations.operationsAttention.summary.poisonEvent":
     "Poison event {eventType} on {projectionKey} (retried {retryCount})",
   "platformOperations.operationsAttention.summary.blockedStream":
@@ -620,4 +621,6 @@ export const platformOperationsEnglishTranslations = {
   "platformOperations.operationsAttention.summary.wakeExpired": "{count} expired wake intents",
   "platformOperations.operationsAttention.summary.supportRequest": "Support case {reference} needs review",
   "platformOperations.operationsAttention.summary.feedbackUnreviewed": "Unreviewed {topic} feedback",
+  "platformOperations.operationsAttention.summary.orderPaymentOverdue":
+    "Order {reference} is unpaid past its payment deadline. Its items stay reserved until the payment is settled or the order is cancelled.",
 } as const;

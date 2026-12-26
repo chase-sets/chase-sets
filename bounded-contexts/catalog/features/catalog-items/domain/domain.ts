@@ -245,6 +245,12 @@ export type SetCatalogItemTagsCommand = Readonly<{
   tags: readonly string[];
 }>;
 
+/** Adds to the tags the item has by then. */
+export type MergeCatalogItemTagsCommand = Readonly<{
+  type: "MergeCatalogItemTags";
+  tags: readonly string[];
+}>;
+
 export type SetCatalogItemImageUrlsCommand = Readonly<{
   type: "SetCatalogItemImageUrls";
   imageUrls: readonly string[];
@@ -320,6 +326,7 @@ export type CatalogItemCommand =
   | RecordCatalogItemDisplayIdentityCommand
   | RecordCatalogItemAliasesCommand
   | SetCatalogItemTagsCommand
+  | MergeCatalogItemTagsCommand
   | SetCatalogItemImageUrlsCommand
   | SetCatalogItemProductAssetSetsCommand
   | SetCatalogItemImageFallbackCommand
@@ -680,6 +687,7 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
       ];
     }
     case "SetCatalogItemTags":
+    case "MergeCatalogItemTags":
       requireCreatedItem(state);
       assertCatalogItemCanBeModified(state);
 
@@ -687,7 +695,9 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
         {
           type: "catalog.catalog-item.tags-set",
           data: {
-            tags: normalizeTags(command.tags),
+            tags: normalizeTags(
+              command.type === "MergeCatalogItemTags" ? [...state.tags, ...command.tags] : command.tags,
+            ),
           },
         },
       ];

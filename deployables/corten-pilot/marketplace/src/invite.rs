@@ -1,5 +1,4 @@
-//! Accepting an invitation to an account: marketplace's `invite/:invitationId` route (Auth's
-//! `InvitationAcceptancePage` and the route's action).
+//! Accepting an invitation to an account, `/invite/{id}`.
 //!
 //! The invitation's email links here with its `token`; the page asks the API what the invitation
 //! is (`POST /api/auth/invitations/inspect`). A pending one offers a passkey or a password, each at
@@ -101,8 +100,7 @@ impl Method {
     }
 }
 
-/// What the API says the invitation is (`InvitationAcceptancePresentation`). A status the page
-/// does not know is unavailable.
+/// What the API says the invitation is. A status the page does not know is unavailable.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum Invitation {

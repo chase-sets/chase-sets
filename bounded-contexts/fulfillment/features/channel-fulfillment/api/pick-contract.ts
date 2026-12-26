@@ -1,5 +1,10 @@
 import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-core/public-event-payloads";
 
+/** An order as its channel names it. */
+type ChannelOrder = Pick<
+  ChannelOrderFulfillmentAcceptedPayload,
+  "connectionId" | "externalOrderReference" | "providerKey"
+>;
 type SaleLine = Pick<ChannelOrderFulfillmentAcceptedPayload, "connectionId" | "externalOrderReference"> &
   Pick<
     ChannelOrderFulfillmentAcceptedPayload["lines"][number],
@@ -33,11 +38,7 @@ export type PickDetails = Readonly<{
 export type PickVariant = PickProduct & PickDetails;
 
 export type ChannelPickPorts = Readonly<{
-  channelPickReadyResolver: (
-    sellerAccountId: string,
-  ) => Promise<
-    readonly Pick<ChannelOrderFulfillmentAcceptedPayload, "connectionId" | "externalOrderReference" | "providerKey">[]
-  >;
+  channelPickReadyResolver: (sellerAccountId: string) => Promise<readonly ChannelOrder[]>;
   channelPickSaleResolver: (
     sellerAccountId: string,
     lines: readonly SaleLine[],
@@ -56,6 +57,8 @@ export type ChannelPickPorts = Readonly<{
   channelPickHeldResolver?: (
     sellerAccountId: string,
   ) => Promise<readonly Readonly<{ externalOrderReference: string; reason: HeldPickReason }>[]>;
+  /** Every order its channel still shows as not shipped, whether or not it can be prepared here. */
+  channelUnshippedOrderResolver: (sellerAccountId: string) => Promise<readonly ChannelOrder[]>;
 }>;
 export type HeldPickReason = "cancel-requested" | "check-sale" | "on-ebay";
 

@@ -20,11 +20,13 @@ import {
   parsePlatformOperationsListingRemovalDirectedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type {
+  ChannelOrderFulfillmentAcceptedInPartsPayload,
   ChannelOrderFulfillmentAcceptedPayload,
   ChannelOrderFulfillmentStatusChangedPayload,
   ChannelsEventPayloads,
   AuthSessionStartedPayload,
   ChaseSetsEventPayloads,
+  CheckoutSellListConfirmedPayload,
   CheckoutSessionCancelledPayload,
   CollectionsEventPayloads,
   CollectionsSavedListReportSubmittedPayload,
@@ -859,9 +861,17 @@ describe("Listing Removal Directive contract", () => {
 
 describe("public event payload shard partition", () => {
   it("channel-order-observation-callers: registers accepted and PII-free status facts in the Channels shard", () => {
+    expectTypeOf<ChaseSetsEventPayloads["channels.order-fulfillment-observation.accepted"]>().toEqualTypeOf<
+      ChannelOrderFulfillmentAcceptedPayload | ChannelOrderFulfillmentAcceptedInPartsPayload
+    >();
+    // A consumer that only knows whole orders must find no lines on the event that completes the parts.
     expectTypeOf<
-      ChaseSetsEventPayloads["channels.order-fulfillment-observation.accepted"]
-    >().toEqualTypeOf<ChannelOrderFulfillmentAcceptedPayload>();
+      Extract<keyof ChannelOrderFulfillmentAcceptedInPartsPayload, "lines" | "shipTo">
+    >().toEqualTypeOf<never>();
+    // It would take a missing status for a cancellation.
+    expectTypeOf<ChannelOrderFulfillmentAcceptedInPartsPayload["status"]>().toEqualTypeOf<
+      ChannelOrderFulfillmentAcceptedPayload["status"]
+    >();
     expectTypeOf<
       ChaseSetsEventPayloads["channels.order-fulfillment-observation.status-changed"]
     >().toEqualTypeOf<ChannelOrderFulfillmentStatusChangedPayload>();
@@ -997,6 +1007,10 @@ const aggregateTypeIdentity = {
   "checkout.session.cancelled": true satisfies IsExactly<
     ChaseSetsEventPayloads["checkout.session.cancelled"],
     CheckoutSessionCancelledPayload
+  >,
+  "checkout.sell-list.checkout-confirmed": true satisfies IsExactly<
+    ChaseSetsEventPayloads["checkout.sell-list.checkout-confirmed"],
+    CheckoutSellListConfirmedPayload
   >,
   "inventory.hold.placed": true satisfies IsExactly<
     ChaseSetsEventPayloads["inventory.hold.placed"],

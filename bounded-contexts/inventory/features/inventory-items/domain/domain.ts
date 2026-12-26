@@ -11,10 +11,11 @@ import type {
   InventoryOfflineSaleChannel,
 } from "@chase-sets/event-core/public-event-payloads";
 import { inventoryOfflineSaleChannels } from "@chase-sets/event-core/public-event-payloads";
-import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
+import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import type { AccountId, CatalogItemId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { acquisitionDateRefusal } from "./acquisition-date";
 import { receiptFact, type ReceiptCost } from "./receipt-cost";
 import type { InventorySelectedOptionEntry } from "../integrations/catalog/versioning";
 import {
@@ -22,6 +23,7 @@ import {
   assertNever,
   ensureInteger,
   ensurePositiveInteger,
+  InsufficientStockError,
   normalizeLabel,
 } from "../../../support/runtime-support/common";
 
@@ -191,11 +193,20 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
         command.acquisitionCostAmount,
         command.acquisitionCostCurrencyCode,
       );
-      assert(!command.receiptCost || acquisitionCost.amount === null, "Supply only one receipt cost.");
-      const cost =
-        acquisitionCost.amount !== null && acquisitionCost.currencyCode !== null
-          ? { kind: "actual" as const, unitAmount: acquisitionCost.amount, currencyCode: acquisitionCost.currencyCode }
-          : command.receiptCost;
+      const createReceipt = receiptFact(
+        command.totalQuantity,
+        command.receiptCost ??
+          (acquisitionCost.amount !== null && acquisitionCost.currencyCode !== null
+            ? { kind: "actual", unitAmount: acquisitionCost.amount, currencyCode: acquisitionCost.currencyCode }
+            : undefined),
+      );
+      // The dearest copies come first in a receipt that is not negative.
+      assert(
+        acquisitionCost.amount === null ||
+          (createReceipt.currencyCode === acquisitionCost.currencyCode &&
+            createReceipt.allocation[0]?.unitCents === String(moneyToCents(acquisitionCost.amount))),
+        "An item's cost beside a receipt cost must be what its dearest copy cost.",
+      );
       return [
         {
           type: "inventory.item.created",
@@ -214,7 +225,7 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
             acquisitionCostAmount: acquisitionCost.amount,
             acquisitionCostCurrencyCode: acquisitionCost.currencyCode,
             acquisitionOccurrence: createAcquisitionOccurrence,
-            receipt: receiptFact(command.totalQuantity, cost),
+            receipt: createReceipt,
           },
         },
       ];
@@ -229,11 +240,20 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
         command.reasonCode !== "sold-external-channel",
         "External channel sale adjustments require the Inventory-owned external sale command.",
       );
-      assert(state.totalQuantity + command.quantityDelta >= 0, "Inventory quantity cannot fall below zero.");
-      assert(
-        state.totalQuantity + command.quantityDelta >= command.heldQuantity,
-        `${command.heldQuantity} units are committed to open orders.`,
-      );
+      if (state.totalQuantity + command.quantityDelta < 0) {
+        throw new InsufficientStockError(
+          "Inventory quantity cannot fall below zero.",
+          "below-zero",
+          command.heldQuantity,
+        );
+      }
+      if (state.totalQuantity + command.quantityDelta < command.heldQuantity) {
+        throw new InsufficientStockError(
+          `${command.heldQuantity} units are committed to open orders.`,
+          "held",
+          command.heldQuantity,
+        );
+      }
       const adjustmentAcquisitionOccurrence =
         command.quantityDelta > 0
           ? normalizeAcquisitionOccurrence(command.acquisitionOccurrence, command.commandOccurredAt)
@@ -422,10 +442,8 @@ function normalizeAcquisitionOccurrence(
     "Acquisition occurrence source is not supported.",
   );
   const occurredAt = parseOccurrenceInstant(occurrence.occurredAt, "Acquisition occurrence");
-  assert(
-    Date.parse(occurredAt) <= Date.parse(commandAt),
-    "Acquisition occurrence cannot be later than the Inventory command occurrence.",
-  );
+  const refusal = acquisitionDateRefusal(occurredAt, commandAt);
+  assert(refusal === null, refusal ?? "");
   return { kind: "occurred", occurredAt, source: occurrence.source };
 }
 

@@ -1,0 +1,30 @@
+[package]
+name = "chase-sets-catalog-authoring-jobs-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-catalog-admin-item-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:tokio",
+  "dep:tokio-postgres",
+  "dep:url",
+]
+
+[dependencies]
+# The display identity a publication is checked against, and `localeCompare`.
+chase-sets-catalog-admin-item-runner = { path = "../../../features/catalog-items/read-model/admin-catalog-item-runner" }
+# The item handlers' localized texts and language codes.
+chase-sets-catalog-item-runner = { path = "../../../features/catalog-items/read-model/catalog-item-runner" }
+chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "catalog_authoring_jobs_runner_parity"
+required-features = ["native-postgres"]

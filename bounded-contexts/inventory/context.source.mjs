@@ -57,22 +57,8 @@ export const contextManifest = {
     "storage-locations",
     "turnaround",
   ],
-  allowedSupportDirectories: [
-    "catalog-item-support",
-    "request-support",
-    "runtime-support",
-    "seed-support",
-    "ui-support",
-  ],
-  publicExports: [
-    ".",
-    "./context",
-    "./seed-support/*",
-    "./server",
-    "./web",
-    "./integration/link-intents",
-    "./test-support",
-  ],
+  allowedSupportDirectories: ["catalog-item-support", "request-support", "runtime-support", "seed-support"],
+  publicExports: [".", "./context", "./seed-support/*", "./server", "./integration/link-intents", "./test-support"],
   allowedContextDependencies: [],
   seedRequirements: ["catalog", "identity"],
   eventSubscriptions: [
@@ -283,6 +269,12 @@ export const contextManifest = {
       purpose:
         "Delivers durable inventory-draft-listing/v1 outbox messages to Marketplace's receipt consumer; committed import rows never create Marketplace drafts directly.",
     },
+    {
+      portName: "readStockMarketPrices",
+      providedBy: "platform-api",
+      purpose:
+        "Reads Pricing's current US dollar market prices for the Products being counted in, so a cost can be previewed as a share of market value. Counting stock in never reads it: it records the values the seller was shown.",
+    },
   ],
   apiDeployables: ["platform-api"],
   runtimeDeployables: ["platform-worker"],
@@ -354,6 +346,10 @@ export const contextManifest = {
       },
       {
         name: "inventory.list-intake-cards",
+        ownerSlice: "inventory-items",
+      },
+      {
+        name: "inventory.preview-stock-cost",
         ownerSlice: "inventory-items",
       },
       {
@@ -502,8 +498,6 @@ export const contextManifest = {
         reviewBy: "2026-07-31",
         reason:
           "Import create and commit commands return durable InventoryImportBatchJobStatus snapshots and the page follows the job event stream; the completed job result now carries the Inventory commit receipt into import, inventory, and listing setup links, but the authoritative Inventory post-write contract remains the job snapshot rather than an Inventory read-model freshness wait.",
-        files: ["bounded-contexts/inventory/features/import-batches/ui/import-batch-page.tsx"],
-        helperUses: ["navigateAfterWrite"],
       },
     },
     storageLocations.readAfterWriteRoute,
@@ -598,6 +592,24 @@ export const contextManifest = {
       },
     },
     {
+      id: "inventory.stock-intake-cost-preview",
+      owner: "inventory",
+      risk: "informational",
+      strategy: "snapshot-return",
+      surfaces: [
+        "api-route:bounded-contexts/inventory/features/inventory-items/api/stock-intake-route.ts:POST /cost-preview",
+      ],
+      visibleDestination: {
+        description:
+          "A POST-shaped read (its cards are a request body, not query params) that works a purchase total or a rate of market value out for each card before it is counted in -- no write. The caller sends the returned market values back with the stock it adds.",
+      },
+      proof: {
+        authoritativeResponse:
+          "previewIntakeCost computes every line from the request and Pricing's current market prices; the later write uses the market values in its own request, so a moved price cannot change the cost.",
+        tests: ["bounded-contexts/inventory/features/inventory-items/api/stock-intake.test.ts"],
+      },
+    },
+    {
       id: "inventory.account-sku-mappings-resolve-inventory-items",
       owner: "inventory",
       risk: "informational",
@@ -641,28 +653,6 @@ export const contextManifest = {
       },
     },
     {
-      id: "inventory.import-batch-job-snapshot",
-      owner: "inventory",
-      risk: "important",
-      strategy: "snapshot-return",
-      surfaces: [
-        "post-form:bounded-contexts/inventory/features/import-batches/ui/import-batch-page.tsx:H2df726441e2a#1",
-      ],
-      visibleDestination: {
-        routeId: "account-inventory-imports",
-        description:
-          "Import create and commit actions redirect with the durable job id, render job progress from the command-owned job snapshot, and reload the completed batch from the terminal job result path.",
-      },
-      proof: {
-        authoritativeResponse:
-          "createImportBatch and commitImportBatch return InventoryImportBatchJobStatus snapshots; the import page subscribes to the job event stream and navigates only after a completed terminal snapshot includes the batch result.",
-        tests: [
-          "bounded-contexts/inventory/features/import-batches/ui/import-batch-page.test.tsx",
-          "bounded-contexts/inventory/features/import-batches/api/runtime.test.ts",
-        ],
-      },
-    },
-    {
       id: "inventory.import-row-review-resolution-snapshot",
       owner: "inventory",
       risk: "important",
@@ -681,27 +671,8 @@ export const contextManifest = {
         tests: [
           "bounded-contexts/inventory/features/import-batches/api/runtime.test.ts",
           "bounded-contexts/inventory/features/import-batches/api/route.test.ts",
-          "bounded-contexts/inventory/features/import-batches/ui/import-batch-page.test.tsx",
           "bounded-contexts/inventory/features/import-batches/tests/issue-7169-ac7-partial-resolution.test.ts",
         ],
-      },
-    },
-    {
-      id: "inventory.list-from-inventory-create-publish-snapshot",
-      owner: "inventory",
-      risk: "important",
-      strategy: "snapshot-return",
-      surfaces: [
-        "post-form:bounded-contexts/inventory/features/inventory-items/ui/list-from-inventory-drawer.tsx:H2df726441e2a#1",
-      ],
-      visibleDestination: {
-        description:
-          "The list-from-inventory drawer posts to the marketplace create-and-publish listing route from the inventory item; on success the marketplace route redirects to the new listing detail with a post-write receipt token, so the seller lands on the command-owned listing without visiting the listings section or trusting a stale projection.",
-      },
-      proof: {
-        authoritativeResponse:
-          "The marketplace create route returns the command-owned listing id, version, and fee-quote fingerprint, and publish returns the published version; the redirect carries those receipts via the marketplace post-write token, so the inventory item surface performs no post-write read of an inventory projection.",
-        tests: ["bounded-contexts/inventory/features/inventory-items/ui/list-from-inventory-drawer.test.tsx"],
       },
     },
     {
@@ -709,11 +680,7 @@ export const contextManifest = {
       owner: "inventory",
       risk: "important",
       strategy: "fresh-read",
-      surfaces: [
-        "api-route:bounded-contexts/inventory/features/restock-decisions/api/route.ts:POST /:id/decision",
-        "post-form:bounded-contexts/inventory/features/restock-decisions/ui/restock-decision-queue-page.tsx:Hc1f1674003a0#1",
-        "post-form:bounded-contexts/inventory/features/restock-decisions/ui/restock-decision-queue-page.tsx:Hc1f1674003a0#2",
-      ],
+      surfaces: ["api-route:bounded-contexts/inventory/features/restock-decisions/api/route.ts:POST /:id/decision"],
       visibleDestination: {
         routeId: "account-inventory-restock-decisions",
         apiContextName: "inventory",
@@ -736,84 +703,6 @@ export const contextManifest = {
         ],
       },
     },
-    {
-      id: "inventory.item-create-to-detail-fresh-read",
-      owner: "inventory",
-      risk: "important",
-      strategy: "fresh-read",
-      surfaces: [
-        "post-form:bounded-contexts/inventory/features/inventory-items/ui/inventory-item-list-page.tsx:H540f811b57f9#1",
-      ],
-      visibleDestination: {
-        routeId: "account-inventory-item",
-        apiContextName: "inventory",
-        apiRoutePath: "/items/:id",
-        readModelTables: ["inventory_items", "inventory_holds", "inventory_item_ledger"],
-        transientRecovery: {
-          kinds: "refreshable-catching-up",
-          behavior:
-            "Inventory item create redirects to the created item detail with afterWrite and the detail loader retries valid fresh-write not-found reads before falling back to temporary recovery.",
-        },
-      },
-      proof: {
-        tests: [],
-      },
-    },
-    {
-      id: "inventory.item-detail-actions-fresh-read",
-      owner: "inventory",
-      risk: "critical",
-      strategy: "fresh-read",
-      surfaces: [
-        "post-form:bounded-contexts/inventory/features/inventory-items/ui/inventory-item-detail-page.tsx:H128ecb5f1379#1",
-        "post-form:bounded-contexts/inventory/features/inventory-items/ui/inventory-item-detail-page.tsx:H26a9c8c25c77#1",
-        "post-form:bounded-contexts/inventory/features/inventory-items/ui/inventory-item-detail-page.tsx:He8d8cbd954d7#1",
-      ],
-      visibleDestination: {
-        routeId: "account-inventory-item",
-        apiContextName: "inventory",
-        apiRoutePath: "/items/:id",
-        readModelTables: ["inventory_items", "inventory_holds", "inventory_item_ledger"],
-        transientRecovery: {
-          kinds: "refreshable-catching-up",
-          behavior:
-            "Adjust, hold, and release actions redirect with afterWrite to the same item detail page; the loader forwards the receipt and uses bounded fresh-write recovery for lagging item, hold, or ledger projections.",
-        },
-      },
-      proof: {
-        tests: [],
-      },
-    },
-    {
-      id: "inventory.offline-sale-route-aware-fresh-read",
-      owner: "inventory",
-      risk: "critical",
-      strategy: "fresh-read",
-      surfaces: [
-        "post-form:bounded-contexts/inventory/features/inventory-items/ui/offline-sale-form.tsx:H5572ea7ef0df#1",
-      ],
-      visibleDestination: {
-        apiContextName: "inventory",
-        apiRoutePath: "/items/:id",
-        description:
-          "Record sale from /account/inventory/items/:itemId stays on that item detail and fresh-reads the written item. Record sale from the paginated /account/inventory list stays on the selected limit/offset page, carries the command receipt with the written item id, then fresh-reads that item. The list reconciles the row only when it remains on the selected page; otherwise rows, count, total, and pagination stay unchanged while the result uses the separately returned fresh item. No stale list quantity receives completed wording.",
-        readModelTables: ["inventory_items", "inventory_holds", "inventory_item_ledger"],
-        transientRecovery: {
-          kinds: "refreshable-catching-up",
-          behavior:
-            "A valid receipt gates the item read. A delayed or failed fresh item read preserves the existing list page and renders the submitted outcome as unverified instead of completed.",
-        },
-      },
-      proof: {
-        authoritativeResponse:
-          "recordOfflineSale returns the committed Inventory command receipt and typed applied/refused outcome. The detail loader and list's receipt-gated getItem read observe the Inventory item projection before a completed quantity is rendered.",
-        tests: [
-          "bounded-contexts/inventory/features/inventory-items/ui/offline-sale-form.test.tsx",
-          "bounded-contexts/inventory/features/inventory-items/ui/inventory-item-pages.test.tsx",
-        ],
-      },
-    },
-    storageLocations.mutationConsistency,
     {
       id: "inventory.recovered-item-operator-command-snapshot",
       owner: "inventory",
@@ -1156,7 +1045,7 @@ export const contextManifest = {
     "request-support": {
       classification: "support",
       purpose: "Provide reusable request-support assets shared by inventory-owned features and composition seams.",
-      expectedConsumers: ["import-batches", "recovered-items", "restock-decisions", "storage-locations"],
+      expectedConsumers: ["Checkout's confirmation, through server.ts"],
       crossCuttingRuntimeComposition: true,
     },
     "runtime-support": {
@@ -1181,11 +1070,6 @@ export const contextManifest = {
       purpose: "Expose stable Inventory seed entry points to context and deployable callers.",
       expectedConsumers: ["Inventory runtime seed composition"],
       crossCuttingRuntimeComposition: true,
-    },
-    "ui-support": {
-      classification: "support",
-      purpose: "Provide the shared Inventory mutation recovery provider and forms to feature routes and web hosts.",
-      expectedConsumers: ["import-batches", "inventory-items", "restock-decisions", "storage-locations"],
     },
     routes: {
       classification: "routes",

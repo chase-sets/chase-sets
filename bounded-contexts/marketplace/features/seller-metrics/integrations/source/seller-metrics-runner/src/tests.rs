@@ -21,6 +21,19 @@ fn s(v: &str) -> Option<String> {
 }
 
 #[test]
+fn the_recompute_statements_are_the_incumbents() {
+    let incumbent = include_str!("../../../../read-model/projection.ts").replace("\r\n", "\n");
+    for sql in [
+        ORDER_COUNTS_SQL,
+        SHIPMENT_COUNTS_SQL,
+        SUPPORT_COUNTS_SQL,
+        SUMMARY_SQL,
+    ] {
+        assert!(incumbent.contains(&format!("`{sql}`")), "{sql}");
+    }
+}
+
+#[test]
 fn an_order_creation_upserts_and_refreshes_its_seller_at_the_recorded_time() {
     let step = plan(&fact(
         ORDER_CREATED,

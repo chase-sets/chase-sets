@@ -101,14 +101,21 @@ export async function endEbayListingSales(
   );
 }
 
-/** Forgets a disconnected account's orders. Sales already in Inventory stay there. */
+/** Forgets a disconnected account's orders, finished or not. Sales already in Inventory stay there. */
 export async function forgetEbayOrders(db: PgQueryable, connectionId: string) {
-  for (const table of [
-    "channels_ebay_order_reads",
-    "channels_ebay_order_lines",
-    "channels_ebay_sale_links",
-    "channel_order_attention",
-  ])
+  // Ends a read in progress, so nothing changes after the count.
+  await db.query("DELETE FROM channels_ebay_order_reads WHERE connection_id=$1", [connectionId]);
+  const { rows } = await db.query<{ openOrders: number; unrecordedSales: number }>(
+    `SELECT (SELECT count(*)::int FROM channel_fulfillment_orders
+         WHERE connection_id=$1 AND ${openEbayOrderSql}) AS "openOrders",
+       (SELECT count(*)::int FROM channels_ebay_order_lines
+         WHERE connection_id=$1 AND checked_at IS NULL AND NOT cancelled AND state<>'recorded') AS "unrecordedSales"`,
+    [connectionId],
+  );
+  const unfinished = rows[0];
+  if (unfinished && (unfinished.openOrders || unfinished.unrecordedSales))
+    console.warn("[channels] a disconnect forgets unfinished eBay orders", { connectionId, ...unfinished });
+  for (const table of ["channels_ebay_order_lines", "channels_ebay_sale_links", "channel_order_attention"])
     await db.query(`DELETE FROM ${table} WHERE connection_id=$1`, [connectionId]);
   // Orders already handed to shipping keep their identity but are no longer work to do here.
   await db.query(
@@ -324,7 +331,10 @@ export type EbayOrderSale = Readonly<{
   inventoryItemId: string | null;
 }>;
 
-/** Sales Inventory still has to record, oldest first. */
+/**
+ * Sales Inventory still has to record, oldest first. Unmapped sales whose item is still in no location this
+ * connection sells from come last, so they never keep out a sale that can be recorded.
+ */
 export async function readUnrecordedEbaySales(
   db: PgQueryable,
   connectionId: string,
@@ -334,9 +344,13 @@ export async function readUnrecordedEbaySales(
        line.unit_price_amount AS "unitPriceAmount",line.sold_at AS "soldAt",link.inventory_item_id AS "inventoryItemId"
      FROM channels_ebay_order_lines line LEFT JOIN channels_ebay_sale_links link ON link.connection_id=line.connection_id
        AND link.external_listing_id=line.external_listing_id AND link.variation=line.variation
+     LEFT JOIN channel_connections connection ON connection.connection_id=line.connection_id
+     LEFT JOIN channels_inventory_item_facts item ON item.item_id=link.inventory_item_id AND item.account_id=connection.account_id
      WHERE line.connection_id=$1 AND line.checked_at IS NULL AND line.state IN ('pending','recording','unmapped')
        AND line.quantity IS NOT NULL AND line.unit_price_amount IS NOT NULL AND line.variation IS NOT NULL
-     ORDER BY line.sold_at,line.order_id,line.line_item_id LIMIT 500`,
+     ORDER BY line.state='unmapped' AND (connection.bindings @>
+         jsonb_build_array(jsonb_build_object('storageLocationId',item.storage_location_id))) IS NOT TRUE,
+       line.sold_at,line.order_id,line.line_item_id LIMIT 500`,
     [connectionId],
   );
   return rows.map((row) => ({ ...row, soldAt: row.soldAt.toISOString() }));

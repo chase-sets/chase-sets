@@ -51,27 +51,21 @@ vi.mock("@chase-sets/payments/server", async () => {
   };
 });
 
-const {
-  mockBindGuestCheckoutContact,
-  mockCreateAuthRequestApiClient,
-  mockCreateInternalAuthRequestApiClient,
-  mockGetGuestCheckoutContact,
-} = vi.hoisted(() => {
-  const mockBindGuestCheckoutContact = vi.fn();
-  const mockGetGuestCheckoutContact = vi.fn();
-  return {
-    mockBindGuestCheckoutContact,
-    mockGetGuestCheckoutContact,
-    mockCreateAuthRequestApiClient: vi.fn(),
-    mockCreateInternalAuthRequestApiClient: vi.fn((_request: Request) => ({
-      bindGuestCheckoutContact: mockBindGuestCheckoutContact,
-      getGuestCheckoutContact: mockGetGuestCheckoutContact,
-    })),
-  };
-});
+const { mockBindGuestCheckoutContact, mockCreateInternalAuthRequestApiClient, mockGetGuestCheckoutContact } =
+  vi.hoisted(() => {
+    const mockBindGuestCheckoutContact = vi.fn();
+    const mockGetGuestCheckoutContact = vi.fn();
+    return {
+      mockBindGuestCheckoutContact,
+      mockGetGuestCheckoutContact,
+      mockCreateInternalAuthRequestApiClient: vi.fn((_request: Request) => ({
+        bindGuestCheckoutContact: mockBindGuestCheckoutContact,
+        getGuestCheckoutContact: mockGetGuestCheckoutContact,
+      })),
+    };
+  });
 
 vi.mock("@chase-sets/auth/server", () => ({
-  createAuthRequestApiClient: mockCreateAuthRequestApiClient,
   createInternalAuthRequestApiClient: mockCreateInternalAuthRequestApiClient,
 }));
 
@@ -168,7 +162,7 @@ describe("checkout confirmation request support", () => {
     );
     vi.stubGlobal("fetch", fetch);
     mockReleaseCheckoutReservation.mockImplementationOnce(
-      actual.createInventoryRequestApiClient(request).releaseCheckoutReservation,
+      actual.createInventoryRequestApiClient(request, { mutationAttemptId: "attempt_1" }).releaseCheckoutReservation,
     );
     const released = await releaseCheckoutInventoryReservations(
       request,
@@ -635,6 +629,29 @@ describe("checkout confirmation request support", () => {
     expect(mockCreateCheckoutReservation).not.toHaveBeenCalled();
   });
 
+  it("holds an item once for all its units when their fees split it over several lines", async () => {
+    mockCreateCheckoutReservation.mockResolvedValue({ holdId: "hld_both" });
+    const split = checkoutReservationPreviewLine("cli_1");
+    const result = await createCheckoutInventoryReservations(
+      new Request("https://checkout.test"),
+      checkoutSessionForReservationTests({
+        fulfillment_preview_snapshot: checkoutReservationPreview([
+          split,
+          checkoutReservationPreviewLine("cli_2", { inventoryItemId: "inv_2" }),
+          split,
+        ]),
+      }),
+    );
+
+    expect(result.reservations).toHaveLength(2);
+    expect(
+      mockCreateCheckoutReservation.mock.calls.map(([input]) => [input.lineKey, input.inventoryItemId, input.quantity]),
+    ).toEqual([
+      ["cli_1", "inv_1", 2],
+      ["cli_2", "inv_2", 1],
+    ]);
+  });
+
   it("collects unavailable checkout reservation lines without dropping successful holds", async () => {
     const reservation = {
       holdId: "hld_created",
@@ -875,7 +892,7 @@ describe("guest contact authority through Auth", () => {
     expect(requiresBoundGuestContact(null)).toBe(false);
   });
 
-  it("reads a bound contact through the internal Auth client and never the generic one", async () => {
+  it("reads a bound contact through the internal Auth client", async () => {
     mockGetGuestCheckoutContact.mockResolvedValue({ contactEmail: "guest@example.com", contactName: "Guest Buyer" });
     const request = new Request("https://checkout.test");
 
@@ -885,7 +902,6 @@ describe("guest contact authority through Auth", () => {
       contactName: "Guest Buyer",
     });
     expect(mockCreateInternalAuthRequestApiClient).toHaveBeenCalledWith(request);
-    expect(mockCreateAuthRequestApiClient).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -953,7 +969,6 @@ describe("guest contact authority through Auth", () => {
       email: "guest@example.com",
       displayName: "Guest Buyer",
     });
-    expect(mockCreateAuthRequestApiClient).not.toHaveBeenCalled();
   });
 
   it("refuses an empty name or email without spending Auth's contact limiter", async () => {

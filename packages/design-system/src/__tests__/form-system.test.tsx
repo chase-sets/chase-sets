@@ -8,39 +8,19 @@ import { describe, expect, it, vi } from "vitest";
 import { RouterForm } from "../components/forms/router-form";
 import { FormProvider } from "../components/forms/form";
 import {
-  Autocomplete,
   Button,
   Checkbox,
   CheckboxGroup,
-  Combobox,
   CurrencyInput,
-  DateInput,
-  DatePicker,
-  Field,
-  FileDropzone,
   Form,
   NativeSelect,
-  NumberField,
   PasswordInput,
-  QuantityStepper,
-  RadioGroup,
-  Select,
-  SearchInput,
-  Slider,
-  Switch,
-  TagInput,
   TextInput,
   Textarea,
   ValidationSummary,
   normalizeFormErrors,
   useFormContext,
-  useFormState,
 } from "../index";
-
-type DeferredValidation = {
-  values: { code: string };
-  resolve: (value: { code?: string } | null) => void;
-};
 
 function deferred<T = unknown>() {
   let resolve!: (value: T) => void;
@@ -63,66 +43,6 @@ function FormContextProbe() {
     >
       {form.status}
     </output>
-  );
-}
-
-function ControlledFormHarness() {
-  const form = useFormState(
-    {
-      email: "",
-      name: "Alex",
-    },
-    {
-      validate: (values) => ({
-        email: values.email.includes("@") ? undefined : "Enter a valid email.",
-        _form: values.name.trim() ? undefined : "Add a contact name.",
-      }),
-    },
-  );
-
-  return (
-    <Form
-      id="controlled-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        form.submitAttempted();
-      }}
-    >
-      <TextInput id="controlled-email" label="Email" description="Used for receipts." {...form.fieldProps("email")} />
-      <TextInput label="Name" {...form.fieldProps("name")} />
-      <output data-dirty={String(form.dirty)} data-submit-count={form.submitCount} data-valid={String(form.valid)}>
-        {form.fieldMeta.email.touched ? "touched" : "untouched"}
-      </output>
-      <Button type="submit">Submit</Button>
-      <Button type="button" onClick={() => form.reset()}>
-        Reset
-      </Button>
-    </Form>
-  );
-}
-
-function AsyncValidationHarness({
-  validate,
-}: {
-  validate: (values: { code: string }) => Promise<{ code?: string } | null>;
-}) {
-  const form = useFormState(
-    {
-      code: "old",
-    },
-    { validate },
-  );
-
-  return (
-    <Form id="async-form">
-      <TextInput label="Code" {...form.fieldProps("code")} />
-      <output data-validating={String(form.validating)} data-valid={String(form.valid)}>
-        {form.fieldMeta.code.error ?? form.errors.formErrors[0] ?? "ready"}
-      </output>
-      <Button type="button" onClick={() => void form.validateAsync()}>
-        Validate
-      </Button>
-    </Form>
   );
 }
 
@@ -332,41 +252,21 @@ describe("form system", () => {
     const props = { id: "matrix", label: "Matrix", description: "Help", error: "Actual error" };
     const items = [{ value: "one", label: "One" }];
     it.each([
-      ["Autocomplete", <Autocomplete {...props} items={items} />],
       ["Checkbox", <Checkbox {...props} />],
       ["CheckboxGroup", <CheckboxGroup {...props} items={items} values={[]} />],
-      ["Combobox", <Combobox {...props} items={items} />],
-      ["DateInput", <DateInput {...props} />],
-      ["DatePicker", <DatePicker {...props} />],
-      [
-        "Field",
-        <Field {...props} id={undefined} htmlFor="matrix">
-          {/* Field owns the frame anatomy; its caller owns the control's ARIA wiring. */}
-          <input id="matrix" aria-invalid="true" aria-describedby="matrix-description matrix-error" />
-        </Field>,
-      ],
-      ["FileDropzone", <FileDropzone {...props} />],
-      ["NumberField", <NumberField {...props} />],
       ["CurrencyInput", <CurrencyInput {...props} currencyCode="USD" />],
       ["PasswordInput", <PasswordInput {...props} />],
-      ["QuantityStepper", <QuantityStepper {...props} />],
-      ["RadioGroup", <RadioGroup {...props} items={items} />],
       ["NativeSelect", <NativeSelect {...props} items={items} />],
-      ["Select", <Select {...props} items={items} />],
-      ["Slider", <Slider {...props} />],
-      ["Switch", <Switch {...props} />],
-      ["TagInput", <TagInput {...props} values={[]} />],
       ["TextInput", <TextInput {...props} />],
-      ["SearchInput", <SearchInput {...props} />],
       ["Textarea", <Textarea {...props} />],
-    ])("%s preserves error anatomy", (name, control) => {
+    ])("%s preserves error anatomy", (_name, control) => {
       render(<Form errorAnnouncement={policy}>{control}</Form>);
       const error = screen.getByText("Actual error");
       expect(isInaccessible(error)).toBe(false);
       expect(error.id).toBe("matrix-error");
       expect(error.getAttribute("role")).toBe(policy === "summary" ? null : "alert");
       expect(error.getAttribute("aria-live")).toBeNull();
-      const target = name === "RadioGroup" ? screen.getByRole("radiogroup") : document.getElementById("matrix");
+      const target = document.getElementById("matrix");
       expect(target?.getAttribute("aria-invalid")).toBe("true");
       expect(target?.getAttribute("aria-describedby")).toBe("matrix-description matrix-error");
       expect(document.getElementById("matrix-description")?.textContent).toContain("Help");
@@ -376,7 +276,7 @@ describe("form system", () => {
   it("canonical announcement documentation opts in only with populated summary errors", () => {
     const readme = readFileSync(`${__dirname}/../../README.md`, "utf8");
     const contact = readme.slice(
-      readme.indexOf("export function ContactForm()"),
+      readme.indexOf("export function ContactForm("),
       readme.indexOf("Field controls should"),
     );
     expect(contact).toContain('errorAnnouncement={errors.length > 0 ? "summary" : "inline"}');
@@ -446,53 +346,9 @@ describe("form system", () => {
     expect((externalSubmit as HTMLButtonElement).form).toBe(form);
   });
 
-  it("serializes custom select values through native FormData", () => {
-    const { container } = render(
-      <Form id="listing-settings-form">
-        <Select
-          id="listing-condition"
-          name="condition"
-          label="Condition"
-          defaultValue="near_mint"
-          items={[
-            { value: "near_mint", label: "Near Mint" },
-            { value: "played", label: "Played" },
-          ]}
-        />
-        <Select
-          name="disabled_condition"
-          label="Disabled condition"
-          defaultValue="played"
-          disabled
-          items={[{ value: "played", label: "Played" }]}
-        />
-      </Form>,
-    );
-
-    const form = container.querySelector("form");
-    if (!form) {
-      throw new Error("Expected form to render.");
-    }
-
-    const formData = new FormData(form);
-    expect(formData.get("condition")).toBe("near_mint");
-    expect(formData.get("disabled_condition")).toBeNull();
-  });
-
-  it("passes native form names through group and boolean controls", () => {
+  it("passes native form names through checkbox controls", () => {
     const { container } = render(
       <Form id="preferences-form">
-        <RadioGroup
-          name="shipping_speed"
-          label="Shipping speed"
-          defaultValue="standard"
-          items={[
-            { value: "standard", label: "Standard" },
-            { value: "express", label: "Express" },
-          ]}
-        />
-        <Switch name="email_updates" label="Email updates" defaultChecked value="enabled" />
-        <Slider name="max_price" label="Maximum price" defaultValue={42} min={0} max={100} />
         <CheckboxGroup
           id="listing-tags"
           name="tags"
@@ -521,9 +377,6 @@ describe("form system", () => {
     }
 
     const formData = new FormData(form);
-    expect(formData.get("shipping_speed")).toBe("standard");
-    expect(formData.get("email_updates")).toBe("enabled");
-    expect(formData.get("max_price")).toBe("42");
     expect(formData.getAll("tags")).toEqual(["sealed", "popular"]);
     expect(formData.get("disabled_tags")).toBeNull();
     expect(formData.get("readonly_opt_in")).toBeNull();
@@ -531,204 +384,6 @@ describe("form system", () => {
 
     fireEvent.click(screen.getByLabelText("Read-only opt in"));
     expect(new FormData(form).get("readonly_opt_in")).toBeNull();
-  });
-
-  it("exposes radio options by their visible labels", () => {
-    render(
-      <RadioGroup
-        id="shipping-options"
-        name="shipping_speed"
-        label="Shipping speed"
-        description="Choose the buyer-facing delivery promise."
-        defaultValue="standard"
-        items={[
-          { value: "standard", label: "Standard", description: "3-5 business days." },
-          { value: "express", label: "Express", description: "1-2 business days." },
-        ]}
-      />,
-    );
-
-    const standard = screen.getByRole("radio", { name: "Standard" });
-    const express = screen.getByRole("radio", { name: "Express" });
-
-    expect(standard.getAttribute("aria-describedby")).toBe("shipping-options-option-0-description");
-    expect(express.getAttribute("aria-describedby")).toBe("shipping-options-option-1-description");
-    expect(screen.getByText("3-5 business days.").getAttribute("id")).toBe("shipping-options-option-0-description");
-    expect(screen.getByText("1-2 business days.").getAttribute("id")).toBe("shipping-options-option-1-description");
-  });
-
-  it("serializes composite field values through native FormData", () => {
-    const { container } = render(
-      <Form id="advanced-listing-form">
-        <Autocomplete
-          name="expansion"
-          label="Expansion"
-          defaultValue="sv1"
-          items={[{ value: "sv1", label: "Scarlet & Violet" }]}
-        />
-        <Combobox name="language" label="Language" defaultValue="en" items={[{ value: "en", label: "English" }]} />
-        <NumberField name="quantity" label="Quantity" defaultValue={3} />
-        <TagInput name="tags" label="Tags" values={["sealed", "popular"]} />
-      </Form>,
-    );
-
-    const form = container.querySelector("form");
-    if (!form) {
-      throw new Error("Expected form to render.");
-    }
-
-    const formData = new FormData(form);
-    expect(formData.get("expansion")).toBe("sv1");
-    expect(formData.get("language")).toBe("en");
-    expect(formData.get("quantity")).toBe("3");
-    expect(formData.getAll("tags")).toEqual(["sealed", "popular"]);
-  });
-
-  it("serializes controlled composite field values through native FormData", () => {
-    const { container } = render(
-      <Form id="controlled-composite-form">
-        <Select
-          name="condition"
-          label="Condition"
-          value="near_mint"
-          onValueChange={() => {}}
-          items={[
-            { value: "near_mint", label: "Near Mint" },
-            { value: "played", label: "Played" },
-          ]}
-        />
-        <Autocomplete
-          name="expansion"
-          label="Expansion"
-          value="Scarlet & Violet"
-          onValueChange={() => {}}
-          items={[{ value: "sv1", label: "Scarlet & Violet" }]}
-        />
-        <Combobox
-          name="language"
-          label="Language"
-          value="en"
-          onValueChange={() => {}}
-          items={[{ value: "en", label: "English" }]}
-        />
-      </Form>,
-    );
-
-    const form = container.querySelector("form");
-    if (!form) {
-      throw new Error("Expected form to render.");
-    }
-
-    const formData = new FormData(form);
-    expect(formData.get("condition")).toBe("near_mint");
-    expect(formData.get("expansion")).toBe("Scarlet & Violet");
-    expect(formData.get("language")).toBe("en");
-  });
-
-  it("keeps controlled custom selects caller-owned until the caller updates value", async () => {
-    const user = userEvent.setup();
-    const onSelectChange = vi.fn();
-    const onComboboxChange = vi.fn();
-
-    const { container } = render(
-      <Form id="controlled-selects-form">
-        <Select
-          name="condition"
-          label="Condition"
-          value="played"
-          onValueChange={onSelectChange}
-          items={[
-            { value: "near_mint", label: "Near Mint" },
-            { value: "played", label: "Played" },
-          ]}
-        />
-        <Combobox
-          name="language"
-          label="Language"
-          value="en"
-          onValueChange={onComboboxChange}
-          items={[
-            { value: "en", label: "English" },
-            { value: "jp", label: "Japanese" },
-          ]}
-        />
-      </Form>,
-    );
-
-    await user.click(screen.getByRole("combobox", { name: "Condition" }));
-    await user.click(await screen.findByRole("option", { name: "Near Mint" }));
-    await user.click(screen.getByRole("button", { name: "Language" }));
-    await user.click(await screen.findByRole("option", { name: "Japanese" }));
-
-    const form = container.querySelector("form");
-    if (!form) {
-      throw new Error("Expected form to render.");
-    }
-
-    const formData = new FormData(form);
-    expect(onSelectChange).toHaveBeenCalledWith("near_mint");
-    expect(onComboboxChange).toHaveBeenCalledWith("jp");
-    expect(formData.get("condition")).toBe("played");
-    expect(formData.get("language")).toBe("en");
-  });
-
-  it("supports caller-owned asynchronous Combobox input without filtering server matches", async () => {
-    const user = userEvent.setup();
-    const onInputValueChange = vi.fn();
-
-    render(
-      <Combobox
-        label="Search marketplace"
-        hideLabel
-        items={[{ value: "charizard", label: "Charizard ex", description: "Pokemon TCG" }]}
-        inputValue="dra"
-        onInputValueChange={onInputValueChange}
-        filterItems={false}
-      />,
-    );
-
-    const input = screen.getByRole("combobox", { name: "Search marketplace" });
-    await user.click(screen.getByRole("button", { name: "Search marketplace" }));
-
-    expect(await screen.findByRole("option", { name: /Charizard ex/ })).toBeTruthy();
-    fireEvent.change(input, { target: { value: "drac" } });
-
-    expect(onInputValueChange).toHaveBeenCalledWith("drac");
-  });
-
-  it("updates controlled custom selects when caller state changes", async () => {
-    const user = userEvent.setup();
-
-    function Harness() {
-      const [condition, setCondition] = useState("played");
-
-      return (
-        <Form id="controlled-select-update-form">
-          <Select
-            name="condition"
-            label="Condition"
-            value={condition}
-            onValueChange={setCondition}
-            items={[
-              { value: "near_mint", label: "Near Mint" },
-              { value: "played", label: "Played" },
-            ]}
-          />
-        </Form>
-      );
-    }
-
-    const { container } = render(<Harness />);
-
-    await user.click(screen.getByRole("combobox", { name: "Condition" }));
-    await user.click(await screen.findByRole("option", { name: "Near Mint" }));
-
-    const form = container.querySelector("form");
-    if (!form) {
-      throw new Error("Expected form to render.");
-    }
-
-    expect(new FormData(form).get("condition")).toBe("near_mint");
   });
 
   it("propagates disabled and submitting state through form context and a disabled fieldset", () => {
@@ -838,18 +493,9 @@ describe("form system", () => {
     expect(screen.getByText("0 of 32").getAttribute("aria-live")).toBe("polite");
   });
 
-  it("extends field anatomy to composite and boolean controls", () => {
+  it("extends field anatomy to boolean controls", () => {
     render(
       <>
-        <TagInput
-          id="listing-tags"
-          label="Tags"
-          description="Separate tags with commas."
-          error="Add at least one tag."
-          status="Autosaved."
-          counter="0 of 5"
-          values={[]}
-        />
         <Checkbox
           id="marketing-opt-in"
           label="Receive updates"
@@ -862,13 +508,9 @@ describe("form system", () => {
       </>,
     );
 
-    expect(screen.getByLabelText(/Tags/).getAttribute("aria-describedby")).toBe(
-      "listing-tags-description listing-tags-error listing-tags-status listing-tags-counter",
-    );
     expect(screen.getByLabelText(/Receive updates/).getAttribute("aria-describedby")).toBe(
       "marketing-opt-in-description marketing-opt-in-error marketing-opt-in-status marketing-opt-in-counter",
     );
-    expect(screen.getByText("Separate tags with commas.").getAttribute("id")).toBe("listing-tags-description");
     expect(screen.getByText("Used for account notices.").getAttribute("id")).toBe("marketing-opt-in-description");
   });
 
@@ -1189,7 +831,7 @@ describe("form system", () => {
     expect(emittedValues.every((value) => value === null || /^-?\d+\.\d{2}$/.test(value))).toBe(true);
   });
 
-  describe.each(["NumberField", "CurrencyInput"] as const)("%s behavior", (kind) => {
+  describe("CurrencyInput behavior", () => {
     function renderField(options: { disabled?: boolean; error?: string } = {}) {
       const onValueChange = vi.fn();
       const shared = {
@@ -1199,13 +841,7 @@ describe("form system", () => {
         onValueChange,
         ...options,
       };
-      render(
-        kind === "NumberField" ? (
-          <NumberField {...shared} defaultValue={2} min={1} max={3} />
-        ) : (
-          <CurrencyInput {...shared} currencyCode="USD" defaultValue="2.00" min="1.00" max="3.00" step="1.00" />
-        ),
-      );
+      render(<CurrencyInput {...shared} currencyCode="USD" defaultValue="2.00" min="1.00" max="3.00" step="1.00" />);
       return {
         input: screen.getByRole("spinbutton", { name: "Value" }),
         decrement: screen.getByRole("button", { name: "Decrease value" }),
@@ -1214,7 +850,7 @@ describe("form system", () => {
       };
     }
 
-    const value = (number: number) => (kind === "NumberField" ? number : number.toFixed(2));
+    const value = (number: number) => number.toFixed(2);
 
     it("commits typed values and null on clearing", async () => {
       const user = userEvent.setup();
@@ -1278,7 +914,7 @@ describe("form system", () => {
     });
   });
 
-  it("normalizes server errors and drives controlled form state", () => {
+  it("normalizes server errors", () => {
     expect(
       normalizeFormErrors({
         email: ["Enter an email.", "Email must be unique."],
@@ -1288,67 +924,6 @@ describe("form system", () => {
       fieldErrors: { email: ["Enter an email.", "Email must be unique."] },
       formErrors: ["Could not save."],
     });
-
-    render(<ControlledFormHarness />);
-
-    const email = screen.getByLabelText("Email");
-    const status = screen.getByText("untouched");
-
-    expect(status.getAttribute("data-dirty")).toBe("false");
-    expect(status.getAttribute("data-valid")).toBe("true");
-
-    fireEvent.blur(email);
-    expect(screen.getByText("touched").getAttribute("data-dirty")).toBe("false");
-
-    fireEvent.change(email, { target: { value: "alex" } });
-    expect(screen.getByText("touched").getAttribute("data-dirty")).toBe("true");
-
-    const controlledForm = email.closest("form");
-    if (!controlledForm) {
-      throw new Error("Expected controlled form to render.");
-    }
-    fireEvent.submit(controlledForm);
-    expect(screen.getByText("Enter a valid email.")).toBeTruthy();
-    expect(screen.getByText("touched").getAttribute("data-submit-count")).toBe("1");
-    expect(screen.getByText("touched").getAttribute("data-valid")).toBe("false");
-
-    fireEvent.change(email, { target: { value: "alex@example.com" } });
-    expect(screen.queryByText("Enter a valid email.")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-    expect(screen.getByText("untouched").getAttribute("data-dirty")).toBe("false");
-  });
-
-  it("suppresses stale async validation results after field edits", async () => {
-    const validations: DeferredValidation[] = [];
-    const validate = vi.fn(
-      (values: { code: string }) =>
-        new Promise<{ code?: string } | null>((resolve) => {
-          validations.push({ values: { ...values }, resolve });
-        }),
-    );
-
-    render(<AsyncValidationHarness validate={validate} />);
-
-    const code = screen.getByLabelText("Code");
-    const status = screen.getByText("ready");
-
-    fireEvent.click(screen.getByRole("button", { name: "Validate" }));
-    expect(status.getAttribute("data-validating")).toBe("true");
-    expect(validations[0]?.values).toEqual({ code: "old" });
-
-    fireEvent.change(code, { target: { value: "new" } });
-    expect(screen.getByText("ready").getAttribute("data-validating")).toBe("false");
-
-    validations[0]?.resolve({ code: "Old code is no longer valid." });
-    await waitFor(() => expect(screen.queryByText("Old code is no longer valid.")).toBeNull());
-
-    fireEvent.click(screen.getByRole("button", { name: "Validate" }));
-    expect(validations[1]?.values).toEqual({ code: "new" });
-    validations[1]?.resolve(null);
-
-    await waitFor(() => expect(screen.getByText("ready").getAttribute("data-valid")).toBe("true"));
-    expect(validate).toHaveBeenCalledTimes(2);
   });
 
   it("siblings and rows busy only themselves and preserve submitter serialization", async () => {

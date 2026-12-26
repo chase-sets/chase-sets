@@ -7,6 +7,7 @@ import * as admission from "../domain/admission";
 import * as stagedHold from "../domain/staged-hold";
 import * as stagedHolds from "../api/staged-holds";
 import * as resumeListings from "../api/resume-listings";
+import * as endedConnections from "../api/ended-connections";
 import * as policy from "../domain/policy";
 import * as rejection from "../domain/rejection";
 import * as contracts from "../domain/contracts";
@@ -51,6 +52,7 @@ export function mutatedOutboundRuntime(
     "../domain/staged-hold": stagedHold,
     "./staged-holds": stagedHolds,
     "./resume-listings": resumeListings,
+    "./ended-connections": endedConnections,
     "../domain/policy": policy,
     "../domain/rejection": rejection,
     "../domain/contracts": contracts,

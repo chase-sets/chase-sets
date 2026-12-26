@@ -59,6 +59,7 @@
 .field {
   display: grid;
   gap: var(--space-1);
+  align-content: start;
   min-width: 0;
   font-size: 0.875rem;
   font-weight: 600;
@@ -89,37 +90,6 @@
   height: 1.5rem;
   margin: 0;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  justify-self: start;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-background);
-  color: var(--color-text);
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-.small {
-  min-height: 2.25rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -127,25 +97,6 @@
 }
 .actions form {
   margin: 0;
-}
-.alert {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-}
-.alert p {
-  margin: 0;
-}
-.done {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-success);
-  border-radius: var(--radius-lg);
-  background: var(--color-success-soft);
-  font-weight: 600;
 }
 .bars {
   display: grid;
@@ -172,36 +123,6 @@
 }
 .bar p {
   margin: 0;
-}
-.pill {
-  display: inline-flex;
-  align-items: center;
-  max-inline-size: 100%;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.pill[data-status="active"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-  border-color: var(--color-success);
-}
-.pill[data-status="scheduled"] {
-  background: var(--color-info-soft);
-  color: var(--color-info);
-  border-color: var(--color-info);
-}
-.pill[data-status="expired"] {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  border-color: var(--color-warning);
-}
-.pill[data-status="inactive"] {
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  border-color: var(--color-border-strong);
 }
 .scroll {
   overflow-x: auto;
@@ -313,6 +234,10 @@
   .fields {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+  /* The drawer keeps its width, so its fields keep two columns. */
+  .drawer .fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 /* A phone: the sheet is the screen. */
 @media (max-width: 48rem) {
@@ -334,10 +259,6 @@
     border-bottom: 1px solid var(--color-border);
   }
 }
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
-  }
+.form > button {
+  justify-self: start;
 }

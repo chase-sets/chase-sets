@@ -70,6 +70,7 @@ export type AgentGrantRevocations = Readonly<{
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_HISTORY_EVENTS = 500;
 const MAX_HISTORY_BYTES = 64 * 1024;
+const MAX_REASON_LENGTH = 128;
 const ownerKeys = ["accountId", "grantId", "operationId", "provenance", "reason", "revokedAt"];
 
 export function parseRevocationHistory(
@@ -93,7 +94,7 @@ export function parseRevocationHistory(
       !["session", "token", "adoption"].includes(value.provenance) ||
       !(
         value.reason === null ||
-        (typeof value.reason === "string" && value.reason.length > 0 && value.reason.length <= 128)
+        (typeof value.reason === "string" && value.reason.length > 0 && value.reason.length <= MAX_REASON_LENGTH)
       ) ||
       typeof value.revokedAt !== "string" ||
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value.revokedAt) ||
@@ -119,6 +120,18 @@ export function parseRevocationHistory(
     owner = current;
   }
   return { ...owner!, phase: REVOCATION_PHASES[events.length - 1], version: events.length };
+}
+
+/**
+ * The reason an adopted revocation records. A grant row revoked before this history existed can hold any text,
+ * so a blank reason is recorded as none and a longer one is cut to the length the history accepts.
+ */
+export function adoptedRevocationReason(recorded: string | null): string | null {
+  if (recorded === null || recorded.trim().length === 0) return null;
+  if (recorded.length <= MAX_REASON_LENGTH) return recorded;
+  const last = recorded.charCodeAt(MAX_REASON_LENGTH - 1);
+  // Never end on the first half of a two-unit character.
+  return recorded.slice(0, last >= 0xd800 && last <= 0xdbff ? MAX_REASON_LENGTH - 1 : MAX_REASON_LENGTH);
 }
 
 function invalidHistory(): never {
@@ -258,7 +271,7 @@ export function createAgentGrantRevocations(
               ...binding,
               operationId: randomUUID(),
               revokedAt: new Date(linked.revoked_at).toISOString(),
-              reason: linked.revocation_reason,
+              reason: adoptedRevocationReason(linked.revocation_reason),
               provenance: "adoption",
             };
             const effectContext = adoptionContext(row.account_id);
@@ -299,7 +312,7 @@ export function createAgentGrantRevocations(
             accountId: binding.accountId,
             grantId: binding.grantId,
             revokedAt,
-            reason: row.status === "revoked" ? row.revocation_reason : binding.reason,
+            reason: row.status === "revoked" ? adoptedRevocationReason(row.revocation_reason) : binding.reason,
             provenance: row.status === "revoked" ? "adoption" : binding.provenance,
           };
           const effectContext = row.status === "revoked" ? adoptionContext(binding.accountId) : context;

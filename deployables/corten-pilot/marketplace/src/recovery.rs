@@ -6,13 +6,12 @@
 //! its result (`GET /api/inventory/mutation-attempts/{id}`). A form posted again with the same id
 //! (a double click, the browser resending after a lost answer) cannot apply twice.
 //!
-//! The form's script remembers the attempt in sessionStorage before it is sent, as marketplace's
-//! `InventoryMutationProvider` does. Each page says which attempt its answer settles; a page that
-//! finds a record it does not settle asks to check it (`?attempt=..&family=..&target=..&user=..`),
-//! and the pilot asks the API whether the attempt was applied. While the answer is uncertain, the
-//! page's writes are off; the seller checks again or discards the record. Every page confirms a
-//! record of any of the pilot's families, as marketplace's `InventoryMutationProvider` does on
-//! every Inventory page.
+//! The form's script remembers the attempt in sessionStorage before it is sent. Each page says
+//! which attempt its answer settles; a page that finds a record it does not settle asks to check it
+//! (`?attempt=..&family=..&target=..&user=..`), and the pilot asks the API whether the attempt was
+//! applied. While the answer is uncertain, the page's writes are off; the seller checks again or
+//! discards the record. Every page confirms a record of any of the pilot's families, not only its
+//! own.
 use corten::{Fields, Route, SubmitKey};
 use serde::{Deserialize, Serialize};
 

@@ -77,7 +77,9 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.items.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 
@@ -100,7 +102,9 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.items.edit",
       action: operation.action,
-      selection: normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+      ),
       operation,
       context: c.get("context"),
     });
@@ -118,13 +122,13 @@ export function catalogItemRoutes(services: CatalogItemServices, authoringBulkJo
 
   app.post("/bulk-remove-drafts/confirm", async (c) => {
     const body = await c.req.json().catch(() => ({}));
-    const selection = normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord);
-    const preview = await services.previewBulkRemoveDrafts(selection);
+    const preview = await services.previewBulkRemoveDrafts(
+      normalizeBulkSelection(body.selection, catalogItemListQueryFromRecord),
+    );
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.items.remove-drafts",
       action: "remove-drafts",
       itemIds: preview.item_ids,
-      selection,
       context: c.get("context"),
     });
     return c.json(result, 202);

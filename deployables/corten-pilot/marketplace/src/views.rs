@@ -24,6 +24,7 @@ use crate::{
     app::url,
     auth::{Session, Viewer},
     cart::CartScreen,
+    clock::Clock,
     form::LocationInput,
     locations::Screen,
     recovery::{Check, Status},
@@ -47,7 +48,6 @@ mod command_center_page;
 mod consents_page;
 mod decision_card;
 mod desk_page;
-mod fold;
 mod form_fields;
 mod guest_claim_page;
 mod imports_page;
@@ -114,7 +114,7 @@ mod unlisted_stock_page;
 
 pub use account_frame::{AccountHeader, to_account};
 pub use account_home_page::AccountHomePage;
-pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
+pub use account_page::{AccountListingsId, AccountPage, FeedbackId, ReviewId, account_live_parts};
 pub use address_page::AddressPage;
 pub use agents_page::{AgentConsentPage, AgentPage, AgentsPage};
 pub use batch_documents_page::{BatchDocumentsPage, LabelRowId};
@@ -136,7 +136,6 @@ pub use command_center_page::CommandCenterPage;
 pub use consents_page::ConsentsPage;
 pub use decision_card::{Decided, DecisionCard, DecisionDraft, DecisionList, NoDecisions, RestockForm, WriteOffForm};
 pub use desk_page::DeskPage;
-pub use fold::Fold;
 pub use form_fields::FormFields;
 pub use guest_claim_page::GuestClaimPage;
 pub(crate) use guest_claim_page::title as guest_claim_title;
@@ -171,7 +170,8 @@ pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
 pub use place_lines::PlaceLines;
-pub use postage_page::PostagePage;
+pub use platform::fold::Fold;
+pub use postage_page::{PostagePage, dollars, trim_ounces};
 pub use pricing_health_page::PricingHealthPage;
 pub use recommendations_page::{RecommendationsPage, recommendations_notice, recommendations_part};
 pub use record_card::{RecordCard, RecordList};
@@ -196,7 +196,7 @@ pub use shipment_page::{ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
 pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage};
 pub use sku_review_page::SkuReviewPage;
-pub use stock_intake_page::StockIntakePage;
+pub use stock_intake_page::{StockIntakePage, StockIntakeReview};
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
@@ -229,12 +229,14 @@ pub const COMPONENTS: &[Component] = &[
     Badge,
     platform::ui::card::Card,
     platform::ui::alert::Alert,
+    platform::callout::Callout,
     platform::ui::field::Field,
     RecoveryState,
     platform::ui::orientation::OrientationRail,
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
+    platform::unit_box::UnitBox,
     Surface,
     MarketNav,
     market_nav::header::COMPONENT,
@@ -351,7 +353,8 @@ pub const ACCOUNT: &[Component] = &[
 pub const ACCOUNT_HOME: &[Component] = &[FormFields, AccountHeader, AccountHomePage];
 
 /// The notification center (`/account/notifications`).
-pub const NOTIFICATIONS: &[Component] = &[platform::ui::segmented::Segmented, EmptyState, RecordCard, NotificationPage];
+pub const NOTIFICATIONS: &[Component] =
+    &[platform::ui::segmented::Segmented, platform::ui::dialog::Dialog, EmptyState, RecordCard, NotificationPage];
 
 /// The account's shipping addresses (`/account/shipping-addresses`): its cards, folds
 /// and dialog. No script: each address's Remove opens its dialog with `command="show-modal"`.
@@ -391,9 +394,9 @@ pub const REVIEWS: &[Component] = &[
 ];
 
 /// The account's connected agents (`/account/agents` and a grant's page) and an agent's consent:
-/// their stylesheet and corten-ui's Copy for the connector URL and a new signing secret. Revoke
+/// their stylesheet, the fold over how to connect one, and corten-ui's Copy for the connector URL and a new signing secret. Revoke
 /// access's dialog opens with `command="show-modal"`, which needs no script.
-pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
+pub const AGENTS: &[Component] = &[AgentsPage, Fold, corten_ui::CopyButton];
 /// The user's sessions (`/account/sessions`): the list, a card each, and a session's page. Sign out's
 /// dialog opens with `command="show-modal"`, which needs no script.
 pub const SESSIONS: &[Component] =
@@ -415,6 +418,7 @@ pub const SELLER_LISTING: &[Component] = &[
     ListingRecoveryNotice,
     Fold,
     platform::ui::dialog::Dialog,
+    platform::ui::radio_group::RadioGroup,
     platform::ui::select::Select,
     NewListingPage,
 ];
@@ -500,7 +504,9 @@ pub const PRICING_HEALTH: &[Component] = &[
     platform::ui::stats::Stats,
     platform::ui::table::Table,
 ];
-pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState];
+/// The channel screens (`/account/channels`), with the folds their forms and explanations are in and
+/// the kit's Steps for a manual sync's.
+pub const CHANNELS: &[Component] = &[ChannelsPage, ListingDifferencesPage, EmptyState, Fold, platform::ui::steps::Steps];
 /// Bulk reprice (`/account/bulk-reprice`) and the kit's Stats for its job's counts.
 pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::Stats];
 
@@ -552,7 +558,9 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     CommandCenterPage,
     PickPage,
     PostagePage,
+    crate::postage_settings::PostageSettingsPage,
     BatchDocumentsPage,
+    Fold,
     platform::ui::table::Table,
     ShipmentPage,
     platform::ui::accordion::Accordion,
@@ -570,7 +578,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
 pub const LISTING: &[Component] =
-    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
+    &[ListingPage, listing_evidence::ListingEvidence, Fold, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
@@ -824,6 +832,12 @@ pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Sessi
             </Layout>
         });
     }
+    // A support case nobody can show them (none with that number, or one that is another account's)
+    // is said as that, with the way back to their own cases. The status stays Not found.
+    let case = failure.status() == StatusCode::NOT_FOUND
+        && req.path().starts_with("/account/support/")
+        && viewer.is_some_and(|viewer| viewer.actor.can(crate::app::SUPPORT_VIEW));
+    let (title, text) = if case { (p.error_case_not_found_title(), p.error_case_not_found()) } else { (title, text) };
     // Who is asking is unknown when the session could not be read: no shell, not a visitor's.
     let shell = !matches!(failure, Failure::Unidentified { .. });
     let retry = (read && server_error).then(|| p.error_retry());
@@ -833,7 +847,11 @@ pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Sessi
     req.page(html! {
         <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">
             <RecoveryState title={title} text={text} brand={(!shell).then(|| p.shell_brand())} retry={retry}>
-                if shell {
+                if case {
+                    <a class={Button { variant, size: ButtonSize::Md }} href={url::SupportList::default()}>
+                        {p.error_case_back()}
+                    </a>
+                } else if shell {
                     <a class={Button { variant, size: ButtonSize::Md }} href={browse}>{p.error_browse()}</a>
                 }
             </RecoveryState>
@@ -948,7 +966,9 @@ pub struct Posted {
 }
 
 /// The restock decisions page: what the last write did, and every pending decision.
+#[allow(clippy::too_many_arguments)]
 pub fn restock_page<'a>(
+    clock: Clock,
     t: Restock,
     m: Msg,
     p: Pilot,
@@ -994,6 +1014,7 @@ pub fn restock_page<'a>(
                     for (decision, restock, write_off) in &cards {
                         <DecisionCard
                             t={t}
+                            clock={clock}
                             m={m}
                             viewer={viewer}
                             decision={decision}
@@ -1033,6 +1054,7 @@ pub fn RefusedDecision<'a>(
 pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Option<&'a crate::cart::Notice>) -> impl Render + 'a {
     use crate::cart::Notice as Said;
     let paused = matches!(notice, Some(Said::Attempt(a)) if a.pauses());
+    let unsaved = matches!(notice, Some(Said::Attempt(_)));
     let readiness = screen.readiness.as_ref();
     let money = |m: Option<&crate::api::Money>| match m {
         Some(m) => cart_item::money(t, &m.amount, &m.currency),
@@ -1058,7 +1080,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
     let search = cart_item::link("/search");
     html! {
         if screen.pending || screen.lines.is_empty() {
-            <PageHeader eyebrow={t.page_buy_cart()} title={t.page_your_cart()} description={t.page_simple_cart_description()} />
+            <PageHeader eyebrow="" title={t.page_your_cart()} description={t.page_simple_cart_description()} />
         } else {
             <CartHeading t={t} search={&search} />
         }
@@ -1100,7 +1122,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                     }
                     <CartList>
                         for line in &screen.lines {
-                            <CartItem t={t} p={p} line={line} paused={paused} />
+                            <CartItem t={t} p={p} line={line} paused={paused} unsaved={unsaved} />
                         }
                     </CartList>
                 </cart_item::CartReview>

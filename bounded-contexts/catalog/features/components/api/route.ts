@@ -51,7 +51,9 @@ export function componentRoutes(services: ComponentServices, authoringBulkJobs: 
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.components.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, componentListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, componentListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 

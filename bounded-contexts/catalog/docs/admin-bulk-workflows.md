@@ -14,11 +14,13 @@ Bulk endpoints accept one of two selection shapes:
 { "mode": "filter", "query": { "status": "draft", "search": "charizard" } }
 ```
 
-Filtered selections are resolved server-side from the owning read model at preview time and again at confirm time. The UI never pages through every row to manufacture a bulk scope.
+Filtered selections are resolved server-side from the owning read model at preview time and again at confirm time. The UI never pages through every row to manufacture a bulk scope. The IDs found at confirm time are stored with the job, so a job that another worker continues neither loses count nor picks up records that started to match later.
 
 ## Preview And Confirm
 
-Destructive, lifecycle, or partial-success actions use preview and confirm endpoints. Preview returns the current candidate set, ready/blocked counts, and per-record reasons. Confirm re-resolves the selection, runs the existing aggregate command for each ready record, and returns succeeded/skipped/failed outcomes after the command work is durable.
+Destructive, lifecycle, or partial-success actions use preview and confirm endpoints. Preview returns the current candidate set, ready/blocked counts, and per-record reasons. Confirm re-resolves the selection once and refuses an empty one. The job runs the existing aggregate command for each ready record and returns succeeded/skipped/failed outcomes after the command work is durable.
+
+Records can start or stop matching a filter between preview and confirm. The job then changes what matches at confirm: its total and its result are that number, not the one in the preview. A record that no longer fits the action is counted as skipped.
 
 This keeps event-sourced invariants authoritative. Bulk operations are orchestration over existing commands, not separate domain shortcuts.
 
@@ -44,7 +46,7 @@ Bulk results are intentionally mixed:
 - `ready`: preview says the row can receive the command.
 - `blocked`: preview says the row cannot receive the command and includes a reason.
 - `succeeded`: confirm applied the command. Projection surfaces catch up asynchronously through worker-owned projector consumers.
-- `skipped`: confirm rechecked the row and did not apply the command.
+- `skipped`: confirm rechecked the row and did not apply the command. After a restart this includes the records the job had already changed.
 - `failed`: the aggregate command or runtime operation failed and includes a reason.
 
 Operators should expect mixed results when selections include multiple statuses or stale rows.

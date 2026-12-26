@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
 import { vi } from "vitest";
 import type {
   ChannelOrderFulfillmentAcceptedPayload,
   ChannelOrderFulfillmentLinePayload,
 } from "@chase-sets/event-core/public-event-payloads";
+import { buildTransportEvent } from "@chase-sets/event-core/test-support";
+import type { TransportEvent } from "@chase-sets/event-core/transport";
 import { defaultPostagePolicy } from "@chase-sets/product-measures";
 import type { ChannelPackagePlanPorts } from "../api/package-plan-ports";
 
@@ -76,6 +79,38 @@ export function largeObservation(count: number): ChannelOrderFulfillmentAccepted
     itemTitle: "雪".repeat(74),
   }));
   return { ...accepted, lines, productAmount: (500 * count).toFixed(2) };
+}
+
+/** An order as its channel stream reports it in parts: each part, then the acceptance that completes them. */
+export function acceptedInParts(order: ChannelOrderFulfillmentAcceptedPayload, partBytes = 48_000) {
+  const { accountId, connectionId, providerKey, externalOrderReference } = order;
+  const identity = { accountId, connectionId, providerKey, externalOrderReference };
+  const bytes = Buffer.from(JSON.stringify(order));
+  const partCount = Math.ceil(bytes.length / partBytes);
+  const at = (streamVersion: number) => ({
+    id: `evt_${externalOrderReference}_${streamVersion}`,
+    streamId: `channels.order-fulfillment-${externalOrderReference}`,
+    streamVersion,
+    tenantId: "tnt_1",
+    audit: { performedByUserId: "usr_worker", forAccountId: accountId },
+  });
+  const parts: TransportEvent[] = Array.from({ length: partCount }, (_, partIndex) =>
+    buildTransportEvent(
+      "channels.order-fulfillment-observation.accepted-part",
+      {
+        ...identity,
+        partIndex,
+        bytes: bytes.subarray(partIndex * partBytes, (partIndex + 1) * partBytes).toString("base64"),
+      },
+      at(partIndex + 1),
+    ),
+  );
+  const completed = buildTransportEvent(
+    "channels.order-fulfillment-observation.accepted",
+    { ...identity, status: order.status, partCount, orderSha256: createHash("sha256").update(bytes).digest("hex") },
+    at(partCount + 1),
+  );
+  return { parts, completed };
 }
 
 /**

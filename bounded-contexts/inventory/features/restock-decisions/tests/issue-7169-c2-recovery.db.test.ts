@@ -1222,23 +1222,55 @@ describeDb("issue-7169-c2-release-safety: real seed and retained import callers"
     }
   });
 
-  it("retained import checkpoint loss resumes its exact adjustment receipt on boot-two and same-boot", async () => {
+  it("import checkpoint death leaves the row's stock unchanged, and the retry adjusts it once", async () => {
     const input = await prepareImport();
+    const before = await snapshot();
     let fail = true;
     const faultPool: PgTransactionalPool = {
-      query: async <Row>(sql: string, values?: readonly unknown[]) => {
-        if (fail && sql.includes("UPDATE inventory_import_batch_rows") && sql.includes("committed_inventory_item_id")) {
-          fail = false;
-          throw new Error("Synthetic import checkpoint death");
-        }
-        return pool.query<Row>(sql, values);
+      query: <Row>(sql: string, values?: readonly unknown[]) => pool.query<Row>(sql, values),
+      connect: async () => {
+        const client = await pool.connect();
+        return {
+          release: client.release.bind(client),
+          query: async <Row>(sql: string, values?: readonly unknown[]) => {
+            if (
+              fail &&
+              sql.includes("UPDATE inventory_import_batch_rows") &&
+              sql.includes("committed_inventory_item_id")
+            ) {
+              fail = false;
+              throw new Error("Synthetic import checkpoint death");
+            }
+            return client.query<Row>(sql, values);
+          },
+        };
       },
-      connect: pool.connect.bind(pool),
     };
     await expect(
       inventoryModule.createServices(faultPool, {}).importBatches.commitBatch(input, seedContext),
     ).rejects.toThrow("Synthetic import checkpoint death");
     expect(fail).toBe(false);
+    expect(await snapshot()).toEqual(before);
+    await bootstrapContextDatabase(inventoryModule, pool);
+    const first = await inventoryModule.createServices(pool, {}).importBatches.commitBatch(input, seedContext);
+    expect(first.committed_count).toBe(1);
+    const committed = await snapshot();
+    expect(committed.events.filter((event) => event.stream_id === itemStream)).toHaveLength(4);
+    expect(await services.importBatches.commitBatch(input, seedContext)).toEqual(first);
+    expect(await snapshot()).toEqual(committed);
+  });
+
+  it("retained import checkpoint loss resumes its exact adjustment receipt on boot-two and same-boot", async () => {
+    const input = await prepareImport();
+    // An earlier release wrote a row's stock before its checkpoint, so a retained row can have one without the other.
+    await services.importBatches.commitBatch(input, seedContext);
+    const lost = await pool.query(
+      `UPDATE inventory_import_batch_rows
+       SET status = 'accepted', committed_inventory_item_id = NULL, committed_listing_id = NULL, committed_at = NULL
+       WHERE batch_id = $1 AND status = 'committed'`,
+      [input.batchId],
+    );
+    expect(lost.rowCount).toBe(1);
     const retained = await snapshot();
     expect(retained.events.filter((event) => event.stream_id === itemStream)).toHaveLength(4);
     await bootstrapContextDatabase(inventoryModule, pool);

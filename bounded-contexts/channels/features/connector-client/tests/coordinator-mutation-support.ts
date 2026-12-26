@@ -4,6 +4,7 @@ import ts from "@chase-sets/typescript-compiler-api";
 import * as validation from "../../outbound-sync/domain/validation";
 import * as outboundContracts from "../../outbound-sync/domain/contracts";
 import * as protocol from "../domain/operation-protocol";
+import * as failure from "../domain/connector-failure";
 import * as journal from "../integrations/connector-indexeddb";
 import * as retention from "../domain/raw-export-record";
 import * as handoff from "../domain/order-pull-handoff";
@@ -74,6 +75,7 @@ export function evaluate(source: string, dependencies: Record<string, unknown>):
       require: (specifier: string) => {
         if (Object.hasOwn(dependencies, specifier)) return dependencies[specifier];
         if (specifier === "./staged-basis") return stagedBasis;
+        if (specifier === "./connector-failure") return failure;
         if (specifier === "./staged-seller-identity") return stagedSellerIdentity;
         if (specifier === "./tcgplayer-staged-import-qualification") return stagedQualification;
         if (specifier === "./history-read") return historyRead;

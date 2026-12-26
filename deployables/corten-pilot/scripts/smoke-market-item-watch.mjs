@@ -1,7 +1,6 @@
 // Uses the item page's Watch forms in a browser, against the real platform API.
 // - As a guest, without JavaScript: Watch is the pilot's own tab, Set listing alert saves an intent,
-//   keeps its owner in marketplace's cookie, and lands on marketplace's registration with the claim
-//   in its return address.
+//   keeps its owner in a cookie, and lands on registration with the claim in its return address.
 // - As the auth seed's collector, with JavaScript: Set offer alert saves the account's alert with
 //   the catalog's words, the page comes back on its Watch tab saying so, and Manage alerts opens
 //   the pilot's notification center at the alerts, read after the write, with the new alert.
@@ -101,19 +100,16 @@ try {
     );
     await listings.locator('input[name="threshold"]').fill("300");
     await listings.getByRole("button", { name: "Set listing alert" }).click();
-    await page.waitForURL((u) => u.href.startsWith(`${web}/register`));
-    const back = new URL(new URL(page.url()).searchParams.get("returnTo") ?? "/", web);
+    await page.waitForURL((u) => u.href.startsWith(`${base}/register`));
+    const back = new URL(new URL(page.url()).searchParams.get("returnTo") ?? "/", base);
     const intent = back.searchParams.get("claimProductAlertIntent");
     check(
       back.pathname === `/items/${slug}` && back.searchParams.get("market") === "watch" && Boolean(intent),
-      `it lands on marketplace's registration, back to the Watch tab with the claim (${intent})`,
+      `it lands on registration, back to the Watch tab with the claim (${intent})`,
     );
     const owner = (await ctx.cookies()).find((c) => c.name === "chase_sets_anonymous_product_alerts")?.value;
-    check(
-      Boolean(owner?.startsWith("anon_cmd_")),
-      `the guest's owner is kept in marketplace's cookie (${owner?.slice(0, 9)}...)`,
-    );
-    check((await page.locator("body").innerText()).length > 0, "marketplace's registration loads");
+    check(Boolean(owner?.startsWith("anon_cmd_")), `the guest's owner is kept in a cookie (${owner?.slice(0, 9)}...)`);
+    check((await page.locator("body").innerText()).includes("Your Watch alert is waiting"), "which says it is waiting");
     check(problems.length === 0, `no errors on the pilot's pages (${problems.join("; ")})`);
     await ctx.close();
   }

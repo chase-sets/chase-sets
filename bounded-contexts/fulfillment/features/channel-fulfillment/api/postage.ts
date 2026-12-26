@@ -23,6 +23,7 @@ import {
   type ClaimedPostageOperation,
   type PostageOperationAuthority,
   type listOpenChannelLabelVoids,
+  type listUnfinishedChannelLabelPurchases,
   type recordChannelLabelVoided,
   type reservePostageOperation,
   type startChannelLabelVoid,
@@ -34,22 +35,35 @@ import {
   combineKey,
   combinedOrder,
   labelVoid,
+  letterCardsReason,
   packageKeyDigest,
   packageState,
   postageBatchId,
   postageDigest,
+  preferredService,
   purchaseTarget,
+  senderKey,
+  serviceChoices,
   shipmentInputs,
   verifiedUsdCents,
   weighedPlan,
+  withService,
   type ChannelLabelPlan,
   type ChannelPostageService,
   type LabelVoid,
   type NotBoughtReason,
 } from "../domain/postage";
+import { sameShipTo, shipToBasis, shipToCorrectable } from "../domain/ship-to";
+import { letterWeightLimit, type ChannelShippingPreferences } from "../domain/shipping-preferences";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
+import type { PackageRules } from "./package-rules";
 import { readSlipLines } from "../read-model/card-details";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
+import {
+  shipToCorrectionStamp,
+  type ShipToCorrection,
+  type ShipToCorrections,
+} from "../read-model/ship-to-corrections";
 import type { ChannelPackagePage } from "../read-model/package-projection";
 import type { PickAccess } from "../read-model/pick-queue";
 import { t } from "../ui/localization/translator";
@@ -98,10 +112,39 @@ export type PostageOperations = Readonly<{
   startVoid: (input: Parameters<typeof startChannelLabelVoid>[1]) => ReturnType<typeof startChannelLabelVoid>;
   recordVoided: (input: Parameters<typeof recordChannelLabelVoided>[1]) => ReturnType<typeof recordChannelLabelVoided>;
   openVoids: (input: Parameters<typeof listOpenChannelLabelVoids>[1]) => ReturnType<typeof listOpenChannelLabelVoids>;
+  unfinishedPurchases: (
+    input: Parameters<typeof listUnfinishedChannelLabelPurchases>[1],
+  ) => ReturnType<typeof listUnfinishedChannelLabelPurchases>;
 }>;
 
 /** The seller buying labels, and the request they are bought in, which the charge is recorded under. */
 type Buyer = PickAccess & Readonly<{ context: EventStoreContext }>;
+/** Whose wallet pays for a label, and the request its charge is recorded under. */
+type Payer = Pick<Buyer, "accountId" | "context">;
+
+/**
+ * A purchase the sweep reports to whoever watches the worker: one it could not finish, or one it
+ * charged after its hold had ended. It names the purchase and never carries an address or a label.
+ */
+export type UnfinishedLabelPurchase = Readonly<{
+  operationId: string;
+  sellerAccountId: string;
+  recordId: string;
+  status: string;
+  /** When the purchase was started. */
+  since: string;
+  problem:
+    | "outcome-unknown"
+    | "refund-undecided"
+    | "label-refunded"
+    | "close-unfinished"
+    | "charged-after-hold-ended"
+    | "confirmation-unreadable"
+    | "label-not-recorded"
+    | "carrier-not-askable"
+    | "error";
+  detail?: string;
+}>;
 
 /** The seller's ready orders, as the pick queue pages them, less the ones `exclude` names. */
 export type PostageQueue = (
@@ -110,8 +153,30 @@ export type PostageQueue = (
   exclude: (recordIds: readonly string[]) => Promise<ReadonlySet<string>>,
 ) => Promise<Readonly<Record<string, unknown>> | null>;
 
+/** A package's label, why its orders cannot have one, or that it cannot be planned right now. */
+type PlannedLabel = ReturnType<typeof channelLabelPlan> | "unavailable";
+
+/** What one request reads to plan its packages, each source once however many orders it holds. */
+export type PostageSources = Readonly<{
+  /** The active postage policy. Without it only the carrier's own letter weight limit applies. */
+  policy?: ChannelPackagePlanPorts["postagePolicyResolver"] | undefined;
+  /** Reads a stock location's address as it is now. Without it, orders keep the one they arrived with. */
+  shipFrom?: ChannelPackagePlanPorts["storageLocationShipFromResolver"] | undefined;
+  /**
+   * Plans one package, as each order's own package is planned but with these rules, or null when it
+   * cannot be planned right now. It plans the packages orders share, and those a seller's own
+   * preferences or choice of service change. Without it no orders combine and nothing is replanned.
+   */
+  plan?: (
+    order: ChannelOrderFulfillmentAcceptedPayload,
+    rules: PackageRules,
+  ) => Promise<ChannelFulfillmentRecordSnapshot | null>;
+}>;
+
 type Deps = Readonly<{
   store: EventStore;
+  /** The seller's saved shipping preferences. Without them each order ships as it was planned. */
+  preferences?: (accountId: string) => Promise<ChannelShippingPreferences | undefined>;
   /** The selected records still ready to ship, or null when readiness cannot be confirmed right now. */
   records: (access: PickAccess, recordIds: readonly string[]) => Promise<readonly ChannelRecordEntry[] | null>;
   /** Which of these records the caller may see: the seller's own, inside their location scope, in any state. */
@@ -121,8 +186,18 @@ type Deps = Readonly<{
   funding: ChannelLabelFunding;
   /** Reads the addresses a channel keeps. Without it, those orders get no label here. */
   shipTo?: ChannelAddressPort["channelShipToResolver"];
-  /** Reads a stock location's address as it is now. Without it, orders keep the one they arrived with. */
-  shipFrom: ChannelPackagePlanPorts["storageLocationShipFromResolver"] | undefined;
+  /**
+   * Reads when the address a channel order ships to was received, so its correction is kept no
+   * longer. Without it, an address read from the channel cannot be corrected.
+   */
+  shipToKept?: ChannelAddressPort["channelKeptShipToResolver"];
+  /**
+   * The seller's corrections of where their orders ship. Without it none can be made, and every
+   * order ships to the marketplace's address.
+   */
+  corrections?: ShipToCorrections;
+  /** Opens what a review, one request's purchases or a batch's slips plan their packages with. */
+  sources: () => PostageSources;
   /**
    * The seller's confirmed batches in this tenant that still have a package whose purchase is not
    * closed, or bought packages not yet marked shipped, newest first. The rest are left out before
@@ -134,11 +209,6 @@ type Deps = Readonly<{
   queue?: PostageQueue;
   /** How many of the seller's packages have a real label and are not marked shipped yet. */
   unshipped?: (accountId: string) => Promise<number>;
-  /**
-   * Plans one package for orders that share it, as each order's own package is planned, or null
-   * when it cannot be planned right now. Without it no orders combine.
-   */
-  plan?: (order: ChannelOrderFulfillmentAcceptedPayload) => Promise<ChannelFulfillmentRecordSnapshot | null>;
   /** These records, the seller's own and in the caller's scope, labeled or not, for printing. */
   entries?: (
     access: PickAccess,
@@ -189,6 +259,14 @@ type FrozenBatchPackage = Readonly<{
   weightOunces?: number;
   /** The weight is what the seller's scale read, so the label is bought at it rather than the plan's. */
   weighed?: true;
+  /** The seller chose `service` for this package, so its purchase never plans another one. */
+  chosen?: true;
+  /**
+   * The sender its label is bought with, as `senderKey` gives it, so its slip names that sender
+   * however the package would be planned later. Kept only for a package not bought simply as its one
+   * order was recorded, and absent in older batches.
+   */
+  sender?: string;
 }>;
 type FrozenBatch = Readonly<{
   batch: string;
@@ -205,6 +283,11 @@ type FrozenBatch = Readonly<{
    * for other funding, where every package is covered.
    */
   covered?: number;
+  /**
+   * The seller's shipping preferences its packages were planned with. Its purchases plan with these,
+   * whatever the seller saves later. Absent when they had saved none.
+   */
+  preferences?: ChannelShippingPreferences;
 }>;
 type StoredRequest = ReturnType<typeof storedRequest>;
 /**
@@ -425,6 +508,14 @@ const exclusionText: Record<ExclusionCode, readonly [string, string]> = {
     "fulfillment.features.channelFulfillment.postage.address",
     "fulfillment.features.channelFulfillment.postage.addressAction",
   ],
+  "address-changed": [
+    "fulfillment.features.channelFulfillment.postage.addressChanged",
+    "fulfillment.features.channelFulfillment.postage.addressChangedAction",
+  ],
+  "address-expired": [
+    "fulfillment.features.channelFulfillment.postage.addressExpired",
+    "fulfillment.features.channelFulfillment.postage.addressExpiredAction",
+  ],
   "on-hold": [
     "fulfillment.features.channelFulfillment.postage.onHold",
     "fulfillment.features.channelFulfillment.postage.onHoldAction",
@@ -488,6 +579,16 @@ const voidText: Record<LabelVoid, string> = {
 };
 /** How many label voids one sweep settles. */
 const voidSweepLimit = 100;
+/** A correction beside a marketplace read older than this is checked for a newer read of the same address. */
+const shipToRenewAfterMs = 24 * 60 * 60_000;
+/** How many unfinished label purchases one sweep follows. Each reads its seller's wallet. */
+const purchaseSweepLimit = 50;
+/** A purchase still unsettled after this long is reported each time it is asked about. */
+const unknownPurchaseReportMs = 24 * 60 * 60_000;
+/** Why a purchase closed unbought when the carrier had taken its label back before it was charged. */
+const refundedBeforeCharge = "label-refunded-at-provider";
+/** A label found on a shipment, with its refund when that keeps it from simply being charged. */
+type FoundLabel = Readonly<{ label: BoughtPostageLabel; refund?: "refunded" | "submitted" }>;
 
 /** How the seller reads a package: its first order, with any orders it also holds. */
 function named(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders">) {
@@ -499,9 +600,12 @@ function named(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders"
   });
 }
 
-function notes(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders" | "parcelReasons" | "signature">) {
+function notes(
+  pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders" | "parcelReasons" | "signature" | "chosen">,
+) {
   const order = named(pkg);
   const lines = new Set<string>();
+  if (pkg.chosen) lines.add(t("fulfillment.features.channelFulfillment.postage.noteChosen", { order }));
   for (const reason of pkg.parcelReasons) {
     if (reason === "declared-value-requires-parcel")
       lines.add(t("fulfillment.features.channelFulfillment.postage.noteValue", { order }));
@@ -515,9 +619,15 @@ function notes(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders"
       lines.add(t("fulfillment.features.channelFulfillment.postage.noteWeighed", { order }));
     else if (reason === "channel-requires-tracking")
       lines.add(t("fulfillment.features.channelFulfillment.postage.noteTracked", { order }));
-    else if (reason.startsWith("too-"))
-      lines.add(t("fulfillment.features.channelFulfillment.postage.noteSize", { order }));
-    else lines.add(t("fulfillment.features.channelFulfillment.postage.noteParcel", { order }));
+    else if (reason === "too-heavy-for-letter")
+      lines.add(t("fulfillment.features.channelFulfillment.postage.noteHeavy", { order }));
+    else if (reason === "too-thick-for-letter")
+      lines.add(t("fulfillment.features.channelFulfillment.postage.noteThick", { order }));
+    else if (reason === letterCardsReason) {
+      // Any other reason holds however many cards the seller puts in a letter, so only it is said.
+      if (pkg.parcelReasons.length === 1)
+        lines.add(t("fulfillment.features.channelFulfillment.postage.noteCards", { order }));
+    } else lines.add(t("fulfillment.features.channelFulfillment.postage.noteParcel", { order }));
   }
   if (pkg.signature) lines.add(t("fulfillment.features.channelFulfillment.postage.noteSignature", { order }));
   return [...lines];
@@ -537,23 +647,28 @@ function view(pkg: FrozenBatchPackage): PostagePackageView {
     labelSize: labelSheetSize(pkg.mailpiece),
     ...(pkg.weightOunces !== undefined ? { weightOunces: pkg.weightOunces } : {}),
     weighed: pkg.weighed === true,
+    ...(pkg.chosen ? { chosen: true } : {}),
   };
 }
 
-function exclusion(entry: ChannelRecordEntry, code: ExclusionCode): PostageExclusion {
-  const order = entry.record.externalOrderReference;
+/** The order and its channel, as the seller reads them in a sentence. */
+function words(record: ChannelFulfillmentRecordSnapshot) {
   const channel = t(
-    entry.record.providerKey === "ebay"
+    record.providerKey === "ebay"
       ? "fulfillment.features.channelFulfillment.postage.channelEbay"
       : "fulfillment.features.channelFulfillment.postage.channelTcgplayer",
   );
+  return { order: record.externalOrderReference, channel };
+}
+
+function exclusion(entry: ChannelRecordEntry, code: ExclusionCode): PostageExclusion {
   const [reason, nextAction] = exclusionText[code];
   return {
     recordId: entry.record.channelFulfillmentRecordId,
-    externalOrderReference: order,
+    externalOrderReference: entry.record.externalOrderReference,
     code,
-    reason: t(reason, { order, channel }),
-    nextAction: t(nextAction, { order, channel }),
+    reason: t(reason, words(entry.record)),
+    nextAction: t(nextAction, words(entry.record)),
   };
 }
 
@@ -575,8 +690,17 @@ function storedRequest(batch: string, pkg: FrozenBatchPackage, plan: ChannelLabe
 }
 
 /** The plan as the package's label is bought: at what the seller's scale read, when they weighed it. */
-function asWeighed(pkg: Pick<FrozenBatchPackage, "weighed" | "weightOunces">, plan: ChannelLabelPlan) {
-  return pkg.weighed && pkg.weightOunces !== undefined ? weighedPlan(plan, pkg.weightOunces) : plan;
+function asWeighed(
+  pkg: Pick<FrozenBatchPackage, "weighed" | "weightOunces">,
+  plan: ChannelLabelPlan,
+  letterOunces: number,
+) {
+  return pkg.weighed && pkg.weightOunces !== undefined ? weighedPlan(plan, pkg.weightOunces, letterOunces) : plan;
+}
+
+/** The most a weighed letter may weigh under the active policy, or null when it cannot be read now. */
+async function letterLimit({ policy }: PostageSources) {
+  return policy ? policy().then(letterWeightLimit, () => null) : letterWeightLimit();
 }
 
 /** An address as a slip prints it: no phone number. */
@@ -593,6 +717,21 @@ function printed(
 ): DocumentAddress {
   const { name, line1, line2, city, state, postalCode, country } = address;
   return { name, line1, ...(line2 ? { line2 } : {}), city, state, postalCode, country };
+}
+
+/** A label's sender as its slip prints it. */
+function printedSender({ street1, street2, ...sender }: ChannelLabelPlan["request"]["sender"]) {
+  return printed({ ...sender, line1: street1, line2: street2 });
+}
+
+/** Whether an address has all a slip prints. One saved before Inventory required it all may not. */
+function complete(address: Omit<DocumentAddress, "line2"> | null | undefined) {
+  return Boolean(
+    address &&
+    [address.name, address.line1, address.city, address.state, address.postalCode, address.country].every((part) =>
+      part?.trim(),
+    ),
+  );
 }
 
 /** How marking one order shipped on its channel stands, once its package has shipped. */
@@ -701,12 +840,27 @@ export function createChannelPostage(deps: Deps) {
    * An order whose address could not be read is left without one, and never holds up the orders of
    * another connection. `sendersRead` is false when the stock locations could not be read: the
    * orders then keep the addresses they arrived with, which nothing may be reviewed or bought with.
+   *
+   * An order the seller corrected ships to their correction for as long as the marketplace still
+   * gives the address they corrected (`corrected`). Once the marketplace gives another, neither is
+   * used: the order is left without an address and named in `marketChanged`, for the seller to
+   * choose. Unless the address it gives now is the corrected one itself: then nothing is left to
+   * choose, and the order ships to the marketplace's address (`settled`). A correction that stands
+   * or is settled is kept as long as the marketplace's latest read of that address, and no longer.
+   * A correction is deleted when its time runs out, and the record of it, which holds no
+   * address, stays. An order whose last recorded change gave an address that is no longer kept is
+   * named in `lapsed` and left without an address too: the seller chooses again, and the
+   * marketplace's address is never used in place of the one they last chose. `market` holds each
+   * order's marketplace address when it could be read, null for an order on hold. `stamps` names the
+   * correction each order was read with. `correctionsRead` is false when the corrections could not
+   * be read: those orders are then left without an address, so nothing is reviewed or bought to an
+   * address the seller replaced.
    */
-  async function addressed(access: PickAccess, entries: readonly ChannelRecordEntry[]) {
+  async function addressed(sources: PostageSources, access: PickAccess, entries: readonly ChannelRecordEntry[]) {
     const locations = new Set(
       entries.flatMap(({ record }) => record.origins.map((origin) => origin.storageLocationId)),
     );
-    const { shipFrom: locate } = deps;
+    const { shipFrom: locate } = sources;
     const read = await Promise.all(
       (locate ? [...locations] : []).map(async (id) => {
         const location = await locate!(id, access.accountId);
@@ -733,10 +887,50 @@ export function createChannelPostage(deps: Deps) {
       }),
     );
     for (const [{ record }, shipTo] of addresses) if (!shipTo) onHold.add(record.channelFulfillmentRecordId);
-    return {
+    const correctable = deps.corrections
+      ? entries.filter(({ record }) => shipToCorrectable(record)).map(({ record }) => record.channelFulfillmentRecordId)
+      : [];
+    const kept = correctable.length
+      ? await deps.corrections!.read({ sellerAccountId: access.accountId, recordIds: correctable }).catch(() => null)
+      : new Map<string, ShipToCorrection>();
+    const rowless = kept ? correctable.filter((id) => !kept.has(id)) : [];
+    const lapsed = rowless.length
+      ? await deps.corrections!.lapsed({ sellerAccountId: access.accountId, recordIds: rowless }).catch(() => null)
+      : new Set<string>();
+    // Without knowing which corrections were deleted, none of these orders has an address to use.
+    const corrections = lapsed ? kept : null;
+    const market = new Map<string, ChannelFulfillmentRecordSnapshot["shipTo"]>();
+    const stamps = new Map<string, string>();
+    const corrected = new Set<string>();
+    const marketChanged = new Set<string>();
+    const settled = new Set<string>();
+    const renewable: (readonly [ChannelRecordEntry, ShipToCorrection])[] = [];
+    const result = {
       entries: entries.map((entry) => {
         const { record } = entry;
-        const shipTo = addresses.get(entry) ?? record.shipTo;
+        const id = record.channelFulfillmentRecordId;
+        const given = addresses.get(entry) ?? record.shipTo;
+        if (given || addresses.has(entry)) market.set(id, given);
+        let shipTo = given;
+        if (correctable.includes(id)) {
+          const correction = corrections?.get(id);
+          stamps.set(id, shipToCorrectionStamp(correction));
+          if (!corrections || lapsed?.has(id)) shipTo = null;
+          else if (correction?.shipTo && given) {
+            if (shipToBasis(given) === correction.basis) {
+              // The buyer's phone number is the marketplace's: a correction never holds one.
+              shipTo = { ...correction.shipTo, ...(given.phone ? { phone: given.phone } : {}) };
+              corrected.add(id);
+              renewable.push([entry, correction]);
+            } else if (sameShipTo(given, correction.shipTo)) {
+              settled.add(id);
+              renewable.push([entry, correction]);
+            } else {
+              shipTo = null;
+              marketChanged.add(id);
+            }
+          }
+        }
         const origins = record.origins.map((origin) => {
           const shipFrom = senders.get(origin.storageLocationId);
           return shipFrom === undefined ? origin : { ...origin, shipFrom };
@@ -745,45 +939,145 @@ export function createChannelPostage(deps: Deps) {
       }),
       onHold,
       sendersRead: read !== null,
+      correctionsRead: corrections !== null,
+      corrections: corrections ?? new Map<string, ShipToCorrection>(),
+      correctable: new Set(correctable),
+      market,
+      stamps,
+      corrected,
+      marketChanged,
+      settled,
+      lapsed: lapsed ?? new Set<string>(),
     };
+    await Promise.all(renewable.map(([entry, correction]) => renew(access, entry, correction)));
+    return result;
   }
 
   /**
-   * The one label several orders can share, planned from all their lines, or why not: "excluded"
-   * when they cannot ship as one package, "unavailable" when it cannot be planned right now.
+   * Keeps a correction as long as the marketplace's latest read of the address it stands beside.
+   * When the order is read again with the same address, that read is kept for its own 90 days, and
+   * without this the correction would be deleted first and the order held for no reason the seller
+   * can see. The correction's time moves to when that read was received, never later, so it is
+   * never kept longer than the marketplace's own copy. An address the order's record holds is kept
+   * with the record and has no such read. It is not asked about a read less than a day old, and a
+   * time that cannot be read or moved is left: the correction is then deleted on time and the
+   * seller chooses again.
    */
-  async function combinedPlan(entries: readonly ChannelRecordEntry[]) {
-    const order = combinedOrder(entries.map((entry) => entry.record));
-    if (!order || !deps.plan) return "excluded" as const;
-    const record = await deps.plan(order).catch(() => null);
-    if (!record) return "unavailable" as const;
+  async function renew(access: PickAccess, { record }: ChannelRecordEntry, correction: ShipToCorrection) {
+    const { shipToKept, corrections } = deps;
+    if (!shipToKept || !corrections || record.shipTo || !correction.shipTo) return;
+    if (now().getTime() - Date.parse(correction.originalReceivedAt) < shipToRenewAfterMs) return;
+    const kept = await shipToKept(access.accountId, {
+      connectionId: record.connectionId,
+      externalOrderReference: record.externalOrderReference,
+    }).catch(() => null);
+    if (!kept || Date.parse(kept.receivedAt) <= Date.parse(correction.originalReceivedAt)) return;
+    if (shipToBasis(kept.shipTo) !== correction.basis && !sameShipTo(kept.shipTo, correction.shipTo)) return;
+    await corrections
+      .renew({
+        sellerAccountId: access.accountId,
+        recordId: record.channelFulfillmentRecordId,
+        stamp: shipToCorrectionStamp(correction),
+        originalReceivedAt: kept.receivedAt,
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * The one label a package's orders get, or why not. A single order keeps the plan it arrived with
+   * unless these rules change it; orders that share a package are planned from all their lines.
+   */
+  async function labelPlan(
+    { plan: planner }: PostageSources,
+    entries: readonly ChannelRecordEntry[],
+    rules: PackageRules,
+  ): Promise<PlannedLabel> {
+    const single = entries.length === 1 ? entries[0]!.record : null;
+    let record = single;
+    if (single) {
+      const recorded = channelLabelPlan(single);
+      if ("excluded" in recorded || (!rules.preferences && rules.letterCards === undefined)) return recorded;
+      const planned = await planner?.({ ...single, accountId: single.sellerAccountId }, rules).catch(() => null);
+      record = planned ? { ...single, packagePlan: planned.packagePlan } : null;
+    } else {
+      const order = combinedOrder(entries.map((entry) => entry.record));
+      if (!order || !planner) return { excluded: "package" };
+      record = await planner(order, rules).catch(() => null);
+    }
+    if (!record) return "unavailable";
     const plan = channelLabelPlan(record);
-    return "excluded" in plan ? ("excluded" as const) : plan;
+    return "excluded" in plan ? plan : preferredService(plan, record.shippingOption, rules.preferences);
   }
 
   /**
-   * The ship-from address a package's label was bought with, planned exactly as its purchase plans
-   * it. The planned origin is part of the reviewed shipment inputs, so it is printed only when it
-   * matches them: a slip never names a sender other than its label's. A single order's label may
-   * also have been bought with the address the order arrived with, `recorded`.
+   * The package planned as `planned`, sent with the service its seller chose. A letter is planned
+   * again however many cards it holds, and a parcel is packed and weighed as one. Every carrier and
+   * value rule still applies.
    */
-  async function labelSender(
+  async function chosenPlan(
+    sources: PostageSources,
+    entries: readonly ChannelRecordEntry[],
+    planned: ChannelLabelPlan,
+    service: ChannelPostageService,
+    preferences: ChannelShippingPreferences | undefined,
+  ): Promise<PlannedLabel> {
+    const mailpiece = service === "First" ? "letter" : "parcel";
+    const plan =
+      planned.mailpiece === mailpiece
+        ? planned
+        : await labelPlan(sources, entries, {
+            preferences,
+            letterCards: mailpiece === "letter" ? Number.MAX_SAFE_INTEGER : 0,
+          });
+    if (plan === "unavailable" || "excluded" in plan) return plan;
+    if (plan.mailpiece !== mailpiece) return { excluded: "package" };
+    const parcelReasons = plan.parcelReasons.filter((reason) => reason !== letterCardsReason);
+    return { ...withService(plan, service), parcelReasons };
+  }
+
+  /** A confirmed package's label planned again exactly as it was reviewed, with its batch's preferences. */
+  async function reviewedPlan(
+    sources: PostageSources,
     pkg: FrozenBatchPackage,
     entries: readonly ChannelRecordEntry[],
-    recorded: ChannelFulfillmentRecordSnapshot["origins"],
+    preferences: ChannelShippingPreferences | undefined,
+    letterOunces: number,
+  ): Promise<PlannedLabel> {
+    let plan = await labelPlan(sources, entries, { preferences });
+    if (pkg.chosen && plan !== "unavailable" && !("excluded" in plan))
+      plan = await chosenPlan(sources, entries, plan, pkg.service, preferences);
+    return plan === "unavailable" || "excluded" in plan ? plan : asWeighed(pkg, plan, letterOunces);
+  }
+
+  /**
+   * The ship-from address a package's label was bought with, or null when it can no longer be told:
+   * a slip never names a sender other than its label's. It is one its orders ship from now, or
+   * arrived with, `recorded`, that matches the confirmation's own `sender`. Without one the package is
+   * planned again exactly as its purchase plans it, and its sender printed only when everything the
+   * label was reviewed with still matches.
+   */
+  async function labelSender(
+    sources: PostageSources,
+    pkg: FrozenBatchPackage,
+    entries: readonly ChannelRecordEntry[],
+    recorded: readonly ChannelRecordEntry[],
+    preferences: ChannelShippingPreferences | undefined,
   ) {
-    const single = entries.length === 1 ? entries[0]!.record : null;
-    const plans = single
-      ? [channelLabelPlan(single), channelLabelPlan({ ...single, origins: recorded })]
-      : [await combinedPlan(entries)];
+    if (pkg.sender) {
+      for (const { shipFrom } of [...entries, ...recorded].flatMap(({ record }) => record.origins))
+        if (shipFrom && senderKey(pkg.recordId, printed(shipFrom)) === pkg.sender) return printed(shipFrom);
+      return null;
+    }
+    const single = entries.length === 1 ? entries[0]! : null;
+    const origins = recorded[0]!.record.origins;
+    const asRecorded = single ? [[{ ...single, record: { ...single.record, origins } }]] : [];
     // A batch confirmed before its inputs were kept bought each single order as it was recorded.
-    const known = pkg.inputs ? plans : single ? plans.slice(1) : [];
-    for (const planned of known) {
-      if (typeof planned !== "object" || "excluded" in planned) continue;
-      const { request } = asWeighed(pkg, planned);
+    for (const members of pkg.inputs ? [entries, ...asRecorded] : asRecorded) {
+      const planned = await reviewedPlan(sources, pkg, members, preferences, letterWeightLimit());
+      if (planned === "unavailable" || "excluded" in planned) continue;
+      const { request } = planned;
       if (pkg.inputs && shipmentInputs(request) !== pkg.inputs) continue;
-      const { name, street1, street2, city, state, postalCode, country } = request.sender;
-      return printed({ name, line1: street1, line2: street2, city, state, postalCode, country });
+      return printedSender(request.sender);
     }
     return null;
   }
@@ -862,6 +1156,7 @@ export function createChannelPostage(deps: Deps) {
     separate: readonly string[],
     weights: Readonly<Record<string, number>>,
     attempt: string,
+    services: Readonly<Record<string, ChannelPostageService>>,
   ) {
     const recorded = await deps.records(access, recordIds);
     if (!recorded) return { error: "sources_unavailable" } as const;
@@ -875,20 +1170,44 @@ export function createChannelPostage(deps: Deps) {
     )
       return { error: "rates_unavailable" } as const;
     const quote = provider.quoteUspsLabel.bind(provider);
-    const { entries, onHold, sendersRead } = await addressed(access, recorded);
-    if (!sendersRead) return { error: "sources_unavailable" } as const;
+    const sources = deps.sources();
+    const { entries, onHold, sendersRead, correctionsRead, corrected, marketChanged, lapsed } = await addressed(
+      sources,
+      access,
+      recorded,
+    );
+    if (!sendersRead || !correctionsRead) return { error: "sources_unavailable" } as const;
+    // Only a weight the seller entered is held to the limit here: a planned one was when it was planned.
+    const letterOunces = Object.keys(weights).length ? await letterLimit(sources) : letterWeightLimit();
+    if (letterOunces === null) return { error: "sources_unavailable" } as const;
+    // Everything below plans with the preferences as they are now, and the review names them.
+    const preferences = await deps.preferences?.(access.accountId);
     const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
     const ordered = recordIds.map((id) => byId.get(id)!);
     const held = await holding(access.accountId, recordIds);
     const excluded: PostageExclusion[] = [];
     const candidates: { entry: ChannelRecordEntry; plan: ChannelLabelPlan }[] = [];
+    const plans = new Map<ChannelRecordEntry, PlannedLabel>();
+    await mapLimit(ordered, concurrency * 2, async (entry) => {
+      if (!entry.labeled && !held.has(entry.record.channelFulfillmentRecordId))
+        plans.set(entry, await labelPlan(sources, [entry], { preferences }));
+    });
     for (const entry of ordered) {
       const operation = held.get(entry.record.channelFulfillmentRecordId);
+      const plan = plans.get(entry);
       if (entry.labeled || operation?.status === "effect-applied") excluded.push(exclusion(entry, "labeled"));
-      else if (operation) excluded.push(exclusion(entry, "busy"));
+      else if (operation || !plan) excluded.push(exclusion(entry, "busy"));
+      // The seller's preferences could not be applied: nothing is reviewed as if they had none.
+      else if (plan === "unavailable") return { error: "sources_unavailable" } as const;
       else {
-        const plan = channelLabelPlan(entry.record);
-        if (onHold.has(entry.record.channelFulfillmentRecordId)) excluded.push(exclusion(entry, "on-hold"));
+        const id = entry.record.channelFulfillmentRecordId;
+        if (onHold.has(id)) excluded.push(exclusion(entry, "on-hold"));
+        // The seller corrected this address and the marketplace has since given another: no label
+        // is offered to either until they choose.
+        else if (marketChanged.has(id)) excluded.push(exclusion(entry, "address-changed"));
+        // The seller's correction was deleted when its time ran out. The marketplace's address is
+        // not used in its place: no label is offered until they choose again.
+        else if (lapsed.has(id)) excluded.push(exclusion(entry, "address-expired"));
         else if ("excluded" in plan) excluded.push(exclusion(entry, plan.excluded));
         else candidates.push({ entry, plan });
       }
@@ -902,29 +1221,56 @@ export function createChannelPostage(deps: Deps) {
       const id = candidate.entry.record.channelFulfillmentRecordId;
       // An order whose value is not verified never combines: its package's value could not be known.
       const key =
-        deps.plan && verifiedUsdCents(candidate.entry.record) !== null
+        sources.plan && verifiedUsdCents(candidate.entry.record) !== null
           ? combineKey(candidate.entry, candidate.plan)
           : id;
       groups.set(key, [...(groups.get(key) ?? []), candidate]);
     }
-    const units: { members: ChannelRecordEntry[]; plan: ChannelLabelPlan; weighed?: true }[] = [];
+    type Unit = { members: ChannelRecordEntry[]; plan: ChannelLabelPlan; weighed?: true; chosen?: true };
+    const units: Unit[] = [];
     for (const group of groups.values()) {
       const split = group.some(({ entry }) => apart.has(entry.record.channelFulfillmentRecordId));
       // The choice is kept for every order of the group, so any of them reviewed again, such as
       // those not bought, still ships on its own.
       if (split) for (const { entry } of group) apart.add(entry.record.channelFulfillmentRecordId);
-      const shared = group.length > 1 && !split ? await combinedPlan(group.map(({ entry }) => entry)) : "excluded";
-      if (typeof shared === "object") units.push({ members: group.map(({ entry }) => entry), plan: shared });
+      const members = group.map(({ entry }) => entry);
+      const shared = group.length > 1 && !split ? await labelPlan(sources, members, { preferences }) : "unavailable";
+      if (shared !== "unavailable" && !("excluded" in shared)) units.push({ members, plan: shared });
       else for (const { entry, plan } of group) units.push({ members: [entry], plan });
     }
     // A package the seller weighed is bought at what the scale read, named by its first order. A
-    // weight sent for an order that no longer leads a package is not used.
-    for (const unit of units) {
-      const ounces = weights[unit.members[0]!.record.channelFulfillmentRecordId];
-      if (ounces === undefined) continue;
-      unit.plan = weighedPlan(unit.plan, ounces);
-      unit.weighed = true;
-    }
+    // weight sent for an order that no longer leads a package is not used. A service the seller chose
+    // is used the same way, and only when the package can be sent with it. One not used is said so.
+    type Offer = Pick<PostagePackageView, "serviceChoices" | "plannedService"> & { unused: readonly string[] };
+    const offers = new Map<Unit, Offer>();
+    let unplanned = false;
+    await mapLimit(units, concurrency * 2, async (unit) => {
+      const { channelFulfillmentRecordId: lead, shippingOption } = unit.members[0]!.record;
+      const ounces = weights[lead];
+      const weigh = (plan: ChannelLabelPlan) => (ounces === undefined ? plan : weighedPlan(plan, ounces, letterOunces));
+      const planned = unit.plan;
+      const choices = serviceChoices(planned, shippingOption, letterOunces, ounces);
+      const plannedService = weigh(planned).service;
+      const service = services[lead];
+      if (service && service !== plannedService && choices.includes(service)) {
+        const chosen = await chosenPlan(sources, unit.members, planned, service, preferences);
+        if (chosen === "unavailable") return void (unplanned = true);
+        if (!("excluded" in chosen)) {
+          unit.plan = chosen;
+          unit.chosen = true;
+        }
+      }
+      unit.plan = weigh(unit.plan);
+      if (ounces !== undefined) unit.weighed = true;
+      const unused = unit.members
+        .map(({ record }) => record)
+        .filter(({ channelFulfillmentRecordId: id }) => services[id] && services[id] !== unit.plan.service)
+        .map(({ externalOrderReference: order }) =>
+          t("fulfillment.features.channelFulfillment.postage.noteServiceUnused", { order }),
+        );
+      offers.set(unit, { serviceChoices: choices, plannedService, unused });
+    });
+    if (unplanned) return { error: "sources_unavailable" } as const;
     // A package keeps its place in the seller's selection: the position of its first order.
     const position = new Map(recordIds.map((id, index) => [id, index]));
     const at = (unit: (typeof units)[number]) => position.get(unit.members[0]!.record.channelFulfillmentRecordId)!;
@@ -961,16 +1307,20 @@ export function createChannelPostage(deps: Deps) {
         combinedOrderCount: 0,
         separate: recordIds.filter((id) => apart.has(id)),
         quoting: { quotedCount, packageCount: units.length },
+        ...(preferences ? { preferences } : {}),
       };
-      return { preview: quoting, frozen: [], covered: 0 };
+      return { preview: quoting, frozen: [], covered: 0, preferences };
     }
     const frozen: FrozenBatchPackage[] = [];
+    const offered: Offer[] = [];
     if (!live)
-      units.forEach(({ members, plan, weighed }, index) => {
+      units.forEach((unit, index) => {
+        const { members, plan, weighed, chosen } = unit;
         const amountCents = known.get(keys[index]!);
         const lead = members[0]!;
         if (amountCents === null || amountCents === undefined)
           return void excluded.push(...members.map((entry) => exclusion(entry, "rate")));
+        offered.push(offers.get(unit)!);
         frozen.push({
           recordId: lead.record.channelFulfillmentRecordId,
           externalOrderReference: lead.record.externalOrderReference,
@@ -990,19 +1340,23 @@ export function createChannelPostage(deps: Deps) {
           inputs: keys[index]!,
           weightOunces: plan.request.package.weightOunces,
           ...(weighed ? { weighed } : {}),
+          ...(chosen ? { chosen } : {}),
+          ...(members.length > 1 || preferences || weighed || chosen
+            ? { sender: senderKey(lead.record.channelFulfillmentRecordId, printedSender(plan.request.sender)) }
+            : {}),
         });
       });
     const combined = frozen.filter((pkg) => pkg.orders.length > 1);
     const totalCents = frozen.reduce((sum, pkg) => sum + pkg.amountCents, 0);
-    const services = new Map<
+    const byService = new Map<
       ChannelPostageService,
       { service: ChannelPostageService; count: number; totalCents: number }
     >();
     for (const pkg of frozen) {
-      const line = services.get(pkg.service) ?? { service: pkg.service, count: 0, totalCents: 0 };
+      const line = byService.get(pkg.service) ?? { service: pkg.service, count: 0, totalCents: 0 };
       line.count++;
       line.totalCents += pkg.amountCents;
-      services.set(pkg.service, line);
+      byService.set(pkg.service, line);
     }
     let covered = 0;
     let coveredCents = 0;
@@ -1043,14 +1397,29 @@ export function createChannelPostage(deps: Deps) {
         frozen,
         source.kind,
         frozen.slice(0, coveredCount).map((pkg) => pkg.recordId),
+        preferences,
       ),
       recordIds: [...recordIds],
-      packages: frozen.map(view),
+      // Which orders ship to a corrected address is told with the review only: a confirmation does
+      // not keep it.
+      packages: frozen.map((pkg, index) => {
+        const { unused, ...offer } = offered[index]!;
+        const shown = view(pkg);
+        return {
+          ...shown,
+          ...offer,
+          notes: [...unused, ...shown.notes],
+          orders: shown.orders.map((order) => ({
+            ...order,
+            ...(corrected.has(order.recordId) ? { addressCorrected: true as const } : {}),
+          })),
+        };
+      }),
       excluded,
       packageCount: frozen.length,
       totalCents,
       currency: "USD",
-      byService: [...services.values()],
+      byService: [...byService.values()],
       funding:
         source.kind === "wallet"
           ? {
@@ -1071,25 +1440,40 @@ export function createChannelPostage(deps: Deps) {
       combinedPackageCount: combined.length,
       combinedOrderCount: combined.reduce((sum, pkg) => sum + pkg.orders.length, 0),
       separate: recordIds.filter((id) => apart.has(id)),
+      ...(preferences ? { preferences } : {}),
     };
-    return { preview, frozen, covered: coveredCount };
+    return { preview, frozen, covered: coveredCount, preferences };
   }
 
-  async function readBatch(batch: string, access: PickAccess, context: EventStoreContext) {
+  /** The event that confirmed a batch, which says who confirmed it and where, and how to read it whole. */
+  async function readConfirmation(batch: string) {
     const history = await readCompleteStream(store, { streamId: batchPrefix + batch });
     const confirmed = history.find(
       (event) => event.eventType === confirmedType || event.eventType === confirmedInPartsType,
     );
     if (!confirmed) return null;
-    // Only the seller who confirmed a batch, in the tenant they confirmed it in, can read or continue it.
-    if (confirmed.forAccountId !== access.accountId || confirmed.tenantId !== context.tenantId)
-      return "foreign" as const;
     const parts = history
       .filter((event) => event.eventType === confirmedPartType)
       .map((event) => event.payload as ConfirmationPart);
-    const frozen = normalizedBatch(
-      joinedConfirmation(confirmed.payload as StoredConfirmation, confirmed.eventType === confirmedInPartsType, parts),
-    );
+    const whole = () =>
+      normalizedBatch(
+        joinedConfirmation(
+          confirmed.payload as StoredConfirmation,
+          confirmed.eventType === confirmedInPartsType,
+          parts,
+        ),
+      );
+    return { confirmed, whole };
+  }
+
+  async function readBatch(batch: string, access: PickAccess, context: EventStoreContext) {
+    const confirmation = await readConfirmation(batch);
+    if (!confirmation) return null;
+    const { confirmed } = confirmation;
+    // Only the seller who confirmed a batch, in the tenant they confirmed it in, can read or continue it.
+    if (confirmed.forAccountId !== access.accountId || confirmed.tenantId !== context.tenantId)
+      return "foreign" as const;
+    const frozen = confirmation.whole();
     // A caller's location scope is checked on every read: each of the batch's orders must still be
     // theirs to see before any label link is shown or any purchase continues.
     const visible = await deps.visible(access, frozen.recordIds);
@@ -1219,7 +1603,7 @@ export function createChannelPostage(deps: Deps) {
     }
   }
 
-  function hold(buyer: Buyer, operationId: string, pkg: FrozenBatchPackage): LabelFundingHold {
+  function hold(buyer: Payer, operationId: string, pkg: FrozenBatchPackage): LabelFundingHold {
     return {
       context: buyer.context,
       sellerAccountId: buyer.accountId,
@@ -1234,21 +1618,23 @@ export function createChannelPostage(deps: Deps) {
   /**
    * Charges a bought label's hold and closes its purchase. Labels bought here are test labels: they
    * stay on the purchase ledger and the batch, never on the order's record, so a test label never
-   * stands in for a real one.
+   * stands in for a real one. It answers whether the charge found no hold left to end, and whether
+   * this request closed the purchase: a claim that lapsed first leaves that to the next one.
    */
   async function finalize(
     claim: ClaimedPostageOperation | PostageOperationAuthority,
     label: BoughtPostageLabel,
     pkg: FrozenBatchPackage,
-    access: Buyer,
+    access: Payer,
   ) {
-    await funding.settle(hold(access, claim.operation_id, pkg), label);
-    await operations.transition({
+    const unheld = (await funding.settle(hold(access, claim.operation_id, pkg), label)) === "unheld";
+    const closed = await operations.transition({
       claim: claim as ClaimedPostageOperation,
       from: "provider-succeeded",
       to: "effect-applied",
       completedAt: label.purchasedAt,
     });
+    return { unheld, closed: closed !== null };
   }
 
   async function finishBought(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: Buyer) {
@@ -1262,7 +1648,7 @@ export function createChannelPostage(deps: Deps) {
     from: "invoking" | "ambiguous",
     label: BoughtPostageLabel,
     pkg: FrozenBatchPackage,
-    access: Buyer,
+    access: Payer,
   ) {
     const succeeded = await operations.transition({
       claim,
@@ -1275,61 +1661,81 @@ export function createChannelPostage(deps: Deps) {
       trackingIdentifier: pkg.mailpiece === "parcel" ? label.trackingIdentifier : null,
       providerResult: label,
     });
-    if (succeeded) await finalize(succeeded, label, pkg, access);
+    return succeeded ? finalize(succeeded, label, pkg, access) : null;
   }
 
   /**
    * The package's label as its orders stand now, or why it cannot be bought as reviewed. Any change
-   * to an order since the seller confirmed voids that confirmation for its package.
+   * to an order since the seller confirmed voids that confirmation for its package: a corrected
+   * address too, since the label is bought only with the addresses reviewed. `stamps` names the
+   * correction each order was read with, for the purchase to check again once it holds the orders.
    */
-  async function current(pkg: FrozenBatchPackage, ready: readonly ChannelRecordEntry[], access: PickAccess) {
+  async function current(
+    sources: PostageSources,
+    batch: FrozenBatch,
+    pkg: FrozenBatchPackage,
+    ready: readonly ChannelRecordEntry[],
+    access: PickAccess,
+  ) {
     const byId = new Map(ready.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
     const recorded = pkg.orders.map((order) => byId.get(order.recordId));
     if (recorded.some((entry) => !entry || entry.labeled)) return "order-unavailable" as const;
     if (recorded.some((entry, index) => entry!.version !== pkg.orders[index]!.version)) return "order-changed" as const;
-    const { entries, onHold, sendersRead } = await addressed(access, recorded as ChannelRecordEntry[]);
+    const { entries, onHold, sendersRead, correctionsRead, marketChanged, lapsed, stamps } = await addressed(
+      sources,
+      access,
+      recorded as ChannelRecordEntry[],
+    );
     if (onHold.size) return "order-unavailable" as const;
-    if (!sendersRead || entries.some(({ record }) => !record.shipTo)) return "unavailable" as const;
+    if (!sendersRead || !correctionsRead) return "unavailable" as const;
+    // The marketplace's address changed under the seller's correction, or the correction was deleted
+    // when its time ran out: the seller has not chosen the address that would be used now.
+    if (marketChanged.size || lapsed.size) return "order-changed" as const;
+    if (entries.some(({ record }) => !record.shipTo)) return "unavailable" as const;
     // The package has one address, so it is only right while every order in it still ships there.
     if (new Set(entries.map(({ record }) => addressKey(record))).size > 1) return "order-changed" as const;
-    const planned = entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries);
-    if (planned === "unavailable") return planned;
-    if (planned === "excluded" || "excluded" in planned) return "order-changed" as const;
-    const plan = asWeighed(pkg, planned);
+    // Planned with the preferences and service confirmed, not what the seller has saved since.
+    const letterOunces = pkg.weighed ? await letterLimit(sources) : letterWeightLimit();
+    if (letterOunces === null) return "unavailable" as const;
+    const plan = await reviewedPlan(sources, pkg, entries, batch.preferences, letterOunces);
+    if (plan === "unavailable") return plan;
+    if ("excluded" in plan) return "order-changed" as const;
     if (plan.service !== pkg.service) return "order-changed" as const;
     // The label is bought only with exactly the addresses, parcel and service reviewed. A change
     // that does not move an order's version, such as a new ship-from address, still voids it.
     if (!pkg.inputs || shipmentInputs(plan.request) !== pkg.inputs) return "order-changed" as const;
-    return plan;
+    return { plan, stamps };
   }
 
   /**
    * Closes a purchase that bought nothing, returning its money first, and only while this request
    * still holds the purchase. The reason is recorded before that: from then on any request only
    * finishes closing it, so a label is never bought on money being returned, however long the wallet
-   * takes to answer.
+   * takes to answer. It answers whether this request closed it.
    */
   async function closeUnbought(
     claim: ClaimedPostageOperation,
     pkg: FrozenBatchPackage,
-    access: Buyer,
+    access: Payer,
     closedReason: string,
     from: "reserved" | "invoking" | "ambiguous" = "reserved",
   ) {
-    if (!(await operations.transition({ claim, from, to: "reserved", providerInvoked: false, closedReason }))) return;
+    if (!(await operations.transition({ claim, from, to: "reserved", providerInvoked: false, closedReason })))
+      return false;
     try {
       await funding.release(hold(access, claim.operation_id, pkg));
     } catch {
       await operations.release(claim).catch(() => {});
-      return;
+      return false;
     }
-    await operations.transition({
+    const closed = await operations.transition({
       claim,
       from: "reserved",
       to: "failed-safe",
       closedReason,
       completedAt: now().toISOString(),
     });
+    return closed !== null;
   }
 
   /** Finishes closing a purchase that began to close. It needs nothing about the orders now. */
@@ -1339,6 +1745,7 @@ export function createChannelPostage(deps: Deps) {
   }
 
   async function buyOne(
+    sources: PostageSources,
     batch: FrozenBatch,
     pkg: FrozenBatchPackage,
     ready: readonly ChannelRecordEntry[],
@@ -1352,10 +1759,10 @@ export function createChannelPostage(deps: Deps) {
     // checked again after every wait below, because another worker may have halted it meanwhile.
     if (halted()) return;
     const provider = deps.provider!;
-    const plan = await current(pkg, ready, access);
+    const found = await current(sources, batch, pkg, ready, access);
     // A package that cannot be planned or addressed right now keeps waiting; nothing is reserved.
-    if (plan === "unavailable" || halted()) return;
-    const usable = typeof plan === "object" ? plan : null;
+    if (found === "unavailable" || halted()) return;
+    const usable = typeof found === "object" ? found.plan : null;
     let operation = existing;
     if (!operation) {
       const stored = usable ? storedRequest(batch.batch, pkg, usable) : { batch: batch.batch, subjectId: pkg.recordId };
@@ -1389,7 +1796,7 @@ export function createChannelPostage(deps: Deps) {
     const funds = hold(access, claim.operation_id, pkg);
     const close = (closedReason: string) => closeUnbought(claim, pkg, access, closedReason);
     if (claim.closed_reason) return close(claim.closed_reason);
-    if (!usable) return close(plan as "order-unavailable" | "order-changed");
+    if (typeof found !== "object" || !usable) return close(found as "order-unavailable" | "order-changed");
     // Every other order in the package is fenced before anything is bought: while the package's
     // purchase holds, no other label can be bought for any of its orders, here or in another batch.
     for (const order of pkg.orders.slice(1)) {
@@ -1412,6 +1819,21 @@ export function createChannelPostage(deps: Deps) {
       });
       if (fence.targetConflict) return close("active-target-conflict");
       if (fence.operation.status !== "reserved") return close("order-unavailable");
+    }
+    // The plan was read before this purchase held its orders, so a seller may have corrected an
+    // address since. From here they cannot: a correction is refused while a purchase holds the
+    // order. So the corrections are read once more, under each order's lock, and a package whose
+    // address changed is not bought. If they cannot be read, nothing is bought now.
+    if (deps.corrections && found.stamps.size) {
+      let unchanged: boolean;
+      try {
+        unchanged = await deps.corrections.unchanged({ sellerAccountId: access.accountId, stamps: found.stamps });
+      } catch (error) {
+        await yieldClaim();
+        throw error;
+      }
+      if (!unchanged) return close("order-changed");
+      if (halted()) return yieldClaim();
     }
     const funded = await funding.reserve(funds).catch(() => "unavailable" as const);
     if (funded !== "held") return close(funded === "insufficient" ? "funding-insufficient" : "funding-unavailable");
@@ -1497,6 +1919,7 @@ export function createChannelPostage(deps: Deps) {
       return !status || status === "reserved" || status === "provider-succeeded";
     });
     if (!pending.length) return;
+    const sources = deps.sources();
     const halts: { error: unknown }[] = [];
     const halted = () => halts.length > 0;
     await mapLimit(
@@ -1515,7 +1938,7 @@ export function createChannelPostage(deps: Deps) {
           );
           // Without a readiness answer nothing new is bought; the package keeps waiting.
           if (!ready || halted()) return;
-          await buyOne(batch, pkg, ready, existing, access, halted);
+          await buyOne(sources, batch, pkg, ready, existing, access, halted);
         } catch (error) {
           // The ledger could not say for certain what it holds. No purchase starts after that, in
           // any worker, until a later request reads the ledger again. Calls already made may finish.
@@ -1550,11 +1973,54 @@ export function createChannelPostage(deps: Deps) {
   }
 
   /**
+   * The label on a purchase's one shipment, if the provider bought it, and whether the carrier has
+   * since refunded it or is still deciding a refund. A refund the carrier refused leaves the label
+   * as bought. Asking never buys.
+   */
+  async function labelOn(providerShipmentId: string): Promise<FoundLabel | undefined> {
+    const found = await deps.provider!.retrieveUspsShipment!({ providerShipmentId });
+    if (!found) return undefined;
+    const { refund, ...label } = found;
+    return {
+      label: labelOf(providerShipmentId, label),
+      ...(refund === "refunded" || refund === "submitted" ? { refund } : {}),
+    };
+  }
+
+  /**
+   * Settles a purchase of unknown outcome from the label found on its shipment, for the seller's
+   * Check and the sweep alike. A label that stands is recorded and charged. One the carrier has
+   * refunded is not charged: its postage went back, so the purchase closes as not bought and its
+   * hold is returned. While a refund is undecided nothing is charged and nothing closes. Charging
+   * then would take the seller's money for a label that may yet be refunded, and nothing would
+   * return it: a charge is only returned through a void the seller asks for. So the purchase stays
+   * as it is and is asked about again. A refund the carrier then refuses leaves a label that
+   * stands, and it is charged then, once.
+   */
+  async function settleFound(claim: ClaimedPostageOperation, found: FoundLabel, pkg: FrozenBatchPackage, payer: Payer) {
+    if (found.refund === "refunded") {
+      const closed = await closeUnbought(claim, pkg, payer, refundedBeforeCharge, "ambiguous");
+      return { outcome: "refunded", closed } as const;
+    }
+    if (found.refund === "submitted") {
+      await operations.release(claim);
+      return { outcome: "refund-undecided" } as const;
+    }
+    const recorded = await recordBought(claim, "ambiguous", found.label, pkg, payer);
+    return { outcome: "bought", closed: recorded?.closed === true, unheld: recorded?.unheld === true } as const;
+  }
+
+  /**
    * Settles a purchase whose outcome is unknown, on the one shipment it was buying. A label on it,
    * with or without tracking, was bought. Otherwise that same shipment is bought again, which the
    * provider refuses to do twice; any other answer leaves it checking. Time never decides it.
    */
-  async function settleUnknown(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: Buyer) {
+  async function settleUnknown(
+    batch: FrozenBatch,
+    operation: PostageOperationAuthority,
+    pkg: FrozenBatchPackage,
+    access: Buyer,
+  ) {
     const provider = deps.provider;
     const request = operation.request_json as Partial<StoredRequest> | null;
     if (!provider?.retrieveUspsShipment || !provider.buyUspsShipment || !operation.provider_shipment_id) return;
@@ -1562,9 +2028,10 @@ export function createChannelPostage(deps: Deps) {
     const claim = await operations.claimAmbiguous(operation);
     if (!claim) return;
     const providerShipmentId = claim.provider_shipment_id!;
-    const find = async () => {
-      const found = await provider.retrieveUspsShipment!({ providerShipmentId });
-      if (found) return labelOf(providerShipmentId, found);
+    const find = async (): Promise<FoundLabel | undefined> => {
+      const found = await labelOn(providerShipmentId);
+      // A label is there. One refunded, or waiting on a refund, is never bought again here.
+      if (found) return found;
       // Recovering a label already bought needs nothing more. Buying now needs the package exactly
       // as reviewed: every order still ready at its reviewed version, the same addresses, parcel and
       // service. Otherwise it keeps checking; a slow first purchase may still finish.
@@ -1572,23 +2039,147 @@ export function createChannelPostage(deps: Deps) {
         access,
         pkg.orders.map((order) => order.recordId),
       );
-      if (!ready || typeof (await current(pkg, ready, access)) !== "object") return undefined;
+      if (!ready || typeof (await current(deps.sources(), batch, pkg, ready, access)) !== "object") return undefined;
       // Its money must still be held. A hold that expired is placed again if the wallet covers it.
       if ((await funding.reserve(hold(access, claim.operation_id, pkg))) !== "held") return undefined;
-      return labelOf(
-        providerShipmentId,
-        await provider.buyUspsShipment!({
+      return {
+        label: labelOf(
           providerShipmentId,
-          serviceLevel: request.serviceLevel!,
-          insuranceAmount: request.insuranceAmount ?? null,
-          maxPostage: { amountCents: pkg.amountCents, currency: pkg.currency },
-        }),
-      );
+          await provider.buyUspsShipment!({
+            providerShipmentId,
+            serviceLevel: request.serviceLevel!,
+            insuranceAmount: request.insuranceAmount ?? null,
+            maxPostage: { amountCents: pkg.amountCents, currency: pkg.currency },
+          }),
+        ),
+      };
     };
-    const label = await find().catch(() => undefined);
+    const found = await find().catch(() => undefined);
     // Still unknown: let the next Check try again straight away.
-    if (!label) return operations.release(claim);
-    await recordBought(claim, "ambiguous", label, pkg, access);
+    if (!found) return operations.release(claim);
+    await settleFound(claim, found, pkg, access);
+  }
+
+  /**
+   * A purchase's package as its seller confirmed it, and who confirmed it. What the sweep finishes
+   * is recorded as theirs, in the tenant they confirmed in, as their own next request would record
+   * it. Null when the confirmation is not there or is not this purchase's.
+   */
+  async function confirmedPurchase(
+    operation: PostageOperationAuthority,
+    confirmations: Map<string, ReturnType<typeof readConfirmation>>,
+  ) {
+    const request = operation.request_json as Partial<StoredRequest> | null;
+    if (typeof request?.batch !== "string") return null;
+    // One sweep often follows many purchases of one batch: its confirmation is read once.
+    const reading = confirmations.get(request.batch) ?? readConfirmation(request.batch);
+    confirmations.set(request.batch, reading);
+    const confirmation = await reading;
+    if (!confirmation || confirmation.confirmed.forAccountId !== operation.seller_account_id) return null;
+    const { confirmed } = confirmation;
+    const frozen = confirmation.whole();
+    const pkg = frozen.packages.find(
+      (candidate) => candidate.recordId === operation.subject_id && candidate.tenantId === operation.tenant_id,
+    );
+    if (!pkg || packageKeyDigest(frozen.batch, pkg.recordId) !== operation.key_digest) return null;
+    const payer: Payer = {
+      accountId: operation.seller_account_id,
+      context: {
+        tenantId: confirmed.tenantId,
+        audit: { performedByUserId: confirmed.performedByUserId, forAccountId: confirmed.forAccountId },
+      },
+    };
+    return { pkg, payer };
+  }
+
+  type PurchaseFollowUp = Readonly<{
+    /**
+     * `finished`: closed, charged or, when there is no label to pay for, without a charge. `waiting`:
+     * someone else has it, or the carrier shows no label yet or has not decided its refund.
+     */
+    state: "finished" | "waiting" | "left";
+    problem?: UnfinishedLabelPurchase["problem"];
+    detail?: string;
+  }>;
+
+  /** What closing a purchase without a charge came to. One that did not close is closed by a later pass. */
+  function closing(closed: boolean, closedReason: string): PurchaseFollowUp {
+    if (!closed) return { state: "left", problem: "close-unfinished" };
+    return { state: "finished", ...(closedReason === refundedBeforeCharge ? { problem: "label-refunded" } : {}) };
+  }
+
+  /**
+   * Takes one purchase no request finished as far as it goes without buying. A bought label is
+   * charged and its purchase closed. One of unknown outcome is only asked about, on its one
+   * shipment: a label there is recorded and charged, unless the carrier refunded it or is deciding
+   * a refund, and without one it stays as it is, because a slow purchase may still finish. One that
+   * began to close without a charge only finishes closing. The purchase is claimed first, as a
+   * seller's own request claims it, so the two never finish it together, and the charge is keyed by
+   * the purchase, so it is made once. A hold that ended before the charge does not stop it, as when
+   * the seller finishes it.
+   */
+  async function followPurchase(
+    found: PostageOperationAuthority,
+    confirmations: Map<string, ReturnType<typeof readConfirmation>>,
+  ): Promise<PurchaseFollowUp> {
+    let operation = found;
+    if (operation.status === "invoking") {
+      // Its request stopped answering long ago. From here it is checked, as the seller's Check does.
+      const lapsed = await operations.expireInvoking(operation.operation_id, operation.tenant_id);
+      if (!lapsed) return { state: "waiting" };
+      operation = lapsed;
+    }
+    const claim =
+      operation.status === "provider-succeeded"
+        ? await operations.claimFinalization(operation)
+        : operation.status === "ambiguous"
+          ? await operations.claimAmbiguous(operation)
+          : operation.status === "reserved" && operation.closed_reason
+            ? await operations.claimReserved(operation)
+            : null;
+    // A request of the seller's holds it now, or finished it since it was listed.
+    if (!claim) return { state: "waiting" };
+    // Claiming it moved it to the back of the sweep's list, so one that cannot be finished never
+    // keeps the sweep from the purchases after it.
+    const leave = async (problem: UnfinishedLabelPurchase["problem"], detail?: string): Promise<PurchaseFollowUp> => {
+      await operations.release(claim).catch(() => {});
+      return { state: "left", problem, ...(detail ? { detail } : {}) };
+    };
+    try {
+      const confirmed = await confirmedPurchase(claim, confirmations);
+      if (!confirmed) return await leave("confirmation-unreadable");
+      const { pkg, payer } = confirmed;
+      if (claim.status === "reserved" && claim.closed_reason)
+        return closing(await closeUnbought(claim, pkg, payer, claim.closed_reason), claim.closed_reason);
+      if (claim.status === "provider-succeeded") {
+        const label = claim.provider_result_json as BoughtPostageLabel | null;
+        if (!label) return await leave("label-not-recorded");
+        const { unheld, closed } = await finalize(claim, label, pkg, payer);
+        return {
+          state: closed ? "finished" : "waiting",
+          ...(unheld ? { problem: "charged-after-hold-ended" as const } : {}),
+        };
+      }
+      const providerShipmentId = claim.provider_shipment_id;
+      if (!deps.provider?.retrieveUspsShipment || !providerShipmentId) return await leave("carrier-not-askable");
+      const found = await labelOn(providerShipmentId);
+      const old = now().getTime() - new Date(claim.created_at).getTime() > unknownPurchaseReportMs;
+      if (!found) {
+        await operations.release(claim);
+        return { state: "waiting", ...(old ? { problem: "outcome-unknown" as const } : {}) };
+      }
+      const settled = await settleFound(claim, found, pkg, payer);
+      if (settled.outcome === "refund-undecided")
+        return { state: "waiting", ...(old ? { problem: "refund-undecided" as const } : {}) };
+      if (settled.outcome === "refunded") return closing(settled.closed, refundedBeforeCharge);
+      return {
+        state: settled.closed ? "finished" : "waiting",
+        ...(settled.unheld ? { problem: "charged-after-hold-ended" as const } : {}),
+      };
+    } catch (error) {
+      // Only what kind of failure it was: a provider's or a wallet's message could carry an address.
+      return leave("error", error instanceof Error ? error.name : "unknown");
+    }
   }
 
   async function progress(batch: FrozenBatch, access: PickAccess): Promise<PostageBatch> {
@@ -1708,6 +2299,7 @@ export function createChannelPostage(deps: Deps) {
       done: !count("waiting") && !count("buying"),
       packages,
       notices,
+      ...(batch.preferences ? { preferences: batch.preferences } : {}),
     };
   }
 
@@ -1756,6 +2348,7 @@ export function createChannelPostage(deps: Deps) {
       separate: readonly string[] = [],
       weights: Readonly<Record<string, number>> = {},
       attempt?: string,
+      services: Readonly<Record<string, ChannelPostageService>> = {},
     ) {
       const confirmed =
         attempt !== undefined &&
@@ -1769,6 +2362,7 @@ export function createChannelPostage(deps: Deps) {
         separate,
         weights,
         attempt && !confirmed ? attempt : randomUUID(),
+        services,
       );
       return "error" in result ? result : result.preview;
     },
@@ -1827,6 +2421,7 @@ export function createChannelPostage(deps: Deps) {
           input.separate ?? [],
           input.weights ?? {},
           input.attempt,
+          input.services ?? {},
         );
         if ("error" in fresh) return fresh;
         if (fresh.preview.quoting || fresh.preview.digest !== input.digest)
@@ -1842,6 +2437,7 @@ export function createChannelPostage(deps: Deps) {
           currency: fresh.preview.currency,
           packages: fresh.frozen,
           covered: fresh.covered,
+          ...(fresh.preferences ? { preferences: fresh.preferences } : {}),
         };
         // One append records every part, so a confirmation is either whole or not there.
         const events = confirmationEvents(payload);
@@ -1890,7 +2486,7 @@ export function createChannelPostage(deps: Deps) {
         if (operation.status === "invoking" && packageState(operation, now()).state === "checking")
           operation = (await operations.expireInvoking(operation.operation_id, operation.tenant_id)) ?? operation;
         if (operation.status === "provider-succeeded") await finishBought(operation, pkg, { ...access, context });
-        else if (operation.status === "ambiguous") await settleUnknown(operation, pkg, { ...access, context });
+        else if (operation.status === "ambiguous") await settleUnknown(frozen, operation, pkg, { ...access, context });
         await followPackages(frozen, access);
       }
       return progress(frozen, access);
@@ -1950,6 +2546,50 @@ export function createChannelPostage(deps: Deps) {
     },
 
     /**
+     * Finishes the label purchases no request of the seller's finished: one bought and not yet
+     * charged, one whose outcome was never checked because the seller did not come back, and one
+     * that began to close without a charge and stopped before its money was back. It
+     * charges what the carrier already sold and never buys. It follows at most a fixed number each
+     * time, the longest untouched first, and names every one it could not finish.
+     */
+    async settlePurchases() {
+      const provider = deps.provider;
+      const problems: UnfinishedLabelPurchase[] = [];
+      if (!provider) return { checked: 0, finished: 0, waiting: 0, failed: 0, problems };
+      const { providerName, providerMode } = provider;
+      const open = await operations.unfinishedPurchases({ providerName, providerMode, limit: purchaseSweepLimit });
+      const confirmations = new Map<string, ReturnType<typeof readConfirmation>>();
+      const counts = { finished: 0, waiting: 0, left: 0 };
+      await mapLimit(open, concurrency, async (operation) => {
+        const followed = await followPurchase(operation, confirmations).catch(
+          (error: unknown): PurchaseFollowUp => ({
+            state: "left",
+            problem: "error",
+            detail: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        counts[followed.state] += 1;
+        if (followed.problem)
+          problems.push({
+            operationId: operation.operation_id,
+            sellerAccountId: operation.seller_account_id,
+            recordId: operation.subject_id,
+            status: operation.status,
+            since: new Date(operation.created_at).toISOString(),
+            problem: followed.problem,
+            ...(followed.detail ? { detail: followed.detail } : {}),
+          });
+      });
+      return {
+        checked: open.length,
+        finished: counts.finished,
+        waiting: counts.waiting,
+        failed: counts.left,
+        problems,
+      };
+    },
+
+    /**
      * A confirmed batch's slips and labels in package order. Printing reads what was bought and
      * never buys again. A package whose orders can no longer be read has no slip here.
      */
@@ -1969,20 +2609,46 @@ export function createChannelPostage(deps: Deps) {
         frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.recordId)),
         true,
       );
-      const { entries } = await addressed(access, recorded);
+      const sources = deps.sources();
+      const { entries, sendersRead, corrections, market, marketChanged, settled } = await addressed(
+        sources,
+        access,
+        recorded,
+      );
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
-      const origins = new Map(recorded.map(({ record }) => [record.channelFulfillmentRecordId, record.origins]));
+      const recordedById = new Map(recorded.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
       const ordered = recorded.map((entry) => entry.record);
       const cards = await (deps.slipLines?.(access.accountId, ordered) ?? readSlipLines(ordered, access.accountId, {}));
       const packageStates = deps.packageState
         ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
         : new Map<string, ChannelPackagePage>();
       const slips = await mapLimit([...frozen.packages.entries()], concurrency * 2, async ([index, pkg]) => {
-        const members = pkg.orders.map((order) => byId.get(order.recordId));
+        const bought = state.packages[index]!;
+        // A correction cannot change while its order's label stands. So when the marketplace gives
+        // another address after the label was bought, the label still went to the correction, and
+        // its slip says so.
+        const found = pkg.orders.map((order) => byId.get(order.recordId));
+        const members = found.map((member) => {
+          const id = member?.record.channelFulfillmentRecordId;
+          const kept = id && bought.state === "bought" && marketChanged.has(id) ? corrections.get(id)?.shipTo : null;
+          return member && kept ? { ...member, record: { ...member.record, shipTo: kept } } : member;
+        });
         if (members.some((member) => !member)) return null;
+        // The label of a corrected order went out with the phone number the marketplace gave then,
+        // which is kept nowhere. Once the marketplace's address has changed, or has become the
+        // correction, the label's own inputs are looked for with the correction and the phone
+        // number given now, then with none, so its sender can still be named.
+        const asBought = (phone: boolean) =>
+          found.map((member, index) => {
+            const id = member!.record.channelFulfillmentRecordId;
+            const kept = marketChanged.has(id) || settled.has(id) ? corrections.get(id)?.shipTo : null;
+            const given = phone ? market.get(id)?.phone : undefined;
+            return kept
+              ? { ...member!, record: { ...member!.record, shipTo: { ...kept, ...(given ? { phone: given } : {}) } } }
+              : members[index]!;
+          });
         const records = members.map((member) => member!.record);
         const lead = records[0]!;
-        const bought = state.packages[index]!;
         const stored = packageStates.get(pkg.recordId);
         // Packing done under another label of this order says nothing about this package.
         const page = stored && (stored.batchId === frozen.batch || stored.dispatchedAt) ? stored : undefined;
@@ -1991,10 +2657,21 @@ export function createChannelPostage(deps: Deps) {
         const test = bought.providerMode === "test";
         const refused = bought.void === "refused";
         const canVoid = usable && (!bought.void || refused) && purchase !== undefined && refunds(purchase);
+        const arrived = pkg.orders.map((order) => recordedById.get(order.recordId)!);
+        const senderOf = (as: readonly ChannelRecordEntry[]) =>
+          labelSender(sources, pkg, as, arrived, frozen.preferences);
+        const corrected =
+          bought.state === "bought" && pkg.orders.some(({ recordId: id }) => corrections.get(id)?.shipTo);
+        const sender =
+          (await senderOf(members as ChannelRecordEntry[])) ??
+          (corrected ? ((await senderOf(asBought(true))) ?? (await senderOf(asBought(false)))) : null);
+        const shipFrom = complete(sender) ? sender : null;
+        const located = records.flatMap(({ origins }) => origins).every((origin) => complete(origin.shipFrom));
         const slip: PackageSlip = {
           number: index + 1,
           shipTo: lead.shipTo && printed(lead.shipTo),
-          shipFrom: await labelSender(pkg, members as ChannelRecordEntry[], origins.get(pkg.recordId)!),
+          shipFrom,
+          ...(shipFrom ? {} : { shipFromMissing: !sendersRead ? "unread" : located ? "changed" : "not-set" }),
           orders: records.map((record) => ({
             externalOrderReference: record.externalOrderReference,
             lines: cards.lines.get(record.channelFulfillmentRecordId) ?? [],

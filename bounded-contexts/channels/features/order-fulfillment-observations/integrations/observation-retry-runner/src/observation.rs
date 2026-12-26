@@ -17,6 +17,8 @@ const SHIPPED: [&str; 3] = [
     "Shipped - Delivered",
     "Completed - Paid",
 ];
+/// `finishedOrderStatuses`: an order with one has nothing left to pack.
+pub const FINISHED: [&str; 4] = ["Canceled", SHIPPED[0], SHIPPED[1], SHIPPED[2]];
 const COMMON: [&str; 5] = [
     "version",
     "variant",
@@ -131,7 +133,7 @@ fn shape(value: &Value) -> Option<(Observation<'_>, Option<&str>)> {
         value,
         reference,
         status,
-        finished: named == "Canceled" || SHIPPED.contains(&named),
+        finished: FINISHED.contains(&named),
         provider_status,
         full,
     };
@@ -286,6 +288,12 @@ fn number_id<'v>(record: &'v Map<String, Value>, key: &str) -> Option<&'v str> {
     .then_some(text)
 }
 
+/// `translateOrderStatus` of a stored `providerOrderStatus`.
+pub fn translated(value: &Value) -> Option<Status> {
+    let named = |key| value.get(key).and_then(Value::as_str);
+    status(named("surface").unwrap_or_default(), named("value")?)
+}
+
 /// `translateOrderStatus`; None is an unsupported one.
 fn status(surface: &str, value: &str) -> Option<Status> {
     if value == "Canceled" {
@@ -350,7 +358,7 @@ pub fn instant(text: &str) -> Result<Option<i64>, Stop> {
 }
 
 /// `RFC_3339_WITH_ZONE`: its numbers, its fraction with the point, its zone.
-fn rfc3339(text: &str) -> Option<([i64; 6], &str, &str)> {
+pub fn rfc3339(text: &str) -> Option<([i64; 6], &str, &str)> {
     let head = text.get(..19)?.as_bytes();
     let mut civil = [0; 6];
     for (slot, (from, len)) in
@@ -454,6 +462,17 @@ pub fn sale_fingerprint(line: &Line<'_>, sold_at: &str) -> String {
         "soldAt": sold_at,
         "currencyCode": "USD",
     }))
+}
+
+/// `tcgplayerSaleKey` of a line whose identity is its own.
+pub fn sale_key(account: &str, connection: &str, line: &Line<'_>) -> Value {
+    json!({
+        "version": "v1",
+        "providerKey": "tcgplayer",
+        "sellerEnvironmentLineage":
+            js::stringify(&json!(["tcgplayer-connector/v1", account, connection])),
+        "orderLineIdentity": line.identity,
+    })
 }
 
 /// `tcgplayerSaleKey`'s `orderLineIdentity`.

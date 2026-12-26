@@ -528,8 +528,9 @@ export const discoveryEnglishTranslations = {
   "discovery.routes.itemDetail.seller.at.capacity": "Temporarily at capacity",
   "discovery.routes.itemDetail.seller.at.capacity.description":
     "This seller is temporarily at capacity. Check back soon.",
-  "discovery.routes.itemDetail.seller.payout": "Seller payout",
-  "discovery.routes.itemDetail.seller.payout.after.fee": "{payout} after {fee} fee",
+  "discovery.routes.itemDetail.seller.payout": "You get (estimated)",
+  "discovery.routes.itemDetail.seller.payout.after.fee":
+    "{payout} after the {fee} sales fee, before shipping and order protection",
   "discovery.routes.itemDetail.seller.specific.terms": "Seller-specific terms",
   "discovery.routes.itemDetail.shipping.address.line1": "Address line 1",
   "discovery.routes.itemDetail.shipping.address.line2": "Address line 2",

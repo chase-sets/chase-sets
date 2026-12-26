@@ -61,7 +61,7 @@ describe("graded item details text guard", () => {
     expect(isGradedItemDetailsTextGuardedFile(readerFile, ".ts")).toBe(true);
     expect(
       isGradedItemDetailsTextGuardedFile(
-        "bounded-contexts/marketplace/features/listings/ui/listing-create-page.tsx",
+        "bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx",
         ".tsx",
       ),
     ).toBe(true);
