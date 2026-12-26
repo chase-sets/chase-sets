@@ -1029,7 +1029,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by ordering-owned features and composition seams.",
-      "expectedConsumers": ["orders", "postage-policies"],
+      "expectedConsumers": ["orders"],
       "crossCuttingRuntimeComposition": true
     },
     "runtime-support": {
