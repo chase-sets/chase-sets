@@ -8,6 +8,7 @@ export interface TextInputProps
   controlSize?: ControlSize;
 }
 
+/** Labelled single-line text field with description, error and status text. */
 export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function TextInput(
   {
     id,

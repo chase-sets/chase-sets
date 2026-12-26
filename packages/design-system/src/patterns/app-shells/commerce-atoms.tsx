@@ -24,6 +24,7 @@ export interface MarketStatusBadgeProps extends Omit<HTMLAttributes<HTMLSpanElem
   label?: ReactNode;
 }
 
+/** Badge for a product's market status, with one shared wording and tone for each. */
 export function MarketStatusBadge({ status, label, ...rest }: MarketStatusBadgeProps) {
   return (
     <Badge {...rest} tone={marketplaceStatusTones[status]}>

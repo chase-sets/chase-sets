@@ -132,6 +132,7 @@ export interface TextOwnProps {
 
 export type TextProps<TTarget extends ElementType = "p"> = PolymorphicProps<TTarget, TextOwnProps>;
 
+/** Body text in the token sizes, tones and weights; it can cut to one line or clamp to several. */
 export const Text = forwardRef(function Text(
   {
     children,
@@ -191,6 +192,7 @@ const headingClasses: Record<HeadingLevel, string> = {
   6: "font-heading text-base font-semibold leading-snug",
 };
 
+/** Heading whose `level` is its place in the outline; `visualSize` changes only how large it looks. */
 export function Heading({
   children,
   level = 2,
@@ -227,6 +229,7 @@ const eyebrowVariantClasses: Record<NonNullable<EyebrowProps["variant"]>, string
   primary: "text-xs font-semibold uppercase tracking-wide text-primary",
 };
 
+/** Small uppercase line above a heading. */
 export function Eyebrow({ children, variant = "accent", ...rest }: EyebrowProps) {
   return (
     <div {...rest} className={eyebrowVariantClasses[variant]}>
@@ -248,6 +251,7 @@ export interface LinkTextProps extends Omit<AnchorHTMLAttributes<HTMLAnchorEleme
   touchTarget?: boolean;
 }
 
+/** Text link with an optional trailing icon; `touchTarget` grows its hit area on touch screens. */
 export function LinkText({ children, tone = "accent", trailingIcon, touchTarget = false, ...rest }: LinkTextProps) {
   return (
     <a

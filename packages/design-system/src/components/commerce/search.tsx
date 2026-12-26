@@ -15,6 +15,7 @@ export interface NoResultsRecoveryProps {
   trustCue?: ReactNode;
 }
 
+/** Search without matches, with ways to reset it and suggested links. */
 export function NoResultsRecovery({
   title,
   description,

@@ -689,7 +689,7 @@ export const VERIFY_STATIC_SURFACES = {
     classification: MAY_NARROW,
     rule: "design-system sources/index, TypeScript compiler API, or production consumers",
     evidence: [
-      "scripts/generate-design-system-component-index.mjs:8,42-48,66-73",
+      "scripts/generate-design-system-component-index.mjs:8,15-29,31-38",
       "scripts/check-design-system-dead-exports.mjs:5,21-23",
       "scripts/check-design-system-dead-exports.mjs:335-347",
     ],

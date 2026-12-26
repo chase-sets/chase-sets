@@ -77,17 +77,17 @@ const defaultAllowedZeroConsumerExports = [
   {
     symbol: "embeddedSurfaceThemeSnapshot",
     reason:
-      "#11183 removed custom Stripe appearance, its last production consumer; the neutral embedded-surface-theme/v1 snapshot stays per that issue's AC-03/AC-04 scope until a separate removal",
+      "part of the versioned embedded-surface-theme/v1 contract, which #11183 kept when it removed the last page that used it",
   },
   {
     symbol: "observeEmbeddedSurfaceTheme",
     reason:
-      "#11183 removed custom Stripe appearance, its last production consumer; the neutral embedded-surface-theme/v1 scope observer stays per that issue's AC-03/AC-04 scope until a separate removal",
+      "part of the versioned embedded-surface-theme/v1 contract, which #11183 kept when it removed the last page that used it",
   },
   {
     symbol: "resolveEmbeddedSurfaceTheme",
     reason:
-      "#11183 removed custom Stripe appearance, its last production consumer; the neutral embedded-surface-theme/v1 resolver stays per that issue's AC-03/AC-04 scope until a separate removal",
+      "part of the versioned embedded-surface-theme/v1 contract, which #11183 kept when it removed the last page that used it",
   },
 ];
 

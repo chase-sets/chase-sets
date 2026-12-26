@@ -17,6 +17,7 @@ export interface NativeSelectProps
   controlSize?: ControlSize;
 }
 
+/** Labelled browser select with description, error and status text. */
 export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(function NativeSelect(
   {
     id,

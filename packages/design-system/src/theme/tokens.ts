@@ -173,6 +173,7 @@ export interface ThemeOverrides {
   motion?: Partial<ThemeTokens["motion"]>;
 }
 
+/** Default theme; each token names the CSS custom property that carries its value. */
 export const chaseTheme: ThemeTokens = {
   colors: {
     background: "var(--background)",
@@ -358,6 +359,7 @@ export const chaseTheme: ThemeTokens = {
   },
 };
 
+/** The default theme with overrides applied on top. */
 export function resolveTheme(theme?: ThemeOverrides, baseTheme: ThemeTokens = chaseTheme): ThemeTokens {
   if (!theme) {
     return baseTheme;
@@ -624,6 +626,7 @@ function applyThemeStyle(target: CSSProperties, theme: ThemeTokens | ThemeOverri
   return target;
 }
 
+/** Theme overrides as inline CSS custom properties, or nothing when there are none. */
 export function resolveThemeOverrideStyle(theme?: ThemeOverrides): CSSProperties | undefined {
   if (!theme) {
     return undefined;
