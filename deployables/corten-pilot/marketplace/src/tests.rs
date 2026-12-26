@@ -28013,7 +28013,9 @@ async fn a_guest_sees_their_sell_list_with_the_standard_terms_and_continues_to_r
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Your Sell List is empty"), "{html}");
+    let page = text(&html);
+    assert!(page.contains("Your Sell List is empty"), "{html}");
+    assert!(!page.contains("Create an account to sell these"), "nothing is listed to sell: {page}");
     assert!(sell_list_calls(&pilot).is_empty(), "no guest list, no read");
 
     let (status, _, html) = pilot.send(with_guest(get(SELL_LIST_PAGE, None), None, "anon_one")).await;
