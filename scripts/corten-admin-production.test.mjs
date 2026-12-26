@@ -246,11 +246,8 @@ describe("Deploy Production wiring for the Corten admin", () => {
     expect(deploy.run).toContain('  "${corten_image_args[@]}" \\\n  --github-summary "$GITHUB_STEP_SUMMARY" \\\n');
   });
 
-  it("discovers PROXIES with staging's exact query and leaves a failure to the deploy script's refusal", () => {
-    const query = (run) => run.slice(run.indexOf("'.items as $items"), run.indexOf('join(",")\'') + 10);
-    const staging = workflow.jobs["deploy-staging"].steps.find(({ id }) => id === "staging_kubernetes_deploy");
-    expect(query(deploy.run)).toBe(query(staging.run));
-    expect(query(deploy.run).length).toBeGreaterThan(200);
+  it("leaves a failed PROXIES discovery to the deploy script's refusal", () => {
+    // staging-runtime-env.test.mjs runs the query itself and holds it to staging's answers.
     expect(deploy.run).toContain('ingress_pod_cidrs=""\nif ingress_nodes="$(kubectl');
     expect(deploy.run).toContain(
       'else\n  ingress_pod_cidrs=""\n  echo "::warning title=Corten admin PROXIES::The ingress pod CIDRs could not be read; PROXIES is not set."\nfi\nadd_optional_runtime_env "PROXIES" "$ingress_pod_cidrs"',
