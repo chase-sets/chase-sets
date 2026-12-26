@@ -731,7 +731,8 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                 }
                 <Commit t={t} p={p} screen={screen} in_form />
             </div>
-            if screen.holds_stock() && screen.can_confirm {
+            // After Pay now, never the form's first submit: Verify email in its place is only a link.
+            if screen.holds_stock() && screen.can_confirm && screen.verify_email.is_none() {
                 <section class={Policies} aria-labelledby="checkout-cancel">
                     <h2 class={Strong} id="checkout-cancel">{t.page_cancel_checkout_title()}</h2>
                     <p class={Muted}>{t.page_cancel_checkout_description()}</p>

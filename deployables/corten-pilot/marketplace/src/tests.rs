@@ -1480,7 +1480,7 @@ fn checkout_session(id: &str) -> Value {
             session["lines"][0]["cartLineId"] = json!("cln_lugia");
         }
         // An earlier Pay now held its stock and ordered nothing.
-        "chk_held" => {
+        "chk_held" | "chk_held_unsure" => {
             session["source_type"] = json!("cart");
             session["checkout_reservations"] = json!([{ "holdId": "hld_1", "status": "active" }]);
         }
@@ -1721,7 +1721,7 @@ fn checkout_sessions(stand: &Stand, method: &Method, uri: &Uri, headers: &Header
             stand.kept.lock().unwrap().insert(format!("confirm:{id}"), json!({}));
             StatusCode::GATEWAY_TIMEOUT.into_response()
         }
-        "confirm" if id == "chk_unsure" => StatusCode::BAD_GATEWAY.into_response(),
+        "confirm" if matches!(id, "chk_unsure" | "chk_held_unsure") => StatusCode::BAD_GATEWAY.into_response(),
         "confirm" if id == "chk_moved" => refusal(
             StatusCode::CONFLICT,
             "checkout_confirmation_changed",
@@ -22305,6 +22305,14 @@ async fn a_checkout_that_ordered_nothing_can_be_cancelled_and_lets_its_stock_go(
     assert!(text(&html).contains("Not buying now? Cancel this checkout to release the items held for you"), "{html}");
     let first = html.split(r#"type="submit""#).nth(1).unwrap();
     assert!(!html.contains(r#"value="review-cart""#) && !first.contains("cancel-checkout"), "Enter never cancels: {html}");
+    assert_eq!(html.matches(r#"value="cancel-checkout" formnovalidate"#).count(), 1, "{html}");
+    // Not while Pay now may still be placing the orders, nor where Verify email stands for Pay now:
+    // a link sends no form, so Enter would cancel.
+    let (status, _, html) = pilot.send(send("chk_held_unsure", "confirm-checkout")).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"id="checkout-confirmation-result""#) && !html.contains("cancel-checkout"), "{html}");
+    let (_, _, html) = pilot.send(get("/checkout/buy/session/chk_held", Some("unverified"))).await;
+    assert!(html.contains("Verify email") && !html.contains("cancel-checkout"), "{html}");
     let (status, headers, html) = pilot.send(send("chk_held", "cancel-checkout")).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(cancels(&pilot), 3);
@@ -22321,6 +22329,13 @@ async fn a_checkout_that_ordered_nothing_can_be_cancelled_and_lets_its_stock_go(
     let (status, _, html) = pilot.send(send("chk_ordered", "cancel-checkout")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("cancel it from your purchases instead"), "{html}");
+
+    // A guest's checkout is let go the same way.
+    let pilot = Pilot::new().await;
+    let body = checkout_body("intent=cancel-checkout");
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_held", "guest", &body, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    assert_eq!(cancels(&pilot), 1);
 }
 
 #[tokio::test]

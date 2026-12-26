@@ -921,8 +921,10 @@ impl Screen {
     }
 
     /// Pay now holds stock for this session and ordered nothing, so cancelling it lets the stock go.
+    /// Not while a Pay now that may have arrived could still be placing the orders.
     pub fn holds_stock(&self) -> bool {
         !self.cancelled
+            && !self.ambiguous
             && !committed(&self.session)
             && self.session.checkout_reservations.iter().any(|held| held.status == "active")
     }

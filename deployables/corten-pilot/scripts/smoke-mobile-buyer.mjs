@@ -1641,6 +1641,15 @@ async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
 async function checkoutShortOfStock(js, theme, forcedColors = "none") {
   const page = await open(js, "reduce", theme, forcedColors);
   await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
+  // One whose earlier Pay now still holds stock offers to let it go, below Pay now.
+  await visit(page, "/checkout/buy/session/chk_held");
+  const release = page.getByRole("button", { name: "Cancel checkout" });
+  await expect(release).toHaveValue("cancel-checkout");
+  await assertCheckoutRouteWidths(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await release.scrollIntoViewIfNeeded();
+  await expect(release).toBeInViewport({ ratio: 1 });
+  await capture(page, "checkout-held", theme, js);
   // The cart's checkout ends cancelled, so each run has one of its own.
   const cart = ["chk_short_cart", js ? "script" : "plain", forcedColors].join("_");
   for (const [name, session, wayOn, address] of [
