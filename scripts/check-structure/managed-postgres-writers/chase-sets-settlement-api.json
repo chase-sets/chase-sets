@@ -2,11 +2,7 @@
   "dir": "bounded-contexts/settlement/features/payouts/api/settlement-api",
   "holds": "The native Settlement routes read wallets, payouts, payout setup, review holds and wallet adjustments.",
   "manifest": "063279fe41016849e4e8f02a5fff3ca63240ba579e3a3f6fe6e64ac394737cdf",
-  "through": [
-    "chase-sets-api-mounts",
-    "chase-sets-event-store",
-    "chase-sets-projection-runner"
-  ],
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/adjustments.rs": "a73c52ef7c6abdb26b58114d052f7a5fb0c51cc25a0e3a17d09e13a922cbcb68",
     "src/holds.rs": "d58edd1fdcec96710ff8a2d7cf7c66a3f76ad1596d32a8766ddb06ea0bf83509",

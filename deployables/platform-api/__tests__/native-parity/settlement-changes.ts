@@ -1,5 +1,6 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import { CHASE_SETS_READ_AFTER_WRITE_HEADER, encodeFreshWriteReceipt } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
@@ -247,8 +248,8 @@ export async function addedFunds(bench: Bench) {
       "UPDATE settlement_wallet_pages SET available_balance_amount = $2, prepaid_balance_amount = $3 WHERE account_id = $1",
       [account, change.available ?? "50.00", change.prepaid ?? "30.00"],
     );
-  type Event = readonly [kind: string, payload: Row];
-  const event = (kind: string, payload: Row): Event => [
+  type Event = readonly [kind: string, payload: JsonObject];
+  const event = (kind: string, payload: JsonObject): Event => [
     `settlement.wallet.${kind}`,
     { accountId: account, ...payload },
   ];
@@ -261,7 +262,7 @@ export async function addedFunds(bench: Bench) {
       currencyCode: "usd",
       capturedAt: when,
     });
-  const posted = (ledgerEntryId: string, direction: "credit" | "debit", amount: string, more: Row = {}) =>
+  const posted = (ledgerEntryId: string, direction: "credit" | "debit", amount: string, more: JsonObject = {}) =>
     event("ledger-entry-posted", {
       ledgerEntryId,
       kind: direction === "credit" ? "sale" : "purchase",
@@ -280,7 +281,7 @@ export async function addedFunds(bench: Bench) {
     { fundingId: "wfp_1", amount: first },
     { fundingId: "wfp_2", amount: second },
   ];
-  const held = (holdId: string, amount: string, more: Row = {}) =>
+  const held = (holdId: string, amount: string, more: JsonObject = {}) =>
     event("spend-hold-placed", { holdId, paymentId: "pmt_1", amount, placedAt: when, expiresAt: null, ...more });
   const reserved = event("prepaid-refund-reserved.v1", {
     reservationId: "prr_wfp_1_wfr_1",

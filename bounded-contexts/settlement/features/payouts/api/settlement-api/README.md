@@ -84,6 +84,9 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
 8. A read that names the writes it must see waits for the projections in `routes.rs`.
    `settlement-fulfillment-source-projection` is not among them: only the workers know whether it
    runs, and the TypeScript API does not wait for it either.
+9. What a wallet can spend is on its page unless it has money added by card. Then it is folded from
+   all of the wallet's events, 500 at a time. TypeScript starts from the wallet's last snapshot, so
+   it reads fewer events of a long history; the answer is the same.
 
 ## Proof
 
