@@ -249,14 +249,8 @@ export function enumerateReviewReportAttemptCallers(sources) {
 export const marketplaceReviewReportCallerPartition = new Map([
   ["bounded-contexts/marketplace/features/reviews/api/route.ts", "attempt-input"],
   ["bounded-contexts/marketplace/features/reports/api/route.ts", "attempt-input"],
-  ["bounded-contexts/marketplace/support/route-support/review-submission-route.tsx", "attempt-input"],
-  ["bounded-contexts/marketplace/support/route-support/review-report-action.ts", "attempt-input"],
-  ["bounded-contexts/marketplace/support/route-support/listing-report-action.ts", "attempt-input"],
-  ["bounded-contexts/marketplace/support/request-support/reputation-client.ts", "typed-forwarding"],
   ["bounded-contexts/marketplace/client.ts", "typed-forwarding"],
   ["bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx", "attempt-form"],
-  ["bounded-contexts/marketplace/features/reviews/ui/review-detail-page.tsx", "attempt-form"],
-  ["bounded-contexts/marketplace/features/reviews/ui/review-report-action.tsx", "attempt-form"],
   ["bounded-contexts/marketplace/support/runtime-support/seed.ts", "fixed-review-stream-history"],
 ]);
 
@@ -309,12 +303,11 @@ export function enumerateListingAttemptCallers(sources) {
   return enumerateMarketplaceAttemptCallers(sources, true);
 }
 
-// Every row is a command boundary or a named deterministic authoring exemption.
+// Every row is a command boundary or a named deterministic authoring exemption. No TypeScript page sends an
+// Offer or a Listing command any more, so a form that does is refused wherever it stands.
 export const marketplaceOfferCallerPartition = new Map([
   ["deployables/platform-api/__tests__/mcp-sdk-agent-journey.e2e.test.ts::mcp-offer-command", "mcp-attempt-fields"],
   ["deployables/platform-api/__tests__/seller-desk-journey.e2e.test.ts::mcp-offer-command", "mcp-attempt-fields"],
-  ["bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.tsx::offer-command-form", "form-attemptId"],
-  ["bounded-contexts/marketplace/features/offers/ui/offer-match-detail-page.tsx::offer-command-form", "form-attemptId"],
   ["bounded-contexts/checkout/support/request-support/checkout-confirmation.ts::createSubmittedOffer", "attemptId"],
   [
     "bounded-contexts/checkout/features/sell-list/api/marketplace-handoff.ts::acceptOfferMatch",
@@ -323,10 +316,6 @@ export const marketplaceOfferCallerPartition = new Map([
   [
     "bounded-contexts/marketplace/features/offer-policy/api/route.ts::execute",
     "buyerOfferPolicyRequestSchema requires attemptId",
-  ],
-  [
-    "bounded-contexts/marketplace/features/offer-policy/api/submitted-offer-route.ts::commandBuyerOfferPolicy",
-    "buyerOfferPolicyRequestSchema requires attemptId; deterministic draft uses policyId",
   ],
   ["bounded-contexts/marketplace/features/offers/api/mcp.ts::submitOffer", "attemptId"],
   ["bounded-contexts/marketplace/features/offers/api/mcp.ts::updateOfferPrice", "attemptId"],
@@ -353,18 +342,13 @@ export function unpartitionedMarketplaceOfferCallers(callers) {
       (proof === "mcp-attempt-fields" &&
         (!/\battemptId\s*:/.test(caller.call) ||
           !/\brequestHash\s*:/.test(caller.call) ||
-          /\bsourceActionKey\s*:/.test(caller.call))) ||
-      (proof === "form-attemptId" && !/name=["']attemptId["']/.test(caller.call))
+          /\bsourceActionKey\s*:/.test(caller.call)))
     );
   });
 }
 
 // Every tracked Listing command producer is assigned once; stream exemptions keep C2's complete-history proof.
 export const marketplaceListingCallerPartition = new Map([
-  ["bounded-contexts/marketplace/features/listings/ui/listing-create-page.tsx", "form-attempt"],
-  ["bounded-contexts/marketplace/features/listings/ui/listing-detail-page.tsx", "form-attempt"],
-  ["bounded-contexts/marketplace/features/listings/ui/listing-list-page.tsx", "form-attempt"],
-  ["bounded-contexts/marketplace/features/listings/ui/time-away-capacity-card.tsx", "form-attempt"],
   ["bounded-contexts/marketplace/features/listings/api/listing-caller-client.test.ts", "typed-owner-fixture"],
   ["deployables/platform-api/__tests__/listing-channel-activation-composition.db.test.ts", "typed-owner-fixture"],
   ["deployables/platform-api/__tests__/owner-predicate-enrollment.db.test.ts", "typed-owner-fixture"],
@@ -442,9 +426,7 @@ export function unpartitionedListingAttemptCallers(callers) {
   return callers.filter((caller) => {
     const proof = marketplaceListingCallerPartition.get(caller.path);
     const evidence = caller.identityEvidence ?? caller.call;
-    if (!proof) return true;
-    if (caller.method === "listing-command-form")
-      return !/name=["']idempotencyKey["']|\/listing-command-form/.test(evidence);
+    if (!proof || caller.method === "listing-command-form") return true;
     if (
       proof === "Channels publication port, not Marketplace Listing commands" ||
       proof === "Pure domain command constructor, not a service caller"

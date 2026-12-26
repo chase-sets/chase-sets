@@ -15142,6 +15142,10 @@ async fn create_listing_reads_the_sellers_inventory_and_only_a_listing_manager_w
     assert!(reads.contains(&format!("{LOCATION_EXISTS}?name=Listing%20stock")), "{reads:?}");
     // Nothing chosen: neither write is on.
     assert!(!html.contains(r#"value="create-listing" formmethod"#), "{html}");
+    // What the seller posts is public, so the rules and someone to ask come before the buttons.
+    let (before, _) = html.split_once("Create and publish").unwrap_or_else(|| panic!("no Create and publish: {html}"));
+    assert!(before.contains(r#"/help/buying/community-guidelines-and-enforcement">Community guidelines</a>"#), "{html}");
+    assert!(before.contains(r#"/contact">Contact support</a>"#), "{html}");
     // Signed out: the sign-in, back to the page.
     let (status, headers, _) = pilot.send(get(LISTING_NEW, None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -16265,6 +16269,9 @@ async fn a_listing_that_is_paused_withdrawn_or_incomplete_says_what_can_be_done_
     let page = text(&html);
     assert!(page.contains("Paused You paused it, so buyers can&#39;t buy it. Publish it to put it back on sale."), "{page}");
     assert!(html.contains(r#"type="submit">Publish listing</button>"#), "{html}");
+    let (before, _) = html.split_once("Publish listing</button>").unwrap();
+    assert!(before.contains(r#"/help/buying/community-guidelines-and-enforcement">Community guidelines</a>"#), "{html}");
+    assert!(before.contains(r#"/contact">Contact support</a>"#), "{html}");
     assert!(!page.contains("Pause listing"), "{page}");
     // Its photos can still be corrected before it goes back on sale.
     assert!(html.contains(r#"action="/account/listings/lst_paused/photos""#), "{html}");
@@ -17674,16 +17681,24 @@ fn inventory_match(id: &str, available: u64) -> Value {
 
 /// The seller's offer matches, as the stand-in answers them: `off_ready` and `off_short` (no
 /// supply), then from inventory `off_stock` (enough of it) and `off_thin` (not enough);
-/// `off_gone` is no longer submitted, `off_taken` declines with a refusal, and any other id is not
-/// the seller's.
+/// `off_gone` is no longer submitted, `off_taken` declines with a refusal, `off_unavailable`,
+/// `off_held` and `off_stale` are in each managed state, and any other id is not the seller's.
 fn offer_matches(method: &Method, path: &str) -> Option<Response> {
     const MATCHES: &str = "/api/marketplace/account/offers/matches";
     const SELL_LIST_OFFER: &str = "/api/marketplace/account/sell-list/offer-matches/";
+    let managed = |id: &str, state: &str| {
+        let mut offer = offer_match(id, "submitted", true);
+        offer["managed_status"] = json!(state);
+        offer
+    };
     let known = |id: &str| match id {
         "off_ready" => Some(offer_match("off_ready", "submitted", true)),
         "off_short" => Some(offer_match("off_short", "submitted", false)),
         "off_gone" => Some(offer_match("off_gone", "accepted", true)),
         "off_taken" => Some(offer_match("off_taken", "submitted", true)),
+        "off_unavailable" => Some(managed(id, "unavailable")),
+        "off_held" => Some(managed(id, "held")),
+        "off_stale" => Some(managed(id, "refresh_required")),
         "off_stock" => Some(inventory_match("off_stock", 3)),
         "off_thin" => Some(inventory_match("off_thin", 1)),
         _ => None,
@@ -17869,6 +17884,25 @@ async fn an_offer_matchs_page_shows_its_terms_and_an_unknown_one_is_not_found() 
     assert!(!text(&html).contains("Add to Sell List"), "{html}");
     assert!(text(&html).contains("This offer has been accepted, so it is no longer open."), "{html}");
     assert!(!list_calls(&pilot, "/api/marketplace/account/offers/matches/off_gone/terms").iter().any(|_| true));
+}
+
+#[tokio::test]
+async fn an_offer_match_the_marketplace_holds_back_says_so_before_whether_there_is_stock() {
+    let pilot = Pilot::new().await;
+    for (id, says) in [
+        ("off_unavailable", "This Offer is currently unavailable for acceptance. Already accepted Orders are unaffected."),
+        ("off_held", "This Offer is held and cannot currently be accepted. Check again for current terms."),
+        (
+            "off_stale",
+            "This offer's terms are out of date. Check the price, fees and photos in your Sell List before you accept.",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/offers/matches/{id}"), Some("trader"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let page = text(&html).replace("&#39;", "'");
+        assert!(page.contains(says), "{id}: {page}");
+        assert!(!page.contains("You have enough"), "{id}: {page}");
+    }
 }
 
 #[tokio::test]
@@ -25523,13 +25557,17 @@ fn reviews_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
 /// A review on its own page, as Reputation's `GET /reviews/{id}` answers `acc_seller`: `rev_good`, a
 /// buyer's review of it, which it may report and reply to (until a reply posted at position 47 is
 /// read, when the read is still catching up); `rev_mine`, its review of a seller; `rev_replied`,
-/// already answered; `rev_redacted`, whose feedback an operator redacted; `rev_withdrawn`; and no
-/// other.
+/// already answered; `rev_reply_gone`, whose reply was withdrawn; `rev_mine_held`, its answered review
+/// while a support case holds it; `rev_redacted`, whose feedback an operator redacted;
+/// `rev_withdrawn`; `rev_waiting`, not public yet though it was answered; `rev_removed`, which an
+/// operator withdrew and which still carries its words; and no other.
 fn review_api(id: &str, headers: &HeaderMap) -> Response {
     let mut review = match id {
-        "rev_good" | "rev_replied" | "rev_redacted" => review_item(id, "acc_buyer", "acc_seller", "buyer", Some(5)),
-        "rev_mine" => review_item(id, "acc_seller", "acc_maker", "buyer", Some(4)),
-        "rev_withdrawn" => review_item(id, "acc_troll", "acc_seller", "buyer", None),
+        "rev_good" | "rev_replied" | "rev_reply_gone" | "rev_redacted" | "rev_removed" => {
+            review_item(id, "acc_buyer", "acc_seller", "buyer", Some(5))
+        }
+        "rev_mine" | "rev_mine_held" => review_item(id, "acc_seller", "acc_maker", "buyer", Some(4)),
+        "rev_withdrawn" | "rev_waiting" => review_item(id, "acc_troll", "acc_seller", "buyer", None),
         _ => return refusal(StatusCode::NOT_FOUND, "not_found", "Review not found."),
     };
     if id == "rev_good" && waits_for(headers).as_deref() == Some("47") {
@@ -25543,10 +25581,15 @@ fn review_api(id: &str, headers: &HeaderMap) -> Response {
     review["reply_id"] = json!(null);
     review["feedback_redacted_at"] = json!(null);
     match id {
-        "rev_replied" => {
+        "rev_replied" | "rev_reply_gone" | "rev_mine_held" | "rev_waiting" | "rev_removed" => {
             review["reply_id"] = json!("rpl_1");
             review["reply_feedback"] = json!("Thanks for the order!");
-            review["reply_status"] = json!("active");
+            review["reply_status"] = json!(if id == "rev_reply_gone" { "withdrawn" } else { "active" });
+            review["held"] = json!(id == "rev_mine_held");
+            if id == "rev_removed" {
+                review["status"] = json!("withdrawn");
+                review["withdrawn_by_actor_type"] = json!("operator");
+            }
         }
         "rev_redacted" => review["feedback_redacted_at"] = json!("2026-10-12T15:00:00.000Z"),
         "rev_withdrawn" => {
@@ -25604,6 +25647,21 @@ async fn a_review_page_offers_the_reply_only_to_the_account_reviewed_and_links_i
     assert!(text(&html).contains("Your review of a seller"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_replied"), Some("review_reader"))).await;
     assert!(html.contains("Thanks for the order!") && !html.contains("Respond to this review"), "once: {html}");
+    let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_reply_gone"), Some("review_reader"))).await;
+    assert!(!html.contains("Thanks for the order!"), "a withdrawn reply is not shown: {html}");
+    assert!(!html.contains("Respond to this review"), "nor can the review be answered again: {html}");
+    let (status, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_mine_held"), Some("review_buyer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("Thanks for the order!"), "a held review's author is not shown its reply yet: {html}");
+    assert!(html.contains("Fast shipping, card as described."), "its author still reads their own words: {html}");
+    // Neither a review that isn't public yet nor one an operator removed shows what is in it,
+    // whatever the answer carries.
+    for (id, says) in [("rev_waiting", "Not public yet"), ("rev_removed", "are no longer shown.")] {
+        let (status, _, html) = pilot.send(get(&format!("{REVIEWS}/{id}"), Some("review_reader"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        assert!(text(&html).contains(says), "{id}: {html}");
+        assert!(!html.contains("Thanks for the order!") && !html.contains("Fast shipping"), "{id}: {html}");
+    }
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_redacted"), Some("review_reader"))).await;
     assert!(html.contains("Text removed by Chase Sets"), "{html}");
     assert!(!html.contains("report-review-dialog-rev_redacted"), "a redacted review is not reported: {html}");

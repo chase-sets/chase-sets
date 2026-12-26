@@ -53,13 +53,11 @@ const routeMoves = readdirSync(routeMovesDir, { withFileTypes: true })
 const settlementProofPaths = [
   "bounded-contexts/marketplace/features/offers/api/route.test.ts",
   "bounded-contexts/marketplace/features/offers/api/runtime.test.ts",
-  "bounded-contexts/marketplace/features/offers/ui/offer-match-list-page.test.tsx",
-  // The two marketplace-web route tests in this set were deleted with their routes; the Corten marketplace's
-  // pilot tests prove the served Offer Match forms.
+  // The Corten marketplace's pilot tests prove the served Offer Match forms.
 ].map((testPath) => ({
   version: 1,
   ownerContext: "marketplace",
-  proofSetId: "marketplace.offer-match-seller-control-fresh-read-forms",
+  proofSetId: "marketplace.offer-api-command-snapshots",
   path: testPath,
 }));
 
@@ -320,7 +318,6 @@ describe("canonical proof sets:", () => {
         "./tests/vitest.config.mjs",
         "features/offers/api/route.test.ts",
         "features/offers/api/runtime.test.ts",
-        "features/offers/ui/offer-match-list-page.test.tsx",
       ],
     ]);
     const metadata = JSON.parse(readFileSync(path.join(repoRoot, "bounded-contexts/settlement/context.json"), "utf8"));
@@ -328,7 +325,7 @@ describe("canonical proof sets:", () => {
       {
         version: 1,
         ownerContext: "marketplace",
-        proofSetId: "marketplace.offer-match-seller-control-fresh-read-forms",
+        proofSetId: "marketplace.offer-api-command-snapshots",
         reason: expect.stringMatching(/\S/),
       },
     ]);

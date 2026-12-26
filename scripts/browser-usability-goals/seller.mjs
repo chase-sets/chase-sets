@@ -67,7 +67,7 @@ export default {
       routes: {},
       paths: [
         "bounded-contexts/marketplace/features/seller-desk/",
-        "bounded-contexts/marketplace/support/route-support/account-desk/",
+        "deployables/corten-pilot/marketplace/src/views/desk_page.rs",
         "contracts/seller-desk/",
         "contracts/seller-attention-queue/",
       ],

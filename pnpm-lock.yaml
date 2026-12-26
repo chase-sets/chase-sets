@@ -872,15 +872,9 @@ importers:
       '@chase-sets/product-measures':
         specifier: workspace:*
         version: link:../../contracts/product-measures
-      '@chase-sets/product-selection':
-        specifier: workspace:*
-        version: link:../../contracts/product-selection
       '@chase-sets/seller-attention-queue':
         specifier: workspace:*
         version: link:../../contracts/seller-attention-queue
-      '@chase-sets/seller-desk':
-        specifier: workspace:*
-        version: link:../../contracts/seller-desk
       hono:
         specifier: ^4.13.28
         version: 4.13.28

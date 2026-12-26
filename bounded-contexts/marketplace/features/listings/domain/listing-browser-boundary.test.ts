@@ -7,10 +7,7 @@ import { describe, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../../../../../", import.meta.url));
 const evidence = "bounded-contexts/marketplace/features/listings/domain/evidence-coverage.ts";
-const entries = [
-  "bounded-contexts/marketplace/features/listings/ui/listing-evidence-readiness.tsx",
-  "bounded-contexts/marketplace/client.ts",
-];
+const entries = ["bounded-contexts/marketplace/client.ts"];
 const config = ts.readConfigFile(path.join(root, "tsconfig.json"), ts.sys.readFile);
 const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, root);
 const resolutionCache = ts.createModuleResolutionCache(root, (file) => file, options);

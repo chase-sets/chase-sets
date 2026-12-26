@@ -1,6 +1,4 @@
 export { listingFormAttempt, listingCommandInput } from "./support/request-support/listing-attempt";
-export { submitReviewReport } from "./support/route-support/review-report-action";
-export { submitListingReport } from "./support/route-support/listing-report-action";
 export type { MarketplaceApiClient, MarketplaceCreateListingInput } from "./client";
 export {
   createMarketplaceApiClient,
@@ -89,13 +87,6 @@ export {
   marketplaceRealtimeTopicPolicyManifest,
   marketplaceRealtimeTopics,
 } from "./support/realtime-support/topics";
-export { createReputationRequestApiClient, ReputationApiError } from "./support/request-support/reputation-api-client";
-export type { ReviewOpportunity } from "./support/request-support/reputation-api-client";
-export { createSellerMetricsRequestApiClient } from "./support/request-support/seller-metrics-api-client";
-export type {
-  SellerBehavioralMetricsChips,
-  SellerBehavioralMetricsSummary,
-} from "./support/request-support/seller-metrics-api-client";
 export {
   LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
   evaluateListingEvidencePolicy,
