@@ -33,7 +33,6 @@ const allowedReferencingFiles = new Set(
     "bounded-contexts/pricing/support/runtime-support/policy-console-source.ts",
     "bounded-contexts/pricing/support/runtime-support/services.ts",
     "bounded-contexts/pricing/support/runtime-support/schema.ts",
-    "bounded-contexts/pricing/support/request-support/api-client.ts",
   ].map((relativePath) => path.normalize(relativePath)),
 );
 
