@@ -432,11 +432,7 @@ describe("Corten paint drift guard", () => {
     for (const refused of [
       form('method="get"', "primary()", "t.apply_filters()"),
       form('role="search" method="get"', "small::primary()", "t.search()"),
-      form(
-        'method="get"',
-        "Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }",
-        "t.apply()",
-      ),
+      form('method="get"', "Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }", "t.apply()"),
     ]) {
       expect(checkFilterSubmits({ [page]: refused })).toEqual([
         `${page}:3: draw a filter form's button as outline; the page's main action is the filled one.`,

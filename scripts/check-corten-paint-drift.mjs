@@ -340,7 +340,9 @@ export function checkFilterSubmits(sources) {
         const words = body.slice(end, body.indexOf("</button>", end));
         if (!/role="search"/.test(form[0]) && !/apply|filter/i.test(words)) continue;
         const line = source.slice(0, start + button.index).split("\n").length;
-        violations.push(`${file}:${line}: draw a filter form's button as outline; the page's main action is the filled one.`);
+        violations.push(
+          `${file}:${line}: draw a filter form's button as outline; the page's main action is the filled one.`,
+        );
       }
     }
   }

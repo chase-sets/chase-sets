@@ -176,7 +176,8 @@ export const settlementEnglishTranslations = {
   "settlement.features.payoutReadiness.ui.payoutSetupPage.ready": "Ready",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.request.payout": "Request payout",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.requirement.count": "{count} provider details available",
-  "settlement.features.payoutReadiness.ui.payoutSetupPage.requirement.group.count": "Details that need attention: {count}",
+  "settlement.features.payoutReadiness.ui.payoutSetupPage.requirement.group.count":
+    "Details that need attention: {count}",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.retry": "Retry",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.review.or.update.the.details":
     "Review or update payout details in the secure embedded provider form.",
