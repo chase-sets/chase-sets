@@ -12,6 +12,7 @@ use platform::{
     buttons::{outline, primary},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        chip::{Chip, Chips},
         progress::{Progress as KitProgress, ProgressSize, ProgressTone},
     },
 };
@@ -193,9 +194,9 @@ fn WaveForm<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<Saved>) 
                 <fieldset class={Games}>
                     <legend class={Label}>{t.waitlist_games_label()}</legend>
                     <p class={Note}>{t.waitlist_games_description()}</p>
-                    <div class={Chips}>
+                    <div class={Chips {}}>
                         for game in Game::ALL {
-                            <label class={Chip}>
+                            <label class={Chip {}}>
                                 <input type="checkbox" name="games" value={game.slug()} checked={games.contains(&game)}>
                                 <span>{game.label(t)}</span>
                             </label>

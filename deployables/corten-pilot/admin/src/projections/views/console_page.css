@@ -63,12 +63,6 @@
   padding: 0;
   list-style: none;
 }
-.chip {
-  padding: 0.125rem 0.625rem;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 999px;
-  font-size: 0.875rem;
-}
 .part {
   display: grid;
   gap: var(--space-3);

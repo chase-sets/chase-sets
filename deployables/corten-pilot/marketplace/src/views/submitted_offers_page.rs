@@ -14,6 +14,7 @@ use corten::{
 };
 use platform::{
     buttons::{destructive, ghost, outline, primary},
+    numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -73,10 +74,10 @@ pub(super) fn money(p: Pilot, amount: &str, currency: &str) -> String {
 }
 
 /// What the buyer offered for each, or that it is not known.
-fn price(p: Pilot, offer: &SubmittedOffer) -> String {
+fn price(p: Pilot, offer: &SubmittedOffer) -> MoneyDisplay {
     match offer.price_currency_code.as_deref() {
-        Some(currency) if !offer.price_amount.is_empty() => money(p, &offer.price_amount, currency),
-        _ => p.submitted_offers_price_missing().to_owned(),
+        Some(currency) if !offer.price_amount.is_empty() => money(p, &offer.price_amount, currency).into(),
+        _ => MoneyDisplay::Fallback(p.submitted_offers_price_missing().to_owned()),
     }
 }
 
@@ -478,7 +479,7 @@ fn OfferCard<'a>(
             }
             <Tags summary={offer.product_summary.as_deref()} />
             <FactList>
-                <Fact name={p.submitted_offers_price_each()} value={&price(p, offer)} />
+                <Fact name={p.submitted_offers_price_each()} value={price(p, offer)} />
                 <Fact name={p.submitted_offers_quantity()} value={&offer.quantity_requested.to_string()} />
                 if let Some(rating) = &rating {
                     <Fact name={p.submitted_offers_seller()} value={rating} />
@@ -722,10 +723,10 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -
             <section class={(panel(), Part)} aria-labelledby="offer-facts">
                 <h2 id="offer-facts" class={PartTitle}>{p.submitted_offers_what_offered()}</h2>
                 <FactList>
-                    <Fact name={p.submitted_offers_price_each()} value={&price(p, offer)} />
+                    <Fact name={p.submitted_offers_price_each()} value={price(p, offer)} />
                     <Fact name={p.submitted_offers_quantity()} value={&offer.quantity_requested.to_string()} />
                     if let Some(total) = &total {
-                        <Fact name={p.submitted_offers_item_total()} value={total} />
+                        <Fact name={p.submitted_offers_item_total()} value={html! { <NumericValue value={total} /> }} />
                     }
                     if let Some(options) = &options {
                         <Fact name={p.submitted_offers_options()} value={options} />

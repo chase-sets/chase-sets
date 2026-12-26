@@ -49,6 +49,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::icon::Icon,
     platform::ui::button::Button,
     platform::ui::badge::Badge,
+    platform::ui::chip::Chip,
     platform::ui::alert::Alert,
     platform::callout::Callout,
     platform::ui::orientation::OrientationRail,

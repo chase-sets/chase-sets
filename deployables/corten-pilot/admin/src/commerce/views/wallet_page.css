@@ -64,14 +64,10 @@
   margin: 0;
   padding-inline-start: var(--space-4);
 }
-.buttons,
-.filters {
+.buttons {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-.filters > a {
-  min-inline-size: 2.75rem;
 }
 /* A status keeps its words on one line; the column widens instead. */
 .whole {
@@ -105,7 +101,7 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.current .number {
+.step[aria-current="step"] .number {
   border-color: var(--color-primary);
   background: var(--color-primary);
   color: var(--color-primary-foreground);

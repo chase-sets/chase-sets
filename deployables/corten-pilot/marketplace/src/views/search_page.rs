@@ -17,6 +17,7 @@ use platform::{
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
+        chip::{Chip, ChipRemove, Chips},
         icon::Icon,
         input::Input,
         missing_picture::MissingPicture,
@@ -209,35 +210,35 @@ fn filter_label(t: SearchMsg, facets: &[Facet], filter: &Filter) -> String {
 }
 
 /// Something asked of the search: its words and the address without it.
-struct Chip {
+struct Narrowing {
     label: String,
     href: String,
     /// It narrows the results, unlike the words typed and the sort.
     narrows: bool,
 }
 
-fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Chip> {
+fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Narrowing> {
     let terms = &screen.terms;
     let place = screen.place();
     let without = |edit: &dyn Fn(&mut Terms)| place.href(&terms.change(|next| edit(next)));
     let mut chips = Vec::new();
     if !terms.q.trim().is_empty() {
         let label = t.page_search_filter_label(&terms.q).to_string();
-        chips.push(Chip { label, href: without(&|n| n.q.clear()), narrows: false });
+        chips.push(Narrowing { label, href: without(&|n| n.q.clear()), narrows: false });
     }
     if !screen.category.is_empty() {
         let href = category_href("", &terms.change(|_| {}));
         let label = t.page_category_filter_label(&screen.category_label(t)).to_string();
-        chips.push(Chip { label, href, narrows: true });
+        chips.push(Narrowing { label, href, narrows: true });
     }
     if !terms.language.is_empty() {
         let label = language(t, &terms.language);
         let label = t.page_language_filter_label(&label).to_string();
-        chips.push(Chip { label, href: without(&|n| n.language.clear()), narrows: true });
+        chips.push(Narrowing { label, href: without(&|n| n.language.clear()), narrows: true });
     }
     if terms.activity != Activity::Any {
         let label = activities(t).iter().find(|(a, _)| *a == terms.activity).map_or("", |(_, l)| l);
-        chips.push(Chip {
+        chips.push(Narrowing {
             label: t.page_market_activity_filter_label(label).to_string(),
             href: without(&|n| n.activity = Activity::Any),
             narrows: true,
@@ -246,23 +247,23 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Chip> {
     if !terms.price_min.is_empty() {
         let price = money(t, &terms.price_min, "USD");
         let label = t.page_minimum_price_filter_label(&price).to_string();
-        chips.push(Chip { label, href: without(&|n| n.price_min.clear()), narrows: true });
+        chips.push(Narrowing { label, href: without(&|n| n.price_min.clear()), narrows: true });
     }
     if !terms.price_max.is_empty() {
         let price = money(t, &terms.price_max, "USD");
         let label = t.page_maximum_price_filter_label(&price).to_string();
-        chips.push(Chip { label, href: without(&|n| n.price_max.clear()), narrows: true });
+        chips.push(Narrowing { label, href: without(&|n| n.price_max.clear()), narrows: true });
     }
     if terms.in_stock {
-        chips.push(Chip { label: t.page_in_stock().to_owned(), href: without(&|n| n.in_stock = false), narrows: true });
+        chips.push(Narrowing { label: t.page_in_stock().to_owned(), href: without(&|n| n.in_stock = false), narrows: true });
     }
     if !terms.tag.is_empty() {
         let label = t.page_tag_filter_label(&terms.tag).to_string();
-        chips.push(Chip { label, href: without(&|n| n.tag.clear()), narrows: true });
+        chips.push(Narrowing { label, href: without(&|n| n.tag.clear()), narrows: true });
     }
     if terms.sort != RELEVANCE {
         let label = sorts(t).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
-        chips.push(Chip {
+        chips.push(Narrowing {
             label: t.page_sort_filter_label(&label).to_string(),
             href: without(&|n| n.sort = RELEVANCE.to_owned()),
             narrows: false,
@@ -270,7 +271,7 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Chip> {
     }
     for filter in &terms.filters {
         let href = without(&|n| n.filters.retain(|f| f != filter));
-        chips.push(Chip { label: filter_label(t, facets, filter), href, narrows: true });
+        chips.push(Narrowing { label: filter_label(t, facets, filter), href, narrows: true });
     }
     chips
 }
@@ -385,17 +386,18 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                     </a>
                 </div>
                 if !chips.is_empty() {
-                    <ul class={Chips} aria-label={t.page_filters()}>
+                    <ul class={Chips {}} aria-label={t.page_filters()}>
                         for chip in &chips {
                             <li>
                                 <a
-                                    class={Chip}
+                                    class={Chip {}}
                                     href={&chip.href}
                                     aria-label={&t.page_remove_filter(&chip.label).to_string()}
                                     data-keep-place
                                     on:click={handlers::refine(event, target, fallback.clone())}
                                 >
-                                    {&chip.label}<span class={Remove} aria-hidden="true">"×"</span>
+                                    {&chip.label}
+                                    <ChipRemove />
                                 </a>
                             </li>
                         }
@@ -634,10 +636,10 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
         });
     html! {
         <div class={Hero}>
-            <ul class={Chips} aria-label={t.page_browse_categories()}>
+            <ul class={Chips {}} aria-label={t.page_browse_categories()}>
                 <li>
                     <a
-                        class={Chip}
+                        class={Chip {}}
                         href={&category_destination("", terms)}
                         aria-current={screen.category.is_empty().then_some("true")}
                     >
@@ -647,7 +649,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                 </li>
                 for category in screen.categories.iter().take(FEATURED) {
                     <li>
-                        <a class={Chip} href={&category_destination(&category.category.slug, terms)}>
+                        <a class={Chip {}} href={&category_destination(&category.category.slug, terms)}>
                             <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
                             <ToldApart category={category} />
                         </a>
@@ -708,10 +710,10 @@ fn ChooseCategory<'a>(p: Pilot, screen: &'a SearchScreen) -> impl Render {
         if let Some(first) = sharing.first() {
             <div class={Choose}>
                 <p id={ChooseCategoryId}>{p.search_shared_category(&first.category.name)}</p>
-                <ul class={Chips} aria-labelledby={ChooseCategoryId}>
+                <ul class={Chips {}} aria-labelledby={ChooseCategoryId}>
                     for category in &sharing {
                         <li>
-                            <a class={Chip} href={&category_destination(&category.category.slug, &screen.terms)}>
+                            <a class={Chip {}} href={&category_destination(&category.category.slug, &screen.terms)}>
                                 <ToldApart category={category} />
                             </a>
                         </li>
@@ -1122,10 +1124,10 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
             if !screen.categories.is_empty() {
                 <div class={Choose}>
                     <p id={TryCategoriesId} class={Strong}>{t.page_browse_categories()}</p>
-                    <ul class={Chips} aria-labelledby={TryCategoriesId}>
+                    <ul class={Chips {}} aria-labelledby={TryCategoriesId}>
                         for category in screen.categories.iter().take(FEATURED).take(3) {
                             <li>
-                                <a class={Chip} href={&category_destination(&category.category.slug, &Terms::default())}>
+                                <a class={Chip {}} href={&category_destination(&category.category.slug, &Terms::default())}>
                                     <ToldApart category={category} />
                                 </a>
                             </li>

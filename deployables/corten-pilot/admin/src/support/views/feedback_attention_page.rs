@@ -5,11 +5,14 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    badge::BadgeTone,
-    button::{Button, ButtonSize, ButtonVariant},
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    numeric_value::{MoneyDisplay, StatValue},
+    ui::{
+        badge::BadgeTone,
+        button::{Button, ButtonSize, ButtonVariant},
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use crate::{
@@ -76,6 +79,9 @@ fn Row<'a>(t: Sup, item: &'a Item) -> impl Render {
 #[component(css)]
 pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Render {
     let m = &screen.metrics;
+    let triage = duration(t, m.median_time_to_triage_ms);
+    let triage =
+        if m.median_time_to_triage_ms.is_some() { MoneyDisplay::Formatted(triage) } else { MoneyDisplay::Fallback(triage) };
     let empty = match &screen.case_id {
         Some(case_id) => t.cfa_case_empty(case_id).to_string(),
         None => t.cfa_empty().to_owned(),
@@ -91,7 +97,7 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
             <Stat label={t.cfa_metrics_overdue()} value={m.overdue_count} note="" tone={StatTone::Neutral} />
             <Stat
                 label={t.cfa_metrics_time_to_triage()}
-                value={duration(t, m.median_time_to_triage_ms)}
+                value={html! { <StatValue value={&triage} /> }}
                 note=""
                 tone={StatTone::Neutral}
             />

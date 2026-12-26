@@ -1,7 +1,7 @@
 //! Seller Desk proceeds turnaround: one plain headline, the money in each state per currency, and
 //! the measurement behind a fold. A hop reads Unknown only when no attributed cents cover it.
 use corten::{i18n::Decimal, prelude::*, style::Class};
-use platform::callout::Callout;
+use platform::{callout::Callout, numeric_value::MoneyDisplay};
 
 use super::Fold;
 use crate::{
@@ -20,14 +20,14 @@ fn ratio(t: TurnaroundMsg, value: Option<f64>) -> String {
 }
 
 /// Integer cents as text, in the request's locale; the code alone when it is not a currency.
-pub fn money(t: TurnaroundMsg, cents: &str, currency: &str) -> String {
+pub fn money(t: TurnaroundMsg, cents: &str, currency: &str) -> MoneyDisplay {
     let Ok(value) = cents.trim().parse::<i128>() else {
-        return t.unknown().to_owned();
+        return MoneyDisplay::Fallback(t.unknown().to_owned());
     };
-    match corten::i18n::Currency::parse(currency.trim()) {
+    MoneyDisplay::Formatted(match corten::i18n::Currency::parse(currency.trim()) {
         Some(code) => t.money(Decimal::new(value, 2), code).to_string(),
         None => format!("{}.{:02} {}", value / 100, (value % 100).abs(), currency.trim()),
-    }
+    })
 }
 
 fn cents(value: &str) -> i128 {
@@ -82,7 +82,7 @@ fn headline(t: TurnaroundMsg, lead: Option<&TurnaroundCurrency>) -> String {
         }
         Some(median) => t.headline_known(turnaround_msg::HeadlineKnown { days: &days(median), currency }).to_string(),
         None => {
-            let waiting = money(t, &lead.waiting_cents, currency);
+            let waiting = money(t, &lead.waiting_cents, currency).into_text();
             if gross {
                 t.headline_waiting_gross(turnaround_msg::HeadlineWaitingGross { waiting: &waiting, currency }).to_string()
             } else {
@@ -163,7 +163,9 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                             <dl class={Facts}>
                                 <div>
                                     <dt>{t.waiting()}</dt>
-                                    <dd data-turnaround="waiting">{money(t, &report.waiting_cents, &report.currency_code)}</dd>
+                                    <dd data-turnaround="waiting">
+                                        {money(t, &report.waiting_cents, &report.currency_code)}
+                                    </dd>
                                 </div>
                                 <div>
                                     <dt>{t.in_lots()}</dt>
@@ -222,7 +224,9 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                     if cents(&report.untimed_cents) > 0 {
                                         <div>
                                             <dt>{t.untimed()}</dt>
-                                            <dd>{money(t, &report.untimed_cents, &report.currency_code)}</dd>
+                                            <dd>
+                                                {money(t, &report.untimed_cents, &report.currency_code)}
+                                            </dd>
                                         </div>
                                     }
                                 </dl>

@@ -17,7 +17,10 @@ use corten::{
     i18n::Currency,
     prelude::*,
 };
-use platform::ui::button::{Button, ButtonSize, ButtonVariant};
+use platform::{
+    numeric_value::MoneyDisplay,
+    ui::button::{Button, ButtonSize, ButtonVariant},
+};
 use serde::Deserialize;
 
 const API: &str = "/api/inventory/switching-tools";
@@ -359,13 +362,13 @@ fn variant(t: Pilot, row: &Difference) -> String {
     });
     row.options.iter().map(String::as_str).chain(language).collect::<Vec<_>>().join(" · ")
 }
-fn price(t: Pilot, row: &Difference) -> String {
+fn price(t: Pilot, row: &Difference) -> MoneyDisplay {
     match (row.price.as_deref().and_then(platform::money::decimal), row.currency.as_deref().and_then(Currency::parse)) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
+        (Some(amount), Some(currency)) => t.money(amount, currency).to_string().into(),
         (Some(_), None) => {
-            format!("{} {}", row.price.as_deref().unwrap_or_default(), row.currency.as_deref().unwrap_or_default())
+            format!("{} {}", row.price.as_deref().unwrap_or_default(), row.currency.as_deref().unwrap_or_default()).into()
         }
-        _ => t.ledger_unpriced().to_owned(),
+        _ => MoneyDisplay::Fallback(t.ledger_unpriced().to_owned()),
     }
 }
 

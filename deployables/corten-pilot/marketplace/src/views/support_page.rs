@@ -14,6 +14,7 @@ use corten_ui::RequiredWhen;
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
+    numeric_value::NumericValue,
     ui::badge::{Badge, BadgeEmphasis},
 };
 
@@ -344,7 +345,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                     if let Some(refund) = &resolution.refund_amount {
                         <div>
                             <dt>{t.page_resolution_refund_amount()}</dt>
-                            <dd>{usd(t, refund)}</dd>
+                            <dd><NumericValue value={&usd(t, refund)} /></dd>
                         </div>
                         <div>
                             <dt>{t.page_resolution_refund_progress()}</dt>
@@ -500,7 +501,7 @@ fn OfferDecision<'a>(t: SupportMsg, screen: &'a SupportScreen, offer: &'a Suppor
                     <dt>{t.page_offer_amount()}</dt>
                     <dd>
                         match &offer.refund_amount {
-                            Some(amount) => { {usd(t, amount)} }
+                            Some(amount) => { <NumericValue value={&usd(t, amount)} /> }
                             None => { {t.page_not_applicable()} }
                         }
                     </dd>
