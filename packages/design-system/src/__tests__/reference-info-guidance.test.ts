@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -24,35 +24,6 @@ function readRepoFile(path: string) {
   return readFileSync(resolve(repositoryRoot(), path), "utf8");
 }
 
-function designSystemImports(source: string) {
-  return [...source.matchAll(/import\s*{([\s\S]*?)}\s*from\s*["']@chase-sets\/design-system["'];/g)]
-    .map((match) => match[0] ?? "")
-    .join("\n");
-}
-
-function scanFiles(directory: string): string[] {
-  return readdirSync(resolve(repositoryRoot(), directory), { withFileTypes: true }).flatMap((entry) => {
-    if (entry.name === "node_modules" || entry.name === "dist" || entry.name === "__tests__") {
-      return [];
-    }
-
-    const entryPath = `${directory}/${entry.name}`;
-
-    if (entry.isDirectory()) {
-      return scanFiles(entryPath);
-    }
-
-    return [".ts", ".tsx"].some((extension) => entry.name.endsWith(extension)) ? [entryPath] : [];
-  });
-}
-
-function discoverDesignSystemSymbolImports(scope: string, symbols: readonly string[]) {
-  const files = scanFiles(scope);
-  return Object.fromEntries(
-    symbols.map((symbol) => [symbol, files.filter((file) => designSystemImports(readRepoFile(file)).includes(symbol))]),
-  ) as Record<string, string[]>;
-}
-
 const referenceInfoGuidance = readPackageFile("REFERENCE_INFO.md");
 const readme = readPackageFile("README.md");
 const progressiveDisclosure = readPackageFile("PROGRESSIVE_DISCLOSURE.md");
@@ -60,13 +31,6 @@ const panelInteractions = readPackageFile("PANEL_INTERACTIONS.md");
 const marketplaceSystem = readPackageFile("MARKETPLACE_SYSTEM.md");
 const feedbackExports = readPackageFile("src/components/feedback/index.ts");
 const docsIndex = readRepoFile("docs/README.md");
-
-const standardizedReferenceInfoSurfaces = [
-  {
-    name: "Checkout Sell List terms",
-    scope: "bounded-contexts/checkout/features/sell-list/ui",
-  },
-];
 
 describe("Reference Info guidance", () => {
   it("documents Reference Info as the canonical popup primitive", () => {
@@ -95,44 +59,5 @@ describe("Reference Info guidance", () => {
     }
 
     expect(docsIndex).toContain("[Reference Info Popup](../packages/design-system/REFERENCE_INFO.md)");
-  });
-
-  // The Catalog admin's reference data left with admin-web; the Corten admin draws its own reference details.
-  it("keeps current marketplace reference details on the shared primitive", () => {
-    for (const surface of standardizedReferenceInfoSurfaces) {
-      const symbolFiles = discoverDesignSystemSymbolImports(surface.scope, [
-        "ReferenceInfoDialog",
-        "ReferenceInfoTrigger",
-      ]);
-      const discoveredFiles = [...new Set(Object.values(symbolFiles).flat())];
-
-      expect(
-        symbolFiles.ReferenceInfoDialog,
-        `${surface.name} should import the shared dialog primitive in scope`,
-      ).not.toHaveLength(0);
-      expect(
-        symbolFiles.ReferenceInfoTrigger,
-        `${surface.name} should import the shared trigger primitive in scope`,
-      ).not.toHaveLength(0);
-
-      for (const file of discoveredFiles) {
-        const imports = designSystemImports(readRepoFile(file));
-        expect(imports, `${surface.name} should use the design-system import boundary in ${file}`).toContain(
-          "@chase-sets/design-system",
-        );
-        expect(
-          imports,
-          `${surface.name} should not import Popover for structured reference detail in ${file}`,
-        ).not.toMatch(/\bPopover\b/);
-        expect(
-          imports,
-          `${surface.name} should not import Tooltip for structured reference detail in ${file}`,
-        ).not.toMatch(/\bTooltip\b/);
-      }
-
-      expect(discoveredFiles, `${surface.name} should discover scoped Reference Info files`).toEqual(
-        [...discoveredFiles].sort(),
-      );
-    }
   });
 });

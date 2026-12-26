@@ -76,8 +76,8 @@ export default {
       },
       routes: {},
       paths: [
-        "bounded-contexts/checkout/features/sessions/ui/checkout-start",
-        "bounded-contexts/checkout/support/route-support/buy-checkout-readiness/",
+        "deployables/corten-pilot/marketplace/src/checkout_start.rs",
+        "deployables/corten-pilot/marketplace/src/views/checkout_start_page.",
       ],
     },
     {
