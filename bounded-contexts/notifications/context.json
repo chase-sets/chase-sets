@@ -275,7 +275,6 @@
         "authoritativeResponse": "Read-state commands return the same-context feed snapshot and unread count after the write commits; preference commands return the saved Notification Preference item for the account and key that was just written.",
         "tests": [
           "bounded-contexts/notifications/features/notification-center/api/api.test.ts proves mark-read, mark-all-read, and preference writes return committed snapshots.",
-          "bounded-contexts/notifications/features/notification-center/api/client.test.ts proves the API client exposes the mutation snapshots to UI callers.",
           "deployables/corten-pilot/marketplace/src/tests.rs mark_read_draws_the_feed_the_api_answered_with_and_without_a_script_redirects_to_it and a_channels_switch_turns_it_the_other_way_and_draws_the_switch_the_api_answered_with prove the Corten marketplace's notification center draws the feed or switch each write answered with, and keeps the current feed with a refusal when a write fails."
         ]
       }

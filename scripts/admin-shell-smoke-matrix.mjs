@@ -179,7 +179,7 @@ export const ADMIN_WEB_API_DEPENDENCIES = [
     callerType: "server-loader/action",
     sourceFile: "deployables/corten-pilot/admin/src/support/requests.rs",
     apiPath: "/api/marketplace/support-requests/ops",
-    sourceEvidence: ['"/api/marketplace/support-requests"', "support-requests/ops"],
+    sourceEvidence: ['"/api/marketplace/support-requests"', "{BASE}/ops"],
     contract: "internal-origin server call",
     localProxyPrefix: "/api/marketplace",
     smokeCoverageId: "SMOKE-API-MARKETPLACE-SUPPORT-REQUESTS",
