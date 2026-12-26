@@ -633,7 +633,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   for (const [session, note, words] of [
     ["away_offers", "Your offers are hidden", "They come back on Nov 9, 2026"],
     ["away_both", "Your listings and offers are hidden", "You planned to be back on Nov 12, 2026."],
-    ["away_planned", "Time away is scheduled", "until you end your time away. Reason: Travel."],
+    ["away_planned", "Time away is scheduled", "Hidden from Dec 1, 2026"],
   ]) {
     await account(session);
     await visit(page, "/account/listings");
