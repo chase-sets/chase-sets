@@ -1,6 +1,10 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { ChannelCredentialEnvelope, ChannelOAuthTokenSet } from "../../credentials/domain/contracts";
+import {
+  isDamagedCredential,
+  type ChannelCredentialEnvelope,
+  type ChannelOAuthTokenSet,
+} from "../../credentials/domain/contracts";
 import type { ChannelEnvironment } from "../../connections/domain/contracts";
 import type { ChannelHealthObservation, ConnectionHealthServices } from "../../connection-health/domain/contracts";
 import { healthDigest } from "../../connection-health/domain/identity";
@@ -100,7 +104,7 @@ export function createEbayCredentialRefresh(deps: {
   async function initialize(
     db: PgQueryable,
     envelope: ChannelCredentialEnvelope,
-    tokens: ChannelOAuthTokenSet,
+    tokens: ChannelOAuthTokenSet | null,
     context: EventStoreContext,
   ) {
     const admitted = await scheduleCredentialRefresh(db, envelope, tokens, context, deps.now());
@@ -133,26 +137,35 @@ export function createEbayCredentialRefresh(deps: {
     );
     return missing.rows;
   }
+  /** The seller is asked to renew access, so the job itself has not failed. An operator still sees it here. */
+  function reportDamage(connectionId: string) {
+    console.warn("[channels] a stored eBay credential is damaged; the seller must renew access", { connectionId });
+  }
   /** Schedules one from encrypted custody, under the physical seller-binding fence, without resetting a retained cycle. */
   async function seed(row: UnscheduledCredential) {
+    const target = { accountId: row.account_id, connectionId: row.connection_id };
+    const generation = Number(row.token_generation);
+    const admit = async (db: PgQueryable, envelope: ChannelCredentialEnvelope, tokens: ChannelOAuthTokenSet | null) => {
+      const existing = await db.query("SELECT 1 FROM channels_ebay_credential_refresh WHERE connection_id=$1", [
+        row.connection_id,
+      ]);
+      if (existing.rows.length) return false;
+      await initialize(db, envelope, tokens, {
+        tenantId: row.tenant_id,
+        audit: { performedByUserId: "usr_channels_worker", forAccountId: row.for_account_id },
+      });
+      return true;
+    };
     try {
-      await withPgTransaction(deps.db, (db) =>
-        deps.current(
-          { accountId: row.account_id, connectionId: row.connection_id },
-          Number(row.token_generation),
-          async (db, envelope, tokens) => {
-            const existing = await db.query("SELECT 1 FROM channels_ebay_credential_refresh WHERE connection_id=$1", [
-              row.connection_id,
-            ]);
-            if (!existing.rows.length)
-              await initialize(db, envelope, tokens, {
-                tenantId: row.tenant_id,
-                audit: { performedByUserId: "usr_channels_worker", forAccountId: row.for_account_id },
-              });
-          },
-          db,
-        ),
-      );
+      try {
+        await withPgTransaction(deps.db, (db) => deps.current(target, generation, admit, db));
+      } catch (error) {
+        if (!isDamagedCredential(error)) throw error;
+        const settled = await withPgTransaction(deps.db, (db) =>
+          deps.currentEnvelope(target, generation, (db, envelope) => admit(db, envelope, null), db),
+        );
+        if (settled) reportDamage(row.connection_id);
+      }
     } catch (error) {
       // Refused seed admission has rolled back. Leave it missing for a later sweep/resume.
       if (error instanceof RefreshHealthRefused) return;
@@ -164,7 +177,7 @@ export function createEbayCredentialRefresh(deps: {
     claim: schedule.claim,
     async process(claim: RefreshClaim) {
       if (!deps.provider) return false;
-      let retained: ChannelOAuthTokenSet | null;
+      let retained: ChannelOAuthTokenSet | "damaged" | null;
       try {
         retained = await deps.current(
           { accountId: claim.account_id, connectionId: claim.connection_id },
@@ -180,18 +193,24 @@ export function createEbayCredentialRefresh(deps: {
         );
       } catch (error) {
         if (error instanceof EbayConnectionError && error.code === "stale-authorization") return false;
-        // eBay was not asked, so this says nothing about the seller's grant. The claim keeps its attempt.
-        throw error;
+        if (isDamagedCredential(error)) retained = "damaged";
+        else {
+          // eBay was not asked, so this says nothing about the seller's grant. The claim keeps its attempt.
+          throw error;
+        }
       }
       if (!retained) return false;
       let result: { tokens: ChannelOAuthTokenSet } | { terminal: boolean };
       try {
-        result = { tokens: await deps.provider.refresh(retained, AbortSignal.timeout(20000)) };
+        result =
+          retained === "damaged"
+            ? { terminal: true }
+            : { tokens: await deps.provider.refresh(retained, AbortSignal.timeout(20000)) };
       } catch (error) {
         result = { terminal: deps.classifyFailure?.(error) === "terminal" };
       }
       try {
-        return await withPgTransaction(deps.db, async (db) =>
+        const settled = await withPgTransaction(deps.db, async (db) =>
           deps.currentEnvelope(
             { accountId: claim.account_id, connectionId: claim.connection_id },
             Number(claim.token_generation),
@@ -210,6 +229,8 @@ export function createEbayCredentialRefresh(deps: {
             db,
           ),
         );
+        if (settled && retained === "damaged") reportDamage(claim.connection_id);
+        return settled;
       } catch (error) {
         // A refused observation rolls back custody, journal and schedule together. Keep the
         // leased attempt/cycle for recovery, including when pause races the provider response.

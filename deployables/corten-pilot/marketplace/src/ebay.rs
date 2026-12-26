@@ -463,6 +463,8 @@ pub struct EbayScreen {
     pub publication: bool,
     /// eBay is configured here, so consent can be given (again).
     pub authorization_available: bool,
+    /// Channels stopped renewing the connection's access.
+    pub renewal_needed: bool,
     /// Seller setup, for a connection pending setup or connected where eBay is configured.
     pub setup: Option<SetupScreen>,
     /// What the connection's eBay orders show, for a seller who may see orders.
@@ -475,6 +477,12 @@ impl EbayScreen {
     /// A connection that can still be authorized again or disconnected.
     pub fn live(&self) -> Option<&str> {
         self.connection_id.as_deref().filter(|_| self.state != EbayState::Disconnected)
+    }
+
+    /// The live connection whose access only the seller can renew, unless its sales already ask.
+    pub fn to_renew(&self) -> Option<&str> {
+        let asked = self.sales.as_ref().is_some_and(EbaySalesScreen::needs_access);
+        self.live().filter(|_| self.renewal_needed && self.authorization_available && !asked)
     }
 }
 
@@ -493,6 +501,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
         _ => EbayState::Consent,
     };
     let mut authorization_available = true;
+    let mut renewal_needed = false;
     let mut environment = None;
     let mut sales = None;
     if let Some(id) = place.connection_id() {
@@ -502,6 +511,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
             Err(error) => return read_error(error),
         };
         authorization_available = connection.authorization_available;
+        renewal_needed = connection.renewal_needed;
         sales = EbaySalesScreen::of(viewer, id, &connection, drawn.sales_failed);
         environment = connection.environment;
         state = match EbayState::of(&connection.status) {
@@ -559,6 +569,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
         connection_id: place.connection_id().map(str::to_owned),
         publication: place.publication(),
         authorization_available,
+        renewal_needed,
         setup,
         sales,
         matches,

@@ -407,6 +407,10 @@
     "see_listings": "See your listings",
     "more_hint": "Added stock or fixed something? Work out prices for what isn’t for sale yet."
   },
+  "ebay_access": {
+    "title": "Chase Sets needs access to your eBay account again",
+    "why": "We can’t keep our access going without you. Until you renew it, your eBay listings and orders may stop updating."
+  },
   "ebay_new": {
     "title": "List on eBay",
     "intro": "Put cards you already sell here on eBay too. Chase Sets creates each listing from your photos, price and condition, then keeps its price and quantity up to date.",

@@ -3736,7 +3736,7 @@ export const englishTranslations = {
   "channels.attention.ordersOverflow": "Order issues needing attention: more than {orderCount}.",
   "channels.attention.orderUnmapped": "An order item could not be matched to inventory.",
   "channels.attention.reason.connector-liveness": "Connector not responding",
-  "channels.attention.reason.credential": "Credentials",
+  "channels.attention.reason.credential": "eBay access",
   "channels.attention.reason.drift": "Inventory check",
   "channels.attention.reason.polling": "Channel polling",
   "channels.attention.reason.provider-availability": "Channel availability",

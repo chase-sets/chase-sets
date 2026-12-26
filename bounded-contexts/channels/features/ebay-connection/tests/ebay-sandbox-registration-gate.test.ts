@@ -41,10 +41,15 @@ describe("ebay-sandbox-registration-gate", () => {
         environment: "sandbox",
         capabilities: ["connection", "sellerSetup"],
         remoteRevocation: null,
+        renewalNeeded: true,
       });
       const existing = await app.request("/ebay/connections/synthetic-connection");
       expect(existing.status).toBe(200);
-      expect(await existing.json()).toMatchObject({ status: "pending-setup", authorizationAvailable: enabled });
+      expect(await existing.json()).toMatchObject({
+        status: "pending-setup",
+        authorizationAvailable: enabled,
+        renewalNeeded: true,
+      });
       expect(detail).toHaveBeenCalledWith({ accountId: "acc_owner", connectionId: "synthetic-connection" });
       if (!enabled) {
         expect((await app.request("/ebay/consent")).status).toBe(404);
