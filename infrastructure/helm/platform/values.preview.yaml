@@ -9,6 +9,20 @@ components:
         memory: "1408Mi"
       limits:
         memory: "1408Mi"
+    nativeHost:
+      enabled: true
+      command: "/usr/local/bin/chase-sets-platform-api"
+      upstreamPort: 8081
+      drainDelaySeconds: 5
+      upstreamDrainDelaySeconds: 10
+      resources:
+        requests:
+          cpu: "25m"
+          memory: "32Mi"
+        limits:
+          cpu: "1"
+          memory: "128Mi"
+    terminationGracePeriodSeconds: 60
   platform-worker:
     resources:
       requests:

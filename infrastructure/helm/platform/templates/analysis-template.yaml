@@ -1,5 +1,7 @@
 {{- range $name, $component := .Values.components }}
 {{- if and $component.enabled (eq $component.kind "service") $component.rollout $component.rollout.enabled }}
+{{- /* A native host answers /health itself; the relayed /api/health asks the component behind it. */ -}}
+{{- $native := and $component.nativeHost $component.nativeHost.enabled }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
@@ -18,7 +20,7 @@ spec:
       failureCondition: result.ok != true
       provider:
         web:
-          url: {{ printf "http://%s.%s.svc.cluster.local:%v%s" (include "chase-sets-platform.canaryServiceName" (dict "root" $ "name" $name)) $.Release.Namespace $component.service.port $component.rollout.analysis.path | quote }}
+          url: {{ printf "http://%s.%s.svc.cluster.local:%v%s" (include "chase-sets-platform.canaryServiceName" (dict "root" $ "name" $name)) $.Release.Namespace $component.service.port (ternary (printf "/api%s" $component.rollout.analysis.path) $component.rollout.analysis.path (default false $native)) | quote }}
           timeoutSeconds: {{ $component.rollout.analysis.timeoutSeconds }}
 {{- end }}
 {{- end }}

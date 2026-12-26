@@ -109,12 +109,15 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- $root := .root -}}
 {{- $envOverrides := default dict $root.Values.global.envOverrides -}}
 {{- $componentEnvOverrides := default dict .component.envOverrides -}}
+{{- $nativeHost := default dict .component.nativeHost -}}
 {{- range .component.env }}
 - name: {{ .name | quote }}
   {{- if eq .name "CHASE_SETS_DEPLOYMENT_INSTANCE" }}
   value: {{ list "support-deployment-instance/v1" $root.Release.Namespace $root.Release.Name | toJson | quote }}
   {{- else if eq .name "CHASE_SETS_IMPLEMENTATION_SHA" }}
   value: {{ $root.Values.global.image.tag | quote }}
+  {{- else if and (eq .name "PORT") $nativeHost.enabled }}
+  value: {{ int $nativeHost.upstreamPort | quote }}
   {{- else if .secret }}
   valueFrom:
     secretKeyRef:
@@ -248,6 +251,25 @@ affinity:
 */ -}}
 {{- $previewPostgresCa := and $root.Values.previewPostgres.enabled (eq .name "platform-worker") -}}
 {{- $isQuiesceJob := and (eq $component.kind "job") $component.job.quiesce.enabled -}}
+{{- /*
+  With nativeHost.enabled, a service's pod also runs that service's Rust host. It takes the
+  component's port, answers what it owns and relays the rest over loopback to the component's
+  own container, which moves to nativeHost.upstreamPort and keeps its name and its probes. The
+  pod is ready only when both are.
+*/ -}}
+{{- $nativeHost := default dict $component.nativeHost -}}
+{{- if $nativeHost.enabled -}}
+{{- if or (ne $component.kind "service") (hasKey $component "image") (not $component.port) (not $nativeHost.upstreamPort) (eq (int $component.port) (int $nativeHost.upstreamPort)) -}}
+{{- fail "nativeHost requires a service on the platform image and an upstreamPort other than its port" -}}
+{{- end -}}
+{{- if not (hasKey $component "terminationGracePeriodSeconds") -}}
+{{- fail "nativeHost requires terminationGracePeriodSeconds, which must cover its drain delays" -}}
+{{- end -}}
+{{- if le (int $nativeHost.upstreamDrainDelaySeconds) (int $nativeHost.drainDelaySeconds) -}}
+{{- fail "nativeHost.upstreamDrainDelaySeconds must be longer than nativeHost.drainDelaySeconds" -}}
+{{- end -}}
+{{- end -}}
+{{- $portName := ternary "upstream" "http" (default false $nativeHost.enabled) -}}
 {{- if and (hasKey $component "useImageDefaultCommand") (not (kindIs "bool" $component.useImageDefaultCommand)) -}}
 {{- fail "useImageDefaultCommand must be a boolean" -}}
 {{- end -}}
@@ -311,8 +333,8 @@ containers:
     {{- end }}
     {{- if $component.port }}
     ports:
-      - name: http
-        containerPort: {{ $component.port }}
+      - name: {{ $portName }}
+        containerPort: {{ ternary $nativeHost.upstreamPort $component.port (default false $nativeHost.enabled) }}
         protocol: TCP
     {{- end }}
     env:
@@ -351,7 +373,7 @@ containers:
     readinessProbe:
       httpGet:
         path: {{ $component.healthPath | quote }}
-        port: http
+        port: {{ $portName }}
       {{- with $component.readinessProbe }}
 {{ toYaml . | nindent 6 }}
       {{- end }}
@@ -359,22 +381,65 @@ containers:
     startupProbe:
       httpGet:
         path: {{ $component.startupPath | quote }}
-        port: http
+        port: {{ $portName }}
       periodSeconds: 10
       failureThreshold: 30
     {{- end }}
     livenessProbe:
       httpGet:
         path: {{ default $component.healthPath $component.livenessPath | quote }}
-        port: http
+        port: {{ $portName }}
       {{- with $component.livenessProbe }}
 {{ toYaml . | nindent 6 }}
       {{- end }}
+    {{- end }}
+    {{- if $nativeHost.enabled }}
+    {{- /*
+      Both containers are told to stop at once. This one waits until the native host has stopped
+      taking requests, so nothing it accepted is relayed to a closed port.
+    */}}
+    lifecycle:
+      preStop:
+        exec:
+          command: ["sleep", {{ int $nativeHost.upstreamDrainDelaySeconds | quote }}]
     {{- end }}
     {{- with $component.resources }}
     resources:
 {{ toYaml . | nindent 6 }}
     {{- end }}
+{{- if $nativeHost.enabled }}
+  - name: {{ printf "%s-native" .name | quote }}
+    image: {{ include "chase-sets-platform.image" $root | quote }}
+    imagePullPolicy: {{ $root.Values.global.image.pullPolicy | quote }}
+    command: [{{ required "nativeHost.command is required" $nativeHost.command | quote }}]
+    ports:
+      - name: http
+        containerPort: {{ $component.port }}
+        protocol: TCP
+    env:
+      - name: "PORT"
+        value: {{ int $component.port | quote }}
+      - name: "PLATFORM_API_UPSTREAM"
+        value: {{ printf "http://127.0.0.1:%d" (int $nativeHost.upstreamPort) | quote }}
+    readinessProbe:
+      httpGet:
+        path: "/health/ready"
+        port: http
+    livenessProbe:
+      httpGet:
+        path: "/health/live"
+        port: http
+      {{- with $component.livenessProbe }}
+{{ toYaml . | nindent 6 }}
+      {{- end }}
+    {{- /* Requests still arrive while the Service forgets this pod. */}}
+    lifecycle:
+      preStop:
+        exec:
+          command: ["sleep", {{ int $nativeHost.drainDelaySeconds | quote }}]
+    resources:
+{{ toYaml (required "nativeHost.resources is required" $nativeHost.resources) | nindent 6 }}
+{{- end }}
 {{- if or $managedPostgresCa $previewPostgresCa }}
 volumes:
   {{- if $managedPostgresCa }}
