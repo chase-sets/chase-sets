@@ -949,6 +949,42 @@ function applyRestorePointKeyStepMoves(record) {
   return { ...record, stepAnchor: `${named[1]}${position + 1}` };
 }
 
+// The account-cart canary and its evidence upload leave the staging deploy with their grants. Later named steps move up
+// two positions and later uploads one occurrence.
+function removeAccountCartCanary(grants) {
+  const upload = "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a";
+  const removedSteps = ["name:Staging account-cart freshness canary#49", `${upload}#6`];
+  const inJob = (record) => record.file === workflowPath && record.jobId === "deploy-staging";
+  const removed = (record) => inJob(record) && removedSteps.includes(record.stepAnchor);
+  expect(multiset(grants.filter(removed))).toEqual(
+    multiset(
+      removedSteps.flatMap((stepAnchor) =>
+        ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map((secretName) => ({
+          file: workflowPath,
+          jobId: "deploy-staging",
+          stepAnchor,
+          secretName,
+          purpose: "terraform-infra",
+        })),
+      ),
+    ),
+  );
+  return grants
+    .filter((record) => !removed(record))
+    .map((record) => {
+      if (!inJob(record)) return record;
+      const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+      if (named) {
+        const position = Number(named[2]);
+        return position > 50 ? { ...record, stepAnchor: `${named[1]}${position - 2}` } : record;
+      }
+      const occurrence = record.stepAnchor.startsWith(`${upload}#`)
+        ? Number(record.stepAnchor.slice(upload.length + 1))
+        : 0;
+      return occurrence > 6 ? { ...record, stepAnchor: `${upload}#${occurrence - 1}` } : record;
+    });
+}
+
 // These jobs ask DigitalOcean for the staging cluster instead of reading Terraform state, so only the lookup and the
 // steps in `keeps` still receive a provider credential. A job without listed moves drops Terraform before its first
 // named step here, so each of them moves up one.
@@ -1642,7 +1678,9 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = applyStagingClusterLookups(applyErroredStateStorage(removeDeploymentBuilders(expected.grants)))
+    expected.grants = applyStagingClusterLookups(
+      removeAccountCartCanary(applyErroredStateStorage(removeDeploymentBuilders(expected.grants))),
+    )
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors)
       .map(applyRestorePointKeyStepMoves);
