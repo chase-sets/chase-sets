@@ -36,7 +36,7 @@ import {
   requiresBoundGuestContact,
   submitPurchaseIntentThroughMarketplace,
 } from "../../../support/request-support/checkout-confirmation";
-import { readCheckoutFulfillmentPreview } from "../domain/fulfillment-preview";
+import type { CheckoutFulfillmentPreview } from "../domain/fulfillment-preview";
 import { CheckoutDomainError } from "../../../support/runtime-support/common";
 import {
   assertNoUnsupportedCustomerEconomicsInput,
@@ -468,6 +468,7 @@ function fulfillmentPreviewRevisionRequired() {
   return new CheckoutDomainError("Fulfillment preview must include a revision.", "fulfillment_preview_required");
 }
 
+/** Records Ordering's own preview. A preview posted by the caller is never read. */
 async function recordCheckoutFulfillmentPreviewSnapshot(
   request: Request,
   services: CheckoutSessionServices,
@@ -475,23 +476,21 @@ async function recordCheckoutFulfillmentPreviewSnapshot(
   accountId: AccountId,
   context: NonNullable<CheckoutApiEnv["Variables"]["context"]>,
   options: Readonly<{
-    fulfillmentPreviewSnapshot?: unknown;
+    /** The preview this request already read from Ordering. */
+    orderingPreview?: CheckoutFulfillmentPreview | null;
     fulfillmentPreviewRevision?: string | null;
     shippingOption?: CheckoutSessionRow["shipping_option"];
     shippingAddress?: CheckoutSessionRow["shipping_address"];
   }> = {},
 ) {
-  const suppliedSnapshot = readCheckoutFulfillmentPreview(options.fulfillmentPreviewSnapshot);
-  const calculatedSnapshot =
-    suppliedSnapshot ??
+  const orderingPreview =
+    options.orderingPreview ??
     (await previewCheckoutFulfillmentThroughOrdering(request, session, {
       shippingOption: options.shippingOption,
       shippingAddress: options.shippingAddress,
     }));
-  // A blank caller revision falls back to the server-calculated revision, never to a caller-supplied snapshot's.
   const fulfillmentPreviewRevision =
-    options.fulfillmentPreviewRevision?.trim() ||
-    (suppliedSnapshot ? "" : String(calculatedSnapshot?.revision ?? "").trim());
+    options.fulfillmentPreviewRevision?.trim() || String(orderingPreview?.revision ?? "").trim();
 
   if (!fulfillmentPreviewRevision) {
     throw fulfillmentPreviewRevisionRequired();
@@ -502,7 +501,7 @@ async function recordCheckoutFulfillmentPreviewSnapshot(
       sessionId: session.session_id,
       accountId,
       fulfillmentPreviewRevision,
-      fulfillmentPreviewSnapshot: calculatedSnapshot,
+      fulfillmentPreviewSnapshot: orderingPreview,
     },
     context,
   );
@@ -1046,13 +1045,12 @@ export function createAccountCheckoutSessionRoutes(
         );
       }
 
-      const suppliedPreview = body.fulfillmentPreviewSnapshot ?? body.fulfillmentPreview;
       const hasReviewInput = "shippingOption" in body || "shippingAddress" in body;
       if (!fulfillmentPreviewRevision && !hasReviewInput) {
         throw fulfillmentPreviewRevisionRequired();
       }
       const result =
-        fulfillmentPreviewRevision && !suppliedPreview && !hasReviewInput
+        fulfillmentPreviewRevision && !hasReviewInput
           ? await services.recordFulfillmentPreview(
               {
                 sessionId,
@@ -1069,7 +1067,6 @@ export function createAccountCheckoutSessionRoutes(
               context,
               {
                 fulfillmentPreviewRevision,
-                fulfillmentPreviewSnapshot: suppliedPreview,
                 shippingOption: normalizePreviewShippingOption(body.shippingOption, session.shipping_option),
                 shippingAddress:
                   "shippingAddress" in body
@@ -1521,7 +1518,7 @@ export function createAccountCheckoutSessionRoutes(
             reservingSession,
             access.actor.accountId as AccountId,
             context,
-            { fulfillmentPreviewSnapshot: nextPreview, fulfillmentPreviewRevision: nextPreview?.revision },
+            { orderingPreview: nextPreview },
           );
           writeSources.push(previewResult);
           const preview = previewResult.session.fulfillment_preview_snapshot;
