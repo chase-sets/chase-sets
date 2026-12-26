@@ -718,11 +718,15 @@ fn identity_api(method: &Method, rest: &str, body: &str) -> Response {
         };
     }
     match rest {
-        "access-hub/accounts/acc_1" | "access-hub/accounts/acc_closed" => {
+        "access-hub/accounts/acc_1" | "access-hub/accounts/acc_closed" | "access-hub/accounts/acc_closed_trusted" => {
             let mut shown = account("acc_1", "active");
             if rest.ends_with("acc_closed") {
                 shown = account("acc_closed", "closed");
                 shown["badges"] = json!(["founding-account", "manual-payout-review"]);
+            }
+            if rest.ends_with("acc_closed_trusted") {
+                shown = account("acc_closed_trusted", "closed");
+                shown["badges"] = json!(["trusted-seller"]);
             }
             let mut user = user.clone();
             user["contact_methods"] =
@@ -6921,6 +6925,10 @@ async fn an_accounts_workspace_offers_only_the_badge_an_admin_can_change() {
     let (_, _, html) = pilot.send(get("/access/accounts/acc_closed", Some("access-admin"))).await;
     assert!(html.contains("Manual Payout Review"), "a badge from before is still named: {html}");
     assert_eq!(offered(&html), 0, "a closed account can be given no badge: {html}");
+    let (_, _, html) = pilot.send(get("/access/accounts/acc_closed_trusted", Some("access-admin"))).await;
+    assert!(html.contains("Remove Trusted Seller badge"), "a closed account's badge can be taken away: {html}");
+    assert_eq!(offered(&html), 1, "{html}");
+    assert!(!html.contains(r#"value="assign-account-badge""#), "{html}");
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-staff"))).await;
     assert_eq!(offered(&html), 0, "only a platform admin changes badges: {html}");
 
@@ -6939,6 +6947,33 @@ async fn an_accounts_workspace_offers_only_the_badge_an_admin_can_change() {
     let writes: Vec<Call> = pilot.calls_to("/api/identity/").into_iter().filter(|c| c.method != Method::GET).collect();
     assert_eq!(writes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["/api/identity/accounts/acc_1/badges"]);
     assert_eq!(serde_json::from_str::<Value>(&writes[0].body).unwrap(), json!({ "badgeKey": "trusted-seller" }));
+}
+
+/// Each action that takes something away is sent only from the dialog that asks first.
+#[tokio::test]
+async fn what_takes_access_away_is_only_sent_from_its_confirm_dialog() {
+    let pilot = Pilot::new().await;
+    for (place, intents) in [
+        ("", &["suspend", "close"][..]),
+        ("?tab=team&user=usr_2", &["suspend-user", "revoke-membership", "cancel-invitation"][..]),
+        ("?tab=api-access", &["revoke-api-key"][..]),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/access/accounts/acc_1{place}"), Some("access-admin"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        for intent in intents {
+            let sent = format!(r#"value="{intent}""#);
+            let opens = format!(r#"id="account-hub-{intent}-"#);
+            let asked: usize = html
+                .split("<dialog")
+                .skip(1)
+                .filter_map(|rest| rest.split("</dialog>").next())
+                .filter(|dialog| dialog.contains(&opens))
+                .map(|dialog| dialog.matches(&sent).count())
+                .sum();
+            assert!(asked > 0, "{intent} asks first: {html}");
+            assert_eq!(html.matches(&sent).count(), asked, "{intent} is sent from nowhere else: {html}");
+        }
+    }
 }
 
 /// Closing an account first says what it still has to ship, for a viewer who may close it. The

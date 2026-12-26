@@ -110,126 +110,10 @@ const discoveryImagePublisherDelta = [
     purpose: "digitalocean-ops",
   },
 ];
-// The read-only Discovery category decode census exports only the Catalog database URL, behind its confirmation job.
-const discoveryCategoryDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-category-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery alert-page decode census exports only the Discovery database URL, behind its confirmation job.
-const discoveryAlertPageDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-alert-page-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery feed-row decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
-const discoveryFeedRowDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-feed-row-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery alert notification decode census exports only the Marketplace database URL, behind its confirmation job.
-const discoveryAlertNotificationDecodeCensusDelta = [
-  "DIGITALOCEAN_ACCESS_TOKEN",
-  "SPACES_ACCESS_ID",
-  "SPACES_SECRET_KEY",
-].map((secretName) => ({
-  file: ".github/workflows/discovery-alert-notification-decode-census.yml",
-  jobId: "census",
-  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-  secretName,
-  purpose: "managed-postgres-boundary",
-}));
-// The read-only support affected-line decode census exports only the Ordering and Payments database URLs, behind its confirmation job.
-const supportAffectedLineDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/support-affected-line-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only platform policy decode census exports only the ten policy-adopting context database URLs, behind its confirmation job.
-const platformPolicyDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/platform-policy-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery market decode census exports only the six market source context database URLs, behind its confirmation job.
-const discoveryMarketDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-market-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery item-detail decode census exports only the Catalog and Discovery database URLs, behind its confirmation job.
-const discoveryItemDetailDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-item-detail-decode-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Inventory channel allocation decode census exports only the Inventory database URL, behind its confirmation job.
-const inventoryChannelAllocationDecodeCensusDelta = [
-  "DIGITALOCEAN_ACCESS_TOKEN",
-  "SPACES_ACCESS_ID",
-  "SPACES_SECRET_KEY",
-].map((secretName) => ({
-  file: ".github/workflows/inventory-channel-allocation-decode-census.yml",
-  jobId: "census",
-  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-  secretName,
-  purpose: "managed-postgres-boundary",
-}));
 // The read-only native group census exports only the context database URLs its planned groups read, behind its confirmation job.
 const nativeGroupCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
   (secretName) => ({
     file: ".github/workflows/native-group-census.yml",
-    jobId: "census",
-    stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-    secretName,
-    purpose: "managed-postgres-boundary",
-  }),
-);
-// The read-only Discovery offer-standing decode census exports only the Marketplace and Discovery database URLs, behind its confirmation job.
-const discoveryOfferStandingDecodeCensusDelta = [
-  "DIGITALOCEAN_ACCESS_TOKEN",
-  "SPACES_ACCESS_ID",
-  "SPACES_SECRET_KEY",
-].map((secretName) => ({
-  file: ".github/workflows/discovery-offer-standing-decode-census.yml",
-  jobId: "census",
-  stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
-  secretName,
-  purpose: "managed-postgres-boundary",
-}));
-// The read-only Discovery picker decode census exports only the Collections database URL, behind its confirmation job.
-const discoveryPickerDecodeCensusDelta = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map(
-  (secretName) => ({
-    file: ".github/workflows/discovery-picker-decode-census.yml",
     jobId: "census",
     stepAnchor: "uses:./.github/actions/export-managed-postgres-authority",
     secretName,
@@ -1065,6 +949,42 @@ function applyRestorePointKeyStepMoves(record) {
   return { ...record, stepAnchor: `${named[1]}${position + 1}` };
 }
 
+// The account-cart canary and its evidence upload leave the staging deploy with their grants. Later named steps move up
+// two positions and later uploads one occurrence.
+function removeAccountCartCanary(grants) {
+  const upload = "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a";
+  const removedSteps = ["name:Staging account-cart freshness canary#49", `${upload}#6`];
+  const inJob = (record) => record.file === workflowPath && record.jobId === "deploy-staging";
+  const removed = (record) => inJob(record) && removedSteps.includes(record.stepAnchor);
+  expect(multiset(grants.filter(removed))).toEqual(
+    multiset(
+      removedSteps.flatMap((stepAnchor) =>
+        ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].map((secretName) => ({
+          file: workflowPath,
+          jobId: "deploy-staging",
+          stepAnchor,
+          secretName,
+          purpose: "terraform-infra",
+        })),
+      ),
+    ),
+  );
+  return grants
+    .filter((record) => !removed(record))
+    .map((record) => {
+      if (!inJob(record)) return record;
+      const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+      if (named) {
+        const position = Number(named[2]);
+        return position > 50 ? { ...record, stepAnchor: `${named[1]}${position - 2}` } : record;
+      }
+      const occurrence = record.stepAnchor.startsWith(`${upload}#`)
+        ? Number(record.stepAnchor.slice(upload.length + 1))
+        : 0;
+      return occurrence > 6 ? { ...record, stepAnchor: `${upload}#${occurrence - 1}` } : record;
+    });
+}
+
 // These jobs ask DigitalOcean for the staging cluster instead of reading Terraform state, so only the lookup and the
 // steps in `keeps` still receive a provider credential. A job without listed moves drops Terraform before its first
 // named step here, so each of them moves up one.
@@ -1750,17 +1670,6 @@ describe("managed Postgres authority source generator", () => {
         .concat(postgresConvergencePreflightDelta)
         .concat(discoveryImagePublisherDelta)
         .map(applyKedaManagedPostgresCaStepInsertions)
-        .concat(discoveryCategoryDecodeCensusDelta)
-        .concat(discoveryPickerDecodeCensusDelta)
-        .concat(discoveryItemDetailDecodeCensusDelta)
-        .concat(inventoryChannelAllocationDecodeCensusDelta)
-        .concat(discoveryFeedRowDecodeCensusDelta)
-        .concat(discoveryAlertPageDecodeCensusDelta)
-        .concat(discoveryOfferStandingDecodeCensusDelta)
-        .concat(discoveryAlertNotificationDecodeCensusDelta)
-        .concat(supportAffectedLineDecodeCensusDelta)
-        .concat(platformPolicyDecodeCensusDelta)
-        .concat(discoveryMarketDecodeCensusDelta)
         .concat(nativeGroupCensusDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
         .concat(advisoryMarketplaceAdminFallbackDelta)
@@ -1769,7 +1678,9 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = applyStagingClusterLookups(applyErroredStateStorage(removeDeploymentBuilders(expected.grants)))
+    expected.grants = applyStagingClusterLookups(
+      removeAccountCartCanary(applyErroredStateStorage(removeDeploymentBuilders(expected.grants))),
+    )
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors)
       .map(applyRestorePointKeyStepMoves);

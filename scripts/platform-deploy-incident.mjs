@@ -169,7 +169,6 @@ export const STAGING_VERIFICATION_STEPS = Object.freeze([
   "Staging Stripe money smoke",
   "Await staging projection convergence",
   "Staging Buy Now freshness probes",
-  "Staging account-cart freshness canary",
 ]);
 
 // The jobs whose failure files an incident, in the order classifyPlatformDeployRun attributes one. The

@@ -1056,9 +1056,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // features/reconciliation/ and both persistent. The native eBay setup reconciliation runner added its
       // six source and manifest files, and the native GMV and liability reconciliation
       // runners six each. The script that seeds staging commerce after a deploy is persistent too. The
-      // restock recovery browser seed left with the React page it was for.
-      discovered: 181,
-      persistentCount: 177,
+      // native runner that compares sellers' TCGplayer listings added fourteen, all persistent.
+      // The restock recovery browser seed left with the React page it was for.
+      discovered: 195,
+      persistentCount: 191,
       ruledCount: 4,
     });
   });

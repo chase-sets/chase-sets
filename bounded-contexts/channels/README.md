@@ -174,7 +174,10 @@ pairing; registration and deployed cookie topology are not implemented by this
 shell. Chromium coverage uses only a loopback fake, not provider traffic or a
 deployed-session claim.
 Outbound sync durably orders that state for provider execution, and
-production composition profiles remain empty. The TCGplayer CSV slice
+production composition profiles remain empty. A refused change that could be
+retried is retried only while no newer change to the same listing waits;
+otherwise it ends as `superseded-by-newer-desired-state` and the newer one is
+sent. The TCGplayer CSV slice
 composes a claimed outbound reservation into one Staged Import Batch and ingests
 Live or Staged exports without making a provider call. Reconciliation compares
 complete inline channel observations with expected Link state, retains seller

@@ -699,8 +699,8 @@ pub(crate) async fn create(
         false => None,
         true => match caller.catalog_item(&draft.catalog_item_id).await {
             Ok(Some(item)) if item.status != "active" => {
-                // Said beside the item, not again at the top.
-                errors.add(f.catalog_item_id, req.t::<InventoryMsg>().list_catalog_item_not_active());
+                // Said with the refusal at the top, so not again beside the item.
+                errors.add_form(req.t::<InventoryMsg>().list_catalog_item_not_active());
                 None
             }
             Ok(Some(item)) => {

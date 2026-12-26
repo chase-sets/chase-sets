@@ -11338,19 +11338,34 @@ pub struct SettledDifferences {
     pub changed: u64,
 }
 
+/// What Channels says of a pairing. A state this page does not know fails the read, so the page
+/// says it could not be loaded and does not offer to replace it.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum PairingState {
+    #[default]
+    Unpaired,
+    /// Waiting for the extension to finish.
+    Code,
+    Expired,
+    Paired,
+}
+
 /// A connection's browser-extension pairing (`ConnectorPairingDetail`), read only by a seller with
 /// `channels.manage`. Channels decides the state; the page only draws it.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct ConnectorPairing {
-    /// `unpaired`, `code` (waiting for the extension to finish), `expired` or `paired`.
-    pub state: String,
+    pub state: PairingState,
     /// When the waiting request ends.
+    #[serde(default)]
     pub code_expires_at: Option<String>,
     /// The last time the paired extension checked in.
+    #[serde(default)]
     pub last_seen_at: Option<String>,
     /// While paired, whether who paired it is still on the seller's account (`None` otherwise, and
     /// from a Channels that does not say).
+    #[serde(default)]
     pub grantor_active: Option<bool>,
 }
 
@@ -11358,12 +11373,12 @@ impl ConnectorPairing {
     /// Paired by someone Channels says is no longer on the account: Channels gives that extension
     /// no work, so sync has stopped until someone on the account pairs again.
     pub fn orphaned(&self) -> bool {
-        self.state == "paired" && self.grantor_active == Some(false)
+        self.state == PairingState::Paired && self.grantor_active == Some(false)
     }
 
     /// Paired and working, so asking to pair again would undo it.
     pub fn holds(&self) -> bool {
-        self.state == "paired" && !self.orphaned()
+        self.state == PairingState::Paired && !self.orphaned()
     }
 }
 

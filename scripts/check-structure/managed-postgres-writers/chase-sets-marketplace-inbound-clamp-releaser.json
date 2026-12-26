@@ -1,0 +1,10 @@
+{
+  "dir": "bounded-contexts/marketplace/features/channel-inbound-clamp/api/inbound-clamp-releaser",
+  "holds": "Puts back on sale the listings an ended channel sync run still holds paused, with their capacity commitments, on a calling job's sessions of the shared runner.",
+  "manifest": "8de75f744bc9f76bea40e50d3cfdee760943b87d0c105c6bb682381593274171",
+  "consumers": {
+    "src/lib.rs": "d39c4f0602aa71b66012fb36f2c45e348dc40d76b444413e69197a5bbfe43d8e",
+    "src/postgres.rs": "b05148a4de1447d9f1065884e17a82efd28fadc3b4d30b726a54c4acd01c6ca7",
+    "src/tests.rs": "65a7efa16834d1e31d0346e69cf2dc400be9e386732fa2b945d1654df2c0d0ab"
+  }
+}

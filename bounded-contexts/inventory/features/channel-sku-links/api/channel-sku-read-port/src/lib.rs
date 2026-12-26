@@ -1,0 +1,94 @@
+//! The SKUs a seller's channel lists, as Inventory's channel SKU links keep them.
+//! `postgres::note` is `noteListedSkus`, which opens a link for each SKU that is
+//! new or says something else than before, and `postgres::decided` is
+//! `readDecidedChannelSkuProducts`, which says what each settled one is.
+//! Channels' live export job calls both. The library has no lease or checkpoint
+//! of its own.
+use chase_sets_projection_runner::js;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+#[cfg(feature = "native-postgres")]
+pub mod postgres;
+#[cfg(test)]
+mod tests;
+
+/// What an export says of a SKU, in the order its digest reads them.
+pub const FIELDS: [&str; 5] = [
+    "productLine",
+    "setName",
+    "productName",
+    "number",
+    "condition",
+];
+/// The longest of them, in UTF-16 units.
+const FIELD: usize = 256;
+
+/// One SKU an export lists, with what the export says of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    sku: String,
+    fields: [String; 5],
+}
+
+impl Listed {
+    /// None is a SKU or a field the incumbent refuses.
+    pub fn new(sku: &str, fields: [&str; 5]) -> Option<Self> {
+        let sound = is_sku(sku) && fields.iter().all(|field| js::length(field) <= FIELD);
+        sound.then(|| Self {
+            sku: sku.to_owned(),
+            fields: fields.map(|field| js::trim(field).to_owned()),
+        })
+    }
+
+    pub fn sku(&self) -> &str {
+        &self.sku
+    }
+
+    /// `channelSkuEvidenceDigest`.
+    fn digest(&self) -> String {
+        let fields = Value::from(self.fields.as_slice());
+        let digest = Sha256::digest(js::stringify(&fields));
+        digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// The row the statement that opens links reads.
+    fn row(&self) -> Value {
+        let named = FIELDS.iter().zip(&self.fields);
+        let listing: serde_json::Map<String, Value> = named
+            .map(|(name, field)| ((*name).to_owned(), field.as_str().into()))
+            .collect();
+        json!({ "sku_id": self.sku, "evidence_digest": self.digest(), "listing": listing })
+    }
+}
+
+/// `SKU_ID`.
+pub fn is_sku(text: &str) -> bool {
+    (1..=16).contains(&text.len())
+        && text.bytes().all(|c| c.is_ascii_digit())
+        && !text.starts_with('0')
+}
+
+/// `compareSku`: as numbers, since none starts with a zero.
+fn order(sku: &str) -> (usize, &str) {
+    (sku.len(), sku)
+}
+
+/// `isTcgplayerFoilPrinting`: whether TCGplayer's name for a printing can mean
+/// foil in any product line. Case, spaces and punctuation do not count.
+fn foil(printing: &str) -> bool {
+    let name: String = printing
+        .to_lowercase()
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    FOILS.contains(&name.as_str())
+}
+
+/// The names of the `foil` option key.
+const FOILS: [&str; 3] = ["foil", "holofoil", "coldfoil"];
+
+/// `tcgplayerSharedFoilProductKey`.
+fn foil_key(product: &str) -> String {
+    format!("product:{product}:foil")
+}

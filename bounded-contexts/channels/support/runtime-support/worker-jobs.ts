@@ -141,7 +141,10 @@ export function createChannelsOutboundRunners({
     workflowName: "channels.outbound-operations",
     laneCount: input.channelsOutboundOperationLaneCount,
     runLane: async (lane) => {
-      const recovered = await candidate.outboundSync.recoverExpiredClaimedOperations();
+      const recovery = await candidate.outboundSync.recoverExpiredClaimedOperations().then(
+        (recovered) => ({ kind: "recovered" as const, recovered }),
+        (error: unknown) => ({ kind: "failed" as const, error }),
+      );
       const scheduling = await candidate.outboundSync.scheduleDueOrderPulls({ registry }).then(
         (scheduled) => ({ kind: "scheduled" as const, scheduled }),
         (error: unknown) => ({ kind: "failed" as const, error }),
@@ -154,12 +157,13 @@ export function createChannelsOutboundRunners({
         registry,
         claimOwnerId: `${input.workerId}:${lane.laneName}`,
       });
-      // A scheduler failure never stalls this pass's listing work, then fails the pass so the worker's
-      // existing failure observer, runner status and backoff report it.
+      // A recovery or scheduler failure never stalls this pass's listing work, then fails the pass so the
+      // worker's existing failure observer, runner status and backoff report it.
+      if (recovery.kind === "failed") throw recovery.error;
       if (scheduling.kind === "failed") throw scheduling.error;
       if (liveExports.kind === "failed") throw liveExports.error;
       return {
-        processed: recovered + scheduling.scheduled + liveExports.scheduled + processed,
+        processed: recovery.recovered + scheduling.scheduled + liveExports.scheduled + processed,
         lastGlobalPosition: "0" as never,
       };
     },

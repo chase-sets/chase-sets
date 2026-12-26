@@ -348,7 +348,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "6f1db84b0723e8b9d602fb1b894d482924e90b1624d378ea964fa72ee199646c",
+  manifest: "4a5a684959d698ef821770f5e6c461c3ab77eee381966ee87dd7c4f439083429",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "290396e19d199942d45a59bb3714ce926f17080e65a60c034364e22f29c77677",
@@ -357,7 +357,7 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "7fe2f1b4f9cced2ae30879ef212a41ba5d35279d37b994c568a8b1bcec526eeb",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "9877aeed1a4765b0cdab17fac4e795c68181a589eaa9bf4d9980cd886f08b66f",
+    "src/projections/jobs.rs": "0fb61ad9dc0f8588d5cec401083102825841a6d03ef4478a01d89ad77fb06d91",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
     // Runs the retention job against the parity test's databases.
@@ -373,7 +373,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "2d1e0d5122d07a6a5700df9568dd0504c88892f43cfdaf9d112b512b93c1d5f5",
+    "src/projections/tests.rs": "e61eaa90cc94bc24bd47c45b7295fdf47ad5c2944f0255f4c1dd7255bfa7a709",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "8f212a5f36a30175a4731c0b043cd0cf5a66bb53b61a6e805c31d25f94a5dc1d",
   },
@@ -429,8 +429,6 @@ const allocationWriter = {
     "../channel-allocation-projection/src/lib.rs": "bca306ba8c4f3373f93db6f64dbfcb6136170e9a65e91538541b0a74ef3d7c72",
   },
   consumers: {
-    // The read-only decode census plans facts and opens no session.
-    "examples/channel_allocation_decode_census.rs": "0a4015a425903609ebd4658c6915598fd832d8dd2a7dafe6b9b2a62bd8ab99a4",
     "examples/channel_allocation_runner_parity.rs": "2f7d76f29551000c2db1bd324a2c7ddea5fc6b589b5626d13f8b4df61c7dcb1d",
     "src/lib.rs": "c6ff10b05779c33e558d06620f535f6afa342dff4399056c47c40533178705a1",
     "src/postgres.rs": "82f508ddd05ec9de98198e3a7623fc31ac2b7e3b15ab0c14e620dfbec89907e3",
@@ -462,10 +460,8 @@ const feedRowWriter = {
   },
   consumers: {
     "examples/feed_row_projection_runner_parity.rs": "22f0e0893737461d49596ed9464272d8bcf05a8a1191d539d656b9a92573fb0d",
-    // The read-only decode census plans facts, builds rows and opens no session.
-    "examples/feed_row_decode_census.rs": "bfb0d6f4bd87a1af2644abdf655ee62416e37b6097dd054172454e0f51194b8b",
     "src/envelope.rs": "4a71124ee82744dbb3f7727725d79dea7e304d8cee4cb5bab7bc4ec2da553dfd",
-    "src/lib.rs": "8356b3db893eb9544f6b0c202884c15b3eef6e5e88a8bb583fc532e49350c3dd",
+    "src/lib.rs": "af447c661c0bb5f7173dd2f37edf5c1f486ce5f06526e3c4c4428784616b32ab",
     "src/postgres.rs": "ee3a08f0e622340da26099ac0fc2c34d726f3f26213bcb6234612c640e2f251e",
     "src/postgres/statements.rs": "67905bf95df65768f357269dbe45f0d35b43ec1a739bf3b7dbcd30e9f60b8d6c",
   },
@@ -480,8 +476,6 @@ const standingWriter = {
   },
   consumers: {
     "examples/offer_standing_runner_parity.rs": "1745b694d0c8d627b9ac715937e58ca95617e39a9edcd2d81ea0ed78fd4316c8",
-    // The read-only decode census runs the decoder against a stub and opens no session.
-    "examples/offer_standing_decode_census.rs": "915eb77aa0ccf77e68070f2909b6ed353d8a913c85f27db1cfcad06aecec1594",
     "src/lib.rs": "33f96415b42d69c28db786bca24c0045555936160393c8d8ec5279f1a576c4da",
     "src/postgres.rs": "c3fcf48d156efc364aa24c4394124ac5d47bb2ab855c26c46e512a78321fc3b2",
     "src/tests.rs": "4eb8c27e0efaa5478eaf0a979fd3b729b51f2f8d96024183767c4b053b4c0f03",
@@ -509,8 +503,6 @@ const itemDetailWriter = {
   },
   consumers: {
     "examples/item_detail_runner_parity.rs": "829ef7a49874f6e6d342cb1e50c9dd46fb4ffb3151abbdd5f814263b525ba770",
-    // The read-only decode census plans facts and opens no session.
-    "examples/item_detail_decode_census.rs": "5ce403019d6d21dabd54b2d847fe1e827d7dafcc0d14515aed5fa660952dd543",
     "src/lib.rs": "695ca6dcc5cac8e5a3d144a2be4571288d4a078ff0fe1a75a0d7eeb4e024d5c5",
     "src/page.rs": "ebdc37b7709cf38ca0c48c4ddcf53c755634f8d229e4f43813ff0328da649dfe",
     "src/plan.rs": "8059ad6ae9881801fc0caabc89ac7b7549235de055ca34ec8e2e7db9ac663042",
@@ -623,10 +615,8 @@ const marketWriter = {
   },
   consumers: {
     "examples/market_projection_runner_parity.rs": "b5f7862e4a8461c0e073afeae0662c8613dcdc1b779968ea14ef3f7366927536",
-    // The read-only decode census plans facts and opens no session.
-    "examples/market_decode_census.rs": "421b275730a1bb4ab04ebc4ee1b9cb3cb0f19f6ceb451f48d577afdbf1ffd7f2",
-    "src/lib.rs": "7c587baf2bc82f1c01b9e0b6afa48fbc3df63d73e77c6967d1fa2dc66aa0c5d0",
-    "src/decode.rs": "9e738ef80ba7c73751e8e40c2f61be7d3ea50ce9c3941504b01467fb91186726",
+    "src/lib.rs": "fa9c0770b34fc776a30c5f04fff52ddf264a5762b145ac6e5f21becd269cbe52",
+    "src/decode.rs": "3c8eb0bc2547b56f4f59fabc599597a4bcee359f8dba1a4ac3d130cafd6a9287",
     "src/listing_json.rs": "0c7ebcc8cdd585ed8593326e4267d27584b8fa6e2ed18400552070b26ddd1a1b",
     "src/tests.rs": "2af438668194bdb133961e68d4ee797bf16a8537ee4f947a6ce54b50d7bbc538",
     "src/postgres.rs": "2f93c9307d577f266971ff7972057e2dddab0488e67665ff7b61d1b96607e88c",

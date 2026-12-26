@@ -742,7 +742,7 @@ pub(crate) async fn resolve(
     let p: crate::text::Pilot = req.t();
     let refused = match fix {
         // A form without its key (drawn before the drawer carried one) is refused before the API.
-        Some(_) if !valid_attempt(&attempt) => p.check_attempt().to_owned(),
+        Some(_) if !valid_attempt(&attempt) => Some(p.check_attempt().to_owned()),
         Some(fix) => match caller.resolve_import_row(&id, &row_id, &attempt, &fix).await {
             Ok(resolution) => {
                 let next = resolution.next_needs_seller_row_id;
@@ -750,19 +750,20 @@ pub(crate) async fn resolve(
                 return req.redirect(&url::ImportBatch { batch: &id, place });
             }
             Err(error) => match error.refusal() {
-                Some(message) if error.status() != Some(StatusCode::FORBIDDEN) => message.to_owned(),
+                Some(message) if error.status() != Some(StatusCode::FORBIDDEN) => Some(message.to_owned()),
                 _ => return read_failed(&req, Some(&viewer), error, None),
             },
         },
-        None if catalog.inactive() => req.t::<crate::text::InventoryMsg>().list_catalog_item_not_active().to_owned(),
-        None => p.listing_new_choose_options().to_owned(),
+        // The picker says so beside the item.
+        None if catalog.inactive() => None,
+        None => Some(p.listing_new_choose_options().to_owned()),
     };
     let (detail, lists) = tokio::join!(caller.import_batch(&id, offset), lists(&caller));
     let (lists, detail) = match (lists, detail) {
         (Ok(lists), Ok(detail)) => (lists, detail),
         (Err(error), _) | (_, Err(error)) => return read_failed(&req, Some(&viewer), error, None),
     };
-    let fixing = fixing(&caller, &detail, Some(&row_id), &raw, Some(refused)).await;
+    let fixing = fixing(&caller, &detail, Some(&row_id), &raw, refused).await;
     let here = resolve_href(&id, offset, Some(&row_id));
     let screen = ImportsScreen { detail: Some(detail), offset, fixing, ..ImportsScreen::at(lists, here) };
     draw(&req, &viewer, &screen, false, StatusCode::UNPROCESSABLE_ENTITY)
