@@ -52,7 +52,7 @@ function themeScope(scope?: Element | null) {
   return scope?.closest?.("[data-chase-theme], [data-chase-theme-scope]") ?? scope ?? document.documentElement;
 }
 
-/** The page's current token values in the shape a provider's embedded surface is themed from. */
+/** The page's current token values in the shape an embedded surface is themed from. */
 export function resolveEmbeddedSurfaceTheme({ scope = null }: EmbeddedSurfaceThemeOptions = {}): EmbeddedSurfaceTheme {
   const root = themeScope(scope);
   const mode = root?.getAttribute("data-color-mode");
