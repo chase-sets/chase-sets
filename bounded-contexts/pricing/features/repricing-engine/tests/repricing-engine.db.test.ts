@@ -1442,13 +1442,178 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           Number(row.changes_reserved),
         ),
       ).toEqual([1]);
-      // A retry would reserve again, so the trigger fails instead of returning to the queue.
+      // The round has already changed something, so the trigger fails instead of returning to the queue.
       expect(await evaluationJobs(pool)).toEqual([expect.objectContaining({ job_id: jobId, status: "failed" })]);
       expect(await evaluationFacts(pool)).toEqual([]);
       await legacy.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [leaseKey]);
     } finally {
       legacy.release();
     }
+  });
+
+  describe("when a round's worker stops partway and the job is claimed again", () => {
+    type StopAt =
+      | "before Marketplace is asked"
+      | "after Marketplace changed the prices"
+      | "after the round is recorded";
+
+    /** Runs the round on a worker that stops for good at `stopAt`: none of its later statements reach the database. */
+    async function runAndStop(pool: PgTransactionalPool, eventId: string, stopAt: StopAt) {
+      let stopped = false;
+      let appended = false;
+      const store = createPostgresEventStore({ pool });
+      const marketplace = gateway(() => "applied");
+      const runtime = createRepricingEngineRuntime({
+        economics: economicsNeverResolved,
+        eventStore: {
+          ...store,
+          appendToStreamInTransaction: async (client, request) => {
+            const result = await store.appendToStreamInTransaction(client, request);
+            appended = true;
+            return result;
+          },
+        },
+        db: interceptedPool(pool, async (sql, _values, next) => {
+          if (stopped) throw new Error("synthetic worker stop");
+          const result = await next();
+          if (appended && /^\s*commit\b/i.test(sql)) stopped = true;
+          return result;
+        }),
+      });
+      await runtime.enqueueMarketPriceSignal(signal(eventId));
+      await expect(
+        runtime.processNextEvaluationJob({
+          claimOwnerId: "worker:synthetic-stopped",
+          claimTtlMs: 30_000,
+          marketplaceGatewayForAccount: () => ({
+            ...marketplace,
+            applyBulkListingPriceUpdates: async (body) => {
+              if (stopAt === "before Marketplace is asked") {
+                stopped = true;
+                throw new Error("synthetic worker stop");
+              }
+              const result = await marketplace.applyBulkListingPriceUpdates(body);
+              if (stopAt === "after Marketplace changed the prices") stopped = true;
+              return result;
+            },
+          }),
+        }),
+      ).rejects.toThrow("synthetic worker stop");
+      expect(stopped).toBe(true);
+      expect(
+        (await pool.query(expireStaleClaim, [`repricing-evaluation:${eventId}`, "worker:synthetic-stopped"])).rowCount,
+      ).toBe(1);
+      await pool.query(
+        `UPDATE ${pricingProductRoundLeaseTable} SET expires_at = clock_timestamp() - interval '1 second'`,
+      );
+      return marketplace;
+    }
+
+    async function runAgain(pool: PgTransactionalPool, marketplace: RepricingMarketplaceGateway) {
+      const runtime = createRepricingEngineRuntime({
+        economics: economicsNeverResolved,
+        eventStore: createPostgresEventStore({ pool }),
+        db: pool,
+      });
+      expect(
+        await runtime.processNextEvaluationJob({
+          claimOwnerId: "worker:synthetic-second",
+          claimTtlMs: 30_000,
+          marketplaceGatewayForAccount: () => marketplace,
+        }),
+      ).toBe(1);
+    }
+
+    const changesUsed = async (pool: PgTransactionalPool) =>
+      (
+        await pool.query<{ day: string; changes: number }>(
+          "SELECT budget_day::text AS day, changes_reserved AS changes FROM pricing_repricing_daily_change_budgets ORDER BY 1",
+        )
+      ).rows;
+
+    const recorded = async (pool: PgTransactionalPool) =>
+      (await evaluationFacts(pool)).map(({ payload }) =>
+        (payload as RepricingPolicyEvaluatedEvent["data"]).listings.map(
+          ({ listingId, outcome, skipReason }) => [listingId, outcome, skipReason] as const,
+        ),
+      );
+
+    it.each<StopAt>([
+      "before Marketplace is asked",
+      "after Marketplace changed the prices",
+      "after the round is recorded",
+    ])("counts each change once when it stops %s", async (stopAt) => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00", "10.00"], maxChangesPerDay: 2 });
+      await runAndStop(pool, "evt_synthetic_stop", stopAt);
+      expect(await changesUsed(pool)).toEqual([{ day: expect.any(String), changes: 2 }]);
+      const second = gateway(() => "applied");
+      await runAgain(pool, second);
+
+      expect(await changesUsed(pool)).toEqual([{ day: expect.any(String), changes: 2 }]);
+      expect(await recorded(pool)).toEqual([
+        [
+          ["lst_policy_1", "changed", null],
+          ["lst_policy_2", "changed", null],
+          ["lst_policy_3", "skipped", "budget-exhausted"],
+        ],
+      ]);
+      expect(second.calls).toHaveLength(stopAt === "after the round is recorded" ? 0 : 1);
+      expect(await evaluationJobs(pool)).toEqual([expect.objectContaining({ status: "completed", attempt_count: 2 })]);
+      // The listings a job reserved for are its own bookkeeping, not part of its published status.
+      expect(
+        (await pool.query("SELECT 1 FROM pricing_repricing_evaluation_job_events WHERE snapshot::text LIKE '%lst_%'"))
+          .rows,
+      ).toEqual([]);
+    });
+
+    it("does not hand a changed listing's place to another one once that listing is off sale", async () => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00"], maxChangesPerDay: 1 });
+      const first = await runAndStop(pool, "evt_synthetic_place", "after Marketplace changed the prices");
+      expect(first.calls.flat().map(({ listingId }) => listingId)).toEqual(["lst_policy_1"]);
+      await buildPricingMarketplaceInputProjectionHandlers(pool)["marketplace.listing.auto-unlisted"]!(
+        event("marketplace.listing.auto-unlisted", {}, "marketplace.listing-lst_policy_1", 3),
+      );
+      const second = gateway(() => "applied");
+      await runAgain(pool, second);
+
+      expect(second.calls).toEqual([]);
+      expect(await recorded(pool)).toEqual([[["lst_policy_2", "skipped", "budget-exhausted"]]]);
+      expect(await changesUsed(pool)).toEqual([{ day: expect.any(String), changes: 1 }]);
+    });
+
+    it("gives back only what Marketplace says did not change", async () => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00", "10.00"] });
+      await runAndStop(pool, "evt_synthetic_give_back", "after Marketplace changed the prices");
+      // A conflict or an error can hide the change the first run made.
+      const outcomes = { lst_policy_1: "no_op", lst_policy_2: "conflict", lst_policy_3: "error" } as const;
+      await runAgain(
+        pool,
+        gateway((listingId) => outcomes[listingId as keyof typeof outcomes]),
+      );
+
+      expect(await changesUsed(pool)).toEqual([{ day: expect.any(String), changes: 2 }]);
+    });
+
+    it("counts against the day it runs on when the first run was the day before", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00"] });
+      vi.setSystemTime("2026-07-17T23:59:00.000Z");
+      await runAndStop(pool, "evt_synthetic_midnight", "before Marketplace is asked");
+      vi.setSystemTime("2026-07-18T00:01:00.000Z");
+      await runAgain(
+        pool,
+        gateway(() => "applied"),
+      );
+
+      expect(await changesUsed(pool)).toEqual([
+        { day: "2026-07-17", changes: 1 },
+        { day: "2026-07-18", changes: 1 },
+      ]);
+    });
   });
 
   it("rejects a native 100 ms claim that expires before progress acquisition without taking the product lease", async ({

@@ -65,6 +65,11 @@ putting a listing back on sale, so a round never replaces or lifts a pause the s
 fails for another reason is recorded as `command-error` and logged, and a later round tries again. Neither ends the round
 for the product's other listings.
 
+A round reserves a seller's daily changes before it asks Marketplace, and its job records which listings they are for.
+When a worker stops partway and the job is claimed again, the round reuses that reservation, so each change counts once.
+Changes it did not use go back in the same transaction that records the round; one from an earlier run goes back only
+when Marketplace says the listing did not change. A round that fails before that keeps them for the rest of the day.
+
 Candidate Repricing Dry Runs use the same `planRepricingRound` as preview and live execution.
 The page loader captures listings, competing asks, estimates, and recent sales in four set-based queries,
 then plans in memory. Each nonempty page has at most 500 Product keys and seven base statements: keyset,
