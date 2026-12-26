@@ -352,11 +352,13 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'
     let offers_only = away == Some(AwayScope::Offers);
     let reason = if offers_only { &a.offers_reason_category } else { &a.disabled_reason_category };
     let reason = sent(screen, intent, |s| &s.reason_category, reason.as_deref().unwrap_or_default());
+    // The day is read from the moment: `available_again_on` is that moment's day in UTC, the day before
+    // for a seller east of it, and the form would send it back.
     let back = |at: &Option<String>| at.as_deref().and_then(|at| clock.field_day(at));
     let on = if offers_only {
         back(&a.offers_available_again_at)
     } else {
-        a.available_again_on.clone().or_else(|| back(&a.available_again_at))
+        back(&a.available_again_at).or_else(|| a.available_again_on.clone())
     };
     let on = sent_day(screen, intent, |s| &s.available_again_on, &on.unwrap_or_default());
     let why = |reason: &Option<String>| {

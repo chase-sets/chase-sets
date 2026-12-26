@@ -627,7 +627,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             // change is sent.
             "lister" | "starter" | "lister_ended" | "empty_shop" => actor(&["listings.view", "listings.manage", "offers.view"]),
             // Sellers with time away: from offers alone, from both sides, and scheduled (`listing_list`).
-            "away_offers" | "away_both" | "away_planned" => actor(&["listings.view", "listings.manage", "offers.view"]),
+            "away_offers" | "away_listings" | "away_both" | "away_planned" => {
+                actor(&["listings.view", "listings.manage", "offers.view"])
+            }
             // A seller who may read its listings but not change them (the last two's payouts are
             // pending and restricted).
             "lookout" | "lookout_pending" | "lookout_restricted" => actor(&["listings.view"]),
@@ -15708,7 +15710,8 @@ fn attention_queue(session: &str) -> Value {
 /// the reason `bogus` is refused, as is an order capacity of 1000; one of 999 is another
 /// attempt's (409 `attempt_conflict`), and one of 998 has no confirmed result (409
 /// `history_incomplete`). Time away whose day is in 2020 is rejected. `away_offers` is away from its
-/// offers alone and has no order capacity; `away_both` is away from both sides, its listings with a
+/// offers alone and has no order capacity; `away_listings` from its listings, until the start of
+/// November 2 in Tokyo; `away_both` is away from both sides, its listings with a
 /// day but no instant to come back at, and its offers with neither; `away_planned` has offers alone
 /// scheduled, until it ends that itself. Every write applies at 51.
 fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
@@ -15823,6 +15826,9 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
                 "away_both" => json!({
                     "status": "unavailable", "disabled_reason_category": "audit", "available_again_on": "2026-11-12",
                     "offers_status": "unavailable",
+                }),
+                "away_listings" => json!({
+                    "status": "unavailable", "available_again_on": "2026-11-01", "available_again_at": "2026-11-01 15:00:00+00",
                 }),
                 "away_planned" => json!({
                     "away_window_starts_at": "2026-12-01 06:00:00+00", "away_window_reason_category": "travel",
@@ -17339,6 +17345,12 @@ async fn time_away_says_which_side_is_hidden_until_when_and_ends_from_either() {
     assert!(!page.contains("notify you") && !page.contains("Remove cap"), "{page}");
     assert_eq!(chosen_scopes(&html), ["offers"], "no second form while away: {html}");
     assert!(html.contains(r#"name="availableAgainOn" value="2026-11-09""#), "{html}");
+    // Listings alone, for a seller whose day starts on the day before in UTC: the form keeps their day.
+    let (_, _, html) = pilot.send(get(LISTINGS, Some("away_listings; corten-zone=Asia/Tokyo"))).await;
+    let page = text(&html);
+    assert!(page.contains("They come back on Nov 2, 2026, 12:00 AM") && page.contains("and we&#39;ll notify you."), "{page}");
+    assert!(html.contains(r#"name="availableAgainOn" value="2026-11-02""#), "{html}");
+    assert_eq!(chosen_scopes(&html), ["listings"], "{html}");
     // Both, one with a day only the seller keeps, the other with none.
     let (_, _, html) = pilot.send(get(LISTINGS, Some("away_both"))).await;
     let page = text(&html);
