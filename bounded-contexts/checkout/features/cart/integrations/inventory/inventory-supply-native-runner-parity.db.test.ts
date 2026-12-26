@@ -44,12 +44,13 @@ const eventTypes = [
   "inventory.hold.extended",
   "inventory.hold.released",
   "inventory.hold.expired",
+  "inventory.hold.consumed",
   "inventory.storage-location.created",
   "inventory.storage-location.updated",
   "inventory.storage-location.archived",
 ];
 // The incumbent handler map's key order.
-const handlerOrder = [...eventTypes.slice(7), ...eventTypes.slice(0, 7)];
+const handlerOrder = [...eventTypes.slice(8), ...eventTypes.slice(0, 8)];
 const owned = ["checkout_supply_items", "checkout_supply_locations", "checkout_supply_holds"];
 const roles = ["supply_source_reader", "supply_target_writer", "supply_lease_writer"] as const;
 const schemas = ["supply_events", "supply_native", "supply_control", "supply_incumbent", "incumbent_control"] as const;
@@ -430,7 +431,8 @@ it.skipIf(!config)(
         // version guard keeps out. Holds placed, converted, extended, released
         // and expired, each recomputing the counters on every seller option
         // naming the item; a release of an unknown hold; a hold on an empty
-        // item id; and a type outside the subscription.
+        // item id; an order's units that ship, leaving the total and then their
+        // hold; and a type outside the subscription.
         await append(location("loc_1"), "inventory.storage-location.created", {
           storageLocationId: "loc_1",
           accountId: "acc_seller",
@@ -478,6 +480,13 @@ it.skipIf(!config)(
         await append(hold("hld_x"), "inventory.hold.released", { holdId: "hld_x", releasedAt: "2026-12-02T00:00:00Z" });
         await append(hold("hld_e"), "inventory.hold.placed", { holdId: "hld_e", itemId: "", quantity: 1 });
         await append(hold("hld_e"), "inventory.hold.released", { holdId: "hld_e", releasedAt: "2026-12-02T00:00:00Z" });
+        await append(hold("hld_6"), "inventory.hold.placed", { holdId: "hld_6", itemId: "itm_2", quantity: 2 });
+        await append(item("itm_2"), "inventory.item.adjusted", {
+          itemId: "itm_2",
+          quantityDelta: -2,
+          reasonCode: "sale-consumed",
+        });
+        await append(hold("hld_6"), "inventory.hold.consumed", { holdId: "hld_6", consumedAt: "2026-12-04T00:00:00Z" });
         await append(item("itm_1"), "inventory.item.archived", { itemId: "itm_1" });
         note("a", await probe());
         await ts();
@@ -486,7 +495,7 @@ it.skipIf(!config)(
         expect(options).toEqual([
           { listing_id: "lst_1a", inventory_item_id: "itm_1", supply_total_quantity: 3, active_held_quantity: 1 },
           { listing_id: "lst_1b", inventory_item_id: "itm_1", supply_total_quantity: 3, active_held_quantity: 1 },
-          { listing_id: "lst_2", inventory_item_id: "itm_2", supply_total_quantity: 6, active_held_quantity: 0 },
+          { listing_id: "lst_2", inventory_item_id: "itm_2", supply_total_quantity: 4, active_held_quantity: 0 },
           {
             listing_id: "lst_none",
             inventory_item_id: "itm_none",
@@ -653,17 +662,17 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type outside the subscription is read but not applied.
-        "a=applied 21 20",
+        "a=applied 24 23",
         "b-incumbent=1",
-        "b-native=applied 23 1",
+        "b-native=applied 26 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 23 0",
+        "f-after=applied 26 0",
         "g-steps=reset,completed",
-        "g-after=applied 23 0",
-        "d=applied 29 6",
+        "g-after=applied 26 0",
+        "d=applied 32 6",
         'd-blocked=[["inventory.hold-hld_1",0],["inventory.item-itm_1",0],["inventory.item-itm_4",0],["inventory.storage-location-loc_3",1]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
@@ -671,10 +680,10 @@ it.skipIf(!config)(
         // A stalled fact fails the pass; nothing past it commits.
         "c-native=page refused",
         "c-incumbent=1",
-        "c-resume=applied 30 0",
+        "c-resume=applied 33 0",
         "c-object-native=page refused",
         "c-object-incumbent=1",
-        "c-object-resume=applied 31 0",
+        "c-object-resume=applied 34 0",
         // The native replay stalls at the stored array fact (a refused page).
         "e-steps=reset,recovery database error",
         "e-incumbent=Projection group 'checkout.checkout-inventory-supply-projection' cannot complete rebuild with blocked streams.",

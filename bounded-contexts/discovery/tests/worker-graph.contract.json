@@ -308,7 +308,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -326,7 +327,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "order": 22
@@ -969,7 +971,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "eventTypes": [
         "inventory.storage-location.created",
@@ -981,7 +984,8 @@
         "inventory.hold.converted",
         "inventory.hold.extended",
         "inventory.hold.released",
-        "inventory.hold.expired"
+        "inventory.hold.expired",
+        "inventory.hold.consumed"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
