@@ -65,7 +65,7 @@ managed authority or live cutover.
   missing actors; each one would stall that context's native group.
 - A timestamp without an offset is read in the session time zone on both
   sides. Confirm the native host's roles and the incumbent's resolve the same
-  `TimeZone` in each target database, or census for such timestamps.
+  `TimeZone` in each target database.
 
 The read-only [Native Group Census](../../../.github/workflows/native-group-census.yml)
 answers the first point for one context at a time, with that context's group

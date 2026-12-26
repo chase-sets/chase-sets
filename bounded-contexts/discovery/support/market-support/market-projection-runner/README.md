@@ -113,10 +113,11 @@ managed authority or live cutover.
 Every payload read that can stop a handler lives in `src/decode.rs`, and the
 handlers take their payload-derived values from it. The read-only
 [Native Group Census](../../../../../.github/workflows/native-group-census.yml)
-with group `market` rebuilds the group from an environment's stored facts into
-an empty disposable target, and reports a stall and what is quarantined. Stops
-that depend on rows other groups write, such as the feed row refresh's item
-pages, are not covered.
+with group `market` and the environment's `indexing` input rebuilds the group
+from stored facts into an empty disposable target, and reports a stall and what
+is quarantined. Alone it does not cover stops that depend on rows other groups
+write, such as the feed row refresh's item pages. `item-detail,market` fills
+those pages first.
 
 ## Before cutover
 
