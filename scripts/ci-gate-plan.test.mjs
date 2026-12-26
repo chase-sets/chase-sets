@@ -323,7 +323,7 @@ const corpus = [
   { name: "workflow-only change", changedFiles: [".github/workflows/platform-pr.yml"] },
   {
     name: "added test-only provider path",
-    changedFiles: ["bounded-contexts/payments/tests/stripe-release-channel.test.ts"],
+    changedFiles: ["bounded-contexts/payments/tests/payments-api-error.test.ts"],
   },
   {
     name: "modified real provider runtime",

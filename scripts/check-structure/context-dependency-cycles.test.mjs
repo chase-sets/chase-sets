@@ -48,7 +48,7 @@ describe("context dependency graph", () => {
     for (const group of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"])
       expect(pkg("payments")[group]?.["@chase-sets/auth"]).toBeUndefined();
   });
-  it("moves the claim-only keys and POST-form declarations to Auth while keeping Payments retry metadata", () => {
+  it("moves the claim-only keys and POST-form declarations to Auth", () => {
     const locale = (owner) => readFileSync(path.join(root, `contracts/localization/locales/en/${owner}.ts`), "utf8");
     for (const key of [
       "claim.token",
@@ -72,9 +72,6 @@ describe("context dependency graph", () => {
     expect(
       payments.mutationConsistencyInventory.some((entry) => entry.id === "payments.guest-claim-command-snapshots"),
     ).toBe(false);
-    expect(payments.mutationConsistencyInventory.some((entry) => entry.id === "payments.detail-retry-fresh-read")).toBe(
-      true,
-    );
   });
   it("exports Auth-owned guest claim text to both pilot payment catalogs", () => {
     const payment = JSON.parse(

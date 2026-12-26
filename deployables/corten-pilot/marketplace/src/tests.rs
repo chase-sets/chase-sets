@@ -22017,6 +22017,7 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     // The provider's own codes are for staff.
     assert!(!page.contains("requires_payment_method") && !page.contains("Processor"), "{page}");
     assert!(page.contains("Purchase ord_pay"), "{page}");
+    assert!(!page.contains("589.00") && !page.contains("31.00"), "the seller's payout and fee are not the buyer's: {page}");
     assert!(html.contains(r#"href="/account/purchases/ord_pay""#), "the pilot's purchase: {html}");
     assert!(!page.contains("Support Details"), "a buyer is not staff: {page}");
     // Stripe's step: the key, the secret and the buyer's details for the script, Confirm off until
@@ -33148,6 +33149,7 @@ async fn a_guest_payment_is_the_pilots_page_with_retry_and_save() {
     assert!(html.contains(r#"method="get" action="/checkout/payments/pay_1/status" data-patch hidden>"#), "{html}");
     assert!(!html.contains(r#"href="/account/purchases""#), "no Back to purchases: {html}");
     assert!(!html.contains(r#"href="/account/purchases/ord_pay""#), "no Open purchase: {html}");
+    assert!(!html.contains("589.00") && !html.contains("31.00"), "the seller's payout and fee are not the guest's: {html}");
     let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 60;
     let mut part =
         as_guest(Method::GET, &format!("/checkout/payments/pay_1/status?since=pending-confirmation&until={until}"), "");

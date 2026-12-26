@@ -84,7 +84,7 @@ function deriveWithMutatedSources(
       `mutation target ${mutation.relativePath} is not in the scanned partition`,
     ).toBe(true);
   }
-  const hostPaths = host === undefined ? [] : [host.manifestPath, host.routedRecord.relativePath];
+  const hostPaths = host === undefined ? [] : [...Object.keys(host.manifestSources), host.routedRecord.relativePath];
   return derivePrivacyProductTruthInventory({
     ...sources,
     trackedPaths: [...sources.trackedPaths, ...hostPaths, ...extraRecords.map((record) => record.relativePath)].sort(),
@@ -101,18 +101,24 @@ function deriveWithMutatedSources(
 // pilot-evidenced in the binding registry. The provider controls therefore run
 // the same derivation with one synthetic consumer host whose manifest routes
 // /sign-in to a synthetic page module, and attach a synthetic loader at an
-// arbitrary tracked path to that page. Each control compares against the
-// same-host baseline, so only the named variable moves.
+// arbitrary tracked path to that page. No workspace package loads Stripe.js
+// from npm any more, so the host's own package manifest declares the loader.
+// Each control compares against the same-host baseline, so only the named
+// variable moves.
 const routedModule = "bounded-contexts/privacy-control-host/routes/sign-in.tsx";
 const controlHost = {
   consumerDeployables: ["privacy-control-web"],
-  manifestPath: "bounded-contexts/privacy-control-host/context.json",
   manifestSources: {
     "bounded-contexts/privacy-control-host/context.json": JSON.stringify({
       deployableContributions: [
         { deployable: "privacy-control-web", routes: [{ routePath: "sign-in", fileExport: "./routes/sign-in" }] },
       ],
     }),
+    "bounded-contexts/privacy-control-host/package.json": JSON.stringify(
+      { name: "@chase-sets/privacy-control-host", dependencies: { "@stripe/stripe-js": "0.0.0" } },
+      null,
+      2,
+    ),
   },
   routedRecord: { relativePath: routedModule, source: "export default function SignInRoute() {\n  return null;\n}\n" },
 } as const;
