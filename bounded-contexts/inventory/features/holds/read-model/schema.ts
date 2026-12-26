@@ -109,3 +109,18 @@ export const inventoryHoldStockHistorySchemaMigrations: readonly BcSchemaMigrati
     ],
   },
 ];
+
+/**
+ * Finds lapsed checkout Holds across sellers, longest lapsed first. It is not in the boot schema,
+ * which would build it first and block Hold writes on a database that already has Holds.
+ */
+export const inventoryHoldCheckoutExpirySchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261226_inventory_hold_checkout_expiry_index",
+    description: "Index active checkout Holds by expiry, to end the ones nobody came back to.",
+    statements: [
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS inventory_holds_checkout_expiry_idx
+       ON inventory_holds (expires_at, hold_id) WHERE status = 'active' AND purpose = 'checkout';`,
+    ],
+  },
+];
