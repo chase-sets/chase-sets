@@ -7,7 +7,7 @@
 //! |---|---|---|
 //! | An account with `accounts.view` | opens the dialog the page drew with its recent lists | the addition, and the page again saying so |
 //! | An account without it (a guest checkout's session) | opens the dialog, which says it cannot | |
-//! | A guest | posts the product | an intent, its owner in marketplace's cookie, then marketplace's registration, which claims it |
+//! | A guest | posts the product | an intent, its owner in a cookie, then registration, and back to finish it |
 //!
 //! Marketplace's button posts `prepare-saved-list`, which reads the recent lists and draws the
 //! ids the addition is made with, then opens its sheet. The pilot reads the recent lists with the
@@ -16,6 +16,10 @@
 //! sent twice is one addition. The form posts the page's address and the product it showed; the
 //! product's options are taken from the page the form was drawn as, not the form, and Collections
 //! checks the product against the catalog.
+//!
+//! A guest comes back from registering, or signing in, to the page they left with the intent in its
+//! address (`CLAIM`). The page then opens the dialog for the product kept (`returned`), and Add
+//! Product finishes the intent, with the ids Collections gave it.
 //!
 //! A search result's Add to List posts `prepare` with the item's address (the search's option
 //! filters) and the search page it is on (`from`), as marketplace's `prepare-saved-list` does: an
@@ -33,7 +37,10 @@ use corten::{
 use serde::Serialize;
 
 use crate::{
-    api::{ApiError, Caller, Discovery as _, Item, RecentSavedList, SavedLists as _, Selected, segment},
+    api::{
+        ApiError, Caller, ClaimDestination, Discovery as _, Item, RecentSavedList, SavedListClaim, SavedLists as _, Selected,
+        segment,
+    },
     app::{Shared, sign_in_at, url},
     auth::Session,
     buying::BuyNotice,
@@ -52,6 +59,9 @@ pub const SAVED: &str = "saved";
 pub const SAVED_LIST: &str = "saved_list";
 pub const SAVED_QUANTITY: &str = "saved_quantity";
 pub const SAVED_LINE: &str = "saved_line";
+/// The page's parameter when a guest who pressed Add to List comes back with an account: their
+/// intent.
+pub const CLAIM: &str = "claimSavedListIntent";
 /// The permission Saved Lists need (Collections' `requireAccess`, `accounts.view`).
 const ACCOUNTS_VIEW: &str = "accounts.view";
 /// The destination that is a new list (marketplace's `NEW_LIST_VALUE`).
@@ -77,6 +87,7 @@ pub struct SaveFields {
     new_list_command: String,
     prepare: String,
     from: String,
+    claim: String,
 }
 
 /// The names as text.
@@ -94,6 +105,8 @@ pub mod field {
     pub const PREPARE: &str = SaveFields::FIELDS.prepare.as_str();
     /// The page Add to List was asked from, when it is not the item page.
     pub const FROM: &str = SaveFields::FIELDS.from.as_str();
+    /// The guest's intent this addition finishes, if it is one.
+    pub const CLAIM: &str = SaveFields::FIELDS.claim.as_str();
 }
 
 /// The ids an addition is made with (`createSavedListAdditionTokens`), drawn with the form: the
@@ -138,6 +151,22 @@ pub struct SaveInput {
     pub tokens: Tokens,
     /// The page the addition goes back to (`from`), empty for the item page.
     pub from: String,
+    /// The guest's intent it finishes (`CLAIM`), empty for none.
+    pub claim: String,
+}
+
+impl SaveInput {
+    /// Nothing chosen yet, with new ids: the dialog as the page would draw it, open.
+    pub fn blank() -> Self {
+        SaveInput {
+            list: String::new(),
+            title: String::new(),
+            quantity: String::new(),
+            tokens: Tokens::new(),
+            from: String::new(),
+            claim: String::new(),
+        }
+    }
 }
 
 /// What the page's Add to List can do for the viewer.
@@ -204,6 +233,82 @@ pub async fn state(session: Option<&Session>, caller: &Caller<'_>) -> SaveState 
     }
 }
 
+/// The product a guest picked before they had an account, for the dialog that finishes adding it.
+pub struct Kept {
+    pub item: String,
+    pub product: String,
+    pub options: Vec<(String, String)>,
+    pub label: String,
+    pub save: SaveState,
+    pub input: SaveInput,
+}
+
+/// What became of a guest's Add to List when they come back with an account.
+pub enum Returned {
+    /// It waits for a list to be chosen.
+    Waiting(Box<Kept>),
+    /// It is on a list already: the same address opened again.
+    Added,
+    /// It is gone (another browser, too old, another account's) or could not be read.
+    Lost,
+}
+
+/// The guest's intent `raw` names, for the account now signed in. `None` when the address names none,
+/// or for a viewer who has no lists to add to. `from` is the page to go back to, empty for the item's.
+pub async fn returned(
+    session: Option<&Session>,
+    caller: &Caller<'_>,
+    headers: &HeaderMap,
+    raw: &Raw,
+    from: &str,
+) -> Option<Returned> {
+    let intent = raw.get(CLAIM).and_then(|v| v.all().first()).map(|v| v.trim()).filter(|v| !v.is_empty())?;
+    if !matches!(session, Some(Session::Account(viewer)) if viewer.actor.can(ACCOUNTS_VIEW)) {
+        return None;
+    }
+    let Some(owner) = kept_owner(headers) else { return Some(Returned::Lost) };
+    match caller.saved_list_claim(owner, intent).await {
+        Ok(claim) if claim.intent.status == "claimed" => Some(Returned::Added),
+        Ok(claim) => Some(Returned::Waiting(Box::new(kept(claim, intent, from)))),
+        Err(error) => {
+            tracing::warn!("a guest's Saved List addition was not read: {error}");
+            Some(Returned::Lost)
+        }
+    }
+}
+
+fn kept(claim: SavedListClaim, intent: &str, from: &str) -> Kept {
+    let SavedListClaim { intent: kept, recent_lists, tokens, resume_destination } = claim;
+    // A claim that was cut off goes on only to the list, title and quantity it began with.
+    let (list, title) = match resume_destination {
+        Some(ClaimDestination::Existing { list_id }) => (list_id, String::new()),
+        Some(ClaimDestination::New { title }) => (NEW_LIST.to_owned(), title),
+        None => Default::default(),
+    };
+    let mut options: Vec<_> = kept.product.selected_options.into_iter().map(|s| (s.dimension_id, s.option_id)).collect();
+    options.sort();
+    Kept {
+        item: kept.product.catalog_item_id,
+        product: kept.product.product_id,
+        options,
+        label: kept.product_summary.unwrap_or_default(),
+        save: SaveState::Ready { lists: recent_lists },
+        input: SaveInput {
+            list,
+            title,
+            quantity: kept.claimed_tracked_quantity.map(|q| q.to_string()).unwrap_or_default(),
+            tokens: Tokens {
+                add_command: tokens.add_command_id,
+                line: tokens.line_id,
+                new_list: tokens.new_list_id,
+                new_list_command: tokens.new_list_command_id,
+            },
+            from: from.to_owned(),
+            claim: intent.to_owned(),
+        },
+    }
+}
+
 /// The page's notice after Add Product, from its address: the list's title from `save`'s lists.
 pub fn saved(first: impl Fn(&str) -> Option<String>, save: &SaveState) -> Option<Saved> {
     let receipt = first(SAVED)?;
@@ -247,7 +352,7 @@ fn title(text: &str) -> Option<&str> {
 }
 
 /// The product as Collections names it (`SavedListProductSelection`): exactly these keys.
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Product<'a> {
     catalog_item_id: &'a str,
@@ -276,10 +381,19 @@ enum Destination<'a> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Addition<'a> {
-    destination: Destination<'a>,
+    destination: &'a Destination<'a>,
     add_command_id: &'a str,
     line_id: &'a str,
     product: Product<'a>,
+    tracked_quantity: u32,
+    source_surface: &'static str,
+}
+
+/// `ClaimAnonymousSavedListIntentRequest`: the product and its ids are the intent's own.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaimRequest<'a> {
+    destination: &'a Destination<'a>,
     tracked_quantity: u32,
     source_surface: &'static str,
 }
@@ -305,22 +419,21 @@ pub fn product_label(screen: &ItemScreen) -> String {
     label
 }
 
-/// Marketplace's registration, back to the item page as the guest saw it with the intent to
-/// claim (`prepareSavedListAddition`'s `returnUrl`).
+/// Registration, back to the page as the guest saw it with the intent to finish there (`returned`).
 fn register_href(source: &str, intent: &str) -> String {
     let join = if source.contains('?') { '&' } else { '?' };
-    let back = format!("{source}{join}claimSavedListIntent={}", segment(intent));
-    let path = format!("/register?returnTo={}", segment(&back));
-    views::marketplace(&path).map(|u| u.to_string()).unwrap_or(path)
+    crate::register::href(&format!("{source}{join}{CLAIM}={}", segment(intent)))
+}
+
+/// The guest saved-list owner the browser keeps.
+fn kept_owner(headers: &HeaderMap) -> Option<&str> {
+    cookie::get(headers, ANONYMOUS_SAVED_LIST_COOKIE).filter(|id| id.starts_with("anon_"))
 }
 
 /// The guest saved-list owner a request writes as, by the id the browser keeps or a new one
 /// (`ensureAnonymousSavedListOwnerId`: `anon_` and a `cmd_` id).
 fn guest_owner(headers: &HeaderMap) -> String {
-    cookie::get(headers, ANONYMOUS_SAVED_LIST_COOKIE)
-        .filter(|id| id.starts_with("anon_"))
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("anon_cmd_{}", ulid::Ulid::new()))
+    kept_owner(headers).map(str::to_owned).unwrap_or_else(|| format!("anon_cmd_{}", ulid::Ulid::new()))
 }
 
 /// The page again, its Add to List dialog drawn open with why nothing was saved.
@@ -387,6 +500,7 @@ pub(crate) async fn save(
         quantity: first(field::QUANTITY),
         tokens: tokens.clone().unwrap_or_else(Tokens::new),
         from: from.as_ref().map(ToString::to_string).unwrap_or_default(),
+        claim: first(field::CLAIM),
     };
     let unprocessable = StatusCode::UNPROCESSABLE_ENTITY;
     let product_id = match (prepare, screen.product_id.clone()) {
@@ -410,8 +524,8 @@ pub(crate) async fn save(
     let product =
         Product { catalog_item_id: &item.catalog_item_id, product_id: &product_id, selected_options: &screen.product_options };
     let Some(viewer) = viewer else {
-        // No one signed in: the intent, then marketplace's registration, which claims it on the
-        // way back to the page it was asked from (marketplace's item page, or its search).
+        // No one signed in: the intent, then registration, and back to the page it was asked from,
+        // which finishes it (`returned`).
         let source = match &from {
             Some(from) => from.to_string(),
             None => url::Item { slug: item.slug.as_deref().unwrap_or(&slug), state: address.clone(), after: Default::default() }
@@ -468,15 +582,30 @@ pub(crate) async fn save(
     } else {
         Destination::Existing { list_id: &input.list }
     };
-    let addition = Addition {
-        destination,
+    let addition = || Addition {
+        destination: &destination,
         add_command_id: &input.tokens.add_command,
         line_id: &input.tokens.line,
         product,
         tracked_quantity: tracked,
         source_surface: surface,
     };
-    match caller.add_to_saved_list(&addition).await {
+    // A guest's intent is finished with the ids the form has, so when it is gone the same addition
+    // is made without it.
+    let finished = match kept_owner(&headers).filter(|_| !input.claim.is_empty()) {
+        Some(owner) => {
+            let claim = ClaimRequest { destination: &destination, tracked_quantity: tracked, source_surface: surface };
+            Some(caller.claim_saved_list(owner, &input.claim, &claim).await)
+        }
+        None => None,
+    };
+    let gone = |error: &ApiError| matches!(error.code(), Some("intent-not-found" | "intent-expired"));
+    let added = match finished {
+        Some(Err(error)) if gone(&error) => caller.add_to_saved_list(&addition()).await,
+        Some(answer) => answer,
+        None => caller.add_to_saved_list(&addition()).await,
+    };
+    match added {
         Ok((added, receipt)) if from.is_some() => {
             // Back to the search, saying where the product went: a new list by the title typed,
             // a recent one by the title the picker reads.
@@ -527,6 +656,11 @@ pub(crate) async fn save(
         Err(error) => {
             // A new list's title stays as typed; the ids stay, so trying again is the same addition.
             input.title = input.title.trim().to_owned();
+            // The guest's intent went to a list some other way: trying again is an addition of its own.
+            if error.code() == Some("intent-already-claimed") {
+                input.claim.clear();
+                input.tokens = Tokens::new();
+            }
             refusal(&req, session, &caller, item, &address, input, error).await
         }
     }

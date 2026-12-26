@@ -149,6 +149,12 @@ pub fn context(p: Pilot, return_to: &str) -> Option<(&'static str, &'static str)
     if path == "/account/listings/new" && has("claimListingIntent") {
         return Some((p.sign_in_context_listing(), p.sign_in_context_listing_about()));
     }
+    if path.starts_with("/items/") && has(crate::watching::CLAIM) {
+        return Some((p.sign_in_context_alert(), p.sign_in_context_alert_about()));
+    }
+    if has(crate::saving::CLAIM) {
+        return Some((p.sign_in_context_product(), p.sign_in_context_product_about()));
+    }
     let purchase = path.strip_prefix("/account/purchases/").is_some_and(|id| !id.is_empty() && !id.contains('/'));
     if purchase && is(RETURN_PARAMETER, Purpose::CancelPurchase.key()) {
         return Some((p.sign_in_context_cancel(), p.sign_in_context_purchase_about()));

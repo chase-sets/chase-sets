@@ -383,9 +383,8 @@ pub(crate) async fn write(
     }
 }
 
-/// The pilot's page, back to `back`: for a return the pilot's page acts on (a draft listing's or
-/// the Sell List's claim, an item's page). A return only marketplace's page acts on (a product
-/// alert's or a saved list's claim) keeps marketplace's registration.
+/// The page, back to `back`: a page that goes on with what the guest started (a draft listing, the
+/// Sell List, a Watch alert, a product for a list).
 pub fn href(back: &str) -> String {
     url::Register { join: Join::back_to(back) }.href()
 }
