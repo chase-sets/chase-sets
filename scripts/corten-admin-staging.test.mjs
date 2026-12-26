@@ -65,9 +65,10 @@ describe("Corten admin staging deployment", () => {
       // Then for reading the restore point's cluster from the saved plan only.
       // Then for giving Terraform's provider credentials only to steps that plan or apply.
       // Then for naming how the release ended through one tested script.
+      // Then for reading eBay's application keys under the names GitHub holds them by (#8618).
       // Then for checking its rollback target before the restore point, through the same tested script as the capture.
       // Then for collecting its deploy's runtime values with the tested script staging uses.
-      "deploy-production": "69ae96ba6c00d9084ae4fc9f2f4b8020f5c6dfb2c86d8556b84323055c9f1057",
+      "deploy-production": "a19db19cbda10ed9f717be461e8728571dd95a53b1994631b4c4ea71cf8d569f",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.
