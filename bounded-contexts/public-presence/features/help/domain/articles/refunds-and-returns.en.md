@@ -26,7 +26,7 @@ promiseTable:
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.test.ts"]
   - claim: Platform-covered remedies present the approved refund, return obligation, funding allocation, and next action in neutral customer language.
     issues: ["#5222"]
-    tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"]
+    tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"]
 ---
 ## Current availability
 
