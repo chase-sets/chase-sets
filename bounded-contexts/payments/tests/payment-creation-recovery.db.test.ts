@@ -546,7 +546,92 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     expect(posts).toHaveLength(1);
   });
 
-  it.each(["pending", "failed", "wrong", "missing", "session"] as const)(
+  it.each([
+    ["the answer", newCard],
+    ["the answer, paying again before the credit is back", newCard],
+    ["a webhook before the answer", newCard],
+    ["a webhook before the answer", saved],
+    ["a webhook after a lost answer", newCard],
+    ["the scheduled check after a lost answer", newCard],
+  ] as const)(
+    "ends a declined card's payment once, from %s, and frees its credit for a retry: %o",
+    async (from, card) => {
+      const failed = "payments.payment-failed";
+      const cancelled = "payments.payment-cancelled";
+      const ref = "pi_syntheticCreation";
+      let status = "requires_payment_method";
+      const lost = from.endsWith("a lost answer");
+      const { input, posts, services, scan } = fixture({
+        reply: async (request) => {
+          if (posts.length > 1) return session(request);
+          const id = request.form.get("metadata[payment_id]")!;
+          if (from === "a webhook before the answer") await services.processWebhook(signedDecline(id, ref), context);
+          if (lost) throw new Error("synthetic declined, reply lost");
+          return declined();
+        },
+        lookup: async () => Response.json({ data: [intent(await original(), status)] }),
+        readIntent: async () => Response.json(intent(await original(), status)),
+        cancelIntent: async () => {
+          status = "canceled";
+          return Response.json(intent(await original(), status));
+        },
+      });
+      if (card === saved) await saveInstrument();
+      const request = { ...(await input()), ...card };
+      const pay = services.createAccountPayment(request, context);
+      if (lost) await expect(pay).rejects.toMatchObject({ code: "payment_start_ambiguous" });
+      else await expect(pay).resolves.toMatchObject({ status: "failed", failure_code: "card_declined" });
+      const id = await original();
+      if (lost) await expectFundedHold(id);
+      await expireClaim();
+      if (from === "the scheduled check after a lost answer") await scan();
+      else
+        await expect(services.processWebhook(signedDecline(id, ref), context)).resolves.toMatchObject({
+          ignored: from === "a webhook before the answer",
+        });
+
+      expect(await history(id)).toEqual([created, attached, published, failed]);
+      expect((await paymentEvents(id))[3]?.payload).toMatchObject({
+        processorPaymentReference: ref,
+        failureCode: "card_declined",
+        balanceCreditAmount: "10.00",
+      });
+      await expect(services.getCheckoutPaymentStart(source.sourceReferenceId, accountId)).resolves.toEqual({
+        state: "recorded",
+        paymentId: id,
+      });
+      // Paying again with another card answers with the payment that ended, never a second charge.
+      if (card === newCard)
+        await expect(
+          services.createAccountPayment({ ...request, confirmationTokenId: "ctoken_synthetic_replacement" }, context),
+        ).resolves.toMatchObject({ payment_id: id, status: "failed" });
+      expect(posts).toHaveLength(1);
+
+      const payAgain = async () => (await services.recoverCheckoutPayment(await input(), context)).payment_id;
+      let next = from.endsWith("before the credit is back") ? await payAgain() : null;
+      await deliverCaptureToWallet(id);
+      expect(await hold(id)).toMatchObject({ status: "released", release_reason: "payment-failed" });
+      await expireClaim();
+      await expect(scan()).resolves.toMatchObject({ attention: 0 });
+      const { rows } = await pools.payments.query(
+        `SELECT operation.status, reservation.status AS reservation
+       FROM payments_provider_operations AS operation
+       JOIN payments_payment_creation_reservations AS reservation USING (payment_id)
+       WHERE payment_id = $1`,
+        [id],
+      );
+      expect(rows).toEqual([{ status: "succeeded", reservation: "failed" }]);
+
+      next ??= await payAgain();
+      expect(next).not.toBe(id);
+      expect((await paymentEvents(next))[0]?.payload).toMatchObject({ balanceCreditAmount: "10.00" });
+      expect(await hold(next)).toMatchObject({ status: "active" });
+      expect(posts).toHaveLength(2);
+      expect(await history(id)).toEqual([created, attached, published, failed, cancelled]);
+    },
+  );
+
+  it.each(["pending", "wrong", "missing", "session"] as const)(
     "payment-create-unknown-reconciles-once: %s evidence after request claim",
     async (evidence) => {
       const { input, posts, services, scan } = fixture({
@@ -559,7 +644,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
                 : [
                     intent(
                       evidence === "wrong" ? "pay_synthetic_wrong" : await original(),
-                      evidence === "failed" ? "requires_payment_method" : "processing",
+                      evidence === "wrong" ? "requires_payment_method" : "processing",
                     ),
                   ],
           }),
@@ -1640,7 +1725,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     expect(posts).toHaveLength(0);
   });
 
-  it.each(["lost-reply", "wrong-metadata", "missing-metadata", "failed-intent", "3ds"] as const)(
+  it.each(["lost-reply", "wrong-metadata", "missing-metadata", "failed-intent", "declined", "3ds"] as const)(
     "payment-create-inline-response-loss: mounted Pay with %s",
     async (scenario) => {
       const transportEntered = barrier();
@@ -1652,6 +1737,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
             await finishTransport.promise;
             throw new Error("synthetic accepted, reply lost");
           }
+          if (scenario === "declined") return declined();
           const id = request.form.get("metadata[payment_id]")!;
           const body = intent(
             scenario === "wrong-metadata" ? "pay_synthetic_wrong" : id,
@@ -1749,6 +1835,16 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         });
         expect(recordPaymentStarted).toHaveBeenCalledOnce();
         expect(await history(id)).toEqual([created, attached, published]);
+        return;
+      }
+      if (scenario === "failed-intent" || scenario === "declined") {
+        // The buyer goes to the payment, which says it failed and offers another try.
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        expect(body).toMatchObject({ payment_id: id, status: "confirmed" });
+        expect(body).not.toHaveProperty("payment_authentication_url");
+        expect(recordPaymentStarted).toHaveBeenCalledOnce();
+        expect(await history(id)).toEqual([created, attached, published, "payments.payment-failed"]);
         return;
       }
       expect(response.status).toBe(409);
