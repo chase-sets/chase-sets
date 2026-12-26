@@ -352,6 +352,10 @@ fn Bucket<'a>(
     }
 }
 
+/// What a shipment's row is about, for the links that say the same on every row.
+#[derive(Id)]
+struct ShipmentTitleId<'a>(&'a str);
+
 /// A shipment's card (`CommandCenterItemCard`).
 #[component(css = CommandCenterPage)]
 fn ItemCard<'a>(
@@ -373,7 +377,7 @@ fn ItemCard<'a>(
     html! {
         <li class={Card}>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <h3 class={SubTitle {}}>{item_title(t, p, item)}</h3>
+                <h3 id={ShipmentTitleId(id)} class={SubTitle {}}>{item_title(t, p, item)}</h3>
                 <span class={Badge { tone: status_tone(&item.status), emphasis: BadgeEmphasis::Soft }}>
                     {status_label(t, &item.status)}
                 </span>
@@ -393,7 +397,7 @@ fn ItemCard<'a>(
                 <Primary t={t} p={p} viewer={viewer} item={item} writes={writes} leads={leads} />
                 if !disclosed.is_empty() {
                     <details class={More}>
-                        <summary class={ghost()}>
+                        <summary class={ghost()} aria-describedby={ShipmentTitleId(id)}>
                             {t.center_more_actions()}
                             <Icon glyph={glyphs::CHEVRON_DOWN} />
                         </summary>
@@ -404,7 +408,7 @@ fn ItemCard<'a>(
                         </div>
                     </details>
                 }
-                <a class={ghost()} href={&open}>{t.center_open_shipment()}</a>
+                <a class={ghost()} href={&open} aria-describedby={ShipmentTitleId(id)}>{t.center_open_shipment()}</a>
             </div>
         </li>
     }

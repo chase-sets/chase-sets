@@ -23,7 +23,7 @@ use platform::{
 use crate::{
     support::feedback::{BulkForm, Entry, ItemForm, ItemScreen, ListScreen, STATUSES, TOPICS, WORKFLOWS, url},
     text::{Pilot, Sup},
-    views::toned,
+    views::{small, toned},
 };
 
 /// A topic's words, else the topic as it is (admin-web's `topicLabel`).
@@ -256,7 +256,7 @@ fn Row<'a>(t: Sup, p: Pilot, entry: &'a Entry, select: bool, field: corten::Fiel
             </td>
             <td>
                 <CellLabel>{t.fb_action()}</CellLabel>
-                <a class={Open} href={url::Item { id: &entry.feedback_id, after_write: None }}>{t.fb_open()}</a>
+                <a class={small::outline()} href={url::Item { id: &entry.feedback_id, after_write: None }}>{t.fb_open()}</a>
             </td>
         </tr>
     }

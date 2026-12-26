@@ -31,7 +31,7 @@ use crate::{
         RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
-    views::{Pager, toned, toned_by_name},
+    views::{Pager, small, toned, toned_by_name},
 };
 
 /// The sheet's title, which names it.
@@ -416,7 +416,7 @@ fn QueueRow<'a>(t: Sup, row: &'a Row, screen: &'a QueueScreen, now: SystemTime, 
             </td>
             <td>
                 <CellLabel>{t.ops_action()}</CellLabel>
-                <a class={Open} href={&open}>{t.ops_open()}</a>
+                <a class={small::outline()} href={&open}>{t.ops_open()}</a>
             </td>
         </tr>
     }

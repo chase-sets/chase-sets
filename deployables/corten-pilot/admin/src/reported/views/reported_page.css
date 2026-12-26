@@ -51,13 +51,6 @@
 .words {
   overflow-wrap: anywhere;
 }
-.open {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  font-weight: 600;
-  color: var(--color-primary);
-}
 .links {
   display: flex;
   flex-wrap: wrap;

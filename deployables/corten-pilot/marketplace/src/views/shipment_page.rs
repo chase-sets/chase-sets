@@ -135,6 +135,10 @@ pub fn ShipmentList<'a>(t: ShipmentsMsg, p: Pilot, screen: &'a ListScreen) -> im
     }
 }
 
+/// Which shipment a card in the list is about, for its link.
+#[derive(Id)]
+struct ShipmentCardId<'a>(&'a str);
+
 /// A shipment in the list.
 #[component(css = ShipmentPage)]
 fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -> impl Render {
@@ -144,7 +148,7 @@ fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -
     html! {
         <article class={(Panel, Surface { elevation: Elevation::Outlined })}>
             <div class={Row}>
-                <h2 class={SubTitle {}}>{&title}</h2>
+                <h2 id={ShipmentCardId(&shipment.shipment_id)} class={SubTitle {}}>{&title}</h2>
                 <span class={Badge { tone: tone(status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, status)}</span>
             </div>
             <div>
@@ -157,7 +161,11 @@ fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -
                 }
             </div>
             <p class={Row}>
-                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&open}>
+                <a
+                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                    href={&open}
+                    aria-describedby={ShipmentCardId(&shipment.shipment_id)}
+                >
                     {t.list_open_shipment()}
                 </a>
             </p>

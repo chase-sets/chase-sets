@@ -12146,7 +12146,10 @@ async fn the_buyers_shipments_are_cards_with_tracking_or_their_reference() {
     assert!(shown.contains("Shipments Follow each package from packing to delivery."), "{shown}");
     assert!(shown.contains("Shipment shp_done Delivered From Chase Sets 2 items Tracking 1ZDONE Open shipment"), "{shown}");
     assert!(shown.contains("Shipment SHP-TEE49CFY Not packed yet From Chase Sets 2 items Open shipment"), "{shown}");
-    assert!(html.contains(r#"href="/account/shipments/shp_done">Open shipment</a>"#), "{html}");
+    assert!(
+        html.contains(r#"href="/account/shipments/shp_done" aria-describedby="shipment-card-shp_done">Open shipment</a>"#),
+        "{html}"
+    );
     let paths: Vec<_> = shipment_calls(&pilot).into_iter().map(|c| c.path).collect();
     assert_eq!(paths, [format!("{BUYER_SHIPMENTS}?limit=100&offset=0")], "the first 100, as marketplace reads them");
     // A data client gets the list.
@@ -12991,7 +12994,10 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     assert!(!html.contains("brand-new-action"), "{html}");
     assert!(html.contains(r#"<select"#) && html.contains(r#"name="exception_type""#), "a problem's type: {html}");
     assert!(html.contains(r#"<option value="carrier-delay" selected>"#), "{html}");
-    assert!(html.contains(r#"href="/account/sales/shipments/shp_rtd">Open shipment</a>"#), "{html}");
+    assert!(
+        html.contains(r#"href="/account/sales/shipments/shp_rtd" aria-describedby="shipment-title-shp_rtd">Open shipment</a>"#),
+        "{html}"
+    );
     assert!(center_writes(&pilot).is_empty(), "drawing the page sends nothing");
 
     let (status, _, html) = pilot.send(get("/account/sales/shipments", Some("channel_quiet"))).await;

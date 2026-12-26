@@ -27,7 +27,7 @@ use crate::{
         url,
     },
     text::{Ops, Pilot},
-    views::toned,
+    views::{small, toned},
 };
 
 /// A status's words, else the status as it is (admin-web's `statusLabel`).
@@ -249,7 +249,7 @@ pub fn ReportedPage<'a>(t: Ops, screen: &'a QueueScreen) -> impl Render {
                                         <td>
                                             <CellLabel>{t.reported_action()}</CellLabel>
                                             <a
-                                                class={Open}
+                                                class={small::outline()}
                                                 href={url::Item { target_type: &item.target_type, target_id: &item.target_id, after_write: None }}
                                             >
                                                 {t.reported_open()}
@@ -546,7 +546,7 @@ pub fn RisksPage<'a>(t: Ops, screen: &'a RisksScreen) -> impl Render {
                                         <td>
                                             <CellLabel>{t.risk_action()}</CellLabel>
                                             <a
-                                                class={Open}
+                                                class={small::outline()}
                                                 href={risk_url::Alert { alert_id: &alert.alert_id, after_write: None }}
                                             >
                                                 {t.risk_open()}
