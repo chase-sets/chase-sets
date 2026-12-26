@@ -240,7 +240,11 @@ export function validateStagingAdvisorySummary(value) {
   const emptyCensus = closed(census, []);
   const entryKeys = ["workflow", "runId", "job", "conclusion", "status"];
   // The evaluator marks a job that proved it changed nothing on staging. It is the only kind fresh evidence can list.
-  const unchanged = (entry) => closed(entry, [...entryKeys, "unchanged"]) && entry.unchanged === true;
+  const unchanged = (entry) =>
+    closed(entry, [...entryKeys, "unchanged"]) &&
+    entry.unchanged === true &&
+    entry.status === "completed" &&
+    entry.conclusion === "success";
   if (
     !emptyCensus &&
     (!closed(census, ["admissionAt", "publicationAt", "overlaps"]) ||
