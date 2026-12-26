@@ -309,15 +309,15 @@ export function groupHostFingerprint(
   }
   const named = (name: string) => namedDatabase(databases, name);
   const contexts = [...new Set([...members.map((member) => member.sourceContextName), target])];
-  // Each further context is a database of its own beside them, named once.
-  for (const context of binding.furtherContextNames ?? []) {
+  // Each further context is named once and is not the target. One that is a member's source is attested as that.
+  for (const [i, context] of (binding.furtherContextNames ?? []).entries()) {
     if (
       !CONTEXT.test(context) ||
-      [...contexts, "discovery", "control"].includes(context) ||
+      [target, "discovery", "control", ...binding.furtherContextNames!.slice(0, i)].includes(context) ||
       !Object.hasOwn(databases, context)
     )
       throw unavailable();
-    contexts.push(context);
+    if (!contexts.includes(context)) contexts.push(context);
   }
   const line =
     [

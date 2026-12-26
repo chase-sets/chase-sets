@@ -1197,37 +1197,9 @@ jobs:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Configure managed Postgres CA reconciliation Kubernetes context
-        working-directory: infrastructure/digitalocean/doks
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-        run: |
-          set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config="key=doks/staging.tfstate" \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-          cluster_id="$(terraform output -raw cluster_id)"
-          if [ -z "$cluster_id" ]; then
-            echo "DOKS Terraform state omitted the managed Postgres CA reconciliation cluster identity." >&2
-            exit 1
-          fi
-          kubeconfig="${RUNNER_TEMP}/chase-sets-staging-ca-reconciliation.kubeconfig"
-          doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-          chmod 600 "$kubeconfig"
-          KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
+        run: ./scripts/use-staging-cluster.sh
 
       # This job can write the runtime Secret's CA, the KEDA CA ConfigMaps and the keda-operator Deployment.
       # Their resourceVersions before and after the writes show whether the run changed staging (a server-side
@@ -2119,96 +2091,15 @@ jobs:
 
       - name: Configure staging Kubernetes context
         if: env.SHOULD_DEPLOY != 'false'
-        working-directory: infrastructure/digitalocean/doks
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-
-          kubeconfig="${RUNNER_TEMP}/chase-sets-staging.kubeconfig"
-          terraform output -raw kubeconfig > "$kubeconfig" || true
-          chmod 600 "$kubeconfig"
-
-          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
-            echo "Terraform DOKS kubeconfig output did not contain a usable current-context; refreshing from DigitalOcean cluster identity." >&2
-            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
-            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
-            if [ -z "$cluster_id" ] && [ -z "$cluster_name" ]; then
-              cluster_address="$(
-                terraform state list \
-                  | awk '/(^|\.)digitalocean_kubernetes_cluster\./ { print; exit }'
-              )"
-              if [ -n "$cluster_address" ]; then
-                echo "Using staging DOKS cluster Terraform state address ${cluster_address}." >&2
-                cluster_state="$(terraform state show -no-color "$cluster_address")"
-                cluster_id="$(
-                  printf '%s\n' "$cluster_state" \
-                    | awk -F '=' '
-                        {
-                          key=$1
-                          gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                          if (key == "id") {
-                            value=$2
-                            gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)
-                            print value
-                            exit
-                          }
-                        }
-                      '
-                )"
-                cluster_name="$(
-                  printf '%s\n' "$cluster_state" \
-                    | awk -F '=' '
-                        {
-                          key=$1
-                          gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                          if (key == "name") {
-                            value=$2
-                            gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", value)
-                            print value
-                            exit
-                          }
-                        }
-                      '
-                )"
-              fi
-            fi
-            if [ -n "$cluster_id" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-            elif [ -n "$cluster_name" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
-            else
-              echo "DOKS Terraform state does not expose cluster_id or cluster_name; cannot configure staging Kubernetes context." >&2
-              exit 1
-            fi
-            chmod 600 "$kubeconfig"
-          fi
-
-          current_context="$(KUBECONFIG="$kubeconfig" kubectl config current-context 2>/dev/null || true)"
-          if [ -z "$current_context" ]; then
-            echo "Staging Kubernetes kubeconfig is present but has no current context after Terraform and DigitalOcean refresh attempts." >&2
-            KUBECONFIG="$kubeconfig" kubectl config get-contexts || true
-            exit 1
-          fi
-
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
-          echo "Configured staging Kubernetes context: ${current_context}"
+          # Staging recovery can deploy a release older than this script, so it comes from the workflow's commit.
+          lookup="$RUNNER_TEMP/staging-cluster-lookup"
+          mkdir -p "$lookup"
+          git archive "$GITHUB_SHA" scripts/use-staging-cluster.sh | tar -x -C "$lookup"
+          "$lookup/scripts/use-staging-cluster.sh"
 
       - name: Apply staging ingress-nginx forwarded-header policy
         if: inputs.staging_recovery_only != true && env.SHOULD_DEPLOY != 'false'
