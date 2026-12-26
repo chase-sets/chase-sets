@@ -3981,17 +3981,11 @@ describe("DigitalOcean platform configuration", () => {
     const postureGate =
       "if: always() && env.SHOULD_DEPLOY != 'false' && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'";
     const evidencePath = "artifacts/release-health/served-marketplace-smoke.json";
-    expect(smoke).toContain('base_url="https://marketplace.chasesets.com"');
     expect(evidenceInit).toContain('result:"incomplete"');
     expect(evidenceInit).toContain('> "$evidence_path"');
-    expect(smoke).toContain('root_status="$(curl');
-    expect(smoke).toContain('name="robots"');
-    expect(smoke).toContain("noindex,nofollow");
-    expect(smoke).toContain('"$base_url/api/auth/register"');
-    expect(smoke).toContain('registration_code="$(jq -r');
-    expect(smoke).toContain("registration_admission_required");
-    expect(smoke).toContain('"$base_url/invite/ivt_malformed?token=malformed"');
-    expect(smoke).toContain(evidencePath);
+    // What the smoke asks and accepts is tested in served-marketplace-smoke.test.mjs.
+    expect(smoke).toContain('scripts/served-marketplace-smoke.mjs "https://marketplace.chasesets.com"');
+    expect(smoke).toContain(`"$GITHUB_WORKSPACE/${evidencePath}"`);
     expect(smoke).not.toMatch(/PROMOTION_APPROVED|_APPROVAL|_REFERENCE/);
     expect(servedMarketplaceSmokeUploadViolations(smokeUpload)).toEqual([]);
     expect(smokeUpload).toContain("uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a");

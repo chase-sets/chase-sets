@@ -261,7 +261,8 @@ describe("Deploy Production wiring for the marketplace", () => {
     expect(steps["Stage 1 production canary"]).toContain('canary_urls+=("https://${marketplace_domain}")');
     // The served-marketplace gate reads the root's robots tag, the registration API and the invitation route;
     // the pilot renders the tag while CHASE_SETS_MARKETPLACE_INDEXING is off and passes the API through.
-    expect(steps["Smoke served marketplace invitation gate"]).toContain('content="noindex,nofollow"');
+    expect(steps["Smoke served marketplace invitation gate"]).toContain("scripts/served-marketplace-smoke.mjs");
+    expect(read("scripts/served-marketplace-smoke.mjs")).toContain('content="noindex,nofollow"');
     // The marketplace host's root answers no bare /health: no production step reads one.
     for (const run of Object.values(steps)) expect(run).not.toMatch(/marketplace_domain\}\/health(["' ]|$)/m);
     expect(read("scripts/platform-smoke.mjs")).toContain("`${origin}/api/health/ready`");

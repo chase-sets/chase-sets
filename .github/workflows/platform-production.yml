@@ -3273,56 +3273,15 @@ jobs:
           done
 
       - name: Smoke served marketplace invitation gate
-        if: env.SHOULD_DEPLOY != 'false'
+        if: env.SHOULD_DEPLOY != 'false' && env.TF_VAR_production_marketplace_served == 'true' && env.TF_VAR_production_marketplace_public_enabled != 'true'
         run: |
           set -euo pipefail
-          if [ "${TF_VAR_production_marketplace_served:-false}" != "true" ] || [ "${TF_VAR_production_marketplace_public_enabled:-false}" = "true" ]; then
-            echo "Served-not-public marketplace smoke is not required for this deployment posture."
-            exit 0
-          fi
-
-          base_url="https://marketplace.chasesets.com"
-          evidence_path="artifacts/release-health/served-marketplace-smoke.json"
-          root_body="$(mktemp)"
-          registration_body="$(mktemp)"
-          trap 'rm -f "$root_body" "$registration_body"' EXIT
-
-          root_status="$(curl --silent --show-error --output "$root_body" --write-out '%{http_code}' "$base_url/")"
-          if [ "$root_status" != "200" ]; then
-            echo "Served marketplace root must return 200; got ${root_status}." >&2
-            exit 1
-          fi
-          if ! grep -Eqi '<meta[^>]+name="robots"[^>]+content="noindex,nofollow"' "$root_body"; then
-            echo "Served marketplace root must render noindex,nofollow metadata." >&2
-            exit 1
-          fi
-
-          registration_status="$(curl --silent --show-error --output "$registration_body" --write-out '%{http_code}' \
-            --header 'content-type: application/json' \
-            --data '{"email":"served-marketplace-smoke-uninvited@invalid.example"}' \
-            "$base_url/api/auth/register")"
-          registration_code="$(jq -r '.error.code // empty' "$registration_body")"
-          if [ "$registration_status" != "403" ] || [ "$registration_code" != "registration_admission_required" ]; then
-            echo "Unauthenticated registration must return 403 registration_admission_required; got ${registration_status} ${registration_code:-missing-code}." >&2
-            exit 1
-          fi
-
-          invitation_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-            "$base_url/invite/ivt_malformed?token=malformed")"
-          if [ "$invitation_status" != "200" ] && [ "$invitation_status" != "302" ]; then
-            echo "Malformed invitation route must remain routed with 200 or 302; got ${invitation_status}." >&2
-            exit 1
-          fi
-
-          jq -n \
-            --arg checkedAt "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
-            --arg baseUrl "$base_url" \
-            --argjson rootStatus "$root_status" \
-            --argjson registrationStatus "$registration_status" \
-            --arg registrationCode "$registration_code" \
-            --argjson invitationStatus "$invitation_status" \
-            '{schemaVersion:"served-marketplace-smoke/v1",checkedAt:$checkedAt,baseUrl:$baseUrl,root:{status:$rootStatus,noindex:true},registration:{status:$registrationStatus,code:$registrationCode},malformedInvitation:{status:$invitationStatus}}' \
-            | tee "$evidence_path"
+          smoke="${RUNNER_TEMP}/served-marketplace-smoke"
+          mkdir -p "$smoke"
+          git archive "$GITHUB_SHA" scripts/served-marketplace-smoke.mjs | tar -x -C "$smoke"
+          cd "$smoke"
+          node scripts/served-marketplace-smoke.mjs "https://marketplace.chasesets.com" \
+            "$GITHUB_WORKSPACE/artifacts/release-health/served-marketplace-smoke.json"
 
       # Post-deploy readiness gate (#1237): derive direct production database
       # URLs for the audited wave contexts from Terraform state (same pattern
