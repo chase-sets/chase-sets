@@ -1,4 +1,4 @@
-//! Starting a payment (Payments' `account-payment-new`): the header with Back to purchases, the
+//! Starting a payment: the header with Back to purchases, the
 //! payment summary (folded above the page on a phone, beside it from 64rem) with the photos the
 //! seller's offer was accepted on, the form (payment method and wallet credit, Continue to payment), every
 //! method's quote, and the purchases. On a phone Continue to payment is also in a bar at the bottom

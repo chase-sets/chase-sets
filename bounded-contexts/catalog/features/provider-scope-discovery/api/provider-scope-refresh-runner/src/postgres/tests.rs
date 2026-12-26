@@ -24,11 +24,9 @@ fn words(text: &str) -> String {
 }
 
 /// Checks that a statement and the incumbent's source have each of these parts. Values
-/// are bound as text here, and a batch gives each proposal a time of its own.
+/// are bound as text here.
 fn share(ours: &str, theirs: &str, parts: &[&str]) {
-    let ours = words(ours)
-        .replace("::text::", "::")
-        .replace("statement_timestamp()", "now()");
+    let ours = words(ours).replace("::text::", "::");
     let theirs = words(theirs);
     for part in parts {
         let part = words(part);
@@ -127,13 +125,7 @@ fn options_and_proposals_are_stored_with_the_incumbents_statements() {
     let (kept, _) = kept.split_once(" )").unwrap();
     share(KEEP, SCHEDULE, &[kept]);
     let propose = PROPOSE.split_once("RETURNING").unwrap().0;
-    share(
-        PROPOSE,
-        PROPOSAL,
-        &[&propose
-            .replace("::text::", "::")
-            .replace("statement_timestamp()", "now()")],
-    );
+    share(PROPOSE, PROPOSAL, &[&propose.replace("::text::", "::")]);
     share(
         PROPOSALS,
         PROPOSAL,

@@ -34,8 +34,8 @@ export const contextManifest = {
   streamPrefix: "payments.",
   apiBasePath: "/api/marketplace",
   slices: ["payments", "refunds", "wallet-funding"],
-  allowedSupportDirectories: ["request-support", "runtime-support", "seed-support", "ucp-support", "ui-support"],
-  publicExports: [".", "./context", "./seed-support/*", "./server", "./web"],
+  allowedSupportDirectories: ["request-support", "runtime-support", "seed-support", "ucp-support"],
+  publicExports: [".", "./context", "./seed-support/*", "./server"],
   allowedContextDependencies: ["@chase-sets/marketplace", "@chase-sets/ordering"],
   seedRequirements: ["identity", "marketplace", "ordering"],
   eventSubscriptions: [
@@ -390,29 +390,6 @@ export const contextManifest = {
       },
     },
     {
-      id: "payments.detail-retry-fresh-read",
-      owner: "payments",
-      risk: "critical",
-      strategy: "fresh-read",
-      surfaces: [
-        "post-form:bounded-contexts/payments/features/payments/ui/account-payment/account-payment-page.tsx:Hb08a81ecfd73#1",
-      ],
-      visibleDestination: {
-        routeId: "account-payment",
-        apiContextName: "payments",
-        apiRoutePath: "/account/payments/:id",
-        readModelTables: ["payments_payment_pages"],
-        transientRecovery: {
-          kinds: "refreshable-catching-up",
-          behavior:
-            "Guest payment retry redirects carry the recovered Payments command receipt as afterWrite; payment detail waits on payments_payment_pages and keeps fresh 404 or projection timeout as temporary recovery.",
-        },
-      },
-      proof: {
-        tests: [],
-      },
-    },
-    {
       id: "payments.method-api-snapshots",
       owner: "payments",
       risk: "important",
@@ -532,11 +509,6 @@ export const contextManifest = {
       purpose:
         "Provide Payments-owned UCP payment-handler declarations and stored-payment-method completion decisions coordinated by Checkout sessions.",
       expectedConsumers: ["Checkout UCP completion adapter", "Platform UCP route composition"],
-    },
-    "ui-support": {
-      classification: "support",
-      purpose: "Expose the Payments-owned provider confirmation card through the deployable-facing web surface.",
-      expectedConsumers: ["web.ts", "checkout routes"],
     },
     routes: {
       classification: "routes",

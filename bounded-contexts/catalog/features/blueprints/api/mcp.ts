@@ -165,7 +165,7 @@ export function createBlueprintMcpHandlers(
   async function resolveSelection(value: z.output<typeof selection>) {
     const normalized = normalizeSelection(value);
     if (normalized.mode === "ids") return normalized;
-    // The HTTP filter resolver uses a single default page. MCP must not silently select that prefix.
+    // Resolved to explicit ids here, so that a job changes what matched when it was asked for.
     const ids: string[] = [];
     let expectedTotal: number | undefined;
     for (let offset = 0; offset <= 10_000; offset += 500) {

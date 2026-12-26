@@ -13,8 +13,6 @@ const primitive = `${prefix}src/__tests__/primitive-gaps.test.tsx`;
 const schema = `${prefix}src/theme/__fixtures__/ink-foil-candidate-tokens.schema.json`;
 const index = `${prefix}COMPONENT_INDEX.md`;
 const callers = new Set([
-  "bounded-contexts/payments/features/payments/ui/account-payment/stripe-confirmation-card.tsx",
-  "bounded-contexts/payments/features/payments/ui/account-payment/stripe-setup-card.tsx",
   "bounded-contexts/settlement/features/payout-readiness/ui/payout-setup-page.tsx",
   "bounded-contexts/settlement/features/payout-readiness/ui/stripe-connect-notification-banner.tsx",
 ]);
