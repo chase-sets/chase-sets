@@ -437,6 +437,20 @@ async function seller(width, theme, js, forcedColors = "none") {
   if (js) await capture(page, "imported", theme);
   await visit(page, imports + "/imb_big");
   await expect(page.locator("tbody tr")).toHaveCount(100);
+  // An import whose answer was lost: said, not sent again, with a way to look.
+  await commit.click();
+  await expect(page.getByText("We couldn’t confirm this import", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Check again" })).toHaveAttribute("href", imports + "/imb_big");
+  await expect(commit).toBeDisabled();
+  if (js) await capture(page, "import-unconfirmed", theme);
+  await visit(page, imports);
+  await page.locator("summary").filter({ hasText: "Paste rows instead" }).click();
+  await page.locator('[name="csvText"]').fill("sku\nlost");
+  await page.locator('form:has([name="csvText"]) button[type="submit"]').click();
+  await expect(page.getByText("We couldn’t confirm your upload", { exact: true })).toBeVisible();
+  await expect(page.locator('[name="csvText"]')).toHaveValue("sku\nlost");
+  if (js) await capture(page, "upload-unconfirmed", theme);
+  await visit(page, imports + "/imb_big");
   await page.getByRole("link", { name: "Next 100 rows" }).click();
   await expect(page.locator("tbody tr")).toHaveCount(50);
   await expect(page.getByRole("link", { name: "Previous 100 rows" })).toBeVisible();
@@ -780,6 +794,7 @@ async function panels(width, theme) {
     ["unlisted-done", "unlisted_done", unlisted],
     ["unlisted-banner", "unlisted_new", "/account/inventory"],
     ["inventory-empty", "stock_empty", "/account/inventory"],
+    ["inventory-retired", "seller", "/account/inventory?choose=cat_retired", "Withdrawn Promo"],
     ["sales", "merchant", "/account/sales"],
     ["sales-empty", "first_sale_channels", "/account/sales"],
     ["purchases", "shopper", "/account/purchases"],
@@ -809,6 +824,7 @@ async function panels(width, theme) {
     ["money", "banker", "/account/desk/money"],
     ["money-reader", "payout_reader", "/account/desk/money"],
     ["money-incomplete", "busy_banker", "/account/desk/money"],
+    ["money-correction", "banker", "/account/desk/money?drawer=wallet-adjustment&entity=WADJ-4"],
     ["payout-moving", "banker", "/account/desk/payouts/pyo_moving"],
     ["payout-failed", "banker", "/account/desk/payouts/pyo_failed"],
     ["payout-paid", "banker", "/account/desk/payouts/pyo_paid"],
@@ -833,6 +849,7 @@ async function panels(width, theme) {
     ...labelScreens(width),
     ["sell-list-photos", "lister", "/account/sell-list", "A photo of the front"],
     ["create", "lister", "/account/listings/new"],
+    ["create-retired", "lister", "/account/listings/new?catalogItemId=cat_retired", "Withdrawn Promo"],
     ["create-photos", "lister", create + "inv_bare", "Photos needed"],
     ["create-price", "lister", create + "inv_etb&priceAmount=45.00&preview=1", "Create and publish"],
     ["listing", "lister", "/account/listings/lst_active"],
