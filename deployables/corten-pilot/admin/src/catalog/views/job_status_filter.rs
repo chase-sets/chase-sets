@@ -2,10 +2,10 @@
 //! many jobs were read and how many show. The rows carry their operator status, and the stylesheet
 //! hides the ones the chosen status leaves out (`:has(option:checked)`), so a choice narrows the
 //! list at once, with or without JavaScript; it also shows the chosen status's count and, for a
-//! status with no jobs, admin-web's empty state. The filter is a GET form on the page's own working
+//! status with no jobs, an empty state. The filter is a GET form on the page's own working
 //! set with the choice as `jobStatus`, so Apply keeps it in the address without the script; with
 //! it, the script hides Apply, keeps the address on each choice and keeps
-//! `data-catalog-import-job-status-filter` on the chosen status, as admin-web's does.
+//! `data-catalog-import-job-status-filter` on the chosen status.
 use corten::prelude::*;
 use platform::ui::{
     button::{Button, ButtonSize, ButtonVariant},

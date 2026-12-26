@@ -2,7 +2,7 @@
 //! price history (the median, or last, price of each day, with the day's low to high as a band) and
 //! its market stats (last sold, the 30- and 90-day medians and their trades, active listings and
 //! the lowest asks, the 30-day sell-through), then links to buy or sell it on marketplace. An item
-//! with no trades yet shows one empty chart and empty stats, as public-web does. No script.
+//! with no trades yet shows one empty chart and empty stats. No script.
 use corten::{
     i18n::{Currency, DateStyle, parse_timestamp},
     prelude::*,
@@ -23,7 +23,7 @@ use crate::{
     text::{MarketMsg, Pilot},
 };
 
-/// What the page draws: Pricing's page data, public-web's home and the item's page on
+/// What the page draws: Pricing's page data, the public site's home and the item's page on
 /// marketplace (every Buy or sell link).
 pub struct Screen {
     pub page: std::sync::Arc<Page>,
@@ -48,7 +48,7 @@ fn percent(ratio: Option<&str>) -> Option<String> {
     Some(format!("{}%", (value * 100.0).round()))
 }
 
-/// One currency's chart and stats (public-web's `Fragment` per aggregate).
+/// One currency's chart and stats.
 struct Group {
     currency: Option<String>,
     history: String,

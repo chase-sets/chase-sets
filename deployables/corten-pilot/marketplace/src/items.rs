@@ -1029,9 +1029,8 @@ pub(crate) async fn selected_evidence(caller: &Caller<'_>, item: &mut Item, addr
 }
 
 /// The Sales tab's market history, when it is the tab shown: the product's market stats, then for
-/// each currency it has sold in, its sale prices over the address's range. Marketplace's panel
-/// fetches it after the page loads; the pilot reads it with the page, so the tab works without a
-/// script. Any read failing is the tab's error.
+/// each currency it has sold in, its sale prices over the address's range. It is read with the
+/// page, so the tab works without a script. Any read failing is the tab's error.
 async fn market_history(caller: &Caller<'_>, item: &Item, address: &Address) -> Option<History> {
     if address.book() != Book::Sales {
         return None;

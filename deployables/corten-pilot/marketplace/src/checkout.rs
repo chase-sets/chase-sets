@@ -27,8 +27,7 @@
 //! reads it.
 //!
 //! Checkout received (`/checkout/buy/session/{id}/confirmation`) is where Pay now with a saved card
-//! that needs no secure step lands, as marketplace's action sends it there
-//! (`acceleratedSavedPayment`); any other Pay now comes back to the checkout page. It shows the
+//! that needs no secure step lands; any other Pay now comes back to the checkout page. It shows the
 //! started payment's references, total and status, and Continue to payment, the pilot's payment
 //! page (`payment`).
 use std::time::SystemTime;
