@@ -487,8 +487,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "const productKeysCte = `",
                 "export async function listCandidateRepricingProducts(",
             ),
-            21581,
-            0x7042_f1ce_dbf8_4ee9,
+            23388,
+            0xb904_3573_bdd7_cc4b,
         ),
         (
             "errors",

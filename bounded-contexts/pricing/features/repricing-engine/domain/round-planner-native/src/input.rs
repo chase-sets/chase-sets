@@ -52,7 +52,8 @@ pub struct Round {
     pub listings: Vec<Listing>,
     pub competing_asks: Vec<Ask>,
     pub market_estimate: Option<MarketEstimate>,
-    pub last_sold: Option<LastSold>,
+    /// Newest first. The read keeps to the policy's last-sold window.
+    pub recent_sales: Vec<RecentSale>,
     pub demand_curve: Option<DemandCurve>,
     /// The curves built from a seller's own evidence, by listing id. Each stands
     /// in for the product's.
@@ -118,10 +119,12 @@ pub struct MarketEstimate {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LastSold {
+pub struct RecentSale {
     pub amount: String,
     pub currency_code: Option<String>,
     pub sold_at: String,
+    pub seller_account_id: String,
+    pub buyer_account_id: String,
 }
 
 /// The Demand Curve served at the capture instant.
@@ -166,7 +169,6 @@ pub enum SupplyStatus {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Policy {
-    pub last_sold_fresh_for_days: f64,
     pub hard_ask_outlier_price_ratio: f64,
 }
 

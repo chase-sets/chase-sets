@@ -34,6 +34,8 @@ const PAGE_PRODUCTS: usize = 500;
 pub struct Policy {
     #[serde(flatten)]
     pub plan: planner::Policy,
+    /// May have a fraction.
+    pub last_sold_fresh_for_days: f64,
     #[serde(default = "launch_basket_days")]
     pub shipping_basket_history_days: i32,
 }
@@ -163,23 +165,39 @@ const ESTIMATES: &str = "SELECT products.place, jsonb_build_object(
      FROM unnest($1::text[], $2::text[]) WITH ORDINALITY
        AS products(catalog_catalog_item_id, product_id, place)
      JOIN pricing_market_price_estimates AS estimate USING (catalog_catalog_item_id, product_id)";
-/// The currency of a last sale is null, as in the ported statement.
-const LAST_SALES: &str = "SELECT products.place, jsonb_build_object(
-       'amount', trade.unit_price_amount::text,
-       'currencyCode', NULL,
-       'soldAt', trade.sold_at::text)
-     FROM unnest($1::text[], $2::text[]) WITH ORDINALITY
-       AS products(catalog_catalog_item_id, product_id, place)
-     CROSS JOIN LATERAL (
-       SELECT unit_price_amount, sold_at
-       FROM pricing_market_trades
-       WHERE catalog_catalog_item_id = products.catalog_catalog_item_id
-         AND product_id = products.product_id
-         AND sold_at IS NOT NULL
-         AND excluded = false
-       ORDER BY sold_at DESC, order_id DESC, line_id DESC
-       LIMIT 1
-     ) AS trade";
+/// `recentSalesSql`: the sales that the last sold price of any seller may need. A
+/// time is cut to the whole milliseconds a JavaScript date holds.
+const RECENT_SALES: &str = r#"WITH pairs AS (
+       SELECT DISTINCT ON (products.place, trade.currency_code, trade.seller_account_id,
+           trade.buyer_account_id)
+         products.place, trade.unit_price_amount, trade.currency_code, trade.sold_at,
+         trade.seller_account_id, trade.buyer_account_id, trade.order_id, trade.line_id
+       FROM unnest($1::text[], $2::text[]) WITH ORDINALITY
+         AS products(catalog_catalog_item_id, product_id, place)
+       JOIN pricing_market_trades AS trade USING (catalog_catalog_item_id, product_id)
+       WHERE trade.sold_at >= $3::text::timestamptz AND trade.excluded = false
+       ORDER BY products.place, trade.currency_code, trade.seller_account_id,
+         trade.buyer_account_id, trade.sold_at DESC, trade.order_id DESC, trade.line_id DESC
+     ), accounts AS (
+       SELECT pairs.*,
+         row_number() OVER (PARTITION BY place, currency_code, buyer_account_id
+           ORDER BY sold_at DESC, order_id DESC, line_id DESC) AS buyer_rank,
+         row_number() OVER (PARTITION BY place, currency_code, seller_account_id
+           ORDER BY sold_at DESC, order_id DESC, line_id DESC) AS seller_rank
+       FROM pairs
+     ), newest AS (
+       SELECT accounts.*, row_number() OVER (PARTITION BY place, currency_code
+         ORDER BY sold_at DESC, order_id DESC, line_id DESC) AS sale_rank
+       FROM accounts WHERE buyer_rank <= 2 AND seller_rank <= 4
+     )
+     SELECT place, jsonb_build_object(
+       'amount', unit_price_amount::text,
+       'currencyCode', currency_code,
+       'soldAt', to_char(sold_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+       'sellerAccountId', seller_account_id,
+       'buyerAccountId', buyer_account_id)
+     FROM newest WHERE sale_rank <= 11
+     ORDER BY place, sold_at DESC, order_id DESC, line_id DESC"#;
 /// `listDemandCurvesAsOf`. A time is cut to the whole milliseconds a JavaScript
 /// date holds, and an infinite one is null.
 const CURVES: &str = r#"SELECT products.place, jsonb_build_object(
@@ -254,7 +272,7 @@ pub async fn load(
             "listings": [],
             "competingAsks": [],
             "marketEstimate": null,
-            "lastSold": null,
+            "recentSales": [],
             "demandCurve": null,
         }),
         refused: HashMap::new(),
@@ -263,13 +281,15 @@ pub async fn load(
     // By the place of its product.
     let mut drafts = vec![empty; products.len()];
     let (items, ids) = keys(&products);
-    for (input, sql) in [
-        ("listings", LISTINGS),
-        ("competingAsks", ASKS),
-        ("marketEstimate", ESTIMATES),
-        ("lastSold", LAST_SALES),
+    let since = before(at, policy.last_sold_fresh_for_days)?;
+    let params: [&(dyn ToSql + Sync); 3] = [&items, &ids, &since];
+    for (input, sql, params) in [
+        ("listings", LISTINGS, &params[..2]),
+        ("competingAsks", ASKS, &params[..2]),
+        ("marketEstimate", ESTIMATES, &params[..2]),
+        ("recentSales", RECENT_SALES, &params[..]),
     ] {
-        for row in rows(handler, sql, &[&items, &ids]).await? {
+        for row in rows(handler, sql, params).await? {
             match &mut drafts[placed(&row)?].json[input] {
                 Value::Array(all) => all.push(column(&row, 1)?),
                 only => *only = column(&row, 1)?,
@@ -423,12 +443,12 @@ fn request(round: &Round, listing: &Listing, product: &Product, item: &str) -> R
     }
 }
 
-/// The time some days before `at`.
-fn before(at: &str, days: i64) -> Result<String, Error> {
+/// The time some days before `at`, cut to whole milliseconds as a JavaScript date is.
+fn before(at: &str, days: f64) -> Result<String, Error> {
     let Parsed::Ms(now) = time::parse(at) else {
         return Err(Error::State);
     };
-    time::iso(time::add_days(now, -days)).ok_or(Error::State)
+    time::iso((now as f64 - days * 86_400_000.0) as i64).ok_or(Error::State)
 }
 
 /// The columns of some products.

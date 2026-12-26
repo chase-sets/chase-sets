@@ -7,7 +7,9 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { module as orderingModule } from "../../../index";
+import { context, createCheckpointStore, createOrderingOrderRuntimeForTest } from "../api/runtime-test-harness";
 import {
   getPendingPaymentOrderPastDeadline,
   getPurchase,
@@ -149,6 +151,52 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     ).resolves.toBeNull();
     await db.query(`UPDATE ordering_order_pages SET status = 'ready-for-fulfillment' WHERE order_id = 'ord_unpaid_1'`);
     await expect(getPendingPaymentOrderPastDeadline(db, { now, orderId: "ord_unpaid_1" })).resolves.toBeNull();
+  });
+
+  it("does not cancel an order while a payment retried after its own deadline has time to finish", async () => {
+    const db = pools.ordering;
+    await insertOrderPage(db, { orderId: "ord_retry", buyerAccountId: "acc_buyer", sellerAccountId: "acc_seller" });
+    await db.query(`UPDATE ordering_order_pages SET pending_payment_at = '2026-03-31T00:00:00.000Z'`);
+    const services = createOrderingOrderRuntimeForTest({
+      db,
+      eventStore: createInMemoryEventStore().eventStore,
+      checkpointStore: createCheckpointStore(),
+      shippingQuotePolicy: {
+        quote: () => ({ shippingOption: "standard", baseAmount: "4.99", discountAmount: "0.00", chargeAmount: "4.99" }),
+      },
+    });
+    const started = (paymentId: string, paymentStartedAt: string) =>
+      services.recordPaymentDeadlineStarted({
+        paymentId,
+        orderIds: ["ord_retry"],
+        paymentMethodCategory: "card",
+        paymentStartedAt,
+      });
+    const sweptPayments = async (now: string) => {
+      const payments: (string | undefined)[] = [];
+      await services.sweepBreachedPaymentDeadlines(
+        {
+          now,
+          reconcilePayment: async ({ paymentId }) => {
+            payments.push(paymentId);
+            return "payment-open";
+          },
+        },
+        context,
+      );
+      return payments;
+    };
+
+    await started("pay_1", "2026-03-31T00:10:00.000Z");
+    await services.recordTerminalPaymentFailureDeadline({
+      paymentId: "pay_1",
+      orderIds: ["ord_retry"],
+      failedAt: "2026-03-31T00:58:00.000Z",
+    });
+    await started("pay_2", "2026-03-31T01:01:00.000Z");
+
+    expect(await sweptPayments("2026-03-31T01:10:59.999Z")).toEqual([]);
+    expect(await sweptPayments("2026-03-31T01:11:00.000Z")).toEqual(["pay_2"]);
   });
 
   it("lists the unpaid orders still held past their effective deadline for operators, oldest first", async () => {
