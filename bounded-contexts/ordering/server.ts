@@ -1,6 +1,6 @@
 export { getActivePolicy } from "./features/postage-policies/api/runtime";
-export { createOrderingRequestApiClient, OrderingApiError } from "./support/request-support/api-client";
-export type { CheckoutFulfillmentPreview, PurchaseDetail, SaleDetail } from "./support/request-support/api-client";
+export { createOrderingRequestApiClient } from "./support/request-support/api-client";
+export type { CheckoutFulfillmentPreview } from "./features/orders/api/contracts";
 export { createMountedOrderingApiBindings } from "./support/runtime-support/mounted-api-bindings";
 export { resolveOrderRecipient, resolveShipmentOrderId } from "./features/orders/read-model/queries";
 /** Orders kept past their payment deadline, for Platform Operations' `listOrdersPastPaymentDeadline` host port. */

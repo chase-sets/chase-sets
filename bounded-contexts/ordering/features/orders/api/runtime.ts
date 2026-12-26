@@ -32,7 +32,6 @@ import {
   type PgTransactionalPool,
   type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
-import type { PurchaseDetail } from "./contracts";
 import type { SourceCommitPosition } from "@chase-sets/http/responses";
 import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-sets/outbound-messaging";
 import {
@@ -1592,7 +1591,11 @@ async function getPurchaseWithDeliverySummary(
   orderId: string,
   buyerAccountId: string,
   photoDelivery: ListingPhotoDelivery | undefined,
-): Promise<(NonNullable<Awaited<ReturnType<typeof getPurchase>>> & Pick<PurchaseDetail, "delivery_summary">) | null> {
+): Promise<
+  | (NonNullable<Awaited<ReturnType<typeof getPurchase>>> &
+      Readonly<{ delivery_summary?: Awaited<ReturnType<typeof getOrderingOrderDeliverySummary>> }>)
+  | null
+> {
   const purchase = await getPurchase(db, orderId, buyerAccountId, photoDelivery);
   if (!purchase) {
     return null;
