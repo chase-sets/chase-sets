@@ -98,17 +98,15 @@ fn status(t: OfferMatchesMsg, offer: &OfferMatch) -> &str {
     }
 }
 
-/// The offer's price, for one item when the buyer asks for several.
-fn price(t: OfferMatchesMsg, offer: &OfferMatch) -> String {
-    let price = money(&offer.price_amount, offer.price_currency_code.as_deref(), t);
-    if offer.quantity_requested > 1 { t.list_price_each(&price).to_string() } else { price }
+/// What the offer pays for one item.
+fn unit(t: OfferMatchesMsg, offer: &OfferMatch) -> String {
+    money(&offer.price_amount, offer.price_currency_code.as_deref(), t)
 }
 
-/// The same price as a value of its own.
-#[component(css = OfferMatchesPage)]
-fn OfferPrice<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render {
-    let figure = money(&offer.price_amount, offer.price_currency_code.as_deref(), t);
-    html! { <UnitValue words={&price(t, offer)} figure={&figure} /> }
+/// The offer's price, for one item when the buyer asks for several.
+fn price(t: OfferMatchesMsg, offer: &OfferMatch) -> String {
+    let price = unit(t, offer);
+    if offer.quantity_requested > 1 { t.list_price_each(&price).to_string() } else { price }
 }
 
 fn managed(t: OfferMatchesMsg, state: &str) -> &str {
@@ -302,7 +300,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatc
             <div>
                 <dt>{t.list_best_offer()}</dt>
                 <dd>
-                    <span class={Strong}><OfferPrice t={t} offer={offer} /></span>
+                    <span class={Strong}><UnitValue words={&price(t, offer)} figure={&unit(t, offer)} /></span>
                     <Buyer t={t} p={p} offer={offer} />
                 </dd>
             </div>
@@ -458,7 +456,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
                         {t.source_from_inventory()}
                     </span>
                 </p>
-                <p class={Big}><OfferPrice t={t} offer={offer} /></p>
+                <p class={Big}><UnitValue words={&price(t, offer)} figure={&unit(t, offer)} /></p>
                 if let Some(subtitle) = &offer.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
@@ -538,7 +536,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
                         </span>
                         <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                     </p>
-                    <p class={Big}><OfferPrice t={t} offer={offer} /></p>
+                    <p class={Big}><UnitValue words={&price(t, offer)} figure={&unit(t, offer)} /></p>
                     <p class={Muted}>
                         {t.detail_offer_is_percentage_of_ask(crate::text::offer_matches_msg::DetailOfferIsPercentageOfAsk { percentage: &bps(t, offer.offer_to_listing_price_bps), gap: &gap(t, &offer.offer_price_gap_amount) })}
                     </p>
@@ -634,7 +632,7 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTe
             <dl class={Facts}>
                 <div>
                     <dt>{label(t.detail_offer_price())}</dt>
-                    <dd><OfferPrice t={t} offer={offer} /></dd>
+                    <dd><UnitValue words={&price(t, offer)} figure={&unit(t, offer)} /></dd>
                 </div>
                 <div>
                     <dt>{label(t.detail_marketplace_fee())}</dt>
