@@ -6,7 +6,7 @@ in the caller's transaction. It writes nothing. No host calls it yet, so the
 TypeScript still loads every round.
 
 A round has the listings a policy prices, with their stock's cost and their rules,
-the competing asks, the market estimate and the last sale. Where a rule needs them
+the competing asks, the market estimate and the recent sales. Where a rule needs them
 it also has the Demand Curve served at the capture, the private curve of a seller
 whose own connection read the market, the Economics of the listing
 (`economics-resolver-native`) and the baskets of its seller, with what the postage of
@@ -48,9 +48,9 @@ has to be the TypeScript's own.
 
 - Rows reach a round as the JSON PostgreSQL makes of them, read as `JSON.parse`
   reads it.
-- `policyRevision`, `createdAt` and the times of the estimate and the last sale are
-  PostgreSQL's text, in the session's `TimeZone`. The role that loads a round needs
-  the incumbent's.
+- `policyRevision`, `createdAt` and the time of the estimate are PostgreSQL's text, in
+  the session's `TimeZone`. The role that loads a round needs the incumbent's. The time
+  of a sale is ISO text, cut to whole milliseconds.
 - The capture is a time of whole milliseconds, as the incumbent's is.
 - A private curve raises to powers with `native-js-math`, as V8 does.
 

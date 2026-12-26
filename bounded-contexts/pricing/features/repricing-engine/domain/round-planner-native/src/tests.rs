@@ -393,8 +393,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "/** A curve-objective anchor or any enabled guardrail",
                 "/**\n * Records the listing beside its evaluation",
             ),
-            3023,
-            0xdc72_0fd9_8a10_9520,
+            2743,
+            0xea96_3c58_9ae1_06af,
         ),
         (
             "evaluation",
@@ -402,8 +402,17 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 include_str!("../../evaluate.ts"),
                 "export type RepricingInputState",
             ),
-            38445,
-            0x5840_635a_f088_5a51,
+            38332,
+            0x04cc_6bcd_0d09_98aa,
+        ),
+        (
+            "last sold",
+            from(
+                include_str!("../../last-sold.ts"),
+                "export type RepricingRecentSale",
+            ),
+            2431,
+            0xa48d_02d6_2717_a139,
         ),
         (
             "outliers",
@@ -421,8 +430,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "export type RepricingRoundListing = ",
                 "type ListingRow = ",
             ),
-            1901,
-            0xa1ab_fe5c_7453_76bc,
+            1969,
+            0x9f36_ad8a_5733_9bb6,
         ),
         (
             "registries",

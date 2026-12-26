@@ -3,14 +3,11 @@
 use serde::Serialize;
 
 use crate::{
-    Refusal, Result,
-    input::{Ask, Policy, Round},
+    Result,
+    input::{Ask, Policy, RecentSale, Round},
     money::{self, Rounding, divide, times},
     number,
 };
-
-/// The latest time a JavaScript `Date` holds, in milliseconds.
-const LAST_DATE: f64 = 8.64e15;
 
 /// `RepricingInputState`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -35,27 +32,12 @@ pub(crate) struct Market<'a> {
     pub captured_at: f64,
     pub outlier_ratio: f64,
     pub estimate: Option<Quote<'a>>,
-    pub last_sold: Option<Quote<'a>>,
+    pub recent_sales: &'a [RecentSale],
     pub asks: &'a [Ask],
 }
 
 impl<'a> Market<'a> {
     pub(crate) fn new(round: &'a Round, captured_at: &str, policy: &Policy) -> Result<Self> {
-        let last_sold = match &round.last_sold {
-            Some(sold) => {
-                let until =
-                    number::date(&sold.sold_at)? + milliseconds(policy.last_sold_fresh_for_days);
-                if until.is_nan() || until.abs() > LAST_DATE {
-                    return Err(Refusal::thrown("Invalid time value"));
-                }
-                Some(Quote {
-                    amount: &sold.amount,
-                    currency: sold.currency_code.as_deref(),
-                    fresh_until: until.trunc(),
-                })
-            }
-            None => None,
-        };
         let estimate = match &round.market_estimate {
             Some(estimate) => Some(Quote {
                 amount: &estimate.amount,
@@ -68,7 +50,7 @@ impl<'a> Market<'a> {
             captured_at: number::date(captured_at)?,
             outlier_ratio: policy.hard_ask_outlier_price_ratio,
             estimate,
-            last_sold,
+            recent_sales: &round.recent_sales,
             asks: &round.competing_asks,
         })
     }
