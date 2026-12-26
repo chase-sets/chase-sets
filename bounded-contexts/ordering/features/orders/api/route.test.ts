@@ -61,6 +61,7 @@ function createServices(): OrderingOrderServices {
     })),
     listPurchases: vi.fn(async () => ({ items: [], total: 0 })),
     getPurchase: vi.fn(async () => null),
+    listAcceptedOfferOrders: vi.fn(async () => []),
     listSales: vi.fn(async () => ({ items: [], total: 0 })),
     getSale: vi.fn(async () => null),
     getOrderReviewOpportunity: vi.fn(async () => ({ status: "unavailable" as const, opportunity: null })),
@@ -151,7 +152,9 @@ describe("ordering purchase routes", () => {
       money_timeline: { refunds: [], support_cases: [], refunded_amount: "0.00", currency_code: "USD" },
     };
     const getPurchase = vi.fn<OrderingOrderServices["getPurchase"]>(async (orderId, buyerAccountId) =>
-      orderId === sale.order_id && buyerAccountId === sale.buyer_account_id ? { ...sale, delivery_summary } : null,
+      orderId === sale.order_id && buyerAccountId === sale.buyer_account_id
+        ? { ...sale, payment_id: "pay_1", delivery_summary }
+        : null,
     );
     const services: OrderingOrderServices = {
       ...createServices(),
@@ -172,7 +175,11 @@ describe("ordering purchase routes", () => {
     const buyerApp = buildApp({ actor, services });
     const response = await buyerApp.request("/account/purchases/ord_1");
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ delivery_summary, status: "ready-for-fulfillment" });
+    expect(await response.json()).toMatchObject({
+      delivery_summary,
+      payment_id: "pay_1",
+      status: "ready-for-fulfillment",
+    });
     expect(getPurchase).toHaveBeenLastCalledWith("ord_1", "acc_buyer");
 
     const foreignApp = buildApp({ actor: { ...actor, accountId: "acc_foreign" }, services });
@@ -188,7 +195,46 @@ describe("ordering purchase routes", () => {
     const saleBody = await saleResponse.json();
     expect(saleBody.status).toBe("ready-for-fulfillment");
     expect(saleBody).not.toHaveProperty("delivery_summary");
+    expect(saleBody).not.toHaveProperty("payment_id");
     expect((await sellerApp.request("/account/purchases/ord_1")).status).toBe(404);
+  });
+
+  it("answers which purchase each accepted offer became, for the buyer's own account only", async () => {
+    const services = {
+      ...createServices(),
+      listAcceptedOfferOrders: vi.fn(async () => [{ offer_id: "off_1", order_id: "ord_1" }]),
+    } satisfies OrderingOrderServices;
+    const actor = {
+      sessionId: "ses_1",
+      tenantId: "tnt_identity",
+      userId: "usr_buyer",
+      accountId: "acc_buyer",
+      membershipId: "mbr_1",
+      roleKey: "owner",
+      permissions: ["orders.view"],
+    };
+    const path = "/account/purchases/accepted-offers";
+    const app = buildApp({ actor, services });
+
+    const response = await app.request(`${path}?offerIds=off_1,%20off_2%20,,off_1`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items: [{ offer_id: "off_1", order_id: "ord_1" }], count: 1 });
+    expect(services.listAcceptedOfferOrders).toHaveBeenCalledExactlyOnceWith({
+      buyerAccountId: "acc_buyer",
+      offerIds: ["off_1", "off_2"],
+    });
+    expect(services.getPurchase).not.toHaveBeenCalled();
+
+    const tooMany = Array.from({ length: 101 }, (_, index) => `off_${index}`).join(",");
+    for (const query of ["", "?offerIds=", "?offerIds=%20,", `?offerIds=${tooMany}`]) {
+      const refused = await app.request(`${path}${query}`);
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: { code: "validation_failed" } });
+    }
+    const guest = buildApp({ actor: { ...actor, permissions: ["guest-checkout.manage"] }, services });
+    expect((await guest.request(`${path}?offerIds=off_1`)).status).toBe(403);
+    expect((await buildApp({ actor: null, services }).request(`${path}?offerIds=off_1`)).status).toBe(401);
+    expect(services.listAcceptedOfferOrders).toHaveBeenCalledOnce();
   });
 
   it.each(["purchases", "sales"])(
@@ -756,6 +802,9 @@ describe("ordering purchase routes", () => {
             country: "US",
           },
           lines: [],
+          checkoutReservations: [
+            { holdId: "hld_1", sellerAccountId: "acc_seller", inventoryItemId: "inv_1", quantity: 1 },
+          ],
         }),
       }),
     );

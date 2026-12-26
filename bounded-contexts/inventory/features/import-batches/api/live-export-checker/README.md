@@ -1,0 +1,55 @@
+# Inventory live export checker
+
+Queues the import check Inventory runs by itself on a TCGplayer Live export that a
+seller's paired connector captured, as `ingestConnectorLiveSnapshot` does. The check
+shows how the seller's listings resolve against the Catalog and is never applied. It is
+a library: Channels' native live export job calls `postgres::check` in a pass of its
+own, on the shared runner's `Steps`. It has no lease, checkpoint, schedule or entry
+point, and Inventory's import worker still runs what it queues.
+
+Everything happens in one Inventory transaction, under the lock of the seller's
+connection:
+
+1. It writes the export's marker and marks the connection's older ones as replaced. An
+   export that is older than the newest marker stops here.
+2. It stages the export's rows, 100 at a time, with the hashes that prove them, and then
+   the batch, its job, the job's first event and one work unit for each row. The batch's
+   stored status is `expired`, so no release can commit it. An export whose job is there
+   already gets only the work units it lacks.
+3. An export Inventory cannot read keeps the reason on its marker. That is an outcome,
+   not an error.
+4. It clears away up to 20 of the connection's replaced checks that have ended.
+
+The same export always names the same batch, job and input, so checking it again changes
+nothing, and an end that is not confirmed is safe to repeat. The caller says how far into
+its pass rows may be staged. An export with more than that leaves nothing, and is checked
+again.
+
+## Grants
+
+The parity spec of the job that calls it grants exactly these, on Inventory:
+
+- SELECT, INSERT, UPDATE and DELETE on `inventory_import_connector_shadows` and
+  `inventory_import_batch_job_inputs`.
+- SELECT, INSERT and DELETE on `inventory_import_batch_jobs` and
+  `inventory_import_batches`.
+- SELECT and INSERT on `inventory_import_batch_job_events`,
+  `inventory_import_batch_work_units`, `inventory_import_snapshot_rows` and
+  `inventory_import_source_cleanup`.
+- SELECT on `inventory_storage_locations`.
+
+## Differences from the incumbent
+
+- The rows are read twice, once for the hash that covers them all and once when they are
+  stored, so a large export is never held whole in the form it is stored in.
+- A staged input that is there under the export's id with anything else in it is refused
+  with one reason. The incumbent has another one for an input of a source it does not
+  know.
+
+## Evidence
+
+The unit tests compare the ids, the staged rows with their proofs and the hash over them
+with what the incumbent's own functions give for the same rows, and its refusals, unsafe
+texts and exact prices one by one. They pin its statements and the functions that are
+translated here. Against a database it is proven through its caller, by
+`live-export-snapshots-native-runner-parity.db.test.ts` in Channels.

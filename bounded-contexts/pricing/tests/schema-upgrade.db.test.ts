@@ -651,15 +651,20 @@ describeDb("pricing schema upgrades", () => {
       [economicsInventoryCheckpointKey, economicsSalesCheckpointKey],
     );
 
-    const evidence = await createPostgresEconomicsEvidenceReader(pool).resolve({
+    // Exactly the known purchase's date: the window keeps its first instant and purchases without a date.
+    const observedSince = "2026-08-01T09:00:00.000Z";
+    const request = {
       accountId: "seller_1",
-      scope: { kind: "native-marketplace" },
+      scope: { kind: "native-marketplace" as const },
       catalogItemId: "cat_1",
       inventoryItemId: "item_1",
       marketUnitPrice: { amount: "10.00" as MoneyAmount, currency: "usd" },
       quantity: 1,
       effectiveAt: "2026-09-06T00:00:00.000Z",
-    });
+    };
+    const evidence = await createPostgresEconomicsEvidenceReader(pool).resolve(request, observedSince);
+    const later = await createPostgresEconomicsEvidenceReader(pool).resolve(request, "2026-08-01T09:00:00.001Z");
+    expect(later.acquisitions.map((lot) => lot.occurrence)).toEqual([{ kind: "unknown" }]);
 
     expect(evidence.acquisitions).toMatchObject([
       {
@@ -751,10 +756,11 @@ describeDb("pricing schema upgrades", () => {
     const usdRequest = requestFor("item_usd", "cat_usd", "usd");
     const eurRequest = requestFor("item_usd", "cat_usd", "eur");
     const legacyRequest = requestFor("item_legacy", "cat_legacy", "usd");
+    const observedSince = "2026-03-10T00:00:00.000Z";
     const [sameCurrency, mismatchedCurrency, legacyNullCurrency] = await Promise.all([
-      reader.resolve(usdRequest),
-      reader.resolve(eurRequest),
-      reader.resolve(legacyRequest),
+      reader.resolve(usdRequest, observedSince),
+      reader.resolve(eurRequest, observedSince),
+      reader.resolve(legacyRequest, observedSince),
     ]);
 
     expect(sameCurrency.costLots[0]?.acquisitionCostPerUnit).toEqual({ amount: "71.70", currency: "usd" });

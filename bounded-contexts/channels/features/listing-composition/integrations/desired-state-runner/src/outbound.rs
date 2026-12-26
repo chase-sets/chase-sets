@@ -39,14 +39,38 @@ pub fn operation(row: &Fact) -> Result<Operation, Stop> {
         draft(record(Some(content))?, &desired)?;
         json!({ "kind": "draft", "draft": content })
     };
-    let framed = [&desired.connection, &desired.channel_listing, &row.id];
-    let framed = framed.map(String::as_str).join("\0");
     Ok(Operation {
-        id: format!("cop_{}", &sha256(&framed)[..40]),
+        id: named(&[&desired.connection, &desired.channel_listing, &row.id]),
         digest: sha256(&canonical(&payload)),
         payload,
         desired,
     })
+}
+
+/// The id `enqueueReconciliationRepair` gives the operation that sends `desired`
+/// once more, for the reason `repair` names.
+pub fn repair_id(desired: &Desired, repair: &str) -> String {
+    named(&[
+        "reconciliation-repair",
+        &desired.connection,
+        &desired.channel_listing,
+        repair,
+    ])
+}
+
+/// `deriveOutboundRepushOperationId`: the id `enqueueRepush` gives the operation
+/// that sends `desired` once more, as the seller chose with `choice`.
+pub fn repush_id(desired: &Desired, choice: &str) -> String {
+    named(&[
+        "repush",
+        &desired.connection,
+        &desired.channel_listing,
+        choice,
+    ])
+}
+
+fn named(parts: &[&str]) -> String {
+    format!("cop_{}", &sha256(&parts.join("\0"))[..40])
 }
 
 /// `assertChannelPublicationDraft` of a draft the codec admitted, and its

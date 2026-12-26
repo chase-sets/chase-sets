@@ -1,79 +1,17 @@
-// Canonical commerce surface. These marketplace components live here, decomposed by
-// concern into sibling modules (trust, listings, detail, search, account, panels,
-// cart-line-item, shared). Product-option re-exports flow from data-display
-// directly. Checkout surfaces live in the canonical `components/checkout` module.
+// Commerce components, one sibling module per concern. Checkout surfaces live in
+// `components/checkout` and are exported from the package root there.
 
-export {
-  type MarketplaceDensity,
-  type ListingModel,
-  type TrustTone,
-  type StatusTone,
-  formatMarketplaceNumber,
-} from "./shared";
-
-export {
-  type NamedTrustBadgeProps,
-  VerifiedAccountBadge,
-  SecurePaymentCue,
-  PlatformCredibilityCue,
-  type PlatformCredibilityCueProps,
-  AccountReputationSummary,
-  type AccountReputationSummaryProps,
-  RatingDistribution,
-  type RatingDistributionProps,
-  SecurePaymentIndicator,
-  type SecurePaymentIndicatorProps,
-} from "./trust";
-
-export { MarketplaceCartLineItem, type MarketplaceCartLineItemProps } from "./cart-line-item";
+export { type StatusTone } from "./shared";
 
 export { MarketplaceState, type MarketplaceStateKind, type MarketplaceStateProps } from "./marketplace-state";
 
-export {
-  SearchFilterPanel,
-  type SearchFilterPanelProps,
-  AppliedFilterChips,
-  type AppliedFilterChipsProps,
-  NoResultsRecovery,
-  type NoResultsRecoveryProps,
-} from "./search";
-
-// The marketplace checkout surfaces (PriceBreakdown, ListingPurchasePanel,
-// OrderIntentSummary, OrderProtectionModule, MarketplaceNotice,
-// PaymentRecoveryPanel, StickyCtaBar) were consolidated into the canonical
-// `components/checkout` module and are re-exported from the package root there.
+export { NoResultsRecovery, type NoResultsRecoveryProps } from "./search";
 
 export {
-  MessageThreadPreview,
-  type MessageThreadPreviewProps,
-  ProductMediaModule,
-  type ProductMediaModuleProps,
   DetailConfidenceModule,
   type DetailConfidenceModuleProps,
   SpecificationList,
   type SpecificationListProps,
-  ComparisonModule,
-  type ComparisonModuleProps,
 } from "./detail";
 
-export {
-  AccountProfileHeader,
-  type AccountProfileHeaderProps,
-  ReviewCard,
-  type ReviewCardProps,
-  ReviewContext,
-  type ReviewContextProps,
-} from "./account";
-
-export {
-  MarketplaceEmptyState,
-  type MarketplaceEmptyStateProps,
-  MarketplaceStatusTimeline,
-  type MarketplaceStatusTimelineProps,
-  OfferCard,
-  type OfferCardProps,
-  MarketplaceDashboardPanel,
-  type MarketplaceDashboardPanelProps,
-  MarketplaceTemplateGallery,
-  type MarketplaceTemplateGalleryProps,
-} from "./panels";
+export { MarketplaceEmptyState, type MarketplaceEmptyStateProps } from "./panels";

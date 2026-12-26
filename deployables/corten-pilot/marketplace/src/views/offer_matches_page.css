@@ -76,18 +76,6 @@
 .row form {
   margin: 0;
 }
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-}
-.banner p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
 .card {
   display: grid;
   gap: var(--space-3);
@@ -176,10 +164,6 @@
 .notes:empty {
   display: none;
 }
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
 .overview {
   display: grid;
   gap: var(--space-4);
@@ -224,7 +208,12 @@
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: 0 -0.25rem 1rem rgb(0 0 0 / 0.08);
+  box-shadow: var(--shadow-md);
+}
+/* While the keyboard is on the offer's own links it stays below them, so it covers no focused control. */
+.header:has(:focus-visible) ~ .section > .bar,
+.section:has(:focus-visible:not(.bar *)) > .bar {
+  position: static;
 }
 .total {
   display: flex;

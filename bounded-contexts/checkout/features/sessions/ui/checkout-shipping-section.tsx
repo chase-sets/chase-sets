@@ -8,7 +8,7 @@ import {
   Surface,
 } from "@chase-sets/design-system";
 import { deliveryWindowLabel, shippingOptionLabel } from "./checkout-page-formatting";
-import type { CheckoutFulfillmentPreview, CheckoutSessionRow } from "../../../support/request-support/api-client";
+import type { CheckoutSessionRow } from "../read-model/queries";
 
 export type CheckoutAuthenticityCheckOffer = Readonly<{
   eligible: boolean;
@@ -19,7 +19,7 @@ export type CheckoutAuthenticityCheckOffer = Readonly<{
 export type CheckoutShippingSectionProps = Readonly<{
   showShippingMethodForm: boolean;
   shippingOption: CheckoutSessionRow["shipping_option"];
-  firstDeliveryGroup: CheckoutFulfillmentPreview["sellerGroups"][number] | null;
+  firstDeliveryGroup: NonNullable<CheckoutSessionRow["fulfillment_preview_snapshot"]>["sellerGroups"][number] | null;
   authenticityCheckEligible: boolean;
   authenticityCheckOffer: CheckoutAuthenticityCheckOffer | null;
   authenticityCheckSelected: boolean;

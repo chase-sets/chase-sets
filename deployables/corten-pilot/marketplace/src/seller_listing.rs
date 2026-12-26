@@ -32,6 +32,7 @@ use crate::{
     },
     app::{LISTINGS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
+    clock::Clock,
     items::Raw,
     listing_new::LIMITS,
     listing_recovery::{self, Change, Next},
@@ -240,6 +241,7 @@ async fn render(
     readiness: Option<EvidenceReadiness>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: SellerListingMsg = req.t();
     let caller = config.platform.caller(headers, config.proto, receipt);
     // The fee history is read without the receipt, as marketplace's `nonFreshApi` reads it, and
@@ -289,6 +291,7 @@ async fn render(
         <views::SellerListingPage
             t={t}
             p={req.t()}
+            clock={clock}
             r={req.t()}
             s={req.t()}
             id={id}
@@ -307,7 +310,9 @@ fn recovery_only(req: &Req, viewer: &Viewer, id: &str, naming: Option<&str>, rec
     let t: SellerListingMsg = req.t();
     let here = url::SellerListing { id, place: Place { listing_recovery: naming.map(str::to_owned), ..Place::default() } };
     let (here, clear) = (here.href(), url::SellerListing { id, place: Place::default() }.href());
-    let view = html! { <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={&clear} /> };
+    let view = html! {
+        <views::ListingRecoveryNotice t={req.t()} recovery={recovery} names={&[]} here={&here} clear={Some(clear.as_str())} />
+    };
     req.page(html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_listing_marketplace()} head={()}>{view}</Layout>
     })

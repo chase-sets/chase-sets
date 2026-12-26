@@ -36,6 +36,10 @@ const name = "ordering_offer_acceptance_runner_parity";
 const projectionName = "ordering-marketplace-offer-acceptance";
 const key = projectionName + ":marketplace:v4";
 const leaseName = "projection-group:ordering." + projectionName;
+// Ordering's TypeScript reaction to a Sell List sale that ended with part of a
+// batch accepted. It has no native runner and runs beside this group.
+const endedName = "ordering-unfinished-offer-batch";
+const endedLease = "projection-group:ordering." + endedName;
 const eventTypes = ["marketplace.offer.accepted"];
 const channel = "platform_event_store_commits";
 const roles = [
@@ -150,7 +154,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE ON event_projection_group_generations,event_projection_group_revisions TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT,UPDATE ON ordering_offer_acceptance_inputs,ordering_seller_order_capacity_inputs TO ordering_offer_acceptance_target_writer;
         GRANT SELECT,INSERT ON ordering_seller_open_order_claims TO ordering_offer_acceptance_target_writer;
-        GRANT SELECT ON ordering_market_listing_inputs,ordering_inventory_item_inputs,ordering_inventory_hold_inputs,ordering_inventory_pending_hold_claims,ordering_order_pages,ordering_order_line_pages,ordering_listing_purchase_limit_claims,ordering_postage_policy_pages,platform_policy_documents TO ordering_offer_acceptance_target_writer`);
+        GRANT SELECT ON ordering_market_listing_inputs,ordering_inventory_item_inputs,ordering_inventory_hold_inputs,ordering_inventory_pending_hold_claims,ordering_order_pages,ordering_order_line_pages,ordering_listing_purchase_limit_claims,ordering_postage_policy_pages,ordering_ended_offer_batches,platform_policy_documents TO ordering_offer_acceptance_target_writer`);
   await control.query(
     "GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ordering_offer_acceptance_lease_writer",
   );
@@ -160,25 +164,15 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
 // The worker builds the reaction from Ordering's manifest and its order command
 // handler; the runner reads its source from a separate schema here so the
 // native side can hold a read-only source role.
-function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
+function built(target: PgTransactionalPool, source: PgTransactionalPool, name: string) {
   const services = orderingModule.createServices(createProjectionAwarePool(target), {
     inventoryCleanupAuthority: { kind: "not-mounted" },
   });
-  const matches = orderingModule.buildSubscriptions!(services).filter((s) => s.projectionName === projectionName);
+  const matches = orderingModule.buildSubscriptions!(services).filter((s) => s.projectionName === name);
   expect(matches).toHaveLength(1);
   const subscription = matches[0]!;
-  expect(subscription).toMatchObject({
-    subscriptionName: "ordering.marketplace-offer-acceptance",
-    handlerKind: "reaction",
-    sourceContextName: "marketplace",
-    subscriptionVersion: 4,
-    eventTypes,
-  });
-  expect(subscription.streamPrefixes).toBeUndefined();
-  expect(Object.keys(subscription.handlers)).toEqual(eventTypes);
   const runner = createSubscriptionRunner("ordering", target, source, subscription);
-  expect(runner).toMatchObject({ checkpointKey: key, errorPolicy: "strict-per-stream", checkpointBatchSize: 1 });
-  const groups = orderingModule.buildProjectionGroups().filter((g) => g.projectionName === projectionName);
+  const groups = orderingModule.buildProjectionGroups().filter((g) => g.projectionName === name);
   expect(groups).toHaveLength(1);
   const [group] = resolveModuleProjectionGroups(
     [
@@ -190,7 +184,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
         module: {
           ...orderingModule,
           eventSubscriptions: [],
-          eventReactions: orderingModule.eventReactions?.filter((r) => r.reactionName === projectionName),
+          eventReactions: orderingModule.eventReactions?.filter((r) => r.reactionName === name),
           buildProjectionGroups: () => groups,
         },
       },
@@ -198,16 +192,47 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
     [runner],
   );
   expect(group).toMatchObject({ resetStrategy: "replay-only", handlerKind: "reaction" });
-  return { runner, group: group! };
+  return { subscription, runner, group: group! };
 }
 
-async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
+  const { subscription, runner, group } = built(target, source, projectionName);
+  expect(subscription).toMatchObject({
+    subscriptionName: "ordering.marketplace-offer-acceptance",
+    handlerKind: "reaction",
+    sourceContextName: "marketplace",
+    subscriptionVersion: 4,
+    eventTypes,
+  });
+  expect(subscription.streamPrefixes).toBeUndefined();
+  expect(Object.keys(subscription.handlers)).toEqual(eventTypes);
+  expect(runner).toMatchObject({ checkpointKey: key, errorPolicy: "strict-per-stream", checkpointBatchSize: 1 });
+  return { runner, group };
+}
+
+function ended(target: PgTransactionalPool, source: PgTransactionalPool) {
+  const { subscription, runner, group } = built(target, source, endedName);
+  expect(subscription).toMatchObject({
+    handlerKind: "reaction",
+    sourceContextName: "checkout",
+    subscriptionVersion: 1,
+    eventTypes: ["checkout.sell-list.checkout-confirmed"],
+  });
+  return { runner, group };
+}
+
+async function leased<T>(
+  control: PgQueryable,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+  lease = leaseName,
+) {
   const result = await tryRunWithRenewedLease(
     createPostgresWorkerLeasePort(control),
-    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    { leaseName: lease, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
     work,
   );
-  if (!result.acquired) throw new Error("incumbent could not acquire the ordering offer acceptance lease");
+  if (!result.acquired) throw new Error("incumbent could not acquire the " + lease + " lease");
   return result.result;
 }
 async function token(db: PgQueryable) {
@@ -643,9 +668,16 @@ it.skipIf(!config)(
         [inc, otherControl],
         [native, control],
       ] as const)
-        await leased(c, "ordering-offer-acceptance-setup", (ctx) =>
-          rebuildProjectionGroup(incumbent(db, source).group, ctx),
-        );
+        for (const [build, lease] of [
+          [incumbent, leaseName],
+          [ended, endedLease],
+        ] as const)
+          await leased(
+            c,
+            "ordering-offer-acceptance-setup",
+            (ctx) => rebuildProjectionGroup(build(db, source).group, ctx),
+            lease,
+          );
       async function parity() {
         const left = await outcome(native, started);
         expect(left).toEqual(await outcome(inc, started));
@@ -1271,6 +1303,250 @@ it.skipIf(!config)(
         expect(JSON.stringify(many)).toContain("policy-current");
         console.info("f: generated offers under stored policies");
 
+        // Checkout ends a Sell List sale with part of a batch accepted. Ordering's
+        // TypeScript reaction to that, which runs beside this group on both
+        // targets, records how many offers the sale accepted and orders the batch
+        // if that many are here. Whichever of the end and the last acceptance comes
+        // last orders the batch; an offer beyond the count is ordered alone.
+        const endRun = (db: PgTransactionalPool) =>
+          leased(
+            db === inc ? otherControl : control,
+            "ordering-unfinished-offer-batch-incumbent",
+            (ctx) => ended(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+            endedLease,
+          ).then(
+            () => "ran",
+            (error: unknown) => (isTransientProjectionError(error) ? "waiting" : "failed"),
+          );
+        const endBoth = async (label: string) => {
+          const result = await endRun(inc);
+          expect(await endRun(native), label).toBe(result);
+          note(label, result);
+          return parity();
+        };
+        // A sale may be confirmed again, so its fact can arrive twice.
+        const sale = (batchId: string, ids: string[]) =>
+          createPostgresEventStore({ pool: source }).appendToStream({
+            streamId: "checkout.sell-list-acc_seller_" + batchId,
+            expectedVersion: "any",
+            context: {
+              tenantId: "tnt_offer_acceptance_fixture",
+              audit: { performedByUserId: "usr_seller", forAccountId: "acc_seller" },
+            } as EventStoreContext,
+            events: [
+              {
+                eventType: "checkout.sell-list.checkout-confirmed",
+                payload: {
+                  sellerAccountId: "acc_seller",
+                  confirmationId: "conf_" + batchId,
+                  confirmedAt: started,
+                  completedLineIds: [],
+                  remainingLineQuantities: [{ lineId: "sll_" + batchId, quantity: 1 }],
+                  handoffSummary: {
+                    lineOutcomes: [
+                      {
+                        lineId: "sll_" + batchId,
+                        references: { offerIds: ids.map((id) => "off_" + id), unfinishedOfferBatchId: batchId },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          });
+        // The count the end recorded, the same on both targets.
+        const counted = async (batchId: string) => {
+          const read = async (db: PgQueryable) =>
+            (
+              await db.query<{ count: number }>(
+                "SELECT offer_count AS count FROM ordering_ended_offer_batches WHERE acceptance_batch_id=$1",
+                [batchId],
+              )
+            ).rows.map((row) => row.count);
+          const left = await read(native);
+          expect(left).toEqual(await read(inc));
+          return left;
+        };
+        const sources = async () => (await ordered()).map(([source, , lines]) => [source, lines]);
+        // The native pass fails after it wrote its orders, before its fact is
+        // recorded as applied: nothing it wrote stays.
+        const failsCompletion = async (label: string) => {
+          const before = await outcome(native, started);
+          await native.query(`CREATE FUNCTION refuse_completion() RETURNS trigger LANGUAGE plpgsql AS
+          $$ BEGIN RAISE EXCEPTION 'refused' USING ERRCODE='40001'; END $$;
+          CREATE TRIGGER refuse_completion BEFORE UPDATE ON event_subscription_applications FOR EACH ROW EXECUTE FUNCTION refuse_completion()`);
+          note(label, await probe());
+          expect(await outcome(native, started)).toEqual(before);
+          await native.query(
+            "DROP TRIGGER refuse_completion ON event_subscription_applications; DROP FUNCTION refuse_completion()",
+          );
+        };
+
+        // Two of three accepted, the sale ends and orders them, the third arrives
+        // later and is ordered alone, once its failed first pass rolled back.
+        // The same end and a later version of the third order nothing again.
+        const l1 = { acceptanceBatchId: "bat_l1", acceptanceBatchSize: 3 };
+        for (const id of ["l1", "l2", "l3"]) await stock(id);
+        await accepted(offer("l1", l1));
+        await accepted(offer("l2", l1));
+        await drained("l-two");
+        expect(await created()).toEqual([]);
+        await sale("bat_l1", ["l1", "l2"]);
+        await endBoth("l-ended");
+        expect(await sources()).toEqual([["bat_l1", 2]]);
+        expect(await counted("bat_l1")).toEqual([2]);
+        await accepted(offer("l3", l1));
+        await failsCompletion("l-late-refused");
+        await drained("l-late");
+        expect(await sources()).toEqual([["off_l3", 1]]);
+        await sale("bat_l1", ["l1", "l2"]);
+        await endBoth("l-ended-again");
+        // Once the order pages show its order.
+        await paged("ord_l3", "l3", 1, { source_type: "offer-acceptance", source_reference_id: "off_l3" });
+        await accepted(offer("l3", { ...l1, quantityRequested: 2 }));
+        await drained("l-late-again");
+        expect(await created()).toEqual([]);
+        expect(await counted("bat_l1")).toEqual([2]);
+
+        // The sale ends before Ordering has any offer of the batch: the end only
+        // records its count. The last named acceptance orders the batch, and
+        // one more is ordered alone.
+        const l2 = { acceptanceBatchId: "bat_l2", acceptanceBatchSize: 3 };
+        for (const id of ["l4", "l5", "l6"]) await stock(id);
+        await sale("bat_l2", ["l4", "l5"]);
+        await endBoth("l-early");
+        expect(await created()).toEqual([]);
+        expect(await counted("bat_l2")).toEqual([2]);
+        await accepted(offer("l4", l2));
+        await drained("l-early-one");
+        expect(await created()).toEqual([]);
+        await accepted(offer("l5", l2));
+        await drained("l-early-last");
+        expect(await sources()).toEqual([["bat_l2", 2]]);
+        await accepted(offer("l6", l2));
+        await drained("l-early-more");
+        expect(await sources()).toEqual([["off_l6", 1]]);
+
+        // The only offer the sale named is not in dollars, so the end counts
+        // none and orders nothing. An offer of the batch in dollars is then
+        // ordered alone.
+        const l3 = { acceptanceBatchId: "bat_l3", acceptanceBatchSize: 2 };
+        await accepted(offer("l7", { ...l3, priceCurrencyCode: "EUR" }));
+        await drained("l-foreign");
+        await sale("bat_l3", ["l7"]);
+        await endBoth("l-none");
+        expect(await created()).toEqual([]);
+        expect(await counted("bat_l3")).toEqual([0]);
+        await stock("l8");
+        await accepted(offer("l8", l3));
+        await drained("l-none-more");
+        expect(await sources()).toEqual([["off_l8", 1]]);
+
+        // One of two named accepted when the sale ends. The other completes the
+        // batch: its first pass fails before it is recorded as applied and
+        // keeps no order, the retry orders the batch once.
+        const l4 = { acceptanceBatchId: "bat_l4", acceptanceBatchSize: 3 };
+        for (const id of ["l9", "l10"]) await stock(id);
+        await accepted(offer("l9", l4));
+        await drained("l-half");
+        await sale("bat_l4", ["l9", "l10"]);
+        await endBoth("l-half-ended");
+        expect(await created()).toEqual([]);
+        await accepted(offer("l10", l4));
+        await failsCompletion("l-completes-refused");
+        await drained("l-completes");
+        expect(await sources()).toEqual([["bat_l4", 2]]);
+
+        // A batch whole before its sale's end: the end changes nothing.
+        const l5 = { acceptanceBatchId: "bat_l5", acceptanceBatchSize: 2 };
+        for (const id of ["l11", "l12"]) await stock(id);
+        await accepted(offer("l11", l5));
+        await accepted(offer("l12", l5));
+        await drained("l-full");
+        expect(await sources()).toEqual([["bat_l5", 2]]);
+        await sale("bat_l5", ["l11"]);
+        await endBoth("l-full-ended");
+        expect(await created()).toEqual([]);
+        expect(await counted("bat_l5")).toEqual([]);
+
+        // An offer the sale did not name arrives before the one it did: the
+        // first to arrive completes the batch, the last is ordered alone.
+        const l6 = { acceptanceBatchId: "bat_l6", acceptanceBatchSize: 3 };
+        for (const id of ["l13", "l14", "l15"]) await stock(id);
+        await accepted(offer("l13", l6));
+        await drained("l-named-one");
+        await sale("bat_l6", ["l13", "l14"]);
+        await endBoth("l-named-ended");
+        await accepted(offer("l15", l6));
+        await drained("l-unnamed-first");
+        expect(await sources()).toEqual([["bat_l6", 2]]);
+        await accepted(offer("l14", l6));
+        await drained("l-named-last");
+        expect(await sources()).toEqual([["off_l14", 1]]);
+
+        // The end and the last acceptance wait on each other's batch lock. A
+        // session holds the lock while both queue, in one order, then the other;
+        // the incumbent's target sees the same two in the same order.
+        const queued = async (count: number) => {
+          for (let i = 0; i < 400; i++) {
+            const { rows } = await pools.admin.query<{ n: number }>(
+              "SELECT count(*)::int AS n FROM pg_locks WHERE locktype='advisory' AND NOT granted",
+            );
+            if (rows[0]!.n >= count) return;
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+          throw new Error("the batch lock was not awaited");
+        };
+        const race = async (batchId: string, first: () => Promise<string>, second: () => Promise<string>) => {
+          const holder = await pools.admin.connect();
+          try {
+            await holder.query("BEGIN");
+            await holder.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+              "ordering.accepted-offer-batch:" + batchId,
+            ]);
+            const one = first();
+            await queued(1);
+            const two = second();
+            await queued(2);
+            await holder.query("COMMIT");
+            return [await one, await two].join(",");
+          } finally {
+            holder.release();
+          }
+        };
+        // The end holds the batch first and orders the two it has. The last
+        // offer, recorded but not committed then, is ordered alone.
+        const l7 = { acceptanceBatchId: "bat_l7", acceptanceBatchSize: 3 };
+        for (const id of ["l16", "l17", "l18"]) await stock(id);
+        await accepted(offer("l16", l7));
+        await accepted(offer("l17", l7));
+        await drained("l-end-first-two");
+        await accepted(offer("l18", l7));
+        await sale("bat_l7", ["l16", "l17"]);
+        note("l-end-first-incumbent", await endRun(inc));
+        await ts();
+        note("l-end-first", await race("bat_l7", () => endRun(native), probe));
+        await parity();
+        expect(await sources()).toEqual([
+          ["bat_l7", 2],
+          ["off_l18", 1],
+        ]);
+        // The last acceptance holds the batch first and finds it short; the end
+        // then counts both and orders them.
+        const l8 = { acceptanceBatchId: "bat_l8", acceptanceBatchSize: 3 };
+        for (const id of ["l19", "l20"]) await stock(id);
+        await accepted(offer("l19", l8));
+        await drained("l-accept-first-one");
+        await accepted(offer("l20", l8));
+        await sale("bat_l8", ["l19", "l20"]);
+        await ts();
+        note("l-accept-first-incumbent", await endRun(inc));
+        note("l-accept-first", await race("bat_l8", probe, () => endRun(native)));
+        await parity();
+        expect(await sources()).toEqual([["bat_l8", 2]]);
+        expect(await counted("bat_l8")).toEqual([2]);
+        console.info("l: a batch whose sale ended is ordered by whichever comes last");
+
         // A lost recovery marker with blocked streams: both replay and
         // complete no rebuild.
         await replayed("k");
@@ -1320,6 +1596,35 @@ it.skipIf(!config)(
         "f-refused=9",
         "f-batched=26",
         'f-postage=["12.68","16.60","23.32","4.56","4.84","43.48"]',
+        "l-two=applied 160 2",
+        "l-ended=ran",
+        "l-late-refused=page refused",
+        "l-late=applied 162 1",
+        "l-ended-again=ran",
+        "l-late-again=applied 164 1",
+        "l-early=ran",
+        "l-early-one=applied 166 1",
+        "l-early-last=applied 167 1",
+        "l-early-more=applied 168 1",
+        "l-foreign=applied 169 1",
+        "l-none=ran",
+        "l-none-more=applied 171 1",
+        "l-half=applied 172 1",
+        "l-half-ended=ran",
+        "l-completes-refused=page refused",
+        "l-completes=applied 174 1",
+        "l-full=applied 176 2",
+        "l-full-ended=ran",
+        "l-named-one=applied 178 1",
+        "l-named-ended=ran",
+        "l-unnamed-first=applied 180 1",
+        "l-named-last=applied 181 1",
+        "l-end-first-two=applied 183 2",
+        "l-end-first-incumbent=ran",
+        "l-end-first=ran,applied 185 1",
+        "l-accept-first-one=applied 186 1",
+        "l-accept-first-incumbent=ran",
+        "l-accept-first=applied 188 1,ran",
         "k-steps=reset,recovery stalled",
         "k-incumbent=Projection group 'ordering.ordering-marketplace-offer-acceptance' cannot complete rebuild with blocked streams.",
         'k-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

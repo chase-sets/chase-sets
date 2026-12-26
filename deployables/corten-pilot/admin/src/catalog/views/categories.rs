@@ -184,7 +184,7 @@ pub fn category_page<'a>(
         (t.category_parent_category(), parent),
         (t.category_display_order(), display_order(category.display_order)),
         (t.category_status(), category.status.clone()),
-        (t.category_updated(), category.updated_at.clone()),
+        (t.category_updated(), super::when(t, &category.updated_at)),
     ];
     let list = url::Categories::default().href();
     let (edit_action, lifecycle_action) = (url::CategoryEdit { id }.href(), url::CategoryLifecycle { id }.href());

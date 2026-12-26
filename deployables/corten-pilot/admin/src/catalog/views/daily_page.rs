@@ -7,6 +7,7 @@
 //! without JavaScript. Each table stacks on a phone, a row a block of labelled lines.
 use corten::prelude::*;
 use corten::{Href, Local};
+use platform::callout::Callout;
 use platform::{
     glyphs,
     ink_foil::{Density, FoilPanel},
@@ -66,7 +67,7 @@ struct WorkflowId;
 pub fn DailyRefusal<'a>(errors: &'a Errors) -> impl Patch {
     html! {
         <div class={Notice} id={DailyRefusalId}>
-            <FormAlert errors={errors} emphasis={AlertEmphasis::Outline} />
+            <FormAlert errors={errors} emphasis={AlertEmphasis::Soft} />
         </div>
     }
 }
@@ -312,7 +313,7 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
             <Steps label={t.wb_stage_flow_title()} layout={StepsLayout::Row} steps={&steps} />
         </div>
         if !blocker_names.is_empty() {
-            <section class={Blocked} aria-labelledby="wb-blockers">
+            <section class={Callout::WARNING} aria-labelledby="wb-blockers">
                 <h2 id="wb-blockers">{t.wb_stage_blockers_title()}</h2>
                 <p>{t.wb_stage_blockers_summary(blocker_names.len()).to_string()}</p>
                 <Blockers t={t} blockers={&blocker_names} />
@@ -1499,7 +1500,7 @@ fn CandidateRow<'a>(t: Cat, p: Pilot, row: &'a Candidate, context: &'a str, mana
             </td>
             <td>
                 <CellLabel>{t.wb_table_action()}</CellLabel>
-                <span class={CellBlock}>
+                <span class={CellActions}>
                     <button
                         type="button"
                         class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
@@ -1675,7 +1676,7 @@ fn CandidateDetail<'a>(t: Cat, dialog: CandidateDetailId<'a>, row: &'a Candidate
                 <h2 id={&heading} class={Words}>{title}</h2>
                 <button
                     type="button"
-                    class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }}
+                    class={(Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }, SheetClose)}
                     command="close"
                     commandfor={dialog}
                 >
@@ -2153,7 +2154,7 @@ pub fn EvidenceSheet<'a>(t: Cat, p: Pilot, evidence: Option<&'a ObservationEvide
                         <h2 id={&heading} class={Words}>{title}</h2>
                         <button
                             type="button"
-                            class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }}
+                            class={(Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }, SheetClose)}
                             command="close"
                             commandfor={EvidenceSheetId}
                         >
@@ -2216,8 +2217,8 @@ fn EvidenceBody<'a>(t: Cat, detail: &'a EvidenceDetail) -> impl Render {
         (t.wb_review_key_external(), detail.external_key.clone()),
         (t.wb_review_key_source_url(), detail.source_url.clone()),
         (t.wb_review_key_hash(), detail.source_record_hash.clone()),
-        (t.wb_review_key_observed(), detail.observed_at.clone()),
-        (t.wb_review_key_changed(), detail.source_updated_at.clone().unwrap_or_else(|| detail.changed_at.clone())),
+        (t.wb_review_key_observed(), when(t, &detail.observed_at)),
+        (t.wb_review_key_changed(), when(t, detail.source_updated_at.as_deref().unwrap_or(&detail.changed_at))),
         (t.wb_key_profile(), detail.source_profile_version.clone()),
         (
             t.wb_review_key_promotion_profile(),

@@ -8,9 +8,14 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::callout::{Callout, CalloutApart};
+use platform::{
+    buttons::{destructive, outline, primary},
+    ui::{
+        badge::BadgeTone,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 use serde_json::{Map, Value};
 
@@ -21,6 +26,7 @@ use crate::{
         url,
     },
     text::{Ops, Pilot},
+    views::toned,
 };
 
 /// A status's words, else the status as it is (admin-web's `statusLabel`).
@@ -120,11 +126,11 @@ fn StatusPill<'a>(t: Ops, value: &'a str) -> impl Render {
     let words = status(t, value);
     html! {
         match value {
-            "dismissed" => <span class={(Pill, Neutral)}>{&words}</span>,
-            "auto-unlisted" => <span class={(Pill, Warning)}>{&words}</span>,
+            "dismissed" => <span class={(toned(BadgeTone::Neutral), Whole)}>{&words}</span>,
+            "auto-unlisted" => <span class={(toned(BadgeTone::Warning), Whole)}>{&words}</span>,
             "manually-unlisted" | "suspension-escalated" | "review-withdrawn" | "review-feedback-redacted"
-            | "review-reply-withdrawn" | "profile-display-name-redacted" => <span class={(Pill, Danger)}>{&words}</span>,
-            _ => <span class={(Pill, Accent)}>{&words}</span>,
+            | "review-reply-withdrawn" | "profile-display-name-redacted" => <span class={(toned(BadgeTone::Destructive), Whole)}>{&words}</span>,
+            _ => <span class={(toned(BadgeTone::Primary), Whole)}>{&words}</span>,
         }
     }
 }
@@ -167,7 +173,7 @@ pub fn ReportedPage<'a>(t: Ops, screen: &'a QueueScreen) -> impl Render {
                         }
                     </select>
                 </label>
-                <button type="submit" class={Button}>{t.reported_apply_filters()}</button>
+                <button type="submit" class={primary()}>{t.reported_apply_filters()}</button>
             </form>
         </section>
         <section class={Part}>
@@ -285,16 +291,16 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
         let last = item.last_action.as_deref().map(|a| t.reported_last_action(crate::text::ops::ReportedLastAction { action: action(t, a).1, timestamp: &when(t, item.last_action_at.as_deref()) }).to_string());
         <crate::views::PageHeader eyebrow={t.reported_eyebrow()} title={&title} description={t.reported_detail_description()} />
         <div class={Links}>
-            <a class={(Button, Secondary)} href={url::Reported::default()}>{t.reported_back()}</a>
+            <a class={outline()} href={url::Reported::default()}>{t.reported_back()}</a>
             if let Some(href) = &screen.marketplace_href {
-                <a class={Button} href={href} target="_blank" rel="noreferrer">{t.reported_open_marketplace_target()}</a>
+                <a class={primary()} href={href} target="_blank" rel="noreferrer">{t.reported_open_marketplace_target()}</a>
             }
         </div>
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <div class={Panels}>
             <section class={Panel}>
@@ -319,7 +325,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
                 <form class={Moderate} method="post" action={&here}>
                     if item.acknowledgeable() {
                         <div class={Actions}>
-                            <button type="submit" class={Button} name={f.action} value={ACKNOWLEDGE}>
+                            <button type="submit" class={primary()} name={f.action} value={ACKNOWLEDGE}>
                                 {t.reported_acknowledge()}
                             </button>
                         </div>
@@ -332,11 +338,11 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
                         for value in actions(&item.target_type) {
                             let (button, _, danger) = action(t, value);
                             if danger {
-                                <button type="submit" class={(Button, DangerButton)} name={f.action} value={value.as_str()}>
+                                <button type="submit" class={destructive()} name={f.action} value={value.as_str()}>
                                     {button}
                                 </button>
                             } else {
-                                <button type="submit" class={(Button, Secondary)} name={f.action} value={value.as_str()}>
+                                <button type="submit" class={outline()} name={f.action} value={value.as_str()}>
                                     {button}
                                 </button>
                             }
@@ -429,14 +435,14 @@ fn evidence(alert: &RiskAlert) -> String {
     alert.evidence.iter().map(|(key, value)| format!("{key}: {}", shown(value))).collect::<Vec<_>>().join(", ")
 }
 
-#[component(css = ReportedPage)]
+#[component]
 fn RiskPill<'a>(t: Ops, value: &'a str) -> impl Render {
     let words = risk_status(t, value);
     html! {
         if value == "needs-review" {
-            <span class={(Pill, Warning)}>{&words}</span>
+            <span class={toned(BadgeTone::Warning)}>{&words}</span>
         } else {
-            <span class={(Pill, Neutral)}>{&words}</span>
+            <span class={toned(BadgeTone::Neutral)}>{&words}</span>
         }
     }
 }
@@ -480,7 +486,7 @@ pub fn RisksPage<'a>(t: Ops, screen: &'a RisksScreen) -> impl Render {
                         }
                     </select>
                 </label>
-                <button type="submit" class={Button}>{t.risk_apply_filters()}</button>
+                <button type="submit" class={primary()}>{t.risk_apply_filters()}</button>
             </form>
         </section>
         <section class={Part}>
@@ -592,13 +598,13 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
         let last = alert.last_action.as_deref().map(|a| t.risk_last_action(crate::text::ops::RiskLastAction { action: &risk_action(t, a), timestamp: &risk_when(t, alert.last_action_at.as_deref()) }).to_string());
         <crate::views::PageHeader eyebrow={t.risk_eyebrow()} title={&title} description={t.risk_detail_description()} />
         <div class={Links}>
-            <a class={(Button, Secondary)} href={risk_url::Risks::default()}>{t.risk_back()}</a>
+            <a class={outline()} href={risk_url::Risks::default()}>{t.risk_back()}</a>
         </div>
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <div class={Panels}>
             <section class={Panel}>
@@ -624,14 +630,14 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
                         if alert.manual_payout_review_candidate {
                             <button
                                 type="submit"
-                                class={(Button, DangerButton)}
+                                class={destructive()}
                                 name={f.action}
                                 value="request-manual-payout-review"
                             >
                                 {t.risk_action_request_manual_payout_review()}
                             </button>
                         }
-                        <button type="submit" class={(Button, Secondary)} name={f.action} value="acknowledge">
+                        <button type="submit" class={outline()} name={f.action} value="acknowledge">
                             {t.risk_action_acknowledge()}
                         </button>
                     </div>

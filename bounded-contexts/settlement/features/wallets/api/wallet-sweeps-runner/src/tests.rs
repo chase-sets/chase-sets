@@ -17,6 +17,11 @@ const POLICY_TS: &str =
     include_str!("../../../../../../../infrastructure/platform-policy/queries.ts");
 const RESOLVER_TS: &str =
     include_str!("../../../../../../../infrastructure/platform-policy/resolver.ts");
+const SUBSCRIPTIONS_TS: &str =
+    include_str!("../../../../../../../infrastructure/bounded-context-runtime/subscriptions.ts");
+const SUBSCRIPTION_STORE_TS: &str = include_str!(
+    "../../../../../../../infrastructure/bounded-context-runtime/subscription-store.ts"
+);
 
 const WRITTEN: &str = "2030-01-01T00:00:00.000Z";
 const NOW: &str = "2030-01-15T00:01:00.000Z";
@@ -344,6 +349,43 @@ fn the_statements_are_the_incumbent_text() {
     }
 }
 
+#[cfg(feature = "native-postgres")]
+#[test]
+fn a_release_that_waits_names_its_reasons_from_the_third_pass_in_a_row() {
+    use chase_sets_projection_runner::postgres::sweeps::Failed;
+    use postgres::holds::named;
+    use std::sync::atomic::AtomicU32;
+    let held = AtomicU32::new(0);
+    let reasons = [Failed {
+        item: "support-holds.payments".into(),
+        code: Some("blocked-streams".into()),
+    }];
+    for _ in 0..2 {
+        assert_eq!(named(&held, &reasons), []);
+        assert_eq!(named(&held, &reasons), []);
+        assert_eq!(named(&held, &reasons), reasons);
+        assert_eq!(named(&held, &reasons), reasons);
+        // One that may release starts the count again.
+        assert_eq!(named(&held, &[]), []);
+    }
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn the_release_waits_for_every_source_of_the_projection() {
+    use postgres::holds::{FURTHER, SOURCES};
+    for source in &SOURCES {
+        assert!(source.valid());
+        assert_eq!(
+            (source.target, source.projection, source.revision),
+            ("settlement", "settlement-support-hold-projection", 1)
+        );
+    }
+    let named = SOURCES.map(|source| source.source);
+    assert_eq!(named, ["payments", "settlement", "platform-operations"]);
+    assert_eq!(FURTHER, ["payments", "platform-operations"]);
+}
+
 /// The incumbent's text this port was written from. A change there changes what
 /// the jobs write, so port it before moving its pin. The fulfillment source
 /// runner pins the wallet's own commands.
@@ -480,7 +522,37 @@ fn the_rules_are_the_incumbent_text() {
             JOBS_TS,
             "        \"settlement.seller-funds-release\",",
             "\n      ),\n",
-            0x4afd_1e2f_b8f2_fc42,
+            0x33f9_42aa_b080_c722,
+        ),
+        (
+            JOBS_TS,
+            "const SUPPORT_HOLD_PROJECTION",
+            "\ntype CreateSettlementSellerFundsReleaseRunnersConfig",
+            0xef55_9929_0b8b_a5aa,
+        ),
+        (
+            SUBSCRIPTIONS_TS,
+            "    readBacklog: async () => {",
+            "\n    },\n",
+            0xff22_adb5_4918_522c,
+        ),
+        (
+            SUBSCRIPTION_STORE_TS,
+            "function parseSubscriptionCheckpointRecoveryState(",
+            "\n}\n",
+            0x752c_24ae_e600_a5ec,
+        ),
+        (
+            SUBSCRIPTION_STORE_TS,
+            "export async function loadProjectionErrorSummary(",
+            "\n}\n",
+            0x76be_cd01_83c3_5c96,
+        ),
+        (
+            SUBSCRIPTION_STORE_TS,
+            "export async function estimateApplicableLag(",
+            "\n}\n",
+            0x7b6c_8d3a_c302_172b,
         ),
         (
             JOBS_TS,

@@ -34,6 +34,11 @@
 .panel details p {
   margin-top: var(--space-2);
 }
+.panel form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 24rem;
+}
 .periods,
 .pages,
 .lead {

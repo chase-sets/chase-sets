@@ -9,9 +9,13 @@ use crate::{DurableJobClaim, DurableJobClaimStore};
 #[path = "durable_job_acquire.rs"]
 mod acquire;
 pub use acquire::{
-    DurableJobAcquireBindings, DurableJobAcquirePolicy, DurableJobAcquireRequest,
-    DurableJobAcquireTransaction,
+    DURABLE_JOB_EXHAUSTED_REASON, DurableJobAcquireBindings, DurableJobAcquirePolicy,
+    DurableJobAcquireRequest, DurableJobAcquireTransaction,
 };
+
+#[path = "durable_job_lane.rs"]
+mod lane;
+pub use lane::{DURABLE_JOB_HANDOFF_DELAY_MS, DurableJobLaneStatements};
 
 #[path = "durable_job_read.rs"]
 mod read;
@@ -20,11 +24,18 @@ pub use read::{
     DurableJobReadConnection, DurableJobReadScope, DurableJobScopedRead, durable_job_by_id_select,
 };
 
+#[path = "durable_job_work_units.rs"]
+mod work_units;
+pub use work_units::DurableJobWorkUnitStatements;
+
 const CLAIM_FENCE: &str =
     "WHERE job_id = $1 AND claim_owner_id = $2 AND status = 'running' AND claimed_until > now()";
 const COLUMNS: &str = "job_id, job_kind, status, payload, progress, result, error_message, event_context, claim_owner_id, claimed_until, attempt_count, next_eligible_at, created_at, started_at, completed_at, updated_at";
 const NOTIFY_STATUS: &str = "SELECT pg_notify($1, $2)";
 const NOTIFY_MAX_BYTES: usize = 4 * 1024;
+/// The sources an event's wake names: the store that wrote the event.
+pub const DURABLE_JOB_STORE_SOURCE: &str = "durable-job-store";
+pub const DURABLE_JOB_WORK_UNITS_SOURCE: &str = "durable-job-work-units";
 
 fn qualified_job_columns() -> String {
     COLUMNS
@@ -39,6 +50,7 @@ pub enum InvalidDurableJobIdentifier {
     JobsTable,
     EventsTable,
     NotifyChannel,
+    WorkUnitsTable,
 }
 
 /// Construct once from the bounded context's own registered table and channel
@@ -692,29 +704,34 @@ fn durable_job_status_notice<E>(
         now.second(),
         now.millisecond(),
     );
+    let emitted_at =
+        format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millisecond:03}Z");
+    durable_job_event_notice(DURABLE_JOB_STORE_SOURCE, job_id, sequence, &emitted_at)
+        .ok_or(NoticeTooLarge)
+}
+
+/// The wake of one appended status event, at an instant as `toISOString` writes
+/// it. None when it is too long to send, which the incumbent refuses too.
+pub fn durable_job_event_notice(
+    source: &str,
+    job_id: &str,
+    sequence: i32,
+    emitted_at: &str,
+) -> Option<String> {
     let job_id = Value::String(job_id.to_owned());
     // JSON encoding is limited to the opaque job ID and the acknowledged
     // sequence; neither the job row nor its event snapshot enters the wake.
     let payload = format!(
         concat!(
-            r#"{{"schemaVersion":1,"payloadVersion":1,"kind":"durable-job.event","source":"durable-job-store","#,
-            r#""emittedAt":"{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millisecond:03}Z","#,
-            r#""payload":{{"jobId":{job_id},"sequence":{sequence}}}}}"#,
+            r#"{{"schemaVersion":1,"payloadVersion":1,"kind":"durable-job.event","source":"{source}","#,
+            r#""emittedAt":"{emitted_at}","payload":{{"jobId":{job_id},"sequence":{sequence}}}}}"#,
         ),
-        year = year,
-        month = month,
-        day = day,
-        hour = hour,
-        minute = minute,
-        second = second,
-        millisecond = millisecond,
+        source = source,
+        emitted_at = emitted_at,
         job_id = job_id,
         sequence = sequence,
     );
-    if payload.len() > NOTIFY_MAX_BYTES {
-        return Err(NoticeTooLarge);
-    }
-    Ok(payload)
+    (payload.len() <= NOTIFY_MAX_BYTES).then_some(payload)
 }
 
 impl<T: DurableJobProgressTransaction, S: FnMut(&T::Row) -> Value>
@@ -751,6 +768,27 @@ impl<T: DurableJobProgressTransaction, S: FnMut(&T::Row) -> Value>
         let result = result.map(|value| value.unwrap_or(&json_null));
         let updated = self.checkpoint(claim, progress, result).await;
         self.finish_or_rollback(updated).await
+    }
+}
+
+/// The TypeScript stores, for the tests that hold a statement to theirs.
+#[cfg(test)]
+mod incumbent {
+    pub const STORE: &str = include_str!("../../durable-job-store.ts");
+    pub const UNITS: &str = include_str!("../../durable-job-work-units.ts");
+
+    /// A statement without any white space, which the two lay out differently.
+    pub fn bare(sql: &str) -> String {
+        sql.lines()
+            .filter(|line| !line.trim_start().starts_with("--"))
+            .flat_map(str::split_whitespace)
+            .collect()
+    }
+
+    /// The nth template literal after `marker`, from 0.
+    pub fn template(source: &str, marker: &str, nth: usize) -> String {
+        let after = source.split(marker).nth(1).unwrap();
+        after.split('`').nth(2 * nth + 1).unwrap().to_owned()
     }
 }
 

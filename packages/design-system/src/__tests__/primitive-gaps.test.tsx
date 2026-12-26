@@ -1,40 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { renderToString } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
-import { QuantityStepper } from "../components/forms";
+import { describe, expect, it } from "vitest";
 import { CurrencyInput } from "../components/forms";
 import { ChaseRoot } from "../theme/provider";
 import { Image } from "../components/data-display";
-import {
-  ActionRow,
-  ActionStack,
-  CheckoutNoticeStack,
-  CheckoutStickyActionBar,
-  CheckoutSummaryLineItem,
-  CheckoutSummaryPanel,
-  CheckoutTotals,
-  DestructiveAction,
-  MarketplaceNotice,
-  PageStepper,
-  PriceBreakdown,
-  StickyCtaBar,
-  SecurePaymentIndicator,
-  selectCheckoutNotice,
-} from "../index";
-import {
-  AspectRatio,
-  Bleed,
-  Center,
-  DesktopActionBar,
-  EmbeddedProviderSurface,
-  Grid,
-  IconRow,
-  LiveRegion,
-  MountPoint,
-  MediaFrame,
-  Show,
-} from "../primitives/layout";
+import { CheckoutSummaryLineItem, CheckoutSummaryPanel, CheckoutTotals, PriceBreakdown } from "../index";
+import { Center, EmbeddedProviderSurface, Grid, IconRow, LiveRegion } from "../primitives/layout";
 import { Heading, Text } from "../primitives/typography";
 
 describe("Image primitive", () => {
@@ -204,58 +175,6 @@ describe("Image primitive", () => {
   });
 });
 
-describe("DesktopActionBar primitive", () => {
-  it("hides on mobile, shows as a flex row from md, and passes contract attributes through", () => {
-    const markup = renderToString(
-      <DesktopActionBar data-primary-action-count="1">
-        <button type="submit">Confirm</button>
-      </DesktopActionBar>,
-    );
-
-    expect(markup).toContain("hidden md:flex md:items-center md:gap-2");
-    expect(markup).toContain('data-primary-action-count="1"');
-  });
-});
-
-describe("Show primitive", () => {
-  it("reveals content from a breakpoint up", () => {
-    const markup = renderToString(
-      <Show from="md" minWidth="0">
-        <span>Desktop</span>
-      </Show>,
-    );
-
-    expect(markup).toContain("hidden md:block");
-    expect(markup).toContain("min-w-0");
-  });
-
-  it("shows content only below a breakpoint", () => {
-    const markup = renderToString(
-      <Show until="md">
-        <span>Mobile</span>
-      </Show>,
-    );
-
-    expect(markup).toContain("md:hidden");
-  });
-
-  it("supports the above/below aliases across breakpoints", () => {
-    const above = renderToString(
-      <Show above="lg" display="flex">
-        <span>Wide</span>
-      </Show>,
-    );
-    const below = renderToString(
-      <Show below="sm">
-        <span>Narrow</span>
-      </Show>,
-    );
-
-    expect(above).toContain("hidden lg:flex");
-    expect(below).toContain("sm:hidden");
-  });
-});
-
 describe("IconRow primitive", () => {
   it("pins the icon, nudges it at the top by default, and lets content shrink", () => {
     const { container } = render(
@@ -283,26 +202,6 @@ describe("IconRow primitive", () => {
 
     expect(screen.getByTestId("row").className).toContain("items-center");
     expect(container.querySelector('[aria-hidden="true"]')?.className).not.toContain("mt-0.5");
-  });
-});
-
-describe("MediaFrame primitive", () => {
-  it("renders a fixed, bordered, clipped media frame at the default md size", () => {
-    const markup = renderToString(
-      <MediaFrame>
-        <Image src="/card.jpg" alt="Charizard" fit="contain" />
-      </MediaFrame>,
-    );
-
-    expect(markup).toContain("h-24 w-20");
-    expect(markup).toContain("sm:h-28 sm:w-24");
-    expect(markup).toContain("shrink-0");
-    expect(markup).toContain("overflow-hidden");
-  });
-
-  it("resolves the generic sm/md/lg size scale", () => {
-    expect(renderToString(<MediaFrame size="sm">x</MediaFrame>)).toContain("h-16 w-14 sm:h-20 sm:w-16");
-    expect(renderToString(<MediaFrame size="lg">x</MediaFrame>)).toContain("h-32 w-28 sm:h-36 sm:w-32");
   });
 });
 
@@ -367,19 +266,6 @@ describe("LiveRegion primitive", () => {
   });
 });
 
-describe("MountPoint primitives", () => {
-  it("forwards refs to sanctioned provider mount hosts", () => {
-    const ref = vi.fn();
-
-    render(<MountPoint ref={ref} purpose="provider" data-testid="mount-point" aria-label="Stripe payment" />);
-
-    const mountPoint = screen.getByTestId("mount-point");
-    expect(ref).toHaveBeenCalledWith(mountPoint);
-    expect(mountPoint.className).toContain("w-full");
-    expect(mountPoint.getAttribute("aria-hidden")).toBeNull();
-  });
-});
-
 describe("Grid templateColumns", () => {
   it("applies explicit tracks via inline style and merges incoming style", () => {
     const { container } = render(
@@ -409,40 +295,6 @@ describe("Grid templateColumns", () => {
   });
 });
 
-describe("Bleed primitive", () => {
-  it("pulls horizontally against the container padding by default", () => {
-    const { container } = render(
-      <Bleed space={4} data-testid="bleed">
-        <div>Media</div>
-      </Bleed>,
-    );
-
-    const bleed = screen.getByTestId("bleed");
-    expect(bleed.className).toContain("-mx-4");
-    expect(bleed.className).toContain("max-w-none");
-    expect(bleed.className).not.toContain("-my-4");
-    expect(container.textContent).toContain("Media");
-  });
-
-  it("supports vertical and both-axis bleed", () => {
-    render(
-      <div>
-        <Bleed space={6} axis="vertical" data-testid="bleed-y">
-          <div>Y</div>
-        </Bleed>
-        <Bleed space={5} axis="both" data-testid="bleed-both">
-          <div>Both</div>
-        </Bleed>
-      </div>,
-    );
-
-    expect(screen.getByTestId("bleed-y").className).toContain("-my-6");
-    expect(screen.getByTestId("bleed-y").className).not.toContain("-mx-6");
-    expect(screen.getByTestId("bleed-both").className).toContain("-mx-5");
-    expect(screen.getByTestId("bleed-both").className).toContain("-my-5");
-  });
-});
-
 describe("Center axis control", () => {
   it("centers on both axes by default and respects single-axis options", () => {
     render(
@@ -463,31 +315,6 @@ describe("Center axis control", () => {
     expect(screen.getByTestId("center-x").className).not.toContain("items-center");
     expect(screen.getByTestId("center-y").className).toContain("items-center");
     expect(screen.getByTestId("center-y").className).not.toContain("justify-center");
-  });
-});
-
-describe("AspectRatio media options", () => {
-  it("clips overflow and applies object-fit hooks to media children", () => {
-    const { container } = render(
-      <AspectRatio ratio={16 / 9} fit="cover" data-testid="ratio">
-        <img src="/card.jpg" alt="Charizard" />
-      </AspectRatio>,
-    );
-
-    const ratio = screen.getByTestId("ratio");
-    expect(ratio.className).toContain("overflow-hidden");
-    expect(ratio.className).toContain("[&>img]:object-cover");
-    expect(container.querySelector("img")).toBeTruthy();
-  });
-
-  it("can opt out of clipping", () => {
-    render(
-      <AspectRatio ratio={1} clip={false} data-testid="ratio">
-        <div>Inner</div>
-      </AspectRatio>,
-    );
-
-    expect(screen.getByTestId("ratio").className).not.toContain("overflow-hidden");
   });
 });
 
@@ -520,159 +347,6 @@ describe("Typography polish", () => {
   });
 });
 
-describe("QuantityStepper primitive", () => {
-  it("renders decrement and increment buttons with accessible labels", () => {
-    render(
-      <ChaseRoot>
-        <QuantityStepper label="Quantity" defaultValue={2} decrementLabel="Remove one" incrementLabel="Add one" />
-      </ChaseRoot>,
-    );
-
-    expect(screen.getByRole("button", { name: "Remove one" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add one" })).toBeTruthy();
-  });
-
-  it("increments the value within max and fires onValueChange", async () => {
-    const user = userEvent.setup();
-    const onValueChange = vi.fn();
-
-    render(
-      <ChaseRoot>
-        <QuantityStepper
-          label="Quantity"
-          defaultValue={3}
-          max={5}
-          onValueChange={onValueChange}
-          incrementLabel="Add one"
-          decrementLabel="Remove one"
-        />
-      </ChaseRoot>,
-    );
-
-    await user.click(screen.getByRole("button", { name: "Add one" }));
-
-    expect(onValueChange).toHaveBeenCalledWith(4);
-  });
-
-  it("decrements the value within min and fires onValueChange", async () => {
-    const user = userEvent.setup();
-    const onValueChange = vi.fn();
-
-    render(
-      <ChaseRoot>
-        <QuantityStepper
-          label="Quantity"
-          defaultValue={2}
-          min={1}
-          onValueChange={onValueChange}
-          incrementLabel="Add one"
-          decrementLabel="Remove one"
-        />
-      </ChaseRoot>,
-    );
-
-    await user.click(screen.getByRole("button", { name: "Remove one" }));
-
-    expect(onValueChange).toHaveBeenCalledWith(1);
-  });
-
-  it("does not decrement below min", async () => {
-    const user = userEvent.setup();
-    const onValueChange = vi.fn();
-
-    render(
-      <ChaseRoot>
-        <QuantityStepper
-          label="Qty"
-          defaultValue={1}
-          min={1}
-          onValueChange={onValueChange}
-          decrementLabel="Remove one"
-          incrementLabel="Add one"
-        />
-      </ChaseRoot>,
-    );
-
-    await user.click(screen.getByRole("button", { name: "Remove one" }));
-
-    // At min — callback is either not called, or called with the clamped min value (not below it)
-    const calls = onValueChange.mock.calls.map((c) => c[0]);
-    expect(calls.every((v: number | null) => v === null || v >= 1)).toBe(true);
-  });
-
-  it("disables both buttons when disabled prop is true", () => {
-    render(
-      <ChaseRoot>
-        <QuantityStepper
-          label="Quantity"
-          defaultValue={1}
-          disabled
-          decrementLabel="Remove one"
-          incrementLabel="Add one"
-        />
-      </ChaseRoot>,
-    );
-
-    expect(screen.getByRole("button", { name: "Remove one" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Add one" }).hasAttribute("disabled")).toBe(true);
-  });
-
-  it("disables both buttons when loading prop is true", () => {
-    render(
-      <ChaseRoot>
-        <QuantityStepper
-          label="Quantity"
-          defaultValue={1}
-          loading
-          decrementLabel="Remove one"
-          incrementLabel="Add one"
-        />
-      </ChaseRoot>,
-    );
-
-    expect(screen.getByRole("button", { name: "Remove one" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Add one" }).hasAttribute("disabled")).toBe(true);
-  });
-
-  it("exposes role=spinbutton and inputMode=numeric on the input for keyboard/aria accessibility", () => {
-    render(
-      <ChaseRoot>
-        <QuantityStepper label="Qty" defaultValue={1} decrementLabel="Less" incrementLabel="More" />
-      </ChaseRoot>,
-    );
-
-    const spinbutton = screen.getByRole("spinbutton");
-    expect(spinbutton).toBeTruthy();
-    expect(spinbutton.getAttribute("inputmode")).toBe("numeric");
-  });
-
-  it("marks the input aria-busy when loading", () => {
-    const markup = renderToString(
-      <ChaseRoot>
-        <QuantityStepper label="Qty" defaultValue={1} loading decrementLabel="Less" incrementLabel="More" />
-      </ChaseRoot>,
-    );
-
-    expect(markup).toContain('aria-busy="true"');
-  });
-
-  it("marks the input aria-invalid when an error is provided", () => {
-    const markup = renderToString(
-      <ChaseRoot>
-        <QuantityStepper
-          label="Qty"
-          defaultValue={1}
-          error="Quantity exceeds available stock"
-          decrementLabel="Less"
-          incrementLabel="More"
-        />
-      </ChaseRoot>,
-    );
-
-    expect(markup).toContain('aria-invalid="true"');
-  });
-});
-
 describe("Single numeric-input engine — no bare native number spinners (#3846)", () => {
   it("CurrencyInput builds on the Base UI Number Field: the visible control is type=text with role=spinbutton", () => {
     const markup = renderToString(
@@ -697,17 +371,6 @@ describe("Single numeric-input engine — no bare native number spinners (#3846)
     expect(markup).toContain('role="spinbutton"');
     expect(markup).toContain('type="text"');
     expect(markup).toMatch(/aria-hidden="true"[^>]*type="number"|type="number"[^>]*aria-hidden="true"/);
-  });
-
-  it("QuantityStepper exposes role=spinbutton (Base UI renders type=text with spinbutton role)", () => {
-    render(
-      <ChaseRoot>
-        <QuantityStepper label="Qty" defaultValue={1} decrementLabel="Less" incrementLabel="More" />
-      </ChaseRoot>,
-    );
-
-    const spinbutton = screen.getByRole("spinbutton");
-    expect(spinbutton.getAttribute("inputmode")).toBe("numeric");
   });
 });
 
@@ -856,266 +519,5 @@ describe("CheckoutSummaryLineItem money-only mono value (#7183)", () => {
     expect(screen.getByText("Handoff recorded").className).not.toContain("font-mono");
     expect(screen.getByText("Line title").className).not.toContain("font-mono");
     expect(screen.getByText("Fact one").className).not.toContain("font-mono");
-  });
-});
-
-describe("Unified sticky CTA bar + reassurance (#1853)", () => {
-  it("accepts the totalLabel/total/context triple and stamps a single primary action", () => {
-    const markup = renderToString(
-      <StickyCtaBar
-        totalLabel="Estimated total"
-        total="$42.00"
-        context="Final total confirmed at checkout"
-        reassurance={<SecurePaymentIndicator label="Secure payment" reassurance="Not charged yet" />}
-        primaryAction={<button type="submit">Check out</button>}
-        secondaryAction={<button type="button">Keep shopping</button>}
-      />,
-    );
-
-    expect(markup).toContain("Estimated total");
-    expect(markup).toContain("$42.00");
-    expect(markup).toContain('data-primary-action-count="1"');
-    expect(markup).toContain("Secure payment");
-    expect(markup).toContain("Not charged yet");
-  });
-
-  it("renders the headline total without optional labels or context", () => {
-    const markup = renderToString(
-      <StickyCtaBar total="$472.19" primaryAction={<button type="submit">Continue</button>} />,
-    );
-
-    expect(markup).toContain("$472.19");
-  });
-});
-
-describe("Action-hierarchy helpers (#1853)", () => {
-  it("ActionRow stamps a single primary action and orders primary last", () => {
-    const { container } = render(
-      <ActionRow
-        lowEmphasis={<DestructiveAction>Remove</DestructiveAction>}
-        secondary={<button type="button">Find alternatives</button>}
-        primary={<button type="submit">Check out</button>}
-        data-testid="row"
-      />,
-    );
-
-    const row = screen.getByTestId("row");
-    expect(row.getAttribute("data-primary-action-count")).toBe("1");
-    const buttons = Array.from(container.querySelectorAll("button")).map((b) => b.textContent);
-    expect(buttons).toEqual(["Remove", "Find alternatives", "Check out"]);
-  });
-
-  it("ActionStack stamps a single primary action and leads with primary", () => {
-    const { container } = render(
-      <ActionStack
-        primary={<button type="submit">Pay now</button>}
-        secondary={<button type="button">Back to cart</button>}
-        data-testid="stack"
-      />,
-    );
-
-    expect(screen.getByTestId("stack").getAttribute("data-primary-action-count")).toBe("1");
-    const buttons = Array.from(container.querySelectorAll("button")).map((b) => b.textContent);
-    expect(buttons).toEqual(["Pay now", "Back to cart"]);
-  });
-
-  it("reports zero primary actions when no primary is provided", () => {
-    render(<ActionRow secondary={<button type="button">Edit</button>} data-testid="row" />);
-
-    expect(screen.getByTestId("row").getAttribute("data-primary-action-count")).toBe("0");
-  });
-
-  it("DestructiveAction renders a non-danger ghost recipe for routine Remove", () => {
-    const markup = renderToString(<DestructiveAction>Remove</DestructiveAction>);
-
-    expect(markup).toContain("Remove");
-    expect(markup).toContain('type="button"');
-    // Quiet, non-danger styling — red tone is reserved for blocking confirmations.
-    expect(markup).toContain("text-secondary");
-    expect(markup).not.toContain("bg-danger");
-  });
-});
-
-describe("CheckoutNoticeStack single-notice ladder (#1853)", () => {
-  it("renders only the highest-priority active notice (blocking beats needs-review beats savings)", () => {
-    const { container } = render(
-      <CheckoutNoticeStack
-        candidates={[
-          { priority: "savings", notice: <MarketplaceNotice tone="info" title="Save $4.20 by changing fulfillment" /> },
-          {
-            priority: "needs-review",
-            notice: <MarketplaceNotice tone="warning" title="2 items need a fulfillment choice" />,
-          },
-          { priority: "blocking", notice: <MarketplaceNotice tone="danger" title="An item is unavailable" /> },
-        ]}
-      />,
-    );
-
-    expect(container.textContent).toContain("An item is unavailable");
-    expect(container.textContent).not.toContain("need a fulfillment choice");
-    expect(container.textContent).not.toContain("Save $4.20");
-  });
-
-  it("skips inactive candidates and falls back down the ladder", () => {
-    const notice = selectCheckoutNotice([
-      { priority: "blocking", active: false, notice: "blocking" },
-      { priority: "needs-review", active: true, notice: "needs-review" },
-      { priority: "savings", active: true, notice: "savings" },
-    ]);
-
-    expect(notice).toBe("needs-review");
-  });
-
-  it("renders no notice content when no candidate is active (but keeps the live region container)", () => {
-    const { container } = render(
-      <CheckoutNoticeStack candidates={[{ priority: "info", active: false, notice: <span>none</span> }]} />,
-    );
-
-    // The live region container remains in the DOM (stable observer for screen readers)
-    // but shows no notice text.
-    const region = container.querySelector('[role="status"]');
-    expect(region).toBeTruthy();
-    expect(region?.textContent).toBe("");
-  });
-});
-
-describe("PageStepper multi-step spine (#1853)", () => {
-  it("marks the current step with aria-current and uses list semantics", () => {
-    render(
-      <PageStepper
-        aria-label="Checkout steps"
-        items={[
-          { label: "Contact", status: "complete" },
-          { label: "Delivery", status: "current" },
-          { label: "Payment", status: "upcoming" },
-          { label: "Review", status: "upcoming" },
-        ]}
-      />,
-    );
-
-    const list = screen.getByRole("list", { name: "Checkout steps" });
-    expect(list.tagName).toBe("OL");
-    expect(screen.getAllByRole("listitem")).toHaveLength(4);
-
-    const current = screen.getByText("Delivery").closest("li");
-    expect(current?.getAttribute("aria-current")).toBe("step");
-  });
-
-  it("flags a blocked step distinctly from upcoming", () => {
-    render(
-      <PageStepper
-        items={[
-          { label: "Shipping", status: "current" },
-          { label: "Payment", status: "blocked" },
-        ]}
-      />,
-    );
-
-    const blocked = screen.getByText("Payment").closest("li");
-    expect(blocked?.getAttribute("aria-current")).toBeNull();
-    expect(blocked?.className).toContain("border-danger");
-  });
-
-  it("exposes a default accessible label so the list is always named without consumer effort", () => {
-    render(
-      <PageStepper
-        items={[
-          { label: "Contact", status: "current" },
-          { label: "Payment", status: "upcoming" },
-        ]}
-      />,
-    );
-
-    // Default aria-label="Progress" is set; consumers can override via ...rest.
-    const list = screen.getByRole("list", { name: "Progress" });
-    expect(list.tagName).toBe("OL");
-  });
-});
-
-describe("Accessibility — focus, aria, live regions (#1857)", () => {
-  it("CheckoutNoticeStack is a polite live region so screen readers announce state changes", () => {
-    const markup = renderToString(
-      <CheckoutNoticeStack
-        candidates={[{ priority: "needs-review", active: true, notice: <span>Cart needs attention</span> }]}
-      />,
-    );
-
-    expect(markup).toContain('role="status"');
-    expect(markup).toContain('aria-live="polite"');
-    expect(markup).toContain('aria-atomic="true"');
-  });
-
-  it("CheckoutNoticeStack keeps the live region container in the DOM even when empty", () => {
-    const { container } = render(
-      <CheckoutNoticeStack candidates={[{ priority: "info", active: false, notice: <span>None</span> }]} />,
-    );
-
-    // The wrapper div must remain in the DOM (not null-rendered) so the browser
-    // has a stable live region to observe for future insertions.
-    const region = container.querySelector('[role="status"]');
-    expect(region).toBeTruthy();
-    expect(region?.textContent).toBe("");
-  });
-
-  it("StickyCtaBar exposes a named region landmark for assistive technology", () => {
-    const { container } = render(
-      <StickyCtaBar
-        totalLabel="Estimated total"
-        total="$42.00"
-        primaryAction={<button type="submit">Check out</button>}
-      />,
-    );
-
-    const region = container.querySelector('[role="region"]');
-    expect(region).toBeTruthy();
-    expect(region?.getAttribute("aria-label")).toBe("Checkout");
-  });
-
-  it("StickyCtaBar accepts a custom region label", () => {
-    const markup = renderToString(
-      <StickyCtaBar total="$10.00" primaryAction={<button type="submit">Buy</button>} label="Cart checkout" />,
-    );
-
-    expect(markup).toContain('role="region"');
-    expect(markup).toContain('aria-label="Cart checkout"');
-  });
-
-  it("CheckoutStickyActionBar exposes a named region landmark for assistive technology", () => {
-    const markup = renderToString(
-      <CheckoutStickyActionBar
-        totalLabel="Total"
-        total="$42.00"
-        primaryAction={<button type="submit">Pay now</button>}
-      />,
-    );
-
-    expect(markup).toContain('role="region"');
-    expect(markup).toContain('aria-label="Checkout actions"');
-  });
-
-  it("DestructiveAction carries a visible focus ring class for keyboard navigation", () => {
-    const markup = renderToString(<DestructiveAction>Remove</DestructiveAction>);
-
-    // focus-ring applies box-shadow on :focus-visible — the class must be present
-    // on the button element so keyboard users see a ring on dark surfaces.
-    expect(markup).toContain("focus-ring");
-  });
-
-  it("PageStepper completed steps show a check icon for non-text status cues", () => {
-    render(
-      <PageStepper
-        items={[
-          { label: "Contact", status: "complete" },
-          { label: "Payment", status: "current" },
-        ]}
-      />,
-    );
-
-    // The complete step badge renders an icon (SVG) instead of a number so the
-    // status is communicated visually; aria-current="step" on the current item
-    // handles the screen-reader status signal.
-    const completeBadge = screen.getByText("Contact").closest("li");
-    expect(completeBadge?.querySelector("svg")).toBeTruthy();
-    expect(completeBadge?.getAttribute("aria-current")).toBeNull();
   });
 });

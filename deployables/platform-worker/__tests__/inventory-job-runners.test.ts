@@ -63,4 +63,29 @@ describe("inventory import draft delivery worker runner", () => {
     });
     expect(logger.error).not.toHaveBeenCalled();
   });
+
+  it("goes on with the imports when a delivery can't be stored, and says so", async () => {
+    const logger = { warn: vi.fn(), error: vi.fn() };
+    const refused = new Error("connection terminated");
+    const processNextImportDraftListingDelivery = vi.fn(async () => {
+      throw refused;
+    });
+    const processNextImportBatchJob = vi.fn(async () => 2);
+    const [runner] = createInventoryJobRunners({
+      services: { inventory: { importBatches: { processNextImportDraftListingDelivery, processNextImportBatchJob } } },
+      config: config,
+      logger: logger,
+    });
+
+    await expect(runner?.runOnce()).resolves.toMatchObject({ processed: 2 });
+    expect(processNextImportBatchJob).toHaveBeenCalledOnce();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      "Inventory draft listing delivery stopped before it was stored.",
+      {
+        type: "inventory.import-draft-listing.delivery.interrupted",
+        error: refused,
+      },
+    );
+  });
 });

@@ -1,0 +1,37 @@
+/* The box is the kit's Alert. Text a page puts in it takes the box's tone and size, whatever class it
+   has on that page, so one message reads the same everywhere. */
+.callout {
+  justify-self: stretch;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.callout :is(h2, h3, p, ul, ol) {
+  margin: 0;
+  color: inherit;
+}
+.callout :is(h2, h3) {
+  font: 600 1rem/1.5 var(--font-body);
+}
+/* An action keeps its own width and stands clear of the text above it. */
+.callout > :is(a, button)[class] {
+  justify-self: start;
+}
+.callout > * + :is(a, button):where([class]),
+.callout > * + :has(> :is(a, button):where([class])) {
+  margin-block-start: 0.5rem;
+}
+/* On a page whose parts have no gap of their own. */
+.callout.apart {
+  margin-block-end: var(--space-4);
+}
+.callout.beside {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.callout.beside > * {
+  margin-block: 0;
+}

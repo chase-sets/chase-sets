@@ -256,6 +256,42 @@ describeDb("agent Grant revocation separate-pool proof", () => {
     expect((await pools.identity.query("SELECT * FROM identity_agent_grant_revocation_work")).rows).toEqual([]);
   });
 
+  it("adopts a grant whose recorded reason is empty or too long with a reason its history accepts", async () => {
+    const revokedAt = "2026-10-12T00:00:00.000Z";
+    await createLinkedPlatformAuthorizationStore(pools.identity).revokeToken("synthetic-grant_a", revokedAt);
+    await pools.identity.query(
+      "UPDATE identity_linked_platform_authorizations SET revocation_reason = '' WHERE authorization_id = 'grant_a'",
+    );
+    await activate();
+    const work = await owner.pending();
+    expect(work).toHaveLength(1);
+    if (!("state" in work[0])) throw new Error("the grant was not adopted");
+    expect(work[0].state).toMatchObject({ grantId: "grant_a", reason: null, provenance: "adoption" });
+    expect(await owner.readProgress("acc_a", "grant_a")).toBe("admitted");
+    const services = await paymentsModule.createServices(pools.payments, {});
+    const completed = await resumeAgentGrantRevocation(
+      {
+        advance: owner.advance,
+        cleanup: services.payments.revokeSavedCheckoutInstrumentsForAgentGrant,
+        exclude: outbox().excludeRevokedGrant,
+      },
+      work[0].state,
+      work[0].context,
+    );
+    expect(completed).toMatchObject({ grantId: "grant_a", phase: "completed", reason: null });
+
+    // The request path adopts a revoked grant the same way.
+    await pools.identity.query(
+      `UPDATE identity_linked_platform_authorizations
+       SET status = 'revoked', revoked_at = $1::timestamptz, revocation_reason = $2
+       WHERE authorization_id = 'grant_sibling'`,
+      [revokedAt, `${"r".repeat(127)}\u{1F600}${"s".repeat(80)}`],
+    );
+    const admitted = await owner.admit({ ...binding, grantId: "grant_sibling" }, context);
+    expect(admitted).toMatchObject({ grantId: "grant_sibling", reason: "r".repeat(127), provenance: "adoption" });
+    expect(await owner.readProgress("acc_a", "grant_sibling")).toBe("admitted");
+  });
+
   describe("agent-grant-revocation-status", () => {
     const activatedAt = "2026-01-01T00:00:00.000Z";
     const admittedAt = "2026-01-01T00:04:00.000Z";

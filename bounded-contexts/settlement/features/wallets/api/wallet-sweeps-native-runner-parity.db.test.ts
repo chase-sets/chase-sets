@@ -4,7 +4,13 @@ import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { expect, it } from "vitest";
-import { bootstrapContextDatabase, createProjectionAwarePool } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  composeModuleSchemaSql,
+  createProjectionAwarePool,
+  createSubscriptionRunner,
+  resolveModuleProjectionGroups,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestPools,
@@ -23,6 +29,7 @@ import {
   createPostgresPlatformControlPlane,
   platformControlPlaneSchemaSql,
 } from "@chase-sets/platform-runtime/control-plane";
+import type { WorkerHostRuntime } from "@chase-sets/platform-runtime/worker";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as settlementModule } from "../../../index";
 import {
@@ -40,13 +47,25 @@ const jobs = {
 type Job = keyof typeof jobs;
 const channel = "platform_event_store_commits";
 const intervalMs = 300_000;
-const roles = ["wallet_sweeps_target_writer", "wallet_sweeps_lease_writer"] as const;
+// Each role works in the schema at its own place in the next list.
+const roles = [
+  "wallet_sweeps_target_writer",
+  "wallet_sweeps_lease_writer",
+  "wallet_sweeps_payments_reader",
+  "wallet_sweeps_operations_reader",
+] as const;
 const schemas = [
   "wallet_sweeps_native",
   "wallet_sweeps_control",
+  "wallet_sweeps_payments",
+  "wallet_sweeps_operations",
   "wallet_sweeps_incumbent",
   "incumbent_control",
 ] as const;
+const holdProjection = "settlement-support-hold-projection";
+const holdSources = ["payments", "settlement", "platform-operations"] as const;
+/** The events the support hold projection reads outside Settlement. Both runtimes read the same ones. */
+type Sources = Readonly<Record<Exclude<(typeof holdSources)[number], "settlement">, PgTransactionalPool>>;
 
 function configuration() {
   const url = process.env.SETTLEMENT_WALLET_SWEEPS_RUNNER_URL,
@@ -122,7 +141,11 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
       await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
     }
   });
-  const [native, control, inc, otherControl] = schemas.map((schema) => schemaPool(raw, schema)) as [
+  const [native, control, payments, operations, inc, otherControl] = schemas.map((schema) =>
+    schemaPool(raw, schema),
+  ) as [
+    PgTransactionalPool,
+    PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
     PgTransactionalPool,
@@ -130,11 +153,17 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   ];
   // Settlement's whole deployed schema, its migrations included.
   for (const target of [native, inc]) await bootstrapContextDatabase(settlementModule, target);
+  const sources: Sources = { payments, "platform-operations": operations };
+  for (const source of [payments, operations]) await source.query(composeModuleSchemaSql({ schemaSql: "" }));
+  await payments.query("GRANT SELECT ON event_store_events TO wallet_sweeps_payments_reader");
+  await operations.query("GRANT SELECT ON event_store_events TO wallet_sweeps_operations_reader");
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   // The wallet sweeps read projected rows and append to the wallets' streams.
   // Neither writes a projected row, and neither reads or writes a work claim. The
-  // linkage closer keeps its clusters and its cursor besides.
+  // funds release asks where the support hold projection stands. The linkage
+  // closer keeps its clusters and its cursor besides.
   await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
+        GRANT SELECT ON event_projection_group_revisions,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_blocked_streams TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE ON settlement_account_linkage_clusters TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON settlement_account_linkage_closer_cursors TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO wallet_sweeps_target_writer;
@@ -142,14 +171,54 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO wallet_sweeps_target_writer`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO wallet_sweeps_lease_writer;
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO wallet_sweeps_lease_writer`);
-  return { native, control, inc, otherControl, passwords };
+  return { native, control, inc, otherControl, sources, passwords };
+}
+
+/** The support hold projection as a worker mounts it over this target. */
+function supportHolds(target: PgTransactionalPool, services: unknown, sources: Sources) {
+  const pools = { settlement: target, ...sources };
+  const runners = settlementModule.buildSubscriptions!(services as never)
+    .filter((subscription) => subscription.projectionName === holdProjection)
+    .map((subscription) =>
+      createSubscriptionRunner(
+        "settlement",
+        target,
+        pools[subscription.sourceContextName as keyof typeof pools],
+        subscription,
+      ),
+    );
+  const groups = resolveModuleProjectionGroups(
+    [
+      {
+        contextName: "settlement",
+        pool: target,
+        services,
+        projectionHandlerSets: [],
+        module: {
+          ...settlementModule,
+          eventSubscriptions: settlementModule.eventSubscriptions?.filter((s) => s.projectionName === holdProjection),
+          projectionGroups: settlementModule.projectionGroups?.filter((g) => g.projectionName === holdProjection),
+        },
+      },
+    ] as never,
+    runners,
+  );
+  expect(groups.map((group) => group.subscriptionRunners.length)).toEqual([holdSources.length]);
+  return groups;
 }
 
 /** The worker's own scheduled runner of a job, over this target and control plane. */
-function incumbent(job: Job, target: PgTransactionalPool, control: PgTransactionalPool) {
+function incumbent(
+  job: Job,
+  target: PgTransactionalPool,
+  control: PgTransactionalPool,
+  sources: Sources,
+  info: (message: string, fields?: Readonly<Record<string, unknown>>) => void,
+) {
+  // New services each time, so no pass reads a clearance policy an earlier one cached.
+  const settlement = settlementModule.createServices(createProjectionAwarePool(target), {});
   const input = {
-    // New services each time, so no pass reads a clearance policy an earlier one cached.
-    services: { settlement: settlementModule.createServices(createProjectionAwarePool(target), {}) },
+    services: { settlement },
     config: {
       spendHoldSweepIntervalMs: intervalMs,
       sellerFundsReleaseIntervalMs: intervalMs,
@@ -158,7 +227,8 @@ function incumbent(job: Job, target: PgTransactionalPool, control: PgTransaction
       leaseTtlMs: 30_000,
     },
     controlPlane: createPostgresPlatformControlPlane(control),
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    logger: { info, warn: () => {}, error: () => {} },
+    runtime: { projectionGroups: supportHolds(target, settlement, sources) } as unknown as WorkerHostRuntime,
   };
   const runners = {
     holds: createSettlementSpendHoldSweepRunners,
@@ -259,7 +329,11 @@ const schedules = (db: PgQueryable) =>
         FROM platform_scheduled_runners ORDER BY 1`,
   );
 
-type ProbeInput = { interval?: number; wakes?: true };
+type ProbeInput = {
+  interval?: number;
+  wakes?: true;
+  /** Passes of one process, whose receipts are joined. */ passes?: number;
+};
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -274,7 +348,7 @@ async function withProbe(
     const cert = await createCertificates(dir);
     const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
     try {
-      const [target, control] = roles.map((role, i) => {
+      const [target, control, payments, operations] = roles.map((role, i) => {
         const u = new URL(config.url);
         u.username = role;
         u.password = passwords[i]!;
@@ -298,17 +372,20 @@ async function withProbe(
         proc.stdout.setEncoding("utf8");
         proc.stdout.on("data", (chunk: string) => {
           result += chunk;
-          if (result.length > 64) proc.kill();
+          if (result.length > 256) proc.kill();
         });
         const done = new Promise<boolean>((resolve) => {
           proc.once("error", () => resolve(false));
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => proc.kill());
-        proc.stdin.end(JSON.stringify({ target, control, marker: config.marker, job, interval: intervalMs, ...input }));
+        const further = { payments, "platform-operations": operations };
+        proc.stdin.end(
+          JSON.stringify({ target, control, ...further, marker: config.marker, job, interval: intervalMs, ...input }),
+        );
         if (!(await done)) throw new Error("settlement wallet sweeps runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
-        if (typeof receipt !== "string" || receipt.length > 48) throw new Error("invalid runner receipt");
+        if (typeof receipt !== "string" || receipt.length > 240) throw new Error("invalid runner receipt");
         return receipt;
       };
       // An endpoint signed by an untrusted authority is refused before any session.
@@ -326,7 +403,7 @@ async function withProbe(
 
 const config = configuration();
 it.skipIf(!config)(
-  "returns expired spend holds, releases matured proceeds and publishes account linkages natively with the incumbent's claims, due rows, clearance windows, appended events, stream heads, failures, wakes and handback",
+  "returns expired spend holds, releases matured proceeds and publishes account linkages natively with the incumbent's claims, due rows, clearance windows, waits for the support hold projection, appended events, stream heads, failures, wakes and handback",
   async () => {
     if (!config) throw new Error("missing settlement wallet sweeps fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
@@ -334,7 +411,11 @@ it.skipIf(!config)(
       on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
     };
     try {
-      const { native, control, inc, otherControl, passwords } = await setup(pools.admin, config.marker, config.major);
+      const { native, control, inc, otherControl, sources, passwords } = await setup(
+        pools.admin,
+        config.marker,
+        config.major,
+      );
 
       // Notifications arrive in commit order, so once a drain's own sentinel
       // does, so has every wake committed before it.
@@ -559,8 +640,14 @@ it.skipIf(!config)(
         );
 
       const ts = async (job: Job, db = inc, c = otherControl) => {
+        let held = "";
+        const runner = incumbent(job, db, c, sources, (_, fields) => {
+          const reason = (fields?.result as Readonly<{ held?: string }> | undefined)?.held;
+          if (reason) held = `held ${reason}, `;
+        });
         try {
-          return `processed ${(await leased(c, job, "wallet-sweeps-incumbent", () => incumbent(job, db, c).runOnce({} as never))).processed}`;
+          const { processed } = await leased(c, job, "wallet-sweeps-incumbent", () => runner.runOnce({} as never));
+          return `${held}processed ${processed}`;
         } catch {
           return "failed";
         }
@@ -948,6 +1035,109 @@ it.skipIf(!config)(
         console.info("l: handover and handback");
         await gone();
 
+        // Nothing is released while the support hold projection may not have
+        // applied a recorded hold: another seller's, whichever source it is in.
+        await seller("acc_t");
+        const record = (source: keyof Sources, eventType: string) =>
+          createPostgresEventStore({ pool: sources[source] }).appendToStream({
+            streamId: `${eventType.split(".").slice(0, 2).join(".")}-t_${++seeds}`,
+            expectedVersion: "any",
+            context,
+            events: [{ eventType, payload: {} }],
+          });
+        // Where the projection of a target says it stands in a source.
+        const standing = async (
+          source: (typeof holdSources)[number],
+          given: { checkpoint?: string; marker?: string },
+        ) => {
+          const key = `${holdProjection}:${source}:v1`;
+          for (const db of [native, inc]) {
+            const head = "(SELECT COALESCE(max(global_position),0) FROM event_store_events)";
+            const [{ at: applied } = { at: "0" }] = await all(
+              source === "settlement" ? db : sources[source],
+              `SELECT ${head}::text AS at`,
+            );
+            const at = (named: string | undefined) => (named === "head" ? applied : named);
+            if (given.checkpoint)
+              await db.query(
+                `INSERT INTO event_subscription_checkpoints (checkpoint_key,projection_name,source_context_name,subscription_version,last_global_position,updated_at)
+                  VALUES ($1,$2,$3,1,$4,now()) ON CONFLICT (checkpoint_key) DO UPDATE SET last_global_position=EXCLUDED.last_global_position`,
+                [key, holdProjection, source, at(given.checkpoint)],
+              );
+            if (given.marker)
+              await db.query(
+                `INSERT INTO event_projection_recovery_markers (projection_kind,projection_key,last_global_position,updated_at)
+                  VALUES ('subscription',$1,$2,now()) ON CONFLICT (projection_kind,projection_key) DO UPDATE SET last_global_position=EXCLUDED.last_global_position`,
+                [key, at(given.marker)],
+              );
+          }
+        };
+        const applied = (source: (typeof holdSources)[number]) =>
+          standing(source, { checkpoint: "head", marker: "head" });
+        const blocked = (state: string) =>
+          onBoth(
+            `INSERT INTO event_projection_blocked_streams (projection_key,stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,state,updated_at)
+              VALUES ($1,'payments.payment-t',1,1,1,$2,now()) ON CONFLICT (projection_key,stream_id) DO UPDATE SET state=EXCLUDED.state`,
+            [`${holdProjection}:payments:v1`, state],
+          );
+        const revision = (built: number) =>
+          onBoth(
+            `INSERT INTO event_projection_group_revisions (target_context_name,projection_name,projection_revision,updated_at)
+              VALUES ('settlement',$1,$2,now()) ON CONFLICT (target_context_name,projection_name) DO UPDATE SET projection_revision=EXCLUDED.projection_revision`,
+            [holdProjection, built],
+          );
+        // Three passes of one process, the last of which names its reasons.
+        const waits = async (tag: string) => {
+          await comeDue();
+          note(
+            "t-" + tag,
+            [await probe("funds", { passes: 3, interval: 1 }), await ts("funds"), await news()].join(" | "),
+          );
+        };
+        const releases = async (tag: string) => {
+          await entry("acc_t", "t_" + tag, { posted: 3.5 });
+          await comeDue();
+          await both("t-" + tag, "funds");
+          await onBoth("DELETE FROM settlement_ledger_entry_pages WHERE ledger_entry_id=$1", ["t_" + tag]);
+        };
+        await record("payments", "payments.payment-synthetic-other");
+        await releases("event-it-does-not-read");
+        await entry("acc_t", "t_waiting");
+        await record("payments", "payments.payment-fraud-warning-received");
+        await waits("never-ran");
+        await standing("payments", { checkpoint: "head" });
+        await waits("no-marker");
+        await standing("payments", { marker: "1" });
+        await waits("marker-behind");
+        await applied("payments");
+        await blocked("blocked");
+        await waits("blocked");
+        await blocked("retrying");
+        await waits("retrying");
+        await blocked("resolved");
+        await record("platform-operations", "support.support-request.opened");
+        await waits("support-behind");
+        await applied("platform-operations");
+        await stored("settlement.protection-coverage-t", "settlement.protection-coverage.settled.v1", {});
+        await waits("coverage-behind");
+        await applied("settlement");
+        await revision(2);
+        await waits("rebuild-due");
+        await revision(1);
+        // Each source has its own reason, and one that cannot be read is one.
+        await blocked("blocked");
+        await stored("settlement.protection-coverage-t", "settlement.protection-coverage.settled.v1", {});
+        const operations = sources["platform-operations"];
+        await operations.query("ALTER TABLE event_store_events RENAME TO event_store_events_away");
+        await waits("every-source");
+        await operations.query("ALTER TABLE event_store_events_away RENAME TO event_store_events");
+        await blocked("resolved");
+        await applied("settlement");
+        await comeDue();
+        await both("t-current", "funds");
+        await gone();
+        console.info("t: waits for the support hold projection");
+
         // Accounts that share a payment instrument or an address, under any
         // number of instruments or addresses each.
         type Signal = "shared-address" | "shared-instrument";
@@ -1207,6 +1397,17 @@ const RECEIPTS = [
   "l-incumbent-funds=processed 1",
   "l-native-waits-funds=not due",
   "l-news=l_expired expired 1.00; l_matured 40.00",
+  "t-event-it-does-not-read=ran 1 1 1 | processed 1 | t_event-it-does-not-read 40.00",
+  "t-never-ran=ran 1 0 0, ran 1 0 0, ran 1 0 0 support-holds.payments=events-unapplied | held payments: 0 blocked stream(s), 1 event(s) not applied, processed 0 | ",
+  "t-no-marker=ran 1 0 0, ran 1 0 0, ran 1 0 0 support-holds.payments=events-unapplied | held payments: 0 blocked stream(s), 1 event(s) not applied, processed 0 | ",
+  "t-marker-behind=ran 1 0 0, ran 1 0 0, ran 1 0 0 support-holds.payments=events-unapplied | held payments: 0 blocked stream(s), 1 event(s) not applied, processed 0 | ",
+  "t-blocked=ran 1 0 0, ran 1 0 0, ran 1 0 0 support-holds.payments=blocked-streams | held payments: 1 blocked stream(s), 0 event(s) not applied, processed 0 | ",
+  "t-retrying=ran 1 0 0, ran 1 0 0, ran 1 0 0 support-holds.payments=blocked-streams | held payments: 1 blocked stream(s), 0 event(s) not applied, processed 0 | ",
+  "t-support-behind=ran 1 0 0, ran 1 0 0, ran 1 0 0 support-holds.platform-operations=events-unapplied | held platform-operations: 0 blocked stream(s), 1 event(s) not applied, processed 0 | ",
+  "t-coverage-behind=ran 1 0 0, ran 1 0 0, ran 1 0 0 support-holds.settlement=events-unapplied | held settlement: 0 blocked stream(s), 1 event(s) not applied, processed 0 | ",
+  "t-rebuild-due=ran 1 0 0, ran 1 0 0, ran 1 0 0 support-holds=rebuild-due | held waiting for a rebuild, processed 0 | ",
+  "t-every-source=ran 3 0 0, ran 3 0 0, ran 3 0 0 support-holds.payments=blocked-streams support-holds.settlement=events-unapplied support-holds.platform-operations=source-unreadable | held payments: 1 blocked stream(s), 0 event(s) not applied; settlement: 0 blocked stream(s), 1 event(s) not applied; platform-operations: could not be read, processed 0 | ",
+  "t-current=ran 1 1 1 | processed 1 | t_waiting 40.00",
   "m-none=ran 0 0 0 | processed 0 |  | none",
   "m-first=ran 2 2 2 | processed 2 | k_home flagged acc_1,acc_2; k_pair flagged acc_1,acc_2 | none",
   "m-unchanged=ran 2 2 0 | processed 0 |  | none",

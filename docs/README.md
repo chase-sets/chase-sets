@@ -194,14 +194,10 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 ## Design System and Shared Contracts
 
 - [Design System](../packages/design-system/README.md): foundations, props vocabulary, spacing/type scales, composition rules, forms, and motion.
-- [Marketplace Design Direction](../packages/design-system/MARKETPLACE_SYSTEM.md)
-- [Dense Admin Workbench Pattern](../packages/design-system/DENSE_ADMIN_WORKBENCH.md)
-- [Progressive Disclosure](../packages/design-system/PROGRESSIVE_DISCLOSURE.md)
-- [Reference Info Popup](../packages/design-system/REFERENCE_INFO.md)
-- [Panel Interaction Patterns](../packages/design-system/PANEL_INTERACTIONS.md)
-- [Section Navigation](../packages/design-system/SECTION_NAVIGATION.md)
-- [Checkout Primitives](../packages/design-system/CHECKOUT_PRIMITIVES.md)
-- [Operational Workflows](../packages/design-system/OPERATIONAL_WORKFLOWS.md)
+- [Ink & Foil Language](../packages/design-system/INK_FOIL_LANGUAGE.md): the surface roles, type, imagery and claims every page shares.
+- [Marketplace Design Direction](../packages/design-system/MARKETPLACE_SYSTEM.md): what a marketplace screen shows, in what order, and in which words.
+- [Progressive Disclosure](../packages/design-system/PROGRESSIVE_DISCLOSURE.md): what stays in view and what may be folded.
+- [Panel Interaction Patterns](../packages/design-system/PANEL_INTERACTIONS.md): when something is a page, a fold, a sheet, or a dialog.
 - [Default Embedded Stripe Appearance](./architecture/embedded-stripe-appearance.md)
 - [Design System Milestones](../packages/design-system/DESIGN_SYSTEM_MILESTONES.md): completed form-system (#10) and legacy-eradication (#12) traceability and verification commands.
 - [Localization Contract](../contracts/localization/README.md)

@@ -20,6 +20,7 @@ use crate::{
     app::{CHANNELS_MANAGE, Shared, read_failed, sign_in, url::ChannelDifferences},
     auth::{ChannelsMember, Viewer},
     channels::{noindex, refusal_status},
+    clock::Clock,
     text::{ChannelsMsg, Pilot},
     views::{Layout, ListingDifferencesPage, provider_word},
 };
@@ -62,6 +63,7 @@ async fn show(
     status: StatusCode,
     said: Option<(bool, String)>,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let differences = match config.platform.caller(headers, config.proto, None).listing_differences(id).await {
         Ok(differences) => differences,
         Err(error) if error.status() == Some(StatusCode::NOT_FOUND) => {
@@ -79,11 +81,11 @@ async fn show(
         noticed: req.notice().is_some(),
     };
     if let Some(script) = req.action() {
-        return script.patch_with_status(status, html! { <ListingDifferencesPage t={t} p={p} screen={&screen} /> });
+        return script.patch_with_status(status, html! { <ListingDifferencesPage t={t} p={p} clock={clock} screen={&screen} /> });
     }
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={&title} head={noindex()}>
-            <ListingDifferencesPage t={t} p={p} screen={&screen} />
+            <ListingDifferencesPage t={t} p={p} clock={clock} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }

@@ -1,0 +1,30 @@
+[package]
+name = "chase-sets-pricing-repricing-round-inputs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-pricing-economics-resolver/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:tokio",
+  "dep:tokio-postgres",
+  "dep:url",
+]
+
+[dependencies]
+chase-sets-pricing-economics-resolver = { path = "../../../economics/api/economics-resolver-native", optional = true }
+chase-sets-pricing-js-math = { path = "../../../../support/runtime-support/native-js-math" }
+chase-sets-pricing-repricing-round-planner = { path = "../../domain/round-planner-native" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+serde = { version = "1", features = ["derive"] }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1"] }
+url = { version = "2", optional = true }
+
+[[example]]
+name = "pricing_repricing_round_inputs_parity"
+required-features = ["native-postgres"]

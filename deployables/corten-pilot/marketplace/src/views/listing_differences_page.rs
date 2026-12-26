@@ -1,11 +1,9 @@
 //! The listings that differ on a sales channel (see `listing_differences`): the changed ones, with
 //! one action for all of them and a choice on each; then the ones that may have sold, each on its
 //! own. Every choice is a form that posts to the page, so it works without JavaScript.
-use corten::{
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{i18n::Currency, prelude::*};
 use platform::{
+    callout::Callout,
     glyphs,
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
@@ -17,6 +15,7 @@ use super::provider_word;
 use crate::{
     api::{ListingDifference, ListingSide},
     app::url,
+    clock::Clock,
     listing_differences::{DifferencesForm, DifferencesScreen},
     text::{ChannelsMsg, Pilot, pilot},
 };
@@ -25,14 +24,12 @@ use crate::{
 pub struct ListingDifferencesId;
 
 #[component(css)]
-pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a DifferencesScreen) -> impl Patch {
+pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a DifferencesScreen) -> impl Patch {
     let found = &screen.differences;
     let channel = provider_word(t, &found.provider_key);
     let (sold, changed): (Vec<_>, Vec<_>) = found.rows.iter().partition(|row| row.maybe_sold);
     let shown = found.rows.len() as u64;
-    let compared = found.compared_at.as_deref().map(|at| {
-        parse_timestamp(at).map_or_else(|| at.to_owned(), |at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-    });
+    let compared = found.compared_at.as_deref().map(|at| clock.moment(at));
     html! {
         <section id={ListingDifferencesId} class={(Page, screen.noticed.then_some(Noticed))}>
             <header class={Intro}>
@@ -53,7 +50,7 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Differen
             </header>
             <div role="status">
                 if let Some((saved, words)) = &screen.said {
-                    <p class={if *saved { Saved } else { Warning }}>{words}</p>
+                    <p class={if *saved { Callout::SUCCESS } else { Callout::WARNING }}>{words}</p>
                 }
             </div>
             if compared.is_none() {

@@ -86,6 +86,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
         capabilities: [],
         environment: "sandbox",
         remoteRevocation: "unconfirmed",
+        renewalNeeded: false,
         status: "disconnected",
       });
       expect(r.provider.revoke).toHaveBeenCalledTimes(status === 429 || status >= 500 ? 3 : 1);
@@ -113,6 +114,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
     capabilities: [],
     environment: "sandbox",
     remoteRevocation: "unconfirmed",
+    renewalNeeded: false,
     status: "disconnected",
   };
   it("commits the disconnect before a slow revoke and holds no transaction or row lock during it", async () => {
@@ -355,6 +357,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
       capabilities: ["connection", "sellerSetup"],
       environment: "sandbox",
       remoteRevocation: null,
+      renewalNeeded: false,
       status: "pending-setup",
     });
     expect(

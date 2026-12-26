@@ -1,4 +1,3 @@
-export { createSettlementRequestApiClient } from "./support/request-support/api-client";
 export {
   createMoneyMovementGateway,
   createSettlementOperationsRecorder,
@@ -12,7 +11,6 @@ export {
   type SellerCheckoutRiskReader,
   type SellerCheckoutRiskResult,
 } from "./features/seller-checkout-risk/api/public";
-export type { SettlementPayoutReadinessRow } from "./support/request-support/api-client";
 /**
  * The wallet route builder, exposed for composition-root and runtime
  * authorization tests that mount the real operator wallet-mutation routes
@@ -81,6 +79,8 @@ export {
   getProtectionReserveSummary,
   type ProtectionReserveSummary,
 } from "./features/wallets/read-model/protection-reserve-summary";
+/** What orders took from their seller's wallet, for the sale earnings `platform-api` assembles for Channels. */
+export { readSaleCharges, type SaleCharges } from "./features/wallets/read-model/sale-charges";
 
 export {
   createSettlementAccountLinkageCloserRunners,

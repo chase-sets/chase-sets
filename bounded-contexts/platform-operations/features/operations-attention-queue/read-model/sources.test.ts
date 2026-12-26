@@ -3,6 +3,7 @@ import { aggregateOperationsAttentionQueue, type OperationsAttentionContext } fr
 import {
   canViewOperationsAttentionSource,
   mapBlockedStreamsToItems,
+  mapOrdersPastPaymentDeadlineToItems,
   mapPlatformFeedbackToItems,
   mapPoisonEventsToItems,
   mapSupportRequestsToItems,
@@ -136,6 +137,29 @@ describe("mapSupportRequestsToItems", () => {
     );
     expect(item?.severity).toBe("critical");
     expect(item?.dueAt).toBeNull();
+  });
+});
+
+describe("mapOrdersPastPaymentDeadlineToItems", () => {
+  it("names each held order with its deadline and becomes critical after a day", () => {
+    const items = mapOrdersPastPaymentDeadlineToItems(
+      [
+        { order_id: "ord_1", display_reference: "ORD-A1", payment_deadline_at: "2026-07-13T12:00:00.001Z" },
+        { order_id: "ord_2", display_reference: "ORD-B2", payment_deadline_at: "2026-07-13T12:00:00.000Z" },
+      ],
+      CONTEXT,
+    );
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: "order-payment-overdue:ord_1",
+        severity: "warning",
+        summary: { code: "orderPaymentOverdue", params: { reference: "ORD-A1" } },
+        dueAt: "2026-07-13T12:00:00.001Z",
+        observedAt: "2026-07-13T12:00:00.001Z",
+        deepLink: { surface: "support-reference-lookup", href: "/support/reference-lookup?reference=ord_1" },
+      }),
+      expect.objectContaining({ id: "order-payment-overdue:ord_2", severity: "critical" }),
+    ]);
   });
 });
 

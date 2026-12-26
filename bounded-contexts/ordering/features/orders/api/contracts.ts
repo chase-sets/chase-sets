@@ -1,30 +1,7 @@
 import type { CheckoutOrderingSourceType } from "@chase-sets/checkout-order-source";
 import type { SourceCommitPosition } from "@chase-sets/http/responses";
 
-export type {
-  OrderingOrderProjection,
-  OrderingOrderProjectionDetail,
-  OrderingOrderProjectionHold,
-  OrderingOrderProjectionLine,
-  OrderingOrderMoneyTimeline,
-  OrderingOrderRefundTimelineItem,
-  OrderingOrderSupportMoneyItem,
-  OrderingOrderReviewOpportunity,
-  OrderListSummary,
-  PurchaseDetail,
-  PurchaseListItem,
-  SaleDetail,
-  SaleListItem,
-} from "../ui/contracts";
-
-/**
- * N8 request body. Exactly one field: the durable instant the caller's
- * evidence window opened, captured before its first product mutation. No
- * buyer, Order, or source identity travels in the body.
- */
-export type ObserveOrderCleanupAuthorityRequest = Readonly<{ windowOpenedAt: string }>;
-
-export type OrderingCheckoutLineSnapshot = Readonly<{
+type OrderingCheckoutLineSnapshot = Readonly<{
   listingId: string | null;
   cartLineId: string | null;
   catalogItemId: string;
@@ -42,7 +19,7 @@ export type OrderingCheckoutLineSnapshot = Readonly<{
   sellerPreferenceId?: string | null;
 }>;
 
-export type OrderingCheckoutReservationInput = Readonly<{
+type OrderingCheckoutReservationInput = Readonly<{
   holdId: string;
   sellerAccountId: string;
   inventoryItemId: string;
@@ -69,6 +46,7 @@ export type CreateCheckoutOrdersRequest = Readonly<{
   optimizationGoal?: "lowest-total" | "fewest-shipments";
   fulfillmentPreviewRevision?: string | null;
   acknowledgedMaterialChanges?: boolean;
+  /** Accepted because Checkout still sends it; Ordering reads the holds from Checkout's own record. */
   checkoutReservations?: readonly OrderingCheckoutReservationInput[];
   /** The buyer's authenticity-check opt-in (m109). */
   authenticityCheckOptIn?: Readonly<{ selected: true; quoteFingerprint: string }>;

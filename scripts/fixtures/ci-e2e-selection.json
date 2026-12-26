@@ -211,8 +211,8 @@
       "pattern": "/^bounded-contexts\\/discovery\\/features\\/[^/]+\\/(?:api|ui)\\//",
       "suites": ["corten-marketplace-browser"],
       "path": "bounded-contexts/discovery/features/browse/api/contracts.ts",
-      "trackedCandidates": 63,
-      "synthetic": false
+      "trackedCandidates": 95,
+      "synthetic": true
     },
     {
       "family": "contextSuiteOwnership:fulfillment",
@@ -699,16 +699,16 @@
       "pattern": "/^bounded-contexts\\/identity\\/features\\/invitations\\/(?:api|ui)\\//",
       "suites": ["corten-admin-browser"],
       "path": "bounded-contexts/identity/features/invitations/api/contracts.ts",
-      "trackedCandidates": 6,
-      "synthetic": false
+      "trackedCandidates": 11,
+      "synthetic": true
     },
     {
       "family": "boundedContextRouteSuiteOwnership:9",
       "pattern": "/^bounded-contexts\\/identity\\/features\\/api-keys\\/(?:api|ui)\\//",
       "suites": ["corten-admin-browser"],
       "path": "bounded-contexts/identity/features/api-keys/api/contracts.ts",
-      "trackedCandidates": 11,
-      "synthetic": false
+      "trackedCandidates": 10,
+      "synthetic": true
     },
     {
       "family": "boundedContextRouteSuiteOwnership:10",

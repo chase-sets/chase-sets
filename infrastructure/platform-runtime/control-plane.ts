@@ -1,5 +1,5 @@
 import { SCHEMA_MIGRATIONS_TABLE } from "@chase-sets/bounded-context-runtime";
-import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createInternalId } from "@chase-sets/primitives/typed-ids";
 import { EVIDENCE_WINDOW_JOURNAL_PRINCIPAL_PATTERN } from "./evidence-window-journal-principal";
 import { platformPostWriteTokenStoreSchemaSql } from "./post-write-token-store";
@@ -1935,7 +1935,7 @@ async function runControlPlaneWrite<T>(db: PgTransactionalPool, work: (queryable
   try {
     await client.query("BEGIN");
     const result = await work(client);
-    await client.query("COMMIT");
+    assertPgCommitted(await client.query("COMMIT"));
     return result;
   } catch (error) {
     await client.query("ROLLBACK");

@@ -432,7 +432,10 @@ for (const variant of ["seller_first_v1", "seller_first_v2"] as const) {
           await expect(link.locator("img")).toHaveCSS("object-fit", "contain");
         }
         await expect(page.getByRole("link", { name: "Search the marketplace" })).toHaveAttribute("href", /\/search$/);
-        await expect(page.getByRole("link", { name: "Seller access" })).toHaveAttribute("href", /\/account\/sales$/);
+        await expect(page.getByRole("region", { name: "Take a look" }).getByRole("link")).toHaveText([
+          "Search the marketplace",
+          "Request early access",
+        ]);
         await page.screenshot({ path: testInfo.outputPath("first-screen.png") });
         await access.click();
         await expect(page).toHaveURL(/#waitlist-form$/);

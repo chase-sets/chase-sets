@@ -184,8 +184,8 @@ async function readRecordedAttempt(store: Pick<EventStore, "readStream">, attemp
     // Listing attempts live on ordinary owner streams, so they must retain the
     // complete-stream contiguity checks without the bounded S1 attempt-stream cap.
     history = await readCompleteStream(store, { streamId: attempt.streamId });
-  } catch {
-    return { complete: false as const, reason: "history-incomplete" as const };
+  } catch (cause) {
+    return { complete: false as const, reason: "history-incomplete" as const, cause };
   }
   return {
     complete: true as const,
@@ -212,7 +212,9 @@ export async function readListingAttemptReceipt(
   if (!attempt) return null;
   const history = await readRecordedAttempt(store, attempt);
   if (!history.complete)
-    throw new MarketplaceAttemptError("history_incomplete", "Marketplace recovery history is incomplete.");
+    throw new MarketplaceAttemptError("history_incomplete", "Marketplace recovery history is incomplete.", undefined, {
+      cause: history.cause,
+    });
   if (!history.state) return null;
   if (!history.state.matches)
     throw new MarketplaceAttemptError(

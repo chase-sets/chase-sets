@@ -33,7 +33,6 @@ export type {
   OwnSaleObservationSource,
   OwnSaleSellerCurrency,
 } from "./features/own-sale-observations/read-model/queries";
-export { createPricingRequestApiClient } from "./support/request-support/api-client";
 export { createPricingHostPorts } from "./support/runtime-support/host-ports";
 export { createOpeningPriceReader, readListingPricingAuthority } from "./support/runtime-support/services";
 export type { OpeningPrice, UnlistedStock } from "./features/repricing-engine/api/opening-prices";
@@ -65,13 +64,6 @@ export type {
   SellerCohortWeeklyGmvPoint,
   TopCatalogItemGmv,
 } from "./features/market-rollups/read-model/platform-queries";
-export type {
-  GetProductRollupSeriesParams,
-  MarketStateSnapshotPoint,
-  ProductMarketAggregate,
-  ProductRollupSeriesPoint,
-  RollupGranularity,
-} from "./support/request-support/api-client";
 export { pricingRealtimeManifest } from "./features/market-rollups/read-model/realtime-topics";
 export { createChannelConnectionIdentityReader } from "./features/economics/api/channel-connection-identity-reader";
 export { economicsPolicy, type EconomicsPolicyValue } from "./features/economics/domain/policy";
@@ -139,7 +131,6 @@ export {
   listProviderListingAskGroups,
   latestProviderMarketCapture,
 } from "./features/price-signals/read-model/provider-observation-queries";
-export type { ProductMarketStatsSnapshotResponse } from "./features/market-rollups/api/runtime";
 
 export {
   createPricingEvaluatedDecisionRecoveryRunners,

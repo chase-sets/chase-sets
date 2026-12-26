@@ -40,6 +40,23 @@ This crate selects nothing. The worker's native host runs the job when
   first fact, or a poll later than this pass's clock) counts as unchanged. The
   incumbent collects a reason for each, which its job drops.
 
+## Whether health pauses outbound work
+
+`postgres::Health::system_paused` is `readConnectionHealth(...).systemPaused` for
+another job's transaction, such as a claim of outbound work. Like the incumbent it
+locks the connection's stream, refuses a connection of another account or without
+facts, gives a connection that may change and has no health its first one, and,
+where the policy in force can be read and has changed, judges the open reasons
+again and tells what changed. A policy that cannot be read judges nothing, and a
+first health then carries no revision. The answer is the stored state, `failing`
+or not, whatever the connection's status.
+
+It needs the target grants below except those on `channel_connections`,
+`channel_connector_liveness_authority` and `event_projection_group_generations`,
+and only SELECT on `channel_health_observations`.
+`../connection-health-paused-native-runner-parity.db.test.ts` asks both runtimes
+about the same connections and compares their answers and what they wrote.
+
 ## Evidence and cutover
 
 `../connection-health-native-runner-parity.db.test.ts` runs the job against the

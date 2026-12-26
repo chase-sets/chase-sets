@@ -8,6 +8,7 @@ import {
   assertConfigurationGrantVector,
   captureConfigurationGrant,
   configurationClosureStatus,
+  isConfigurationEpochWait,
   replayConfigurationEpoch,
   sameConfigurationConsumer,
   type ConfigurationConsumer,
@@ -406,7 +407,7 @@ export function createPostgresConfigurationEpochStore(config: PostgresConfigurat
       });
     },
     /** Lost replies are retried against durable consumer journals; time never releases a key. */
-    async driveClosure(key: string) {
+    async driveClosure(key: string): Promise<ConfigurationClosureStatus> {
       const closing = await withPgTransaction(config.pool, async (client) => {
         await boundStep(client);
         await client.query(CONFIGURATION_EPOCH_LOCK_SQL, [key]);
@@ -439,19 +440,22 @@ export function createPostgresConfigurationEpochStore(config: PostgresConfigurat
               });
           });
         } catch (error) {
-          await withPgTransaction(config.pool, async (client) => {
+          const current = await withPgTransaction(config.pool, async (client) => {
             await boundStep(client);
             await client.query(EXCLUSIVE_LOCK_SQL, [key]);
             const { state } = await load(client, key);
-            if (state.state === "CLOSING" && state.epoch === closing.epoch)
-              await append(client, key, {
-                kind: "BLOCKED",
-                reason: `consumer ${consumer.storeId} closure unavailable`,
-              });
+            if (state.state !== "CLOSING" || state.epoch !== closing.epoch) return false;
+            const reason = `consumer ${consumer.storeId} closure unavailable`;
+            // The journal is read in full each time, so a repeated failure adds nothing to it.
+            if (state.blockedReason !== reason) await append(client, key, { kind: "BLOCKED", reason });
+            return true;
           });
+          const fault = error instanceof ConfigurationEpochError && !isConfigurationEpochWait(error);
           return {
             ...(await this.status(key)),
             reason: error instanceof Error ? error.message : "unknown closure error",
+            // Once another driver has finished this closure, its history no longer fits this attempt.
+            ...(current && fault ? { permanent: true } : {}),
           };
         }
       }

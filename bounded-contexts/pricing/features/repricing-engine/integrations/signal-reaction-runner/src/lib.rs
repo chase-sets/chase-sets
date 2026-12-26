@@ -23,12 +23,14 @@ pub const PRICING_KEY: &str = "pricing-repricing-evaluation-reaction:pricing:v1"
 
 const CREATED: &str = "marketplace.listing.created";
 const PRICE_UPDATED: &str = "marketplace.listing.price-updated";
-pub const ASK_EVENT_TYPES: [&str; 6] = [
+pub const ASK_EVENT_TYPES: [&str; 8] = [
     CREATED,
     PRICE_UPDATED,
     "marketplace.listing.quantity-cap-updated",
     "marketplace.listing.published",
     "marketplace.listing.paused",
+    "marketplace.listing.auto-unlisted",
+    "marketplace.listing.operator-unlisted",
     "marketplace.listing.withdrawn",
 ];
 const ESTIMATED: &str = "pricing.market-price.estimated";

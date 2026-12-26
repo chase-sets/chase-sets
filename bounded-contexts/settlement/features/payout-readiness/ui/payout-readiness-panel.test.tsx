@@ -2,7 +2,7 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { SettlementPayoutReadinessRow } from "../../../client";
+import type { SettlementPayoutReadinessRow } from "./contracts";
 import { PayoutReadinessPanel } from "./payout-readiness-panel";
 import { withPayoutSetupDecision } from "../domain/setup-progress";
 import { payoutSetupMatrix } from "../tests/setup-decision.test-data";

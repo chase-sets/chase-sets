@@ -4,7 +4,7 @@ import { useChaseMotion } from "../../theme/provider";
 import { cx } from "../../utils/cx";
 import { Card } from "../../components/data-display";
 import { Badge } from "../../components/feedback";
-import { Icon, type IconName } from "../../icons";
+import { Icon } from "../../icons";
 import { toMotionDomProps } from "../../utils/motion-props";
 import { MarketStatusBadge, type MarketplaceStatus } from "./commerce-atoms";
 
@@ -30,6 +30,7 @@ export interface ProductCardProps extends Omit<HTMLAttributes<HTMLDivElement>, "
   children?: ReactNode;
 }
 
+/** Product tile that is a link, a button or a plain card, depending on whether it has `href` or `onSelect`. */
 export function ProductCard({
   title,
   subtitle,
@@ -160,12 +161,6 @@ export function ProductCard({
   );
 }
 
-export interface CategoryTileProps extends Omit<HTMLAttributes<HTMLDivElement>, "className" | "style"> {
-  icon: IconName;
-  label: ReactNode;
-  detail?: ReactNode;
-}
-
 export interface MarketplaceProductCardProps {
   href?: string;
   title: ReactNode;
@@ -184,6 +179,7 @@ export interface MarketplaceProductCardProps {
   metadataTags?: ReactNode[];
 }
 
+/** Product search result with its picture, market status, price and tags. */
 export function MarketplaceProductCard({
   href,
   title,
@@ -239,21 +235,5 @@ export function MarketplaceProductCard({
         ) : null}
       </div>
     </ProductCard>
-  );
-}
-
-export function CategoryTile({ icon, label, detail, ...rest }: CategoryTileProps) {
-  return (
-    <Card {...rest} variant="feature" interactive elevation="elevated">
-      <div className="flex flex-col items-center gap-3 text-center">
-        <div className="rounded-tokenLg border border-accent-soft bg-accent-soft p-3 text-accent shadow-tokenSm">
-          <Icon name={icon} size="lg" tone="accent" />
-        </div>
-        <div>
-          <div className="text-sm font-semibold text-foreground">{label}</div>
-          {detail ? <div className="mt-1 text-xs text-secondary">{detail}</div> : null}
-        </div>
-      </div>
-    </Card>
   );
 }

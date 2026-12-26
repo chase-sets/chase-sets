@@ -20,7 +20,7 @@ Staging has a separate `runtime-xl` node pool for migrations that need more memo
 
 ## Preview Node Pool
 
-Terraform targets `s-8vcpu-16gb` for the dedicated staging preview pool with a 0-3 autoscale bound. A merge does not resize the live pool. Check the census for the observed size. Nodes carry the `chase-sets.com/preview-only=true:NoSchedule` taint, and preview workloads supply the matching toleration plus the `chase-sets.com/pool=preview` nodeSelector. The pool uses `min_nodes = 0`, so it can scale to zero. Staging runtime workloads must never tolerate the preview-only taint. C1 evidence admission requires the new slug, so old nodes draining during replacement cannot qualify as the resized pool.
+Terraform targets `s-8vcpu-16gb` for the dedicated staging preview pool with a 0-3 autoscale bound. A merge does not resize the live pool. Check the census for the observed size. Nodes carry the `chase-sets.com/preview-only=true:NoSchedule` taint, and preview workloads supply the matching toleration plus the `chase-sets.com/pool=preview` nodeSelector. The pool uses `min_nodes = 0`, so it can scale to zero. Staging runtime workloads must never tolerate the preview-only taint.
 
 The generated `infrastructure/helm/platform/values.preview.yaml` sets memory request = limit for the current workloads: platform-api 1408Mi, platform-worker 960Mi, preview-postgres 512Mi, and platform-bootstrap 896Mi. Each value is `max(floor, ceil-to-64Mi(1.15 × S))`, using the D5-R `max(N, H, L)` measured-byte inputs in [the sizing table](https://github.com/chase-sets/chase-sets/issues/9963#issuecomment-6841791017). Floors are 256Mi for web and 512Mi otherwise. CPU requests are 100m (bootstrap 250m), with no CPU limit. The generated comment records census run 43338035023/1; historical samples and retained report floors remain part of S. The census still recognizes old public-web, marketplace and admin-web pods, but does not require reservations for them in the current overlay. Previews run no admin app: the preview admin host sends every path to platform-api. All PR, gate and verify deploys load this overlay through `DEPLOYMENT_ENVIRONMENT=preview`; staging and production values do not change.
 
@@ -152,7 +152,7 @@ Each `prepare` and `activate` writes a post-command status record. The deploy jo
 - the refusal code, if any;
 - the floor's minimum commit, its image digests and its frozen flag;
 - Identity's state, the activation event's identity and version, and the nonterminal count and oldest age;
-- a summary of the last 5 minutes of available API and worker logs, initially read with `kubectl logs --since=5m --tail=200` for each pod. A capped read is repeated with `--tail=8000` under the same 4 MiB subprocess output limit. The reread replaces the first summary only if it contains the entire first tail as consecutive lines in the same order. A failed, smaller, or non-overlapping reread keeps the first summary and leaves the evidence incomplete; a reread that hits its cap is also incomplete. Kubernetes exposes only the current container log file; this cannot recover rotated logs. The summary keeps line counts, truncation, error counts, and the first and last `auth.agent-grant-revocation-recovery` cycle. It never keeps raw log lines.
+- a summary of the last 5 minutes of available API and worker logs, initially read with `kubectl logs --since=5m --tail=200` for each pod. A capped read is repeated with `--tail=8000` under the same 4 MiB subprocess output limit. The reread replaces the first summary only if it contains the entire first tail as consecutive lines in the same order. A failed, smaller, or non-overlapping reread keeps the first summary and leaves the evidence incomplete; a reread that hits its cap is also incomplete. Kubernetes exposes only the current container log file; this cannot recover rotated logs. The summary keeps line counts, truncation, error counts, and the first and last `auth.agent-grant-revocation-recovery` cycle. Where the native host runs that job (`WORKER_NATIVE_JOBS`), a cycle that finished at least one revocation is a completed one, and each revocation it could not finish is an error of its own, counted in `revocationErrors` and not as a failed cycle. It never keeps raw log lines.
 
 Identity reads its status in a read-only transaction and never calls `pending()`. The oldest age runs from the admission of the lowest-position nonterminal operation. When recovery has not adopted that operation yet, it runs from activation instead. A lease rewrite of `next_attempt_at` never resets it. Any section that cannot be read is recorded as `state: unknown` with a code. An unknown section, a truncated log, or an unobserved recovery cycle is never a pass.
 
@@ -164,7 +164,7 @@ For the day-after check, read `prepare-status.json` from the first routine deplo
 
 - the nonterminal count is zero, or the oldest age is within one observed recovery cycle;
 - the log summary is complete;
-- the logs show no repeated recovery failures.
+- the logs show no repeated recovery failures, `revocationErrors` included.
 
 Recovery:
 
@@ -234,7 +234,7 @@ The source run is the Platform Deploy run whose release commit equals the served
 gh workflow run platform-production-marker-recovery-receipt.yml --ref main --field source_run_id="$SOURCE_RUN_ID"
 ```
 
-The receipt publishes by itself after a failed Platform Deploy run. After a cancelled run it must be dispatched by hand.
+The receipt is the artifact `production-marker-recovery-<source run id>-<attempt>`, and the run summary shows its verdict. A failed Platform Deploy run also gets one without a dispatch, but not at once: automatic deploys are dispatched with `GITHUB_TOKEN`, so GitHub sends no event when they fail. The next merge group to finish, or the hourly schedule, publishes every receipt missing from the last 24 hours. GitHub can delay a scheduled run by hours, so during an incident dispatch it by hand instead of waiting. After a cancelled run it must always be dispatched by hand.
 
 ### What An Interrupted Job Reports
 

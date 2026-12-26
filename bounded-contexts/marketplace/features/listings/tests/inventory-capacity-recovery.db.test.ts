@@ -1,5 +1,5 @@
 import { listingTestCommand } from "./listing-attempt-test-support";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -100,6 +100,8 @@ describeDb("inventory capacity recovery through stored events and projections", 
       ).toHaveLength(0);
       const pause = (await f.events("lst_one")).find((e) => e.eventType === "marketplace.listing.paused");
       expect(pause?.performedByUserId).toBe("usr_marketplace_system");
+      // The seller's own tenant, so the pause belongs to the Listing's history like every other change.
+      expect(pause).toMatchObject({ tenantId: "tnt_identity", forAccountId: "acc_seller" });
       const shortageCount = await f.count();
       await f.reconcile();
       expect(await f.count()).toBe(shortageCount);
@@ -199,6 +201,23 @@ describeDb("inventory capacity recovery through stored events and projections", 
     expect(await seen()).toEqual(["paused", 4, 0]);
     await f.release("hold_sold", "released");
     expect(await seen()).toEqual(["active", 4, 1]);
+  });
+
+  it("keeps Listings on sale while an order's units ship, and counts those units once", async () => {
+    const f = await fixture(pools.marketplace, 3);
+    const statuses = () =>
+      Promise.all(["lst_a", "lst_b"].map(async (id) => (await f.listings.loadListingState(id)).status));
+    await f.create("lst_a", 1);
+    await f.create("lst_b", 1);
+    await f.hold("hold_order", 1);
+    expect(await statuses()).toEqual(["active", "active"]);
+    const before = await f.count();
+    await f.ship("hold_order", 1);
+    expect(await f.count()).toBe(before);
+    expect(await statuses()).toEqual(["active", "active"]);
+    // Two of three are left: the shipped unit is neither held nor for sale.
+    await f.hold("hold_next", 1);
+    expect(await statuses()).toEqual(["active", "paused"]);
   });
 
   it("offers stock added or freed later on a Listing without a quantity, until its seller sets one", async () => {
@@ -308,6 +327,62 @@ describeDb("inventory capacity recovery through stored events and projections", 
       );
     },
   );
+
+  it("saves no snapshot of a quantity change that only replayed the same request's earlier write", async () => {
+    const f = await fixture(pools.marketplace, 3);
+    const listingId = "lst_replayed";
+    const streamId = `marketplace.listing-${listingId}`;
+    await f.create(listingId, 1);
+    const change = (quantityCap: number) =>
+      listingTestCommand("listing.update-quantity", { accountId: "acc_seller", listingId, quantityCap });
+    const quote = await f.listings.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+    const raise = { ...change(3), feeQuoteFingerprint: quote.fee_quote_fingerprint };
+    const purchaseLimits = { maxUnitsPerOrder: null, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
+    let raced = false;
+    const racingStore: EventStore = {
+      ...f.store,
+      readStream: async (input) => {
+        const read = await f.store.readStream(input);
+        if (!raced && input.streamId === streamId) {
+          raced = true;
+          // After the retry found no receipt: the first request commits, the seller lowers the quantity again,
+          // and the stream becomes due for a snapshot.
+          await f.listings.updateListingQuantityCap(raise, context);
+          await f.listings.updateListingQuantityCap(change(1), context);
+          await f.store.appendToStream({
+            streamId,
+            expectedVersion: (await f.events(listingId)).length,
+            context,
+            events: Array.from({ length: 100 }, () => ({
+              eventType: "marketplace.listing.purchase-limits-updated",
+              payload: { purchaseLimits },
+            })),
+          });
+        }
+        return read;
+      },
+    };
+    const query = vi.spyOn(pools.marketplace, "query");
+    try {
+      await f.restart(undefined, racingStore).updateListingQuantityCap(raise, context);
+      const { length } = await f.events(listingId);
+      await f.listings.updateListingPurchaseLimits(
+        listingTestCommand("listing.update-purchase-limits", {
+          accountId: "acc_seller",
+          listingId,
+          purchaseLimits: { maxUnitsPerOrder: 1 },
+        }),
+        context,
+      );
+      const saves = query.mock.calls.filter(([sql]) =>
+        String(sql).includes("INSERT INTO event_store_aggregate_snapshots"),
+      );
+      expect(saves.map(([, params]) => params?.slice(0, 2))).toEqual([[streamId, length + 1]]);
+      expect(saves[0]?.[1]?.[3]).toMatchObject({ quantityCap: 1, purchaseLimits: { maxUnitsPerOrder: 1 } });
+    } finally {
+      query.mockRestore();
+    }
+  });
 
   it("recovers from existing item-created/adjusted availability callbacks without publishing from attention reads", async () => {
     const f = await fixture(pools.marketplace, 1);
@@ -754,6 +829,19 @@ async function fixture(pool: PgTransactionalPool, total: number) {
         `inventory.hold-${id}`,
         runtime,
       ),
+    /** Inventory writes both facts together, the item's first. */
+    ship: async (id: string, quantity: number) => {
+      await emit(
+        "inventory.item.adjusted",
+        { itemId: "inv_shared", quantityDelta: -quantity, reason: "Stock consumed", reasonCode: "sale-consumed" },
+        "inventory.item-inv_shared",
+      );
+      await emit(
+        "inventory.hold.consumed",
+        { holdId: id, consumedAt: new Date().toISOString(), consumptionReason: "Order shipped" },
+        `inventory.hold-${id}`,
+      );
+    },
     adjust: async (totalQuantity: number) => {
       const current = await pool.query<{ total_quantity: number }>(
         "SELECT total_quantity FROM marketplace_supply_items WHERE item_id='inv_shared'",

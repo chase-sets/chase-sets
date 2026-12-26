@@ -49,6 +49,8 @@ export type FulfillmentCommandCenterShipmentInput = Readonly<{
   buyer_display_name: string | null;
   current_exception_type: string | null;
   current_exception_notes: string | null;
+  // The first line's title, in the order the shipment's own page lists its lines.
+  first_item_title: string | null;
   line_count: number;
   total_quantity: number;
   created_at: string;
@@ -74,6 +76,8 @@ export type FulfillmentCommandCenterItem = Readonly<{
   buyerDisplayName: string | null;
   currentExceptionType: string | null;
   currentExceptionNotes: string | null;
+  // The first line's title, so a surface can say "Charizard ex +1 more" with lineCount.
+  firstItemTitle: string | null;
   lineCount: number;
   totalQuantity: number;
   bucket: FulfillmentCommandCenterBucketId;
@@ -175,6 +179,7 @@ function toCommandCenterItem(shipment: FulfillmentCommandCenterShipmentInput): F
     buyerDisplayName: shipment.buyer_display_name,
     currentExceptionType: shipment.current_exception_type,
     currentExceptionNotes: shipment.current_exception_notes,
+    firstItemTitle: shipment.first_item_title,
     lineCount: shipment.line_count,
     totalQuantity: shipment.total_quantity,
     bucket,

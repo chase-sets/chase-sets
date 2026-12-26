@@ -109,6 +109,18 @@ describe("auth request context helpers", () => {
     ]);
   });
 
+  it("skips a cookie whose value cannot be decoded and keeps the others", () => {
+    const cookie = "first=%E0%A4%A; chase_sets_session=tok%201; bad=%; last=ok";
+    expect([...parseCookieHeader(cookie).entries()]).toEqual([
+      ["chase_sets_session", "tok 1"],
+      ["last", "ok"],
+    ]);
+    expect(readAuthSessionToken(new Request("https://example.test", { headers: { cookie } }))).toBe("tok 1");
+    expect(
+      readAuthSessionToken(new Request("https://example.test", { headers: { cookie: "chase_sets_session=%" } })),
+    ).toBeNull();
+  });
+
   it("prefers the auth session cookie over bearer authorization", () => {
     const request = new Request("https://chase-sets.local", {
       headers: {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { appendAnonymousProductAlertCookie } from "./anonymous-product-alert";
+import { appendAnonymousProductAlertCookie, readAnonymousProductAlertOwnerId } from "./anonymous-product-alert";
 
 function setCookieHeaders(write: (headers: Headers, request?: Request) => void) {
   return [
@@ -14,6 +14,12 @@ function setCookieHeaders(write: (headers: Headers, request?: Request) => void) 
 }
 
 describe("anonymous product alert cookie header", () => {
+  it("is read beside a cookie that cannot be decoded", () => {
+    const cookie = "other=%; chase_sets_anonymous_product_alerts=anon_a";
+    const request = new Request("https://marketplace.example.test/alerts", { headers: { cookie } });
+    expect(readAnonymousProductAlertOwnerId(request)).toBe("anon_a");
+  });
+
   it("writes the exact Set-Cookie header over https, http and without a request", () => {
     expect(
       setCookieHeaders((headers, request) => appendAnonymousProductAlertCookie(headers, "anon_a b;c", request)),

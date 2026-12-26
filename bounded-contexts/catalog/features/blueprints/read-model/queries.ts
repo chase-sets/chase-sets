@@ -6,6 +6,7 @@ import {
   type PgQueryable,
 } from "@chase-sets/event-core-postgres";
 import type { BulkLifecycleRow } from "../../../support/runtime-support/bulk-lifecycle";
+import { catalogFilteredIdsSql } from "../../../support/runtime-support/filtered-ids";
 import { catalogIsoUtcListSql, catalogIsoUtcTimestamp } from "../../../support/runtime-support/iso-utc-timestamp";
 
 export type BlueprintRow = Readonly<{
@@ -45,10 +46,7 @@ export type BlueprintListParams = ListParams &
     hasDimensionRules?: string;
   }>;
 
-export async function listBlueprints(
-  db: PgQueryable,
-  params: BlueprintListParams = {},
-): Promise<ListResult<BlueprintRow>> {
+function blueprintListQuery(params: BlueprintListParams) {
   const extraConditions: string[] = [];
 
   if (params.hasComponents === "true") {
@@ -67,7 +65,14 @@ export async function listBlueprints(
     extraConditions.push("jsonb_array_length(dimension_rules) = 0");
   }
 
-  const query = buildFilteredQuery("catalog_blueprints", params, ["key", "name"], "key ASC", extraConditions);
+  return buildFilteredQuery("catalog_blueprints", params, ["key", "name"], "key ASC", extraConditions);
+}
+
+export async function listBlueprints(
+  db: PgQueryable,
+  params: BlueprintListParams = {},
+): Promise<ListResult<BlueprintRow>> {
+  const query = blueprintListQuery(params);
   return executeListQuery<BlueprintRow>(
     db,
     query.countSql,
@@ -78,8 +83,12 @@ export async function listBlueprints(
 }
 
 export async function listBlueprintIds(db: PgQueryable, params: BlueprintListParams = {}): Promise<string[]> {
-  const result = await listBlueprints(db, { ...params, limit: undefined, offset: undefined });
-  return result.items.map((row) => row.blueprint_id);
+  const query = blueprintListQuery(params);
+  const result = await db.query<Pick<BlueprintRow, "blueprint_id">>(
+    catalogFilteredIdsSql(query.listSql, "blueprint_id"),
+    query.countValues,
+  );
+  return result.rows.map((row) => row.blueprint_id);
 }
 
 export async function listBlueprintBulkRows(

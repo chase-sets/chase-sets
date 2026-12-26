@@ -7,6 +7,22 @@
   align-items: center;
   margin-block-end: var(--space-4);
 }
+/* The way back to the account, at the row's end where the title leaves room. */
+.header > a {
+  margin-inline-start: auto;
+}
+/* How to connect an assistant, inside its fold; the connected ones follow it. */
+.connect {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.connect p {
+  margin: 0;
+}
+.how {
+  margin-block-end: var(--space-5);
+}
 .title {
   margin: 0;
   font: 600 1.875rem/1.2 var(--font-display);
@@ -173,27 +189,20 @@
   gap: var(--space-2);
   margin-block-end: var(--space-4);
 }
-.banner {
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-}
-.banner p {
-  margin: 0;
-}
-.banner[data-tone="warning"] {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
 .actions {
   display: grid;
   gap: var(--space-3);
   margin-block-end: var(--space-5);
+}
+/* Revoke access takes the agent's access away: the kit's outline, its words in the danger color,
+   as the account pages draw what removes something. */
+.actions > button {
+  color: var(--color-danger);
+}
+@media (hover: hover) {
+  .actions > button:hover {
+    color: var(--color-danger);
+  }
 }
 .form,
 .fields,
@@ -233,21 +242,9 @@
   display: grid;
   gap: 0.125rem;
 }
-.error {
-  margin: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-md);
-  background: var(--color-danger-soft);
-}
 .secret {
-  display: grid;
   gap: var(--space-2);
   justify-items: start;
-  padding: var(--space-3);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-md);
-  background: var(--color-warning-soft);
 }
 .secret .code {
   width: 100%;
