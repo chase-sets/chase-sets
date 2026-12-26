@@ -2,10 +2,7 @@
   "dir": "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   "holds": "The native notification center routes read an account's feed and preferences, mark notifications read and save preferences.",
   "manifest": "58d1155c1908d11504f627459cc28607469c29d0f9c87dfe7c2e8fb9a4f83e57",
-  "through": [
-    "chase-sets-api-mounts",
-    "chase-sets-event-store"
-  ],
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store"],
   "consumers": {
     "src/feed.rs": "545d1e428616e114f4d601241138bde43bcdcad3dbcad23bbc5d38eb6a9a8b03",
     "src/incumbent_tests.rs": "2d4bf58c0b9f3583f45c84207067d4721568f1574411baf035f8f55756311d6c",
