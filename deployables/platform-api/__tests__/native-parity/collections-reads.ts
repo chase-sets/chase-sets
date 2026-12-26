@@ -8,27 +8,23 @@ const nothing = { list: id("svl", 900), intent: id("sli", 900), operation: id("s
 const operation = `/account/list-operations/${nothing.operation}`;
 /** Each route is asked for nothing that exists. Recovery is not switched on yet. */
 export const callers = (bench: Bench) =>
-  everyCaller(
-    bench,
-    [
-      ["GET", "/saved-lists", 200],
-      ["GET", `/saved-lists/${nothing.list}`, 404],
-      ["GET", `/saved-lists/${nothing.list}/valuation`, 404],
-      ["GET", "/account/lists/recent", 200],
-      ["POST", "/account/list-additions", 400],
-      ["GET", `/account/saved-list-intents/${nothing.intent}`, 400],
-      ["POST", `/account/saved-list-intents/${nothing.intent}/claim`, 400],
-      ["GET", "/account/list-operations", 503],
-      ["POST", "/account/list-operations", 503],
-      ["GET", operation, 503],
-      ["POST", `${operation}/confirm`, 503],
-      ["POST", `${operation}/begin-send`, 503],
-      ["POST", `${operation}/apply`, 503],
-      ["POST", "/account/list-operations/anonymous", 503],
-      ["POST", "/guest/saved-list-intents", 400],
-    ],
-    (path) => path.startsWith("/guest/"),
-  );
+  everyCaller(bench, "accounts.view", [
+    ["GET", "/saved-lists", 200],
+    ["GET", `/saved-lists/${nothing.list}`, 404],
+    ["GET", `/saved-lists/${nothing.list}/valuation`, 404],
+    ["GET", "/account/lists/recent", 200],
+    ["POST", "/account/list-additions", 400],
+    ["GET", `/account/saved-list-intents/${nothing.intent}`, 400],
+    ["POST", `/account/saved-list-intents/${nothing.intent}/claim`, 400],
+    ["GET", "/account/list-operations", 503],
+    ["POST", "/account/list-operations", 503],
+    ["GET", operation, 503],
+    ["POST", `${operation}/confirm`, 503],
+    ["POST", `${operation}/begin-send`, 503],
+    ["POST", `${operation}/apply`, 503],
+    ["POST", "/account/list-operations/anonymous", 503],
+    ["POST", "/guest/saved-list-intents", 400, { needs: "nothing" }],
+  ]);
 
 const pageOf = (answer: Readonly<{ json: <Body>() => Body }>) =>
   answer.json<Readonly<{ savedLists: Readonly<{ nextCursor: string | null; items: readonly unknown[] }> }>>()

@@ -1115,6 +1115,12 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/notifications/features/notification-center/api/notifications-api/**/*.rs
 !bounded-contexts/notifications/features/notification-center/api/notifications-api/**/Cargo.toml
 !bounded-contexts/notifications/features/notification-center/api/notifications-api/**/Cargo.lock
+!bounded-contexts/settlement/features/payouts/api/settlement-api/**/*.rs
+!bounded-contexts/settlement/features/payouts/api/settlement-api/**/Cargo.toml
+!bounded-contexts/settlement/features/payouts/api/settlement-api/**/Cargo.lock
+!bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows/**/*.rs
+!bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows/**/Cargo.toml
+!bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows/**/Cargo.lock
 !infrastructure/bounded-context-runtime/native-api-mounts/**/*.rs
 !infrastructure/bounded-context-runtime/native-api-mounts/**/Cargo.toml
 !infrastructure/bounded-context-runtime/native-api-mounts/**/Cargo.lock
@@ -1128,6 +1134,8 @@ bounded-contexts/auth/support/auth-support/request-actor/**/target
 bounded-contexts/catalog/support/request-support/product-selection/**/target
 bounded-contexts/collections/features/saved-lists/api/collections-api/**/target
 bounded-contexts/notifications/features/notification-center/api/notifications-api/**/target
+bounded-contexts/settlement/features/payouts/api/settlement-api/**/target
+bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows/**/target
 deployables/platform-api/native/**/target
 infrastructure/bounded-context-runtime/native-api-mounts/**/target
 infrastructure/event-core-postgres/native-event-store/**/target
