@@ -239,11 +239,7 @@ describe("native crate test scope", () => {
     );
     const host = "deployables/platform-api/native";
     expect(dependents).toContain(host);
-    for (const file of [
-      "deployables/platform-api/src/app.ts",
-      "deployables/corten-pilot/platform/src/lib.rs",
-      "deployables/corten-pilot/Cargo.toml",
-    ])
+    for (const file of ["deployables/platform-api/src/app.ts", "infrastructure/observability/native/src/lib.rs"])
       expect(select([file])).toContain(host);
   }, 60_000);
 

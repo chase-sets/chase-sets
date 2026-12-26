@@ -27,6 +27,6 @@ pub fn app(config: config::Config) -> App {
     App::new(Routes::new())
         .api(|api| native::routes::api(api).errors(errors::shape))
         .layer(Observed::for_service())
-        .layer(platform::telemetry::SpansWithRemoteParent)
+        .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native))
 }

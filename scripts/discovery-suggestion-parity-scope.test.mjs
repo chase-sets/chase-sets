@@ -109,6 +109,7 @@ describe("Discovery suggestion parity scope", () => {
     "docs/readme.md",
     "infrastructure/event-core-postgres/native/README.md",
     "infrastructure/event-core-postgres/native-copy/src/lib.rs",
+    "infrastructure/observability/index.ts",
     "scripts/check-structure/managed-postgres-client-policy.mjs.bak",
   ])("does not add the Rust step for %s", (file) => {
     expect(shouldRunDiscoverySuggestionParity(JSON.stringify([file]))).toBe(false);
@@ -131,6 +132,8 @@ describe("Discovery suggestion packaged parity scope", () => {
     search + "read-model/suggestion-backend/Cargo.toml",
     "infrastructure/event-core-postgres/native/src/lib.rs",
     "infrastructure/event-core-postgres/native/Cargo.toml",
+    "infrastructure/observability/native/src/lib.rs",
+    "infrastructure/observability/native/Cargo.toml",
     "deployables/corten-pilot/discovery-api/src/main.rs",
     "deployables/corten-pilot/platform/src/api.rs",
     "deployables/corten-pilot/admin/Cargo.toml",

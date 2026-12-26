@@ -18,7 +18,7 @@ async fn run() -> Result<(), String> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let telemetry = platform::telemetry::init("platform-api", env!("CARGO_PKG_VERSION"));
+    let telemetry = chase_sets_observability::init("platform-api", env!("CARGO_PKG_VERSION"));
     if telemetry.is_none() {
         tracing_subscriber::fmt().with_writer(io::stderr).init();
     }

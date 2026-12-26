@@ -1,0 +1,24 @@
+[package]
+name = "chase-sets-observability"
+description = "OpenTelemetry export for the native processes, configured as @chase-sets/observability is."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+http = "1"
+# The default batch processors run on threads of their own, so the exporters use the blocking client.
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics", "logs"] }
+opentelemetry-appender-tracing = "0.33"
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics", "logs"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "metrics", "logs"] }
+percent-encoding = "2"
+tower-layer = "0.3"
+tower-service = "0.3"
+tracing = "0.1"
+tracing-opentelemetry = { version = "0.34", default-features = false }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "fmt", "std", "ansi"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
