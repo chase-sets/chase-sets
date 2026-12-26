@@ -426,11 +426,11 @@ containers:
         value: {{ printf "http://127.0.0.1:%d" (int $nativeHost.upstreamPort) | quote }}
     readinessProbe:
       httpGet:
-        path: "/health/ready"
+        path: "/native-host/ready"
         port: http
     livenessProbe:
       httpGet:
-        path: "/health/live"
+        path: "/native-host/live"
         port: http
       {{- with $component.livenessProbe }}
 {{ toYaml . | nindent 6 }}

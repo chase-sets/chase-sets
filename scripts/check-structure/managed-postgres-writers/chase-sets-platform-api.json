@@ -20,10 +20,10 @@
     "src/native.rs": "26a5de75405dd95ac65de08b232682abd21bd2c378d415a16fb67d1e7e290707",
     "src/observe.rs": "a45c03a4800dd9e57ebcba306ff2c0ec61f83bff8aff24170bdac083777d8cef",
     "src/ownership.rs": "682b66684ea02d1065528283ea5a70c4cd5edd7bb80a2556e419b721673c758d",
-    "src/relay.rs": "4f9f788a8b23ac18daea857980a8c3180ac4c345247bdc356dd7723ac94a2491",
+    "src/relay.rs": "f4a6a23ad25a86a2979786efbcd7a0b1e8f1ed4575a07fb3bf713ba341b5a80f",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
     "tests/native.rs": "20836a6c42943d702227a98dffc367dbe76a41035119fadde844d48826ec7fc1",
-    "tests/relay.rs": "fb32cf7bd8add672f5c6fafb2f688487a62db7b4db65b7908c9e19d65d83f81b",
+    "tests/relay.rs": "4f57efc288ecd930c5335978e63e9e0937bcefc5c4b77a323b5fa9fd67187ecd",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }
 }

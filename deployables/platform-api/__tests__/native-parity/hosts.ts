@@ -179,7 +179,7 @@ export async function nativeHosts(
     running.add(host);
     const deadline = Date.now() + 20_000;
     for (;;) {
-      const ready = await fetch(`http://127.0.0.1:${port}/health/ready`).then(
+      const ready = await fetch(`http://127.0.0.1:${port}/native-host/ready`).then(
         ({ ok }) => ok,
         () => false,
       );

@@ -89,8 +89,8 @@ describe("the platform API's native host in its pod", () => {
     expect(api.readinessProbe.httpGet).toEqual({ path: "/health/ready", port: "upstream" });
     expect(api.startupProbe.httpGet).toEqual({ path: "/health/live", port: "upstream" });
     expect(api.livenessProbe.httpGet).toEqual({ path: "/health/live", port: "upstream" });
-    expect(native.readinessProbe.httpGet).toEqual({ path: "/health/ready", port: "http" });
-    expect(native.livenessProbe.httpGet).toEqual({ path: "/health/live", port: "http" });
+    expect(native.readinessProbe.httpGet).toEqual({ path: "/native-host/ready", port: "http" });
+    expect(native.livenessProbe.httpGet).toEqual({ path: "/native-host/live", port: "http" });
 
     // node replaces the shell, so the TypeScript API hears SIGTERM and drains.
     const { scripts } = JSON.parse(readFileSync("deployables/platform-api/package.json", "utf8"));
@@ -103,9 +103,14 @@ describe("the platform API's native host in its pod", () => {
     expect(terminationGracePeriodSeconds).toBeGreaterThanOrEqual(delay(api) + 30);
   });
 
-  it("asks the TypeScript API whether a canary is healthy", () => {
+  it("leaves every path under /health to the TypeScript API, which the ingress and a canary's analysis ask", () => {
     const analysis = documents(render(buildPlatformHelmStagingValues())).find((one) => one.kind === "AnalysisTemplate");
-    expect(analysis.spec.metrics[0].provider.web.url).toMatch(/:8080\/api\/health\/ready$/);
+    expect(analysis.spec.metrics[0].provider.web.url).toMatch(/:8080\/health\/ready$/);
+    const relay = readFileSync("deployables/platform-api/native/src/relay.rs", "utf8");
+    expect([...relay.matchAll(/^ {4}\("([^"]+)", "\/health\/\w+"\),$/gm)].map(([, asked]) => asked)).toEqual([
+      "/native-host/live",
+      "/native-host/ready",
+    ]);
   });
 
   it("is absent from production and changes nothing where it is off", () => {

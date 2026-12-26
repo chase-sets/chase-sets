@@ -300,18 +300,22 @@ async fn an_upstream_that_is_down_is_a_502_and_not_this_hosts_failing_health() {
             .starts_with("HTTP/1.1 502 ")
     );
     assert!(
-        exchange(host, &get("/health/live"))
+        exchange(host, &get("/native-host/live"))
             .await
             .starts_with("HTTP/1.1 200 ")
     );
     assert!(
-        exchange(host, &get("/health/ready"))
+        exchange(host, &get("/native-host/ready"))
             .await
             .starts_with("HTTP/1.1 200 ")
     );
-    assert!(
-        exchange(host, &get("/health"))
-            .await
-            .starts_with("HTTP/1.1 502 ")
-    );
+    // These ask about the TypeScript API, whatever name they are asked by.
+    for path in ["/health", "/health/live", "/health/ready"] {
+        assert!(
+            exchange(host, &get(path))
+                .await
+                .starts_with("HTTP/1.1 502 "),
+            "{path}"
+        );
+    }
 }

@@ -97,8 +97,9 @@ misspelled hand-back cannot pass for one.
 At its start the host raises its limit on open files to what the container allows, since each relayed
 stream holds two. When told to stop it closes its port, and requests already accepted have 30 seconds.
 
-`/health/live` and `/health/ready` are about this process only. `/api/health` is the TypeScript
-API's and is relayed.
+`/native-host/live` and `/native-host/ready` are about this process only, and answer a caller that uses
+the pod's address. `/health` and `/api/health` with all below them are the TypeScript API's and are
+relayed.
 
 ## Database access
 
