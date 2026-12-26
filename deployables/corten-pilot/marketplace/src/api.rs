@@ -115,6 +115,10 @@ pub struct AttemptResult {
     pub version: u32,
     pub family: String,
     pub target_id: String,
+    /// What the write answered, in its family's shape: an import's upload and commit keep the job
+    /// they started.
+    #[serde(default)]
+    pub result: serde_json::Value,
 }
 
 /// A write the API accepted: the receipt the next read waits for.
@@ -8994,10 +8998,14 @@ pub struct Payout {
     pub completed_at: Option<String>,
     pub failed_at: Option<String>,
     pub failure_reason: Option<String>,
+    /// Stripe's codes and references are for us: a data client does not get them either.
+    #[serde(skip_serializing)]
     pub provider_failure_code: Option<String>,
+    #[serde(skip_serializing)]
     pub provider_payout_reference: Option<String>,
     /// What the seller wrote with the request.
     pub note: Option<String>,
+    #[serde(skip_serializing)]
     pub provider_transfer_reference: Option<String>,
     pub last_provider_event_at: Option<String>,
     pub last_reconciled_at: Option<String>,
@@ -9218,6 +9226,10 @@ pub struct WalletAdjustment {
     pub reason_code: String,
     pub requested_at: String,
     pub available_balance_after: Option<String>,
+    /// The correction this one takes back.
+    pub reversal_of_display_reference: Option<String>,
+    /// The correction that took this one back.
+    pub reversed_by_display_reference: Option<String>,
 }
 
 /// The amount a payout preview is for: one of the policy's quick amounts, which Settlement

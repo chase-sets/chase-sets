@@ -218,6 +218,26 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                         }
                     </div>
                 }
+                if screen.unconfirmed {
+                    <div class={Callout::WARNING} role="alert">
+                        if detail.is_some() {
+                            <p class={Strong}>{p.imports_commit_unconfirmed()}</p>
+                            <p class={Muted}>{p.imports_commit_unconfirmed_text()}</p>
+                        } else {
+                            <p class={Strong}>{p.imports_upload_unconfirmed()}</p>
+                            <p class={Muted}>{p.imports_upload_unconfirmed_text()}</p>
+                        }
+                        <p>
+                            <a
+                                class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
+                                href={&screen.here}
+                                data-reload
+                            >
+                                {p.imports_check_again()}
+                            </a>
+                        </p>
+                    </div>
+                }
                 if screen.pending {
                     <div class={Callout::INFO}>
                         <p class={Strong}>{t.page_import_still_updating()}</p>

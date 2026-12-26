@@ -21,7 +21,7 @@ use crate::{
     app::url,
     items,
     listing_new::{Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES, STOCK, USD},
-    text::{ListingNewMsg, Pilot},
+    text::{InventoryMsg, ListingNewMsg, Pilot},
 };
 
 corten::script::script!(pub mod handlers = "listing_new.js");
@@ -89,7 +89,7 @@ fn inventory_label(t: ListingNewMsg, item: &SupplyItem) -> String {
 
 /// The page: the header, then the form.
 #[component(css)]
-pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Render {
+pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Render {
     let f = ListingFields::FIELDS;
     let back = url::SellerListings::default().href();
     html! {
@@ -131,7 +131,7 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
                 </div>
             </div>
             <div class={Columns}>
-                <ProductPart t={t} p={p} screen={screen} />
+                <ProductPart t={t} p={p} m={m} screen={screen} />
                 <div class={Column}>
                     <PhotosPart t={t} screen={screen} />
                     <ReadinessPart t={t} p={p} screen={screen} />
@@ -157,11 +157,11 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
 
 /// The parts a `GET` of the form or a refused create redraws in place, as a patch.
 #[component(css = NewListingPage)]
-pub fn NewListingParts<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
+pub fn NewListingParts<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Patch {
     html! {
         <FormRefusalPart t={t} p={p} screen={screen} />
         <NoticePart t={t} p={p} screen={screen} />
-        <ProductPart t={t} p={p} screen={screen} />
+        <ProductPart t={t} p={p} m={m} screen={screen} />
         <PhotosPart t={t} screen={screen} />
         <ReadinessPart t={t} p={p} screen={screen} />
         <ActionsPart t={t} screen={screen} />
@@ -249,14 +249,14 @@ fn NoticePart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> i
 
 /// The product, price, quantity, ship-from, and the advanced inventory and limits.
 #[component(css = NewListingPage)]
-fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
+fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Patch {
     let f = ListingFields::FIELDS;
     let e = screen.errors.within(ListingFormId);
     let d = &screen.draft;
     let stocked = !d.inventory_item_id.is_empty();
     html! {
         <div id={ProductId} class={Column}>
-            <CatalogPicker t={t} p={p} screen={screen} />
+            <CatalogPicker t={t} p={p} m={m} screen={screen} />
             <div class={Grid}>
                 <label class={Field}>
                     <span class={Label}>{p.listing_new_price()}</span>
@@ -409,7 +409,7 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
 
 /// The catalog search and its matches, or the chosen item and its options.
 #[component(css = NewListingPage)]
-fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Render {
+fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Render {
     let f = ListingFields::FIELDS;
     let d = &screen.draft;
     let status = match &screen.catalog {
@@ -434,6 +434,9 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                         {p.listing_new_change_item()}
                     </button>
                 </div>
+                if screen.catalog.inactive() {
+                    <div class={Callout::WARNING}><p>{m.list_catalog_item_not_active()}</p></div>
+                }
                 if *reset {
                     <div class={Callout::WARNING}><p>{t.page_product_options_changed()}</p></div>
                 }

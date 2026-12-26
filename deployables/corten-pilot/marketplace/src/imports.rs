@@ -40,7 +40,10 @@ use platform::receipt::Receipt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    api::{ApiError, ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, Imports as _, Location, NewImport, RowFix},
+    api::{
+        ApiError, ConnectorShadow, ImportBatch, ImportBatchDetail, ImportRow, Imports as _, Inventory as _, Location, NewImport,
+        RowFix,
+    },
     app::{Shared, read_failed, url},
     auth::{Seller, Viewer},
     items::Raw,
@@ -283,6 +286,9 @@ pub struct ImportsScreen {
     /// The batch was asked for after a write its read has not caught up with.
     pub pending: bool,
     pub job: Option<JobNotice>,
+    /// No answer came to the upload, or to importing the batch shown, and Inventory holds no
+    /// result for it yet.
+    pub unconfirmed: bool,
     pub upload: Upload,
     pub offset: u64,
     /// The resolution drawer, when the address opens it on a row that needs the seller.
@@ -305,6 +311,7 @@ impl ImportsScreen {
             detail: None,
             pending: false,
             job: None,
+            unconfirmed: false,
             upload: Upload::default(),
             offset: 0,
             fixing: None,
@@ -313,10 +320,12 @@ impl ImportsScreen {
         }
     }
 
-    /// Whether the page's writes wait (`writesDisabled`): a job the address follows, or a batch
-    /// whose read has not caught up with the write the page follows.
+    /// Whether the page's writes wait (`writesDisabled`): a job the address follows, a batch
+    /// whose read has not caught up with the write the page follows, or one whose rows may
+    /// already be going in. An upload no answer came to only makes a batch to review, so its form
+    /// stays on.
     pub fn writes_wait(&self) -> bool {
-        self.job.is_some() || self.pending
+        self.job.is_some() || self.pending || (self.unconfirmed && self.detail.is_some())
     }
 
     /// Whether a write that names a storage location waits: as every write, and while the
@@ -400,6 +409,26 @@ async fn follow(caller: &crate::api::Caller<'_>, place: &Place) -> Result<Follow
     }
     let message = job.error_message.clone().or_else(|| job.progress.message.clone());
     Ok(Followed::Running(JobNotice { failed: job.status == "failed", message }))
+}
+
+/// Whether what the API said leaves open what became of a write: no answer came, or a server's
+/// error did.
+fn unanswered(error: &ApiError) -> bool {
+    !error.status().is_some_and(|status| status.is_client_error())
+}
+
+/// The job a write that got no answer started, when Inventory holds its attempt's result. None
+/// says only that it holds none yet: the write may still be under way.
+async fn started(caller: &crate::api::Caller<'_>, family: &str, target: &str, attempt: &str) -> Option<String> {
+    match caller.attempt(attempt).await {
+        Ok(kept) => kept
+            .filter(|kept| kept.version == 1 && kept.family == family && kept.target_id == target)
+            .and_then(|kept| kept.result["jobId"].as_str().map(str::to_owned)),
+        Err(error) => {
+            tracing::warn!("the check of an import's attempt failed: {error}");
+            None
+        }
+    }
 }
 
 /// The page's two shared reads: the recent batches and the storage locations, each empty and
@@ -571,8 +600,26 @@ pub(crate) async fn create(
         default_storage_location_id: Some(sent.default_storage_location_id.clone()).filter(|l| !l.is_empty()),
         source_filename: filename.filter(|n| !n.trim().is_empty()),
     };
-    match caller.create_import(&attempt, &body).await {
-        Ok(job) => req.redirect(&url::Imports { place: Place { job_id: Some(job.job_id), ..Place::default() } }),
+    let job = match caller.create_import(&attempt, &body).await {
+        Ok(job) => Ok(Some(job.job_id)),
+        // Never sent again: the attempt says whether it was taken, else the seller looks first.
+        Err(error) if unanswered(&error) => {
+            tracing::warn!("no answer to an import's upload: {error}");
+            Ok(started(&caller, "import-create", "draft", &attempt).await)
+        }
+        Err(error) => Err(error),
+    };
+    match job {
+        Ok(Some(job)) => req.redirect(&url::Imports { place: Place { job_id: Some(job), ..Place::default() } }),
+        Ok(None) => {
+            let lists = match lists(&caller).await {
+                Ok(lists) => lists,
+                Err(error) => return read_failed(&req, Some(&viewer), error, None),
+            };
+            let here = url::Imports::default().href();
+            let screen = ImportsScreen { unconfirmed: true, upload: sent, ..ImportsScreen::at(lists, here) };
+            draw(&req, &viewer, &screen, false, StatusCode::CONFLICT)
+        }
         Err(error) => match error.refusal() {
             Some(message) if error.status() != Some(StatusCode::FORBIDDEN) => {
                 sent.error = Some(message.to_owned());
@@ -612,15 +659,36 @@ pub(crate) async fn commit(
     }
     // A form without its key (sent before the page carried one) is refused before the API.
     let sent = if valid_attempt(attempt_text(&input.attempt)) {
-        caller.commit_import(&id, attempt_text(&input.attempt)).await
+        let attempt = attempt_text(&input.attempt);
+        match caller.commit_import(&id, attempt).await {
+            Ok(job) => Ok(Some(job.job_id)),
+            Err(error) if unanswered(&error) => {
+                tracing::warn!("no answer to importing a batch: {error}");
+                Ok(started(&caller, "import-commit", &id, attempt).await)
+            }
+            Err(error) => Err(error),
+        }
     } else {
         let p: crate::text::Pilot = req.t();
         Err(ApiError::Status { status: StatusCode::BAD_REQUEST, code: None, message: p.check_attempt().to_owned() })
     };
     match sent {
-        Ok(job) => {
-            let place = Place { job_id: Some(job.job_id), ..Place::default() };
+        Ok(Some(job)) => {
+            let place = Place { job_id: Some(job), ..Place::default() };
             req.redirect(&url::ImportBatch { batch: &id, place })
+        }
+        Ok(None) => {
+            let (detail, lists) = tokio::join!(caller.import_batch(&id, 0), lists(&caller));
+            let (lists, detail) = match (lists, detail) {
+                (Ok(lists), Ok(detail)) => (lists, detail),
+                (Err(error), _) | (_, Err(error)) => {
+                    let p: crate::text::Pilot = req.t();
+                    return read_failed(&req, Some(&viewer), error, Some(p.imports_commit_unconfirmed_text()));
+                }
+            };
+            let here = batch_href(&id, 0);
+            let screen = ImportsScreen { detail: Some(detail), unconfirmed: true, ..ImportsScreen::at(lists, here) };
+            draw(&req, &viewer, &screen, false, StatusCode::CONFLICT)
         }
         Err(error) => match error.refusal() {
             Some(message) if error.status() != Some(StatusCode::FORBIDDEN) => {
@@ -642,7 +710,7 @@ pub(crate) async fn commit(
 }
 
 /// Apply a row's fix (`resolve-row`): the batch at the next row that needs the seller, or with the
-/// drawer closed once none is left (`resolveRowRedirectTarget`). The picker's steps (Find,
+/// drawer closed once none is left. The picker's steps (Find,
 /// Choose, Change, Update options) are GETs of the batch page, so only Apply posts here. A fix
 /// without its item, every option it needs and a location, or one the API refuses, is the drawer
 /// again with why (422).
@@ -686,6 +754,7 @@ pub(crate) async fn resolve(
                 _ => return read_failed(&req, Some(&viewer), error, None),
             },
         },
+        None if catalog.inactive() => req.t::<crate::text::InventoryMsg>().list_catalog_item_not_active().to_owned(),
         None => p.listing_new_choose_options().to_owned(),
     };
     let (detail, lists) = tokio::join!(caller.import_batch(&id, offset), lists(&caller));

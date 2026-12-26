@@ -39,7 +39,7 @@ use crate::{
     items::{self, Picks, Raw},
     listing::{ANONYMOUS_LISTING_DRAFT_COOKIE, listing_id},
     recovery::valid_attempt,
-    text::{ListingNewMsg, Pilot},
+    text::{InventoryMsg, ListingNewMsg, Pilot},
     uploads::{self, Limits, Over},
     views::{self, Layout},
 };
@@ -359,14 +359,21 @@ pub enum Catalog {
 }
 
 impl Catalog {
-    /// The chosen item, with every option it needs.
+    /// The chosen item, when the catalog still offers it and it has every option it needs.
     pub fn ready(&self) -> Option<(&CatalogItem, &Picks)> {
         match self {
-            Catalog::Chosen { item, picks, .. } if item.product_schema.as_ref().is_none_or(|s| complete(s, picks)) => {
+            Catalog::Chosen { item, picks, .. }
+                if item.status == "active" && item.product_schema.as_ref().is_none_or(|s| complete(s, picks)) =>
+            {
                 Some((item, picks))
             }
             _ => None,
         }
+    }
+
+    /// Whether the chosen item is one the catalog no longer offers: Inventory refuses to stock it.
+    pub fn inactive(&self) -> bool {
+        matches!(self, Catalog::Chosen { item, .. } if item.status != "active")
     }
 }
 
@@ -530,15 +537,15 @@ async fn screen(
 
 /// The page, or with JavaScript after one of the form's own `GET`s, its parts.
 fn answer(req: &Req, viewer: &Viewer, screen: &NewListingScreen, status: StatusCode) -> HtmlResult {
-    let (t, p): (ListingNewMsg, Pilot) = (req.t(), req.t());
+    let (t, p, m): (ListingNewMsg, Pilot, InventoryMsg) = (req.t(), req.t(), req.t());
     if let Some(script) = req.action()
         && (screen.draft.redraw || status != StatusCode::OK)
     {
-        return script.patch_with_status(status, html! { <views::NewListingParts t={t} p={p} screen={screen} /> });
+        return script.patch_with_status(status, html! { <views::NewListingParts t={t} p={p} m={m} screen={screen} /> });
     }
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_create_listing()} head={()}>
-            <views::NewListingPage t={t} p={p} screen={screen} />
+            <views::NewListingPage t={t} p={p} m={m} screen={screen} />
         </Layout>
     };
     req.page_with_status(status, page)
@@ -690,6 +697,10 @@ pub(crate) async fn create(
     let product = match draft.inventory_item_id.is_empty() {
         false => None,
         true => match caller.catalog_item(&draft.catalog_item_id).await {
+            Ok(Some(item)) if item.status != "active" => {
+                errors.add_form(req.t::<InventoryMsg>().list_catalog_item_not_active());
+                None
+            }
             Ok(Some(item)) => {
                 let picks = item.product_schema.as_ref().map(|s| items::normalize(s, &draft.options)).unwrap_or_default();
                 match &item.product_schema {
