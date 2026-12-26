@@ -294,7 +294,7 @@ fn the_rules_are_the_incumbent_text() {
             policies,
             "",
             "const orderPaymentDeadlines",
-            0xb72f_1ba4_1cb6_6125,
+            0x1018_f659_7eba_80ac,
         ),
         (
             policies,
