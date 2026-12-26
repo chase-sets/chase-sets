@@ -13453,6 +13453,15 @@
               "artifact": null
             },
             {
+              "id": null,
+              "name": "Check production rollback target",
+              "uses": null,
+              "run": true,
+              "if": "env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'false'",
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
               "id": "production_restore_point",
               "name": "Create production database restore point",
               "uses": null,
