@@ -1458,12 +1458,11 @@ export function createStripePaymentProcessorGateway(
     } catch (error) {
       // A refund creation that Stripe answered with an error keeps the closed fields of that answer.
       if (init.method === "POST" && path === "/v1/refunds" && error instanceof ProviderAdapterError) {
-        const code = (answer as { error?: { code?: unknown } } | null)?.error?.code;
         throw new ProcessorRefundRejectedError(
           error.category,
           error.message,
           refundCreateRejection(response, answer),
-          typeof code === "string" ? code : undefined,
+          error.providerCode,
         );
       }
       throw error;
@@ -2524,6 +2523,8 @@ export function createStripePaymentProcessorGateway(
           idempotencyKey: input.idempotencyKey ?? `payments:refund:${input.refundId}`,
         },
       ).catch((error: unknown) => {
+        // Wallet funding decides from the closed fields of the answer, not from a class of refusal.
+        if (input.purpose === "wallet-funding") throw error;
         if (!(error instanceof ProviderAdapterError) || error.providerStatus !== 400) throw error;
         // Stripe holds this idempotency key for a request with other contents. It says nothing here
         // about what that request did.

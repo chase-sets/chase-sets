@@ -2,7 +2,8 @@ import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ProcessorRefundRejectedError,
-  ProviderAdapterError,
+  type ProviderAdapterError,
+  ProviderDefinitiveRefusalError,
   ProviderWebhookError,
 } from "@chase-sets/http/provider-errors";
 import type { CreateProcessorRefundInput, ProcessorRefundLookupInput } from "@chase-sets/payment-processing";
@@ -193,7 +194,7 @@ describe("stripe-refund-rejection-mapping", () => {
     });
   });
 
-  it("leaves an order refund's error as it was: same class family, category, message and status", async () => {
+  it("gives an order refund its own refusal, not the wallet funding rejection", async () => {
     const capture = captured.chargeAlreadyRefunded;
     vi.stubGlobal(
       "fetch",
@@ -214,9 +215,10 @@ describe("stripe-refund-rejection-mapping", () => {
         reason: "Order refund",
       }),
     )) as ProviderAdapterError;
-    expect(error).toBeInstanceOf(ProviderAdapterError);
+    expect(error).toBeInstanceOf(ProviderDefinitiveRefusalError);
+    expect(error).not.toBeInstanceOf(ProcessorRefundRejectedError);
     expect([error.category, error.message, error.providerStatus, error.providerCode]).toEqual([
-      "configuration",
+      "provider_declined",
       "Synthetic.",
       400,
       "charge_already_refunded",
@@ -543,10 +545,14 @@ describe("wallet funding refund failure webhooks", () => {
     expect(mapped[2]).toMatchObject({ failureCode: null, refundFailureBalanceTransactionReference: null });
   });
 
-  it("still drops a failed refund of an order payment", async () => {
+  it("reports a failed refund of an order payment with its own payment and status", async () => {
     const failed = events.find((event) => event.type === "refund.failed")!;
     const order = envelope(failed, { metadata: { payment_id: "pay_synthetic", refund_id: "rfd_synthetic" } });
-    expect(await parse(order)).toBeNull();
+    expect(await parse(order)).toMatchObject({
+      kind: "payment-refunded",
+      internalPaymentId: "pay_synthetic",
+      processorStatus: "failed",
+    });
   });
 
   it("keeps a failure reason only when it is a closed code", async () => {
