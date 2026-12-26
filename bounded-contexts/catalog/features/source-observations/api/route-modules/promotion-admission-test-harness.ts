@@ -58,6 +58,7 @@ export function promotionAdmissionHarness(
 
   return {
     admitBulkPromotionJob: services.admitBulkPromotionJob,
+    enqueueBulkReviewJob: services.enqueueBulkReviewJob,
     previewPromotionSelection,
     enqueueJob,
     enqueueUnits,

@@ -6,8 +6,10 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    buttons::{outline, primary},
     search::{SearchBox, SearchGlyph},
     ui::{
+        badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -16,6 +18,7 @@ use platform::{
 use crate::{
     growth::waitlist::{INTERESTS, ROLES, WaitlistScreen, url},
     text::Gro,
+    views::toned,
 };
 
 fn when(t: Gro, at: &str) -> String {
@@ -67,7 +70,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                     <p class={Muted}>{t.admin_description()}</p>
                 </div>
                 <div class={Actions}>
-                    <a class={(Button, Secondary)} href={export}>{t.admin_export()}</a>
+                    <a class={outline()} href={export}>{t.admin_export()}</a>
                 </div>
             </header>
             <dl class={KitStats { surface: StatsSurface::Cards }}>
@@ -124,7 +127,7 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                             }
                         </select>
                     </label>
-                    <button type="submit" class={Button}>{t.admin_apply_filters()}</button>
+                    <button type="submit" class={primary()}>{t.admin_apply_filters()}</button>
                 </form>
             </section>
             <section class={Card} aria-labelledby="wl-signups">
@@ -162,20 +165,22 @@ pub fn WaitlistPage<'a>(t: Gro, screen: &'a WaitlistScreen) -> impl Render {
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_role()}</CellLabel>
-                                                <span class={(Pill, Accent)}>{role(t, &item.role)}</span>
+                                                <span class={toned(BadgeTone::Info)}>{role(t, &item.role)}</span>
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_interests()}</CellLabel>
                                                 <span class={Pills}>
                                                     for value in &item.interests {
-                                                        <span class={(Pill, Neutral)}>{interest(t, value)}</span>
+                                                        <span class={toned(BadgeTone::Neutral)}>{interest(t, value)}</span>
                                                     }
                                                 </span>
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_referrals()}</CellLabel>
                                                 if item.referral_count > 0 {
-                                                    <span class={(Pill, Good)}>{t.number(item.referral_count).to_string()}</span>
+                                                    <span class={toned(BadgeTone::Success)}>
+                                                        {t.number(item.referral_count).to_string()}
+                                                    </span>
                                                 } else {
                                                     "0"
                                                 }

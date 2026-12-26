@@ -5,6 +5,7 @@ import { FieldChrome, controlClass, controlErrorClass, fieldDescribedBy, type Ba
 export interface TextareaProps
   extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "className" | "style">, BaseInputProps {}
 
+/** Labelled multi-line text field with description, error and status text. */
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
   {
     id,

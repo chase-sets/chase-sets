@@ -12,7 +12,7 @@ import {
   Text,
   TextInput,
 } from "@chase-sets/design-system";
-import type { SettlementPayoutPreview, SettlementPayoutQuickAmounts } from "../../../client";
+import type { SettlementPayoutPreview, SettlementPayoutQuickAmounts } from "./contracts";
 import type { PayoutAvailability } from "../read-model/payout-summary";
 import type { SettlementWalletRow } from "../../wallets/read-model/queries";
 

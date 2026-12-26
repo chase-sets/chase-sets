@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/inventory/features/import-batches/api/draft-listing-delivery-runner",
+  "holds": "Delivers one due message of the import draft listing outbox in the transactions of a leased pass: it claims the message, reads the card its item was created with, and records the receipt or refusal of whoever accepts it, unless another delivery has claimed the message by then.",
+  "manifest": "4c2f3cf46d716197f7911311953d143b2b6081005f882970cb76f20907d98fcc",
+  "consumers": {
+    "examples/inventory_draft_listing_delivery_parity.rs": "fc8d9c66a3c4c5ead115fde78a4071f4ac8c31a454c2462d889a2469d3bb2c22",
+    "src/lib.rs": "cd0f9b05359fe01f027b0961dabe7a601ec88621b90323b16acbc3fa0f533332",
+    "src/postgres.rs": "26c9591995de31df6f64c09a60318849c41a338285af79f5c9abb1997c00c32b",
+    "src/tests.rs": "4f2104e7bfe4468494cb72f88baa72f2fd97763ec00888777273c76185728458"
+  }
+}

@@ -747,3 +747,156 @@ it.skipIf(!config)(
   },
   300_000,
 );
+
+it.skipIf(!config)(
+  "reads for a group's handlers a source they look sellers up in, over sessions as read-only as the rest",
+  async () => {
+    if (!config) throw new Error("missing census fixture");
+    const admin = config.url;
+    const owners = { channels: "census_channels", identity: "census_identity" } as const;
+    const password = (await query<{ p: string }>(admin, "SELECT md5(random()::text) || md5(random()::text) AS p"))[0]!
+      .p;
+    const dir = await mkdtemp(join(tmpdir(), "native-group-census-reads-"));
+    const pools: (PgTransactionalPool & { end(): Promise<void> })[] = [];
+    const login = (name: string) => {
+      const url = new URL(admin.href);
+      url.username = name;
+      url.password = password;
+      url.pathname = "/" + name;
+      return url;
+    };
+    const deployed = async (name: string) => {
+      await query(admin, `CREATE ROLE ${name} LOGIN PASSWORD '${password}'`);
+      await query(admin, `CREATE DATABASE ${name} OWNER ${name}`);
+      const pool = createPgPool(login(name).href, { max: 2 }) as PgTransactionalPool & { end(): Promise<void> };
+      pools.push(pool);
+      await pool.query(composeModuleSchemaSql({ schemaSql: "" }));
+      return pool;
+    };
+    try {
+      const channels = await deployed(owners.channels);
+      await deployed(owners.identity);
+      // Channels links the first of two pseudonyms to a seller and knows nothing of the second.
+      const linked = "0a1b2c3d-4e5f-4a6b-8c7d-000000000001";
+      const unknown = "0a1b2c3d-4e5f-4a6b-8c7d-000000000002";
+      await channels.query(`CREATE TABLE channel_seller_market_evidence_subjects (
+          connection_id text PRIMARY KEY, account_id text NOT NULL, subject uuid NOT NULL UNIQUE);
+        CREATE TABLE channel_tcgplayer_seller_binding_accounts (account_id text PRIMARY KEY, closed_at timestamptz);
+        INSERT INTO channel_seller_market_evidence_subjects VALUES ('chn_a', 'acc_seller', '${linked}');`);
+      const store = createPostgresEventStore({ pool: channels });
+      const capturedAt = new Date(Date.now() - 60 * 60_000).toISOString();
+      const nothing = { status: "not-requested", coverage: "none", rows: [] };
+      for (const [requestId, subject] of [
+        ["req_linked", linked],
+        ["req_unknown", unknown],
+      ] as const)
+        await store.appendToStream({
+          streamId: "channels.seller-market-evidence-" + requestId,
+          expectedVersion: "any",
+          context: {
+            tenantId: "tnt_census_fixture",
+            audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
+          } as Append["context"],
+          events: [
+            {
+              eventType: "channels.seller-market-evidence.admitted",
+              payload: {
+                requestId,
+                subject,
+                providerKey: "tcgplayer",
+                currencyCode: "USD",
+                issuedAt: capturedAt,
+                capturedAt,
+                products: [{ catalogItemId: "cat_1", providerProductId: 101, sales: nothing, listings: nothing }],
+              },
+            },
+          ],
+        });
+      // The facts and the links are visible only to a read-only transaction, so
+      // a session that was not made read-only would find neither.
+      for (const [name, tables] of [
+        [
+          owners.channels,
+          [
+            "event_store_events",
+            "channel_seller_market_evidence_subjects",
+            "channel_tcgplayer_seller_binding_accounts",
+          ],
+        ],
+        [owners.identity, ["event_store_events"]],
+      ] as const) {
+        const url = new URL(admin.href);
+        url.pathname = "/" + name;
+        for (const table of tables)
+          await query(
+            url,
+            `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY; ALTER TABLE ${table} FORCE ROW LEVEL SECURITY; CREATE POLICY census_read_only ON ${table} FOR SELECT USING (current_setting('transaction_read_only') = 'on')`,
+          );
+      }
+      const certificates = await createCertificates(dir);
+      const proxy = await startTlsProxy(certificates.serverB, { host: "127.0.0.1", port: Number(admin.port) });
+      try {
+        const managedCa = join(dir, "managed", managedPostgresRunnerCaFileName);
+        await mkdir(join(dir, "managed"));
+        await writeFile(managedCa, await readFile(certificates.caB, "utf8"));
+        const verified = (name: string) => {
+          const url = login(name);
+          url.hostname = "localhost";
+          url.port = String(proxy.port);
+          url.search = new URLSearchParams({
+            sslmode: "verify-full",
+            uselibpqcompat: "true",
+            sslrootcert: managedCa,
+          }).toString();
+          return url.href;
+        };
+        const record = await runNativeGroupCensus({
+          environment: "test",
+          groups: ["seller-evidence"],
+          binary: config.binary,
+          out: join(dir, "reads.json"),
+          env: {
+            DATABASE_URL_CHANNELS: verified(owners.channels),
+            DATABASE_URL_IDENTITY: verified(owners.identity),
+            PGSSLROOTCERT: managedCa,
+            CENSUS_DISPOSABLE_URL: admin.href,
+          },
+          timeoutMs: 120_000,
+          timeLimitSeconds: 110,
+        });
+        expect(record).toMatchObject({
+          target: "pricing",
+          sources: ["channels", "identity"],
+          result: "clean",
+          groups: [{ group: "seller-evidence", outcome: "completed" }],
+          blocked: [],
+          poison: [],
+          ledger: [{ key: "pricing-seller-market-evidence-projection:channels:v1", status: "applied", events: 2 }],
+        });
+        // Only the seller Channels named is kept.
+        const target = new URL(admin.href);
+        target.pathname = "/native_census_target";
+        expect(
+          await query(
+            target,
+            "SELECT request_id, seller_account_id, connection_id FROM pricing_seller_market_captures ORDER BY 1",
+          ),
+        ).toEqual([{ request_id: "req_linked", seller_account_id: "acc_seller", connection_id: "chn_a" }]);
+        const written = await readFile(join(dir, "reads.json"), "utf8");
+        for (const secret of [password, "localhost:", linked, "acc_seller", "chn_a", dir])
+          expect(written).not.toContain(secret);
+      } finally {
+        await proxy.close();
+      }
+    } finally {
+      for (const pool of pools) await pool.end();
+      await dropCensusDatabases(admin);
+      for (const name of Object.values(owners)) {
+        await query(admin, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+        await query(admin, `DROP ROLE IF EXISTS ${name}`);
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  300_000,
+);

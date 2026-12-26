@@ -1,0 +1,409 @@
+//! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files of
+//! the features it mounts.
+
+use crate::{
+    NAME, Stop,
+    adjustments::{self, Asked},
+    holds, milliseconds, operations,
+    page::{self, Page},
+    payouts, readiness, reconciliation, status, wallet,
+};
+use chase_sets_api_mounts::{
+    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
+    Relayed, Rule, Subscription, Waits,
+};
+use chase_sets_event_store::{Pool, now};
+use http::{Method, StatusCode};
+use serde_json::Value;
+use std::sync::Arc;
+
+const STATUS: &str = "/api/settlement/account-status";
+const WALLET: &str = "/api/settlement/wallet";
+const ENTRIES: &str = "/api/settlement/wallet/entries";
+const OWN_ADJUSTMENT: &str = "/api/settlement/wallet/adjustments/{reference}";
+const READINESS: &str = "/api/settlement/payout-readiness";
+const PROGRESS: &str = "/api/settlement/payout-setup/progress";
+const PAYOUTS: &str = "/api/settlement/payouts";
+const PAYOUT: &str = "/api/settlement/payouts/{id}";
+const TIMELINE: &str = "/api/settlement/payouts/{id}/timeline";
+const QUICK_AMOUNTS: &str = "/api/settlement/payouts/quick-amounts";
+const UNFINISHED: &str = "/api/settlement/payouts/reconciliation";
+const RUNS: &str = "/api/settlement/payouts/reconciliation/runs";
+const JOB: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}";
+const KEYS: &str = "/api/settlement/payouts/provider-idempotency";
+const HOLD: &str = "/api/settlement/accounts/{accountId}/payout-review-hold";
+const ADJUSTMENTS: &str = "/api/settlement/wallet-adjustments";
+const ADJUSTMENT: &str = "/api/settlement/wallet-adjustments/{adjustmentId}";
+const REPORT: &str = "/api/settlement/wallet-adjustments/reconciliation";
+const SUMMARY: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/summary";
+const OF_ACCOUNT: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/adjustments";
+const LEDGER: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/ledger";
+
+/// Opens an operator's reads, and every account's payouts in them.
+const EVERY_ACCOUNT: &str = "payouts.platform.view";
+
+const PAYOUT_PAGES: Waits = Waits::On(&["settlement-payout-projection"]);
+const READINESS_PAGES: Waits = Waits::On(&["settlement-payout-readiness-projection"]);
+
+const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
+    Rule {
+        method: Method::GET,
+        path,
+        access,
+        refusals: Refusals {
+            signed_out: Some("Authentication required."),
+            forbidden: Some("Forbidden."),
+        },
+        waits,
+    }
+}
+
+const fn own(path: &'static str, waits: Waits) -> Rule {
+    read(path, Access::Permission("payouts.view"), waits)
+}
+
+const fn of_adjustments(path: &'static str) -> Rule {
+    read(
+        path,
+        Access::Permission("wallet-adjustments.view"),
+        Waits::All,
+    )
+}
+
+/// The routes [`EVERY_ACCOUNT`] opens as well as a permission of their own.
+fn own_permission(path: &str) -> Option<&'static str> {
+    match path {
+        UNFINISHED | RUNS | JOB => Some("payouts.reconcile"),
+        HOLD => Some("payout-review-holds.manage"),
+        _ => None,
+    }
+}
+
+/// Each source a projection reads, with the version its checkpoint carries.
+macro_rules! projections {
+    ($($name:literal: $($source:literal $version:literal),+;)+) => {
+        &[$(Projection {
+            context: NAME,
+            name: $name,
+            subscriptions: &[$(Subscription {
+                source: $source,
+                checkpoint: concat!($name, ":", $source, ":", $version),
+            }),+],
+        }),+]
+    };
+}
+
+pub static CONTEXT: Context = Context {
+    mount: &Mount {
+        name: NAME,
+        rules: &[
+            own(STATUS, Waits::All),
+            own(WALLET, Waits::All),
+            own(ENTRIES, Waits::All),
+            own(OWN_ADJUSTMENT, Waits::All),
+            own(READINESS, READINESS_PAGES),
+            own(PROGRESS, Waits::All),
+            own(PAYOUTS, Waits::All),
+            own(PAYOUT, PAYOUT_PAGES),
+            own(TIMELINE, Waits::All),
+            own(QUICK_AMOUNTS, PAYOUT_PAGES),
+            read(UNFINISHED, Access::SignedIn, PAYOUT_PAGES),
+            read(RUNS, Access::SignedIn, Waits::All),
+            read(JOB, Access::SignedIn, Waits::All),
+            read(KEYS, Access::Permission("payouts.reconcile"), PAYOUT_PAGES),
+            Rule {
+                method: Method::GET,
+                path: HOLD,
+                access: Access::SignedIn,
+                refusals: Refusals {
+                    signed_out: None,
+                    forbidden: None,
+                },
+                waits: Waits::All,
+            },
+            of_adjustments(ADJUSTMENTS),
+            of_adjustments(ADJUSTMENT),
+            of_adjustments(REPORT),
+            of_adjustments(SUMMARY),
+            of_adjustments(OF_ACCOUNT),
+            of_adjustments(LEDGER),
+        ],
+        // It asks Stripe for the platform's balance.
+        relayed: &[Relayed {
+            method: Method::GET,
+            path: "/api/settlement/payouts/platform-balance-forecast",
+        }],
+        projections: projections! {
+            "settlement-wallet-projection": "settlement" "v1";
+            "settlement-protection-coverage-projection": "settlement" "v1";
+            "settlement-payout-readiness-projection": "settlement" "v1";
+            "settlement-payout-projection": "settlement" "v1";
+            "settlement-payout-transactional-email-projection": "settlement" "v1";
+            "platform-policy-document-projection": "settlement" "v1";
+            "settlement-payment-input-projection": "payments" "v3";
+            "settlement-support-hold-projection": "payments" "v1", "settlement" "v1", "platform-operations" "v1";
+            "settlement-liability-allocation-reserve-projection": "platform-operations" "v1";
+            "settlement-wallet-funding-source-projection": "payments" "v1";
+            "settlement-account-risk-source-projection": "identity" "v1", "marketplace" "v3", "payments" "v1", "settlement" "v1";
+            "settlement-payout-review-hold-migration": "identity" "v1";
+            "settlement-inventory-recovery-workflow": "inventory" "v1";
+            "settlement-support-hold-lifecycle-projection": "platform-operations" "v1";
+        },
+    },
+    reads: &[],
+    answers: |hosted| Arc::new(Routes::new(hosted)),
+};
+
+struct Routes {
+    settlement: Pool,
+}
+
+impl Routes {
+    fn new(hosted: &Hosted) -> Self {
+        Self {
+            settlement: hosted.database(NAME),
+        }
+    }
+
+    /// Everything a request says is looked at before a connection is taken.
+    async fn handle(&self, rule: &Rule, call: Call) -> Result<Value, Stop> {
+        let caller = call.signed_in()?;
+        let account = caller.account_id.as_str();
+        let reads_every_account = caller.may(EVERY_ACCOUNT);
+        let is_refused = own_permission(rule.path)
+            .is_some_and(|permission| !reads_every_account && !caller.may(permission));
+        if is_refused {
+            return Err(Stop::Refused(Answer::refused(
+                StatusCode::FORBIDDEN,
+                "authorization_forbidden",
+                rule.refusals.forbidden,
+            )));
+        }
+        let of = (!reads_every_account).then_some(account);
+        let may_request = caller.may("payouts.request");
+        let (query, pool) = (&call.query, &self.settlement);
+        let given = |name| call.params.get(name);
+        Ok(match rule.path {
+            STATUS => status::read(&mut pool.session().await?, account, may_request).await?,
+            WALLET => wallet::own(&mut pool.session().await?, account).await?,
+            ENTRIES => {
+                let page = Page::held(query, 50.0, 250.0)?;
+                wallet::own_entries(&mut pool.session().await?, account, page).await?
+            }
+            OWN_ADJUSTMENT => {
+                let reference = given("reference");
+                wallet::own_adjustment(&mut pool.session().await?, account, reference).await?
+            }
+            READINESS => {
+                let readiness = readiness::read(&mut pool.session().await?, account).await?;
+                readiness.with_decision(milliseconds(&now())?)?
+            }
+            PROGRESS => readiness::read(&mut pool.session().await?, account)
+                .await?
+                .progress(),
+            PAYOUTS => {
+                let page = Page::held(query, 50.0, 250.0)?;
+                payouts::all(&mut pool.session().await?, account, page, may_request).await?
+            }
+            PAYOUT => payouts::single(&mut pool.session().await?, account, given("id")).await?,
+            TIMELINE => payouts::timeline(&mut pool.session().await?, account, given("id")).await?,
+            QUICK_AMOUNTS => payouts::quick_amounts(&mut pool.session().await?, account).await?,
+            UNFINISHED => {
+                let limit = page::limit(query, 100.0, 500.0)?;
+                let filter = query.get("filter");
+                operations::unfinished(&mut pool.session().await?, of, filter, limit).await?
+            }
+            RUNS => {
+                let limit = page::limit(query, 25.0, 100.0)?;
+                operations::runs(&mut pool.session().await?, limit).await?
+            }
+            JOB => operations::job(&mut pool.session().await?, of, given("jobId")).await?,
+            KEYS => {
+                let limit = page::limit(query, 25.0, 100.0)?;
+                operations::keys(&mut pool.session().await?, of, limit).await?
+            }
+            HOLD => holds::read(&mut pool.session().await?, given("accountId")).await?,
+            ADJUSTMENTS => {
+                let asked = Asked::among_all(query)?;
+                adjustments::all(&mut pool.session().await?, &asked).await?
+            }
+            ADJUSTMENT => {
+                let id = page::id(given("adjustmentId"), "wad", "adjustmentId")?;
+                adjustments::single(&mut pool.session().await?, id).await?
+            }
+            REPORT => {
+                let page = Page::strict(query)?;
+                reconciliation::report(&mut pool.session().await?, page).await?
+            }
+            SUMMARY => {
+                let id = page::id(given("accountId"), "acc", "accountId")?;
+                adjustments::wallet_of(&mut pool.session().await?, id).await?
+            }
+            OF_ACCOUNT => {
+                let asked = Asked::of_one(given("accountId"), query)?;
+                adjustments::all(&mut pool.session().await?, &asked).await?
+            }
+            LEDGER => {
+                let id = page::id(given("accountId"), "acc", "accountId")?;
+                let page = Page::strict(query)?;
+                wallet::entries(&mut pool.session().await?, id, page).await?
+            }
+            _ => return Err(unhandled().into()),
+        })
+    }
+}
+
+fn unhandled() -> Failed {
+    Failed("a rule has no handler".into())
+}
+
+impl Answers for Routes {
+    fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        Box::pin(async move {
+            match self.handle(rule, call).await {
+                Ok(told) => Ok(Answer::ok(told)),
+                Err(Stop::Refused(refused)) => Ok(refused),
+                Err(Stop::Failed(failed)) => Err(failed),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use http::HeaderMap;
+    use std::{collections::HashMap, time::Duration};
+
+    /// What a route answers over a database that never does.
+    async fn answered(
+        rule: &'static Rule,
+        path: &str,
+        query: &str,
+        permissions: &[&'static str],
+    ) -> Result<Answer, Failed> {
+        let limits = chase_sets_event_store::Limits {
+            connections: 1,
+            idle: Duration::ZERO,
+            wait: Duration::from_millis(50),
+            idle_transaction: None,
+        };
+        let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        let hosted = Hosted::new(
+            HashMap::from([(NAME, pool.clone())]),
+            Arc::new(Limits::new(pool)),
+        );
+        let call = Call {
+            caller: Some(Caller {
+                tenant_id: "tnt_1".into(),
+                user_id: "usr_1".into(),
+                account_id: "acc_1".into(),
+                permissions: permissions.to_vec(),
+            }),
+            params: rule.params(path),
+            query: Query::parse(Some(query)),
+            headers: HeaderMap::new(),
+            body: Body::empty(),
+            trace: None,
+            commits: Commits::default(),
+        };
+        (CONTEXT.answers)(&hosted).answer(rule, call).await
+    }
+
+    fn rule(path: &str) -> &'static Rule {
+        let mut rules = CONTEXT.mount.rules.iter();
+        rules.find(|rule| rule.path == path).unwrap()
+    }
+
+    /// The path of a rule with ids its handler takes.
+    fn filled(rule: &Rule) -> String {
+        rule.path
+            .replace("{accountId}", "acc_1")
+            .replace("{adjustmentId}", "wad_1")
+            .replace("{reference}", "WAD-1")
+            .replace("{jobId}", "job_1")
+            .replace("{id}", "pay_1")
+    }
+
+    #[tokio::test]
+    async fn every_rule_has_a_handler_that_asks_the_database() {
+        for rule in CONTEXT.mount.rules {
+            let told = answered(rule, &filled(rule), "", &[EVERY_ACCOUNT]).await;
+            assert_ne!(told, Err(unhandled()), "{}", rule.path);
+            assert!(told.is_err(), "{}", rule.path);
+        }
+    }
+
+    /// The host lets every caller through to these, so the refusal is the handler's.
+    #[tokio::test]
+    async fn a_route_that_two_permissions_open_refuses_who_has_neither() {
+        let mut opened = Vec::new();
+        for rule in CONTEXT.mount.rules {
+            if rule.access != Access::SignedIn {
+                continue;
+            }
+            let own = own_permission(rule.path).unwrap();
+            let others = ["payouts.view", "payouts.manage", "wallet-adjustments.view"];
+            let told = answered(rule, &filled(rule), "limit=ten", &others).await;
+            let refused = told.unwrap();
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", rule.path);
+            assert_eq!(refused.body["error"]["code"], "authorization_forbidden");
+            let words = refused.body["error"]["message"].as_str();
+            assert_eq!(words, rule.refusals.forbidden, "{}", rule.path);
+            for permission in [own, EVERY_ACCOUNT] {
+                let told = answered(rule, &filled(rule), "", &[permission]).await;
+                assert!(told.is_err(), "{} with {permission}", rule.path);
+            }
+            opened.push((rule.path, own));
+        }
+        assert_eq!(
+            opened,
+            [
+                (UNFINISHED, "payouts.reconcile"),
+                (RUNS, "payouts.reconcile"),
+                (JOB, "payouts.reconcile"),
+                (HOLD, "payout-review-holds.manage"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_asked_for_is_refused_without_the_database() {
+        let unnamed = |path: &str| path.replace("{accountId}", "x");
+        for (path, given, query, code) in [
+            (ENTRIES, ENTRIES.to_owned(), "limit=ten", "invalid_query"),
+            (PAYOUTS, PAYOUTS.to_owned(), "offset=0.5", "invalid_query"),
+            (
+                UNFINISHED,
+                UNFINISHED.to_owned(),
+                "limit=ten",
+                "invalid_query",
+            ),
+            (RUNS, RUNS.to_owned(), "limit=ten", "invalid_query"),
+            (KEYS, KEYS.to_owned(), "limit=ten", "invalid_query"),
+            (
+                ADJUSTMENTS,
+                ADJUSTMENTS.to_owned(),
+                "limit=0",
+                "validation_failed",
+            ),
+            (REPORT, REPORT.to_owned(), "offset=-1", "validation_failed"),
+            (
+                ADJUSTMENT,
+                ADJUSTMENT.replace("{adjustmentId}", "acc_1"),
+                "",
+                "validation_failed",
+            ),
+            (SUMMARY, unnamed(SUMMARY), "", "validation_failed"),
+            (OF_ACCOUNT, unnamed(OF_ACCOUNT), "", "validation_failed"),
+            (LEDGER, unnamed(LEDGER), "", "validation_failed"),
+            (LEDGER, filled(rule(LEDGER)), "limit=0", "validation_failed"),
+        ] {
+            let told = answered(rule(path), &given, query, &[EVERY_ACCOUNT]).await;
+            let refused = told.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{given}?{query}");
+            assert_eq!(refused.body["error"]["code"], code, "{given}?{query}");
+        }
+    }
+}

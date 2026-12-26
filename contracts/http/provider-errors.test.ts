@@ -1,7 +1,13 @@
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProviderAdapterError, ProviderTimeoutError, requestProviderJson } from "./provider-errors";
+import {
+  ProviderAdapterError,
+  ProviderDefinitiveRefusalError,
+  ProviderIdempotencyConflictError,
+  ProviderTimeoutError,
+  requestProviderJson,
+} from "./provider-errors";
 
 const closers: Array<() => void> = [];
 
@@ -86,5 +92,20 @@ describe("bounded provider requests", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("an idempotency key the provider holds for another request", () => {
+  it("is its own kind of provider error, apart from a refusal of the request", () => {
+    const conflict = ProviderAdapterError.idempotencyConflict("The key was first used with other contents.", 400);
+
+    expect(conflict).toBeInstanceOf(ProviderIdempotencyConflictError);
+    expect(conflict).not.toBeInstanceOf(ProviderDefinitiveRefusalError);
+    expect(conflict).toMatchObject({
+      category: "provider_declined",
+      providerStatus: 400,
+      providerCode: "idempotency_conflict",
+      message: "The key was first used with other contents.",
+    });
   });
 });

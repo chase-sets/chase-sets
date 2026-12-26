@@ -7,6 +7,7 @@ use corten::{
     prelude::*,
     view::{AttrValue, Id},
 };
+use platform::callout::{Callout, CalloutApart, CalloutBeside};
 use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
@@ -23,7 +24,7 @@ use crate::{
         url,
     },
     text::{Cat, Pilot},
-    views::{Draft, LiveStatus, LiveWords},
+    views::{Draft, LiveStatus, LiveWords, small},
 };
 
 /// How many records a preview or a result lists (admin-web's dialogs show the first 20).
@@ -272,13 +273,13 @@ fn ItemChanges<'a>(t: Cat, query: &'a url::ItemQuery, pending: Pending) -> impl 
     html! {
         <div id={ids::CHANGES} class={Changes} role="status">
             if pending.count > 0 || pending.sync {
-                <div class={Pending}>
-                    <span>{&text}</span>
+                <div class={(Callout::INFO, CalloutApart {}, CalloutBeside {})}>
+                    <strong>{&text}</strong>
                     <form method="get" action={&list} data-patch>
                         for (name, value) in &kept {
                             <input type="hidden" name={*name} value={value.as_str()}>
                         }
-                        <button type="submit" class={Small}>{t.realtime_reload()}</button>
+                        <button type="submit" class={small::primary()}>{t.realtime_reload()}</button>
                     </form>
                 </div>
             }
@@ -347,7 +348,7 @@ pub fn item_rows<'a>(
 fn DraftsButton<'a>(t: Cat, action: &'a str) -> impl Render {
     let f = ItemBulkInput::FIELDS;
     html! {
-        <button type="submit" class={(Small, Danger)} name={f.mode} value="ids" formaction={action} data-checked>
+        <button type="submit" class={small::outline()} name={f.mode} value="ids" formaction={action} data-checked>
             {t.item_list_remove_drafts_from_selected()}
         </button>
     }
@@ -427,7 +428,7 @@ pub fn ItemForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, fo
             <Input label={t.item_list_language_code()} name={f.language_code} value={&form.input.language_code} errors={&e} />
             <Input label={t.item_list_description()} name={f.description} value={&form.input.description} errors={&e} />
             <div class={Footer}>
-                <button type="submit" class={Small}>{t.item_list_create()}</button>
+                <button type="submit" class={small::primary()}>{t.item_list_create()}</button>
             </div>
         </form>
     }
@@ -548,8 +549,8 @@ pub fn ItemPreviewDialog<'a>(
                 <input type="hidden" name={f.category_id} value={&input.category_id}>
                 <input type="hidden" name={f.tags} value={&input.tags}>
                 <div class={Footer}>
-                    <button type="submit" class={Small} disabled={!ready}>{confirm_label}</button>
-                    <button type="button" class={(Small, Secondary)} command="close" commandfor={ids::PREVIEW_DIALOG}>
+                    <button type="submit" class={small::primary()} disabled={!ready}>{confirm_label}</button>
+                    <button type="button" class={small::outline()} command="close" commandfor={ids::PREVIEW_DIALOG}>
                         {t.item_list_cancel()}
                     </button>
                 </div>
@@ -568,15 +569,30 @@ fn PublishTable<'a>(t: Cat, candidates: &'a [PublishCandidate]) -> impl Render {
         if candidates.is_empty() {
             <p class={Note}>{t.item_list_no_items_to_publish()}</p>
         } else {
-            <Table label={t.item_list_bulk_publish_preview()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.item_list_bulk_publish_preview()} head={&head} all={None} layout={TableLayout::Stack}>
                 for c in shown {
                     let sources = c.source_providers.join(", ");
                     <tr>
-                        <td>{&c.title}</td>
-                        <td>{if sources.is_empty() { dash } else { sources.as_str() }}</td>
-                        <td>{&c.status}</td>
-                        <td><StatusPill status={&c.outcome} toned={false} /></td>
-                        <td>{c.reason.as_deref().unwrap_or(dash)}</td>
+                        <td>
+                            <CellLabel>{t.item_list_title()}</CellLabel>
+                            {&c.title}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_source()}</CellLabel>
+                            {if sources.is_empty() { dash } else { sources.as_str() }}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_status()}</CellLabel>
+                            {&c.status}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_result()}</CellLabel>
+                            <StatusPill status={&c.outcome} toned={false} />
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_reason()}</CellLabel>
+                            {c.reason.as_deref().unwrap_or(dash)}
+                        </td>
                     </tr>
                 }
             </Table>
@@ -607,17 +623,38 @@ fn EditTable<'a>(t: Cat, candidates: &'a [EditCandidate]) -> impl Render {
         if candidates.is_empty() {
             <p class={Note}>{t.item_list_bulk_edit_no_items()}</p>
         } else {
-            <Table label={t.item_list_bulk_edit_action()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.item_list_bulk_edit_action()} head={&head} all={None} layout={TableLayout::Stack}>
                 for c in shown {
                     let (categories, tags) = (c.category_ids.join(", "), c.tags.join(", "));
                     <tr>
-                        <td>{&c.title}</td>
-                        <td>{&c.status}</td>
-                        <td>{c.blueprint_id.as_deref().unwrap_or(dash)}</td>
-                        <td>{if categories.is_empty() { dash } else { categories.as_str() }}</td>
-                        <td>{if tags.is_empty() { dash } else { tags.as_str() }}</td>
-                        <td><StatusPill status={&c.outcome} toned={false} /></td>
-                        <td>{c.reason.as_deref().unwrap_or(dash)}</td>
+                        <td>
+                            <CellLabel>{t.item_list_title()}</CellLabel>
+                            {&c.title}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_status()}</CellLabel>
+                            {&c.status}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_blueprint_id()}</CellLabel>
+                            {c.blueprint_id.as_deref().unwrap_or(dash)}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_category_ids()}</CellLabel>
+                            {if categories.is_empty() { dash } else { categories.as_str() }}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_tags()}</CellLabel>
+                            {if tags.is_empty() { dash } else { tags.as_str() }}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_result()}</CellLabel>
+                            <StatusPill status={&c.outcome} toned={false} />
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_list_reason()}</CellLabel>
+                            {c.reason.as_deref().unwrap_or(dash)}
+                        </td>
                     </tr>
                 }
             </Table>
@@ -667,10 +704,10 @@ pub fn DraftsDialog<'a>(
                     <input type="hidden" name={f.ids} value={id}>
                 }
                 <div class={Footer}>
-                    <button type="submit" class={(Small, Danger)} disabled={!ready}>
+                    <button type="submit" class={small::destructive()} disabled={!ready}>
                         {t.item_list_remove_drafts()}
                     </button>
-                    <button type="button" class={(Small, Secondary)} command="close" commandfor={ids::PREVIEW_DIALOG}>
+                    <button type="button" class={small::outline()} command="close" commandfor={ids::PREVIEW_DIALOG}>
                         {t.item_list_cancel()}
                     </button>
                 </div>
@@ -707,7 +744,7 @@ pub fn ItemJobOutcome<'a>(t: Cat, job: &'a Job<serde_json::Value>) -> impl Rende
                                 <input type="hidden" name={f.ids} value={id}>
                             }
                             <div class={Footer}>
-                                <button type="submit" class={Small}>{t.item_list_retry_failed_items()}</button>
+                                <button type="submit" class={small::primary()}>{t.item_list_retry_failed_items()}</button>
                             </div>
                         </form>
                     }

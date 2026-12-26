@@ -20,6 +20,7 @@ import { buildPaymentsApi } from "./api";
 import { createPaymentMcpHandlers } from "./features/payments/api/mcp";
 import { buildPaymentsOrderInputProjectionHandlers } from "./features/payments/integrations/order-input/order-input-projection";
 import { buildPaymentsFulfillmentDisputeEvidenceProjectionHandlers } from "./features/payments/integrations/dispute-evidence/fulfillment-dispute-evidence-projection";
+import { disputeEvidenceReactionError } from "./features/payments/integrations/dispute-evidence/dispute-evidence-submission";
 import type { PaymentDisputedEvent } from "./features/payments/domain/domain";
 import {
   buildPaymentsPaymentsAccountRiskSourceProjectionHandlers,
@@ -44,6 +45,7 @@ type SubscriptionContextEvent = Readonly<{
 
 type PaymentDisputedReactionEvent = SubscriptionContextEvent &
   Readonly<{
+    timing: Readonly<{ recordedAt: string }>;
     data: PaymentDisputedEvent["data"];
   }>;
 
@@ -109,7 +111,11 @@ const contextModule = defineBoundedContextModule<PaymentsServices, PgTransaction
             if (data.disputeLifecycleState !== "created" && data.disputeLifecycleState !== "updated") {
               return;
             }
-            await services.payments.submitDisputeEvidence(data, subscriptionEventContext(event));
+            try {
+              await services.payments.submitDisputeEvidence(data, subscriptionEventContext(event));
+            } catch (error) {
+              throw disputeEvidenceReactionError(error, event.timing.recordedAt);
+            }
           },
         }),
       },

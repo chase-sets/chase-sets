@@ -71,6 +71,15 @@ export async function lockTcgplayerSellerAccount(
   return row.closed ? "closed" : "open";
 }
 
+/** Whether the account closed, without its lock: for refusing early. A write that must not slip past takes the lock. */
+export async function tcgplayerSellerAccountClosed(db: PgQueryable, accountId: string): Promise<boolean> {
+  const { rows } = await db.query(
+    "SELECT 1 FROM channel_tcgplayer_seller_binding_accounts WHERE account_id=$1 AND closed_at IS NOT NULL",
+    [accountId],
+  );
+  return rows.length > 0;
+}
+
 /** Marks the account closed under its seller lock. Closure is terminal; a second closure keeps the first time. */
 export async function closeTcgplayerSellerAccount(db: PgQueryable, accountId: string, now: Date): Promise<void> {
   await lockTcgplayerSellerAccount(db, accountId);

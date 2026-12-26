@@ -130,7 +130,6 @@ describe("invitation-acceptance-caller-partition", () => {
     const actual = callers.map((caller) => `${caller.path}:${caller.kind}`).sort();
     expect(actual).toEqual(
       [
-        "bounded-contexts/auth/client.ts:http",
         "bounded-contexts/auth/features/invitation-acceptance/api/journey.ts:owner",
         "bounded-contexts/auth/support/api-support/invitation-routes.ts:http",
         "bounded-contexts/auth/support/api-support/invitation-routes.ts:owner",

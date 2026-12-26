@@ -1632,11 +1632,7 @@ describe("scheduled preview cleanup batching", () => {
     expect(anchors).toEqual(
       new Set([
         "name:Delete preview DNS records#9",
-        "name:Configure Git defaults#1",
-        "name:Install dependencies#6",
         "name:Configure preview Kubernetes context#7",
-        "name:Delete preview Kubernetes namespace#10",
-        "name:Disable stateful destroy guard for approved preview cleanup#11",
         "name:Import live preview database cluster into cleanup state#12",
         "name:Terraform destroy#13",
         "name:Retire empty preview Terraform state#14",

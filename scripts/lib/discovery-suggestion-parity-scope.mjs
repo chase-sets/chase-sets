@@ -24,6 +24,7 @@ const cortenServingInputs = [
   /^deployables\/corten-pilot\/(?:Cargo\.(?:toml|lock)|rust-toolchain(?:\.toml)?|\.cargo\/config(?:\.toml)?)$/,
   /^deployables\/corten-pilot\/platform\/(?:Cargo\.toml|src\/.*\.rs)$/,
   /^deployables\/corten-pilot\/(?:admin|marketplace|public)\/Cargo\.toml$/,
+  /^infrastructure\/observability\/native\/(?:Cargo\.toml|src\/.*\.rs)$/,
 ];
 const nativeInputs = [
   /^infrastructure\/event-core-postgres\/native\/(?!.*\.md$)/,

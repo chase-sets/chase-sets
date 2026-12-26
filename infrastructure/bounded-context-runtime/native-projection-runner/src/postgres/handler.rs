@@ -7,7 +7,11 @@ use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
     SubscriptionHandlerFailureKind, SubscriptionHandlerProgress,
 };
-use tokio_postgres::{Client, Row, Statement, error::SqlState, types::ToSql};
+use tokio_postgres::{
+    Client, Row, Statement,
+    error::SqlState,
+    types::{ToSql, Type},
+};
 
 // Same cursor protocol as bounded-context-runtime/subscription-store.ts.
 // Runtime ledger completion clears all sites on this same transaction.
@@ -377,6 +381,36 @@ impl<'a> Handler<'a> {
             Err(error) if error.code() == Some(&SqlState::T_R_SERIALIZATION_FAILURE) => Ok(None),
             Err(error) => Err(rejection(error)),
         }
+    }
+
+    /// `query` for SQL put together from constants, each parameter with the type
+    /// it is sent as: a text the statement casts itself goes as text, as the
+    /// incumbent's driver sends it.
+    pub(super) async fn query_typed(
+        &self,
+        sql: &str,
+        params: &[(&(dyn ToSql + Sync), Type)],
+    ) -> Result<Vec<Row>, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .query_typed(sql, params)
+            .await
+            .map_err(rejection)
+    }
+
+    /// `query_typed` for how many rows the statement changed.
+    pub(super) async fn execute_typed(
+        &self,
+        sql: &str,
+        params: &[(&(dyn ToSql + Sync), Type)],
+    ) -> Result<u64, Error> {
+        self.guard()?;
+        self.db
+            .client()?
+            .execute_typed(sql, params)
+            .await
+            .map_err(rejection)
     }
 
     /// A text-bound write an incumbent handler makes outside its transaction

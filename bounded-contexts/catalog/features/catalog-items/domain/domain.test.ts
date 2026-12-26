@@ -621,6 +621,15 @@ describe("CatalogItem aggregate", () => {
   });
 
   describe("evolveCatalogItem", () => {
+    it("names an event it does not know without repeating its data", () => {
+      const unknown = { type: "catalog.catalog-item.repainted", data: { note: "private" } } as never;
+
+      expectDomainError(
+        () => evolveCatalogItem(createdState(), unknown),
+        "Unhandled variant: catalog.catalog-item.repainted",
+      );
+    });
+
     it("evolves created event", () => {
       const state = evolveCatalogItem(initialCatalogItemState, {
         type: "catalog.catalog-item.created",

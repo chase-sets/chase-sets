@@ -11,6 +11,7 @@ export interface PasswordInputProps extends TextInputProps {
   hidePasswordLabel?: string;
 }
 
+/** Labelled password field with a button that shows or hides what was typed. */
 export const PasswordInput = forwardRef<HTMLInputElement, PasswordInputProps>(function PasswordInput(
   {
     showPasswordLabel = "Show password",

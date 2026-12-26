@@ -347,17 +347,16 @@ export function createPricingEvaluationAuthority(
               ...round.marketEstimate,
               freshUntil: new Date(round.marketEstimate.freshUntil).toISOString(),
             };
-      const sale =
-        round.lastSold === null
-          ? null
-          : {
-              ...round.lastSold,
-              soldAt: new Date(round.lastSold.soldAt).toISOString(),
-            };
-      const saleExpiry =
-        sale && new Date(Date.parse(sale.soldAt) + platform.value.lastSoldFreshForDays * 86_400_000).toISOString();
+      // The newest sale the round read. The ones that set a last-sold price are in the evaluation's anchor.
+      const newestSale = round.recentSales[0];
+      const sale = newestSale
+        ? { amount: newestSale.amount, currencyCode: newestSale.currencyCode, soldAt: newestSale.soldAt }
+        : null;
+      const saleExpiries = (evaluation.anchor?.sales ?? []).map(({ soldAt }) =>
+        new Date(Date.parse(soldAt) + platform.value.lastSoldFreshForDays * 86_400_000).toISOString(),
+      );
       const nextDay = new Date(Date.parse(`${challengeTime.slice(0, 10)}T00:00:00.000Z`) + 86_400_000).toISOString();
-      const bounds = [nextDay, ...platform.bounds, estimate?.freshUntil, curve?.freshUntil, saleExpiry].filter(
+      const bounds = [nextDay, ...platform.bounds, estimate?.freshUntil, curve?.freshUntil, ...saleExpiries].filter(
         (bound): bound is string => typeof bound === "string" && bound >= challengeTime,
       );
       bounds.push(...grants.flatMap(({ validUntil }) => (validUntil === undefined ? [] : [validUntil])));

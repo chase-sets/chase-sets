@@ -1,5 +1,5 @@
-//! A listing's public page (discovery's `routes/public-listing.tsx`), to anyone:
-//! `/listings/{slug}`, the listing, Buy this listing, its seller and a form to report it.
+//! A listing's public page, to anyone: `/listings/{slug}`, the listing, Buy this listing, its
+//! seller and a form to report it.
 //!
 //! | Form | Posts to | Then |
 //! |---|---|---|

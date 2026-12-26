@@ -49,7 +49,9 @@ export function fieldRoutes(services: FieldServices, authoringBulkJobs: CatalogA
     const result = await authoringBulkJobs.enqueue({
       kind: "catalog.authoring.fields.lifecycle",
       action,
-      selection: normalizeBulkSelection(body.selection, fieldListQueryFromRecord),
+      selection: await services.bulkLifecycle.resolveSelection(
+        normalizeBulkSelection(body.selection, fieldListQueryFromRecord),
+      ),
       context: c.get("context"),
     });
 

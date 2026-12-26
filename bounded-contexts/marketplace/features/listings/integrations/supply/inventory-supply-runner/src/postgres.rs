@@ -1,5 +1,5 @@
 use crate::listing::{self, COMMITTED, Listing, PAUSED, PUBLISHED, REFRESHED, REGISTERED, Status};
-use crate::policy::{self, Document, Facts, Policy};
+use crate::policy::{self, Document, Facts, Policy, Snapshot};
 use crate::{Plan, REPLAY, Statement as Planned, Stop, Then, launch, readiness, statement};
 use bytes::BytesMut;
 pub use chase_sets_projection_runner::postgres::{
@@ -7,7 +7,7 @@ pub use chase_sets_projection_runner::postgres::{
     Recovered, Recovery, Request, Retried, STREAM_ID_LIMIT, StillBlocked,
 };
 use chase_sets_projection_runner::{
-    Fact, Replay,
+    Fact, Replay, js,
     postgres::{
         self, Audit, Handler, Projection,
         append::{Context, Decided, now},
@@ -124,7 +124,7 @@ impl ToSql for TextBind<'_> {
 
 /// Runs one planned statement and returns its rows (none for a statement
 /// without RETURNING).
-async fn run(handler: &Handler<'_>, planned: &Planned) -> Result<Vec<Row>, Error> {
+pub async fn run(handler: &Handler<'_>, planned: &Planned) -> Result<Vec<Row>, Error> {
     let stmt = handler.prepare(planned.sql).await?;
     if stmt.params().len() != planned.values.len() || !stmt.params().iter().all(TextBind::accepts) {
         return Err(Error::State);
@@ -139,12 +139,12 @@ async fn run(handler: &Handler<'_>, planned: &Planned) -> Result<Vec<Row>, Error
 }
 
 /// The rows one read keyed by a text returns.
-async fn read(handler: &Handler<'_>, sql: &'static str, key: &str) -> Result<Vec<Row>, Error> {
+pub async fn read(handler: &Handler<'_>, sql: &'static str, key: &str) -> Result<Vec<Row>, Error> {
     let stmt = handler.prepare(sql).await?;
     handler.query(&stmt, &[&key]).await
 }
 
-fn column<'a, T: tokio_postgres::types::FromSql<'a>>(
+pub fn column<'a, T: tokio_postgres::types::FromSql<'a>>(
     row: &'a Row,
     index: usize,
 ) -> Result<T, Error> {
@@ -166,14 +166,15 @@ fn stopped(stop: Stop) -> Error {
     }
 }
 
-/// `createMarketplaceSystemContext`: the fact's own tenant, audit and trace are
-/// left behind.
+/// `createMarketplaceSystemContext`: Marketplace's own user acts under the
+/// tenant every listing of a seller is stored under. The fact's own tenant, audit
+/// and trace are left behind.
 pub fn system(account: &str) -> Context {
     Context {
         audit: Audit {
             performed_by_user_id: "usr_marketplace_system".into(),
             for_account_id: account.into(),
-            tenant_id: "tnt_marketplace_system".into(),
+            tenant_id: "tnt_identity".into(),
         },
         trace_id: None,
         span_id: None,
@@ -192,14 +193,15 @@ struct Held {
     history: Vec<Fact>,
 }
 
-/// One item's listings while a fact reconciles them. Every append is made on the
-/// fact's own transaction, so what was read stays true but for what is written
-/// here, where the incumbent reads it all again before each command.
-struct Shelf {
+/// One item's listings while a fact reconciles them, or a command puts one of them
+/// on sale. Every append is made on the reader's own transaction, so what was read
+/// stays true but for what is written here, where the incumbent reads it all again
+/// before each command.
+pub struct Shelf {
     item: String,
     /// The capacity registry's stream and the version it is at.
-    stream: String,
-    version: i64,
+    pub stream: String,
+    pub version: i64,
     /// The listings a registry with none is given first.
     unregistered: Vec<String>,
     listings: Vec<Held>,
@@ -210,7 +212,7 @@ struct Shelf {
 
 impl Shelf {
     /// `None` for an item with no supply row, which has nothing to reconcile.
-    async fn load(handler: &Handler<'_>, item: &str) -> Result<Option<Self>, Error> {
+    pub async fn load(handler: &Handler<'_>, item: &str) -> Result<Option<Self>, Error> {
         let rows = read(handler, SUPPLY, item).await?;
         let Some(row) = rows.first() else {
             return Ok(None);
@@ -301,6 +303,40 @@ impl Shelf {
         Ok(())
     }
 
+    /// Whether `listing` can go on sale again beside those that are.
+    pub fn takes(&self, listing: &Listing) -> bool {
+        let mut caps = self.active.clone();
+        caps.push(listing.cap);
+        listing::fit(&caps, self.supply)
+    }
+
+    /// What the registry is told when `listing` changes, first of the listings it
+    /// does not know yet.
+    pub fn registration(&self, listing: &Listing) -> Vec<Decided> {
+        let mut unregistered = self.unregistered.clone();
+        let mut read = self.listings.iter().map(|held| &held.listing.id);
+        if !read.any(|id| *id == listing.id) {
+            unregistered.push(listing.id.clone());
+            js::sort(&mut unregistered);
+        }
+        let mut told = Vec::new();
+        if !unregistered.is_empty() {
+            told.push(Decided {
+                kind: REGISTERED,
+                payload: json!({ "inventoryItemId": self.item, "listingIds": unregistered }),
+            });
+        }
+        told.push(Decided {
+            kind: COMMITTED,
+            payload: json!({
+                "inventoryItemId": self.item,
+                "listingId": listing.id,
+                "quantityCap": listing.cap,
+            }),
+        });
+        told
+    }
+
     /// `commitCapacityBoundListingCommand`'s append. Each listing is written at
     /// most once for a fact, at the version it was read. It goes first: that
     /// closes its owner predicate before any stream head is locked, as the
@@ -317,25 +353,11 @@ impl Shelf {
         handler
             .append(&context, &stream, version(history), events)
             .await?;
-        let mut capacity = Vec::new();
-        let unregistered = std::mem::take(&mut self.unregistered);
-        if !unregistered.is_empty() {
-            capacity.push(Decided {
-                kind: REGISTERED,
-                payload: json!({ "inventoryItemId": self.item, "listingIds": unregistered }),
-            });
-        }
-        capacity.push(Decided {
-            kind: COMMITTED,
-            payload: json!({
-                "inventoryItemId": self.item,
-                "listingId": listing.id,
-                "quantityCap": listing.cap,
-            }),
-        });
+        let capacity = self.registration(listing);
         handler
             .append(&context, &self.stream, self.version, &capacity)
             .await?;
+        self.unregistered.clear();
         self.version += i64::try_from(capacity.len()).map_err(|_| Error::State)?;
         Ok(())
     }
@@ -364,18 +386,124 @@ async fn recovery(handler: &Handler<'_>, held: &Held) -> Result<Recovers, Error>
     if listing::away(&seller).map_err(stopped)? {
         return Ok(Recovers::Waits("seller-away"));
     }
+    let now = now()?;
+    let Some(evidence) = evidence(handler, listing, history, price, &now).await? else {
+        return Ok(Recovers::Waits("publication-unavailable"));
+    };
+    if !evidence.ready {
+        return Ok(Recovers::Waits("evidence-incomplete"));
+    }
+    if !listing.certified() {
+        return Ok(Recovers::Waits("publication-unavailable"));
+    }
+    Ok(Recovers::Publish([
+        refreshed(evidence.requirements),
+        published(listing, &now),
+    ]))
+}
+
+/// What the policy in force asks of a listing, and whether its photos and its
+/// seller satisfy it.
+pub struct Evidence {
+    /// `ListingEvidenceRequirementSnapshot`.
+    pub requirements: Value,
+    pub ready: bool,
+}
+
+/// `RefreshListingEvidenceRequirements`.
+pub fn refreshed(requirements: Value) -> Decided {
+    Decided {
+        kind: REFRESHED,
+        payload: json!({ "evidenceRequirements": requirements }),
+    }
+}
+
+/// `PublishListing` at `now`.
+pub fn published(listing: &Listing, now: &str) -> Decided {
+    Decided {
+        kind: PUBLISHED,
+        payload: json!({
+            "listingId": listing.id,
+            "sellerAccountId": listing.account,
+            "publishedAt": now,
+        }),
+    }
+}
+
+/// `resolveEvidenceRequirementsForListing` and `evaluateListingReadiness` at
+/// `now`, for the listing `history` was folded into. `None` where the incumbent
+/// throws because it cannot tell what the listing needs.
+pub async fn evidence(
+    handler: &Handler<'_>,
+    listing: &Listing,
+    history: &[Fact],
+    price: &str,
+    now: &str,
+) -> Result<Option<Evidence>, Error> {
     let named = |id: &Option<String>| id.clone().filter(|id| !id.is_empty());
     let (Some(catalog_item), Some(product)) =
         (named(&listing.catalog_item), named(&listing.product))
     else {
-        return Ok(Recovers::Waits("publication-unavailable"));
+        return Ok(None);
     };
 
-    let now = now()?;
-    let Parsed::Ms(at) = time::parse(&now) else {
+    let Parsed::Ms(at) = time::parse(now) else {
         return Err(Error::State);
     };
-    let catalog = read(handler, CATALOG, &catalog_item).await?;
+    let options = listing.options().map_err(stopped)?;
+    let offered = Offered {
+        account: &listing.account,
+        catalog_item: &catalog_item,
+        product: &product,
+        options: options.as_deref(),
+        graded: listing.graded(),
+        price,
+    };
+    let Required {
+        snapshot,
+        reviews,
+        badges,
+    } = required(handler, &offered, now, at).await?;
+    let Some(snapshot) = snapshot else {
+        return Ok(None);
+    };
+    let photos = readiness::photos(history).map_err(stopped)?;
+    let ready = readiness::ready(&snapshot.requirements, &photos, reviews, &badges, at);
+    Ok(Some(Evidence {
+        requirements: snapshot.stored,
+        ready: ready.map_err(stopped)?,
+    }))
+}
+
+/// A listing as the evidence policy selects on it.
+pub struct Offered<'a> {
+    pub account: &'a str,
+    pub catalog_item: &'a str,
+    pub product: &'a str,
+    /// `None` for a listing that never recorded them.
+    pub options: Option<&'a [(&'a str, &'a str)]>,
+    pub graded: bool,
+    pub price: &'a str,
+}
+
+/// What the policy asks of a listing, and the seller's standing it was asked
+/// with.
+pub struct Required {
+    /// `None` where the incumbent throws (see `Policy::snapshot`).
+    pub snapshot: Option<Snapshot>,
+    pub reviews: i64,
+    pub badges: Vec<String>,
+}
+
+/// The policy in force at `now`, which is `at` in milliseconds, applied to the
+/// listing with what Marketplace knows of its Catalog Item and its seller.
+pub async fn required(
+    handler: &Handler<'_>,
+    offered: &Offered<'_>,
+    now: &str,
+    at: i64,
+) -> Result<Required, Error> {
+    let catalog = read(handler, CATALOG, offered.catalog_item).await?;
     let (blueprint, categories) = match catalog.first() {
         Some(row) => (
             column::<Option<String>>(row, 0)?,
@@ -383,49 +511,29 @@ async fn recovery(handler: &Handler<'_>, held: &Held) -> Result<Recovers, Error>
         ),
         None => (None, Vec::new()),
     };
-    let account = read(handler, ACCOUNT, &listing.account).await?;
+    let account = read(handler, ACCOUNT, offered.account).await?;
     let (reviews, badges) = match account.first() {
         Some(row) => (column::<i64>(row, 0)?, strings(&column::<Value>(row, 1)?)),
         None => (0, Vec::new()),
     };
     let (policy, document) = current(handler, at).await?;
-    let options = listing.options().map_err(stopped)?;
     let facts = Facts {
-        catalog_item: &catalog_item,
-        product: &product,
+        catalog_item: offered.catalog_item,
+        product: offered.product,
         blueprint: blueprint.as_deref(),
         categories: &categories,
-        options: options.as_deref(),
-        graded: listing.graded(),
-        price,
+        options: offered.options,
+        graded: offered.graded,
+        price: offered.price,
         reviews,
         badges: &badges,
     };
-    let snapshot = policy.snapshot(&document, &facts, &now).map_err(stopped)?;
-    let Some(snapshot) = snapshot else {
-        return Ok(Recovers::Waits("publication-unavailable"));
-    };
-    let photos = readiness::photos(history).map_err(stopped)?;
-    if !readiness::ready(&snapshot.requirements, &photos, reviews, &badges, at).map_err(stopped)? {
-        return Ok(Recovers::Waits("evidence-incomplete"));
-    }
-    if !listing.certified() {
-        return Ok(Recovers::Waits("publication-unavailable"));
-    }
-    Ok(Recovers::Publish([
-        Decided {
-            kind: REFRESHED,
-            payload: json!({ "evidenceRequirements": snapshot.stored }),
-        },
-        Decided {
-            kind: PUBLISHED,
-            payload: json!({
-                "listingId": listing.id,
-                "sellerAccountId": listing.account,
-                "publishedAt": now,
-            }),
-        },
-    ]))
+    let snapshot = policy.snapshot(&document, &facts, now).map_err(stopped)?;
+    Ok(Required {
+        snapshot,
+        reviews,
+        badges,
+    })
 }
 
 /// `resolvePolicy` at `at`, in milliseconds: the first active document whose

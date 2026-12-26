@@ -17,7 +17,7 @@
 //! The panel trusts the API's counts and coverage. admin-web's loader checks them against each
 //! other (counts against each kind's coverage, coverage against the window and the items) and
 //! rejects a queue where they disagree; the pilot leaves that to the API that computed them.
-use std::fmt::Display;
+use std::{borrow::Cow, fmt::Display};
 
 use corten::{
     http::HeaderMap,
@@ -473,24 +473,28 @@ fn catalog_key(key: &str) -> Option<String> {
 
 /// An item's message arguments as the API sends them, for `t.by_key`.
 pub struct Params<'a> {
-    own: &'a Map<String, Value>,
+    own: Cow<'a, Map<String, Value>>,
 }
 
 impl<'a> Params<'a> {
     /// A title's arguments.
     pub fn title(item: &'a AttentionItem) -> Self {
-        Params { own: &item.title_params }
+        Params { own: Cow::Borrowed(&item.title_params) }
     }
 
-    /// A detail's arguments.
-    pub fn detail(item: &'a AttentionItem) -> Self {
-        Params { own: &item.detail_params }
+    /// A detail's arguments, its time (`updatedAt`) as the page writes times.
+    pub fn detail(t: Cat, item: &'a AttentionItem) -> Self {
+        let mut own = Cow::Borrowed(&item.detail_params);
+        if let Some(Value::String(at)) = item.detail_params.get("updatedAt") {
+            own.to_mut().insert("updatedAt".to_owned(), Value::String(views::when(t, at)));
+        }
+        Params { own }
     }
 
     /// A resolution's label, which has none.
     pub fn none() -> Self {
         static EMPTY: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new(Map::new);
-        Params { own: &EMPTY }
+        Params { own: Cow::Borrowed(&EMPTY) }
     }
 }
 
@@ -575,7 +579,7 @@ mod tests {
         let message = shown(t, &alias.title_key, &title);
         let html = html! { <p>{message}</p> }.to_html();
         assert_eq!(html, "<p>Review alias Elsa &amp; Anna</p>", "escaped in the page");
-        let detail = Params::detail(&alias);
+        let detail = Params::detail(t, &alias);
         assert_eq!(
             shown(t, &alias.detail_key, &detail).to_string(),
             "tcgplayer · printed-name · confidence 0.92",
@@ -587,7 +591,7 @@ mod tests {
             "catalog.features.attentionQueue.item.aliasCandidate.detail",
             json!({ "provider": "tcgplayer", "confidence": 0.92 }),
         );
-        let detail = Params::detail(&title_only);
+        let detail = Params::detail(t, &title_only);
         assert_eq!(
             shown(t, &title_only.detail_key, &detail).to_string(),
             title_only.detail_key,
@@ -600,11 +604,11 @@ mod tests {
             "catalog.features.attentionQueue.item.staleScopeSync.detail",
             json!({ "kind": "expansion", "updatedAt": "2026-10-01T00:00:00Z" }),
         );
-        let detail = Params::detail(&stale);
+        let detail = Params::detail(t, &stale);
         assert_eq!(
             shown(t, &stale.detail_key, &detail).to_string(),
-            "expansion · last refreshed 2026-10-01T00:00:00Z",
-            "a camelCase argument"
+            "expansion · last refreshed Oct 1, 2026, 12:00 AM UTC",
+            "a camelCase argument, a time as the page writes times"
         );
 
         let none = Params::none();

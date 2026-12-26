@@ -1,15 +1,14 @@
 import type { IconName } from "../../icons";
 import type { SurfaceSemanticTone } from "../../primitives/layout";
 import type { ToneIconTone } from "../../primitives/tone-icon";
-import { useControllableValue } from "../controllable";
 
 export type Tone = "neutral" | "accent" | "success" | "warning" | "danger" | "info";
 
 /**
  * Commerce-facing accents that extend the semantic status {@link Tone} set for label-style
- * primitives (Badge/StatusPill/Tag). They map to the `--trust`/`--deal`/`--rating`
+ * primitives (`Badge`). They map to the `--trust`/`--deal`/`--rating`
  * tokens and exist only as label accents — they are intentionally NOT part of {@link Tone},
- * which stays the canonical semantic set for banners, toasts, notices, and disclosures.
+ * which stays the canonical semantic set for banners, notices, and disclosures.
  */
 export type CommerceAccentTone = "trust" | "deal" | "rating";
 
@@ -87,12 +86,4 @@ export function toneToIconTone(tone: BadgeTone) {
  */
 export function toneToSemantic(tone: Tone): SurfaceSemanticTone & ToneIconTone {
   return tone === "accent" ? "primary" : tone;
-}
-
-export function useControllableOpen(
-  open: boolean | undefined,
-  defaultOpen: boolean | undefined,
-  onOpenChange?: (open: boolean) => void,
-) {
-  return useControllableValue(open, defaultOpen ?? false, onOpenChange);
 }

@@ -235,6 +235,8 @@ export function createPayoutRequestLifecycle(
     | "payoutCodec"
     | "payoutMonthCodec"
     | "recordOperation"
+    | "readPlatformBalance"
+    | "claimProviderAttempt"
     | "recordPayoutProviderReferences"
     | "requireAtomicPayoutAppend"
     | "activePayoutBaselineIds"
@@ -260,6 +262,8 @@ export function createPayoutRequestLifecycle(
     payoutCodec,
     payoutMonthCodec,
     recordOperation,
+    readPlatformBalance,
+    claimProviderAttempt,
     recordPayoutProviderReferences,
     requireAtomicPayoutAppend,
     activePayoutBaselineIds,
@@ -543,7 +547,10 @@ export function createPayoutRequestLifecycle(
               },
             ]
           : []),
-      ].sort((left, right) => left.occurred_at.localeCompare(right.occurred_at));
+      ]
+        // PostgreSQL's driver reads some of these times as dates and others as text.
+        .map((item) => ({ ...item, occurred_at: new Date(item.occurred_at).toISOString() }))
+        .sort((left, right) => Date.parse(left.occurred_at) - Date.parse(right.occurred_at));
 
       return {
         payout_id: payout.payout_id,
@@ -557,7 +564,7 @@ export function createPayoutRequestLifecycle(
       const payoutQuickAmountContext = await loadPayoutQuickAmountContext(deps, params.accountId);
       const [riskSummary, platformBalance, payoutFeePolicy, payoutMonth] = await Promise.all([
         getAccountPayoutRiskSummary(deps.db, params.accountId),
-        deps.moneyMovementGateway.retrievePlatformBalance({ currencyCode: payoutQuickAmountContext.currencyCode }),
+        readPlatformBalance({ accountId: params.accountId, currencyCode: payoutQuickAmountContext.currencyCode }),
         resolvePayoutFeePolicy(deps, evaluatedAt),
         payoutMonthRepository.load(payoutMonthStreamId(params.accountId, evaluatedAt)),
       ]);
@@ -862,9 +869,7 @@ export function createPayoutRequestLifecycle(
       const maximumNetAmount = quotePayoutFee(amount, payoutFeePolicy.value, {
         isFirstPayoutOfMonth: false,
       }).netAmount;
-      const platformBalance = await deps.moneyMovementGateway.retrievePlatformBalance({
-        currencyCode,
-      });
+      const platformBalance = await readPlatformBalance({ accountId: params.accountId, currencyCode });
       const platformAvailableAmount = normalizeSignedMoneyAmount(
         platformBalance.availableAmount,
         "Platform available amount",
@@ -975,7 +980,7 @@ export function createPayoutRequestLifecycle(
           {
             payoutId,
             accountId: params.accountId,
-            failureReason: "Payout account details need review.",
+            failureReason: "Payout was not sent.",
             providerStatus: "failed",
             providerFailureMessage: failureMessage,
             netAmount,
@@ -991,268 +996,287 @@ export function createPayoutRequestLifecycle(
         };
       }
 
-      // If this request stalled, reconciliation may have closed the payout or already sent it.
-      // A refund always records the failure first.
-      const current = await repository.load(`settlement.payout-${payoutId}`);
-      if (current.state.status === "in-transit" || current.state.status === "completed") {
-        return {
-          payoutId,
-          version: current.version,
-          payout: requirePayoutSnapshot(current.state, current.version),
-        };
+      // One caller at a time sends a payout to the provider. If this request stalled so long that reconciliation
+      // holds the payout now, reconciliation finishes it.
+      const attempt = await claimProviderAttempt(payoutId);
+      if (!attempt) {
+        return commandSnapshot;
       }
-      if (current.state.status === "failed") {
-        const closed = await failPayoutAndReverseWallet(
-          {
-            payoutId,
-            accountId: params.accountId,
-            failureReason: "Payout was not sent.",
-            providerStatus: "failed",
-            netAmount,
-            feeAmount,
-            currencyCode,
-          },
-          context,
-        );
-        return { payoutId, version: closed.version, payout: closed.payout };
-      }
-
-      const transferIdempotencyKey = `settlement:payout:${payoutId}:transfer`;
-      const transferOperationKey = `payout:${payoutId}:transfer`;
-      await recordSettlementProviderOperationPending(deps.db, {
-        operationKey: transferOperationKey,
-        providerName: deps.moneyMovementGateway.providerName,
-        operationKind: "platform-transfer-create",
-        accountId: params.accountId,
-        payoutId,
-        idempotencyKey: transferIdempotencyKey,
-        request: {
-          payoutId,
-          accountId: params.accountId,
-          providerReference: readiness.provider_reference,
-          amount: netAmount,
-          currencyCode,
-        },
-        createdAt: requestedAt,
-      });
-
-      let providerTransferReference: string | null = null;
       try {
-        const transfer = await deps.moneyMovementGateway.transferPlatformBalanceToConnectedAccount({
-          payoutId,
-          accountId: params.accountId,
-          providerReference: readiness.provider_reference,
-          amount: netAmount,
-          currencyCode,
-          idempotencyKey: transferIdempotencyKey,
-        });
-        providerTransferReference = transfer.providerTransferReference;
-        await recordSettlementProviderOperationSucceeded(deps.db, {
-          operationKey: transferOperationKey,
-          providerObjectReference: transfer.providerTransferReference,
-        });
-        await recordSettlementProviderIdempotencyKey(deps.db, {
+        // If this request stalled, reconciliation may have closed the payout or already sent it.
+        // A refund always records the failure first.
+        const current = await repository.load(`settlement.payout-${payoutId}`);
+        if (current.state.status === "in-transit" || current.state.status === "completed") {
+          return {
+            payoutId,
+            version: current.version,
+            payout: requirePayoutSnapshot(current.state, current.version),
+          };
+        }
+        if (current.state.status === "failed") {
+          const closed = await failPayoutAndReverseWallet(
+            {
+              payoutId,
+              accountId: params.accountId,
+              failureReason: "Payout was not sent.",
+              providerStatus: "failed",
+              netAmount,
+              feeAmount,
+              currencyCode,
+              attemptId: attempt.attemptId,
+            },
+            context,
+          );
+          return { payoutId, version: closed.version, payout: closed.payout };
+        }
+
+        const transferIdempotencyKey = `settlement:payout:${payoutId}:transfer`;
+        const transferOperationKey = `payout:${payoutId}:transfer`;
+        await recordSettlementProviderOperationPending(deps.db, {
           operationKey: transferOperationKey,
           providerName: deps.moneyMovementGateway.providerName,
           operationKind: "platform-transfer-create",
           accountId: params.accountId,
           payoutId,
-          providerObjectReference: transfer.providerTransferReference,
           idempotencyKey: transferIdempotencyKey,
-          createdAt: new Date().toISOString(),
-        });
-        commandSnapshot = await recordPayoutProviderReferences(
-          {
+          request: {
             payoutId,
+            accountId: params.accountId,
+            providerReference: readiness.provider_reference,
+            amount: netAmount,
+            currencyCode,
+          },
+        });
+        // The provider is asked only while this request has held the payout without a gap since before it read it.
+        if (!(await attempt.stillHeld())) {
+          return commandSnapshot;
+        }
+
+        let providerTransferReference: string | null = null;
+        try {
+          const transfer = await deps.moneyMovementGateway.transferPlatformBalanceToConnectedAccount({
+            payoutId,
+            accountId: params.accountId,
+            providerReference: readiness.provider_reference,
+            amount: netAmount,
+            currencyCode,
+            idempotencyKey: transferIdempotencyKey,
+          });
+          providerTransferReference = transfer.providerTransferReference;
+          await recordSettlementProviderOperationSucceeded(deps.db, {
+            operationKey: transferOperationKey,
+            providerObjectReference: transfer.providerTransferReference,
+          });
+          await recordSettlementProviderIdempotencyKey(deps.db, {
+            operationKey: transferOperationKey,
+            providerName: deps.moneyMovementGateway.providerName,
+            operationKind: "platform-transfer-create",
+            accountId: params.accountId,
+            payoutId,
+            providerObjectReference: transfer.providerTransferReference,
+            idempotencyKey: transferIdempotencyKey,
+            createdAt: new Date().toISOString(),
+          });
+          commandSnapshot = await recordPayoutProviderReferences(
+            {
+              payoutId,
+              providerTransferReference: transfer.providerTransferReference,
+            },
+            context,
+          );
+          await recordOperation({
+            kind: "provider-transfer-submitted",
+            accountId: params.accountId,
+            payoutId,
+            amount: netAmount,
+            requestedAmount: amount,
+            feeAmount,
+            netAmount,
+            currencyCode,
             providerTransferReference: transfer.providerTransferReference,
-          },
-          context,
-        );
-        await recordOperation({
-          kind: "provider-transfer-submitted",
-          accountId: params.accountId,
-          payoutId,
-          amount: netAmount,
-          requestedAmount: amount,
-          feeAmount,
-          netAmount,
-          currencyCode,
-          providerTransferReference: transfer.providerTransferReference,
-        });
-      } catch (error) {
-        const providerFailureMessage = providerErrorMessage(error, "Provider transfer submission failed.");
-        await recordSettlementProviderOperationFailed(deps.db, {
-          operationKey: transferOperationKey,
-          errorMessage: providerFailureMessage,
-        });
-        if (!isTerminalProviderFailure(error)) {
-          return commandSnapshot;
-        }
-        await recordOperation({
-          kind: "payout-failed",
-          accountId: params.accountId,
-          payoutId,
-          amount: netAmount,
-          requestedAmount: amount,
-          feeAmount,
-          netAmount,
-          currencyCode,
-          reason: providerFailureMessage,
-        });
-        const failedSnapshot = await failPayoutAndReverseWallet(
-          {
-            payoutId,
+          });
+        } catch (error) {
+          const providerFailureMessage = providerErrorMessage(error, "Provider transfer submission failed.");
+          await recordSettlementProviderOperationFailed(deps.db, {
+            operationKey: transferOperationKey,
+            errorMessage: providerFailureMessage,
+          });
+          if (!isTerminalProviderFailure(error)) {
+            return commandSnapshot;
+          }
+          await recordOperation({
+            kind: "payout-failed",
             accountId: params.accountId,
-            failureReason: "Payout account details need review.",
-            providerStatus: "failed",
-            providerFailureMessage,
-            netAmount,
-            feeAmount,
-            currencyCode,
-            cause: "transfer-refused",
-          },
-          context,
-        );
-        return {
-          payoutId,
-          version: failedSnapshot.version,
-          payout: failedSnapshot.payout,
-        };
-      }
-
-      const payoutIdempotencyKey = `settlement:payout:${payoutId}:payout`;
-      const payoutOperationKey = `payout:${payoutId}:payout`;
-      await recordSettlementProviderOperationPending(deps.db, {
-        operationKey: payoutOperationKey,
-        providerName: deps.moneyMovementGateway.providerName,
-        operationKind: "connected-account-payout-create",
-        accountId: params.accountId,
-        payoutId,
-        idempotencyKey: payoutIdempotencyKey,
-        request: {
-          payoutId,
-          accountId: params.accountId,
-          providerReference: readiness.provider_reference,
-          amount: netAmount,
-          currencyCode,
-        },
-      });
-
-      const recordPayoutNotSent = async (error: unknown) => {
-        const providerFailureMessage = providerErrorMessage(error, "Provider payout submission failed.");
-        await recordSettlementProviderOperationFailed(deps.db, {
-          operationKey: payoutOperationKey,
-          errorMessage: providerFailureMessage,
-        });
-        await recordOperation({
-          kind: "payout-failed",
-          accountId: params.accountId,
-          payoutId,
-          amount: netAmount,
-          requestedAmount: amount,
-          feeAmount,
-          netAmount,
-          currencyCode,
-          reason: providerFailureMessage,
-        });
-        return providerFailureMessage;
-      };
-
-      let providerPayout: Awaited<ReturnType<typeof deps.moneyMovementGateway.createConnectedAccountPayout>>;
-      try {
-        providerPayout = await deps.moneyMovementGateway.createConnectedAccountPayout({
-          payoutId,
-          accountId: params.accountId,
-          providerReference: readiness.provider_reference,
-          amount: netAmount,
-          currencyCode,
-          idempotencyKey: payoutIdempotencyKey,
-        });
-      } catch (error) {
-        const providerFailureMessage = await recordPayoutNotSent(error);
-        if (!isTerminalProviderFailure(error)) {
-          return commandSnapshot;
-        }
-        // The provider will not pay this out. The transfer goes back to the platform and the money to the wallet.
-        const failedSnapshot = await failPayoutAndReverseWallet(
-          {
             payoutId,
-            accountId: params.accountId,
-            failureReason: "Payout account details need review.",
-            providerStatus: "failed",
-            providerFailureMessage,
-            netAmount,
+            amount: netAmount,
+            requestedAmount: amount,
             feeAmount,
+            netAmount,
             currencyCode,
-            cause: "payout-refused",
-          },
-          context,
-        );
-        return {
-          payoutId,
-          version: failedSnapshot.version,
-          payout: failedSnapshot.payout,
-        };
-      }
+            reason: providerFailureMessage,
+          });
+          const failedSnapshot = await failPayoutAndReverseWallet(
+            {
+              payoutId,
+              accountId: params.accountId,
+              failureReason: "Payout account details need review.",
+              providerStatus: "failed",
+              providerFailureMessage,
+              netAmount,
+              feeAmount,
+              currencyCode,
+              cause: "transfer-refused",
+              attemptId: attempt.attemptId,
+            },
+            context,
+          );
+          return {
+            payoutId,
+            version: failedSnapshot.version,
+            payout: failedSnapshot.payout,
+          };
+        }
 
-      try {
-        await recordSettlementProviderOperationSucceeded(deps.db, {
-          operationKey: payoutOperationKey,
-          providerObjectReference: providerPayout.providerPayoutReference,
-        });
-        await recordSettlementProviderIdempotencyKey(deps.db, {
+        const payoutIdempotencyKey = `settlement:payout:${payoutId}:payout`;
+        const payoutOperationKey = `payout:${payoutId}:payout`;
+        await recordSettlementProviderOperationPending(deps.db, {
           operationKey: payoutOperationKey,
           providerName: deps.moneyMovementGateway.providerName,
           operationKind: "connected-account-payout-create",
           accountId: params.accountId,
           payoutId,
-          providerObjectReference: providerPayout.providerPayoutReference,
           idempotencyKey: payoutIdempotencyKey,
-          createdAt: new Date().toISOString(),
-        });
-        commandSnapshot = await recordPayoutProviderReferences(
-          {
+          request: {
             payoutId,
-            providerTransferReference,
-            providerPayoutReference: providerPayout.providerPayoutReference,
-            providerStatus: providerPayout.providerStatus,
+            accountId: params.accountId,
+            providerReference: readiness.provider_reference,
+            amount: netAmount,
+            currencyCode,
           },
-          context,
-        );
-        await recordOperation({
-          kind: "provider-payout-submitted",
-          accountId: params.accountId,
-          payoutId,
-          amount: netAmount,
-          requestedAmount: amount,
-          feeAmount,
-          netAmount,
-          currencyCode,
-          providerPayoutReference: providerPayout.providerPayoutReference,
         });
+        if (!(await attempt.stillHeld())) {
+          return commandSnapshot;
+        }
 
-        const inTransit = await commandHandler({
-          streamId: `settlement.payout-${payoutId}`,
-          command: {
-            type: "MarkPayoutInTransit",
-            providerTransferReference,
-            providerPayoutReference: providerPayout.providerPayoutReference,
-            providerStatus: providerPayout.providerStatus,
-            sentAt: new Date().toISOString(),
-          },
-          context,
-        });
-        commandSnapshot = {
-          payoutId,
-          version: inTransit.version,
-          payout: requirePayoutSnapshot(inTransit.state, inTransit.version),
+        const recordPayoutNotSent = async (error: unknown) => {
+          const providerFailureMessage = providerErrorMessage(error, "Provider payout submission failed.");
+          await recordSettlementProviderOperationFailed(deps.db, {
+            operationKey: payoutOperationKey,
+            errorMessage: providerFailureMessage,
+          });
+          await recordOperation({
+            kind: "payout-failed",
+            accountId: params.accountId,
+            payoutId,
+            amount: netAmount,
+            requestedAmount: amount,
+            feeAmount,
+            netAmount,
+            currencyCode,
+            reason: providerFailureMessage,
+          });
+          return providerFailureMessage;
         };
-      } catch (error) {
-        // The provider payout exists; what could not be recorded here is picked up by the reconciliation job.
-        await recordPayoutNotSent(error);
-      }
 
-      return commandSnapshot;
+        let providerPayout: Awaited<ReturnType<typeof deps.moneyMovementGateway.createConnectedAccountPayout>>;
+        try {
+          providerPayout = await deps.moneyMovementGateway.createConnectedAccountPayout({
+            payoutId,
+            accountId: params.accountId,
+            providerReference: readiness.provider_reference,
+            amount: netAmount,
+            currencyCode,
+            idempotencyKey: payoutIdempotencyKey,
+          });
+        } catch (error) {
+          const providerFailureMessage = await recordPayoutNotSent(error);
+          if (!isTerminalProviderFailure(error)) {
+            return commandSnapshot;
+          }
+          // The provider will not pay this out. The transfer goes back to the platform and the money to the wallet.
+          const failedSnapshot = await failPayoutAndReverseWallet(
+            {
+              payoutId,
+              accountId: params.accountId,
+              failureReason: "Payout account details need review.",
+              providerStatus: "failed",
+              providerFailureMessage,
+              netAmount,
+              feeAmount,
+              currencyCode,
+              cause: "payout-refused",
+              attemptId: attempt.attemptId,
+            },
+            context,
+          );
+          return {
+            payoutId,
+            version: failedSnapshot.version,
+            payout: failedSnapshot.payout,
+          };
+        }
+
+        try {
+          await recordSettlementProviderOperationSucceeded(deps.db, {
+            operationKey: payoutOperationKey,
+            providerObjectReference: providerPayout.providerPayoutReference,
+          });
+          await recordSettlementProviderIdempotencyKey(deps.db, {
+            operationKey: payoutOperationKey,
+            providerName: deps.moneyMovementGateway.providerName,
+            operationKind: "connected-account-payout-create",
+            accountId: params.accountId,
+            payoutId,
+            providerObjectReference: providerPayout.providerPayoutReference,
+            idempotencyKey: payoutIdempotencyKey,
+            createdAt: new Date().toISOString(),
+          });
+          commandSnapshot = await recordPayoutProviderReferences(
+            {
+              payoutId,
+              providerTransferReference,
+              providerPayoutReference: providerPayout.providerPayoutReference,
+              providerStatus: providerPayout.providerStatus,
+            },
+            context,
+          );
+          await recordOperation({
+            kind: "provider-payout-submitted",
+            accountId: params.accountId,
+            payoutId,
+            amount: netAmount,
+            requestedAmount: amount,
+            feeAmount,
+            netAmount,
+            currencyCode,
+            providerPayoutReference: providerPayout.providerPayoutReference,
+          });
+
+          const inTransit = await commandHandler({
+            streamId: `settlement.payout-${payoutId}`,
+            command: {
+              type: "MarkPayoutInTransit",
+              providerTransferReference,
+              providerPayoutReference: providerPayout.providerPayoutReference,
+              providerStatus: providerPayout.providerStatus,
+              sentAt: new Date().toISOString(),
+            },
+            context,
+          });
+          commandSnapshot = {
+            payoutId,
+            version: inTransit.version,
+            payout: requirePayoutSnapshot(inTransit.state, inTransit.version),
+          };
+        } catch (error) {
+          // The provider payout exists; what could not be recorded here is picked up by the reconciliation job.
+          await recordPayoutNotSent(error);
+        }
+
+        return commandSnapshot;
+      } finally {
+        await attempt.release();
+      }
     },
     async markPayoutInTransit(params, context) {
       await requireExistingPayout(deps.db, params.payoutId, params.accountId);

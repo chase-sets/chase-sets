@@ -304,9 +304,11 @@ without a wait, and the pass goes on to other accounts.
 
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
 is on or off. Payments shows it to operators beside any refund creation the processor refuses for
-that payment, and keeps that creation's reservation while the other refund is live: its money went
-to the card and was never taken off the lot. No command records a correction against a lot yet, so
-such a creation stays held until one exists or the processor fails the other refund.
+that payment, and keeps that creation's reservation while the other refund is live, because its
+money went to the card and was never taken off the lot. No command edits a lot, so the operator
+posts a debit Wallet Adjustment for the refunded amount. It comes from available balance, so the
+account can show a negative balance, with payouts blocked, until earnings cover it. The refused
+creation stays held unless the processor fails the other refund.
 
 ### Turning it off again
 

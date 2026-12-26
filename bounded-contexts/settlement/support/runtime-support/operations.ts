@@ -14,6 +14,7 @@ export type SettlementOperationEvent = Readonly<{
   kind:
     | "payout-requested"
     | "platform-balance-insufficient"
+    | "platform-balance-unavailable"
     | "provider-transfer-submitted"
     | "provider-payout-submitted"
     | "payout-completed"
@@ -25,6 +26,7 @@ export type SettlementOperationEvent = Readonly<{
     | "payout-setup-session-failed"
     | "payout-account-management-session-created"
     | "payout-account-management-session-failed"
+    | "payout-notification-banner-session-failed"
     | "payout-readiness-refresh-succeeded"
     | "payout-readiness-refresh-failed"
     | "payout-readiness-webhook-recorded"
@@ -112,7 +114,10 @@ export function classifySettlementProviderError(error: unknown): SettlementProvi
   const code = readStringField(error, "code").toLowerCase();
   const type = readStringField(error, "type").toLowerCase();
   const name = error instanceof Error ? error.name.toLowerCase() : "";
-  const statusCode = readNumberField(error, "statusCode") ?? readNumberField(error, "status");
+  const statusCode =
+    readNumberField(error, "providerStatus") ??
+    readNumberField(error, "statusCode") ??
+    readNumberField(error, "status");
 
   if (statusCode === 401 || statusCode === 403 || code.includes("auth") || type.includes("authentication")) {
     return "provider_authentication";

@@ -22,6 +22,7 @@ export const checkoutWakeRegistryEntry = registryEntry({
     "checkout:checkout.sell-list-projection",
     "checkout:checkout.session-projection",
     "discovery:discovery-market-projection",
+    "ordering:ordering-unfinished-offer-batch",
   ],
   routeDependencyIds: [
     "checkout.cart-self-refresh",

@@ -524,6 +524,49 @@ describeDb("Support evidence cleanup claims on real PostgreSQL (AC-E1, AC-E2, AC
     expect(await caseLength()).toBe(1);
   });
 
+  it("goes on to the next operation when one cannot be cleaned, and reports the one it left", async () => {
+    await requireCleanup();
+    await project();
+    const { objects, storage } = objectStore();
+    const unreadable = { ...owner, operationId: "sao_01ARZ3NDEKTSV4RRFFQ69G5FAX" };
+    const unreadableStream = attachmentOperationStreamId(unreadable);
+    const faulty: EventStore = {
+      ...store,
+      readStream: async (input) => {
+        if (input.streamId === unreadableStream) throw new Error("synthetic unreadable history");
+        return store.readStream(input);
+      },
+    };
+    const runner = createSupportEvidenceCleanupRunner({
+      eventStore: faulty,
+      db: pool,
+      capability: { kind: "available", binding: bindingAt(1), storage },
+      audit: createEvidenceAccessAudit(faulty, () => new Date().toISOString()),
+      listCandidates: async () => [
+        {
+          streamId: unreadableStream,
+          supportRequestId: unreadable.supportRequestId,
+          operationId: unreadable.operationId,
+        },
+        { streamId: operationStream, supportRequestId: owner.supportRequestId, operationId: owner.operationId },
+      ],
+    });
+
+    const result = await runner.run({ now: later(60_000) });
+
+    expect(result).toMatchObject({
+      denied: null,
+      examined: 2,
+      errored: 1,
+      erroredOperationIds: [unreadable.operationId],
+      claimed: 1,
+      deleted: 1,
+    });
+    expect(JSON.stringify(result)).not.toContain("synthetic unreadable history");
+    expect(storage.deleteKeys).toHaveBeenCalledExactlyOnceWith(keys);
+    expect(objects.size).toBe(0);
+  });
+
   it("claim-then-cleanup: a reference claim makes cleanup refuse and the runner never deletes (mutant: locator authorizes)", async () => {
     await submitCommand(store);
     await expect(requireCleanup()).rejects.toThrow("attachment_operation_referenced");
@@ -896,9 +939,11 @@ describeDb("Support evidence cleanup claims on real PostgreSQL (AC-E1, AC-E2, AC
           return store.appendToStream(input);
         },
       };
-    const first = cleanup(cleanupRuntime(faulty, faultyStorage)).run({ now: later(60_000) });
-    if (fault === "append") await expect(first).rejects.toThrow("append lost after delete");
-    else expect(await first).toMatchObject({ claimed: 1, failed: 1, deleted: 0 });
+    const first = await cleanup(cleanupRuntime(faulty, faultyStorage)).run({ now: later(60_000) });
+    if (fault === "append") {
+      expect(first).toMatchObject({ errored: 1, erroredOperationIds: [owner.operationId], failed: 0, deleted: 0 });
+      expect(JSON.stringify(first)).not.toContain("append lost after delete");
+    } else expect(first).toMatchObject({ claimed: 1, failed: 1, deleted: 0, errored: 0 });
     expect(await operationTypes()).not.toContain("deleted-unreferenced");
     expect(objects.size).toBe(fault === "delete" ? 2 : fault === "per-key" ? 1 : 0);
     // Restart: a new process with healthy storage converges from durable history alone.
@@ -1024,9 +1069,11 @@ describeDb("Support evidence cleanup claims on real PostgreSQL (AC-E1, AC-E2, AC
           return store.readStream(input);
         },
       };
-      await expect(cleanup(cleanupRuntime(caseDown, storage)).run({ now: later(60_000) })).rejects.toThrow(
-        "database unavailable",
-      );
+      expect(await cleanup(cleanupRuntime(caseDown, storage)).run({ now: later(60_000) })).toMatchObject({
+        errored: 1,
+        erroredOperationIds: [owner.operationId],
+        claimed: 0,
+      });
       const receiptDown: EventStore = {
         ...store,
         readStream: async (input) => {

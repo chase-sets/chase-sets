@@ -10,6 +10,8 @@ const competingAskEventTypes = [
   "marketplace.listing.quantity-cap-updated",
   "marketplace.listing.published",
   "marketplace.listing.paused",
+  "marketplace.listing.auto-unlisted",
+  "marketplace.listing.operator-unlisted",
   "marketplace.listing.withdrawn",
 ] as const;
 

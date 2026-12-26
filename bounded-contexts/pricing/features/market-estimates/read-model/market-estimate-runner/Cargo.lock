@@ -131,10 +131,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-pricing-js-math"
+version = "0.1.0"
+
+[[package]]
 name = "chase-sets-pricing-market-estimate-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-pricing-js-math",
  "chase-sets-projection-runner",
  "ryu-js",
  "serde_json",

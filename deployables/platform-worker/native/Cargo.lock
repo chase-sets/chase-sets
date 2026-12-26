@@ -152,6 +152,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-auth-agent-order-webhook-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-auth-identity-account-capability-runner"
 version = "0.1.0"
 dependencies = [
@@ -213,6 +224,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-auth-revocation-recovery-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-auth-session-runner"
 version = "0.1.0"
 dependencies = [
@@ -222,6 +242,24 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-auth-webhook-dispatch-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-auth-revocation-recovery-runner",
+ "chase-sets-projection-runner",
+ "hmac",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -316,6 +354,19 @@ name = "chase-sets-catalog-attention-dismissal-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-catalog-authoring-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-admin-item-runner",
+ "chase-sets-catalog-item-runner",
  "chase-sets-projection-runner",
  "serde_json",
  "tokio",
@@ -464,6 +515,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-provider-scope-refresh-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "chase-sets-catalog-reference-data-runner"
 version = "0.1.0"
 dependencies = [
@@ -588,10 +655,122 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-drift-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-channels-sync-run-runner",
+ "chase-sets-channels-tcgplayer-order-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-channels-connection-runner",
+ "chase-sets-projection-runner",
+ "form_urlencoded",
+ "percent-encoding",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-credential-refresh-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-deletion-consumer-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-listing-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-setup-check-runner",
+ "chase-sets-channels-ebay-setup-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-channels-outbound-operations-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "form_urlencoded",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "unicode-normalization",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-orders-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-inventory-channel-sale-recorder",
+ "chase-sets-projection-runner",
+ "chrono",
+ "form_urlencoded",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "zeroize",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-receipt-expiry-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-setup-check-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-setup-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -601,6 +780,23 @@ dependencies = [
  "bytes",
  "chase-sets-channels-connection-runner",
  "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-channels-live-export-snapshot-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-inventory-channel-sku-read-port",
+ "chase-sets-inventory-live-export-checker",
+ "chase-sets-marketplace-inbound-clamp-releaser",
+ "chase-sets-projection-runner",
+ "chrono",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -625,6 +821,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-outbound-operations-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-channel-tracking-writeback-runner",
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-live-export-snapshot-runner",
+ "chase-sets-channels-sync-run-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "futures-util",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "chase-sets-channels-sync-run-runner"
 version = "0.1.0"
 dependencies = [
@@ -632,6 +850,20 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-channels-tcgplayer-order-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-inventory-channel-sale-recorder",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
  "tokio",
  "tokio-postgres",
  "url",
@@ -656,6 +888,18 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-catalog-mirror",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-checkout-catalog-picture-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
  "chase-sets-projection-runner",
  "serde_json",
  "tokio",
@@ -863,6 +1107,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-commercial-terms-policy-document-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-platform-policy-projection-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-customer-feedback-attention-runner"
 version = "0.1.0"
 dependencies = [
@@ -959,6 +1214,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-discovery-embedding-enrichment-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-discovery-search-projection",
+ "chase-sets-discovery-voyage",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-discovery-feed-row-runner"
 version = "0.1.0"
 dependencies = [
@@ -981,6 +1248,17 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "url",
+]
+
+[[package]]
+name = "chase-sets-discovery-google-shopping-sync-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-google-merchant",
+ "chase-sets-platform-runtime",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -1135,6 +1413,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-discovery-voyage"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "reqwest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-easypost"
 version = "0.1.0"
 dependencies = [
@@ -1222,9 +1510,11 @@ name = "chase-sets-fulfillment-postage-operation-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-easypost",
+ "chase-sets-fulfillment-order-source-runner",
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1232,6 +1522,7 @@ name = "chase-sets-fulfillment-return-label-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-easypost",
+ "chase-sets-fulfillment-order-source-runner",
  "chase-sets-projection-runner",
  "serde_json",
 ]
@@ -1292,6 +1583,17 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "chase-sets-google-merchant"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "reqwest",
+ "ring",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1481,6 +1783,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-channel-sale-recorder"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio-postgres",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-inventory-channel-sku-read-port"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-inventory-channel-sku-rematch-runner"
 version = "0.1.0"
 dependencies = [
@@ -1488,6 +1814,25 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-draft-listing-delivery-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-inventory-draft-listing-message"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1528,6 +1873,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-import-batch-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-inventory-draft-listing-delivery-runner",
+ "chase-sets-inventory-draft-listing-message",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio-postgres",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "chase-sets-inventory-import-retention-runner"
 version = "0.1.0"
 dependencies = [
@@ -1559,6 +1918,18 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-inventory-live-export-checker"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-inventory-import-retention-runner",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio-postgres",
 ]
 
 [[package]]
@@ -1701,6 +2072,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-inbound-clamp-releaser"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-marketplace-inventory-draft-consumer-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-identity-account-state",
+ "chase-sets-inventory-draft-listing-message",
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-marketplace-listing-stock-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-marketplace-inventory-supply-runner"
 version = "0.1.0"
 dependencies = [
@@ -1713,6 +2108,18 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-listing-command-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-inventory-draft-consumer-runner",
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-marketplace-listing-stock-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -1817,6 +2224,20 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-marketplace-payment-instrument-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-marketplace-offer-payment-authorization-runner",
+ "chase-sets-projection-runner",
+ "ryu-js",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -1983,6 +2404,19 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-object-storage"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "hmac",
+ "md-5",
+ "reqwest",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]
@@ -2289,12 +2723,15 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-account-appeal-interest-runner",
  "chase-sets-account-appeal-runner",
+ "chase-sets-auth-agent-order-webhook-runner",
  "chase-sets-auth-identity-account-capability-runner",
  "chase-sets-auth-identity-account-runner",
  "chase-sets-auth-identity-invitation-runner",
  "chase-sets-auth-identity-membership-runner",
  "chase-sets-auth-identity-user-runner",
+ "chase-sets-auth-revocation-recovery-runner",
  "chase-sets-auth-session-runner",
+ "chase-sets-auth-webhook-dispatch-runner",
  "chase-sets-authenticity-case-runner",
  "chase-sets-bounded-context-runtime",
  "chase-sets-catalog-admin-blueprint-runner",
@@ -2303,6 +2740,7 @@ dependencies = [
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-alias-runner",
  "chase-sets-catalog-attention-dismissal-runner",
+ "chase-sets-catalog-authoring-jobs-runner",
  "chase-sets-catalog-blueprint-runner",
  "chase-sets-catalog-category-runner",
  "chase-sets-catalog-component-runner",
@@ -2314,6 +2752,7 @@ dependencies = [
  "chase-sets-catalog-measures-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-provider-scope-mapping-runner",
+ "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-reference-data-runner",
  "chase-sets-catalog-scope-registry-runner",
  "chase-sets-catalog-source-observation-runner",
@@ -2324,12 +2763,22 @@ dependencies = [
  "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-drift-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-credential-refresh-runner",
+ "chase-sets-channels-ebay-deletion-consumer-runner",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-orders-runner",
  "chase-sets-channels-ebay-receipt-expiry-runner",
  "chase-sets-channels-ebay-setup-runner",
+ "chase-sets-channels-live-export-snapshot-runner",
  "chase-sets-channels-observation-retry-runner",
+ "chase-sets-channels-outbound-operations-runner",
  "chase-sets-channels-sync-run-runner",
+ "chase-sets-channels-tcgplayer-order-runner",
  "chase-sets-checkout-cart-runner",
  "chase-sets-checkout-catalog-item-runner",
+ "chase-sets-checkout-catalog-picture-runner",
  "chase-sets-checkout-inventory-supply-runner",
  "chase-sets-checkout-listing-options-runner",
  "chase-sets-checkout-offer-standing-runner",
@@ -2346,6 +2795,7 @@ dependencies = [
  "chase-sets-commercial-terms-account-runner",
  "chase-sets-commercial-terms-attention-runner",
  "chase-sets-commercial-terms-founders-window-runner",
+ "chase-sets-commercial-terms-policy-document-runner",
  "chase-sets-customer-feedback-attention-runner",
  "chase-sets-customer-feedback-case-reaction-runner",
  "chase-sets-customer-feedback-case-runner",
@@ -2353,7 +2803,9 @@ dependencies = [
  "chase-sets-customer-feedback-csat-invitation-runner",
  "chase-sets-customer-feedback-csat-outcome-fact-runner",
  "chase-sets-discovery-category-runner",
+ "chase-sets-discovery-embedding-enrichment-runner",
  "chase-sets-discovery-feed-row-runner",
+ "chase-sets-discovery-google-shopping-sync-runner",
  "chase-sets-discovery-item-detail-runner",
  "chase-sets-discovery-listing-photo-runner",
  "chase-sets-discovery-market-projection-runner",
@@ -2362,6 +2814,7 @@ dependencies = [
  "chase-sets-discovery-product-alert-page-runner",
  "chase-sets-discovery-saved-list-picker-runner",
  "chase-sets-discovery-search-runner",
+ "chase-sets-discovery-voyage",
  "chase-sets-easypost",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-fulfillment-account-runner",
@@ -2377,6 +2830,7 @@ dependencies = [
  "chase-sets-fulfillment-shipment-page-runner",
  "chase-sets-fulfillment-support-return-runner",
  "chase-sets-fulfillment-tracking-outcome-runner",
+ "chase-sets-google-merchant",
  "chase-sets-identity-account-runner",
  "chase-sets-identity-api-key-runner",
  "chase-sets-identity-consent-runner",
@@ -2395,6 +2849,7 @@ dependencies = [
  "chase-sets-inventory-fulfillment-workflow-runner",
  "chase-sets-inventory-hold-collision-runner",
  "chase-sets-inventory-hold-runner",
+ "chase-sets-inventory-import-batch-jobs-runner",
  "chase-sets-inventory-import-retention-runner",
  "chase-sets-inventory-item-ledger-runner",
  "chase-sets-inventory-item-runner",
@@ -2408,6 +2863,7 @@ dependencies = [
  "chase-sets-marketplace-account-page-runner",
  "chase-sets-marketplace-catalog-item-runner",
  "chase-sets-marketplace-collections-pause-runner",
+ "chase-sets-marketplace-inventory-draft-consumer-runner",
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-moderation-runner",
  "chase-sets-marketplace-listing-runner",
@@ -2418,6 +2874,7 @@ dependencies = [
  "chase-sets-marketplace-offer-payment-authorization-runner",
  "chase-sets-marketplace-offer-policy-runner",
  "chase-sets-marketplace-offer-runner",
+ "chase-sets-marketplace-payment-instrument-runner",
  "chase-sets-marketplace-review-account-runner",
  "chase-sets-marketplace-review-hold-runner",
  "chase-sets-marketplace-review-moderation-runner",
@@ -2431,6 +2888,7 @@ dependencies = [
  "chase-sets-marketplace-seller-metrics-runner",
  "chase-sets-notification-dispatch-runner",
  "chase-sets-notification-source-facts-runner",
+ "chase-sets-object-storage",
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",
  "chase-sets-ordering-marketplace-supply-runner",
@@ -2466,11 +2924,14 @@ dependencies = [
  "chase-sets-pricing-market-rollups-runner",
  "chase-sets-pricing-market-trades-runner",
  "chase-sets-pricing-order-input-runner",
+ "chase-sets-pricing-recommendation-jobs-runner",
  "chase-sets-pricing-recommendation-runner",
+ "chase-sets-pricing-repricing-evaluation-jobs-runner",
  "chase-sets-pricing-repricing-evaluation-runner",
  "chase-sets-pricing-repricing-halt-runner",
  "chase-sets-pricing-repricing-policy-runner",
  "chase-sets-pricing-repricing-signal-runner",
+ "chase-sets-pricing-seller-market-evidence-runner",
  "chase-sets-pricing-shipping-evidence-runner",
  "chase-sets-projection-runner",
  "chase-sets-public-doc-review-runner",
@@ -2496,6 +2957,7 @@ dependencies = [
  "chase-sets-stripe",
  "chase-sets-support-affected-line-amount-runner",
  "chase-sets-support-cleanup-locator-runner",
+ "chase-sets-support-evidence-cleanup-runner",
  "chase-sets-support-hold-collision-runner",
  "chase-sets-support-order-source-runner",
  "chase-sets-support-request-email-runner",
@@ -2536,10 +2998,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-pricing-economics-resolver"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-pricing-economics-override-runner",
+ "chase-sets-pricing-js-math",
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-pricing-forecast-ledger-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-pricing-js-math",
  "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
@@ -2573,10 +3053,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-pricing-js-math"
+version = "0.1.0"
+
+[[package]]
 name = "chase-sets-pricing-market-estimate-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "chase-sets-pricing-js-math",
  "chase-sets-projection-runner",
  "ryu-js",
  "serde_json",
@@ -2634,12 +3119,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-pricing-recommendation-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-listing-command-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-pricing-recommendation-runner"
 version = "0.1.0"
 dependencies = [
  "bytes",
  "chase-sets-projection-runner",
  "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-pricing-repricing-evaluation-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-listing-command-runner",
+ "chase-sets-pricing-market-estimate-runner",
+ "chase-sets-pricing-repricing-round-inputs",
+ "chase-sets-pricing-repricing-round-planner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "url",
@@ -2684,11 +3198,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-pricing-repricing-round-inputs"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-pricing-economics-resolver",
+ "chase-sets-pricing-js-math",
+ "chase-sets-pricing-repricing-round-planner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-pricing-repricing-round-planner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-pricing-js-math",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "chase-sets-pricing-repricing-signal-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-pricing-seller-market-evidence-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
  "serde_json",
  "tokio",
  "tokio-postgres",
@@ -2983,6 +3534,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "chase-sets-settlement-clearance-window",
  "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-settlement-support-hold-runner",
  "serde_json",
  "tokio",
  "url",
@@ -3019,6 +3571,17 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-support-evidence-cleanup-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-object-storage",
+ "chase-sets-projection-runner",
+ "chase-sets-support-cleanup-locator-runner",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5026,6 +5589,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 

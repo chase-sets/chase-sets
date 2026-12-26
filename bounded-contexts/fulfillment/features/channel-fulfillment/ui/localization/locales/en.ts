@@ -58,6 +58,14 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.address":
     "We couldn't get the address for order {order} from {channel}.",
   "fulfillment.features.channelFulfillment.postage.addressAction": "Review again in a moment.",
+  "fulfillment.features.channelFulfillment.postage.addressChanged":
+    "The address for order {order} changed on {channel} after it was corrected here.",
+  "fulfillment.features.channelFulfillment.postage.addressChangedAction":
+    "Open the order's address and choose which one to ship to.",
+  "fulfillment.features.channelFulfillment.postage.addressExpired":
+    "The corrected address for order {order} has been deleted. We keep a buyer's address for 90 days.",
+  "fulfillment.features.channelFulfillment.postage.addressExpiredAction":
+    "Open the order's address and enter it again, or ship to the address from {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHold": "Order {order} is no longer ready to ship on {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHoldAction": "Check the order on {channel}.",
   "fulfillment.features.channelFulfillment.postage.channelLabel": "Order {order} needs a label from {channel}.",
@@ -65,7 +73,7 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.fundingUnavailable":
     "Buying labels from your wallet is not turned on yet.",
   "fulfillment.features.channelFulfillment.postage.fundingUnavailableAction":
-    "You can review rates now. Buying opens when wallet funding is available.",
+    "Buy these labels outside Chase Sets for now.",
   "fulfillment.features.channelFulfillment.postage.nothing": "None of the selected orders can get a label here.",
   "fulfillment.features.channelFulfillment.postage.nothingAction": "Select orders that are ready to ship.",
   "fulfillment.features.channelFulfillment.postage.noteValue":
@@ -96,7 +104,7 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.checkingNoticeAction":
     "Check each one below. Checking never buys a second label.",
   "fulfillment.features.channelFulfillment.postage.testOnly":
-    "Order {order} was not bought because only test labels can be bought here.",
+    "Order {order} was not bought because real labels are not turned on here.",
   "fulfillment.features.channelFulfillment.postage.testOnlyAction": "Nothing was charged.",
   "fulfillment.features.channelFulfillment.postage.voided": "Order {order}'s label was voided.",
   "fulfillment.features.channelFulfillment.postage.voidedAction": "Choose the order again to buy a new label.",
@@ -117,7 +125,7 @@ export const channelFulfillmentEnglishTranslations = {
     "Go back to the batch to see how the package stands.",
   "fulfillment.features.channelFulfillment.postage.liveUnavailable": "Buying real postage here is not turned on yet.",
   "fulfillment.features.channelFulfillment.postage.liveUnavailableAction":
-    "You can review rates now. Buying opens when live labels are turned on.",
+    "Buy these labels outside Chase Sets for now.",
   "fulfillment.features.channelFulfillment.postage.rateChanged":
     "The rate for order {order} changed, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.rateChangedAction": "Review the new total.",

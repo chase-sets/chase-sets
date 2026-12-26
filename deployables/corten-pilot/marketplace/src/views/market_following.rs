@@ -22,8 +22,8 @@ use platform::{
 };
 
 use super::{
+    Fold,
     account_frame::{AskFirst, ConfirmDialog, Fact, FactList, RecordActions},
-    fold::Fold,
     form_fields::{FormBody, FormFields},
     record_card::{RecordCard, RecordCards},
     submitted_offers_page::money,
@@ -396,7 +396,7 @@ fn PolicyCard<'a>(
                     if elsewhere && !waits {
                         <a class={outline()} href={On::List(&all).open(Some(id))}>{changes.1}</a>
                     }
-                    <AskFirst id={&dialog} label={p.automatic_prices_stop()} />
+                    <AskFirst id={&dialog} label={p.automatic_prices_stop()} removes={false} />
                 </RecordActions>
                 if waits {
                     <p class={Hint}>{p.automatic_prices_resume_first()}</p>

@@ -2,6 +2,7 @@ import { eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres";
 import { inventoryMutationAttemptSchemaMigrations, inventoryMutationAttemptSchemaSql } from "./mutation-attempt-schema";
 import { inventoryCatalogItemSchemaMigrations, inventoryCatalogItemSchemaSql } from "../catalog-item-support/schema";
 import {
+  inventoryHoldCheckoutExpirySchemaMigrations,
   inventoryHoldSchemaMigrations,
   inventoryHoldSchemaSql,
   inventoryHoldSourceIndexSchemaMigrations,
@@ -56,6 +57,7 @@ export const inventorySchemaMigrations = [
   ...inventoryHoldSchemaMigrations,
   ...inventoryHoldSourceIndexSchemaMigrations,
   ...inventoryHoldStockHistorySchemaMigrations,
+  ...inventoryHoldCheckoutExpirySchemaMigrations,
   ...inventoryCatalogItemSchemaMigrations,
   ...inventoryImportBatchSchemaMigrations,
   ...inventoryChannelStockAllocationSchemaMigrations,

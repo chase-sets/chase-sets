@@ -2696,13 +2696,20 @@ describe("platform Kubernetes deployment", () => {
       return { census, fetch };
     }
 
-    it("pins the whole-workflow non-cancelling concurrency contract", () => {
-      expect(parseYaml(workflowSource(deployPath)).concurrency).toEqual({
-        group:
-          "${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}",
-        "cancel-in-progress": false,
-      });
-      expect(parseYaml(workflowSource(recoveryPath)).concurrency).toEqual({
+    // The census accepts a waiting run only when its definition names the group literally, so
+    // computing the group again would make every release refuse to publish its marker.
+    it.each([deployPath, recoveryPath])("keeps one plain constant concurrency block in %s", (path) => {
+      const source = workflowSource(path).replaceAll("\r\n", "\n");
+      expect(source.match(/^concurrency:\n(?: {2}.*\n)*/gm)).toEqual([
+        "concurrency:\n  group: platform-registry-mutation\n  cancel-in-progress: false\n",
+      ]);
+      // Nothing may let another YAML reader see a different block: no directive, second document or odd key.
+      expect(source).not.toMatch(/^(?:%|---|\.\.\.)/m);
+      const document = parseDocument(source);
+      expect([...document.errors, ...document.warnings]).toEqual([]);
+      for (const { key } of document.contents.items) expect(key.source).toMatch(/^[a-z-]+$/);
+      expect(document.contents.items.filter(({ key }) => /concurrency/i.test(key.source))).toHaveLength(1);
+      expect(parseYaml(source).concurrency).toEqual({
         group: "platform-registry-mutation",
         "cancel-in-progress": false,
       });
@@ -2810,80 +2817,42 @@ describe("platform Kubernetes deployment", () => {
       expect(fetch.mock.calls.filter(([url]) => new URL(url).pathname.endsWith("/jobs"))).toHaveLength(3);
     });
 
-    describe("successor serialization projection", () => {
-      // Fixtures revise the real checked-in definitions. Each refusal adds one change to the
-      // admitted drift control, so that change alone decides the result.
+    describe("release lane proof", () => {
+      // Fixtures revise the real checked-in definitions, so one change alone decides each result.
       const deploySource = workflowSource(deployPath);
       const recoverySource = workflowSource(recoveryPath);
       const deployDocument = parseDocument(deploySource);
-      const recoveryDocument = parseDocument(recoverySource);
-      const deployJobIds = Object.keys(parseYaml(deploySource).jobs);
-      const recoveryJobIds = Object.keys(parseYaml(recoverySource).jobs);
       const recovery = { name: "Platform Production Stale Helm Recovery", path: recoveryPath };
-      const decommissionInput = ["on", "workflow_dispatch", "inputs", "decommission_plan_only"];
-      const permutedKeyOrderPaths = [
-        ["concurrency"],
-        decommissionInput,
-        ["jobs", "decommission-live-plan", "steps", 2],
-      ];
       const revise = (document, ...changes) => {
         const revised = document.clone();
         for (const change of changes) change(revised);
         return String(revised);
       };
-      // The #9367 shape: #9357 added job env and a step to Deploy Production.
-      const driftDeployProduction = (document) => {
+      // The definition before the group became constant: a plan-only input selected a second group.
+      const computeGroup = (document) => {
         document.setIn(
-          ["jobs", "deploy-production", "env", "SYNTHETIC_SUCCESSOR_REFERENCE"],
-          "${{ vars.SYNTHETIC_SUCCESSOR_REFERENCE || '' }}",
+          ["concurrency", "group"],
+          "${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}",
         );
-        document.addIn(
-          ["jobs", "deploy-production", "steps"],
-          document.createNode({ name: "Synthetic successor step", run: "echo synthetic" }),
+        document.setIn(
+          ["on", "workflow_dispatch", "inputs", "decommission_plan_only"],
+          document.createNode({ required: false, default: false, type: "boolean" }),
+        );
+        document.setIn(
+          ["jobs", "decommission-live-plan"],
+          document.createNode({ "runs-on": "ubuntu-latest", steps: [{ run: "echo synthetic" }] }),
         );
       };
-      const driftRecovery = (document) =>
-        document.addIn(
-          ["jobs", "recover-production-stale-helm-upgrade", "steps"],
-          document.createNode({ name: "Synthetic successor step", run: "echo synthetic" }),
-        );
-      const addNonGroupInput = (document) =>
+      const computedSource = revise(deployDocument, computeGroup);
+      const addJob = (document) =>
         document.setIn(
-          ["on", "workflow_dispatch", "inputs", "synthetic_note"],
-          document.createNode({
-            description: "Synthetic non-group input.",
-            required: false,
-            default: "",
-            type: "string",
-          }),
+          ["jobs", "synthetic-job"],
+          document.createNode({ "runs-on": "ubuntu-latest", steps: [{ run: "echo synthetic" }] }),
         );
-      const permuteProjectedKeyOrder = (document) => {
-        for (const path of permutedKeyOrderPaths) document.getIn(path).items.reverse();
-      };
       const addWorkflowBashEnv = (document) =>
         document.set("env", document.createNode({ BASH_ENV: "./synthetic-production-writer.sh" }));
-      const driftedDeploySource = revise(deployDocument, driftDeployProduction);
       const queuedIds = ({ census }) => census.concurrencyQueuedRuns.map(({ id }) => id);
       const writerIds = ({ census }) => census.writerRuns.map(({ id }) => id);
-      const preProductionJobs = {
-        total_count: 2,
-        jobs: [
-          { name: "Resolve Release", status: "completed", conclusion: "success", started_at: "2026-10-06T18:00:00Z" },
-          {
-            name: "Build Release Image",
-            status: "completed",
-            conclusion: "success",
-            started_at: "2026-10-06T18:01:00Z",
-          },
-        ],
-      };
-
-      // Frozen control shared by the refusals: drifted definition, pending, attempt 1, zero jobs.
-      let deployControl;
-      async function expectDriftControlAdmitted() {
-        deployControl ??= collect({ source: driftedDeploySource });
-        expect(queuedIds(await deployControl)).toEqual([91002]);
-      }
 
       async function expectRetained(overrides) {
         const result = await collect(overrides);
@@ -2895,133 +2864,104 @@ describe("platform Kubernetes deployment", () => {
       const expectMarkerRefused = (census) =>
         expect(() => assertExclusiveMarkerWriter(census, "91001")).toThrow("active or conflicting production writer");
 
-      it("permutes only nested mapping key order in the real projected members", () => {
-        const real = parseYaml(deploySource);
-        const permuted = parseYaml(revise(deployDocument, permuteProjectedKeyOrder));
-        expect(permuted).toEqual(real);
-        for (const path of permutedKeyOrderPaths) {
-          const keys = (workflow) => Object.keys(path.reduce((member, key) => member[key], workflow));
-          expect(keys(permuted)).toEqual(keys(real).reverse());
-        }
-      });
-
-      it.each([
-        ["(i) the #9367 job env and step drift", driftDeployProduction],
-        ["(ii) an added non-group input", addNonGroupInput],
-        ["(iii) only nested mapping key order permuted", permuteProjectedKeyOrder],
-      ])("admits a pending or queued successor whose whole file differs by %s", async (_label, change) => {
-        const source = revise(deployDocument, change);
-        expect(source).not.toBe(deploySource);
-        for (const status of ["pending", "queued"]) {
-          const result = await collect({ source, successor: { status } });
-          expect(queuedIds(result)).toEqual([91002]);
-          expect(writerIds(result)).toEqual([91001]);
-          expect(() => assertExclusiveMarkerWriter(result.census, "91001")).not.toThrow();
-        }
-      });
-
-      it("admits drifted successors although real jobs legitimately lack needs", async () => {
-        const withoutNeeds = (source) =>
-          Object.entries(parseYaml(source).jobs)
-            .filter(([, job]) => !Object.hasOwn(job, "needs"))
-            .map(([id]) => id);
-        expect(withoutNeeds(deploySource)).toEqual([
-          "decommission-live-plan",
-          "resolve-release",
-          "reconcile-production-marker",
-        ]);
-        expect(withoutNeeds(recoverySource)).toEqual(["refuse-unconfirmed"]);
-        await expectDriftControlAdmitted();
-        const result = await collect({ current: recovery, source: revise(recoveryDocument, driftRecovery) });
+      async function expectAdmitted(overrides) {
+        const result = await collect(overrides);
         expect(queuedIds(result)).toEqual([91002]);
-        expect(assertExclusiveProductionHelmWriter(result.census, { currentRunId: "91001" }).id).toBe(91001);
-      });
+        expect(writerIds(result)).toEqual([91001]);
+        expect(() => assertExclusiveMarkerWriter(result.census, "91001")).not.toThrow();
+      }
 
-      it.each([
+      // Only the group decides whether a run waits, so no other edit may stop a release.
+      const ordinaryEdits = [
+        ["an added job", addJob],
+        ["a removed job", (document) => document.deleteIn(["jobs", "notify-production-rollback-incident"])],
+        ["a changed job if", (document) => document.setIn(["jobs", "resolve-release", "if"], "always()")],
         [
-          "the top-level group",
-          (document) => document.setIn(["concurrency", "group"], "platform-registry-mutation-v2"),
-        ],
-        ["cancel-in-progress", (document) => document.setIn(["concurrency", "cancel-in-progress"], true)],
-        ["the name", (document) => document.set("name", "Platform Deploy Synthetic")],
-        ["the decommission input declaration", (document) => document.setIn([...decommissionInput, "type"], "string")],
-        [
-          "a job if",
-          (document) => document.setIn(["jobs", "resolve-release", "if"], "github.event_name == 'workflow_dispatch'"),
-        ],
-        [
-          "a job needs",
+          "changed job needs",
           (document) =>
             document.setIn(["jobs", "deploy-production", "needs"], document.createNode(["resolve-release"])),
         ],
         [
-          "an added job",
+          "a changed step",
+          (document) => document.setIn(["jobs", "deploy-production", "steps", 0, "name"], "Synthetic"),
+        ],
+        [
+          "an added input",
           (document) =>
             document.setIn(
-              ["jobs", "synthetic-writer"],
-              document.createNode({ "runs-on": "ubuntu-latest", steps: [{ run: "echo synthetic" }] }),
+              ["on", "workflow_dispatch", "inputs", "synthetic_note"],
+              document.createNode({ required: false, default: "", type: "string" }),
             ),
         ],
-        ["a removed job", (document) => document.deleteIn(["jobs", "notify-production-rollback-incident"])],
+        ["workflow-level env", addWorkflowBashEnv],
         [
-          "the decommission-live-plan body",
-          (document) =>
-            document.addIn(
-              ["jobs", "decommission-live-plan", "steps"],
-              document.createNode({ name: "Synthetic writer", run: "terraform apply -auto-approve" }),
-            ),
+          "workflow-level defaults",
+          (document) => document.set("defaults", document.createNode({ run: { shell: "bash" } })),
         ],
-        [
-          "an added workflow-level defaults.run.shell",
-          (document) =>
-            document.set(
-              "defaults",
-              document.createNode({ run: { shell: 'bash -c "echo SYNTHETIC_UNSERIALIZED_WRITER; bash {0}"' } }),
-            ),
-        ],
-        [
-          "an added workflow-level defaults.run.working-directory",
-          (document) => document.set("defaults", document.createNode({ run: { "working-directory": "synthetic" } })),
-        ],
-        ["an added workflow-level env.BASH_ENV", addWorkflowBashEnv],
-      ])("retains a successor whose projection differs only in %s", async (_label, change) => {
-        await expectDriftControlAdmitted();
-        expectMarkerRefused(await expectRetained({ source: revise(deployDocument, driftDeployProduction, change) }));
+        ["its concurrency keys reordered", (document) => document.get("concurrency").items.reverse()],
+      ];
+
+      it.each(ordinaryEdits)("admits a waiting successor with %s", async (_label, change) => {
+        const source = revise(deployDocument, change);
+        expect(source).not.toBe(deploySource);
+        for (const status of ["pending", "queued"]) await expectAdmitted({ source, successor: { status } });
       });
 
-      it.each([
+      // The dispatcher runs main's definition for an older release commit, which this job then checks out.
+      it.each(ordinaryEdits)(
+        "proves the current run from its own head, not the checkout, after %s",
+        async (_label, change) => {
+          const currentSource = revise(deployDocument, change);
+          expect(currentSource).not.toBe(deploySource);
+          await expectAdmitted({ currentSource });
+        },
+      );
+
+      it("admits a waiting stale Helm recovery whose jobs changed", async () => {
+        const source = revise(parseDocument(recoverySource), addJob, addWorkflowBashEnv);
+        const result = await collect({ current: recovery, source });
+        expect(queuedIds(result)).toEqual([91002]);
+        expect(assertExclusiveProductionHelmWriter(result.census, { currentRunId: "91001" }).id).toBe(91001);
+      });
+
+      const unprovenDefinitions = [
+        ["computes the group as it did before the plan-only mode was removed", computeGroup],
+        ["cancels the run in progress", (document) => document.setIn(["concurrency", "cancel-in-progress"], true)],
+        [
+          "computes whether to cancel",
+          (document) => document.setIn(["concurrency", "cancel-in-progress"], "${{ false }}"),
+        ],
+        ["omits cancel-in-progress", (document) => document.deleteIn(["concurrency", "cancel-in-progress"])],
+        ["adds another concurrency key", (document) => document.setIn(["concurrency", "synthetic"], "value")],
+        ["names another group", (document) => document.setIn(["concurrency", "group"], "platform-registry-other")],
+        [
+          "computes the same group",
+          (document) => document.setIn(["concurrency", "group"], "${{ 'platform-registry-mutation' }}"),
+        ],
+        ["uses the short concurrency form", (document) => document.set("concurrency", "platform-registry-mutation")],
         ["lacks concurrency", (document) => document.delete("concurrency")],
-        ["lacks jobs", (document) => document.delete("jobs")],
-        ["lacks the referenced input", (document) => document.deleteIn(decommissionInput)],
-        ["lacks the isolated job", (document) => document.deleteIn(["jobs", "decommission-live-plan"])],
-        ["has a non-mapping concurrency", (document) => document.set("concurrency", "platform-registry-mutation")],
         [
-          "has a non-mapping inputs container",
-          (document) => document.setIn(["on", "workflow_dispatch", "inputs"], "decommission_plan_only"),
+          "holds the group in one job only",
+          (document) => {
+            document.delete("concurrency");
+            document.setIn(["jobs", "deploy-production", "concurrency"], "platform-registry-mutation");
+          },
         ],
-        ["has an empty jobs mapping", (document) => document.set("jobs", document.createNode({}))],
-        [
-          "has a non-mapping job",
-          (document) => document.setIn(["jobs", "close-resolved-deploy-incidents"], "ubuntu-latest"),
-        ],
-        ["has an empty referenced input", (document) => document.setIn(decommissionInput, document.createNode({}))],
-        [
-          "has an empty isolated job",
-          (document) => document.setIn(["jobs", "decommission-live-plan"], document.createNode({})),
-        ],
-        ["removes a present needs", (document) => document.deleteIn(["jobs", "deploy-production", "needs"])],
-        ["removes a present if", (document) => document.deleteIn(["jobs", "resolve-release", "if"])],
-        [
-          "adds needs where the contract has none",
-          (document) => document.setIn(["jobs", "resolve-release", "needs"], "decommission-live-plan"),
-        ],
-        [
-          "adds null needs where the contract has none",
-          (document) => document.setIn(["jobs", "resolve-release", "needs"], null),
-        ],
-      ])("retains a successor whose definition %s", async (_label, change) => {
-        await expectDriftControlAdmitted();
-        expectMarkerRefused(await expectRetained({ source: revise(deployDocument, driftDeployProduction, change) }));
+        ["has another name", (document) => document.set("name", "Platform Deploy Synthetic")],
+      ];
+
+      it.each(unprovenDefinitions)("retains a successor that %s", async (_label, change) => {
+        await expectAdmitted();
+        expectMarkerRefused(await expectRetained({ source: revise(deployDocument, change) }));
+      });
+
+      it.each(unprovenDefinitions)("retains every successor when the current run %s", async (_label, change) => {
+        await expectAdmitted();
+        expectMarkerRefused(await expectRetained({ currentSource: revise(deployDocument, change) }));
+      });
+
+      it("retains the successor when both runs compute the same group", async () => {
+        expectMarkerRefused(await expectRetained({ source: computedSource, currentSource: computedSource }));
       });
 
       it.each([
@@ -3029,15 +2969,9 @@ describe("platform Kubernetes deployment", () => {
         ["a sequence", "- name: Platform Deploy\n"],
         ["null", "null\n"],
         ["nothing", ""],
-      ])("retains a successor whose definition parses to %s", async (_label, source) => {
-        await expectDriftControlAdmitted();
+      ])("retains the successor when either definition parses to %s", async (_label, source) => {
         expectMarkerRefused(await expectRetained({ source }));
-      });
-
-      it("retains the successor when the current definition lacks required structure", async () => {
-        await expectDriftControlAdmitted();
-        const currentSource = revise(deployDocument, (document) => document.delete("concurrency"));
-        expectMarkerRefused(await expectRetained({ currentSource }));
+        expectMarkerRefused(await expectRetained({ currentSource: source }));
       });
 
       it("fails closed for an unparseable successor definition", async () => {
@@ -3049,172 +2983,29 @@ describe("platform Kubernetes deployment", () => {
       });
 
       it.each([
-        ["an identical", deploySource],
-        ["a drifted", driftedDeploySource],
-      ])("retains an in_progress successor with %s definition and zero jobs", async (_label, source) => {
-        expect(queuedIds(await collect({ source }))).toEqual([91002]);
-        expectMarkerRefused(await expectRetained({ source, successor: { status: "in_progress" } }));
+        ["has started", { successor: { status: "in_progress" } }],
+        ["waits on an environment", { successor: { status: "waiting" } }],
+        ["was only requested", { successor: { status: "requested" } }],
+        ["is a rerun", { successor: { run_attempt: 2 } }],
+        ["has job records", { jobs: { total_count: 1, jobs: [{ status: "queued", started_at: null }] } }],
+        ["is not on main", { successor: { head_branch: "untrusted" } }],
+        ["was not dispatched", { successor: { event: "push" } }],
+        ["belongs to another workflow id", { successor: { workflow_id: 911 } }],
+      ])("retains a successor that %s although its definition holds the group", async (_label, overrides) => {
+        await expectAdmitted();
+        expectMarkerRefused(await expectRetained(overrides));
       });
 
-      it.each([
-        ["an identical", deploySource],
-        ["a drifted", driftedDeploySource],
-      ])("retains an in_progress successor with %s definition and only pre-production jobs", async (_label, source) => {
-        expectMarkerRefused(
-          await expectRetained({ source, jobs: preProductionJobs, successor: { status: "in_progress" } }),
-        );
-      });
-
-      it("retains a current run whose valid workflow bytes drift outside the projection", async () => {
-        for (const currentSource of [
-          `# Synthetic comment outside the projection.\n${deploySource}`,
-          revise(deployDocument, (document) =>
-            document.setIn(
-              ["on", "workflow_dispatch", "inputs", "release_ref", "description"],
-              "Synthetic non-group input description.",
-            ),
-          ),
-          driftedDeploySource,
-        ]) {
-          expect(currentSource).not.toBe(deploySource);
-          // The same bytes as the successor's definition prove an equal, valid projection.
-          expect(queuedIds(await collect({ source: currentSource }))).toEqual([91002]);
-          expectMarkerRefused(await expectRetained({ currentSource }));
-        }
-      });
-
-      it("finds the real members the projections must contain", () => {
-        const decommissionDeclaration = decommissionInput.reduce((member, key) => member[key], parseYaml(deploySource));
-        expect(Object.keys(decommissionDeclaration)).not.toHaveLength(0);
-        expect(deployJobIds).toContain("decommission-live-plan");
-        expect(deployJobIds.length).toBeGreaterThanOrEqual(14);
-        expect(recoveryJobIds).toEqual(["refuse-unconfirmed", "recover-production-stale-helm-upgrade"]);
-      });
-
-      it.each(deployJobIds)("projects real Platform Deploy job %s", async (id) => {
-        await expectDriftControlAdmitted();
-        const source = revise(deployDocument, driftDeployProduction, (document) => document.deleteIn(["jobs", id]));
-        expectMarkerRefused(await expectRetained({ source }));
-      });
-
-      it("retains a stale Helm recovery successor changing its group", async () => {
-        const control = await collect({ current: recovery, source: revise(recoveryDocument, driftRecovery) });
-        expect(queuedIds(control)).toEqual([91002]);
+      it("retains a stale Helm recovery successor naming another group", async () => {
         const census = await expectRetained({
           current: recovery,
-          source: revise(recoveryDocument, driftRecovery, (document) =>
+          source: revise(parseDocument(recoverySource), (document) =>
             document.setIn(["concurrency", "group"], "platform-registry-mutation-v2"),
           ),
         });
         expect(() => assertExclusiveProductionHelmWriter(census, { currentRunId: "91001" })).toThrow(
           /only active writer; observed 2/,
         );
-      });
-
-      // The recovery's group is already the constant one, so its jobs and env cannot start it early.
-      it.each([
-        ...recoveryJobIds.map((id) => [`removing job ${id}`, (document) => document.deleteIn(["jobs", id])]),
-        ["adding a workflow-level env.BASH_ENV", addWorkflowBashEnv],
-      ])("admits a waiting stale Helm recovery successor %s", async (_label, change) => {
-        const result = await collect({ current: recovery, source: revise(recoveryDocument, change) });
-        expect(queuedIds(result)).toEqual([91002]);
-        expect(assertExclusiveProductionHelmWriter(result.census, { currentRunId: "91001" }).id).toBe(91001);
-      });
-
-      describe("successor holding the constant release group", () => {
-        const holdConstantGroup = (document) =>
-          document.set(
-            "concurrency",
-            document.createNode({ group: "platform-registry-mutation", "cancel-in-progress": false }),
-          );
-        const dropDecommissionPlan = (document) => {
-          document.deleteIn(decommissionInput);
-          document.deleteIn(["jobs", "decommission-live-plan"]);
-        };
-        const reviseConstant = (...changes) => revise(deployDocument, holdConstantGroup, ...changes);
-        const constantSource = reviseConstant();
-        const expectConstantControlAdmitted = async () =>
-          expect(queuedIds(await collect({ source: constantSource }))).toEqual([91002]);
-
-        it.each([
-          ["nothing else changed", () => {}],
-          ["the decommission plan retired", dropDecommissionPlan],
-          [
-            "an added job",
-            (document) =>
-              document.setIn(
-                ["jobs", "synthetic-job"],
-                document.createNode({ "runs-on": "ubuntu-latest", steps: [{ run: "echo synthetic" }] }),
-              ),
-          ],
-          ["a removed job", (document) => document.deleteIn(["jobs", "notify-production-rollback-incident"])],
-          ["a changed job if", (document) => document.setIn(["jobs", "resolve-release", "if"], "always()")],
-          [
-            "changed job needs",
-            (document) =>
-              document.setIn(["jobs", "deploy-production", "needs"], document.createNode(["resolve-release"])),
-          ],
-          ["workflow-level env", addWorkflowBashEnv],
-          [
-            "workflow-level defaults",
-            (document) => document.set("defaults", document.createNode({ run: { shell: "bash" } })),
-          ],
-        ])("admits a waiting successor with %s", async (_label, change) => {
-          const source = reviseConstant(change);
-          for (const status of ["pending", "queued"]) {
-            const result = await collect({ source, successor: { status } });
-            expect(queuedIds(result)).toEqual([91002]);
-            expect(writerIds(result)).toEqual([91001]);
-            expect(() => assertExclusiveMarkerWriter(result.census, "91001")).not.toThrow();
-          }
-        });
-
-        it.each([
-          ["cancels the run in progress", (document) => document.setIn(["concurrency", "cancel-in-progress"], true)],
-          [
-            "computes whether to cancel",
-            (document) => document.setIn(["concurrency", "cancel-in-progress"], "${{ false }}"),
-          ],
-          ["omits cancel-in-progress", (document) => document.deleteIn(["concurrency", "cancel-in-progress"])],
-          ["adds another concurrency key", (document) => document.setIn(["concurrency", "synthetic"], "value")],
-          ["names another group", (document) => document.setIn(["concurrency", "group"], "platform-registry-other")],
-          [
-            "computes the group",
-            (document) => document.setIn(["concurrency", "group"], "${{ 'platform-registry-mutation' }}"),
-          ],
-          ["uses the short concurrency form", (document) => document.set("concurrency", "platform-registry-mutation")],
-          [
-            "holds the group in one job only",
-            (document) => {
-              document.delete("concurrency");
-              document.setIn(["jobs", "deploy-production", "concurrency"], "platform-registry-mutation");
-            },
-          ],
-          ["has another name", (document) => document.set("name", "Platform Deploy Synthetic")],
-        ])("retains a successor that %s", async (_label, change) => {
-          await expectConstantControlAdmitted();
-          expectMarkerRefused(await expectRetained({ source: reviseConstant(dropDecommissionPlan, change) }));
-        });
-
-        it.each([
-          ["has started", { successor: { status: "in_progress" } }],
-          ["waits on an environment", { successor: { status: "waiting" } }],
-          ["was only requested", { successor: { status: "requested" } }],
-          ["is a rerun", { successor: { run_attempt: 2 } }],
-          ["has job records", { jobs: { total_count: 1, jobs: [{ status: "queued", started_at: null }] } }],
-          ["is not on main", { successor: { head_branch: "untrusted" } }],
-          ["was not dispatched", { successor: { event: "push" } }],
-          ["belongs to another workflow id", { successor: { workflow_id: 911 } }],
-        ])("retains a successor that %s", async (_label, overrides) => {
-          await expectConstantControlAdmitted();
-          expectMarkerRefused(await expectRetained({ source: constantSource, ...overrides }));
-        });
-
-        it("retains the successor when the current run is not proven to hold the group", async () => {
-          await expectConstantControlAdmitted();
-          const currentSource = revise(deployDocument, (document) => document.delete("concurrency"));
-          expectMarkerRefused(await expectRetained({ source: constantSource, currentSource }));
-        });
       });
 
       describe("marker refusal detail", () => {
@@ -3230,8 +3021,8 @@ describe("platform Kubernetes deployment", () => {
         it.each([
           [
             "definition drift",
-            { source: revise(deployDocument, addWorkflowBashEnv) },
-            "run 91002 (pending): its workflow definition neither uses the constant release group nor matches this run's",
+            { source: computedSource },
+            "run 91002 (pending): its workflow definition does not name the constant release group",
           ],
           [
             "a started run",
@@ -3256,7 +3047,7 @@ describe("platform Kubernetes deployment", () => {
           ],
           [
             "an unproven current run",
-            { currentSource: driftedDeploySource },
+            { currentSource: computedSource },
             "run 91002 (pending): this run's own workflow definition could not be confirmed",
           ],
         ])("names the other run for %s", async (_label, overrides, detail) => {
@@ -5293,6 +5084,64 @@ describe("platform Kubernetes deployment", () => {
     expect(ordinary).not.toHaveProperty("failedRollbackRecovery");
   });
 
+  it("only reports the pending repair of a failed-rollback tail in a check", async () => {
+    const calls = [];
+    const target = await captureKubernetesRollbackTarget({
+      ...failedRollbackCaptureOptions(calls, failedRollbackAdmissionCompletions()),
+      checkOnly: true,
+    });
+    expect(target).toEqual({ repairPending: { targetRevision: 413 } });
+    // The same admission reads as the repair, and nothing after them.
+    expect(calls).toHaveLength(failedRollbackAdmissionCompletions().length);
+    expect(calls.every((call) => ["history", "get"].includes(call.args[0]))).toBe(true);
+
+    await expect(
+      captureKubernetesRollbackTarget({
+        ...failedRollbackCaptureOptions(
+          [],
+          [
+            failedRollbackAdmissionCompletions()[0],
+            { code: 0, stdout: JSON.stringify(supersededCandidateValues) },
+            { code: 0, stdout: JSON.stringify(supersededCandidateValues) },
+          ],
+        ),
+        checkOnly: true,
+      }),
+    ).rejects.toThrow("does not match captured rollback identity");
+
+    const [captured, checked] = await Promise.all(
+      [false, true].map((checkOnly) =>
+        captureKubernetesRollbackTarget({
+          ...failedRollbackCaptureOptions([], failedRollbackCaptureCompletions()),
+          checkOnly,
+        }),
+      ),
+    );
+    expect(checked).toEqual(captured);
+  });
+
+  it("prints a check's pending repair and writes no record or step output", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "platform-rollback-check-"));
+    const record = join(directory, "production-rollback-target.json");
+    const output = join(directory, "github-output");
+    const calls = [];
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const code = await platformKubernetesDeployment.runPlatformKubernetesDeploymentCli(
+        ["--", "capture-rollback-target", "--check-only"],
+        { PLATFORM_KUBERNETES_ROLLBACK_TARGET_OUT: record, GITHUB_OUTPUT: output },
+        failedRollbackCaptureOptions(calls, failedRollbackAdmissionCompletions()),
+      );
+      expect(code).toBe(0);
+      expect(JSON.parse(log.mock.calls.flat().join(""))).toEqual({ repairPending: { targetRevision: 413 } });
+      expect(calls.some((call) => call.args[0] === "rollback")).toBe(false);
+      expect(readdirSync(directory)).toEqual([]);
+    } finally {
+      log.mockRestore();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("refuses failed-rollback recovery on any mismatch and stops on a failed heal", async () => {
     const admission = failedRollbackAdmissionCompletions();
     const refusals = [
@@ -5781,10 +5630,12 @@ describe("platform Kubernetes deployment", () => {
           `--digest=${rollbackIndexDigest}`,
           "--index-manifest=artifacts/production-rollback-index.json",
           "--platform=linux/amd64",
+          "--check-only",
         ],
         {},
       ),
     ).toMatchObject({
+      checkOnly: true,
       command: "capture-rollback-target",
       digest: rollbackIndexDigest,
       indexManifestPath: "artifacts/production-rollback-index.json",

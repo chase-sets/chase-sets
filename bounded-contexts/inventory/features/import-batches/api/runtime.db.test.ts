@@ -391,6 +391,50 @@ describeDb("Import Product review and commit in real storage", () => {
     ]);
   });
 
+  async function acquisitionOccurrences() {
+    const occurrences = await pools.inventory.query<{ occurrence: unknown }>(
+      `SELECT payload->'acquisitionOccurrence' AS occurrence FROM event_store_events
+       WHERE event_type = 'inventory.item.created'`,
+    );
+    return occurrences.rows.map((row) => row.occurrence);
+  }
+
+  it("commits a row stored with a future purchase date without the date", async () => {
+    await seedRows(1, "native-csv");
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_rows SET status = 'accepted', resolution_status = 'resolved',
+         catalog_item_id = 'cat_active', product_id = 'cat_active::', validation_errors = '[]'::jsonb,
+         acquisition_occurred_at = '9999-01-01T00:00:00Z'`,
+    );
+    const committed = await runtime().commitBatch(
+      { batchId: "batch_legacy", accountId },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    expect(committed.rows[0]).toMatchObject({ status: "committed" });
+    expect(await acquisitionOccurrences()).toEqual([{ kind: "unknown" }]);
+  });
+
+  it("reads rows stored with an impossible purchase date and commits their stock without it", async () => {
+    await seedRows(3, "native-csv");
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_rows SET status = 'accepted', resolution_status = 'resolved',
+         catalog_item_id = 'cat_active', product_id = 'cat_active::', validation_errors = '[]'::jsonb,
+         acquisition_occurred_at = (ARRAY['0026-09-01T00:00:00Z', '0005-12-25T00:00:00Z',
+           '2026-05-01T10:00:00Z']::timestamptz[])[row_number]`,
+    );
+    const batch = (await runtime().getBatch("batch_legacy", accountId))!;
+    expect(batch.rows.map((row) => row.acquisition_occurred_at)).toEqual([null, null, "2026-05-01T10:00:00.000Z"]);
+
+    // One mutation attempt writes one item, so only the first row stays ready to commit.
+    await pools.inventory.query("UPDATE inventory_import_batch_rows SET status = 'rejected' WHERE row_number > 1");
+    const committed = await runtime().commitBatch(
+      { batchId: "batch_legacy", accountId },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    expect(committed.rows[0]).toMatchObject({ status: "committed" });
+    expect(await acquisitionOccurrences()).toEqual([{ kind: "unknown" }]);
+  });
+
   it("AC-04 bootstraps a valid keyset scan index through an idempotent migration", async () => {
     await bootstrapContextDatabase(inventoryModule, pools.inventory);
     const indexes = await pools.inventory.query<{ valid: boolean; definition: string }>(

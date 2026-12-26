@@ -2,6 +2,7 @@ import { parseTypedIdBoundary, TypedIdBoundaryDomainError } from "@chase-sets/ht
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
+import { accountLedgerEntry } from "../read-model/queries";
 import type { WalletFundingForeignRefundItem, WalletFundingRefundAttentionPort } from "./funding-refund-attention-port";
 import { readPrepaidAttention } from "./prepaid-attention";
 import type { WalletServices } from "./runtime";
@@ -355,7 +356,7 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
     });
 
     return c.json({
-      items: result.items,
+      items: result.items.map(accountLedgerEntry),
       total: result.total,
       count: result.items.length,
     });

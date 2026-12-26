@@ -14,7 +14,7 @@ import {
   Text,
   type Tone,
 } from "@chase-sets/design-system";
-import type { SettlementPayoutReadinessRow } from "../../../client";
+import type { SettlementPayoutReadinessRow } from "./contracts";
 import {
   buildMissingRequirementGroups,
   buildPayoutSetupProgressDetails,

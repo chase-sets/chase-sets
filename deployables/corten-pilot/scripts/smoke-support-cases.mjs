@@ -114,6 +114,9 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
   const bought = main.getByRole("region", { name: "Cases on your purchases" });
   await expect(bought.getByRole("link", { name: /Product arrived damaged.*SUP-2001/ })).toBeVisible();
   await expect(bought.getByText("Waiting on seller", { exact: true })).toBeVisible();
+  // Urgent is for who the case waits on, and the deadline says how long is left.
+  await expect(bought.getByText("Urgent", { exact: true })).toHaveCount(0);
+  await expect(bought.getByText(/^Due in /)).toBeVisible();
   await expect(bought.getByText("Ship the item using the return label")).toBeVisible();
   await expect(main.getByRole("region", { name: "Cases on your sales" })).toHaveCount(0);
   await check(page, "buyer", theme, js, forced);
@@ -130,7 +133,9 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
   await account("case_seller");
   await visit(page, support);
   const sold = main.getByRole("region", { name: "Cases on your sales" });
-  await expect(sold.getByText("Waiting on you", { exact: true })).toBeVisible();
+  // Both of the seller's cases are theirs to answer.
+  await expect(sold.getByText("Waiting on you", { exact: true })).toHaveCount(2);
+  await expect(sold.getByText("Urgent", { exact: true })).toHaveCount(2);
   await check(page, "seller", theme, js, forced);
 
   await account("case_stranger");
@@ -160,6 +165,34 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
   await expect(main.getByText("Waiting on you", { exact: true })).toBeVisible();
   await expect(main.getByRole("link", { name: "ord_case" })).toHaveAttribute("href", "/account/purchases/ord_case");
   await check(page, "case", theme, js, forced);
+  // Who has to act is sent to what they do, and each choice says what it does.
+  const next = main.getByRole("link", { name: "Review the offer" });
+  await next.click();
+  const actions = main.getByRole("region", { name: "Next action" });
+  await expect(actions.getByRole("heading", { level: 2 })).toBeInViewport({ ratio: 1 });
+  await expect(actions.getByRole("button", { name: "Accept offer" })).toHaveAccessibleDescription(
+    "If you accept, the case is resolved with this outcome.",
+  );
+  await expect(actions.getByRole("button", { name: "Decline offer" })).toHaveAccessibleDescription(
+    "If you decline, the case goes to support for review.",
+  );
+  await expect(main.getByRole("button", { name: "Cancel case" })).toHaveAccessibleDescription(
+    "This ends the case with no decision, so no refund, return or replacement comes from it.",
+  );
+  // The page's cards are one width, so their edges line up.
+  const offer = await main.locator("[data-support-offer]").boundingBox();
+  const cancel = await main.locator("form").filter({ hasText: "Cancel case" }).boundingBox();
+  assert.ok(
+    Math.abs(offer.x - cancel.x) < 1 && Math.abs(offer.width - cancel.width) < 1,
+    `the offer and Cancel case cards differ at ${width}: ${offer.width} and ${cancel.width}`,
+  );
+  await check(page, "case-actions", theme, js, forced);
+  // A case that cannot be shown says so, with the way back to the reader's own.
+  const missing = await page.goto(support + "/sup_missing");
+  assert.equal(missing.status(), 404);
+  await expect(main.getByRole("heading", { level: 1, name: "Support case not found" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Back to support" })).toHaveAttribute("href", support);
+  await check(page, "case-missing", theme, js, forced);
   await context.close();
   console.log("Support:", width, theme, js ? (forced ? "forced colors" : "script") : "no script");
 }

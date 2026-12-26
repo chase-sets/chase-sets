@@ -13,12 +13,13 @@
 //! | `book=listings\|offers\|sales\|details` | the market book's tab; the pilot's own, marketplace keeps it in state |
 //! | `range=30d\|90d\|1y\|all` | the Sales chart's time range |
 //!
-//! Marketplace reads the same parameters (`readInitialSelectedOptions`, `readExplicitMarketSelectionId`)
-//! and keeps later choices in React state; the pilot reads every choice from the address. The
-//! rules that turn the address into a selection are marketplace's page model
-//! (`use-item-detail-page-model.tsx`, `item-detail-market.ts`, `product-resolution.ts`), which
-//! the scope decision on chase-sets/chase-sets#10558 (item-detail Listings and Offers in canonical
-//! order) leaves in the web layer as presentation.
+//! A guest who set an alert or pressed Add to List comes back from registering with
+//! `claimProductAlertIntent` or `claimSavedListIntent`, which the page finishes (`watching::claim`,
+//! `saving::returned`).
+//!
+//! Every choice is read from the address. The rules that turn the address into a selection are kept
+//! here: the scope decision on chase-sets/chase-sets#10558 (item-detail Listings and Offers in
+//! canonical order) left them out of the API, as presentation.
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -44,8 +45,10 @@ use crate::{
     app::{Shared, marketplace_origin, url},
     auth::Session,
     buying::{self, ADDED, BuyNotice},
-    listing, saving, selling,
-    text::ItemMsg,
+    category_names::{self, CategoryName, NamedCategory},
+    clock::Clock,
+    listing, saving, search, selling,
+    text::{ItemMsg, Pilot},
     views, watching,
 };
 
@@ -562,6 +565,8 @@ pub type OptionMarkets = BTreeMap<String, BTreeMap<String, Option<OptionMarket>>
 #[derive(Serialize, ToJson)]
 pub struct ItemScreen {
     pub item: Item,
+    /// The item's categories, each told apart from others with its name when the page read them.
+    pub categories: Vec<CategoryName>,
     pub market: Market,
     pub picks: Picks,
     /// The product the options name, when they name one, or the chosen listing's or offer's.
@@ -735,6 +740,7 @@ impl ItemScreen {
             None => BTreeMap::new(),
         };
         ItemScreen {
+            categories: category_names::of_item(&item.categories, &[]),
             market: address.market,
             complete,
             product_id,
@@ -922,11 +928,12 @@ pub(crate) async fn page(
     let saved = first(saving::SAVED).and_then(|r| Receipt::from_param(Some(r)));
     let waited = config.platform.caller(&headers, config.proto, saved.as_ref());
     let saved_list = first(saving::SAVED_LIST).map_or("", String::as_str);
-    let (read, overlay, similar, save) = tokio::join!(
+    let (read, overlay, similar, save, categories) = tokio::join!(
         caller.item(&id),
         read_overlay(session, &caller, &id, &address),
         similar_items(&unwaited, &id),
-        saving::state_after(session, &unwaited, &waited, saved_list)
+        saving::state_after(session, &unwaited, &waited, saved_list),
+        search::category_names(&config)
     );
     let (item, behind) = match read {
         Ok(Some(item)) => (Some(item), false),
@@ -961,6 +968,39 @@ pub(crate) async fn page(
         .map(|receipt| BuyNotice::Added(buying::cart_href(receipt)))
         .or_else(|| first(watching::WATCHED).map(|receipt| BuyNotice::Watched(watching::alerts_href(receipt))))
         .or_else(|| saving::saved(|key| first(key).cloned(), &save).map(BuyNotice::Saved));
+    // What a guest left to finish with an account: their alert is created and the page says so at
+    // its own address; Add to List opens for the product they picked.
+    let (mut address, mut notice) = (address, notice);
+    if let Some(intent) = first(watching::CLAIM).filter(|intent| !intent.is_empty()) {
+        match watching::claim(req.t(), session, &unwaited, &headers, intent).await {
+            Ok(receipt) => {
+                let after = After { watched: Some(receipt), ..Default::default() };
+                return req.redirect(&url::Item { slug: &id, state: address.with_market(Market::Watch), after });
+            }
+            Err(why) => {
+                address = address.with_market(Market::Watch);
+                notice = Some(watching::unclaimed(why));
+            }
+        }
+    } else if let Some(returned) = saving::returned(session, &unwaited, &headers, &raw, "").await {
+        let (input, lost) = match returned {
+            saving::Returned::Added => {
+                return req.redirect(&url::Item { slug: &id, state: address, after: Default::default() });
+            }
+            saving::Returned::Waiting(kept) if kept.item == item.catalog_item_id => {
+                let options = kept.options;
+                address = Address { listing: None, offer: None, filtered: !options.is_empty(), options, ..address };
+                (kept.input, false)
+            }
+            // Nothing kept to finish: the dialog says so and opens for the product the address names.
+            saving::Returned::Waiting(_) | saving::Returned::Lost => (saving::SaveInput::blank(), true),
+        };
+        notice = Some(if lost {
+            BuyNotice::SaveRefused { message: req.t::<Pilot>().item_saved_lost().to_owned(), input }
+        } else {
+            BuyNotice::SaveOpen { input }
+        });
+    }
     let (terms, history) =
         tokio::join!(offer_terms(session, &caller, &item, &address), market_history(&unwaited, &item, &address));
     if !behind {
@@ -970,7 +1010,7 @@ pub(crate) async fn page(
     // The listing the address names was just published and the item's read is behind it.
     let listing_pending = address.listing.clone().filter(|_| behind && receipt.is_some());
     let behind = behind || setup == ListingSetup::Recovering;
-    let reads = PageReads { terms, matches, selected, behind, setup, listing_pending, similar, history, save };
+    let reads = PageReads { terms, matches, selected, behind, setup, listing_pending, similar, history, save, categories };
     render(&req, session, item, &address, notice.as_ref(), StatusCode::OK, reads)
 }
 
@@ -988,10 +1028,9 @@ pub(crate) async fn selected_evidence(caller: &Caller<'_>, item: &mut Item, addr
     }
 }
 
-/// The Sales tab's market history (`market-history-loader.ts`), when it is the tab shown: the
-/// product's market stats, then for each currency it has sold in, its sale prices over the
-/// address's range. Marketplace's panel fetches it after the page loads; the pilot reads it with
-/// the page, so the tab works without a script. Any read failing is the tab's error.
+/// The Sales tab's market history, when it is the tab shown: the product's market stats, then for
+/// each currency it has sold in, its sale prices over the address's range. It is read with the
+/// page, so the tab works without a script. Any read failing is the tab's error.
 async fn market_history(caller: &Caller<'_>, item: &Item, address: &Address) -> Option<History> {
     if address.book() != Book::Sales {
         return None;
@@ -1067,6 +1106,9 @@ pub struct PageReads {
     pub history: Option<History>,
     /// Add to List's state; a page that answers another form leaves it unread.
     pub save: saving::SaveState,
+    /// The marketplace's categories, to tell the item's from others with the same name; none for a
+    /// page that answers another form.
+    pub categories: Vec<NamedCategory>,
 }
 
 /// Whether a seller who may list can list now (marketplace's `ListingSetupLoadState`): their
@@ -1109,6 +1151,7 @@ pub async fn sell_reads(
         similar: Vec::new(),
         history: None,
         save: saving::SaveState::Unread,
+        categories: Vec::new(),
     }
 }
 
@@ -1313,6 +1356,7 @@ pub(crate) async fn live(
     Params(route): Params<url::ItemLive<'_>>,
     Form(raw): Form<Raw>,
 ) -> LiveResponse {
+    let clock = Clock::of_stream(&req);
     let id = route.id;
     let session = session.as_deref();
     let (t, viewing, address): (ItemMsg, _, _) = (req.t(), Viewing::of(session), Address::read(&raw));
@@ -1349,12 +1393,17 @@ pub(crate) async fn live(
                         }
                     }
                 };
-                let (history, (matches, selected)) = tokio::join!(market_history(&caller, &item, &address), overlay);
+                // Only the Details tab names the item's categories.
+                let categories =
+                    async { if address.book() == Book::Details { search::category_names(&config).await } else { Vec::new() } };
+                let (history, (matches, selected), categories) =
+                    tokio::join!(market_history(&caller, &item, &address), overlay, categories);
                 selected_evidence(&caller, &mut item, &address).await;
                 let slug = item.slug.clone().unwrap_or_else(|| item.catalog_item_id.clone());
                 let mut screen = viewing.screen(with_selected(item, selected), &address, &matches);
                 screen.history = history;
-                Some((cursor, change.sync, views::item_live_parts(t, &screen, &address, &slug)))
+                screen.categories = category_names::of_item(&screen.item.categories, &categories);
+                Some((cursor, change.sync, views::item_live_parts(clock, t, &screen, &address, &slug)))
             }
         })
         .filter_map(std::future::ready)
@@ -1374,6 +1423,7 @@ pub fn render(
     status: StatusCode,
     reads: PageReads,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let mut screen = Viewing::of(session).screen(with_selected(item, reads.selected), address, &reads.matches);
     screen.offer_terms = reads.terms;
     screen.listing_setup = reads.setup;
@@ -1383,6 +1433,7 @@ pub fn render(
     screen.similar = reads.similar;
     screen.history = reads.history;
     screen.save = reads.save;
+    screen.categories = category_names::of_item(&screen.item.categories, &reads.categories);
     let behind = reads.behind;
     let t: ItemMsg = req.t();
     let item = &screen.item;
@@ -1394,8 +1445,8 @@ pub fn render(
     // Social previews use the same Catalog-owned rendition as the page. Do not publish a
     // synthetic placeholder as if it were product imagery.
     let image = views::item_picture(item).map(|image| image.src);
-    let product = views::product_json_ld(item, &canonical);
-    let breadcrumb = views::breadcrumb_json_ld(t, item, &canonical);
+    let product = views::product_json_ld(item, &screen.categories, &canonical);
+    let breadcrumb = views::breadcrumb_json_ld(t, item, &screen.categories, &canonical);
     let og_title = title.as_str();
     let head = html! {
         <meta name="description" content={description}>
@@ -1418,7 +1469,7 @@ pub fn render(
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
-    let view = views::item_page(t, &screen, address, slug, notice);
+    let view = views::item_page(clock, t, &screen, address, slug, notice);
     req.screen_with_status(
         status,
         &screen,

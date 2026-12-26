@@ -530,14 +530,14 @@ describe("preview wildcard certificate CLI", () => {
     // The pinned action's auth path runs `doctl auth init -t <token>`, which
     // puts the token on a process command line; it must only install.
     expect(doctlAction).toHaveLength(1);
-    expect(doctlAction[0].with).toEqual({ no_auth: "true" });
+    expect(doctlAction[0].with).toEqual({ version: "2.19.0", no_auth: "true" });
     for (const step of steps) {
       expect(JSON.stringify(step.with ?? {})).not.toContain("secrets.");
       expect(step.run ?? "").not.toContain("secrets.");
       expect(step.run ?? "").not.toMatch(/doctl\s+auth\b|--access-token|\s-t\s/);
     }
     // Every later doctl use authenticates from DIGITALOCEAN_ACCESS_TOKEN env.
-    const doctlRuns = steps.filter((step) => /\bdoctl\s/.test(step.run ?? ""));
+    const doctlRuns = steps.filter((step) => /\bdoctl\s|use-staging-cluster\.sh/.test(step.run ?? ""));
     expect(doctlRuns.map((step) => step.name)).toEqual(["Configure staging Kubernetes context"]);
     for (const step of doctlRuns) {
       expect(step.env.DIGITALOCEAN_ACCESS_TOKEN).toBe("${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");

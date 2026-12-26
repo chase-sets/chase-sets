@@ -46,6 +46,7 @@ const eventTypes = [
   "inventory.hold.extended",
   "inventory.hold.released",
   "inventory.hold.expired",
+  "inventory.hold.consumed",
 ];
 const roles = [
   "pricing_inventory_input_source_reader",
@@ -455,7 +456,8 @@ it.skipIf(!config)(
         // cost or occurrence (an unknown lot). itm_c records an explicit
         // unknown occurrence and an import-supplied adjustment. Holds are
         // placed, converted, extended, released and expired; one release
-        // arrives before its placement. Two external sales (one for an item
+        // arrives before its placement. One ends as its unit ships and leaves
+        // itm_b's total, which adds no lot. Two external sales (one for an item
         // Pricing never saw, binding no catalog item) and an offline sale under
         // a different audit account. Another Inventory type passes by.
         await created("itm_a", {
@@ -483,6 +485,9 @@ it.skipIf(!config)(
         });
         await externalSale("s2", "itm_unknown", { unitPriceAmount: null, currencyCode: undefined });
         await offlineSale("itm_b", {}, "acc_offline");
+        await placed("h4", "itm_b");
+        await adjusted("itm_b", -1, { reasonCode: "sale-consumed" });
+        await holdEvent("h4", "consumed", { consumedAt: "2026-12-04T00:00:00Z" });
         await appendTo(item("itm_a"), "inventory.item.renamed", { itemId: "itm_a" });
         note("a", await probe());
         await ts();
@@ -616,18 +621,18 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type filter passes over one fact.
-        "a=applied 18 17",
+        "a=applied 21 20",
         "b-incumbent=1",
-        "b-native=applied 20 1",
+        "b-native=applied 23 1",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 20 0",
+        "f-after=applied 23 0",
         "g-steps=reset,completed",
-        "g-after=applied 20 0",
+        "g-after=applied 23 0",
         // Eight throws and rejections, the adjustment q1 defers and itm_a's adjustment.
-        "d=applied 30 10",
+        "d=applied 33 10",
         'd-blocked=[["inventory.hold-q7",0],["inventory.item-q1",1],["inventory.item-q2",0],["inventory.item-q3",0],["inventory.item-q4",0],["inventory.item-q5",0],["inventory.item-q6",0],["inventory.item-q8",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",

@@ -6,6 +6,7 @@ import {
   type PgQueryable,
 } from "@chase-sets/event-core-postgres";
 import type { BulkLifecycleRow } from "../../../support/runtime-support/bulk-lifecycle";
+import { catalogFilteredIdsSql } from "../../../support/runtime-support/filtered-ids";
 import { catalogIsoUtcListSql } from "../../../support/runtime-support/iso-utc-timestamp";
 
 export type FieldRow = Readonly<{
@@ -31,7 +32,7 @@ export type FieldListParams = ListParams &
     sortable?: string;
   }>;
 
-export async function listFields(db: PgQueryable, params: FieldListParams = {}): Promise<ListResult<FieldRow>> {
+function fieldListQuery(params: FieldListParams) {
   const extraConditions: string[] = [];
   const extraValues: unknown[] = [];
 
@@ -46,7 +47,11 @@ export async function listFields(db: PgQueryable, params: FieldListParams = {}):
     }
   }
 
-  const query = buildFilteredQuery("catalog_fields", params, ["key", "name"], "key ASC", extraConditions, extraValues);
+  return buildFilteredQuery("catalog_fields", params, ["key", "name"], "key ASC", extraConditions, extraValues);
+}
+
+export async function listFields(db: PgQueryable, params: FieldListParams = {}): Promise<ListResult<FieldRow>> {
+  const query = fieldListQuery(params);
   return executeListQuery<FieldRow>(
     db,
     query.countSql,
@@ -57,8 +62,12 @@ export async function listFields(db: PgQueryable, params: FieldListParams = {}):
 }
 
 export async function listFieldIds(db: PgQueryable, params: FieldListParams = {}): Promise<string[]> {
-  const result = await listFields(db, { ...params, limit: undefined, offset: undefined });
-  return result.items.map((row) => row.field_id);
+  const query = fieldListQuery(params);
+  const result = await db.query<Pick<FieldRow, "field_id">>(
+    catalogFilteredIdsSql(query.listSql, "field_id"),
+    query.countValues,
+  );
+  return result.rows.map((row) => row.field_id);
 }
 
 export async function listFieldBulkRows(db: PgQueryable, fieldIds: readonly string[]): Promise<BulkLifecycleRow[]> {
