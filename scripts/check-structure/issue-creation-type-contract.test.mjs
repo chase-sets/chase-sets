@@ -134,7 +134,7 @@ const reviewedSiteContexts = {
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
-  "scripts/registry-cleanup-workflow.mjs": "fd1209b376e7d650856690bfa7cb78659ef489b1ede941352ba2dbbfdec42aba",
+  "scripts/registry-cleanup-workflow.mjs": "e2bb24b2f7104f538a37cdfad6e20e7888ecbfccb68e2f8eeb481ad5ba4ec167",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
   "scripts/release-health-delivery-health.mjs": "de432bacabc40e3bc527ffb8e29fadaf528154d9a4cf8cae8fbf2500f7d4b9eb",
   "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
