@@ -103,7 +103,7 @@ function orderToUcpOrder(row: UcpOrderRow, perspective: "purchase" | "sale") {
         extensions: {
           chase_sets: {
             listing_id: line.listing_id,
-            // Which stock the sale takes is the seller's to read.
+            // Part of the sale's view only.
             ...(perspective === "sale" && "inventory_item_id" in line
               ? { inventory_item_id: line.inventory_item_id }
               : {}),

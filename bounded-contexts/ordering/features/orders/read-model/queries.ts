@@ -166,7 +166,7 @@ export type OrderingPurchaseListRow = Omit<OrderingOrderListRow, (typeof sellerO
 
 export type OrderingPurchaseLineRow = Omit<OrderingOrderLineRow, SellerOrderLineField>;
 
-/** The order's money as its buyer reads it: whether the seller's earnings are held is the seller's to read. */
+/** The order's refunds and support cases as its buyer reads them. */
 export type OrderingPurchaseMoneyTimeline = Omit<OrderingOrderMoneyTimeline, "support_cases"> &
   Readonly<{ support_cases: readonly Omit<OrderingOrderSupportMoneyRow, "active_hold" | "released_at">[] }>;
 
