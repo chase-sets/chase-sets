@@ -224,7 +224,7 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a Sell
             </div>
         </header>
         <div class={Notices}>
-            if !screen.account {
+            if !screen.account && !screen.lines.is_empty() {
                 <div class={Callout::INFO}>
                     <p class={Strong}>{t.page_account_gate_title()}</p>
                     <p>{t.page_account_gate_description()}</p>
