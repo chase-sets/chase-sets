@@ -687,7 +687,7 @@ it.skipIf(!config)(
         await listed("A", "A1", "A2");
         await listed("B", "B1");
         await listed("C", "C1");
-        for (const label of ["D", "E", "F", "G", "U", "V"]) await listed(label, label);
+        for (const label of ["D", "E", "F", "G", "N", "Q"]) await listed(label, label);
         const first = await asked("A1", "created", { listingId: "lst_A1" });
         await asked("A2", "price-updated", { priceAmount: "9.00" });
         await asked("B2", "created", { listingId: "lst_B1" });
@@ -697,8 +697,8 @@ it.skipIf(!config)(
         await asked("D", "quantity-cap-updated", { quantityCap: 2 });
         await asked("E", "published");
         await asked("F", "paused");
-        await asked("U", "auto-unlisted");
-        await asked("V", "operator-unlisted", { reason: "counterfeit" });
+        await asked("N", "auto-unlisted");
+        await asked("Q", "operator-unlisted", { reason: "counterfeit" });
         await asked("G", "withdrawn");
         await asked("G", "photos-added", { evidence: [] });
         const moved = await estimated("A");
@@ -1119,7 +1119,7 @@ it.skipIf(!config)(
 const RECEIPTS = [
   "empty=applied 0:0:0 0:0:0",
   "a=applied 13:12:0 1004:4:0",
-  'a-rounds=[["A",30],["B",30],["C",30],["D",30],["E",30],["F",30],["G",30],["U",30],["V",30]]',
+  'a-rounds=[["A",30],["B",30],["C",30],["D",30],["E",30],["F",30],["G",30],["N",30],["Q",30]]',
   'a-outputs=["[]"]',
   "b-incumbent=2",
   "b-native=applied 15:1:0 1006:1:0",
