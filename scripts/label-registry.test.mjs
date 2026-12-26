@@ -121,13 +121,13 @@ function discoverLabelCharter() {
 }
 
 describe("canonical label registry schema and partition", () => {
-  it("records only the 48 canonical labels as one valid total partition", () => {
-    expect(LABEL_REGISTRY).toHaveLength(48);
-    expect(new Set(LABEL_REGISTRY.map((entry) => entry.name)).size).toBe(48);
+  it("records only the 50 canonical labels as one valid total partition", () => {
+    expect(LABEL_REGISTRY).toHaveLength(50);
+    expect(new Set(LABEL_REGISTRY.map((entry) => entry.name)).size).toBe(50);
     expect(validateLabelRegistry()).toEqual([]);
     expect(LABEL_STATUSES).toEqual(["canonical"]);
     expect(LABEL_REGISTRY.every((entry) => entry.status === "canonical")).toBe(true);
-    expect(LABEL_REGISTRY.filter((entry) => entry.status === "canonical")).toHaveLength(48);
+    expect(LABEL_REGISTRY.filter((entry) => entry.status === "canonical")).toHaveLength(50);
     expect(LABEL_REGISTRY.some((entry) => BANNED_LABEL_PREFIXES.some((prefix) => entry.name.startsWith(prefix)))).toBe(
       false,
     );
@@ -431,6 +431,7 @@ describe("scheduled enforcing audit boundary", () => {
     expect(Object.keys(workflow.jobs)).toEqual(["audit-labels"]);
     expect(workflow.permissions).toEqual({ contents: "read" });
     expect(audit.permissions).toEqual({ contents: "read", issues: "read" });
+    expect(steps.find(({ uses }) => uses?.startsWith("actions/checkout@")).with?.ref).toBeUndefined();
     expect(steps.filter((step) => step.run)).toEqual([auditStep]);
     expect(auditStep.run.trim()).toBe("node ./scripts/label-registry.mjs");
     expect(auditStep["continue-on-error"]).toBeUndefined();
