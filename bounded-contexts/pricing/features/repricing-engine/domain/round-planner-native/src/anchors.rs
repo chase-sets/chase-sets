@@ -7,7 +7,8 @@ use crate::{
     curve::ForecastStatus,
     goals::{Goal, GoalUnavailable},
     input::{Anchor, Ask, PricingMode, Strata},
-    market::{InputState, Quote, without_outliers},
+    last_sold::{CountedSale, LastSold},
+    market::{InputState, without_outliers},
     matching::Matched,
     money::{self, exact_percent_of},
     portfolio::Assignment,
@@ -23,6 +24,9 @@ pub struct AnchorTrace {
     pub contributing_listing_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<GoalTrace>,
+    /// The sales a last sold price is the middle one of, newest first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sales: Option<Vec<CountedSale>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -82,9 +86,9 @@ pub(crate) struct Found {
 }
 
 /// Why an anchor did not resolve.
-struct Missing {
-    state: InputState,
-    reason: Option<&'static str>,
+pub(crate) struct Missing {
+    pub state: InputState,
+    pub reason: Option<&'static str>,
 }
 
 impl From<InputState> for Missing {
@@ -176,20 +180,29 @@ impl Matched<'_> {
                 stratum,
                 contributing_listing_count,
                 goal: None,
+                sales: None,
             },
             band_binding: false,
             goal: None,
         };
-        let quoted =
-            |quote: Option<Quote>, stratum| match (quote, market.anchor_state(quote, currency)) {
-                (Some(quote), InputState::Present) => {
-                    Ok(found(quote.amount.to_owned(), stratum, 0))
-                }
-                (_, state) => Err(state.into()),
-            };
         Ok(match anchor {
-            Anchor::MarketEstimate => quoted(market.estimate, Stratum::MarketEstimate),
-            Anchor::LastSold => quoted(market.last_sold, Stratum::LastSold),
+            Anchor::MarketEstimate => {
+                let quote = market.estimate;
+                match (quote, market.anchor_state(quote, currency)) {
+                    (Some(quote), InputState::Present) => {
+                        Ok(found(quote.amount.to_owned(), Stratum::MarketEstimate, 0))
+                    }
+                    (_, state) => Err(state.into()),
+                }
+            }
+            Anchor::LastSold => {
+                let seller = &subject.listing.seller_account_id;
+                LastSold::resolve(market.recent_sales, seller, currency)?.map(|sold| {
+                    let mut found = found(sold.amount, Stratum::LastSold, 0);
+                    found.trace.sales = Some(sold.sales);
+                    found
+                })
+            }
             Anchor::LowestCompetingAsk {
                 strata: Some(Strata::Any),
                 band,

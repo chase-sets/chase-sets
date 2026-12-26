@@ -2,6 +2,7 @@ use crate::{LIMIT, clearance, expire, mature};
 pub use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
     job::{JobPass, Schedule},
+    sweeps::Done,
 };
 use chase_sets_projection_runner::{
     Fact,
@@ -9,6 +10,7 @@ use chase_sets_projection_runner::{
         Handler,
         append::now,
         job::{Job, Write, run_job_fenced},
+        sweeps::Failed,
     },
 };
 use chase_sets_settlement_clearance_window::POLICY_KEY;
@@ -19,8 +21,11 @@ use chase_sets_settlement_fulfillment_source_runner::{
 };
 use serde_json::Value;
 use std::num::NonZeroU32;
+use std::sync::{OnceLock, atomic::AtomicU32};
 use std::time::Duration;
 
+pub(crate) mod holds;
+pub use holds::FURTHER;
 pub(crate) mod linkage;
 pub use linkage::{AccountLinkage, run_account_linkage};
 
@@ -162,14 +167,40 @@ pub async fn run_spend_holds(
     run_job_fenced(&SpendHolds, interval_ms, target, control, owner).await
 }
 
-/// One leased pass of `settlement.seller-funds-release`.
+/// The passes in a row, of this process, that `holds::reasons` kept from releasing.
+static HELD: AtomicU32 = AtomicU32::new(0);
+
+/// One leased pass of `settlement.seller-funds-release`. The host must have
+/// named the contexts in `FURTHER`.
+///
+/// One that has to wait for the support hold projection releases nothing. Its
+/// `due` counts the reasons, and from the third such pass in a row it names them
+/// as failed items.
 pub async fn run_seller_funds(
     interval_ms: i32,
     target: Endpoint<'_>,
     control: Endpoint<'_>,
     owner: &str,
-) -> Result<JobPass, Error> {
-    run_job_fenced(&SellerFunds, interval_ms, target, control, owner).await
+) -> Result<Done, Error> {
+    let job = SellerFunds::default();
+    let pass = run_job_fenced(&job, interval_ms, target, control, owner).await;
+    // Unset when the pass did not get as far as asking.
+    let Some(reasons) = job.held.into_inner() else {
+        return Ok(pass?.into());
+    };
+    let failed = holds::named(&HELD, &reasons);
+    let pass = match pass? {
+        JobPass::Ran { .. } if !reasons.is_empty() => JobPass::Ran {
+            due: reasons.len() as u64,
+            ran: 0,
+            acted: 0,
+        },
+        pass => pass,
+    };
+    Ok(Done {
+        failed,
+        ..pass.into()
+    })
 }
 
 /// A hold or a ledger entry that is due, and the wallet it is in.
@@ -207,12 +238,22 @@ impl Job for SpendHolds {
 }
 
 /// Public so the host's registry reads its schedule.
-pub struct SellerFunds;
+#[derive(Default)]
+pub struct SellerFunds {
+    /// Why this pass releases nothing, once it has asked; none when it may.
+    held: OnceLock<Vec<Failed>>,
+}
 impl Job for SellerFunds {
     const SCHEDULE: Schedule = schedule("settlement.seller-funds-release");
     type Item = Due;
 
     async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Due>, Error> {
+        let reasons = holds::reasons(handler).await?;
+        let held = !reasons.is_empty();
+        self.held.set(reasons).map_err(|_| Error::State)?;
+        if held {
+            return Ok(Vec::new());
+        }
         let now = now()?;
         let statement = handler.prepare(POLICY).await?;
         let documents = handler.query(&statement, &[&POLICY_KEY, &now]).await?;

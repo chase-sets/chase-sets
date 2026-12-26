@@ -26,6 +26,8 @@ export type GeneratedRound = Readonly<{
 const DAY = 86_400_000;
 const LARGEST_CENTS = 999_999_999_999;
 const categories = ["cat_a", "cat_b", "cat_c"];
+/** Who trades a product: the sellers of its rounds, and others. */
+const traders = ["acc_a", "acc_b", "acc_c", "acc_d", "acc_e", "acc_f", "acc_g"];
 /** Ids whose order by UTF-16 code unit differs from their order by code point, or by letter. */
 const idPrefixes = ["lst_", "lst_", "lst_", "LST_", "lst-", "lst_\u{1f0a1}", "lst_\uff21"];
 
@@ -48,7 +50,7 @@ const defects = [
   "overflow",
   "repeated-listing",
   "rules",
-  "sold-at",
+  "sale-amount",
 ] as const;
 
 const money = (cents: number): string => (Math.min(LARGEST_CENTS, Math.max(0, Math.round(cents))) / 100).toFixed(2);
@@ -185,6 +187,21 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
       samples: samples(),
       ...(chance(0.8) ? { observations, observedSamples: samples() } : {}),
     };
+  };
+
+  const recentSales = (): RepricingRoundInputs["recentSales"] => {
+    let soldAt = now;
+    return many(pick([0, int(1, 4), int(3, 8), int(8, 30)]), () => {
+      soldAt -= chance(0.1) ? 0 : between(0, 4) * DAY;
+      const [sellerAccountId, buyerAccountId] = shuffled(traders);
+      return {
+        amount: defect === "sale-amount" ? "-1.00" : money(core * between(0.7, 1.4)),
+        currencyCode: chance(0.93) ? "USD" : pick([null, "EUR"]),
+        soldAt: new Date(soldAt).toISOString(),
+        sellerAccountId: sellerAccountId!,
+        buyerAccountId: buyerAccountId!,
+      };
+    });
   };
 
   const goalAnchor = (): RepricingAnchor => {
@@ -388,13 +405,7 @@ export function generateRound(seed: number, at?: number): GeneratedRound {
             freshUntil: fresh(),
           }
         : null,
-      lastSold: chance(0.7)
-        ? {
-            amount: money(core * between(0.7, 1.4)),
-            currencyCode: chance(0.9) ? "USD" : pick([null, "EUR"]),
-            soldAt: defect === "sold-at" ? "" : stamp(now - between(0, 45) * DAY),
-          }
-        : null,
+      recentSales: recentSales(),
       demandCurve: chance(0.93) ? curve() : null,
       sellerMarketCurves: Object.fromEntries(
         listings.filter(() => chance(0.12)).map(({ listingId }) => [listingId, curve()] as const),

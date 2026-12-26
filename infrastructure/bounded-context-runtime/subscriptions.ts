@@ -50,6 +50,7 @@ import {
   createDbProjectionCascadeController,
   deleteSubscriptionCheckpoint,
   deriveSubscriptionReplayState,
+  estimateApplicableLag,
   hasProjectionAppliedEvent,
   isGlobalPositionGreater,
   loadProjectionBlockedStream,
@@ -102,6 +103,13 @@ export type ContextSubscriptionStatus = Readonly<{
   blockedStreamCount: number;
   poisonEventCount: number;
   updatedAt: string;
+}>;
+
+/** What a subscription has not applied, read from its databases and not from this process's own runs. */
+export type SubscriptionBacklog = Readonly<{
+  blockedStreamCount: number;
+  /** Events of the subscription's own types after its checkpoint. Null when the source could not be read. */
+  unappliedEventCount: string | null;
 }>;
 
 export type ProjectionBlockedStreamDetails = Readonly<{
@@ -203,6 +211,8 @@ export type ContextSubscriptionRunner = Readonly<{
   refreshStatus: () => Promise<ContextSubscriptionStatus>;
   /** A recent source head shared by every subscription of the source; see readSharedSourceHeadGlobalPosition. */
   readSharedSourceHead?: () => Promise<GlobalPosition>;
+  /** Unlike refreshStatus, counts only events this subscription handles, so other traffic never reads as backlog. */
+  readBacklog?: () => Promise<SubscriptionBacklog>;
   areReceiptEventsApplied?: (eventIds: readonly string[]) => Promise<boolean>;
   readReceiptApplicationOutputs?: (eventIds: readonly string[]) => Promise<SubscriptionReceiptApplicationOutputs>;
   readOutputApplicationStatus?: (positions: readonly string[]) => Promise<SubscriptionOutputApplicationStatus>;
@@ -821,6 +831,18 @@ export function createSubscriptionRunner(
       ),
     getStatus: () => ({ ...status }),
     readSharedSourceHead: () => readSharedSourceHeadGlobalPosition(sourcePool),
+    readBacklog: async () => {
+      // The checkpoint is read first: progress made during these reads can only overstate the backlog.
+      const { checkpoint, recoveryRequired } = await loadSubscriptionCheckpointRecoveryState(targetPool, checkpointKey);
+      const { blockedStreamCount } = await loadProjectionErrorSummary(targetPool, checkpointKey);
+      const unappliedEventCount = await estimateApplicableLag(
+        sourcePool,
+        recoveryRequired ? ZERO_GLOBAL_POSITION : (checkpoint ?? ZERO_GLOBAL_POSITION),
+        subscriptionEventTypes,
+        subscription.streamPrefixes,
+      );
+      return { blockedStreamCount, unappliedEventCount };
+    },
     refreshStatus: async () => {
       const recoveryState = await loadSubscriptionCheckpointRecoveryState(targetPool, checkpointKey);
       const storedCheckpoint = recoveryState.recoveryRequired ? null : recoveryState.checkpoint;

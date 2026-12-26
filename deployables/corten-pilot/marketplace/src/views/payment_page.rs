@@ -157,7 +157,6 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
     let (title, says) = heading(t, screen);
     let total = money(t, &payment.amount, &payment.currency_code);
     let closed = matches!(payment.status.as_str(), "failed" | "cancelled");
-    let deadline = if screen.awaits_buyer() { screen.deadline() } else { None };
     let watching = screen.watch.as_ref().map(crate::payment::Watching::route);
     let retry = url::BuyerPaymentNew { place: crate::payment_start::StartPlace::of(&payment.order_ids) };
     html! {
@@ -210,7 +209,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                             <p><a class={primary()} href={&retry}>{t.retry_payment()}</a></p>
                         }
                     }
-                    if let Some(deadline) = deadline {
+                    if let Some(deadline) = &screen.deadline {
                         <div class={Callout::INFO} role="status">
                             <p>{t.payment_deadline_description(&clock.moment(deadline))}</p>
                         </div>

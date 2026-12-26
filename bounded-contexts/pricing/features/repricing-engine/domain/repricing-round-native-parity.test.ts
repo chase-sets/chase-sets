@@ -118,6 +118,7 @@ const outcomes = [
   ...every<NonNullable<RepricingExhaustedAnchor["reason"]>>("exhausted by", {
     "economics-unavailable": true,
     "goal-retired": true,
+    "too-few-sales": true,
     "curve-feature-missing:buyerArrivalIntervalDays": true,
     "curve-feature-missing:storeWinShare": true,
     "curve-feature-missing:medianSellDays": true,
@@ -147,7 +148,6 @@ const outcomes = [
   // The start of each message a round is refused with.
   "thrown A portfolio lists each listing once; repeated: ",
   "thrown Cannot read properties of undefined (reading 'minPercentOfGround')",
-  "thrown Invalid time value",
   "thrown Missing market evidence floor percentage.",
   "thrown Money amount must be a non-negative decimal at or below ",
   "thrown Money cents must be between 0 and ",
@@ -273,7 +273,7 @@ describe.skipIf(!binary)("the native repricing round planner", () => {
         ...generated.round,
         competingAsks: [],
         marketEstimate: { amount: "1.00", currencyCode: "USD", freshUntil: capturedAt },
-        lastSold: null,
+        recentSales: [],
         demandCurve: null,
         sellerMarketCurves: {},
         listings: floors.map(([marginPercent]) => ({
