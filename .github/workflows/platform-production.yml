@@ -747,72 +747,19 @@ jobs:
         id: release_image
         env:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/release-health
-          release_commit="${{ needs.resolve-release.outputs.release_commit }}"
-          registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]' || true)"
-          if [[ "$STAGING_RECOVERY_ONLY" = true && "$registry_name" != "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" ]]; then
-            echo "Staging-only recovery requires the existing release registry." >&2
-            exit 1
-          fi
-          if [ -z "$registry_name" ]; then
-            echo "DigitalOcean registry is absent; create-only fallback is not a registry image write and remains covered by the writer census."
-            doctl registry create "$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK" --region nyc3
-            registry_name="$DIGITALOCEAN_CONTAINER_REGISTRY_FALLBACK"
-          fi
-
-          doctl registry login --expiry-seconds 3600 --read-only="$STAGING_RECOVERY_ONLY"
-          image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${release_commit}"
-          echo "image=${image}" >> "$GITHUB_OUTPUT"
-          if docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
-            echo "Release image ${image} already exists; skipping rebuild."
-            echo "built=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$STAGING_RECOVERY_ONLY" = true ]; then
-            echo "Staging-only recovery cannot rebuild or promote a missing release image." >&2
-            exit 1
-          fi
-
-          release_tree="$(git rev-parse 'HEAD^{tree}')"
-          tree_image="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:tree-${release_tree}"
-          if docker buildx imagetools inspect "$tree_image" >/dev/null 2>&1; then
-            tree_digest="$(docker buildx imagetools inspect "$tree_image" --format '{{.Manifest.Digest}}')"
-            node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable \
-              --registry="$registry_name" \
-              --out=artifacts/release-health/registry-gc-gate.json
-            docker buildx imagetools create --tag "$image" "$tree_image"
-            release_digest="$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')"
-            if [ "$release_digest" != "$tree_digest" ]; then
-              echo "Promoted release image digest ${release_digest} did not match merge-queue tree image digest ${tree_digest}." >&2
-              exit 1
-            fi
-            echo "Promoted merge-queue validated image ${tree_image}@${tree_digest} to ${image}@${release_digest}; skipping rebuild and boot smoke."
-            echo "built=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Reuse the native host from the nearest earlier release: its image carries inline cache
-          # metadata, so this needs no cache storage. Without one, everything builds from cold.
-          cache_from=()
-          for commit in $(git rev-list --first-parent --skip=1 --max-count=12 HEAD); do
-            previous_image="${image%:*}:${commit}"
-            if docker buildx imagetools inspect "$previous_image" >/dev/null 2>&1; then
-              cache_from=(--cache-from "type=registry,ref=${previous_image}")
-              break
-            fi
-          done
-          echo "Build cache source: ${cache_from[*]:-none}"
-          docker buildx build \
-            --pull \
-            "${cache_from[@]}" \
-            --cache-to type=inline \
-            --load \
-            --tag "$image" \
-            .
-          echo "built=true" >> "$GITHUB_OUTPUT"
+          # A recovery can build a release older than this script, so it comes from the workflow's commit. The shallow
+          # checkout may lack that commit. When it has it, fetching again would cut the history the cache lookup needs.
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
+            || git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          builder="$RUNNER_TEMP/release-image"
+          mkdir -p "$builder"
+          git archive "$GITHUB_SHA" scripts/build-release-image.mjs | tar -x -C "$builder"
+          cd "$builder"
+          node scripts/build-release-image.mjs "$GITHUB_WORKSPACE"
 
       - name: Boot smoke release image
         if: steps.release_image.outputs.built == 'true'
