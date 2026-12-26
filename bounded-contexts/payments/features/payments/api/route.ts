@@ -368,6 +368,7 @@ function savedCheckoutSetupSessionSnapshot(
   };
 }
 
+/** What a buyer reads about an order they are paying for. The seller's fees, terms and payout are not theirs. */
 function accountOrderInputSnapshot(order: AccountOrderInputForApi) {
   return {
     order_id: order.order_id,
@@ -377,19 +378,12 @@ function accountOrderInputSnapshot(order: AccountOrderInputForApi) {
     seller_account_id: order.seller_account_id,
     sales_tax_amount: order.sales_tax_amount,
     total_amount: order.total_amount,
-    marketplace_sales_fee_amount: order.marketplace_sales_fee_amount,
     marketplace_checkout_fee_amount: order.marketplace_checkout_fee_amount,
-    seller_net_amount: order.seller_net_amount,
-    seller_item_net_amount: order.seller_item_net_amount,
-    shipping_allowance_amount: order.shipping_allowance_amount,
     shipping_overage_amount: order.shipping_overage_amount,
-    seller_shipping_payout_amount: order.seller_shipping_payout_amount,
-    seller_payout_amount: order.seller_payout_amount,
-    shipping_allowance_percentage_bps: order.shipping_allowance_percentage_bps,
-    terms_schedule_id: order.terms_schedule_id,
-    terms_agreement_id: order.terms_agreement_id,
-    terms_resolved_at: order.terms_resolved_at,
     status: order.status,
+    pending_payment_at: order.pending_payment_at,
+    payment_deadline_at: order.payment_deadline_at,
+    payment_deadline_policy: order.payment_deadline_policy,
     listing_evidence: order.listing_evidence,
   };
 }

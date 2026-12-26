@@ -304,6 +304,11 @@ function createServices(): PaymentServices {
         terms_agreement_id: null,
         terms_resolved_at: "2026-04-29T00:00:00.000Z",
         status: "pending-payment",
+        shipping_destination_snapshot: null,
+        pending_payment_at: "2026-04-29T00:00:00.000Z",
+        payment_deadline_at: "2026-04-30T00:00:00.000Z",
+        payment_deadline_policy: "standard",
+        listing_evidence: [],
       },
     ]),
     getCheckoutRecoveryOptions: vi.fn(async () => ({
@@ -1362,15 +1367,23 @@ describe("payments routes", () => {
     const response = await app.fetch(new Request("http://payments.test/account/order-inputs?orderIds=ord_1"));
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
+    await expect(response.json()).resolves.toEqual({
       orders: [
         {
           order_id: "ord_1",
+          buyer_account_id: "acc_buyer",
           buyer_email: "buyer@example.com",
+          shipping_destination_snapshot: null,
+          seller_account_id: "acc_seller",
           sales_tax_amount: "0.00",
           total_amount: "24.99",
-          seller_payout_amount: "24.49",
+          marketplace_checkout_fee_amount: "0.50",
+          shipping_overage_amount: "3.99",
           status: "pending-payment",
+          pending_payment_at: "2026-04-29T00:00:00.000Z",
+          payment_deadline_at: "2026-04-30T00:00:00.000Z",
+          payment_deadline_policy: "standard",
+          listing_evidence: [],
         },
       ],
     });

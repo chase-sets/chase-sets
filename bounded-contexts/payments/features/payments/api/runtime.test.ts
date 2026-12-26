@@ -2300,6 +2300,33 @@ describe("payment runtime", () => {
     expect(processorGateway.createPaymentSession).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("gives a buyer only the buyer's side of a Payment (status read: %s)", async (readStatus) => {
+    const recorded = {
+      ...existingPaymentRow(),
+      processor_client_secret: null,
+      processor_status: "requires_action",
+      three_d_secure_request: "any",
+      three_d_secure_reason_codes: ["manual-payout-review"],
+    };
+    const services = createPaymentRuntime({
+      eventStore: createUnusedEventStore(),
+      checkpointStore: createCheckpointStore(),
+      db: {
+        query: vi.fn(async (sql: string) => ({ rows: sql.includes("payments_payment_pages") ? [recorded] : [] })),
+      } as never,
+      processorGateway: { ...createProcessorGateway(), retrievePaymentResult: vi.fn(async () => null) } as never,
+    });
+
+    const payment = await services.getAccountPayment("pay_existing", "acc_buyer", readStatus);
+
+    expect(payment).toMatchObject({ amount: "24.99", marketplace_checkout_fee_amount: "0.50" });
+    expect(
+      Object.keys(payment ?? {}).filter((key) =>
+        /^(seller_|marketplace_sales_fee|three_d_secure|liability_)/.test(key),
+      ),
+    ).toEqual([]);
+  });
+
   const checkoutSource = { sourceContext: "checkout", sourceReferenceId: "chk_1" };
   it.each([
     ["checkout-sourced", checkoutSource, checkoutSource],

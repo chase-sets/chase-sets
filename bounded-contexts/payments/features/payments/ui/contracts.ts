@@ -18,26 +18,11 @@ export const paymentsPaymentDetailSchema = z.looseObject({
   amount: z.string(),
   balance_credit_amount: z.string(),
   processor_amount: z.string(),
-  marketplace_sales_fee_amount: z.string(),
   marketplace_checkout_fee_amount: z.string(),
   marketplace_checkout_fee_policy_version: z.string().nullable(),
   marketplace_checkout_fee_quote_fingerprint: z.string().nullable(),
   payment_method_category: z.string().nullable(),
   saved_checkout_instrument_id: z.string().nullable(),
-  seller_net_amount: z.string(),
-  seller_payout_amount: z.string(),
-  seller_payouts: z
-    .array(
-      z.looseObject({
-        orderId: z.string(),
-        sellerAccountId: z.string(),
-        sellerItemNetAmount: z.string(),
-        shippingAllowanceAmount: z.string(),
-        sellerShippingPayoutAmount: z.string(),
-        sellerPayoutAmount: z.string(),
-      }),
-    )
-    .readonly(),
   currency_code: z.string(),
   processor_name: z.string(),
   processor_payment_kind: z.enum(["checkout-session", "payment-intent", "balance-credit"]).nullable(),
@@ -124,18 +109,8 @@ export interface PaymentsAccountOrderInput {
   seller_account_id: string;
   sales_tax_amount: string;
   total_amount: string;
-  marketplace_sales_fee_amount: string;
   marketplace_checkout_fee_amount: string;
-  seller_net_amount: string;
-  seller_item_net_amount: string;
-  shipping_allowance_amount: string;
   shipping_overage_amount: string;
-  seller_shipping_payout_amount: string;
-  seller_payout_amount: string;
-  shipping_allowance_percentage_bps: number;
-  terms_schedule_id: string | null;
-  terms_agreement_id: string | null;
-  terms_resolved_at: string;
   status: string;
   pending_payment_at: string | null;
   payment_deadline_at: string | null;
