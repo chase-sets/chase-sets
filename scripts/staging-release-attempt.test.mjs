@@ -158,6 +158,7 @@ describe("the staging release health step", () => {
           RELEASE_HEALTH_OUT: step.env.RELEASE_HEALTH_OUT,
           DEPLOYMENT_REQUIRED: "true",
           PRODUCTION_RESULT: step.env.PRODUCTION_RESULT,
+          RELEASE_ATTEMPT_WORKFLOW_URL: step.env.RELEASE_ATTEMPT_WORKFLOW_URL,
           ...superseded,
           ...env,
         },
@@ -165,11 +166,19 @@ describe("the staging release health step", () => {
     const { status, stderr } = run();
     expect(status, stderr).toBe(0);
     const record = JSON.parse(readFileSync(join(workspace, step.env.RELEASE_HEALTH_OUT), "utf8"));
-    expect(record.attempt).toMatchObject({ result: "skipped", phase: "queue", supersededByCommit: newer });
+    expect(record.attempt).toMatchObject({
+      result: "skipped",
+      phase: "queue",
+      supersededByCommit: newer,
+      workflowUrl:
+        "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}",
+    });
 
     // The writer's refusal has to fail the step.
     expect(run({ RELEASE_COMMIT: "main" }).status).toBe(1);
     writeFileSync(join(workspace, "scripts/release-health.mjs"), "process.exitCode = 7;");
     expect(run().status).toBe(7);
+    writeFileSync(join(workspace, "scripts/release-health.mjs"), 'process.kill(process.pid, "SIGKILL");');
+    expect(run().status).toBe(1);
   });
 });

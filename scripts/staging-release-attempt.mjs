@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Records a release that did not reach staging: names what stopped it, then lets the release's own release-health.mjs
+// Records a release that did not complete staging: names what stopped it, then lets the release's own release-health.mjs
 // write the record. It imports only Node built-ins because Platform Deploy extracts this one file from the workflow's
 // commit; the release in the workspace can be older.
 import { spawnSync } from "node:child_process";
