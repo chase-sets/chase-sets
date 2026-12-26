@@ -670,7 +670,7 @@ describe("run e2e suite", () => {
     // Both Channels ownership keys must independently select the Corten marketplace
     // job, so deleting either one fails here instead of silently selecting nothing.
     for (const file of [
-      "bounded-contexts/channels/features/connections/ui/connection-pages.tsx",
+      "bounded-contexts/channels/features/listing-composition/ui/localization/locales/en.ts",
       "bounded-contexts/channels/routes/marketplace/account-channels.tsx",
       "bounded-contexts/channels/routes/marketplace/account-channels-connection.tsx",
     ]) {

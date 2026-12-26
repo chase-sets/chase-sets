@@ -872,7 +872,7 @@ pub(crate) async fn extension_pairing(
                     return req.redirect(&connection_url(id, None).at(views::ExtensionPairingId));
                 };
                 let waiting = ConnectorPairing {
-                    state: "code".to_owned(),
+                    state: crate::api::PairingState::Code,
                     code_expires_at: Some(request.expires_at),
                     ..ConnectorPairing::default()
                 };
