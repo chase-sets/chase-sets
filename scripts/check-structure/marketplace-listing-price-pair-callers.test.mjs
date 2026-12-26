@@ -71,15 +71,30 @@ const registeredOfferCallers = new Map([
   ["contracts/catalog-seed/representative-commerce-state.ts", ["priceCurrencyCode: string"]],
 ]);
 
-// The Corten marketplace's checkout start carries a buy-now listing's price: its amount is shown and sent only
-// beside its currency.
+// The Corten marketplace carries a buy-now listing's price from the item to checkout start: both halves are
+// passed on as they were read, and checkout start shows the amount only when it has the currency.
 const registeredBuyNowPriceHandoffs = new Map([
+  [
+    "deployables/corten-pilot/marketplace/src/buying.rs",
+    [
+      '("priceAmount", listing.price_amount.clone())',
+      '("priceCurrencyCode", listing.price_currency_code.clone().unwrap_or_default())',
+    ],
+  ],
   [
     "deployables/corten-pilot/marketplace/src/checkout_start.rs",
     [
       'Kind::BuyNow => self.some("priceAmount").zip(self.some("priceCurrencyCode"))',
       '"priceAmount": or_null(self.some("priceAmount"))',
       '"priceCurrencyCode": or_null(self.some("priceCurrencyCode"))',
+    ],
+  ],
+  [
+    "deployables/corten-pilot/marketplace/src/views/checkout_start_page.rs",
+    [
+      "match source.price() {\n        Some((amount, currency)) => money(t, amount, currency),",
+      "None => MoneyDisplay::Fallback(p.start_price_unknown().to_owned())",
+      "let (amount, currency) = source.price()?;",
     ],
   ],
 ]);
@@ -165,11 +180,16 @@ function sourceDerivedVersionedPairConsumers() {
 }
 
 function sourceDerivedBuyNowPriceProducers() {
-  return productionTypescriptFiles().filter((file) => {
+  const pilot = execFileSync("git", ["ls-files", "deployables/corten-pilot/marketplace/src/*.rs"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: GIT_LISTING_MAX_BUFFER,
+  })
+    .split(/\r?\n/)
+    .filter((file) => file && !file.endsWith("/tests.rs"));
+  return pilot.filter((file) => {
     const text = source(file);
-    return (
-      text.includes("/checkout/buy/readiness") && text.includes('source: "buy-now"') && text.includes("priceAmount")
-    );
+    return /\(\s*"source",\s*"buy-now"/.test(text) && text.includes('"priceAmount"');
   });
 }
 
@@ -275,7 +295,9 @@ describe("marketplace-listing-price-pair-caller-closure", () => {
   });
 
   it("registers every source-derived buy-now price handoff producer", () => {
-    const unregistered = sourceDerivedBuyNowPriceProducers().filter((file) => !registeredBuyNowPriceHandoffs.has(file));
+    const producers = sourceDerivedBuyNowPriceProducers();
+    expect(producers).not.toEqual([]);
+    const unregistered = producers.filter((file) => !registeredBuyNowPriceHandoffs.has(file));
     expect(unregistered).toEqual([]);
   });
 
@@ -284,7 +306,7 @@ describe("marketplace-listing-price-pair-caller-closure", () => {
     (file, evidence) => {
       const text = source(file);
       for (const fragment of evidence) expect(text).toContain(fragment);
-      expect(text).not.toMatch(/priceCurrencyCode[^\r\n]*unwrap_or[^\r\n]*"USD"/);
+      expect(text).not.toMatch(/(?:priceCurrencyCode|price_currency_code|currency)[^\r\n]*"USD"/);
     },
   );
 

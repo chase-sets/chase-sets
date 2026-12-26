@@ -189,6 +189,7 @@ const retiredAdminWebZeroConsumerExports = [
 
 // The React pages the Corten apps replaced were these exports' last consumers. Each goes, or gets its own
 // reason, once those pages are gone (https://github.com/chase-sets/chase-sets/issues/13963).
+// `Inset` stays: the browser extension's popup imports it from `@chase-sets/design-system/layout`.
 const retiredPageZeroConsumerExports = [
   "Accordion",
   "AccountReputationSummary",
