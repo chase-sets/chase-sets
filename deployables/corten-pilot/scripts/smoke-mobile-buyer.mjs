@@ -1697,6 +1697,99 @@ async function checkoutAwaitingQuote(js, theme, forcedColors = "none") {
 }
 
 /**
+ * Orders that wait for payment: the page shows the address and shipping they were made with and
+ * offers no change Checkout would refuse. How to pay can still change, and its total is asked for
+ * before Pay now is back.
+ */
+async function checkoutAwaitingPayment(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "payer", url: origin }]);
+  await visit(page, "/checkout/buy/session/chk_ordered");
+  await assertCheckoutRouteFrame(page, "Pay now");
+  await assertCheckoutRouteWidths(page);
+  await expect(page.getByRole("heading", { name: "Checkout details" })).toBeVisible();
+  await expect(page.getByText("7 Kept Street", { exact: false })).toBeVisible();
+  await expect(page.locator('[data-step="delivery"], [data-step="shipping"]')).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Edit/ })).toHaveCount(0);
+  const bar = page.locator(".checkout-page__bar");
+  const [pay, check] = ["pay", "refresh"].map((kind) => bar.locator(`[data-commit="${kind}"]`));
+  await expect(pay).toBeVisible();
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("$638.83");
+  await capture(page, "checkout-awaiting-payment", theme, js);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator("aside dl.foil-panel__amounts")).toContainText("$620.00");
+  await capture(page, "checkout-awaiting-payment-1280", theme, js);
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (js) await expect(check).toBeHidden();
+  await page.getByRole("combobox", { name: "Payment method", exact: true }).selectOption("bank-account");
+  if (js) {
+    await expect(pay).toBeHidden();
+    await expect(page.locator("[data-checkout-stale]")).toContainText("You changed how you\u2019ll pay");
+  }
+  await expect(check).toHaveText("Check the total");
+  await check.click();
+  await page.waitForURL(/paymentMethodCategory=bank-account/);
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("$623.12");
+  await expect(pay).toBeVisible();
+  // Pay now takes focus only here: a card's waits for Stripe's fields, which this run has not.
+  if (forcedColors === "active") await assertCheckoutForcedColors(page, "Pay now");
+  await page.context().close();
+}
+
+/**
+ * A buyer with two saved cards: another saved card, a new one and a bank account each stay picked
+ * through Update totals, and saving the new card leaves Pay now where it is.
+ */
+async function checkoutSavedCards(js, theme) {
+  const page = await open(js, "reduce", theme);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "card_keeper", url: origin }]);
+  await visit(page, "/checkout/buy/session/chk_1");
+  const main = page.getByRole("main");
+  const method = page.getByRole("combobox", { name: "Payment method", exact: true });
+  const saved = page.getByRole("combobox", { name: "Saved payment", exact: true });
+  const bar = page.locator(".checkout-page__bar");
+  const pay = bar.locator('[data-commit="pay"]');
+  const update = async (address) => {
+    if (js) await expect(pay).toBeHidden();
+    await bar.locator('[data-commit="refresh"]').click();
+    await page.waitForURL(address);
+    await expect(pay).toBeVisible();
+  };
+  const change = () => main.getByRole("link", { name: "Edit payment" }).click();
+
+  await expect(main.getByText("Visa ending in 4242", { exact: true })).toBeVisible();
+  await change();
+  await expect(saved).toHaveValue("ins_visa");
+  await saved.selectOption("ins_amex");
+  await update(/savedCheckoutInstrumentId=ins_amex/);
+  await expect(main.getByText("Amex ending in 0005", { exact: true })).toBeVisible();
+  await expect(main.getByText("Visa ending in 4242", { exact: true })).toHaveCount(0);
+
+  await change();
+  await expect(saved).toHaveValue("ins_amex");
+  await saved.selectOption({ label: "Use a new card" });
+  await update(/savedCheckoutInstrumentId=__new/);
+  await expect(saved).toHaveValue("__new");
+  await page.getByRole("checkbox", { name: /^Save this payment method/ }).check();
+  await expect(pay).toBeVisible();
+  await expect(page.locator("[data-checkout-stale]")).toBeHidden();
+  // Stripe is out of reach here: the page says its form did not load, not that a payment failed, and
+  // leaves no empty box where the fields would be.
+  await expect(page.locator(".stripe-paper__paper")).toBeHidden();
+  const why = js ? /^The payment form did not load\./ : /^Entering payment details needs JavaScript\./;
+  await expect(main.getByText(why)).toBeVisible();
+  await saved.scrollIntoViewIfNeeded();
+  await capture(page, "checkout-saved-cards", theme, js);
+
+  await method.selectOption("bank-account");
+  await update(/paymentMethodCategory=bank-account/);
+  await expect(method).toHaveValue("bank-account");
+  await expect(saved).toHaveCount(0);
+  await expect(bar.locator(".checkout-page__amount")).toHaveText("$623.12");
+  await page.context().close();
+}
+
+/**
  * Pay now when a seller no longer has enough stock: the answer says what ran short and is in view at
  * once, and the way to fix it stands where Pay now was.
  */
@@ -2546,6 +2639,11 @@ try {
   await checkoutAwaitingQuote(true, "dark");
   await checkoutAwaitingQuote(false, "light");
   await checkoutAwaitingQuote(true, "dark", "active");
+  await checkoutAwaitingPayment(true, "light");
+  await checkoutAwaitingPayment(false, "dark");
+  await checkoutAwaitingPayment(true, "dark", "active");
+  await checkoutSavedCards(true, "light");
+  await checkoutSavedCards(false, "dark");
   await checkoutShortOfStock(true, "light");
   await checkoutShortOfStock(false, "dark");
   await checkoutShortOfStock(true, "dark", "active");

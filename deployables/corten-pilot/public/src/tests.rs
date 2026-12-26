@@ -563,6 +563,8 @@ async fn each_currency_has_its_chart_and_stats_and_a_single_day_is_not_a_trend()
         "46% sell-through (30 days)",
         "10% sell-through (30 days)",
         "Price unavailable",
+        "3 trades",
+        "1 trade<",
     ] {
         assert!(page.contains(text), "{text} in {page}");
     }
