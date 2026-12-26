@@ -109,7 +109,7 @@ export function goalSnapshot(overrides: Partial<RepricingMarketInputSnapshot> = 
     capturedAt,
     hardAskOutlierPriceRatio: 10,
     marketEstimate: { amount: "10.00", currencyCode: "USD", freshUntil },
-    lastSold: null,
+    recentSales: [],
     competingAsks: [],
     demandCurve: { ...parityCurve, freshUntil },
     economics: null,

@@ -125,13 +125,12 @@
     "account-appeals",
     "seller-compliance-cohorts"
   ],
-  "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support", "ui-support"],
+  "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
   "publicExports": [
     ".",
     "./context",
     "./seed-support/*",
     "./server",
-    "./web",
     "./integration/link-intents"
   ],
   "allowedContextDependencies": ["@chase-sets/customer-feedback", "@chase-sets/pricing", "@chase-sets/settlement"],
@@ -843,11 +842,9 @@
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/:id/return-delivery",
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/:id/return-refund/release",
         "api-route:bounded-contexts/platform-operations/features/support-requests/api/route.ts:POST /ops/escalate-overdue",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-list-page.tsx:Hb08a81ecfd73#1",
         "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST Hd0c3e2d71ea3#1",
         "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H4959c5e7dcf3#1",
-        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H745be35ff7eb#1",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/participant-form.tsx:Hb08a81ecfd73#1"
+        "api-client:bounded-contexts/platform-operations/support/request-support/support-request-api-client.ts:POST H745be35ff7eb#1"
       ],
       "visibleDestination": {
         "description": "Support request writes return lifecycle id/version/status snapshots, private attachment references, and overdue escalation counts; account routes refetch their list while operator actions keep the selected request drawer open and refetch both the deadline-ordered queue and authoritative request detail."
@@ -861,35 +858,6 @@
           "bounded-contexts/platform-operations/support/request-support/api-clients.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/participant-attempt.db.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/participant-inventory.test.ts"
-        ]
-      }
-    },
-    {
-      "id": "platform-operations.support-request-detail-fresh-read-mutations",
-      "owner": "platform-operations",
-      "risk": "important",
-      "strategy": "fresh-read",
-      "surfaces": [
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#1",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#2",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#3",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#4",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#5",
-        "post-form:bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.tsx:Hb08a81ecfd73#6"
-      ],
-      "visibleDestination": {
-        "routeId": "account-support-detail",
-        "apiContextName": "platform-operations",
-        "apiRoutePath": "/support-requests/:id",
-        "readModelTables": ["support_request_pages"],
-        "transientRecovery": {
-          "kinds": "refreshable-catching-up",
-          "behavior": "The participant detail route redirects with the command receipt and waits for the support request projection before rendering the new status, timeline entry, or next action."
-        }
-      },
-      "proof": {
-        "tests": [
-          "bounded-contexts/platform-operations/features/support-requests/ui/support-request-detail-page.test.tsx"
         ]
       }
     },
@@ -1434,7 +1402,7 @@
     },
     "request-support": {
       "classification": "support",
-      "purpose": "Provide Platform Operations request API clients shared by platform-feedback and support-requests route modules and prompt UI.",
+      "purpose": "Provide Platform Operations request API clients shared by the platform-feedback and support-requests slices and operator tools.",
       "expectedConsumers": ["platform-feedback", "support-requests"],
       "crossCuttingRuntimeComposition": true
     },
@@ -1453,11 +1421,6 @@
       "classification": "routes",
       "purpose": "Expose platform-operations route modules consumed by generated deployable adapters.",
       "expectedConsumers": ["Generated deployable route adapters"]
-    },
-    "ui-support": {
-      "classification": "support",
-      "purpose": "Deployable-facing UI surface exporting the platform-feedback prompt for other contexts' marketplace routes.",
-      "expectedConsumers": ["web.ts", "inventory routes", "marketplace routes", "payments routes"]
     },
     "seller-compliance-sales": {
       "classification": "slice",

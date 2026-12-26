@@ -85,7 +85,7 @@ export const SUPPORT_DISPUTE_SELF_SERVICE_SURFACE_FILES = [
   "bounded-contexts/platform-operations/features/support-requests/domain/support-deadline-policy.ts",
   "bounded-contexts/platform-operations/features/support-requests/domain/flow-catalog.ts",
   "bounded-contexts/platform-operations/features/support-requests/read-model/queries.ts",
-  "bounded-contexts/platform-operations/features/support-requests/ui/support-request-list-page.tsx",
+  "deployables/corten-pilot/marketplace/src/support_list.rs",
   "deployables/corten-pilot/admin/src/support/requests.rs",
 ];
 

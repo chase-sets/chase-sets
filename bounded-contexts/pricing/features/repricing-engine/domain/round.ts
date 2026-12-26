@@ -214,15 +214,7 @@ function listingSnapshot(
     capturedAt,
     hardAskOutlierPriceRatio: policy.hardAskOutlierPriceRatio,
     marketEstimate: round.marketEstimate,
-    lastSold: round.lastSold
-      ? {
-          amount: round.lastSold.amount,
-          currencyCode: round.lastSold.currencyCode,
-          freshUntil: new Date(
-            Date.parse(round.lastSold.soldAt) + policy.lastSoldFreshForDays * 24 * 60 * 60 * 1_000,
-          ).toISOString(),
-        }
-      : null,
+    recentSales: round.recentSales,
     competingAsks: round.competingAsks,
     demandCurve: round.sellerMarketCurves?.get(listing.listingId) ?? round.demandCurve,
     economics: listing.economics,

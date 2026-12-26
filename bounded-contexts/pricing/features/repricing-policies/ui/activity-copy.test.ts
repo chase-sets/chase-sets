@@ -2,6 +2,7 @@ import { hasTranslation, t } from "@chase-sets/localization";
 import { describe, expect, it } from "vitest";
 import { repricingActivityFilters } from "../../repricing-engine/api/activity";
 import type { RepricingPolicyListingTrace } from "../../repricing-engine/domain/fact";
+import { lastSoldSaleCount } from "../../repricing-engine/domain/last-sold";
 import {
   repricingActivityFilterCopyKeys,
   repricingActivityFilterOrder,
@@ -133,7 +134,7 @@ describe("repricing activity copy", () => {
       ],
       [
         trace({ anchor: { source: "last-sold", amount: "9.00", stratum: "last-sold", contributingListingCount: 1 } }),
-        "Last sold price",
+        "Middle of the last 3 sales",
       ],
     ];
     for (const [row, wording] of cases) {
@@ -141,6 +142,16 @@ describe("repricing activity copy", () => {
       expect(resolved && t(repricingAnchorWordingCopyKeys[resolved])).toBe(wording);
     }
     expect(resolveRepricingAnchorWording(trace({ anchor: null }))).toBeNull();
+  });
+
+  it("names the number of sales the last-sold price is worked out from", () => {
+    for (const key of [
+      "editor.anchor.lastSold.help",
+      "policyBody.anchor.lastSold",
+      "activity.stratum.lastSold",
+    ] as const) {
+      expect(t(`pricing.features.repricingPolicies.ui.${key}`)).toContain(`last ${lastSoldSaleCount} sales`);
+    }
   });
 
   it("labels a skipped row by its skip reason and any other row by its outcome", () => {

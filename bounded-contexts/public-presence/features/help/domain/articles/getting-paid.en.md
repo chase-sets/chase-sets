@@ -23,7 +23,7 @@ promiseTable:
     tests: ["bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-projection.test.ts", "bounded-contexts/settlement/features/wallets/domain/domain.test.ts"]
   - claim: Platform-covered resolution copy separates the seller allocation from platform coverage and does not treat coverage as a fault finding.
     issues: ["#5222"]
-    tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"]
+    tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"]
 ---
 ## Pending, then available
 

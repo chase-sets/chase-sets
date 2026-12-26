@@ -4,7 +4,7 @@ import { loadRepricingRoundInputs, loadRepricingRoundInputsPage, repricingProduc
 import { roundCapture } from "../tests/round-capture-fixture";
 
 const product = { catalogItemId: "cat_1", productId: "prd_1" };
-const emptyRound = { listings: [], competingAsks: [], marketEstimate: null, lastSold: null, demandCurve: null };
+const emptyRound = { listings: [], competingAsks: [], marketEstimate: null, recentSales: [], demandCurve: null };
 
 function controlledReads(synchronousFailure?: number, error?: unknown) {
   const reads = Array.from({ length: 4 }, () => {
@@ -78,7 +78,16 @@ describe.each(loaders)("repricing input $name loader settlement", ({ name, load 
       await checkpoint();
       expect(work.isSettled()).toBe(false);
       reads[3]!.resolve({
-        rows: [{ ...keys, unit_price_amount: "10.00", currency_code: null, sold_at: "2026-10-04" }],
+        rows: [
+          {
+            ...keys,
+            unit_price_amount: "10.00",
+            currency_code: null,
+            sold_at: "2026-10-04 01:02:03.004+00",
+            seller_account_id: "acc_1",
+            buyer_account_id: "acc_2",
+          },
+        ],
       });
       const round = {
         listings: [],
@@ -86,7 +95,15 @@ describe.each(loaders)("repricing input $name loader settlement", ({ name, load 
           { listingId: "lst_1", sellerAccountId: "acc_1", amount: "12.00", currencyCode: "USD", pricingMode: "hard" },
         ],
         marketEstimate: { amount: "11.00", currencyCode: "USD", freshUntil: "2026-10-05" },
-        lastSold: { amount: "10.00", currencyCode: null, soldAt: "2026-10-04" },
+        recentSales: [
+          {
+            amount: "10.00",
+            currencyCode: null,
+            soldAt: "2026-10-04T01:02:03.004Z",
+            sellerAccountId: "acc_1",
+            buyerAccountId: "acc_2",
+          },
+        ],
         demandCurve: null,
       };
       expect(await work.outcome).toEqual({
@@ -190,14 +207,16 @@ describe("repricing input page boundaries", () => {
     const work = loadRepricingRoundInputsPage(db, {
       products: Array.from({ length: 500 }, () => product),
       candidate,
-      ...roundCapture(),
+      ...roundCapture("2026-10-31T00:00:00.000Z"),
     });
     reads.forEach((read) => read.resolve({ rows: [] }));
     expect(await work).toEqual(new Map([[repricingProductKey(product), emptyRound]]));
     expect(started).toHaveBeenCalledTimes(4);
     expect(started.mock.calls.map((call) => call[1])).toEqual([
       [["cat_1"], ["prd_1"], JSON.stringify(candidate)],
-      ...Array.from({ length: 3 }, () => [["cat_1"], ["prd_1"]]),
+      ...Array.from({ length: 2 }, () => [["cat_1"], ["prd_1"]]),
+      // Sales from the 30 days before the capture.
+      [["cat_1"], ["prd_1"], "2026-10-01T00:00:00.000Z"],
     ]);
   });
 });

@@ -84,6 +84,7 @@ export function storedPage(seed: number): StoredPage {
   const at = Date.UTC(2026, month, int(1, 28), int(0, 23), int(0, 59), int(0, 59), int(0, 999));
   const drawn = many(int(1, 4), (place) => generateRound(seed * 8 + place, at));
   const historyDays = pick([undefined, 30, 90]);
+  const windowStart = new Date(at - drawn[0]!.policy.lastSoldFreshForDays * DAY).getTime();
   const tables = {
     pricing_catalog_item_inputs: [] as Row[],
     pricing_inventory_item_inputs: [] as Row[],
@@ -235,17 +236,29 @@ export function storedPage(seed: number): StoredPage {
         disclosure: "internal",
         updated_at: EPOCH,
       });
-    if (round.lastSold) {
-      const { amount: unit_price_amount, soldAt: sold_at } = round.lastSold;
-      const last = { ...of, unit_price_amount, sold_at: sold_at || iso(at), currency_code: "USD" };
-      const other = { ...last, unit_price_amount: "0.07" };
+    const sales = round.recentSales.map((own, index) => ({
+      ...of,
+      order_id: `sale_${place}_${index}`,
+      line_id: "line_1",
+      unit_price_amount: own.amount,
+      currency_code: own.currencyCode,
+      // PostgreSQL holds microseconds, which a round leaves out.
+      sold_at: chance(0.3) ? own.soldAt.replace("Z", "499Z") : own.soldAt,
+      seller_account_id: own.sellerAccountId,
+      buyer_account_id: own.buyerAccountId,
+    }));
+    tables.pricing_market_trades.push(...sales.map(trade));
+    if (sales[0]) {
+      const other = { ...sales[0], unit_price_amount: "0.07" };
+      const unread = { ...other, buyer_account_id: "acc_unread" };
       tables.pricing_market_trades.push(
-        trade({ ...last, order_id: `last_${place}_1`, line_id: "line_1" }),
-        trade({ ...other, order_id: `last_${place}_1` }),
-        trade({ ...other, order_id: `last_${place}_0`, line_id: "line_2" }),
-        trade({ ...other, order_id: `last_${place}_2`, sold_at: EPOCH }),
-        trade({ ...other, order_id: `last_${place}_3`, sold_at: null }),
-        trade({ ...other, order_id: `last_${place}_4`, excluded: true, exclusion_reason: "cancelled" }),
+        // The same moment as the newest sale, which its line and its order then tell from these.
+        trade({ ...other, line_id: "line_0" }),
+        trade({ ...other, order_id: `sale_${place}_`, line_id: "line_2" }),
+        trade({ ...other, order_id: `first_${place}`, buyer_account_id: "acc_first", sold_at: iso(windowStart) }),
+        trade({ ...unread, order_id: `unread_${place}_0`, sold_at: iso(windowStart - 1) }),
+        trade({ ...unread, order_id: `unread_${place}_1`, sold_at: null }),
+        trade({ ...unread, order_id: `unread_${place}_2`, excluded: true, exclusion_reason: "cancelled" }),
       );
     }
 

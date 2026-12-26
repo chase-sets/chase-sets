@@ -411,7 +411,7 @@ export const helpArticles = [
         claim:
           "Platform-covered resolution copy shows the approved remedy and allocation without implying seller fault or exposing internal funding details.",
         issues: ["#5222"],
-        tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"],
+        tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"],
       },
       {
         claim:
@@ -1367,7 +1367,7 @@ export const helpArticles = [
         claim:
           "Platform-covered remedies present the approved refund, return obligation, funding allocation, and next action in neutral customer language.",
         issues: ["#5222"],
-        tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"],
+        tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"],
       },
     ],
     href: "/help/buying/refunds-and-returns",
@@ -2753,7 +2753,7 @@ export const helpArticles = [
         claim:
           "Platform-covered resolution copy separates the seller allocation from platform coverage and does not treat coverage as a fault finding.",
         issues: ["#5222"],
-        tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"],
+        tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"],
       },
     ],
     href: "/help/selling/getting-paid",

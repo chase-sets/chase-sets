@@ -344,7 +344,12 @@ sequence -- market-estimate, lowest-competing-ask, comp-percentile, last-sold, o
 gracefully when its first-choice signal is unavailable, ending in a seller-chosen terminal behavior (hold,
 pause, fallback-price, price-at-floor, or notify-only) if every anchor in the chain is exhausted. Each exhausted
 anchor records its input state; a curve-objective member may also record why it could not solve
-(`economics-unavailable`, `goal-retired`, or `curve-feature-missing:<feature>`).
+(`economics-unavailable`, `goal-retired`, or `curve-feature-missing:<feature>`), and a last-sold member that it had
+`too-few-sales`.
+
+## Last-Sold Anchor
+
+A **Last-Sold Anchor** is the middle price of the three newest sales of the exact product in the listing's currency, each to a different buyer and all within the engine's last-sold window, so one unusual sale cannot set a price. Sales and purchases by the listing's own seller, excluded trades and sales without a recorded currency never count. With fewer than three it is absent and the chain goes on, unless a sale was left out for its currency, which fails closed. Its trace holds the three amounts and dates, and no account or order.
 
 ## Curve-Objective Anchor
 
