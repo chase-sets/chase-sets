@@ -3532,12 +3532,18 @@ jobs:
           ROLLBACK_TARGET_COMMIT: ${{ steps.rollback_target.outputs.last_known_good_commit }}
           ROLLBACK_RELEASE_TAG: ${{ steps.rollback_target.outputs.rollback_release_tag }}
           ROLLBACK_COMPONENTS: ${{ steps.rollback_target.outputs.rollback_components }}
+          ROLLBACK_REFERENCE: github-${{ github.run_id }}-${{ github.run_attempt }}-automated-production-rollback
         run: |
           set -euo pipefail
           node ./scripts/agent-grant-revocation-release.mjs check-rollback \
             --namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
             --commit "$ROLLBACK_TARGET_COMMIT"
 
+          # Written first, so that the release record names the restored release even when the report below fails.
+          {
+            echo "rollback_reference=$ROLLBACK_REFERENCE"
+            echo "rollback_target_commit=$ROLLBACK_TARGET_COMMIT"
+          } >> "$GITHUB_OUTPUT"
           mkdir -p artifacts/release-health
           rollback_exit=0
           pnpm run platform:kubernetes-deployment -- rollback \

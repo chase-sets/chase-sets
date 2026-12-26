@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Reports how the automated production rollback ended: the outputs the release record and the incident read, and the
-// run summary. A rollback that stopped before it wrote its record gets a failed one, which the release's diagnostics
+// Reports how the automated production rollback ended: the result the release record and the incident read, and the run
+// summary. A rollback that stopped before it wrote its record gets a failed one, which the release's diagnostics
 // read. It imports only Node built-ins because Platform Deploy extracts this one file from the workflow's commit; the
 // release in the workspace can be older.
 import { appendFileSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -11,7 +11,6 @@ const RECORD = "artifacts/release-health/production-rollback.json";
 
 export function describeProductionRollback(record, env) {
   const result = record.result || "unknown";
-  const reference = `github-${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}-automated-production-rollback`;
   const identity = record.rollbackIdentity ?? {};
   const [title, explanation, details] =
     result === "success"
@@ -33,17 +32,17 @@ export function describeProductionRollback(record, env) {
           "A production verification step failed and the automated Helm rollback did not restore the target revision.",
           { Result: result, Reason: record.reason || "unknown", "Target commit": env.ROLLBACK_TARGET_COMMIT },
         ];
-  const lines = Object.entries({ ...details, Reference: reference }).map(
+  const lines = Object.entries({ ...details, Reference: env.ROLLBACK_REFERENCE }).map(
     ([name, value]) => `- ${name}: ${value ?? ""}`,
   );
   return {
-    outputs: { result, rollback_reference: reference, rollback_target_commit: env.ROLLBACK_TARGET_COMMIT },
+    result,
     summary: [`## ${title}`, "", explanation, "", ...lines, ""].join("\n"),
   };
 }
 
 function main(env, workspace, commandExit) {
-  if (!workspace || !commandExit || !env.ROLLBACK_TARGET_COMMIT) {
+  if (!workspace || !commandExit || !env.ROLLBACK_REFERENCE) {
     console.error("Usage: production-rollback-report.mjs <workspace> <exit code of the rollback>, in Platform Deploy");
     return 1;
   }
@@ -59,9 +58,8 @@ function main(env, workspace, commandExit) {
     };
     writeFileSync(path, `${JSON.stringify(record, null, 2)}\n`);
   }
-  const { outputs, summary } = describeProductionRollback(JSON.parse(readFileSync(path, "utf8")), env);
-  const lines = Object.entries(outputs).map(([name, value]) => `${name}=${value}\n`);
-  appendFileSync(env.GITHUB_OUTPUT, lines.join(""));
+  const { result, summary } = describeProductionRollback(JSON.parse(readFileSync(path, "utf8")), env);
+  appendFileSync(env.GITHUB_OUTPUT, `result=${result}\n`);
   appendFileSync(env.GITHUB_STEP_SUMMARY, summary);
   return 0;
 }

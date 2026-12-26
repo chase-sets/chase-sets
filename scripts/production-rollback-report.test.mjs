@@ -16,13 +16,12 @@ const commit = "b".repeat(40);
 const digest = `sha256:${"d".repeat(64)}`;
 const reference = "github-4242-2-automated-production-rollback";
 const env = {
-  GITHUB_RUN_ID: "4242",
-  GITHUB_RUN_ATTEMPT: "2",
   CHASE_SETS_HELM_RELEASE: "synthetic-release",
   CHASE_SETS_KUBERNETES_NAMESPACE: "synthetic-namespace",
   ROLLBACK_TARGET_COMMIT: commit,
   ROLLBACK_RELEASE_TAG: "release-20260102030405-bbbbbbb",
   ROLLBACK_COMPONENTS: "platform-api,platform-worker",
+  ROLLBACK_REFERENCE: reference,
 };
 const restored = {
   result: "success",
@@ -54,10 +53,7 @@ A post-cutover production verification step failed. Helm restored the captured s
 
 describe("production rollback report", () => {
   it("names the restored release", () => {
-    expect(describeProductionRollback(restored, env)).toEqual({
-      outputs: outputs("success"),
-      summary: restoredSummary,
-    });
+    expect(describeProductionRollback(restored, env)).toEqual({ result: "success", summary: restoredSummary });
   });
 
   // Only "success" may read as a restored production.
@@ -71,19 +67,16 @@ describe("production rollback report", () => {
     ],
     ["a record without a result", {}, "unknown", "unknown"],
   ])("reports %s as not restored", (_name, record, result, reason) => {
-    expect(describeProductionRollback(record, env)).toEqual({
-      outputs: outputs(result),
-      summary: failedSummary(result, reason),
-    });
+    expect(describeProductionRollback(record, env)).toEqual({ result, summary: failedSummary(result, reason) });
   });
 
-  it("refuses to run without the workspace, the rollback's exit or its target", () => {
+  it("refuses to run without the workspace, the rollback's exit or its reference", () => {
     const run = (args, extra = {}) =>
       spawnSync(process.execPath, ["scripts/production-rollback-report.mjs", ...args], {
         encoding: "utf8",
         env: { ...process.env, ...env, ...extra },
       });
-    for (const { status, stderr } of [run([]), run(["."]), run([".", "0"], { ROLLBACK_TARGET_COMMIT: "" })]) {
+    for (const { status, stderr } of [run([]), run(["."]), run([".", "0"], { ROLLBACK_REFERENCE: "" })]) {
       expect(status).toBe(1);
       expect(stderr).toContain("Usage:");
     }
@@ -96,7 +89,7 @@ describe.skipIf(process.platform === "win32")("Roll back production Kubernetes r
   const script = step.run.replace(revision, "41");
   const recordPath = "artifacts/release-health/production-rollback.json";
 
-  function rollBack({ record, exit = 0, refuses = false } = {}) {
+  function rollBack({ record, exit = 0, refuses = false, archived = true } = {}) {
     const root = mkdtempSync(join(tmpdir(), "production-rollback-"));
     try {
       // The release checkout does not hold the script, as in a recovery to an older release.
@@ -104,7 +97,12 @@ describe.skipIf(process.platform === "win32")("Roll back production Kubernetes r
       const bin = join(root, "bin");
       for (const folder of [release, bin]) mkdirSync(folder);
       const stub = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-      stub("git", '[ "$1 $2" = "archive $GITHUB_SHA" ] || exit 9; shift 2; exec tar -c -C "$STUB_COMMIT" "$@"');
+      stub(
+        "git",
+        archived
+          ? '[ "$1 $2" = "archive $GITHUB_SHA" ] || exit 9; shift 2; exec tar -c -C "$STUB_COMMIT" "$@"'
+          : "exit 128",
+      );
       stub(
         "node",
         `case "$1" in scripts/production-rollback-report.mjs) exec "$STUB_NODE" "$@" ;; esac
@@ -163,18 +161,21 @@ exit ${exit}`,
       ROLLBACK_TARGET_COMMIT: "${{ steps.rollback_target.outputs.last_known_good_commit }}",
       ROLLBACK_RELEASE_TAG: "${{ steps.rollback_target.outputs.rollback_release_tag }}",
       ROLLBACK_COMPONENTS: "${{ steps.rollback_target.outputs.rollback_components }}",
+      ROLLBACK_REFERENCE: "github-${{ github.run_id }}-${{ github.run_attempt }}-automated-production-rollback",
     });
     expect(script).not.toContain("${{");
   });
 
   it("asks whether the target may serve, rolls back to its revision and reports it", () => {
     const result = rollBack({ record: restored });
+    const { githubOutputPath, ...options } = parseArgs(result.calls.slice(11), {});
 
     expect(result.status, result.stderr).toBe(0);
     const asked = ["node", "./scripts/agent-grant-revocation-release.mjs", "check-rollback"];
     expect(result.calls.slice(0, 7)).toEqual([...asked, ...["--namespace", "synthetic-namespace", "--commit", commit]]);
     expect(result.calls.slice(7, 11)).toEqual([result.release, "pnpm", "run", "platform:kubernetes-deployment"]);
-    expect(parseArgs(result.calls.slice(11), {})).toMatchObject({
+    expect(githubOutputPath).toMatch(/output$/);
+    expect(options).toMatchObject({
       command: "rollback",
       namespace: "synthetic-namespace",
       release: "synthetic-release",
@@ -214,6 +215,13 @@ exit ${exit}`,
       result: "failure",
       reason,
     });
+  });
+
+  it("still names the restored release when its report cannot be written", () => {
+    const result = rollBack({ record: restored, archived: false });
+
+    expect(result.status).not.toBe(0);
+    expect(result).toMatchObject({ outputs: outputs("success"), summary: "", record: restored });
   });
 
   it("rolls nothing back when the target may not serve", () => {
