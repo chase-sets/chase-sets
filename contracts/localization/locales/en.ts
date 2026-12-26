@@ -4889,7 +4889,7 @@ export const englishTranslations = {
   "checkout.features.sessions.ui.checkoutPage.delivery": "Delivery",
   "checkout.features.sessions.ui.checkoutPage.delivery.basis": "Delivery basis",
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate": "Delivery estimate",
-  "checkout.features.sessions.ui.checkoutPage.delivery.estimate.summary": "{shippingOption}: {window}. Packages: {packageCount}, {serviceLevel}.",
+  "checkout.features.sessions.ui.checkoutPage.delivery.estimate.summary": "{shippingOption}: {window}. Packages: {packageCount}. Service: {serviceLevel}.",
   "checkout.features.sessions.ui.checkoutPage.delivery.expected": "Expected {window}",
   "checkout.features.sessions.ui.checkoutPage.delivery.packagesOne": "{count} package",
   "checkout.features.sessions.ui.checkoutPage.delivery.packagesOther": "{count} packages",
