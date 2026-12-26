@@ -1,6 +1,6 @@
 use super::*;
 use crate::listing::{Listing, Status};
-use crate::policy::{Document, Facts, Policy, Snapshot};
+use crate::policy::{Digits, Document, Facts, Policy, Snapshot};
 use serde_json::json;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
@@ -710,6 +710,32 @@ fn rules_that_share_a_slot_ask_for_the_stricter() {
     assert_eq!(requirements["minimumPhotoCount"], 2);
     assert_eq!(requirements["buyerAcknowledgment"], "required");
     assert_eq!(snapshot.stored["explanationCodes"], json!(["why"]));
+}
+
+/// Every rule that matches has its say, and none of it is in what is stored.
+#[test]
+fn a_graded_card_takes_each_matching_rules_certificate_format() {
+    let digits = |least, most| json!({ "minimumDigits": least, "maximumDigits": most });
+    let policy = policy(json!([
+        { "outcome": { "certificateNumber": digits(8, 10) } },
+        { "selector": { "gradedItem": false }, "outcome": { "certificateNumber": digits(1, 2) } },
+        { "outcome": { "minimumPhotoCount": 1 } },
+        { "outcome": { "certificateNumber": digits(8, 10) } },
+        { "outcome": { "certificateNumber": digits(7, 9) } },
+    ]))
+    .unwrap();
+    let graded = Facts {
+        graded: true,
+        ..facts()
+    };
+    let snapshot = asked(&policy, &graded);
+    let format = |minimum_digits, maximum_digits| Digits {
+        minimum_digits,
+        maximum_digits,
+    };
+    let formats = [format(8, 10), format(8, 10), format(7, 9)];
+    assert_eq!(snapshot.certificates, formats);
+    assert!(!snapshot.stored.to_string().contains("Digits"));
 }
 
 #[test]

@@ -3179,6 +3179,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
     use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
+    use chase_sets_pricing_recommendation_jobs_runner::postgres as recommendations;
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
     use chase_sets_projection_runner::postgres::{job::Job, lane::Lane};
@@ -3268,6 +3269,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 evaluations::DecisionRecovery::SCHEDULE.name,
                 "pricing.evaluated-decision-recovery.run"
+            ),
+            (
+                <recommendations::Recommendations as Lane>::SCHEDULE.name,
+                "job:pricing.recommendation-jobs.lane-1.run"
             ),
             (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
