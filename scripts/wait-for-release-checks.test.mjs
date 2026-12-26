@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse } from "yaml";
@@ -131,12 +131,17 @@ describe.skipIf(process.platform === "win32")("release check command", () => {
   const directories = [];
   afterEach(() => directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true })));
 
-  function runCommand(gh) {
+  function runCommand(gh, { throughSymlink = false } = {}) {
     const directory = mkdtempSync(path.join(tmpdir(), "release-checks-"));
     directories.push(directory);
     writeFileSync(path.join(directory, "gh"), `#!/bin/sh\n${gh}\n`);
     chmodSync(path.join(directory, "gh"), 0o755);
-    return spawnSync(process.execPath, ["scripts/wait-for-release-checks.mjs", "--release-commit", commit], {
+    let script = "scripts/wait-for-release-checks.mjs";
+    if (throughSymlink) {
+      symlinkSync(process.cwd(), path.join(directory, "repository"));
+      script = path.join(directory, "repository", script);
+    }
+    return spawnSync(process.execPath, [script, "--release-commit", commit], {
       encoding: "utf8",
       env: { PATH: `${directory}:${process.env.PATH}`, GITHUB_REPOSITORY: "chase-sets/chase-sets" },
     });
@@ -145,6 +150,7 @@ describe.skipIf(process.platform === "win32")("release check command", () => {
   it("reads every page and exits 0 on success", () => {
     const result = runCommand(
       `[ "$1 $2 $3" = "api --paginate repos/chase-sets/chase-sets/commits/${commit}/check-runs?per_page=100" ] || exit 9
+[ "$4 $5" = "--jq .check_runs[] | {name, status, conclusion, html_url} | tojson" ] || exit 9
 echo '${JSON.stringify(run({ name: "Unit Tests" }))}'
 echo '${JSON.stringify(run())}'`,
     );
@@ -158,5 +164,9 @@ echo '${JSON.stringify(run())}'`,
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain("completed non-success 'PR Required' check");
     expect(runCommand("exit 1").status).toBe(1);
+  });
+
+  it("still checks the commit when started through a symlink", () => {
+    expect(runCommand("exit 1", { throughSymlink: true }).status).toBe(1);
   });
 });
