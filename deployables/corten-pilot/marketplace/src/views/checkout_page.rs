@@ -261,7 +261,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     <p><a class={primary()} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
                 </section>
             } else {
-                <PhoneSummary title={t.page_order_summary()} note={Some(items.as_str())} amount={shown_total(t, screen)}>
+                <PhoneSummary title={t.page_order_summary()} note={Some(items.as_str())} amount={&shown_total(t, screen)}>
                     <Summary t={t} screen={screen} in_disclosure={true} />
                 </PhoneSummary>
                 <div class={Flow}>

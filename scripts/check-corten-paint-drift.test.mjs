@@ -225,6 +225,7 @@ describe("Corten paint drift guard", () => {
           '.tab[aria-current="page"] { background: var(--color-primary-soft); }',
           '.option[aria-selected="true"] { background: var(--color-surface); }',
           '.steps [aria-current="step"]::before { background: var(--primary); }',
+          '.step[aria-current="step"] .number { background: var(--color-primary); }',
           '.tab[aria-current="page"]::after { background: var(--color-primary); }',
           ".pick:has(input:checked) { background: var(--color-primary-soft); }",
           ".buy { background: var(--color-primary); }",

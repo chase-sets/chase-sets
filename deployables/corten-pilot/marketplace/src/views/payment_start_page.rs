@@ -11,7 +11,7 @@ use platform::{
     buttons::{outline, primary},
     callout::Callout,
     heading::{PageTitle, PartTitle},
-    numeric_value::NumericValue,
+    numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         phone_summary::PhoneSummary,
@@ -53,7 +53,7 @@ fn method(t: PaymentStartMsg, category: &str) -> &'static str {
 #[component(css)]
 pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScreen) -> impl Render {
     let fee = &screen.quote.marketplace_checkout_fee;
-    let total_due = money(t, &fee.total_amount);
+    let total_due = MoneyDisplay::from(money(t, &fee.total_amount));
     // The wallet alone is a choice in the form, not a method to compare with the others.
     let quotes = screen
         .quote
@@ -71,7 +71,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
                 </div>
                 <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>
-            <PhoneSummary title={t.total_due()} note={None} amount={html! { <NumericValue value={&total_due} /> }}>
+            <PhoneSummary title={t.total_due()} note={None} amount={&total_due}>
                 <Summary t={t} screen={screen} />
             </PhoneSummary>
             <div class={Flow}>
@@ -103,7 +103,7 @@ pub fn PaymentStartPage<'a>(t: PaymentStartMsg, p: Pilot, screen: &'a StartScree
             <div class={Bar} role="group" aria-label={t.continue_to_payment()}>
                 <p class={BarTotal}>
                     <span class={Muted}>{t.total_due()}</span>
-                    <span class={Strong}><NumericValue value={&total_due} /></span>
+                    <span class={Strong}>{&total_due}</span>
                 </p>
                 <button type="submit" class={(primary(), Wide)} form={StartFormId}>{t.continue_to_payment()}</button>
             </div>
