@@ -48,7 +48,7 @@ describe("context dependency graph", () => {
     for (const group of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"])
       expect(pkg("payments")[group]?.["@chase-sets/auth"]).toBeUndefined();
   });
-  it("moves the claim-only keys and POST-form declarations to Auth", () => {
+  it("keeps the claim-only keys in Auth, and declares no claim form in either context", () => {
     const locale = (owner) => readFileSync(path.join(root, `contracts/localization/locales/en/${owner}.ts`), "utf8");
     for (const key of [
       "claim.token",
@@ -64,14 +64,18 @@ describe("context dependency graph", () => {
     const real = manifests();
     const auth = real.find((entry) => entry.contextName === "auth");
     const payments = real.find((entry) => entry.contextName === "payments");
-    const claim = auth.mutationConsistencyInventory.find(
-      (entry) => entry.id === "auth.guest-payment-claim-command-snapshots",
-    );
-    expect(claim.surfaces.filter((surface) => surface.startsWith("post-form:"))).toHaveLength(3);
-    expect(claim.surfaces.every((surface) => !surface.includes("bounded-contexts/payments/"))).toBe(true);
-    expect(
-      payments.mutationConsistencyInventory.some((entry) => entry.id === "payments.guest-claim-command-snapshots"),
-    ).toBe(false);
+    // The marketplace app serves the claim's forms, so neither context may declare one it does not have.
+    for (const [context, id] of [
+      [auth, "auth.guest-payment-claim-command-snapshots"],
+      [payments, "payments.guest-claim-command-snapshots"],
+    ])
+      expect(context.mutationConsistencyInventory.some((entry) => entry.id === id)).toBe(false);
+    for (const context of [auth, payments])
+      expect(
+        context.mutationConsistencyInventory
+          .flatMap((entry) => entry.surfaces ?? [])
+          .filter((surface) => surface.startsWith("post-form:") && surface.includes("guest-payment-claim")),
+      ).toEqual([]);
   });
   it("exports Auth-owned guest claim text to both pilot payment catalogs", () => {
     const payment = JSON.parse(

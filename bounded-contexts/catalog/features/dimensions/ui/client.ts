@@ -5,7 +5,7 @@ import type {
   BulkLifecycleResult,
   BulkSelection,
 } from "../../../support/runtime-support/bulk-lifecycle";
-import type { BulkLifecycleProgressOptions } from "../../../support/shell-support/ui/bulk-lifecycle-actions";
+import type { CatalogBulkActionProgressOptions } from "../../../support/shell-support/api/authoring-client-transport";
 import type { ReviseDimensionCommand, ReviseOptionCommand } from "../domain/domain";
 import type { Dimension, DimensionDetail } from "./contracts";
 
@@ -29,7 +29,7 @@ interface DimensionsClientTransport {
   headers?: HeadersInit;
   queryFromString: (query: string) => Record<string, string>;
   parseJsonResponse: <T>(response: Response) => Promise<T>;
-  waitForBulkJobResult: <T>(response: Response, options: BulkLifecycleProgressOptions) => Promise<T>;
+  waitForBulkJobResult: <T>(response: Response, options: CatalogBulkActionProgressOptions) => Promise<T>;
 }
 
 export function createDimensionsClient({
@@ -103,7 +103,7 @@ export function createDimensionsClient({
     async confirmBulkDimensionLifecycle<T = BulkLifecycleResult>(
       action: string,
       selection: BulkSelection<unknown>,
-      options: BulkLifecycleProgressOptions = {},
+      options: CatalogBulkActionProgressOptions = {},
     ): Promise<T> {
       const response = await dimensions["bulk-lifecycle"].confirm.$post({
         json: { action, selection },

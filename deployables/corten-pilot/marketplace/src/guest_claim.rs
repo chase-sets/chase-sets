@@ -106,7 +106,7 @@ pub struct ClaimScreen {
     pub sent: Option<String>,
 }
 
-/// The prompt (`GuestClaimPrompt`): the guest's bound contact, and what the last claim form left.
+/// The prompt: the guest's bound contact, and what the last claim form left.
 #[derive(Clone, Debug, Default, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct Claim {

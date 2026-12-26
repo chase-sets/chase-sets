@@ -3469,6 +3469,8 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
             }))
             .into_response(),
             ("ivt_old", _) => Json(json!({ "status": "expired" })).into_response(),
+            ("ivt_ended", _) => Json(json!({ "status": "revoked" })).into_response(),
+            ("ivt_used", _) => Json(json!({ "status": "accepted" })).into_response(),
             _ => Json(json!({ "status": "unavailable" })).into_response(),
         },
         "/api/auth/invitations/accept" => match (text("password").as_str(), text("webauthnResponse").as_str()) {
@@ -10996,6 +10998,40 @@ async fn the_sign_in_says_it_verifies_the_email_to_pay_for_a_purchase() {
 }
 
 #[tokio::test]
+async fn the_sign_in_says_a_saved_sell_list_or_listing_draft_is_waiting() {
+    let pilot = Pilot::new().await;
+    let (sell_list, draft) = ("Your Sell List is saved", "Your listing draft is saved");
+    for (back, says, about) in [
+        (
+            "%2Faccount%2Fsell-list%3FregistrationReturn%3Dseller-checkout",
+            sell_list,
+            "Sign in or create an account to finish selling, so we can pay you and set up shipping.",
+        ),
+        (
+            "%2Faccount%2Flistings%2Fnew%3FclaimListingIntent%3Dldi_1",
+            draft,
+            "Sign in or create an account to finish it and put it on sale.",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/sign-in?returnTo={back}"), None)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(says) && shown.contains(about), "{back}: {shown}");
+    }
+    // Nothing was saved on the way to these.
+    for back in [
+        "%2Faccount%2Fsell-list",
+        "%2Faccount%2Flistings%2Fnew",
+        "%2Faccount%2Flistings%3FclaimListingIntent%3Dldi_1",
+        "%2Fsearch%3FregistrationReturn%3Dseller-checkout",
+    ] {
+        let (_, _, html) = pilot.send(get(&format!("/sign-in?returnTo={back}"), None)).await;
+        let shown = text(&html);
+        assert!(!shown.contains(sell_list) && !shown.contains(draft), "{back}: {shown}");
+    }
+}
+
+#[tokio::test]
 async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/purchases?limit=100&offset=100", Some("shopper"))).await;
@@ -13981,7 +14017,8 @@ fn every_agent_activity_reason_has_its_own_sentence() {
 /// The stand-in UCP OAuth routes. Grants: `lpa_one` (active, with a mandate, a webhook and
 /// activity; revocation is an attempt), `lpa_old` (revoked, named by its address, cleanup done),
 /// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured, and its
-/// saved webhook address is one updates are not sent to), `lpa_failing_{reason}` (active, or revoked for
+/// saved webhook address is one updates are not sent to), `lpa_uncapped` (active, with no daily cap and a
+/// saved payment method allowed), `lpa_failing_{reason}` (active, or revoked for
 /// `revoked`; the last update to its webhook failed for that reason) and `lpa_gone` (not this account's). A revoke of `lpa_one` is done for `DONE`, answered for another
 /// attempt for `ANOTHER`, a conflict for `CONFLICTED`, not answered in JSON for `UNANSWERED` (its
 /// lookup says done), and not past its first phase otherwise. The consent `tok_ok` is the seller's
@@ -13995,12 +14032,22 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
     let error = |status: StatusCode, code: &str| (status, Json(json!({ "error": code }))).into_response();
     let query = uri.query().unwrap_or_default();
+    let uncapped = || {
+        let mut grant = grant("lpa_uncapped", "active", Some("Uncapped Assistant"), true);
+        grant["spending_mandate"]["daily_cap_cents"] = Value::Null;
+        grant["spending_mandate"]["allowed_rails"] = json!(["stored-pm"]);
+        grant
+    };
     Some(match (method.as_str(), rest) {
         ("GET", "/authorizations") => Json(json!({ "authorizations": [
             grant("lpa_one", "active", Some("Synthetic Assistant"), true),
             grant("lpa_old", "revoked", None, false),
+            uncapped(),
         ] }))
         .into_response(),
+        ("GET", "/authorizations/lpa_uncapped") => {
+            Json(json!({ "authorization": uncapped(), "revocation_active": true, "revocation_available": true })).into_response()
+        }
         ("GET", "/authorizations/lpa_one") => Json(json!({
             "authorization": grant("lpa_one", "active", Some("Synthetic Assistant"), true), "revocation_active": true, "revocation_available": true,
         }))
@@ -14098,7 +14145,8 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
         ("GET", "/consent") => match query {
             "consent_token=tok_ok" => Json(json!({ "consent": {
                 "clientName": "Synthetic Assistant", "redirectOrigin": "https://agent.example", "sessionId": "ses_consent",
-                "accountId": "acc_seller", "accountName": "Synthetic Shop", "scopes": ["catalog:read", "operations:read"],
+                "accountId": "acc_seller", "accountName": "Synthetic Shop",
+                "scopes": ["catalog:read", "dev.ucp.shopping.checkout:manage", "operations:read"],
                 "operatorGrantExpiresAt": "2026-11-05T12:00:00.000Z",
                 "memberships": [{ "accountId": "acc_seller", "accountName": "Synthetic Shop" }, { "accountId": "acc_two", "accountName": "Second Shop" }],
                 "authorizePath": "/ucp/oauth/authorize?response_type=code&client_id=cli_1&redirect_uri=https%3A%2F%2Fagent.example%2Fcb&scope=catalog%3Aread&code_challenge=abc&code_challenge_method=S256",
@@ -14183,6 +14231,10 @@ async fn the_list_shows_each_grant_and_how_to_connect_an_assistant() {
         "{shown}"
     );
     assert!(shown.contains("https://old.example Revoked Permissions 3 Spend Can&#39;t pay for anything"), "{shown}");
+    assert!(
+        shown.contains("Uncapped Assistant Active Permissions 3 Spend $12.50 today Connected"),
+        "with no daily cap, no cap is named: {shown}"
+    );
     assert!(html.contains(r#"href="/account/agents/lpa_one""#) && html.contains(r#"href="/account/agents/lpa_old""#), "{html}");
     assert_eq!(
         html.matches(r#"<details class="fold__fold">"#).count(),
@@ -14197,6 +14249,12 @@ async fn the_list_shows_each_grant_and_how_to_connect_an_assistant() {
 #[tokio::test]
 async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_uncapped"), Some("buyer"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"name="daily_cap_amount" value="""#), "no daily cap is an empty field: {html}");
+    assert!(html.contains(r#"value="stored-pm" checked"#) && !html.contains(r#"value="handoff-only" checked"#), "{html}");
+    assert!(text(&html).contains("Saved payment method"), "a way to pay is named, not coded: {}", text(&html));
+
     let (status, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_one"), Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
@@ -14434,12 +14492,19 @@ async fn a_consent_keeps_its_token_to_this_site_and_lets_its_forms_reach_the_age
     assert!(shown.contains("Agent name Synthetic Assistant This name is provided by the client"), "{shown}");
     assert!(shown.contains("Redirect destination https://agent.example Active account Synthetic Shop"), "{shown}");
     assert!(shown.contains("Platform operations Read platform operations - Run read-only operator tools."), "{shown}");
+    assert!(
+        shown.contains("Checkout Manage checkout - Read cart and checkout state, and update it after confirmation.")
+            && !shown.contains("Read checkout"),
+        "a scope that can change a checkout never reads as one that only reads it: {shown}"
+    );
     assert!(shown.contains("Platform operations access expires on Nov 5, 2026"), "{shown}");
     assert_eq!(html.matches(r#"action="/ucp/oauth/authorize""#).count(), 2, "Approve and Deny: {html}");
     assert!(
         html.contains(r#"name="decision" value="approve""#) && html.contains(r#"name="consent_token" value="tok_ok""#),
         "{html}"
     );
+    assert!(html.contains(r#"name="decision" value="deny""#), "{html}");
+    assert!(!html.contains(r#"name="redirect_uri""#), "where the answer goes is the API's to know, not the form's: {html}");
     assert!(shown.contains("Use Second Shop") && !shown.contains("Use Synthetic Shop"), "only the other account: {shown}");
 
     let (status, _, html) = pilot.send(get(&format!("{AGENTS}/consent?consent_token=tok_used"), Some("buyer"))).await;
@@ -22073,6 +22138,11 @@ async fn the_status_part_waits_while_the_status_holds_and_redraws_the_page_once_
     let (_, _, html) =
         pilot.send(status_part("/account/payments/pay_1/status?since=pending-confirmation&until=1", "payer")).await;
     assert!(html.contains(r#"id="payment-watch""#) && !html.contains("data-corten-read-again"), "{html}");
+    // The provider made the payment the page was still waiting for: Stripe's step comes with it.
+    let (status, _, html) =
+        pilot.send(status_part(&format!("/account/payments/pay_1/status?since=provider-pending&until={until}"), "payer")).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"id="payment-content""#) && html.contains("data-payment-entry"), "{html}");
     // The provider captured it: the page's content, with no secure step and no watch.
     let (status, _, html) = pilot
         .send(status_part(&format!("/account/payments/pay_paid/status?since=pending-confirmation&until={until}"), "payer"))
@@ -23135,6 +23205,7 @@ async fn an_invitation_says_who_sent_it_and_offers_a_passkey_or_a_password() {
 
     for (at, says) in [
         ("/invite/ivt_old?token=good", "This invitation has expired"),
+        ("/invite/ivt_ended?token=good", "This invitation was cancelled"),
         ("/invite/ivt_1?token=wrong", "This invitation isn&#39;t available"),
         ("/invite/ivt_1", "This invitation isn&#39;t available"),
     ] {
@@ -23144,6 +23215,14 @@ async fn an_invitation_says_who_sent_it_and_offers_a_passkey_or_a_password() {
         assert!(page.contains(says) && page.contains("Ask the person who invited you to send a new one."), "{at}: {page}");
         assert!(!html.contains(r#"type="password""#), "{at}: {html}");
     }
+    // One already accepted needs no new one, only the sign-in.
+    let (status, _, html) = pilot.send(get("/invite/ivt_used?token=good", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("This invitation was already used"), "{page}");
+    assert!(page.contains("If you&#39;ve joined, sign in to use the account."), "{page}");
+    assert!(!page.contains("send a new one") && !html.contains(r#"type="password""#), "{html}");
+    assert!(main_of(&html).contains(r#"href="/sign-in""#), "{html}");
 }
 
 #[tokio::test]
