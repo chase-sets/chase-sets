@@ -254,6 +254,20 @@ fn a_terminal_hold_recomputes_the_returned_item() {
         expired.first.values,
         some(&["hld_1", "expired", "2026-12-03T00:00:00Z", AT, "4"])
     );
+    let consumed = plan(
+        "inventory.hold.consumed",
+        &json!({"holdId": "hld_1", "releasedAt": "x", "consumedAt": "2026-12-04T00:00:00Z"}),
+        5,
+        AT,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(consumed.first.sql, HOLD_TERMINAL);
+    assert_eq!(
+        consumed.first.values,
+        some(&["hld_1", "consumed", "2026-12-04T00:00:00Z", AT, "5"])
+    );
+    assert_eq!(consumed.then, Then::RecomputeReturned);
     assert_eq!(recompute(Some("itm_1".into())).values, some(&["itm_1"]));
     assert_eq!(recompute(None).sql, RECOMPUTE);
 }
