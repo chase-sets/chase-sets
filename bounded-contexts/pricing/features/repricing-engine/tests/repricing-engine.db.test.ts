@@ -1462,7 +1462,11 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       let stopped = false;
       let appended = false;
       const store = createPostgresEventStore({ pool });
-      const marketplace = gateway(() => "applied");
+      const marketplace = gateway(() => {
+        if (stopAt !== "after the round is recorded") stopped = true;
+        if (stopAt === "before Marketplace is asked") throw new Error("synthetic worker stop");
+        return "applied";
+      });
       const runtime = createRepricingEngineRuntime({
         economics: economicsNeverResolved,
         eventStore: {
@@ -1485,18 +1489,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         runtime.processNextEvaluationJob({
           claimOwnerId: "worker:synthetic-stopped",
           claimTtlMs: 30_000,
-          marketplaceGatewayForAccount: () => ({
-            ...marketplace,
-            applyBulkListingPriceUpdates: async (body) => {
-              if (stopAt === "before Marketplace is asked") {
-                stopped = true;
-                throw new Error("synthetic worker stop");
-              }
-              const result = await marketplace.applyBulkListingPriceUpdates(body);
-              if (stopAt === "after Marketplace changed the prices") stopped = true;
-              return result;
-            },
-          }),
+          marketplaceGatewayForAccount: () => marketplace,
         }),
       ).rejects.toThrow("synthetic worker stop");
       expect(stopped).toBe(true);
