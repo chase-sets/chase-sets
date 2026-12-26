@@ -10583,7 +10583,9 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 /// refused), `ord_new`'s shipment is not set up yet, `ord_unshipped`'s was cancelled, `ord_part` arrived in part and `ord_arrived` whole with its review still to write,
 /// `ord_lost`'s cancellation fails, `ord_dropped` is cancelled already and `ord_gone` is not found. A read after
 /// a cancellation at 42 has caught up (the purchase is cancelled); one at 43 has not. The sale
-/// `ord_sold` has a held case and a refund.
+/// `ord_sold` has a held case and a refund. The seller's review is too late, except that `ord_paid`'s
+/// cannot be read, `ord_packed`'s is held, `ord_new`'s is written and not public yet and `ord_part`'s
+/// is still to write.
 ///
 /// Payments (`account_payments`): `ord_paid`, `ord_free` and, with others, `ord_packed` and
 /// `ord_free_pair` were paid with theirs; `ord_new`'s has not been taken, `ord_part`'s cannot be read
@@ -10736,10 +10738,20 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             _ => Value::Null,
         } });
     } else {
-        detail["reviewOutcome"] = json!({ "status": "ready", "opportunity": {
-            "author_role": "seller", "active_review_id": null, "active_review_revealed_at": null,
-            "submission_state": "expired", "window_expired": true, "revealed": false,
-        } });
+        let (written, state) = match rest {
+            "ord_packed" => (None, "held"),
+            "ord_new" => (Some("rev_2"), "allowed"),
+            "ord_part" => (None, "allowed"),
+            _ => (None, "expired"),
+        };
+        detail["reviewOutcome"] = if rest == "ord_paid" {
+            json!({ "status": "unavailable", "opportunity": null })
+        } else {
+            json!({ "status": "ready", "opportunity": {
+                "author_role": "seller", "active_review_id": written, "active_review_revealed_at": null,
+                "submission_state": state, "window_expired": state == "expired", "revealed": false,
+            } })
+        };
     }
     Some(Json(detail).into_response())
 }
@@ -11312,6 +11324,45 @@ async fn a_cancellable_sale_asks_in_a_dialog_before_it_posts() {
     let (status, headers, _) = pilot.send(post("/account/sales/ord_open/cancel", "merchant", "", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers["location"].to_str().unwrap().starts_with("/account/sales/ord_open?after_write="));
+}
+
+#[tokio::test]
+async fn a_paid_sale_can_be_cancelled_until_packing_starts() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/sales/ord_paid", Some("merchant"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="cancel-dialog""#), "{html}");
+    assert!(html.contains(r#"action="/account/sales/ord_paid/cancel""#), "{html}");
+    // Once it is being packed there is no Cancel, only the support case for a sale that cannot be sent.
+    let (status, _, html) = pilot.send(get("/account/sales/ord_packed", Some("merchant"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(!html.contains("cancel-dialog") && !html.contains("/cancel\""), "{html}");
+    assert_eq!(
+        hrefs(&html, "Report a problem"),
+        ["/account/support?orderId=ord_packed&amp;flow=seller-cannot-fulfill"],
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn an_orders_review_says_why_it_cannot_be_written_or_where_it_stands() {
+    let pilot = Pilot::new().await;
+    for (id, said) in [
+        ("ord_paid", "Review Review status is temporarily unavailable Refresh this page to try again."),
+        ("ord_packed", "Review Review paused You can write it once the problem with this order is resolved."),
+        ("ord_new", "Review You reviewed this order. Not public yet Open your review"),
+        ("ord_part", "Review How was the buyer? Review this sale to help others. Leave a review"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/sales/{id}"), Some("merchant"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains(said), "{id}: {shown}");
+        // Only a review that may be written is offered, and only a written one is linked.
+        let new = if id == "ord_part" { vec!["/account/sales/ord_part/review"] } else { vec![] };
+        assert_eq!(hrefs(&html, "Leave a review"), new, "{id}: {html}");
+        let written = if id == "ord_new" { vec!["/account/reviews/rev_2"] } else { vec![] };
+        assert_eq!(hrefs(&html, "Open your review"), written, "{id}: {html}");
+    }
 }
 
 const BUYER_SHIPMENTS: &str = "/api/marketplace/account/shipments";
