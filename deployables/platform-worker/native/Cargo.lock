@@ -674,6 +674,62 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-ebay"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-channels-connection-runner",
+ "chase-sets-projection-runner",
+ "form_urlencoded",
+ "percent-encoding",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-credential-refresh-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-connection-health-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-deletion-consumer-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay-orders-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-observation-retry-runner",
+ "chase-sets-inventory-channel-sale-recorder",
+ "chase-sets-projection-runner",
+ "chrono",
+ "form_urlencoded",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+ "zeroize",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-receipt-expiry-runner"
 version = "0.1.0"
 dependencies = [
@@ -2591,6 +2647,10 @@ dependencies = [
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-desired-state-runner",
  "chase-sets-channels-drift-runner",
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-credential-refresh-runner",
+ "chase-sets-channels-ebay-deletion-consumer-runner",
+ "chase-sets-channels-ebay-orders-runner",
  "chase-sets-channels-ebay-receipt-expiry-runner",
  "chase-sets-channels-ebay-setup-runner",
  "chase-sets-channels-live-export-snapshot-runner",
@@ -5333,6 +5393,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 

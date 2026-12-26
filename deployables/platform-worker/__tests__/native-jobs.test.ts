@@ -1,4 +1,4 @@
-import { generateKeyPairSync, type KeyObject } from "node:crypto";
+import { generateKeyPairSync, randomBytes, type KeyObject } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -12,6 +12,7 @@ import {
 } from "@chase-sets/platform-runtime/retention-sweep";
 import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
 import { jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import { parseChannelCredentialKeyring } from "@chase-sets/channels/server";
 import { module as discoveryModule } from "@chase-sets/discovery";
 import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import {
@@ -34,6 +35,7 @@ import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from 
 import {
   loadNativeJobs,
   NATIVE_JOBS,
+  nativeEbayEnvironment,
   nativeEmail,
   nativeEvidence,
   nativeEvidenceEnvironment,
@@ -45,6 +47,7 @@ import {
   nativeJobVariable,
   nativeJobRunsApart,
   validNativeEasyPostAccount,
+  validNativeEbay,
   validNativeEmail,
   validNativeGoogleMerchant,
   validNativeEvidence,
@@ -52,6 +55,7 @@ import {
   validNativeStripeAccount,
   validNativeVoyageAccount,
   type NativeEasyPostAccount,
+  type NativeEbay,
   type NativeEmail,
   type NativeEvidence,
   type NativeGoogleMerchant,
@@ -93,6 +97,28 @@ const AUTHORING = "job:catalog.authoring-bulk-jobs.lane-1";
 const RECOVERY = "auth.agent-grant-revocation-recovery";
 const WEBHOOKS = "auth.agent-webhook-dispatcher";
 const CLEANUP = "support-evidence-operation-cleanup";
+const EBAY_JOBS = [
+  "channels.ebay-credential-refresh",
+  "channels.ebay-account-deletion-consumer",
+  "channels-ebay-orders",
+] as const;
+const EBAY = {
+  application: {
+    environment: "sandbox",
+    clientId: "fixture-client",
+    clientSecret: "SBX-fixture",
+    ruName: "fixture-name",
+  },
+  keyring: {
+    activeKeyId: "new",
+    keys: new Map([
+      ["old", randomBytes(32)],
+      ["new", randomBytes(32)],
+    ]),
+  },
+} as const satisfies NativeEbay;
+/** A worker that has neither. */
+const NO_EBAY: NativeEbay = { application: null, keyring: null };
 const EASYPOST: NativeEasyPostAccount = {
   apiKey: "EZTK_fixture",
   apiBaseUrl: "https://easypost.example.test/v2",
@@ -204,6 +230,8 @@ const bindings = {
   auth: url("auth"),
   payments: url("payments"),
   "platform-operations": url("platform_operations"),
+  channels: url("channels"),
+  inventory: url("inventory"),
 };
 const build = "src-" + "a".repeat(40);
 const jobs = [{ name: RESTORES, intervalMs: 60_000 }] as const;
@@ -734,6 +762,96 @@ describe("native scheduled jobs", () => {
     expect(() => environment(CLEANUP, { ...EVIDENCE, bucket: "" })).toThrow("refused");
   });
 
+  it("gives the host this worker's eBay application and keyring with the jobs that work with eBay, and never without one", () => {
+    const environment = (name: NativeJobName, ebay?: NativeEbay) => {
+      const listed = [{ name, intervalMs: 60_000 }];
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets(bindings, false, [], {}, listed),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        ebay,
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => /NATIVE_EBAY|KEYRING/u.test(key)));
+    };
+    const neither = { NATIVE_EBAY_ENVIRONMENT: "off", NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON: "" };
+    const application = {
+      NATIVE_EBAY_ENVIRONMENT: "sandbox",
+      NATIVE_EBAY_CLIENT_ID: "fixture-client",
+      NATIVE_EBAY_CLIENT_SECRET: "SBX-fixture",
+      NATIVE_EBAY_RUNAME: "fixture-name",
+    };
+    for (const name of EBAY_JOBS) {
+      const { NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON: keyring, ...given } = environment(name, EBAY);
+      expect(given).toEqual(application);
+      // The worker's own reader has the same keys back.
+      expect(parseChannelCredentialKeyring(keyring)).toEqual(EBAY.keyring);
+      expect(environment(name, NO_EBAY)).toEqual(neither);
+      expect(environment(name, { ...EBAY, keyring: null })).toEqual({ ...neither, ...application });
+      expect(environment(name, { ...EBAY, application: null })).toEqual({
+        NATIVE_EBAY_ENVIRONMENT: "off",
+        NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON: keyring,
+      });
+      expect(() => environment(name)).toThrow("refused");
+      expect(() => environment(name, { ...EBAY, application: { ...EBAY.application, ruName: " " } })).toThrow(
+        "refused",
+      );
+    }
+    expect(environment(RESTORES, EBAY)).toEqual({});
+    // The names the host reads them by, and the jobs it reads them for.
+    const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
+    const strings = (declared: string) => {
+      const body = new RegExp(`pub const ${declared} = &?\\[([^\\]]*)\\];`, "u").exec(registry)?.[1];
+      return [...body!.matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
+    };
+    expect(registry).toContain('pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";');
+    expect(registry).toContain('pub const EBAY_KEYRING: &str = "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON";');
+    expect(["NATIVE_EBAY_ENVIRONMENT", ...strings("EBAY: \\[&str; 3\\]")]).toEqual(Object.keys(application));
+    expect(strings("SELLING: &\\[&str\\]")).toEqual(EBAY_JOBS);
+    expect(Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("usesEbay" in job ? [name] : []))).toEqual(EBAY_JOBS);
+  });
+
+  it("knows an eBay application or a keyring the host would refuse before it is given one", () => {
+    for (const ebay of [EBAY, NO_EBAY, { ...EBAY, keyring: null }, { ...EBAY, application: null }])
+      expect(validNativeEbay(ebay)).toBe(true);
+    const application = (changes: Partial<NonNullable<NativeEbay["application"]>>) =>
+      validNativeEbay({ ...EBAY, application: { ...EBAY.application, ...changes } });
+    expect(application({ environment: "production", clientSecret: "PRD-fixture" })).toBe(true);
+    for (const changes of [
+      { environment: "production" },
+      { environment: "live" as never },
+      { clientSecret: "PRD-fixture" },
+      { clientId: "" },
+      { clientId: "a\nb" },
+      { ruName: "a".repeat(2_049) },
+    ] as const)
+      expect(application(changes), JSON.stringify(changes)).toBe(false);
+    const keyring = (activeKeyId: string, keys: readonly (readonly [string, Uint8Array])[]) =>
+      validNativeEbay({ ...EBAY, keyring: { activeKeyId, keys: new Map(keys) } });
+    const key = randomBytes(32);
+    expect(keyring("one", [["one", key]])).toBe(true);
+    expect(keyring("two", [["one", key]])).toBe(false);
+    expect(keyring("one", [["one", key.subarray(1)]])).toBe(false);
+    expect(keyring("one", [])).toBe(false);
+    // As many keys as a keyring may have, and one more.
+    const many = (count: number) => Array.from({ length: count }, (_, i) => [`key-${i}`, key] as const);
+    expect(keyring("key-0", many(32))).toBe(true);
+    expect(keyring("key-0", many(33))).toBe(false);
+  });
+
   it("knows a bucket the host would refuse before it is given one", () => {
     const valid = (changes: Partial<NativeEvidence>) => validNativeEvidence({ ...EVIDENCE, ...changes });
     for (const endpoint of [
@@ -966,6 +1084,7 @@ describe("native scheduled jobs", () => {
       "channels-tcgplayer-orders",
       "channels-live-export-snapshots",
       "channels-drift-reconciliation",
+      ...EBAY_JOBS,
       // Up to 50 of a seller's cards a pass.
       REMATCH,
       // Asks up to seven providers for their whole lists.
@@ -1494,6 +1613,7 @@ describe("a job on the native host at boot", () => {
       googleMerchant?: NativeGoogleMerchant;
       email?: NativeEmail;
       evidence?: NativeEvidence;
+      ebay?: NativeEbay;
       pools?: Parameters<typeof startDiscoveryCategoryNative>[0]["pools"];
     }>,
   ) => {
@@ -1532,6 +1652,7 @@ describe("a job on the native host at boot", () => {
       ...(options.googleMerchant ? { googleMerchant: options.googleMerchant } : {}),
       ...(options.email ? { email: options.email } : {}),
       ...(options.evidence ? { evidence: options.evidence } : {}),
+      ...(options.ebay ? { ebay: options.ebay } : {}),
       ...(options.pools ? { pools: options.pools } : {}),
       ...(options.commitWakes === false ? {} : { commitWakes: () => true }),
       launch: {
@@ -1789,6 +1910,31 @@ describe("a job on the native host at boot", () => {
     }
   });
 
+  it("takes over the jobs that work with eBay only beside an application and a keyring the host accepts, or neither", async () => {
+    if (process.platform === "win32") return;
+    const selling = EBAY_JOBS.map((name) => ({ name, intervalMs: NATIVE_JOBS[name].intervalMs }));
+    const listed: readonly NativeJobSchedule[] = [...jobs, ...selling];
+    for (const ebay of [EBAY, NO_EBAY]) {
+      const { started, env, errors, acquired } = await start({ jobs: listed, ebay });
+      expect(errors).toEqual([]);
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES, ...EBAY_JOBS]);
+      expect(env).toMatchObject(nativeEbayEnvironment(ebay));
+      // A pass that waits on eBay holds back no pass of another job.
+      for (const name of EBAY_JOBS) {
+        await started.jobRunners[name]!.runOnce().catch(() => undefined);
+        expect(acquired.at(-1), name).toBe(NOTIFICATION_DISPATCH_ADMISSION_LEASE);
+      }
+    }
+    const mislabelled = { ...EBAY, application: { ...EBAY.application, environment: "production" } } as const;
+    for (const refused of [undefined, mislabelled]) {
+      const { started, env, errors } = await start({ jobs: listed, ...(refused ? { ebay: refused } : {}) });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /EBAY|KEYRING|CHANNELS/u.test(name))).toEqual([]);
+      expect(errors).toEqual(EBAY_JOBS.flatMap((name) => refusal("host", "ebay", name)));
+      expect(JSON.stringify(errors)).not.toContain("fixture");
+    }
+  });
+
   it("runs the webhook dispatcher apart from the other passes and the revocation recovery among them", async () => {
     if (process.platform === "win32") return;
     const listed = [RECOVERY, WEBHOOKS].map((name) => ({ name, intervalMs: 1_000 }) as NativeJobSchedule);
@@ -2013,6 +2159,13 @@ describe("platform-worker native job wiring", () => {
       "constnativeJobEvidence=nativeEvidence(supportEvidenceCleanupHostPort.supportEvidenceCleanup,config.supportEvidenceStorage,);",
     );
     expect(flat).toContain("...(nativeJobEvidence?{evidence:nativeJobEvidence}:{}),");
+  });
+
+  it("tells the host of the eBay application and the keyring this worker's own jobs have", () => {
+    expect(flat).toContain("ebay:{application:config.ebayOAuthConfiguration,keyring:config.channelCredentialKeyring},");
+    expect(flat).toContain(
+      "channelCredentialKeyring:config.channelCredentialKeyring,ebayOAuthConfiguration:config.ebayOAuthConfiguration,",
+    );
   });
 
   it("tells the host only of jobs this worker composed", () => {

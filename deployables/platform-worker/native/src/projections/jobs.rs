@@ -9,6 +9,9 @@ use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_drift_runner::postgres as channel_drift;
+use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
+use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
+use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
 use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
@@ -136,6 +139,9 @@ jobs! {
     "channels-tcgplayer-orders" => tcgplayer_orders::run_tcgplayer_orders, TcgplayerOrders, FURTHER;
     "channels-live-export-snapshots" => live_exports::run_live_export_snapshots, LiveExportSnapshots, FURTHER;
     "channels-drift-reconciliation" => channel_drift::run_drift_reconciliation, DriftReconciliation;
+    "channels.ebay-credential-refresh" => ebay_credentials::run_credential_refresh, CredentialRefresh;
+    "channels.ebay-account-deletion-consumer" => ebay_deletions::run_deletion_consumer, DeletionConsumer, FURTHER;
+    "channels-ebay-orders" => ebay_orders::run_orders, Orders, FURTHER;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
@@ -237,6 +243,24 @@ pub const MERCHANT_APPROVAL: &str = "NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE";
 pub const MERCHANT_CREDENTIAL: &str = "NATIVE_GOOGLE_MERCHANT_CREDENTIAL";
 /// A stand-in for Google on this machine, for a live sync. No worker names one.
 pub const MERCHANT_BASE: &str = "NATIVE_GOOGLE_MERCHANT_API_BASE_URL";
+
+/// The jobs that work with sellers' eBay accounts. The worker names with any of them its
+/// application at eBay (`EBAY_ENVIRONMENT` and `EBAY`) and the keys that sellers' credentials
+/// are sealed with (`EBAY_KEYRING`), before their first pass.
+pub const SELLING: &[&str] = &[
+    "channels.ebay-credential-refresh",
+    "channels.ebay-account-deletion-consumer",
+    "channels-ebay-orders",
+];
+/// `sandbox` or `production`, or `off` for a worker without an application.
+pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";
+pub const EBAY: [&str; 3] = [
+    "NATIVE_EBAY_CLIENT_ID",
+    "NATIVE_EBAY_CLIENT_SECRET",
+    "NATIVE_EBAY_RUNAME",
+];
+/// As the worker's own setting has it, or nothing for a worker without one.
+pub const EBAY_KEYRING: &str = "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON";
 
 /// The job that asks the providers of Catalog's cards. The worker gives it, before its
 /// first pass, what an operator set about asking them, each setting by its own name.

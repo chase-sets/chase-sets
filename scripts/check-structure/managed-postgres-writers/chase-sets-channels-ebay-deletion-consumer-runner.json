@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/channels/features/ebay-account-deletion/api/deletion-consumer-runner",
+  "holds": "Binds the job that acts on eBay's account deletion notices to the shared runner. For each notice it ends the access of a connector paired with the seller's Connections, has Marketplace end what it may write for them, disconnects them, erases who the seller was and records the notice as settled.",
+  "manifest": "50bbdce7fb97f32a5f7c694801d8902840bdbe11c88fa56bb7819f8f8ea94409",
+  "consumers": {
+    "examples/channels_ebay_deletion_consumer_runner_parity.rs": "f6d9fdc923b9db982f73432a345de97e02c4f69bfaf4905e3d94bb804ce7b89b",
+    "src/lib.rs": "ea737ebeb55da3d9a7de0e873d06ce3638c903c7dc75631789606edde26d3802",
+    "src/postgres.rs": "385ea4f987a79f447334faaf134d1d4b3af7f7775af7f8b02c49f246d05609a9",
+    "src/tests.rs": "69c1647b1f1f602744a4cc1dec5c1efa9b55a45577a7f0473bb569daa3e89c3b"
+  }
+}
