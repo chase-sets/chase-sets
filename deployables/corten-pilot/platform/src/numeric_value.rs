@@ -94,6 +94,8 @@ mod tests {
             html! { <UnitValue words="$12.50 each" figure="$12.50" /> }.to_html(),
             r#"<span class="numeric-value__amount">$12.50</span> each"#
         );
-        assert_eq!(html! { <UnitValue words="Not set" figure="" /> }.to_html(), "Not set");
+        for figure in ["", "$12.50"] {
+            assert_eq!(html! { <UnitValue words="Not set" figure={figure} /> }.to_html(), "Not set");
+        }
     }
 }

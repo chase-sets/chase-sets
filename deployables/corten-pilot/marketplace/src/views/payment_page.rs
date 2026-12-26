@@ -32,7 +32,7 @@ use platform::{
     buttons::{outline, primary},
     callout::Callout,
     money::cents,
-    numeric_value::NumericValue,
+    numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -156,7 +156,7 @@ pub fn PaymentPage<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Paymen
 pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a PaymentScreen) -> impl Patch {
     let payment = &screen.payment;
     let (title, says) = heading(t, screen);
-    let total = money(t, &payment.amount, &payment.currency_code);
+    let total = MoneyDisplay::from(money(t, &payment.amount, &payment.currency_code));
     let closed = matches!(payment.status.as_str(), "failed" | "cancelled");
     let watching = screen.watch.as_ref().map(crate::payment::Watching::route);
     let retry = url::BuyerPaymentNew { place: crate::payment_start::StartPlace::of(&payment.order_ids) };
@@ -174,7 +174,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                     <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
                 }
             </header>
-            <PhoneSummary title={t.payment_summary()} note={None} amount={html! { <NumericValue value={&total} /> }}>
+            <PhoneSummary title={t.payment_summary()} note={None} amount={&total}>
                 <Summary t={t} payment={payment} />
             </PhoneSummary>
             <div class={Flow}>
