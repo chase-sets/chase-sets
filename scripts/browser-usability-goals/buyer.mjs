@@ -93,7 +93,7 @@ export default {
           "Bootstrap seed payment paymentsReservedSeedIds.payments.reviewEligibleCaptured (seedPaymentsDatabase, seedReservedPayments): status captured, captured 2026-03-20T11:35Z, amount equal to the covered order total in the payment read model, covering the review-eligible delivered order (reputationReservedSeedIds.orders.reviewEligibleDelivered). Compare status, captured time, total and covered purchase; the payments read model must show no payment command by this run. If the seeded payment is absent because bootstrap has not completed its passes, record environment-invalid.",
       },
       routes: {},
-      paths: ["bounded-contexts/payments/features/payments/ui/account-payment/"],
+      paths: ["deployables/corten-pilot/marketplace/src/views/payment_page.rs"],
     },
     {
       id: "buyer-pending-purchase",

@@ -96,7 +96,7 @@ impl ClaimForm {
 #[serde(rename_all = "camelCase")]
 pub struct ClaimScreen {
     pub payment_id: String,
-    /// Paid (`isClaimablePayment`): the order can be saved.
+    /// Paid: the order can be saved.
     pub paid: bool,
     /// The prompt, for a paid order whose contact Auth reports bound.
     pub claim: Option<Claim>,

@@ -725,8 +725,8 @@ fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl R
                         </select>
                     </label>
                 }
-                // A new card's fields (`DeferredStripePayment`): Stripe mounts them once the
-                // page has its script, and Pay now turns on when they are ready.
+                // A new card's fields: Stripe mounts them once the page has its script, and Pay
+                // now turns on when they are ready.
                 if let Some(card) = &screen.card {
                     <CardEntry pm={pm} card={card} />
                 }
@@ -763,8 +763,8 @@ fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl R
     }
 }
 
-/// A new card's fields (`DeferredStripePayment`'s entry): the skeleton until Stripe mounts them,
-/// what Stripe could not complete, and without the script that Stripe needs it.
+/// A new card's fields: the skeleton until Stripe mounts them, what Stripe could not complete, and
+/// without the script that Stripe needs it.
 #[component(css = CheckoutPage, js = CheckoutPage)]
 fn CardEntry<'a>(pm: PaymentMsg, card: &'a DeferredCard) -> impl Render {
     let (fields, skeleton, error, error_text) = refs();

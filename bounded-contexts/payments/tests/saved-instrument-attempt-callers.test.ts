@@ -42,8 +42,6 @@ const EXPECTED_PARTITION: Readonly<Record<string, string>> = {
   "bounded-contexts/payments/features/payments/api/route.ts#reconcileSavedCheckoutSetupSession": "setup reconcile",
   "bounded-contexts/payments/features/payments/api/route.ts#removeSavedCheckoutInstrument": "attempt-producing",
   "bounded-contexts/payments/features/payments/api/route.ts#setSavedCheckoutInstrumentDefault": "attempt-producing",
-  "bounded-contexts/payments/features/payments/ui/account-payment/stripe-setup-card.tsx#reconcileSavedPaymentSetupSession":
-    "setup reconcile",
 };
 
 const trackedMethods = new Set([

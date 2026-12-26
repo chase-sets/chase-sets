@@ -1,13 +1,13 @@
-//! The account's saved payment methods (Payments' marketplace `account-payment-methods` route):
-//! each one, whether it can be used and whether it is the default, Make default and Remove, asking the
+//! The account's saved payment methods: each one, whether it can be used and whether it is the
+//! default, Make default and Remove, asking the
 //! provider again about every one, and Add, which starts a Stripe setup and draws its secure
 //! step on the page. Every rule is Payments': which methods the account has, whether one may be
 //! the default or removed, what a setup saved.
 //!
 //! Each write is a Saved Checkout Instrument Attempt: the form carries the account the page was
 //! drawn for and its attempt (Corten's `SubmitKey`), and Payments applies an attempt once. A
-//! failure is classified as marketplace's `classifySavedPaymentMethodAttemptFailure` does, by its
-//! code, then its status, and no answer at all is unconfirmed, never refused. An unconfirmed write
+//! failure is classified by its code, then its status (`AttemptState::of`), and no answer at all is
+//! unconfirmed, never refused. An unconfirmed write
 //! is drawn again with its form holding the same attempt and saying Check again, which sends it
 //! once more; a conflict or an account that changed says so on a page read again, with new attempts; a
 //! session that ended signs in and comes back. Make default and Remove redirect to the page read
@@ -127,8 +127,8 @@ pub enum AttemptState {
 }
 
 impl AttemptState {
-    /// `classifySavedPaymentMethodAttemptFailure`: the code when it is one Payments names, else the
-    /// status; no answer, or one that is not an error Payments wrote, is unconfirmed.
+    /// What a failed write says: the code when it is one Payments names, else the status; no
+    /// answer, or one that is not an error Payments wrote, is unconfirmed.
     pub fn of(error: &ApiError) -> Self {
         let Some(status) = error.status() else { return AttemptState::Unconfirmed };
         match error.code() {

@@ -176,14 +176,14 @@ export function readPrivacyProductTruthSources({ repoRoot, execGit } = {}) {
 // Package and module resolution
 // ---------------------------------------------------------------------------
 
-function readWorkspacePackages(repoRoot, trackedPaths) {
+function readWorkspacePackages(repoRoot, trackedPaths, manifestSources) {
   const packages = new Map();
   for (const relativePath of trackedPaths) {
     if (!relativePath.endsWith("package.json")) continue;
     let manifestSource;
     let manifest;
     try {
-      manifestSource = normalizeSource(readTrackedText(repoRoot, relativePath));
+      manifestSource = normalizeSource(manifestSources[relativePath] ?? readTrackedText(repoRoot, relativePath));
       manifest = JSON.parse(manifestSource);
     } catch {
       continue;
@@ -1965,9 +1965,9 @@ export const defaultMetadataOnlyConsumerDeployables = ["marketplace-web", "publi
  * Derives every fact family from an already-loaded set of source records. Pure
  * with respect to the working tree apart from reading tracked manifests, so
  * partition fixtures and one-variable mutants run the exact production
- * derivation rather than a lookalike. `manifestSources` supplies a context
- * manifest's text by tracked path in place of the working-tree read, so a
- * control can add a routed host without writing to the checkout.
+ * derivation rather than a lookalike. `manifestSources` supplies a context or
+ * package manifest's text by tracked path in place of the working-tree read, so
+ * a control can add a routed host without writing to the checkout.
  */
 export function derivePrivacyProductTruthInventory(input) {
   const {
@@ -1981,7 +1981,7 @@ export function derivePrivacyProductTruthInventory(input) {
     manifestSources = {},
   } = input;
 
-  const workspacePackages = readWorkspacePackages(repoRoot, trackedPaths);
+  const workspacePackages = readWorkspacePackages(repoRoot, trackedPaths, manifestSources);
   const index = buildIndex(records, trackedPaths, workspacePackages);
 
   const readFailures = records
