@@ -71,24 +71,15 @@ const registeredOfferCallers = new Map([
   ["contracts/catalog-seed/representative-commerce-state.ts", ["priceCurrencyCode: string"]],
 ]);
 
+// The Corten marketplace's checkout start carries a buy-now listing's price: its amount is shown and sent only
+// beside its currency.
 const registeredBuyNowPriceHandoffs = new Map([
   [
-    "bounded-contexts/checkout/features/sessions/ui/checkout-start-page-types.ts",
-    ["priceAmount: string | null", "priceCurrencyCode: string | null"],
-  ],
-  [
-    "bounded-contexts/checkout/support/route-support/buy-checkout-readiness/checkout-start-source.ts",
+    "deployables/corten-pilot/marketplace/src/checkout_start.rs",
     [
-      'priceCurrencyCode: url.searchParams.get("priceCurrencyCode") || null',
-      'priceCurrencyCode: String(formData.get("priceCurrencyCode") ?? "") || null',
-    ],
-  ],
-  [
-    "bounded-contexts/checkout/features/sessions/ui/checkout-start-summary.tsx",
-    [
-      'name="priceCurrencyCode"',
-      "source.priceAmount && source.priceCurrencyCode",
-      "formatMoney(source.priceAmount, source.priceCurrencyCode)",
+      'Kind::BuyNow => self.some("priceAmount").zip(self.some("priceCurrencyCode"))',
+      '"priceAmount": or_null(self.some("priceAmount"))',
+      '"priceCurrencyCode": or_null(self.some("priceCurrencyCode"))',
     ],
   ],
 ]);
@@ -114,7 +105,6 @@ const registeredSelectedListingSnapshotConsumers = new Set([
   "bounded-contexts/checkout/features/cart/read-model/projection.ts",
   "bounded-contexts/checkout/features/cart/read-model/queries.ts",
   "bounded-contexts/checkout/features/cart/read-model/schema.ts",
-  "bounded-contexts/checkout/features/cart/ui/cart-page.tsx",
   "bounded-contexts/checkout/features/cart/ui/contracts.ts",
   "bounded-contexts/public-presence/features/developer-portal/domain/generated/mcp-tool-catalog.ts",
   "infrastructure/platform-runtime/mcp-contracts/catalog/checkout.ts",
@@ -294,7 +284,7 @@ describe("marketplace-listing-price-pair-caller-closure", () => {
     (file, evidence) => {
       const text = source(file);
       for (const fragment of evidence) expect(text).toContain(fragment);
-      expect(text).not.toContain('formatMoney(source.priceAmount, "USD")');
+      expect(text).not.toMatch(/priceCurrencyCode[^\r\n]*unwrap_or[^\r\n]*"USD"/);
     },
   );
 

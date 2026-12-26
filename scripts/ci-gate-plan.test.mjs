@@ -1238,7 +1238,7 @@ describe("shared CI gate plan", () => {
   });
 
   it("keeps DB and marketplace browser coverage scope-gated without broadening the targeted-heavy lane", () => {
-    const scope = classifyChanges({ changedFiles: ["bounded-contexts/checkout/features/cart/ui/cart-page.tsx"] });
+    const scope = classifyChanges({ changedFiles: ["bounded-contexts/checkout/features/cart/api/route.ts"] });
     expect(scope.dbTestsRequired).toBe(true);
     // Checkout's browser coverage is the Corten Marketplace Browser Tests job, not an E2E matrix suite.
     expect(scope.e2eTestsRequired).toBe(false);
