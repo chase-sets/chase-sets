@@ -14,10 +14,12 @@ use corten::{i18n::parse_timestamp, prelude::*, view::Id};
 use platform::{
     callout::{Callout, CalloutApart},
     glyphs,
+    heading::{PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
+        chip::{Chip, Chips},
         icon::Icon,
         motion::{Effect, Motion},
     },
@@ -209,7 +211,7 @@ pub fn InventoryItemPage<'a>(
                     <Icon glyph={glyphs::STORE} />
                     {t.item_seller()}
                 </p>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &item.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
@@ -246,7 +248,7 @@ pub fn InventoryItemPage<'a>(
         }
         <div class={(Layout, Motion {effect: Effect::Controls})}>
             <section class={(Section, Position)} aria-labelledby="item-summary-title">
-                <h2 id="item-summary-title" class={PartTitle}>{t.item_inventory_item_summary()}</h2>
+                <h2 id="item-summary-title" class={PartTitle {}}>{t.item_inventory_item_summary()}</h2>
                 <dl class={(Panel, Facts, Surface { elevation: Elevation::Elevated })} data-elevation-role="entity">
                     <StockPosition t={t} screen={screen} />
                     <div>
@@ -279,7 +281,7 @@ pub fn InventoryItemPage<'a>(
             }
             <div class={Main}>
                 <section class={Section} aria-labelledby="item-holds-title">
-                    <h2 id="item-holds-title" class={PartTitle}>{t.item_hold_history()}</h2>
+                    <h2 id="item-holds-title" class={PartTitle {}}>{t.item_hold_history()}</h2>
                     if screen.item.holds.is_empty() {
                         <p class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
                             {t.item_no_holds_have_been_created_for()}
@@ -579,9 +581,9 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -
     let has_matches = screen.item.ledger.iter().any(visible);
     html! {
         <section class={Section} aria-labelledby="item-ledger-title">
-            <h2 id="item-ledger-title" class={PartTitle}>{t.item_stock_ledger()}</h2>
+            <h2 id="item-ledger-title" class={PartTitle {}}>{t.item_stock_ledger()}</h2>
             <nav
-                class={Row}
+                class={Chips {}}
                 aria-label={t.item_stock_ledger()}
                 data-keep-place
                 data-no-prefetch={local}
@@ -589,7 +591,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -
             >
                 <a
                     id={LedgerAll}
-                    class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
+                    class={Chip {}}
                     href={link(None)}
                     aria-current={selected.is_none().then_some("page")}
                     ref={filter.with("")}
@@ -599,7 +601,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -
                 for k in screen.kinds() {
                     <a
                         id={LedgerKind(k)}
-                        class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
+                        class={Chip {}}
                         href={link(Some(k))}
                         aria-current={(selected == Some(k)).then_some("page")}
                         ref={filter.with(k)}

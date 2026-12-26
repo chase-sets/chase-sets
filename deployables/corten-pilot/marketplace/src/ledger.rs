@@ -17,7 +17,11 @@ use corten::{
     i18n::Currency,
     prelude::*,
 };
-use platform::ui::button::{Button, ButtonSize, ButtonVariant};
+use platform::{
+    heading::{PageTitle, PartTitle},
+    numeric_value::MoneyDisplay,
+    ui::button::{Button, ButtonSize, ButtonVariant},
+};
 use serde::Deserialize;
 
 const API: &str = "/api/inventory/switching-tools";
@@ -359,13 +363,13 @@ fn variant(t: Pilot, row: &Difference) -> String {
     });
     row.options.iter().map(String::as_str).chain(language).collect::<Vec<_>>().join(" · ")
 }
-fn price(t: Pilot, row: &Difference) -> String {
+fn price(t: Pilot, row: &Difference) -> MoneyDisplay {
     match (row.price.as_deref().and_then(platform::money::decimal), row.currency.as_deref().and_then(Currency::parse)) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
+        (Some(amount), Some(currency)) => t.money(amount, currency).to_string().into(),
         (Some(_), None) => {
-            format!("{} {}", row.price.as_deref().unwrap_or_default(), row.currency.as_deref().unwrap_or_default())
+            format!("{} {}", row.price.as_deref().unwrap_or_default(), row.currency.as_deref().unwrap_or_default()).into()
         }
-        _ => t.ledger_unpriced().to_owned(),
+        _ => MoneyDisplay::Fallback(t.ledger_unpriced().to_owned()),
     }
 }
 
@@ -386,14 +390,14 @@ pub fn LedgerPage<'a>(
     html! {
         <section id={LedgerId} class={Page}>
             <a href={url::Imports::default()}>{t.ledger_back()}</a>
-            <h1>{t.ledger_title()}</h1>
+            <h1 class={PageTitle {}}>{t.ledger_title()}</h1>
             if let Some(Err(message)) = &notice { <strong role="alert">{message}</strong> }
             if let Some(Ok(message)) = &notice {
                 <p role="status">{if portal {t.ledger_portal_success()}else{message.as_str()}}</p>
             }
             <div class={Panel}>
                 <div class={Heading}>
-                    <h2>
+                    <h2 class={PartTitle {}}>
                         match page.status.as_str() {
                             "review" => { {t.ledger_review()} }
                             "matched" => { {t.ledger_matched()} }
@@ -471,7 +475,7 @@ pub fn LedgerPage<'a>(
                 }
             </div>
             if let Some(c) = &page.comparison {
-                if !c.differences.is_empty() { <h2>{t.ledger_differences()}</h2> }
+                if !c.differences.is_empty() { <h2 class={PartTitle {}}>{t.ledger_differences()}</h2> }
                 for row in &c.differences {
                     <article class={Row}>
                         <div>

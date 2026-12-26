@@ -2,3 +2,7 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+.words {
+  font-family: var(--font-display);
+  white-space: normal;
+}

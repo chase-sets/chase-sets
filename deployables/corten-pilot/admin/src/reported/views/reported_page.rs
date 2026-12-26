@@ -11,6 +11,7 @@ use corten::{
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::PartTitle,
     ui::{
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -153,7 +154,7 @@ pub fn ReportedPage<'a>(t: Ops, screen: &'a QueueScreen) -> impl Render {
             <Stat label={t.reported_auto_unlisted()} value={m.auto_unlisted_count} note="" tone={StatTone::Neutral} />
         </dl>
         <section class={Part}>
-            <h2 class={Heading}>{t.reported_filters()}</h2>
+            <h2 class={PartTitle {}}>{t.reported_filters()}</h2>
             <form class={Filters} method="get" action={url::Reported::default()}>
                 <label class={Field}>
                     <span>{t.reported_status()}</span>
@@ -177,7 +178,7 @@ pub fn ReportedPage<'a>(t: Ops, screen: &'a QueueScreen) -> impl Render {
             </form>
         </section>
         <section class={Part}>
-            <h2 class={Heading}>{t.reported_queue()}</h2>
+            <h2 class={PartTitle {}}>{t.reported_queue()}</h2>
             if screen.queue.items.is_empty() {
                 <div class={Empty}>
                     <p class={EmptyTitle}>{t.reported_empty_title()}</p>
@@ -304,7 +305,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
         }
         <div class={Panels}>
             <section class={Panel}>
-                <h2 class={Heading}>{t.reported_queue_item()}</h2>
+                <h2 class={PartTitle {}}>{t.reported_queue_item()}</h2>
                 <dl class={Facts}>
                     <Fact label={t.reported_severity()} value={&severity(t, &item.severity)} />
                     <Fact label={t.reported_acknowledge_due()} value={&when(t, item.acknowledge_due_at.as_deref())} />
@@ -355,7 +356,7 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
                 }
             </section>
             <section class={Panel}>
-                <h2 class={Heading}>{t.reported_report_history()}</h2>
+                <h2 class={PartTitle {}}>{t.reported_report_history()}</h2>
                 <ul class={Reports}>
                     for report in &item.reports {
                         let who = if report.reporter_kind == "account" {
@@ -466,7 +467,7 @@ pub fn RisksPage<'a>(t: Ops, screen: &'a RisksScreen) -> impl Render {
             />
         </dl>
         <section class={Part}>
-            <h2 class={Heading}>{t.risk_filters()}</h2>
+            <h2 class={PartTitle {}}>{t.risk_filters()}</h2>
             <form class={Filters} method="get" action={risk_url::Risks::default()}>
                 <label class={Field}>
                     <span>{t.risk_status()}</span>
@@ -490,7 +491,7 @@ pub fn RisksPage<'a>(t: Ops, screen: &'a RisksScreen) -> impl Render {
             </form>
         </section>
         <section class={Part}>
-            <h2 class={Heading}>{t.risk_queue()}</h2>
+            <h2 class={PartTitle {}}>{t.risk_queue()}</h2>
             if screen.queue.items.is_empty() {
                 <div class={Empty}>
                     <p class={EmptyTitle}>{t.risk_empty_title()}</p>
@@ -608,7 +609,7 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
         }
         <div class={Panels}>
             <section class={Panel}>
-                <h2 class={Heading}>{t.risk_queue_item()}</h2>
+                <h2 class={PartTitle {}}>{t.risk_queue_item()}</h2>
                 <dl class={Facts}>
                     <RiskFact label={t.risk_status()} value={&risk_status(t, &alert.status)} />
                     <RiskFact label={t.risk_alert_kind()} value={&kind} />
@@ -647,11 +648,11 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
                 }
             </section>
             <section class={Panel}>
-                <h2 class={Heading}>{t.risk_evidence()}</h2>
+                <h2 class={PartTitle {}}>{t.risk_evidence()}</h2>
                 <Entries entries={&alert.evidence} />
             </section>
             <section class={Panel}>
-                <h2 class={Heading}>{t.risk_threshold()}</h2>
+                <h2 class={PartTitle {}}>{t.risk_threshold()}</h2>
                 <Entries entries={&alert.threshold} />
             </section>
         </div>

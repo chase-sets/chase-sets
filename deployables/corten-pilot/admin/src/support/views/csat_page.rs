@@ -7,9 +7,11 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{outline, primary},
+    callout::{Callout, CalloutApart},
+    heading::{PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -25,19 +27,21 @@ use crate::{
 };
 
 /// A rate as admin-web shows it: a whole percent, else why there is none.
-fn rate(t: Sup, value: Option<f64>, availability: &str) -> String {
-    match value {
-        Some(value) => format!("{}%", (value * 100.0 + 0.5).floor()),
-        None => match availability {
+fn rate(t: Sup, value: Option<f64>, availability: &str) -> MoneyDisplay {
+    if let Some(value) = value {
+        return MoneyDisplay::Formatted(format!("{}%", (value * 100.0 + 0.5).floor()));
+    }
+    MoneyDisplay::Fallback(
+        match availability {
             "insufficient-sample" => t.csat_insufficient_sample(),
             "zero-denominator" => t.csat_zero_denominator(),
             "available" => t.csat_available(),
             "incomplete" => t.csat_incomplete(),
             "stale" => t.csat_stale(),
-            other => return other.to_owned(),
+            other => other,
         }
         .to_owned(),
-    }
+    )
 }
 
 fn state(t: Sup, value: &str) -> String {
@@ -149,8 +153,8 @@ fn Choice<'a>(
 }
 
 #[component(css = CsatPage)]
-fn Rate<'a>(label: &'a str, value: &'a str) -> impl Render {
-    html! { <Stat label={label} value={value} note="" tone={StatTone::Neutral} /> }
+fn Rate<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
+    html! { <Stat label={label} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 #[component(css)]
@@ -166,24 +170,24 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
     html! {
         <header class={Header}>
             <p class={Eyebrow}>{t.csat_eyebrow()}</p>
-            <h1>{t.csat_title()}</h1>
+            <h1 class={PageTitle {}}>{t.csat_title()}</h1>
             <p class={Muted}>{t.csat_description()}</p>
         </header>
         if let Some(data) = &screen.dashboard {
             let (seven, thirty) = (&data.analytics.windows.seven, &data.analytics.windows.thirty);
             <dl class={(KitStats { surface: StatsSurface::Cards }, Rates)}>
-                <Rate label={t.csat_csat7()} value={&rate(t, seven.csat, &seven.csat_availability)} />
-                <Rate label={t.csat_csat30()} value={&rate(t, thirty.csat, &thirty.csat_availability)} />
-                <Rate label={t.csat_response7()} value={&rate(t, seven.response_rate, &seven.response_rate_availability)} />
-                <Rate label={t.csat_response30()} value={&rate(t, thirty.response_rate, &thirty.response_rate_availability)} />
+                <Rate label={t.csat_csat7()} value={rate(t, seven.csat, &seven.csat_availability)} />
+                <Rate label={t.csat_csat30()} value={rate(t, thirty.csat, &thirty.csat_availability)} />
+                <Rate label={t.csat_response7()} value={rate(t, seven.response_rate, &seven.response_rate_availability)} />
+                <Rate label={t.csat_response30()} value={rate(t, thirty.response_rate, &thirty.response_rate_availability)} />
             </dl>
             <dl class={(KitStats { surface: StatsSurface::Cards }, Rates)}>
-                <Rate label={t.csat_submitted()} value={&thirty.volume.submitted.to_string()} />
-                <Rate label={t.csat_presented()} value={&thirty.volume.presented.to_string()} />
+                <Rate label={t.csat_submitted()} value={thirty.volume.submitted.to_string().into()} />
+                <Rate label={t.csat_presented()} value={thirty.volume.presented.to_string().into()} />
             </dl>
         }
         <section class={Part}>
-            <h2 class={Heading}>{t.csat_filters()}</h2>
+            <h2 class={PartTitle {}}>{t.csat_filters()}</h2>
             if let Some(reason) = &screen.refused {
                 <p class={Callout::DANGER} role="alert">
                     <strong>{t.csat_refused_title()}</strong>
@@ -272,7 +276,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
         </section>
         if let Some(data) = &screen.dashboard {
             <section class={Part}>
-                <h2 class={Heading}>{t.csat_trend()}</h2>
+                <h2 class={PartTitle {}}>{t.csat_trend()}</h2>
                 if data.analytics.trend.items.is_empty() {
                     <Empty t={t} />
                 } else {
@@ -315,11 +319,11 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 }
             </section>
             <section class={Part}>
-                <h2 class={Heading}>{t.csat_distribution()}</h2>
+                <h2 class={PartTitle {}}>{t.csat_distribution()}</h2>
                 <Distribution t={t} slice={&data.analytics.windows.thirty} />
             </section>
             <section class={Part}>
-                <h2 class={Heading}>{t.csat_queue()}</h2>
+                <h2 class={PartTitle {}}>{t.csat_queue()}</h2>
                 if data.queue.items.is_empty() {
                     <Empty t={t} />
                 } else {
@@ -382,7 +386,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 }
             </section>
             <section class={Part}>
-                <h2 class={Heading}>{t.csat_data_quality()}</h2>
+                <h2 class={PartTitle {}}>{t.csat_data_quality()}</h2>
                 <p class={Muted}>
                     {t.csat_last_projected()}
                     {": "}

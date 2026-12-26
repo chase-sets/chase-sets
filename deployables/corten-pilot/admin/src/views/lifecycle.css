@@ -30,7 +30,6 @@
 }
 .confirm h3 {
   margin: 0 0 var(--space-2);
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .confirm p {
   margin: 0 0 var(--space-4);

@@ -1,7 +1,11 @@
 //! Seller Desk proceeds turnaround: one plain headline, the money in each state per currency, and
 //! the measurement behind a fold. A hop reads Unknown only when no attributed cents cover it.
 use corten::{i18n::Decimal, prelude::*, style::Class};
-use platform::callout::Callout;
+use platform::{
+    callout::Callout,
+    heading::{PageTitle, PartTitle},
+    numeric_value::MoneyDisplay,
+};
 
 use super::Fold;
 use crate::{
@@ -20,14 +24,14 @@ fn ratio(t: TurnaroundMsg, value: Option<f64>) -> String {
 }
 
 /// Integer cents as text, in the request's locale; the code alone when it is not a currency.
-pub fn money(t: TurnaroundMsg, cents: &str, currency: &str) -> String {
+pub fn money(t: TurnaroundMsg, cents: &str, currency: &str) -> MoneyDisplay {
     let Ok(value) = cents.trim().parse::<i128>() else {
-        return t.unknown().to_owned();
+        return MoneyDisplay::Fallback(t.unknown().to_owned());
     };
-    match corten::i18n::Currency::parse(currency.trim()) {
+    MoneyDisplay::Formatted(match corten::i18n::Currency::parse(currency.trim()) {
         Some(code) => t.money(Decimal::new(value, 2), code).to_string(),
         None => format!("{}.{:02} {}", value / 100, (value % 100).abs(), currency.trim()),
-    }
+    })
 }
 
 fn cents(value: &str) -> i128 {
@@ -82,7 +86,7 @@ fn headline(t: TurnaroundMsg, lead: Option<&TurnaroundCurrency>) -> String {
         }
         Some(median) => t.headline_known(turnaround_msg::HeadlineKnown { days: &days(median), currency }).to_string(),
         None => {
-            let waiting = money(t, &lead.waiting_cents, currency);
+            let waiting = money(t, &lead.waiting_cents, currency).into_text();
             if gross {
                 t.headline_waiting_gross(turnaround_msg::HeadlineWaitingGross { waiting: &waiting, currency }).to_string()
             } else {
@@ -104,7 +108,6 @@ fn quantity_proxy(
     t: TurnaroundMsg,
     pricing: Option<&PricingHealth>,
     section: Class,
-    part_title: Class,
     currency_title: Class,
     muted: Class,
     facts: Class,
@@ -112,7 +115,7 @@ fn quantity_proxy(
     let summary = pricing.and_then(|p| p.health.as_ref());
     html! {
         <section class={section} aria-labelledby="turnaround-quantity-proxy">
-            <h2 id="turnaround-quantity-proxy" class={part_title}>{t.quantity_proxy()}</h2>
+            <h2 id="turnaround-quantity-proxy" class={PartTitle {}}>{t.quantity_proxy()}</h2>
             <p class={muted}>{t.quantity_proxy_description()}</p>
             if let Some(summary) = summary {
                 for (currency, values) in &summary.currencies {
@@ -148,13 +151,13 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.eyebrow()}</p>
-                    <h1 class={Title}>{t.title()}</h1>
+                    <h1 class={PageTitle {}}>{t.title()}</h1>
                     <p class={Muted}>{t.description()}</p>
                 </div>
                 <a href={url::Desk}>{t.back()}</a>
             </header>
             <section class={Section} aria-labelledby="turnaround-publication">
-                <h2 id="turnaround-publication" class={PartTitle}>{t.timing_title()}</h2>
+                <h2 id="turnaround-publication" class={PartTitle {}}>{t.timing_title()}</h2>
                 if let Some(summary) = report {
                     <p class={Headline} data-turnaround="headline">{headline(t, currencies.first().copied())}</p>
                     for report in &currencies {
@@ -163,7 +166,9 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                             <dl class={Facts}>
                                 <div>
                                     <dt>{t.waiting()}</dt>
-                                    <dd data-turnaround="waiting">{money(t, &report.waiting_cents, &report.currency_code)}</dd>
+                                    <dd data-turnaround="waiting">
+                                        {money(t, &report.waiting_cents, &report.currency_code)}
+                                    </dd>
                                 </div>
                                 <div>
                                     <dt>{t.in_lots()}</dt>
@@ -222,7 +227,9 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                     if cents(&report.untimed_cents) > 0 {
                                         <div>
                                             <dt>{t.untimed()}</dt>
-                                            <dd>{money(t, &report.untimed_cents, &report.currency_code)}</dd>
+                                            <dd>
+                                                {money(t, &report.untimed_cents, &report.currency_code)}
+                                            </dd>
                                         </div>
                                     }
                                 </dl>
@@ -253,7 +260,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                     </div>
                 }
             </section>
-            {quantity_proxy(t, screen.pricing.as_ref(), Section, PartTitle, CurrencyTitle, Muted, Facts)}
+            {quantity_proxy(t, screen.pricing.as_ref(), Section, CurrencyTitle, Muted, Facts)}
         </div>
     }
 }

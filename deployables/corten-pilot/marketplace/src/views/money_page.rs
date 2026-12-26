@@ -10,7 +10,8 @@ use corten::{form::Within, i18n::Currency, prelude::*};
 
 use platform::{
     callout::Callout,
-    numeric_value::MoneyDisplay,
+    heading::{PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -172,7 +173,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
     });
     html! {
         <header class={Header}>
-            <h1 class={Title}>{t.detail_payout_title(&payout.display_reference)}</h1>
+            <h1 class={PageTitle {}}>{t.detail_payout_title(&payout.display_reference)}</h1>
             <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>
                 {p.money_payout_back()}
             </a>
@@ -202,7 +203,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
                 }
             </div>
             <section class={Part} aria-labelledby="payout-amounts-title">
-                <h2 id="payout-amounts-title" class={PartTitle}>{p.money_payout_amounts()}</h2>
+                <h2 id="payout-amounts-title" class={PartTitle {}}>{p.money_payout_amounts()}</h2>
                 <dl class={(Panel, Breakdown, Surface { elevation: Elevation::Outlined })}>
                     <div>
                         <dt>{p.money_amounts_payout()}</dt>
@@ -225,7 +226,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
                 </dl>
             </section>
             <section class={Part} aria-labelledby="payout-progress-title">
-                <h2 id="payout-progress-title" class={PartTitle}>{p.money_payout_progress()}</h2>
+                <h2 id="payout-progress-title" class={PartTitle {}}>{p.money_payout_progress()}</h2>
                 let timeline: Vec<Step> = steps
                     .iter()
                     .map(|(label, says, state)| Step {
@@ -249,7 +250,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
 pub fn PayoutPreparing(p: Pilot) -> impl Render {
     html! {
         <header class={Header}>
-            <h1 class={Title}>{p.money_payout_preparing()}</h1>
+            <h1 class={PageTitle {}}>{p.money_payout_preparing()}</h1>
             <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>
                 {p.money_payout_back()}
             </a>
@@ -268,16 +269,16 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
     let complete = summary.complete();
     let blocked = &summary.blocked_payouts;
     let next = summary.next_payout.as_ref().filter(|_| complete).map_or_else(
-        || (t.page_none_scheduled().to_owned(), String::new()),
+        || (MoneyDisplay::Fallback(t.page_none_scheduled().to_owned()), String::new()),
         |next| {
             let arrives = t.page_estimated_by(&clock.calendar_day(&next.estimated_arrival_at)).to_string();
-            (money(t, &next.amount, &next.currency_code), arrives)
+            (MoneyDisplay::Formatted(money(t, &next.amount, &next.currency_code)), arrives)
         },
     );
     html! {
         <header class={Header}>
             <div class={Tight}>
-                <h1 class={Title}>{t.page_title()}</h1>
+                <h1 class={PageTitle {}}>{t.page_title()}</h1>
                 <p class={Muted}>{p.money_description()}</p>
             </div>
             if screen.may.setup {
@@ -303,7 +304,12 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                     tone={StatTone::Neutral}
                 />
                 if complete {
-                    <Stat label={t.page_next_payout()} value={next.0} note={next.1} tone={StatTone::Neutral} />
+                    <Stat
+                        label={t.page_next_payout()}
+                        value={html! { <StatValue value={&next.0} /> }}
+                        note={next.1}
+                        tone={StatTone::Neutral}
+                    />
                 }
             </dl>
             <p class={(Muted, Under)}>
@@ -341,7 +347,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
             <div class={Column}>
                 if !blocked.is_empty() {
                     <section class={Part} aria-labelledby="money-attention-title">
-                        <h2 id="money-attention-title" class={PartTitle}>{p.money_attention_title()}</h2>
+                        <h2 id="money-attention-title" class={PartTitle {}}>{p.money_attention_title()}</h2>
                         <ul class={List}>
                             for row in blocked {
                                 <BlockedRow t={t} p={p} screen={screen} row={row} />
@@ -354,7 +360,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                     None => { <Request t={t} p={p} clock={clock} screen={screen} /> }
                 }
                 <section class={Part} aria-labelledby="money-payouts-title">
-                    <h2 id="money-payouts-title" class={PartTitle}>{p.money_payouts_title()}</h2>
+                    <h2 id="money-payouts-title" class={PartTitle {}}>{p.money_payouts_title()}</h2>
                     if summary.items.is_empty() {
                         <EmptyState title={p.money_payouts_empty()}><p>{p.money_payouts_empty_note()}</p></EmptyState>
                     } else {
@@ -367,7 +373,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                 </section>
             </div>
             <section class={Part} aria-labelledby="money-activity-title">
-                <h2 id="money-activity-title" class={PartTitle}>{p.money_activity_title()}</h2>
+                <h2 id="money-activity-title" class={PartTitle {}}>{p.money_activity_title()}</h2>
                 if screen.entries.is_empty() {
                     <EmptyState title={p.money_activity_empty()}><p>{p.money_activity_empty_note()}</p></EmptyState>
                 } else {
@@ -413,7 +419,7 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScreen) -> 
             aria-labelledby="money-request-title"
             data-payout-request
         >
-            <h2 id="money-request-title" class={PartTitle}>{p.money_request_title()}</h2>
+            <h2 id="money-request-title" class={PartTitle {}}>{p.money_request_title()}</h2>
             if availability.can_request {
                 <form id={PayoutFormId} class={Form} method="post" action={url::Money::default()}>
                     <input type="hidden" name={f.intent} value="preview-payout">
@@ -509,7 +515,7 @@ fn Confirm<'a>(t: MoneyMsg, p: Pilot, currency: &'a str, confirmation: &'a Confi
             aria-labelledby="money-confirm-title"
             data-payout-request
         >
-            <h2 id="money-confirm-title" class={PartTitle} tabindex="-1" autofocus>{p.money_confirm_title()}</h2>
+            <h2 id="money-confirm-title" class={PartTitle {}} tabindex="-1" autofocus>{p.money_confirm_title()}</h2>
             <dl class={Breakdown}>
                 <div>
                     <dt>{p.money_amounts_payout()}</dt>

@@ -2074,7 +2074,7 @@ async fn the_list_renders_for_staff_and_data_clients_get_the_screen() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/commerce/postage-policies", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("<h1>Postage Policies</h1>"), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Postage Policies</h1>"#), "{html}");
     assert!(html.contains("Default postage policy"), "{html}");
     assert!(marks_current(&html, "/commerce/postage-policies"), "{html}");
 
@@ -3388,13 +3388,13 @@ async fn the_home_lists_the_sections_the_viewer_may_open_and_sends_one_with_one_
     // Catalog and Commerce, in admin-web's order, each a card whose Open is the pilot's section home.
     let (status, _, html) = pilot.send(get("/", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("<h1>Admin sections</h1>"), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title">Admin sections</h1>"#), "{html}");
     let main = &html[html.find("<main ").unwrap()..];
     let (catalog, commerce) = (main.find(r#"href="/catalog""#).unwrap(), main.find(r#"href="/commerce""#).unwrap());
     assert!(catalog < commerce, "{main}");
     assert!(
         main.contains(r#"aria-describedby="home-catalog""#)
-            && main.contains(r#"id="home-commerce" class="index-page__name">Commerce</h2>"#),
+            && main.contains(r#"id="home-commerce" class="page-title__part-title">Commerce</h2>"#),
         "{main}"
     );
     assert!(
@@ -3539,7 +3539,7 @@ async fn a_dimension_shows_its_options_and_the_changes_its_status_allows() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/catalog/dimensions/dim_seed", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains(r#"<h1 class="detail-page__title">Condition</h1>"#), "{html}");
+    assert!(html.contains(r#"<h1 class="page-title__page-title detail-page__apart">Condition</h1>"#), "{html}");
     assert!(html.contains(r#"command="show-modal" commandfor="catalog-lifecycle-deprecate">Deprecate</button>"#), "{html}");
     assert!(
         html.contains(r#"id="catalog-lifecycle-deprecate" role="alertdialog""#),
@@ -5587,7 +5587,8 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
     let (status, _, html) = pilot.send(get("/platform/operations-attention", Some("ops"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("<title>Attention Queue | Chase Sets Admin</title>") && html.contains("<h1>What needs you</h1>"),
+        html.contains("<title>Attention Queue | Chase Sets Admin</title>")
+            && html.contains(r#"<h1 class="page-title__page-title">What needs you</h1>"#),
         "{html}"
     );
     for (label, count) in [("Total", 5), ("Critical", 2), ("Warning", 2), ("Info", 1)] {
@@ -6506,7 +6507,7 @@ async fn projection_operations_draws_the_apis_console_and_triage() {
     let (status, _, html) = pilot.send(get("/platform/projections", Some("projections-operator"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("<h1>Projection Operations</h1>")
+        html.contains(r#"<h1 class="page-title__page-title">Projection Operations</h1>"#)
             && html.contains("<title>Projection Operations | Chase Sets Admin</title>"),
         "{html}"
     );
@@ -6521,7 +6522,7 @@ async fn projection_operations_draws_the_apis_console_and_triage() {
     // The counts: three attention items, the source lag grouped, the API's worker counts.
     assert!(html.contains(r#"<dt>Attention</dt><dd class="stats__value">3</dd>"#), "{html}");
     assert!(html.contains("12,345"), "grouped as admin-web's formatDecimalCount: {html}");
-    assert!(html.contains("1 active · 0 stale"), "{html}");
+    assert!(html.contains(r#"<span class="numeric-value__words">1 active · 0 stale</span>"#), "{html}");
     assert!(html.contains("16 expired heartbeats in the last 7 days"), "{html}");
     // The API's repair queue in its order, and the operations most urgent first.
     let failed = html.find("rebuild-context").unwrap();
@@ -6694,7 +6695,7 @@ async fn the_reference_page_lists_groups_subscriptions_workers_wake_signals_and_
     let (status, _, html) = pilot.send(get("/platform/projections/reference", Some("ops"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains("<h1>Projection settings and reference</h1>")
+        html.contains(r#"<h1 class="page-title__page-title">Projection settings and reference</h1>"#)
             && html.contains("<title>Projection Settings and Reference | Chase Sets Admin</title>"),
         "{html}"
     );
@@ -7587,7 +7588,7 @@ async fn the_csat_dashboard_reads_customer_feedback_with_the_filters_admin_web_o
         "what admin-web does not offer is left out"
     );
     for text in [
-        r#"<dd class="stats__value">Insufficient sample</dd>"#,
+        r#"<dd class="stats__value"><span class="numeric-value__words">Insufficient sample</span></dd>"#,
         r#"<dd class="stats__value">86%</dd>"#,
         r#"<dd class="stats__value">25%</dd>"#,
         r#"<dd class="stats__value">7</dd>"#,

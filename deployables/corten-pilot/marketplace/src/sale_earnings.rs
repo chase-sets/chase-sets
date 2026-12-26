@@ -19,10 +19,13 @@ use corten::{
 };
 use platform::{
     fold::Fold,
+    heading::{PageTitle, PartTitle},
+    numeric_value::NumericValue,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
+        chip::{Chip, Chips},
         field::Field,
         input::Input,
     },
@@ -367,12 +370,14 @@ pub fn EarningsPage<'a>(
         <section class={Page}>
             <a href={url::Sales::default()}>{t.earnings_back()}</a>
             <header class={Intro}>
-                <h1>{t.earnings_title()}</h1>
+                <h1 class={PageTitle {}}>{t.earnings_title()}</h1>
                 <p class={Muted}>{t.earnings_intro()}</p>
             </header>
-            <nav class={Periods} aria-label={t.earnings_period()}>
+            <nav class={Chips {}} aria-label={t.earnings_period()}>
                 for period in PERIODS {
-                    <a href={at(period, None)} aria-current={(period == days).then_some("page")}>{t.earnings_days(period)}</a>
+                    <a class={Chip {}} href={at(period, None)} aria-current={(period == days).then_some("page")}>
+                        {t.earnings_days(period)}
+                    </a>
                 }
             </nav>
             if earnings.order_count == 0 {
@@ -390,23 +395,23 @@ pub fn EarningsPage<'a>(
                         <dl class={Facts}>
                             <div>
                                 <dt>{t.earnings_total()}</dt>
-                                <dd>{dollars(t, &earnings.gross)}</dd>
+                                <dd><NumericValue value={&dollars(t, &earnings.gross)} /></dd>
                             </div>
                             <div>
                                 <dt>{t.earnings_refund()}</dt>
-                                <dd>{dollars(t, &earnings.refund)}</dd>
+                                <dd><NumericValue value={&dollars(t, &earnings.refund)} /></dd>
                             </div>
                             <div>
                                 <dt>{t.earnings_fees()}</dt>
-                                <dd>{dollars(t, &earnings.fees)}</dd>
+                                <dd><NumericValue value={&dollars(t, &earnings.fees)} /></dd>
                             </div>
                             <div>
                                 <dt>{t.earnings_postage()}</dt>
-                                <dd>{dollars(t, &earnings.postage)}</dd>
+                                <dd><NumericValue value={&dollars(t, &earnings.postage)} /></dd>
                             </div>
                             <div>
                                 <dt>{t.earnings_cost()}</dt>
-                                <dd>{dollars(t, &earnings.cost)}</dd>
+                                <dd><NumericValue value={&dollars(t, &earnings.cost)} /></dd>
                             </div>
                         </dl>
                     }
@@ -427,7 +432,7 @@ pub fn EarningsPage<'a>(
                 </div>
                 if let Some(cost) = &earnings.stamp_cost {
                     <section class={Panel}>
-                        <h2>{t.earnings_stamp_title()}</h2>
+                        <h2 class={PartTitle {}}>{t.earnings_stamp_title()}</h2>
                         if saved { <Saved says={t.earnings_stamp_saved()} /> }
                         <p>
                             {t.earnings_stamp_counted(pilot::EarningsStampCounted {
@@ -444,13 +449,13 @@ pub fn EarningsPage<'a>(
                     </section>
                 } else if can_save && (earnings.stamp_count > 0 || saved || !errors.is_empty()) {
                     <section class={Panel}>
-                        <h2>{t.earnings_stamp_title()}</h2>
+                        <h2 class={PartTitle {}}>{t.earnings_stamp_title()}</h2>
                         if saved { <Saved says={t.earnings_stamp_stopped()} /> }
                         if earnings.stamp_count > 0 { <p>{t.earnings_stamp_ask(earnings.stamp_count)}</p> }
                         <StampForm t={t} typed={typed} errors={errors} action={at(days, offset)} />
                     </section>
                 }
-                <h2>{t.earnings_sales()}</h2>
+                <h2 class={PartTitle {}}>{t.earnings_sales()}</h2>
                 <ul class={Sales}>
                     for sale in &earnings.items {
                         <li class={Row}>

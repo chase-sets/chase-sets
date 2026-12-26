@@ -6,18 +6,12 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.page h1,
-.page h2,
 .panel p,
 .facts,
 .facts dd {
   margin: 0;
 }
-.page h1 {
-  font: 600 1.75rem/1.2 var(--font-display);
-}
 .page h2 {
-  font: 600 1.25rem/1.4 var(--font-display);
   margin-top: var(--space-3);
 }
 .panel {

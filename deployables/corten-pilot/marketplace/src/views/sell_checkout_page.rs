@@ -19,6 +19,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     callout::{Callout, CalloutApart},
+    heading::{PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -288,7 +289,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{w.eyebrow}</p>
-                <h1 class={Title}>{w.title}</h1>
+                <h1 class={PageTitle {}}>{w.title}</h1>
                 // A confirm not known to have finished may already have sold something, so neither this
                 // nor the summary says that nothing is sold yet.
                 if screen.attempt.is_none() {
@@ -339,7 +340,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         <GuestSections t={t} w={w} screen={screen} />
                     }
                     <section class={(Card, Section)} aria-labelledby="sell-checkout-terms">
-                        <h2 id="sell-checkout-terms" class={PartTitle}>{w.terms_title}</h2>
+                        <h2 id="sell-checkout-terms" class={PartTitle {}}>{w.terms_title}</h2>
                         <p class={Hint}>{w.terms_description}</p>
                         <label class={Check}>
                             <input
@@ -384,7 +385,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
             </div>
             <aside class={Aside} aria-label={w.summary_title}>
                 <div class={Card}>
-                    <h2 class={PartTitle}>{w.summary_title}</h2>
+                    <h2 class={PartTitle {}}>{w.summary_title}</h2>
                     <Summary t={t} p={p} w={w} screen={screen} total={&total} count={&count} />
                 </div>
             </aside>
@@ -535,7 +536,7 @@ fn AccountSections<'a>(t: SellCheckoutMsg, p: Pilot, w: Words, screen: &'a Scree
     let label_value = if v.label_preference == "seller-label-later" { w.label_later } else { w.label_prepaid };
     html! {
         <section class={(Card, Section)} aria-labelledby="sell-checkout-saved">
-            <h2 id="sell-checkout-saved" class={PartTitle}>{t.signed_saved_title()}</h2>
+            <h2 id="sell-checkout-saved" class={PartTitle {}}>{t.signed_saved_title()}</h2>
             <details class={Saved} open={contact_open}>
                 <summary class={SavedRow}>
                     <span class={Tight}>
@@ -638,17 +639,17 @@ fn GuestSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl R
     let e = &screen.errors;
     html! {
         <section class={(Card, Section)} aria-labelledby="sell-checkout-contact">
-            <h2 id="sell-checkout-contact" class={PartTitle}>{w.contact_title}</h2>
+            <h2 id="sell-checkout-contact" class={PartTitle {}}>{w.contact_title}</h2>
             <p class={Hint}>{w.contact_description}</p>
             <ContactFields w={w} v={v} e={e} />
         </section>
         <section class={(Card, Section)} aria-labelledby="sell-checkout-ship-from">
-            <h2 id="sell-checkout-ship-from" class={PartTitle}>{w.ship_from_title}</h2>
+            <h2 id="sell-checkout-ship-from" class={PartTitle {}}>{w.ship_from_title}</h2>
             <p class={Hint}>{w.ship_from_description}</p>
             <ShipFromFields w={w} v={v} e={e} />
         </section>
         <section class={(Card, Section)} aria-labelledby="sell-checkout-payout">
-            <h2 id="sell-checkout-payout" class={PartTitle}>{w.payout_title}</h2>
+            <h2 id="sell-checkout-payout" class={PartTitle {}}>{w.payout_title}</h2>
             <p class={Hint}>{w.payout_description}</p>
             <label class={Field}>
                 <span class={Label}>{w.payout_method}</span>
@@ -659,7 +660,7 @@ fn GuestSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl R
             <FieldError errors={e} name="payoutHandoff" />
         </section>
         <section class={(Card, Section)} aria-labelledby="sell-checkout-label">
-            <h2 id="sell-checkout-label" class={PartTitle}>{w.label_title}</h2>
+            <h2 id="sell-checkout-label" class={PartTitle {}}>{w.label_title}</h2>
             <p class={Hint}>{w.label_description}</p>
             <LabelField w={w} v={v} e={e} />
         </section>
@@ -871,7 +872,7 @@ pub fn SellConfirmationPage<'a>(
         <header class={Header}>
             <div class={Heading}>
                 <p class={Eyebrow}>{t.signed_eyebrow()}</p>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </div>
             <p class={Row}>
@@ -891,7 +892,7 @@ pub fn SellConfirmationPage<'a>(
         <div class={Layout}>
             <div class={Main}>
                 <section class={(Card, Section)} aria-labelledby="sell-confirmation-lines">
-                    <h2 id="sell-confirmation-lines" class={PartTitle}>
+                    <h2 id="sell-confirmation-lines" class={PartTitle {}}>
                         if sold || listed {
                             {s.page_latest_confirmation_line_outcomes()}
                         } else {
@@ -930,7 +931,7 @@ pub fn SellConfirmationPage<'a>(
                 </section>
                 if sold || listed {
                     <section class={(Card, Section)} aria-labelledby="sell-confirmation-next">
-                        <h2 id="sell-confirmation-next" class={PartTitle}>{t.signed_confirmation_label_title()}</h2>
+                        <h2 id="sell-confirmation-next" class={PartTitle {}}>{t.signed_confirmation_label_title()}</h2>
                         if sold {
                             <p>{p.sale_review_next()}</p>
                         }
@@ -942,7 +943,7 @@ pub fn SellConfirmationPage<'a>(
                 }
             </div>
             <section class={(Card, Section)} aria-labelledby="sell-confirmation-facts">
-                <h2 id="sell-confirmation-facts" class={PartTitle}>{t.signed_summary_title()}</h2>
+                <h2 id="sell-confirmation-facts" class={PartTitle {}}>{t.signed_summary_title()}</h2>
                 <dl class={Facts}>
                     <div>
                         <dt>{t.signed_confirmation_reference()}</dt>

@@ -7,11 +7,15 @@ use corten::{
     prelude::*,
 };
 
-use platform::ui::{
-    alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
-    button::{Button as KitButton, ButtonSize, ButtonVariant},
-    card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    heading::PageTitle,
+    ui::{
+        alert::{Alert as KitAlert, AlertEmphasis, AlertVariant},
+        button::{Button as KitButton, ButtonSize, ButtonVariant},
+        card::{Card as KitCard, CardContent, CardHeader, CardSize, CardSurface},
+        chip::{Chip, Chips},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use crate::{
@@ -109,7 +113,7 @@ pub fn MoneyHealthPage<'a>(t: Com, screen: &'a MoneyHealth, marketplace: Option<
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.mh_operations()}</p>
-                    <h1>{t.mh_money_health()}</h1>
+                    <h1 class={PageTitle {}}>{t.mh_money_health()}</h1>
                     <p class={Muted}>{t.mh_review_payout_demand_reconciliation_history_and()}</p>
                 </div>
                 <div class={Actions}>
@@ -476,7 +480,7 @@ pub fn PayoutOperationsPage<'a>(
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.po_settlement()}</p>
-                    <h1>{t.po_payout_operations()}</h1>
+                    <h1 class={PageTitle {}}>{t.po_payout_operations()}</h1>
                     <p class={Muted}>{t.po_monitor_payouts_that_may_need_provider()}</p>
                 </div>
                 <div class={Actions}>
@@ -586,10 +590,10 @@ pub fn PayoutOperationsPage<'a>(
                             </table>
                         </KitTable>
                     }
-                    <nav class={Filters} aria-label={t.po_needs_attention()}>
+                    <nav class={Chips {}} aria-label={t.po_needs_attention()}>
                         for (value, label) in FILTERS.into_iter().zip(filters) {
                             <a
-                                class={KitButton { variant: if screen.filter == value { ButtonVariant::Primary } else { ButtonVariant::Outline }, size: ButtonSize::Sm }}
+                                class={Chip {}}
                                 href={url::Operations { view: url::View { filter: (value != "all").then(|| value.to_owned()), job: None } }}
                                 aria-current={(screen.filter == value).then_some("page")}
                             >

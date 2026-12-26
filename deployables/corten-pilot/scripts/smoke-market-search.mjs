@@ -229,7 +229,7 @@ const layoutAt = (page) =>
   await page.waitForFunction(() => window.__hydratedAt);
   const featured = await page.locator('[aria-labelledby="home-featured-heading"] li').count();
   check(expected > 0 && featured === expected, `the featured categories: ${featured} of ${expected}`);
-  check((await page.getByRole("link", { name: "View item" }).count()) === 3, "the three newest items");
+  check((await page.locator('[aria-labelledby="home-arrivals-heading"] li').count()) === 3, "the three newest items");
   check((await page.locator('li[id^="result-"]').count()) === 0, "the shelf is in place of the results");
   check(
     (await columns(page, '[aria-labelledby="home-featured-heading"] ul')) === 4,

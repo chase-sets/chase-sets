@@ -5827,6 +5827,15 @@ fn shell_of(html: &str) -> String {
     format!("{before}{after}")
 }
 
+/// The words of every filled button in `<main>`, in order.
+fn filled(html: &str) -> Vec<String> {
+    let words = |rest: &str| {
+        let shown = &rest[rest.find('>').expect("a tag's end") + 1..];
+        text(&shown[..shown.find("</").expect("the button's end")])
+    };
+    main_content_of(html).split("button__primary").skip(1).map(words).collect()
+}
+
 /// A page's `<main>`'s content.
 fn main_content_of(html: &str) -> &str {
     let rest = html.split_once("<main").expect("a <main>").1;
@@ -6974,7 +6983,7 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
         "the market summary styles only its price: {html}"
     );
     assert!(page.contains("Best available listing $389.00 Card Vault \u{b7} 2 available"), "{page}");
-    assert!(html.contains("intent-links"), "the market intent rail has a named hierarchy hook: {html}");
+    assert!(html.contains("data-market-intents"), "the market intent rail has a named hierarchy hook: {html}");
     assert!(html.contains(r#"id="item-choice-intent-buy""#), "the current buy intent remains addressable: {html}");
     // The book: the buyable listings in the API's order, the lowest marked, the limit shown.
     assert!(page.contains("3 active listings"), "{page}");
@@ -9125,23 +9134,25 @@ async fn similar_items_are_cards_under_the_market_book_and_a_failed_read_leaves_
     let section = &html[at..at + html[at..].find("</section>").unwrap()];
     assert!(section.contains(r#"id="similar-items">More like this</h2>"#), "{section}");
     assert_eq!(section.matches("<li").count(), 3, "{section}");
-    // Each card's View item is the item's page here, by its slug or else its id, and names its card.
-    assert_eq!(hrefs(section, "View item"), ["/items/blastoise", "/items/bulbasaur", "/items/cat_mew"]);
-    assert!(section.contains(r#"aria-describedby="similar-cat_blastoise""#) && section.contains(r#"id="similar-cat_blastoise""#));
+    // Each tile's picture and title lead to the item's page here, by its slug or else its id; only the title is
+    // in a keyboard's way and names the item.
+    for (title, to) in [("Blastoise", "blastoise"), ("Bulbasaur", "bulbasaur"), ("Mew", "cat_mew")] {
+        assert_eq!(hrefs(section, title), [format!("/items/{to}")], "{section}");
+        assert!(section.contains(&format!(r#"href="/items/{to}" tabindex="-1" aria-hidden="true""#)), "{section}");
+    }
     // The search card's rendition with its widths; else the card back at its card size; else the outline.
     assert!(
         section.contains(concat!(
             r#"src="http://localhost:7753/fake-cdn/blastoise-164.webp" "#,
             r#"srcset="http://localhost:7753/fake-cdn/blastoise-164.webp 164w, http://localhost:7753/fake-cdn/blastoise-328.webp 328w" "#,
-            r#"sizes="(min-width: 768px) 164px, 124px" width="164" height="229" loading="lazy""#,
+            r#"sizes="(min-width: 768px) 200px, 42vw" width="164" height="229" loading="lazy""#,
         )),
         "{section}"
     );
-    assert!(section.contains(r#"alt="Blastoise — Base Set 2/102""#), "{section}");
     assert!(
         section.contains(concat!(
             r#"src="http://localhost:7753/fake-cdn/assets/back.png" "#,
-            r#"srcset="http://localhost:7753/fake-cdn/assets/back-card.png 1x, http://localhost:7753/fake-cdn/assets/back-card@2x.png 2x" loading="lazy""#,
+            r#"srcset="http://localhost:7753/fake-cdn/assets/back-card.png 1x, http://localhost:7753/fake-cdn/assets/back-card@2x.png 2x" width="224" height="314" loading="lazy""#,
         )),
         "{section}"
     );
@@ -9905,7 +9916,7 @@ async fn a_category_page_searches_in_it_and_the_landing_offers_categories() {
         assert!(!html.contains("Save search") && !html.contains("Save this search"), "{path}: {html}");
     }
     let chip = html
-        .split_once(r#"<a class="search-page__chip" href="/categories/singles-x1">"#)
+        .split_once(r#"<a class="chip__chip" href="/categories/singles-x1">"#)
         .and_then(|(_, rest)| rest.split_once("</a>"))
         .map(|(contents, _)| contents)
         .expect("the landing links to Singles");
@@ -10029,7 +10040,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert!(html.contains("Find trading cards worth "), "the landing's headline: {html}");
     assert!(html.contains(">Featured categories</h2>"), "{html}");
     assert!(html.contains(">Raw and graded single cards.</p>") && html.contains(">12 items</p>"), "{html}");
-    assert!(html.contains(r#"href="/categories/singles-x1">Browse Singles</a>"#), "{html}");
+    let category = html.split(r#"href="/categories/singles-x1">"#).nth(1).expect("the category's tile");
+    assert!(category.split("</a>").next().unwrap().contains(">Singles</h3>"), "the whole tile is the link: {html}");
     assert!(
         !html.contains(r#"href="/categories/singles-x1" data-no-prefetch"#),
         "home category links keep Corten prefetch enabled: {html}"
@@ -10040,9 +10052,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
         !html.contains(r#"href="/search?sort=newest" data-no-prefetch"#),
         "home shelf links keep Corten prefetch enabled: {html}"
     );
-    assert_eq!(html.matches(">View item</a>").count(), 3, "{html}");
     assert_eq!(html.matches("No image yet").count(), 3, "missing catalog art has an intentional label: {html}");
-    assert!(html.contains(r#"href="/items/card-1">View item</a>"#), "{html}");
+    assert!(html.contains(r#"href="/items/card-1" aria-label="View details for "#), "{html}");
     assert!(!html.contains(r#"href="/items/card-1" data-no-prefetch"#), "home item cards keep Corten prefetch enabled: {html}");
     // The shelf is in place of the results, and the address it stands for is the search's.
     assert!(!html.contains(r#"<li id="result-"#), "{html}");
@@ -10055,6 +10066,8 @@ async fn the_home_page_shows_the_featured_categories_and_the_newest_items_until_
     assert_eq!(search_reads(&pilot).len(), 3);
     assert!(!html.contains("Featured categories"), "{html}");
     assert_eq!(html.matches(r#"<li id="result-"#).count(), 24);
+    // Every tile has a Buy, so none is the page's filled button.
+    assert_eq!(filled(&html), ["Show results"], "{html}");
     assert!(html.contains(r#"action="/#result-25" data-patch data-on="#), "Load more stays at the home page: {html}");
     // Search's rules are in components.css, which every page links once, the home page too
     // (todd-skelton/corten#95): no section stylesheet of its own, none in the page's body.
@@ -10076,8 +10089,8 @@ async fn a_set_page_shows_the_set_and_its_cards_and_links_to_all_of_them() {
         html.contains(">Cards in set: 102 \u{b7} Cataloged items: 3 \u{b7} set code BS \u{b7} released January 9, 1999</p>"),
         "{html}"
     );
-    assert_eq!(html.matches(">View card</a>").count(), 2, "{html}");
-    assert!(html.contains(r#"href="/items/set-card-1">View card</a>"#), "{html}");
+    assert_eq!(html.matches("item-tile__tile").count(), 2, "{html}");
+    assert!(html.contains(r#"href="/items/set-card-1" aria-label="View details for "#), "{html}");
     // A card shows its lowest price without "From", as marketplace's set cards do.
     assert!(
         html.contains(r#"<span class="search-page__strong"><span class="numeric-value__amount">$12.50</span></span>"#)
@@ -12957,6 +12970,8 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     // The next action: dispatch is a form, packing opens the packing page.
     assert!(html.contains(r#"name="intent" value="dispatch">Mark shipped</button>"#), "{html}");
     assert!(html.contains(r#"href="/account/sales/shipments/shp_new/packing">Pack shipment</a>"#), "{html}");
+    // The page has one filled button: the problem offers no action, so the channel orders lead.
+    assert_eq!(filled(&html), ["Mark 2 packages shipped"], "{html}");
     assert!(html.contains(r#"<input type="hidden" name="shipment" value="shp_rtd">"#), "{html}");
     assert!(html.contains(ATTEMPT_INPUT), "every form carries an attempt: {html}");
     // The rest under More actions; one the pilot does not know is not drawn.
@@ -13011,6 +13026,7 @@ async fn the_shipping_home_says_what_the_sales_channel_orders_need_after_any_pro
     assert!(at("Orders SHOP-73, SHOP-74") < at("Orders SHOP-71, SHOP-72"), "{shown}");
     assert!(at("1 of 2 labels bought") < at("1 order needs a fix before it ships"), "{shown}");
     assert!(link(&html, list, "See what to fix") && link(&html, list, "Pick list"), "{html}");
+    assert_eq!(filled(&html).len(), 1, "one step leads: {html}");
     assert!(!shown.contains("Nothing needs you right now") && !shown.contains("ready to ship"), "{shown}");
 
     // Someone who may only look is offered nothing they cannot do.
@@ -13018,6 +13034,7 @@ async fn the_shipping_home_says_what_the_sales_channel_orders_need_after_any_pro
     assert!(shown.contains("1 order ready to ship 1 item to pick Pick orders"), "{shown}");
     assert!(!shown.contains("Mark 2 packages shipped") && !shown.contains("Buy labels"), "{shown}");
     assert!(link(&html, &format!("{labels}?batch={CHECK_DOWN}"), "Open batch"), "{html}");
+    assert_eq!(filled(&html), ["Open batch"], "{html}");
 
     // An unanswered read is said, and never reads as nothing to do.
     let (html, shown) = home("channel_dark").await;
@@ -17538,6 +17555,9 @@ async fn the_filters_and_pages_are_links_that_keep_each_other() {
     assert!(page.contains("Title: Base Set") && page.contains("Status: Paused") && page.contains("Page 2 of 3"), "{page}");
     assert_eq!(hrefs(&html, "Title: Base Set"), ["/account/listings?status=paused"]);
     assert_eq!(hrefs(&html, "Status: Paused"), ["/account/listings?search=Base%20Set"]);
+    for name in ["Remove Title: Base Set", "Remove Status: Paused"] {
+        assert_eq!(html.matches(&format!(r#"aria-label="{name}""#)).count(), 1, "{name}: {html}");
+    }
     assert_eq!(hrefs(&html, "Previous page"), ["/account/listings?status=paused&amp;search=Base%20Set"]);
     assert_eq!(hrefs(&html, "Next page"), ["/account/listings?status=paused&amp;search=Base%20Set&amp;offset=200"]);
     // The tiles choose the status and keep the search. The search has no second status control: it
@@ -18253,6 +18273,10 @@ async fn the_offer_matches_show_the_snapshot_and_each_match_with_its_actions() {
     ] {
         assert!(page.contains(words), "{words:?} in {page}");
     }
+    // The price has the figure's face and its unit the words'.
+    assert!(html.contains(r#"<span class="numeric-value__amount">$17.75</span> each"#), "{html}");
+    // A row's Add is one of several alike, so none is filled; the offer's own page fills its one.
+    assert!(filled(&html).is_empty(), "{html}");
     // The title and Open (labelled with the buyer and the item) link each match.
     let mut links = hrefs(&html, "Pikachu");
     links.dedup();
@@ -18310,6 +18334,7 @@ async fn a_match_from_inventory_lists_the_item_at_the_offers_price_and_has_no_li
         assert!(page.contains(words), "{words:?} in {page}");
     }
     assert!(!page.contains("Add to Sell List") && !page.contains("Decline"), "{page}");
+    assert_eq!(filled(&html), ["List it to fill this offer"], "{html}");
     assert!(list_calls(&pilot, "/api/marketplace/account/offers/matches/off_stock/terms-preview").is_empty());
     let (_, _, html) = pilot.send(get("/account/offers/matches/off_thin", Some("trader"))).await;
     assert!(text(&html).contains("Available to sell 1 Not enough stock"), "{html}");
@@ -35438,7 +35463,7 @@ async fn the_item_pages_sides_and_similar_items_send_the_rails_events() {
     assert!(html.contains(&call(true, "buy", "best_available_listing", "implicit", "mobile_action_bar")), "{html}");
     let similar = &html[html.find(r#"aria-labelledby="similar-items""#).unwrap()..];
     let similar = &similar[..similar.find("</section>").unwrap()];
-    assert_eq!(similar.matches("data-on='click:rail_analytics.similarItem()'").count(), 3, "{similar}");
+    assert_eq!(similar.matches("data-on='click:rail_analytics.similarItem()'").count(), 6, "each picture and title: {similar}");
 }
 
 #[tokio::test]

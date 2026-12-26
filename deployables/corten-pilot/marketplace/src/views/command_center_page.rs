@@ -3,20 +3,22 @@
 //! API's order, or that nothing needs the seller.
 //! Each shipment is a card named by what is in it, with its status, buyer, the day it was
 //! paid, its reference and any exception, its one next action, the others under More actions, and
-//! Open shipment.
+//! Open shipment. Only the first thing to do on the page is a filled button (`Lead`).
 //!
 //! Every action is a form, so the page works without a script; the script remembers each form's
 //! attempt before it is sent, and asks the page about a record it does not settle (`restoreAny`).
-//! The cards are a column on a phone and fill the width beside each other from 48rem; every
+//! The cards are a column on a phone; from 64rem a shipment is one row across the page. Every
 //! control is at least 2.75rem tall.
 use corten::prelude::*;
 use platform::{
-    buttons::{outline, primary},
+    buttons::{ghost, outline, primary},
     callout::Callout,
     glyphs,
+    heading::{PartTitle, SubTitle},
     theme::gap_1,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::Button,
         icon::Icon,
         stack::{Gap, StackStart},
     },
@@ -76,6 +78,35 @@ const PROBLEMS: &str = "exceptions";
 /// The buckets with shipments in them: the one with problems (`urgent`), or the rest.
 fn waiting(center: &CommandCenter, urgent: bool) -> impl Iterator<Item = &CommandCenterBucket> {
     center.buckets.iter().filter(move |bucket| bucket.count > 0 && (bucket.id == PROBLEMS) == urgent)
+}
+
+/// Where the page's one filled button is: the first thing to do, in the order the page draws them. A
+/// problem that offers no action is read, not pressed, so the next thing leads.
+#[derive(Clone, Copy, PartialEq)]
+enum Lead<'a> {
+    Shipment(&'a str),
+    Channel,
+    Nothing,
+}
+
+impl<'a> Lead<'a> {
+    fn of(t: ShipmentsMsg, center: Option<&'a CommandCenter>, work: Option<&Work>) -> Self {
+        let first = |urgent| {
+            center
+                .into_iter()
+                .flat_map(move |center| waiting(center, urgent))
+                .flat_map(|bucket| &bucket.items)
+                .find(|item| item.plan.primary.is_some_and(|action| action_label(t, action).is_some()))
+                .map(|item| Self::Shipment(&item.shipment_id))
+        };
+        let channel = work.filter(|work| !work.unfinished.is_empty() || work.ready_count > 0).map(|_| Self::Channel);
+        first(true).or(channel).or_else(|| first(false)).unwrap_or(Self::Nothing)
+    }
+}
+
+/// The page's one filled button, or the outline the same action has anywhere else.
+fn step(leads: bool) -> Button {
+    if leads { primary() } else { outline() }
 }
 
 /// A bucket's words (`bucketTitle`); one the pilot does not know is named as the API names it.
@@ -151,6 +182,7 @@ pub fn CommandCenterPage<'a>(
     let work = screen.channel.as_ref().filter(|work| work.any());
     // Ready orders carry these two themselves, where the seller is told about them.
     let links = work.is_none_or(|work| work.ready_count == 0);
+    let lead = Lead::of(t, screen.center.as_ref(), work);
     html! {
         <div class={Page}>
             <platform::section::PageHeader
@@ -174,11 +206,11 @@ pub fn CommandCenterPage<'a>(
             // The page says the most urgent come first, so a shipment with a problem is above the channel orders.
             if let Some(center) = &screen.center {
                 for bucket in waiting(center, true) {
-                    <Bucket t={t} p={p} clock={clock} viewer={viewer} bucket={bucket} writes={writes} />
+                    <Bucket t={t} p={p} clock={clock} viewer={viewer} bucket={bucket} writes={writes} lead={lead} />
                 }
             }
             if let Some(work) = work {
-                <ChannelWork p={p} work={work} manages={viewer.actor.can(FULFILLMENT_MANAGE)} />
+                <ChannelWork p={p} work={work} manages={viewer.actor.can(FULFILLMENT_MANAGE)} leads={lead == Lead::Channel} />
             }
             match &screen.center {
                 None => {
@@ -198,7 +230,7 @@ pub fn CommandCenterPage<'a>(
                 }
                 Some(center) => {
                     for bucket in waiting(center, false) {
-                        <Bucket t={t} p={p} clock={clock} viewer={viewer} bucket={bucket} writes={writes} />
+                        <Bucket t={t} p={p} clock={clock} viewer={viewer} bucket={bucket} writes={writes} lead={lead} />
                     }
                 }
             }
@@ -209,21 +241,21 @@ pub fn CommandCenterPage<'a>(
 /// What the sales-channel orders need, in the order a seller finishes a day: bought packages to mark
 /// shipped, batches with labels still to buy or check, orders ready to ship, then those to fix.
 #[component(css = CommandCenterPage)]
-fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
+fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool, leads: bool) -> impl Render {
     let (to_ship, to_buy): (Vec<&Unfinished>, Vec<&Unfinished>) =
         work.unfinished.iter().partition(|batch| batch.to_ship_count > 0);
+    let batches = to_ship.into_iter().chain(to_buy).enumerate();
     html! {
         <section class={Bucket} aria-labelledby="channel-orders">
-            <h2 id="channel-orders" class={SectionTitle}>{p.channel_work_title()}</h2>
+            <h2 id="channel-orders" class={PartTitle {}}>{p.channel_work_title()}</h2>
             <ul class={Cards}>
-                for batch in to_ship { <BatchCard p={p} batch={batch} manages={manages} /> }
-                for batch in to_buy { <BatchCard p={p} batch={batch} manages={manages} /> }
+                for (at, batch) in batches { <BatchCard p={p} batch={batch} manages={manages} leads={leads && at == 0} /> }
                 if work.ready_count > 0 {
                     <li class={Card}>
-                        <p class={CardTitle}>{p.channel_work_ready(work.ready_count)}</p>
+                        <p class={SubTitle {}}>{p.channel_work_ready(work.ready_count)}</p>
                         <p class={Muted}>{p.channel_work_units(work.ready_quantity)}</p>
                         <div class={Actions}>
-                            <a class={primary()} href={url::PickList}>{p.channel_work_pick()}</a>
+                            <a class={step(leads && work.unfinished.is_empty())} href={url::PickList}>{p.channel_work_pick()}</a>
                             if manages {
                                 <a class={outline()} href={url::Postage{batch:None}}>{p.postage_title()}</a>
                             }
@@ -232,7 +264,7 @@ fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
                 }
                 if work.blocked_count > 0 {
                     <li class={Card}>
-                        <p class={CardTitle}>{p.channel_work_blocked(work.blocked_count)}</p>
+                        <p class={SubTitle {}}>{p.channel_work_blocked(work.blocked_count)}</p>
                         <p class={Muted}>{p.channel_work_blocked_next()}</p>
                         <div class={Actions}>
                             <a class={outline()} href={url::PickList}>{p.channel_work_fix()}</a>
@@ -240,7 +272,7 @@ fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
                     </li>
                 }
                 if work.needs_owner {
-                    <li class={Card}><p class={CardTitle}>{p.picks_needs_owner()}</p></li>
+                    <li class={Card}><p class={SubTitle {}}>{p.picks_needs_owner()}</p></li>
                 }
             </ul>
         </section>
@@ -249,11 +281,11 @@ fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
 
 /// A label batch to finish: its orders, how far it got, and its next step.
 #[component(css = CommandCenterPage)]
-fn BatchCard<'a>(p: Pilot, batch: &'a Unfinished, manages: bool) -> impl Render {
+fn BatchCard<'a>(p: Pilot, batch: &'a Unfinished, manages: bool, leads: bool) -> impl Render {
     let ship = manages && batch.to_ship_count > 0;
     html! {
         <li class={Card}>
-            <p class={CardTitle}>{orders(p, &batch.orders)}</p>
+            <p class={SubTitle {}}>{orders(p, &batch.orders)}</p>
             <p class={Muted}>
                 {p.channel_work_bought(pilot::ChannelWorkBought{bought:batch.bought_count,total:batch.package_count})}
             </p>
@@ -263,14 +295,14 @@ fn BatchCard<'a>(p: Pilot, batch: &'a Unfinished, manages: bool) -> impl Render 
             <div class={Actions}>
                 if ship {
                     <a
-                        class={primary()}
+                        class={step(leads)}
                         href={url::PostageDocuments{batch:Some(&batch.attempt),format:None}.at(ShipPackagesId)}
                     >
                         {p.postage_to_ship(batch.to_ship_count)}
                     </a>
-                    <a class={outline()} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
+                    <a class={ghost()} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
                 } else {
-                    <a class={primary()} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
+                    <a class={step(leads)} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
                 }
             </div>
         </li>
@@ -285,6 +317,7 @@ fn Bucket<'a>(
     viewer: &'a Viewer,
     bucket: &'a CommandCenterBucket,
     writes: bool,
+    lead: Lead<'a>,
 ) -> impl Render {
     let heading = format!("bucket-{}", bucket.id);
     let title = t
@@ -296,13 +329,21 @@ fn Bucket<'a>(
     html! {
         <section class={Bucket} aria-labelledby={&heading}>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <h2 id={&heading} class={SectionTitle}>{&title}</h2>
+                <h2 id={&heading} class={PartTitle {}}>{&title}</h2>
                 // The API puts the gravest problem first, so only the other buckets are by age alone.
                 if bucket.id != PROBLEMS && bucket.items.len() > 1 { <p class={Muted}>{p.shipment_oldest_first()}</p> }
             </div>
-            <ul class={Cards}>
+            <ul class={Shipments}>
                 for item in &bucket.items {
-                    <ItemCard t={t} p={p} clock={clock} viewer={viewer} item={item} writes={writes} />
+                    <ItemCard
+                        t={t}
+                        p={p}
+                        clock={clock}
+                        viewer={viewer}
+                        item={item}
+                        writes={writes}
+                        leads={lead == Lead::Shipment(&item.shipment_id)}
+                    />
                 }
             </ul>
         </section>
@@ -318,6 +359,7 @@ fn ItemCard<'a>(
     viewer: &'a Viewer,
     item: &'a CommandCenterItem,
     writes: bool,
+    leads: bool,
 ) -> impl Render {
     let id = item.shipment_id.as_str();
     let buyer = item.buyer_display_name.as_deref().filter(|b| !b.is_empty()).unwrap_or(t.center_buyer_unknown());
@@ -329,7 +371,7 @@ fn ItemCard<'a>(
     html! {
         <li class={Card}>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <h3 class={CardTitle}>{item_title(t, p, item)}</h3>
+                <h3 class={SubTitle {}}>{item_title(t, p, item)}</h3>
                 <span class={Badge { tone: status_tone(&item.status), emphasis: BadgeEmphasis::Soft }}>
                     {status_label(t, &item.status)}
                 </span>
@@ -340,26 +382,28 @@ fn ItemCard<'a>(
                 if let Some(tracking) = tracking { <p class={Muted}>{t.center_tracking_title(tracking)}</p> }
             </div>
             if let Some(kind) = item.current_exception_type.as_deref() {
-                <div class={Callout::WARNING} role="note">
+                <div class={(Callout::WARNING, Trouble)} role="note">
                     <p class={Strong}>{exception_label(t, kind)}</p>
                     <p class={Muted}>{item.current_exception_notes.as_deref().unwrap_or(t.center_exception_no_notes())}</p>
                 </div>
             }
-            <Primary t={t} p={p} viewer={viewer} item={item} writes={writes} />
-            if !disclosed.is_empty() {
-                <details class={More}>
-                    <summary class={outline()}>
-                        {t.center_more_actions()}
-                        <Icon glyph={glyphs::CHEVRON_DOWN} />
-                    </summary>
-                    <div class={MoreActions}>
-                        for (action, label) in disclosed {
-                            <Disclosed t={t} p={p} viewer={viewer} id={id} action={action} label={label} writes={writes} />
-                        }
-                    </div>
-                </details>
-            }
-            <a class={outline()} href={&open}>{t.center_open_shipment()}</a>
+            <div class={CardActions}>
+                <Primary t={t} p={p} viewer={viewer} item={item} writes={writes} leads={leads} />
+                if !disclosed.is_empty() {
+                    <details class={More}>
+                        <summary class={ghost()}>
+                            {t.center_more_actions()}
+                            <Icon glyph={glyphs::CHEVRON_DOWN} />
+                        </summary>
+                        <div class={MoreActions}>
+                            for (action, label) in disclosed {
+                                <Disclosed t={t} p={p} viewer={viewer} id={id} action={action} label={label} writes={writes} />
+                            }
+                        </div>
+                    </details>
+                }
+                <a class={ghost()} href={&open}>{t.center_open_shipment()}</a>
+            </div>
         </li>
     }
 }
@@ -367,7 +411,14 @@ fn ItemCard<'a>(
 /// The one next action (`PrimaryAction`): packing's open the packing page, which keeps its
 /// checklist; any other is a form.
 #[component(css = CommandCenterPage)]
-fn Primary<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a CommandCenterItem, writes: bool) -> impl Render {
+fn Primary<'a>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    viewer: &'a Viewer,
+    item: &'a CommandCenterItem,
+    writes: bool,
+    leads: bool,
+) -> impl Render {
     let id = item.shipment_id.as_str();
     let next = item.plan.primary.and_then(|a| action_label(t, a).map(|label| (a, label)));
     let packing = url::Packing { id, place: Default::default() }.href();
@@ -375,11 +426,11 @@ fn Primary<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a CommandC
     html! {
         match next {
             Some((ShipmentAction::StartPacking | ShipmentAction::CompletePacking, label)) => {
-                <a class={primary()} href={&packing}>{label}</a>
+                <a class={step(leads)} href={&packing}>{label}</a>
             }
             Some((action, label)) => {
                 <ActionForm p={p} viewer={viewer} id={id} writes={writes}>
-                    <button type="submit" class={primary()} name={f.intent} value={action_value(action)}>{label}</button>
+                    <button type="submit" class={step(leads)} name={f.intent} value={action_value(action)}>{label}</button>
                 </ActionForm>
             }
             None => {}

@@ -677,12 +677,12 @@ function tokens() {
     "card-heading-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-base")) },
     // The toaster's gap from the bottom, the kit's 1rem; marketplace lifts it above its phone bar on <body>.
     "toasts-inset-bottom": { $type: "dimension", $value: dtcgDimension("1rem") },
-    // The design system's Stat: the label text-xs, semibold and tracking-wide, the value
-    // font-heading text-3xl semibold with no tracking (text-2xl on a phone, where two sit in a row).
+    // The design system's Stat: the label text-xs, semibold and tracking-wide, the value text-3xl
+    // semibold with no tracking (text-2xl on a phone, where two sit in a row), in the numeric face.
     "stat-label-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-xs")) },
     "stat-label-font-weight": { $type: "fontWeight", $value: 600 },
     "stat-label-tracking": { $type: "number", $value: ems(value("letter-spacing-wide")) },
-    "stat-value-font-family": { $type: "fontFamily", $value: "{font.display}" },
+    "stat-value-font-family": { $type: "fontFamily", $value: "{font.mono}" },
     "stat-value-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-3xl")) },
     "stat-value-font-size-narrow": { $type: "dimension", $value: dtcgDimension(value("font-size-2xl")) },
     "stat-value-font-weight": { $type: "fontWeight", $value: 600 },

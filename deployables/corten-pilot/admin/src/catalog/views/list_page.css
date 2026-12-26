@@ -6,10 +6,6 @@
   justify-content: space-between;
   margin-block-end: var(--space-5);
 }
-.title {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-}
 .actions {
   display: flex;
   flex-wrap: wrap;

@@ -6,6 +6,7 @@ use corten::prelude::*;
 use platform::{
     callout::Callout,
     glyphs,
+    heading::PageTitle,
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
         icon::Icon,
@@ -63,7 +64,7 @@ pub fn StockIntakePage<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Patch {
                     <Icon glyph={glyphs::CHEVRON_LEFT} />
                     {p.stock_intake_back()}
                 </a>
-                <h1 class={Title}>{p.stock_intake_title()}</h1>
+                <h1 class={PageTitle {}}>{p.stock_intake_title()}</h1>
                 <p class={Muted}>{p.stock_intake_hint()}</p>
             </header>
             <div role="status">
@@ -115,7 +116,7 @@ pub fn StockIntakeReview<'a>(p: Pilot, screen: &'a ReviewScreen) -> impl Patch {
     html! {
         <section id={StockIntakeId} class={Page}>
             <header class={Intro}>
-                <h1 class={Title} tabindex="-1" autofocus>{p.stock_intake_review()}</h1>
+                <h1 class={PageTitle {}} tabindex="-1" autofocus>{p.stock_intake_review()}</h1>
                 <p>{how}</p>
                 if by == CostBy::Market && unvalued > 0 { <p>{p.stock_intake_unvalued(unvalued)}</p> }
                 if screen.unsure.is_empty() { <p class={Muted}>{p.stock_intake_not_yet()}</p> }

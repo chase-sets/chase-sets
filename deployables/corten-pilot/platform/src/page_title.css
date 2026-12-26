@@ -1,0 +1,42 @@
+.page-title,
+.lead-title,
+.part-title,
+.sub-title,
+.reading-title {
+  min-width: 0;
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  /* A name or an id in a heading wraps instead of widening a phone's page. */
+  overflow-wrap: anywhere;
+}
+.page-title {
+  font-size: clamp(1.625rem, 1.4rem + 1vw, 1.875rem);
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.lead-title {
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+.part-title {
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+.sub-title {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+.reading-title {
+  font-size: clamp(2rem, 1.6rem + 1.8vw, 3rem);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+/* Focus is put on a heading to read on from there; it is not a control. */
+.page-title:focus,
+.lead-title:focus,
+.part-title:focus,
+.sub-title:focus,
+.reading-title:focus {
+  outline: none;
+}

@@ -24,6 +24,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
@@ -103,7 +104,7 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
                 <a href={url::SaleShipments::default()}>{t.postage_back()}</a>
                 <a href={url::PostageSettings{saved:None}}>{t.postage_settings_title()}</a>
             </div>
-            <h1 class={Title}>{t.postage_title()}</h1>
+            <h1 class={PageTitle {}}>{t.postage_title()}</h1>
             match screen {
                 Screen::Choose(choice,can_buy) => { <Choose t={t} input={input} choice={choice} can_buy={*can_buy} /> }
                 Screen::Review(preview,notice) => {
@@ -232,7 +233,7 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
     html! {
         if !choice.unfinished.is_empty() {
             <section class={Panel}>
-                <h2>{t.postage_unfinished(choice.unfinished.len() as u64)}</h2>
+                <h2 class={PartTitle {}}>{t.postage_unfinished(choice.unfinished.len() as u64)}</h2>
                 for batch in &choice.unfinished {
                     <div class={Row}>
                         <strong>{orders(t, &batch.orders)}</strong>
@@ -259,7 +260,7 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
             </section>
         }
         <form method="post" action={url::Postage{batch:None}} class={Panel}>
-            <h2>{t.postage_ready(&ready.order_count.to_string())}</h2>
+            <h2 class={PartTitle {}}>{t.postage_ready(&ready.order_count.to_string())}</h2>
             for id in &carried { <input type="hidden" name={f.order} value={*id}> }
             if !carried.is_empty() { <p class={Muted}>{t.postage_carried(carried.len() as u64)}</p> }
             if ready.items.is_empty() && carried.is_empty() {
@@ -351,7 +352,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
             </div>
         }
         <form id={ReviewFormId} method="post" action={url::Postage{batch:None}} data-patch class={Panel}>
-            <h2 role="status">{headline}</h2>
+            <h2 class={PartTitle {}} role="status">{headline}</h2>
             if let Some(funding) = funding { <p>{funding}</p> }
             if preview.combined_package_count > 0 {
                 <p>
@@ -461,7 +462,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
         </form>
         if !preview.excluded.is_empty() {
             <section class={Panel}>
-                <h2>{excluded}</h2>
+                <h2 class={PartTitle {}}>{excluded}</h2>
                 for exclusion in &preview.excluded {
                     <div class={Callout::WARNING}>
                         <strong>{t.postage_order(&exclusion.external_order_reference)}</strong>

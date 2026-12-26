@@ -7,6 +7,7 @@
 use corten::prelude::*;
 use platform::{
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -118,7 +119,7 @@ pub fn CheckoutStartPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) 
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{heading}</h1>
+                <h1 class={PageTitle {}}>{heading}</h1>
                 <p class={Muted}>{about}</p>
             </header>
             <div class={Flow}>
@@ -286,7 +287,7 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                 aria-label={label}
                 data-surface-role="checkout-summary"
             >
-                <h2 class={PartTitle}>{label}</h2>
+                <h2 class={PartTitle {}}>{label}</h2>
                 match &screen.source {
                     Some(source) => {
                         if !source.title().is_empty() {

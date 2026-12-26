@@ -43,9 +43,9 @@ export async function collectCortenPaintCounts({ rootDir = repoRoot } = {}) {
 
 function loadBaseline(rootDir) {
   const absolutePath = path.join(rootDir, baselineRelativePath);
-  if (!existsSync(absolutePath)) return { files: {}, buttons: {}, notices: {} };
+  if (!existsSync(absolutePath)) return { files: {}, buttons: {}, notices: {}, headings: {}, washes: {} };
   const parsed = JSON.parse(readFileSync(absolutePath, "utf8"));
-  for (const key of ["files", "buttons", "notices"]) {
+  for (const key of ["files", "buttons", "notices", "headings", "washes"]) {
     if (!parsed?.[key] || typeof parsed[key] !== "object") {
       throw new Error(`${baselineRelativePath} must contain a ${key} object`);
     }
@@ -121,6 +121,27 @@ export function checkSpotlightTheme(sources) {
   return violations;
 }
 
+/** The pages with a story to tell. Everywhere else a person works, and the work is the loudest thing. */
+const storyPages = new Set([
+  `${governedPrefix}public/src/views/home_page.rs`,
+  `${governedPrefix}marketplace/src/views/search_page.rs`,
+  `${governedPrefix}admin/src/operations/views/attention_page.rs`,
+]);
+
+/**
+ * An Editorial or Spotlight surface tells a story or holds a page's one big moment. On a work screen it
+ * outshouts the step the person came for, so only the pages named here may draw one.
+ */
+export function checkStorySurfaces(sources) {
+  return Object.entries(sources).flatMap(([file, source]) => {
+    if (storyPages.has(file)) return [];
+    return [...source.matchAll(/Elevation::(Editorial|Spotlight)\b/g)].map((match) => {
+      const line = source.slice(0, match.index).split("\n").length;
+      return `${file}:${line}: ${match[1]} is for a page that tells a story; use Elevated for the step a person acts on, or Process, Outlined, Tinted or Flush.`;
+    });
+  });
+}
+
 /**
  * An app's own stylesheet reaches every button there is. A hover fill in it outweighs the quieter
  * kinds' own and leaves their text on the wrong color, so a hover there may only tint.
@@ -191,6 +212,76 @@ export function checkLocalBadges(sources) {
   return violations;
 }
 
+/** A choice drawn as a pill is the platform's, so what is chosen looks the same on every page. */
+export function checkLocalChips(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!badgeApps.some((app) => file.startsWith(app))) continue;
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/\.chip(?![\w-])/g)) {
+      const line = rules.slice(0, rule.index).split("\n").length;
+      violations.push(`${file}:${line}: draw .chip with platform::ui::chip::Chip instead of a page's own rule.`);
+    }
+  }
+  return violations;
+}
+
+/** The selectors of a rule: a comma inside `:is(...)` does not end one. */
+function selectorsOf(prelude) {
+  const selectors = [""];
+  let depth = 0;
+  for (const character of prelude) {
+    if (character === "(") depth += 1;
+    if (character === ")") depth -= 1;
+    if (character === "," && depth === 0) selectors.push("");
+    else selectors[selectors.length - 1] += character;
+  }
+  return selectors.map((selector) => selector.trim());
+}
+
+const chosen = /\[aria-(?:current|pressed|selected)\b|\.(?:current|chosen|selected)(?![\w-])|:has\([^)]*:checked/;
+const solidFill = /(?:^|[;\s])background(?:-color)?\s*:\s*var\(--(?:primary|color-primary|color-text|foreground)\s*[,)]/;
+
+/**
+ * What is chosen is soft primary or raised. A solid fill is what a button that does something looks
+ * like, so a filter or a page number filled that way reads as the page's main action. A step is
+ * where someone is, not a choice, and a mark drawn beside a chosen name is not its fill.
+ */
+export function checkChosenFill(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      const [, selector, styles] = rule;
+      const fills = selectorsOf(selector).some(
+        (one) => chosen.test(one) && !/\[aria-current=["']?step["']?\]/.test(one) && !/::(?:before|after)$/.test(one),
+      );
+      if (!fills || !solidFill.test(styles)) continue;
+      const line = rules.slice(0, rule.index + selector.search(/\S/)).split("\n").length;
+      violations.push(`${file}:${line}: mark what is chosen with --color-primary-soft, not a button's solid fill.`);
+    }
+  }
+  return violations;
+}
+
+/**
+ * Digits that line up are figures, and figures have one face. A rule that asks for both the figures
+ * and the headings' face is one of the two: a figure in the wrong face, or words with no digits to line up.
+ */
+export function checkFigureFace(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      const [, selector, styles] = rule;
+      if (!/\btabular-nums\b/.test(styles) || !/var\(--font-display\)/.test(styles)) continue;
+      const line = rules.slice(0, rule.index + selector.search(/\S/)).split("\n").length;
+      violations.push(`${file}:${line}: set a figure in --font-mono; words in --font-display need no tabular-nums.`);
+    }
+  }
+  return violations;
+}
+
 /** The summary folded above a page's work on a phone is the kit's, so all of them open, wrap and hide alike. */
 export function checkLocalPhoneSummaries(sources) {
   return Object.entries(sources).flatMap(([file, source]) => {
@@ -244,6 +335,18 @@ export function countLocalNotices(source) {
   ).length;
 }
 
+/** Counts the rules in which a page sets words in the headings' face itself, at a size of its own. */
+export function countLocalHeadings(source) {
+  const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...rules.matchAll(/\{([^{}]*)\}/g)].filter(([, styles]) => /var\(--font-display\b/.test(styles)).length;
+}
+
+/** Counts the rules in which a page mixes a gradient of its own instead of taking a surface role's. */
+export function countLocalWashes(source) {
+  const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...rules.matchAll(/\{([^{}]*)\}/g)].filter(([, styles]) => /\bgradient\(|-gradient\(/.test(styles)).length;
+}
+
 function collectLocalCounts(sources, count) {
   return Object.fromEntries(
     Object.entries(sources)
@@ -256,6 +359,8 @@ function collectLocalCounts(sources, count) {
 
 export const collectLocalButtonCounts = (sources) => collectLocalCounts(sources, countLocalButtons);
 export const collectLocalNoticeCounts = (sources) => collectLocalCounts(sources, countLocalNotices);
+export const collectLocalHeadingCounts = (sources) => collectLocalCounts(sources, countLocalHeadings);
+export const collectLocalWashCounts = (sources) => collectLocalCounts(sources, countLocalWashes);
 
 /**
  * What the platform draws, a page does not draw again: its copy differs from the other pages', and a
@@ -282,6 +387,10 @@ export const compareLocalButtonCounts = (current, baseline) =>
   compareLocalCounts(current, baseline, "button", "platform::ui::button::Button");
 export const compareLocalNoticeCounts = (current, baseline) =>
   compareLocalCounts(current, baseline, "notice", "platform::callout::Callout");
+export const compareLocalHeadingCounts = (current, baseline) =>
+  compareLocalCounts(current, baseline, "heading", "a size from platform::heading");
+export const compareLocalWashCounts = (current, baseline) =>
+  compareLocalCounts(current, baseline, "gradient", "a role from platform::surface");
 
 async function readCortenStyles(rootDir) {
   const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), {
@@ -321,12 +430,17 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const views = await collectCortenViews(rootDir);
   const buttons = collectLocalButtonCounts(styles);
   const notices = collectLocalNoticeCounts({ ...styles, ...readAppStyles(rootDir) });
+  const headings = collectLocalHeadingCounts({ ...styles, ...readAppStyles(rootDir) });
+  const washes = collectLocalWashCounts({ ...styles, ...readAppStyles(rootDir) });
   const violations = [
     ...compareCortenPaintCounts(current, baseline.files),
     ...compareLocalButtonCounts(buttons, baseline.buttons),
     ...compareLocalNoticeCounts(notices, baseline.notices),
+    ...compareLocalHeadingCounts(headings, baseline.headings),
+    ...compareLocalWashCounts(washes, baseline.washes),
     ...checkSemanticPaintFiles(current),
     ...checkSpotlightTheme(views),
+    ...checkStorySurfaces(views),
     ...checkSurfaceRoles({
       react: readFileSync(path.join(rootDir, reactSurfacePath), "utf8"),
       corten: readFileSync(path.join(rootDir, surfaceRolePath), "utf8"),
@@ -336,6 +450,9 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkSharedHoverFill(readAppStyles(rootDir)),
     ...checkTouchHover({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalBadges(styles),
+    ...checkLocalChips(styles),
+    ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
+    ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalPhoneSummaries(styles),
   ].sort();
   return {
@@ -343,6 +460,8 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     current,
     buttons,
     notices,
+    headings,
+    washes,
     baseline,
     violations,
   };
@@ -355,11 +474,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const styles = await readCortenStyles(rootDir);
     const buttons = collectLocalButtonCounts(styles);
     const notices = collectLocalNoticeCounts({ ...styles, ...readAppStyles(rootDir) });
+    const headings = collectLocalHeadingCounts({ ...styles, ...readAppStyles(rootDir) });
+    const washes = collectLocalWashCounts({ ...styles, ...readAppStyles(rootDir) });
     const description =
-      "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button. notices: rules that fill a page's own box with a status color; use platform::callout::Callout.";
+      "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button. notices: rules that fill a page's own box with a status color; use platform::callout::Callout. headings: rules that set words in the headings' face at a size of their own; use platform::heading. washes: rules that mix a page's own gradient; use platform::surface.";
     writeFileSync(
       path.join(rootDir, baselineRelativePath),
-      `${JSON.stringify({ version: 1, description, files: current, buttons, notices }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, description, files: current, buttons, notices, headings, washes }, null, 2)}\n`,
       "utf8",
     );
     console.log(`Wrote ${baselineRelativePath} (${Object.keys(current).length} files).`);

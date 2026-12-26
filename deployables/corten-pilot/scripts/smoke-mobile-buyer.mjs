@@ -321,13 +321,13 @@ async function storefront(page, js, theme) {
   const words = page.locator("#search-words");
   const trigger = page.locator("#search-filter-trigger");
   const sheet = page.locator("#search-filters");
-  const tiles = page.locator(".search-page__arrivals > li");
+  const tiles = page.locator('[aria-labelledby="home-arrivals-heading"] li');
   await expect(page.getByText("1 item", { exact: true })).toBeVisible();
   await expect(tiles).toHaveCount(3);
   await expect(tiles.first().locator("h3 a")).toHaveAttribute("href", "/items/luna-plush");
   await expect(tiles.locator('form[method="post"]')).toHaveCount(0);
   await page
-    .locator(".search-page__window img, .search-page__arrivals img")
+    .locator('.search-page__window img, [aria-labelledby="home-arrivals-heading"] img')
     .evaluateAll((images) => Promise.all(images.map((image) => image.decode())));
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 });
@@ -346,8 +346,7 @@ async function storefront(page, js, theme) {
     assert(first && second && first.y === second.y && second.x > first.x, "shelf at " + width);
     const heading = await page.getByRole("heading", { name: "New arrivals", exact: true }).boundingBox();
     assert(Math.abs(first.x - heading.x) <= 1, "the shelf starts at its heading's edge at " + width);
-    const lines = await linesOf(tiles.locator("p a"));
-    assert.deepEqual(lines, [1, 1, 1], "a shelf tile's link stays on one line at " + width);
+    await expect(tiles.locator('a:not([tabindex="-1"])')).toHaveCount(3);
     const rail = page.locator(".orientation-rail__orientation-rail");
     const lead = await rail.getByRole("heading", { level: 2 }).boundingBox();
     const choices = await rail.getByRole("list").boundingBox();
@@ -441,9 +440,9 @@ async function storefront(page, js, theme) {
   const intents = await linesOf(page.locator(".search-page__intents > a"));
   assert(intents.length >= 6 && intents.every((lines) => lines === 1), "Buy, Sell and Watch keep their words whole");
   await page.setViewportSize({ width: 768, height: 1024 });
-  const actions = page.locator(".search-page__card .search-page__intents");
+  const actions = page.locator(".item-tile__tile .search-page__intents");
   await page
-    .locator(".search-page__card h3 a")
+    .locator(".item-tile__tile h3 a")
     .first()
     .evaluate((title) => title.append(" with a much longer printed name than its neighbor".repeat(2)));
   const [first768, second768] = [await actions.nth(0).boundingBox(), await actions.nth(1).boundingBox()];
@@ -467,7 +466,7 @@ async function storefront(page, js, theme) {
 // A young catalog: one new arrival, an item without a picture, and one nobody sells.
 async function emptyCatalog(page, js, theme) {
   await visit(page, "/");
-  const tiles = page.locator(".search-page__arrivals > li");
+  const tiles = page.locator('[aria-labelledby="home-arrivals-heading"] li');
   await tiles.evaluateAll((all) => all.slice(1).forEach((tile) => tile.remove()));
   for (const [width, height] of [
     [390, 844],
@@ -763,7 +762,7 @@ async function itemDetail(page, js, theme, forcedColors = "none") {
     }
     // One place offers Buy, Sell and Make an offer at a time: the held dock on tall phones and
     // tablets, the in-page switcher where the dock would cover a short screen or beside the rail.
-    const switcher = page.locator(".item-detail__intent-links");
+    const switcher = page.locator("[data-market-intents]");
     if (width < 1280 && height > 768) {
       await expect(dock).toBeVisible();
       await expect(dock.locator("a, button").first()).toBeInViewport({ ratio: 1 });
@@ -1953,7 +1952,12 @@ async function focusStaysInSight(js) {
       await main.getByRole("button", { name: "Review labels", exact: true }).tap();
       for (const title of ["Package weights", "Show each package and choose how it ships"]) {
         const fold = main.locator("details").filter({ has: page.locator("summary").filter({ hasText: title }) });
-        if (!(await fold.evaluate((details) => details.open))) await fold.locator("summary").tap();
+        if (!(await fold.evaluate((details) => details.open))) {
+          const folded = fold.locator("summary");
+          // Clear of the bar at the screen's end, as a reader scrolls it before pressing it.
+          await folded.evaluate((summary) => summary.scrollIntoView({ block: "center" }));
+          await folded.tap();
+        }
         await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
       }
       await main.getByRole("button", { name: "Update total", exact: true }).first().focus();

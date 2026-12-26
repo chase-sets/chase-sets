@@ -6,6 +6,7 @@ use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::PartTitle,
     ui::{
         icon::Icon,
         motion::{Effect, Motion},
@@ -73,7 +74,7 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                 >
                     <div class={Scroll}>
                         <div class={Head}>
-                            <h2 class={Title} id={TITLE} tabindex="-1" autofocus>
+                            <h2 class={PartTitle {}} id={TITLE} tabindex="-1" autofocus>
                                 if partial.is_some() { {t.page_bulk_added_title()} } else { {t.page_bulk_preview_title()} }
                             </h2>
                             if let Some(p) = preview.filter(|_| review) {

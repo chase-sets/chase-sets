@@ -20,10 +20,6 @@
   background: var(--color-background);
   box-shadow: var(--shadow-overlay);
 }
-.heading {
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
-}
 .strong {
   margin: 0;
   font-weight: 600;
@@ -64,14 +60,10 @@
   margin: 0;
   padding-inline-start: var(--space-4);
 }
-.buttons,
-.filters {
+.buttons {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-.filters > a {
-  min-inline-size: 2.75rem;
 }
 /* A status keeps its words on one line; the column widens instead. */
 .whole {
@@ -105,7 +97,7 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.current .number {
+.step[aria-current="step"] .number {
   border-color: var(--color-primary);
   background: var(--color-primary);
   color: var(--color-primary-foreground);
@@ -271,10 +263,6 @@
 .confirm form {
   display: grid;
   gap: var(--space-3);
-}
-.confirm h3 {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .confirm .buttons {
   justify-content: flex-end;
