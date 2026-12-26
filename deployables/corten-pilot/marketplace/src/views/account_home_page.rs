@@ -5,6 +5,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::primary,
+    heading::PartTitle,
     section::Section,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -182,7 +183,7 @@ pub fn AccountHomePage<'a>(t: AccountHomeMsg, p: Pilot, viewer: &'a Viewer, scre
             }
         </Section>
         <nav class={Hub} aria-labelledby="account-pages">
-            <h2 id="account-pages">{p.account_pages_home_more()}</h2>
+            <h2 id="account-pages" class={PartTitle {}}>{p.account_pages_home_more()}</h2>
             <ul>
                 for (href, name, about) in &pages(p, viewer) {
                     <li>

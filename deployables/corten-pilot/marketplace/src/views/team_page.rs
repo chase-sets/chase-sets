@@ -7,6 +7,7 @@
 use corten::{form::Within, prelude::*};
 use platform::{
     buttons::{outline, primary},
+    heading::SubTitle,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -221,7 +222,7 @@ fn InviteForm<'a>(p: Pilot, roles: &'a [&'static str], draft: &'a Draft, held: b
                     <RoleChoice p={p} roles={roles} chosen={&i.role_key} errors={&e} />
                 </FormFields>
                 <section class={Roles} aria-labelledby="team-roles">
-                    <h3 id="team-roles">{p.account_pages_team_roles()}</h3>
+                    <h3 class={SubTitle {}} id="team-roles">{p.account_pages_team_roles()}</h3>
                     <dl>
                         for role in roles {
                             <div>

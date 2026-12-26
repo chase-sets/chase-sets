@@ -4,7 +4,11 @@
 //! none, or the error banner when the lookup failed.
 use corten::prelude::*;
 use platform::callout::{Callout, CalloutApart};
-use platform::{buttons::primary, ui::badge::BadgeTone};
+use platform::{
+    buttons::primary,
+    heading::{PageTitle, PartTitle},
+    ui::badge::BadgeTone,
+};
 
 use crate::{support::LookupScreen, text::Sup, views::toned};
 
@@ -12,11 +16,11 @@ use crate::{support::LookupScreen, text::Sup, views::toned};
 pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
     html! {
         <header class={Header}>
-            <h1>{t.lookup_title()}</h1>
+            <h1 class={PageTitle {}}>{t.lookup_title()}</h1>
             <p class={Muted}>{t.lookup_description()}</p>
         </header>
         <section class={Part}>
-            <h2 class={Heading}>{t.lookup_search_title()}</h2>
+            <h2 class={PartTitle {}}>{t.lookup_search_title()}</h2>
             <p class={Muted}>{t.lookup_search_description()}</p>
             <form class={Search} method="get" action={crate::support::url::Lookup::default()}>
                 <label class={Field}>
@@ -41,7 +45,7 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
             </p>
         } else if screen.searched {
             <section class={Part}>
-                <h2 class={Heading}>{t.lookup_result_title()}</h2>
+                <h2 class={PartTitle {}}>{t.lookup_result_title()}</h2>
                 if let Some(found) = &screen.found {
                     <div class={Card}>
                         <dl class={Rows}>

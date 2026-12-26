@@ -10,10 +10,6 @@
   display: grid;
   gap: var(--space-3);
 }
-.header h1 {
-  margin: 0;
-  font: 600 1.75rem/1.25 var(--font-display);
-}
 /* Daily work has its own review and activity links. Other integration surfaces keep their header. */
 .page:has(> [data-catalog-work-links]) > .header {
   padding: var(--space-4);

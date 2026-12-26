@@ -18,6 +18,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    heading::{PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::button::{Button, ButtonSize, ButtonVariant},
 };
@@ -389,14 +390,14 @@ pub fn LedgerPage<'a>(
     html! {
         <section id={LedgerId} class={Page}>
             <a href={url::Imports::default()}>{t.ledger_back()}</a>
-            <h1>{t.ledger_title()}</h1>
+            <h1 class={PageTitle {}}>{t.ledger_title()}</h1>
             if let Some(Err(message)) = &notice { <strong role="alert">{message}</strong> }
             if let Some(Ok(message)) = &notice {
                 <p role="status">{if portal {t.ledger_portal_success()}else{message.as_str()}}</p>
             }
             <div class={Panel}>
                 <div class={Heading}>
-                    <h2>
+                    <h2 class={PartTitle {}}>
                         match page.status.as_str() {
                             "review" => { {t.ledger_review()} }
                             "matched" => { {t.ledger_matched()} }
@@ -474,7 +475,7 @@ pub fn LedgerPage<'a>(
                 }
             </div>
             if let Some(c) = &page.comparison {
-                if !c.differences.is_empty() { <h2>{t.ledger_differences()}</h2> }
+                if !c.differences.is_empty() { <h2 class={PartTitle {}}>{t.ledger_differences()}</h2> }
                 for row in &c.differences {
                     <article class={Row}>
                         <div>

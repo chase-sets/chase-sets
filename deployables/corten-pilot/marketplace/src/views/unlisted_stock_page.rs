@@ -7,6 +7,7 @@ use platform::{
     buttons::outline,
     callout::Callout,
     glyphs,
+    heading::{PageTitle, PartTitle, SubTitle},
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
         chip::{Chip, Chips},
@@ -72,7 +73,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
                     <Icon glyph={glyphs::CHEVRON_LEFT} />
                     {p.unlisted_stock_back()}
                 </a>
-                <h1 class={Title}>{p.unlisted_stock_title()}</h1>
+                <h1 class={PageTitle {}}>{p.unlisted_stock_title()}</h1>
             </header>
             <div role="status">
                 match screen.notice {
@@ -113,7 +114,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
                 }
                 (Some(StockReviewStatus::Completed), Some(review)) => {
                     <div class={Summary}>
-                        <h2 class={PartTitle}>{p.unlisted_stock_done(review.views.listed.items)}</h2>
+                        <h2 class={PartTitle {}}>{p.unlisted_stock_done(review.views.listed.items)}</h2>
                         <p><a href={url::SellerListings::default()}>{p.unlisted_stock_see_listings()}</a></p>
                     </div>
                     <NotKept p={p} screen={screen} />
@@ -129,7 +130,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
                 }
                 _ => {
                     <div class={Summary}>
-                        <h2 class={PartTitle}>{p.unlisted_stock_count(unlisted)}</h2>
+                        <h2 class={PartTitle {}}>{p.unlisted_stock_count(unlisted)}</h2>
                         if screen.manage {
                             <Start hint={p.unlisted_stock_start_hint()} label={p.unlisted_stock_start()} quiet={false} />
                         } else {
@@ -147,7 +148,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
 fn Working<'a>(p: Pilot, title: &'a str, done: u64, total: u64) -> impl Render {
     html! {
         <div class={Summary}>
-            <h2 class={PartTitle}>{title}</h2>
+            <h2 class={PartTitle {}}>{title}</h2>
             if done > 0 && done <= total {
                 <p>{p.unlisted_stock_progress(pilot::UnlistedStockProgress { done: p.number(done), total: p.number(total) })}</p>
             }
@@ -179,7 +180,7 @@ fn Ready<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen, review: &'a StockR
     let priced = review.priced_at.as_deref().and_then(|at| clock.known_moment(at));
     html! {
         <div class={Summary}>
-            <h2 class={PartTitle}>
+            <h2 class={PartTitle {}}>
                 if ready > 0 {
                     {p.unlisted_stock_ready_count(ready)}
                 } else {
@@ -264,7 +265,7 @@ fn Unsaved<'a>(p: Pilot, screen: &'a StockScreen, hint: &'a str) -> impl Render 
     html! {
         if !unsaved.is_empty() {
             <div class={Summary} data-unsaved>
-                <h2 class={PartTitle}>{unsaved_title(p, screen, unsaved.len())}</h2>
+                <h2 class={PartTitle {}}>{unsaved_title(p, screen, unsaved.len())}</h2>
                 <p class={Muted}>{hint}</p>
                 <ul class={List}>
                     for (at, typed) in unsaved.into_iter().enumerate() {
@@ -272,7 +273,7 @@ fn Unsaved<'a>(p: Pilot, screen: &'a StockScreen, hint: &'a str) -> impl Render 
                         // Clearing a new price drops it. One already cleared leaves its item out until it is typed back.
                         let was = if typed.text.is_empty() { typed.was.as_str() } else { "" };
                         <li class={Listing}>
-                            <h3 class={Name}>{name}</h3>
+                            <h3 class={SubTitle {}}>{name}</h3>
                             <div class={Price}>
                                 <PriceField
                                     p={p}
@@ -325,7 +326,7 @@ fn NotKept<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
     html! {
         if !unsaved.is_empty() {
             <div class={Summary} data-unsaved>
-                <h2 class={PartTitle}>{unsaved_title(p, screen, unsaved.len())}</h2>
+                <h2 class={PartTitle {}}>{unsaved_title(p, screen, unsaved.len())}</h2>
                 <p class={Muted}>
                     {if screen.unconfirmed() {
                         p.unlisted_stock_unsure_too_late()
@@ -339,7 +340,7 @@ fn NotKept<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
                 <ul class={List}>
                     for typed in unsaved {
                         <li class={Listing}>
-                            <h3 class={Name}>
+                            <h3 class={SubTitle {}}>
                                 {if typed.name.is_empty() { p.unlisted_stock_untitled() } else { typed.name.as_str() }}
                             </h3>
                             <p class={Amount}>
@@ -488,7 +489,7 @@ fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: us
     html! {
         <li class={Listing}>
             <div class={About}>
-                <h3 class={Name}>{name}</h3>
+                <h3 class={SubTitle {}}>{name}</h3>
                 if !about.is_empty() { <p class={Muted}>{about}</p> }
                 <p class={(Muted, Count)}>{p.unlisted_stock_quantity(item.quantity)}</p>
                 if let Some(code) = &item.reason { <p class={Why}>{reason(p, code, item.listing_id.is_some())}</p> }

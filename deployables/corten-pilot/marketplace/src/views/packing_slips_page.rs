@@ -9,7 +9,10 @@
 //! print hides.
 use corten::prelude::*;
 use corten_ui::PrintButton;
-use platform::buttons::{outline, primary};
+use platform::{
+    buttons::{outline, primary},
+    heading::PageTitle,
+};
 
 use super::{order_page::display_reference, packing_page::address_lines, product_options::options_text};
 use crate::{
@@ -39,7 +42,7 @@ pub fn PackingSlipsPage<'a>(t: ShipmentsMsg, screen: &'a SlipsScreen, shipment_i
             <div class={Toolbar}>
                 <div class={Copy}>
                     <p class={Eyebrow}>{t.slip_seller()}</p>
-                    <h1 class={Title}>{t.slip_packing_slips()}</h1>
+                    <h1 class={PageTitle {}}>{t.slip_packing_slips()}</h1>
                     <p class={Muted}>{t.slip_ready_to_print(screen.slips.len())}</p>
                 </div>
                 <div class={Actions}>

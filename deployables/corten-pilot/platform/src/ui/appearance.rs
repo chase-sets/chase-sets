@@ -1,6 +1,9 @@
 //! Account preferences belong to Identity. Only its current answer can change the document.
 use super::motion::{Effect, Motion};
-use crate::session::{ColorMode, Presentation, ReducedMotion};
+use crate::{
+    heading::LeadTitle,
+    session::{ColorMode, Presentation, ReducedMotion},
+};
 use corten::{
     Local,
     http::{HeaderMap, StatusCode, Uri, header},
@@ -61,7 +64,7 @@ pub fn AppearanceSheet<'a, A: AttrValue, H: Route>(
             on:close={handlers::reset(target)}
         >
             <div class={Heading}>
-                <h2 id={AppearanceTitleId}>{t.title()}</h2>
+                <h2 class={LeadTitle {}} id={AppearanceTitleId}>{t.title()}</h2>
                 <button type="button" command="close" commandfor={AppearanceSheetId}>{t.close()}</button>
             </div>
             <form

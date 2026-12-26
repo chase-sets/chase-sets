@@ -15,6 +15,7 @@ use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -272,7 +273,7 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a Re
     html! {
         <header class={Header}>
             <p class={Eyebrow}>{t.list_eyebrow()}</p>
-            <h1 class={Title}>{t.list_caption()}</h1>
+            <h1 class={PageTitle {}}>{t.list_caption()}</h1>
             <p class={Muted}>{t.list_description()}</p>
             <nav class={Row} aria-label={p.repricing_pages()}>
                 <a class={outline()} href={url::Desk}>{p.repricing_desk()}</a>
@@ -364,7 +365,7 @@ fn HaltPart<'a>(
             data-repricing-halt={if engaged { "engaged" } else { "released" }}
         >
             <div class={Tight}>
-                <h2 id="repricing-halt-title" class={PartTitle}>{&title}</h2>
+                <h2 id="repricing-halt-title" class={PartTitle {}}>{&title}</h2>
                 <p>{&description}</p>
             </div>
             if manage {
@@ -389,7 +390,7 @@ fn HaltPart<'a>(
                 aria-labelledby="repricing-halt-ask"
                 aria-describedby="repricing-halt-asked"
             >
-                <h2 id="repricing-halt-ask" class={PartTitle}>{ask}</h2>
+                <h2 id="repricing-halt-ask" class={PartTitle {}}>{ask}</h2>
                 <p id="repricing-halt-asked" class={Muted}>{asked}</p>
                 <form class={Actions} method="post" action={&action}>
                     {SubmitKey::field(attempt)}
@@ -415,7 +416,7 @@ fn PoliciesPart<'a>(t: RepricingMsg, screen: &'a RepricingScreen) -> impl Render
     };
     html! {
         <section class={Section} aria-labelledby="repricing-policies-title">
-            <h2 id="repricing-policies-title" class={PartTitle}>{t.list_caption()}</h2>
+            <h2 id="repricing-policies-title" class={PartTitle {}}>{t.list_caption()}</h2>
             if failed {
                 <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.list_error_title()}</p>
@@ -518,7 +519,7 @@ fn PolicyRow<'a>(
 fn DryRunsPart<'a>(t: RepricingMsg, clock: Clock, runs: &'a [RepricingDryRun]) -> impl Render {
     html! {
         <section class={Section} aria-labelledby="repricing-runs-title">
-            <h2 id="repricing-runs-title" class={PartTitle}>{t.list_dry_runs_title()}</h2>
+            <h2 id="repricing-runs-title" class={PartTitle {}}>{t.list_dry_runs_title()}</h2>
             if runs.is_empty() {
                 <div class={(Card, Empty)}>
                     <p class={Strong}>{t.list_dry_runs_empty_title()}</p>
@@ -569,7 +570,7 @@ pub fn RepricingEditorSection<'a>(t: RepricingMsg, p: Pilot, clock: Clock, part:
             data-repricing-editor="true"
         >
             <div class={EditorHead}>
-                <h2 id="repricing-editor-title" class={PartTitle}>{t.editor_create()}</h2>
+                <h2 id="repricing-editor-title" class={PartTitle {}}>{t.editor_create()}</h2>
                 <a class={outline()} href={url::Repricing::default()}>{p.repricing_close()}</a>
             </div>
             if let EditorPart::Ready(screen) = part {
@@ -802,7 +803,7 @@ pub fn PresetFields<'a>(
     let codes = &facts.listing_currency_codes;
     html! {
         <fieldset class={Fieldset}>
-            <legend class={PartTitle}>{t.editor_presets()}</legend>
+            <legend class={PartTitle {}}>{t.editor_presets()}</legend>
             <input type="hidden" name={names.from} value={e.preset.key()}>
             <label class={Field}>
                 <span class={Label}>{t.editor_name()}</span>
@@ -1033,7 +1034,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
     let again = url::Repricing { place: view.place.clone() };
     html! {
         <section id={DryRunPartId} class={(Card, Run)} aria-labelledby="repricing-run-title" data-repricing-run={&run.status}>
-            <h3 id="repricing-run-title" class={PartTitle}>{t.editor_preview_samples()}</h3>
+            <h3 id="repricing-run-title" class={PartTitle {}}>{t.editor_preview_samples()}</h3>
             if run.status == "failed" {
                 <div class={Callout::DANGER} role="alert">
                     <p>{t.editor_preview_failed()}</p>
@@ -1447,7 +1448,7 @@ pub fn RepricingPolicyCatchingUp(t: RepricingMsg, refresh: String) -> impl Rende
     html! {
         <header class={Header}>
             <p class={Eyebrow}>{t.detail_eyebrow()}</p>
-            <h1 class={Title}>{t.shared_catching_up_title()}</h1>
+            <h1 class={PageTitle {}}>{t.shared_catching_up_title()}</h1>
             <nav class={Row}>
                 <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
             </nav>
@@ -1515,7 +1516,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
     html! {
         <header class={Header}>
             <p class={Eyebrow}>{t.detail_eyebrow()}</p>
-            <h1 class={Title}>{name}</h1>
+            <h1 class={PageTitle {}}>{name}</h1>
             <p class={Row}>
                 <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
                     {label}
@@ -1543,7 +1544,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                     aria-labelledby="repricing-delete-ask"
                     aria-describedby="repricing-delete-asked"
                 >
-                    <h2 id="repricing-delete-ask" class={PartTitle}>{t.detail_delete_title()}</h2>
+                    <h2 id="repricing-delete-ask" class={PartTitle {}}>{t.detail_delete_title()}</h2>
                     <p id="repricing-delete-asked" class={Muted}>{t.detail_delete_description()}</p>
                     <form class={Actions} method="post" action={&here}>
                         {SubmitKey::field(f.attempt)}
@@ -1583,7 +1584,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
         }
         <section class={Section} aria-labelledby="repricing-settings-title">
             <div class={Tight}>
-                <h2 id="repricing-settings-title" class={PartTitle}>{t.detail_settings_title()}</h2>
+                <h2 id="repricing-settings-title" class={PartTitle {}}>{t.detail_settings_title()}</h2>
                 <p class={Muted}>{t.detail_settings_description()}</p>
             </div>
             <dl class={Pairs} data-repricing-policy-settings="true">
@@ -1597,7 +1598,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
         </section>
         <section class={Section} aria-labelledby="repricing-rules-title">
             <div class={Tight}>
-                <h2 id="repricing-rules-title" class={PartTitle}>{t.detail_rules_title()}</h2>
+                <h2 id="repricing-rules-title" class={PartTitle {}}>{t.detail_rules_title()}</h2>
                 <p class={Muted}>{t.detail_rules_description()}</p>
             </div>
             <ol class={Rules} data-repricing-policy-rules="true">
@@ -1776,7 +1777,7 @@ fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> 
             data-repricing-activity-filter={screen.filter.unwrap_or("all")}
         >
             <div class={Tight}>
-                <h2 id="repricing-activity-title" class={PartTitle}>{t.activity_title()}</h2>
+                <h2 id="repricing-activity-title" class={PartTitle {}}>{t.activity_title()}</h2>
                 <p class={Muted}>{t.activity_description()}</p>
             </div>
             if shown {

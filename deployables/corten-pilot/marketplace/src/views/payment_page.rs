@@ -31,6 +31,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     money::cents,
     numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
@@ -165,7 +166,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{title}</h1>
+                    <h1 class={PageTitle {}}>{title}</h1>
                     if let Some(says) = says {
                         <p>{says}</p>
                     }
@@ -232,7 +233,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                         aria-labelledby="payment-timeline-title"
                         data-surface-role="payment-timeline"
                     >
-                        <h2 id="payment-timeline-title" class={PartTitle}>{t.event_timeline()}</h2>
+                        <h2 id="payment-timeline-title" class={PartTitle {}}>{t.event_timeline()}</h2>
                         <ol class={(Card, Timeline)}>
                             for (says, tone, at) in history(clock, t, screen) {
                                 <li class={Step} data-tone={tone}>
@@ -252,7 +253,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                         aria-labelledby="payment-purchases-title"
                         data-surface-role="payment-purchases"
                     >
-                        <h2 id="payment-purchases-title" class={PartTitle}>{t.purchases()}</h2>
+                        <h2 id="payment-purchases-title" class={PartTitle {}}>{t.purchases()}</h2>
                         <ul class={Rows}>
                             for order in &screen.orders {
                                 <Purchase
@@ -360,7 +361,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
             data-payment-entry
             data-surface-role="payment-entry"
         >
-            <h2 id="payment-entry-title" class={PartTitle}>{t.payment_details()}</h2>
+            <h2 id="payment-entry-title" class={PartTitle {}}>{t.payment_details()}</h2>
             match stripe {
                 Some((secret, key)) => {
                     <div class={Body}>
@@ -445,7 +446,7 @@ fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) 
             aria-labelledby="payment-support-title"
             data-surface-role="payment-support"
         >
-            <h2 id="payment-support-title" class={PartTitle}>{t.support_details()}</h2>
+            <h2 id="payment-support-title" class={PartTitle {}}>{t.support_details()}</h2>
             <details class={Fold} open={payment.failure_code.is_some()}>
                 <summary>
                     <span class={Strong}>{t.support_details()}</span>
@@ -569,7 +570,7 @@ pub fn PaymentNotice(t: PaymentMsg, p: Pilot, title: &'static str, says: &'stati
             <header class={Header}>
                 <div class={Tight}>
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
-                    <h1 class={Title}>{title}</h1>
+                    <h1 class={PageTitle {}}>{title}</h1>
                 </div>
                 if next == NoticeNext::Purchases {
                     <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>

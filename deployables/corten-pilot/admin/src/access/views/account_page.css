@@ -53,10 +53,6 @@
 :not([role="tabpanel"]) > .card + .card {
   margin-block-start: var(--space-4);
 }
-.card-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -215,7 +211,6 @@
 }
 .confirm h3 {
   margin: 0 0 var(--space-2);
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 /* No more weight than the class, so a notice in the dialog keeps its own color and spacing. */
 .confirm :where(p) {

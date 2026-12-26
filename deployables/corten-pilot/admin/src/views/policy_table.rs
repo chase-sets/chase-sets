@@ -2,7 +2,10 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    heading::PartTitle,
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 use super::{StatusBadge, keep};
 use crate::{
@@ -47,7 +50,7 @@ pub fn PolicyTable<'a>(
 ) -> impl Render {
     html! {
         <section class={Group}>
-            <h2 class={Title}>{title}</h2>
+            <h2 class={PartTitle {}}>{title}</h2>
             if policies.is_empty() {
                 <div class={Empty}>
                     <p class={EmptyTitle}>{empty_title}</p>

@@ -5,8 +5,11 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::buttons::primary;
 use platform::callout::{Callout, CalloutApart};
+use platform::{
+    buttons::primary,
+    heading::{PageTitle, PartTitle},
+};
 
 use crate::{
     support::ebay::{EbayScreen, MAX_USER_ID, url},
@@ -23,11 +26,11 @@ pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
     let f = crate::support::ebay::LookupForm::FIELDS;
     html! {
         <header class={Header}>
-            <h1>{t.ebay_title()}</h1>
+            <h1 class={PageTitle {}}>{t.ebay_title()}</h1>
             <p class={Muted}>{t.ebay_description()}</p>
         </header>
         <section class={Part}>
-            <h2 class={Heading}>{t.ebay_lookup()}</h2>
+            <h2 class={PartTitle {}}>{t.ebay_lookup()}</h2>
             <form class={Search} method="post" action={url::Lookup}>
                 <label class={Field}>
                     <span>{t.ebay_user_id()}</span>
@@ -41,7 +44,7 @@ pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
         }
         if let Some(matches) = &screen.matches {
             <section class={Part}>
-                <h2 class={Heading}>{t.ebay_receipts()}</h2>
+                <h2 class={PartTitle {}}>{t.ebay_receipts()}</h2>
                 if matches.is_empty() {
                     <div class={Empty}>
                         <p class={EmptyTitle}>{t.ebay_empty()}</p>
@@ -72,7 +75,7 @@ pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
         }
         if let Some(counts) = &screen.counts {
             <section class={Part}>
-                <h2 class={Heading}>{t.ebay_count_title()}</h2>
+                <h2 class={PartTitle {}}>{t.ebay_count_title()}</h2>
                 <p>
                     {t.ebay_counts(crate::text::sup::EbayCounts { connections: counts.connections, credential_envelopes: counts.credential_envelopes })}
                 </p>

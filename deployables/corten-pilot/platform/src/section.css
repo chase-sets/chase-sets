@@ -3,20 +3,10 @@
   gap: var(--space-3);
   margin-block: var(--space-6);
 }
-.title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
-}
 .header {
   display: grid;
   gap: var(--space-1);
   margin-block-end: var(--space-5);
-}
-.header h1 {
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  /* An id in a title (a reported target's, say) wraps instead of widening a phone's page. */
-  overflow-wrap: anywhere;
 }
 .eyebrow {
   margin: 0;

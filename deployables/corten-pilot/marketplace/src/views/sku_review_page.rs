@@ -6,6 +6,7 @@ use corten::prelude::*;
 use platform::{
     callout::Callout,
     glyphs,
+    heading::{PageTitle, PartTitle, SubTitle},
     ink_foil::{Density, FoilPanel},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -64,7 +65,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                         <Icon glyph={glyphs::CHEVRON_LEFT} />
                         {t.sku_review_back()}
                     </a>
-                    <h1 class={Title}>{t.sku_review_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.sku_review_title()}</h1>
                     <p class={Muted}>
                         {status(t, &review.status)}
                         if review.status == "matching" {
@@ -104,7 +105,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
             }
             if assertion.is_none() && review.form.awaiting > 0 {
                 <section class={(Card, FoilPanel { density: Density::Work })} aria-labelledby="sku-review-form">
-                    <h2 id="sku-review-form" class={CardTitle}>{t.sku_review_form_question()}</h2>
+                    <h2 id="sku-review-form" class={PartTitle {}}>{t.sku_review_form_question()}</h2>
                     <p>{t.sku_review_form_hint()}</p>
                     <p class={Waiting}>{t.sku_review_form_waiting(&t.number(review.form.awaiting).to_string())}</p>
                     if screen.can_manage {
@@ -127,7 +128,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                     aria-labelledby="sku-review-slabs"
                     tabindex="-1"
                 >
-                    <h2 id="sku-review-slabs" class={CardTitle}>{t.sku_review_slabs_title()}</h2>
+                    <h2 id="sku-review-slabs" class={PartTitle {}}>{t.sku_review_slabs_title()}</h2>
                     <p>{t.sku_review_slabs_hint()}</p>
                     <Items t={t} screen={screen} page={slabs} more={slabs_more.as_ref()} target={SLABS} />
                     if screen.can_manage {
@@ -154,14 +155,14 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
             }
             if !screen.needs.items.is_empty() {
                 <section id={NEEDS} class={Queue} aria-labelledby="sku-review-needs-you" tabindex="-1">
-                    <h2 id="sku-review-needs-you" class={PartTitle}>{t.sku_review_needs_you()}</h2>
+                    <h2 id="sku-review-needs-you" class={PartTitle {}}>{t.sku_review_needs_you()}</h2>
                     <Items t={t} screen={screen} page={&screen.needs} more={needs_more.as_ref()} target={NEEDS} />
                 </section>
             }
             if counts.excluded > 0 {
                 <section id={HELD} class={Queue} aria-labelledby="sku-review-held" tabindex="-1">
                     if let Some(held) = &screen.held {
-                        <h2 id="sku-review-held" class={PartTitle}>{t.sku_review_held_title()}</h2>
+                        <h2 id="sku-review-held" class={PartTitle {}}>{t.sku_review_held_title()}</h2>
                         <p class={Muted}>{t.sku_review_held_hint()}</p>
                         <Items t={t} screen={screen} page={held} more={held_more.as_ref()} target={HELD} />
                     } else {
@@ -243,7 +244,7 @@ fn Entry<'a>(t: Pilot, screen: &'a ReviewScreen, item: &'a Item) -> impl Render 
     let reference = [listing.product_line.trim(), listing.set_name.trim(), listing.number.trim()];
     html! {
         <div class={Name}>
-            <h3>{&listing.product_name}</h3>
+            <h3 class={SubTitle {}}>{&listing.product_name}</h3>
             if !listing.condition.trim().is_empty() {
                 <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{listing.condition.trim()}</span>
             }

@@ -11,6 +11,7 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     glyphs,
+    heading::{PageTitle, PartTitle, SubTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::BadgeTone,
@@ -55,7 +56,7 @@ pub fn AttentionPage<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
                 <Icon glyph={glyphs::SHIELD} />
                 {t.attention_eyebrow()}
             </p>
-            <h1>{t.attention_title()}</h1>
+            <h1 class={PageTitle {}}>{t.attention_title()}</h1>
             <div class={StackArt} aria-hidden="true"><Icon glyph={glyphs::BELL} /></div>
         </header>
         <LiveStatus words={&words} id={ids::LIVE} src={&live} reload={&page} kept={&[]}>
@@ -147,7 +148,7 @@ fn QueueParts<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
         if incomplete {
             <section class={Part} aria-labelledby="attention-degraded-title">
                 <div class={(Callout::DANGER, Degraded)} role="status">
-                    <h2 class={Heading} id="attention-degraded-title">
+                    <h2 class={(SubTitle {}, Heading)} id="attention-degraded-title">
                         <Icon glyph={glyphs::WARNING} />
                         {t.attention_degraded_title()}
                     </h2>
@@ -171,7 +172,7 @@ fn QueueParts<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
                 data-surface-role="operations-queue"
                 aria-labelledby="attention-queue-title"
             >
-                <h2 class={Heading} id="attention-queue-title">{t.attention_queue_title()}</h2>
+                <h2 class={PartTitle {}} id="attention-queue-title">{t.attention_queue_title()}</h2>
                 if queue.items.is_empty() {
                     <div class={Empty}>
                         <p class={EmptyTitle}>{t.attention_empty_title()}</p>

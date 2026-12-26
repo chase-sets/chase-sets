@@ -14,6 +14,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
@@ -107,7 +108,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.connections_eyebrow()}</p>
-                <h1 class={Title}>{t.connections_title()}</h1>
+                <h1 class={PageTitle {}}>{t.connections_title()}</h1>
                 <p class={Muted}>{t.connections_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={url::ChannelPublications}>{t.publication_title()}</a>
@@ -115,7 +116,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
             </header>
             if !screen.providers.is_empty() {
                 <section class={Section} aria-labelledby="channels-connect">
-                    <h2 id="channels-connect" class={PartTitle}>{t.connections_connect()}</h2>
+                    <h2 id="channels-connect" class={PartTitle {}}>{t.connections_connect()}</h2>
                     <form class={Form} method="post" action={url::Channels::default()}>
                         <label class={Field}>
                             <span class={Strong}>{t.connections_provider()}</span>
@@ -136,7 +137,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                 </section>
             }
             <section class={Section} aria-labelledby="channels-connections">
-                <h2 id="channels-connections" class={PartTitle}>{t.connections_section_title()}</h2>
+                <h2 id="channels-connections" class={PartTitle {}}>{t.connections_section_title()}</h2>
                 <nav class={Chips {}} aria-label={p.channels_filter()}>
                     for status in statuses {
                         <a
@@ -240,7 +241,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.connections_eyebrow()}</p>
-                <h1 class={Title}>{provider_word(t, &connection.provider_key)}</h1>
+                <h1 class={PageTitle {}}>{provider_word(t, &connection.provider_key)}</h1>
                 <p class={Muted}>{t.connections_connection_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={publication_href(&connection.connection_id)}>
@@ -282,7 +283,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
                 <OrdersToCheckPanel t={t} p={p} clock={clock} panel={panel} />
             }
             <section class={Section} id="channel-connection" aria-labelledby="channel-status">
-                <h2 id="channel-status" class={PartTitle}>{t.connections_status_title()}</h2>
+                <h2 id="channel-status" class={PartTitle {}}>{t.connections_status_title()}</h2>
                 <div class={Card}>
                     <Badges t={t} connection={connection} />
                     if let Some(stock) = screen.stock.as_ref().and_then(|stock| stock.words(p, connection)) {
@@ -324,7 +325,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
             }
             if screen.manage && connection.status == "pending-setup" {
                 <section class={Section} aria-labelledby="channel-setup">
-                    <h2 id="channel-setup" class={PartTitle}>{t.connections_setup()}</h2>
+                    <h2 id="channel-setup" class={PartTitle {}}>{t.connections_setup()}</h2>
                     match &screen.locations {
                         None => {
                             <div class={Callout::DANGER} role="alert">
@@ -402,7 +403,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel
     let resume = panel.paused && panel.pairing.as_ref().is_some_and(|pairing| !pairing.holds());
     html! {
         <section id={ExtensionPairingId} class={Section} aria-labelledby="extension-pairing-title">
-            <h2 id="extension-pairing-title" class={PartTitle}>{p.extension_pairing_title()}</h2>
+            <h2 id="extension-pairing-title" class={PartTitle {}}>{p.extension_pairing_title()}</h2>
             <div class={Card}>
                 if let Some(error) = &panel.error {
                     <div class={Callout::DANGER} role="alert"><p>{error}</p></div>
@@ -527,7 +528,7 @@ pub fn AutomaticSalesPanel<'a>(p: Pilot, clock: Clock, panel: &'a SalesPanel) ->
     let action = url::ChannelAutomaticSales { id: &panel.id }.href();
     html! {
         <section id={AutomaticSalesId} class={Section} aria-labelledby="automatic-sales-title">
-            <h2 id="automatic-sales-title" class={PartTitle}>{p.automatic_sales_title()}</h2>
+            <h2 id="automatic-sales-title" class={PartTitle {}}>{p.automatic_sales_title()}</h2>
             <div class={Card}>
                 if let Some(SalesRefusal::Switch(words)) = &panel.refused {
                     <div class={Callout::DANGER} role="alert"><p>{words}</p></div>
@@ -654,7 +655,7 @@ pub fn OrdersToCheckPanel<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a
             if let Some(to_check) = to_check {
                 let shown = to_check.orders.len() as u64;
                 <section class={Section} aria-labelledby="orders-to-check-title">
-                    <h2 id="orders-to-check-title" class={PartTitle}>{t.ebay_sales_to_check(to_check.count)}</h2>
+                    <h2 id="orders-to-check-title" class={PartTitle {}}>{t.ebay_sales_to_check(to_check.count)}</h2>
                     if shown < to_check.count { <p class={Muted}>{t.ebay_sales_shown(shown)}</p> }
                     <ul class={Cards}>
                         for order in &to_check.orders {
@@ -817,7 +818,7 @@ fn EbaySetupPart<'a>(
     };
     html! {
         <section class={Section} aria-labelledby="ebay-setup">
-            <h2 id="ebay-setup" class={PartTitle}>{t.ebay_setup_title()}</h2>
+            <h2 id="ebay-setup" class={PartTitle {}}>{t.ebay_setup_title()}</h2>
             if let Some(refused) = refused {
                 <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.ebay_setup_error()}</p>
@@ -1101,7 +1102,7 @@ pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: Option<
         <div id={EbaySalesId}>
             if let Some(panel) = panel.filter(|panel| panel.shown()) {
                 <section class={Section} aria-labelledby="ebay-sales-title">
-                    <h2 id="ebay-sales-title" class={PartTitle}>{t.ebay_sales_title()}</h2>
+                    <h2 id="ebay-sales-title" class={PartTitle {}}>{t.ebay_sales_title()}</h2>
                     if panel.failed {
                         <div class={Callout::DANGER} role="alert"><p>{t.ebay_sales_failed()}</p></div>
                     }
@@ -1251,7 +1252,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{if live.is_some() { t.ebay_title_connected() } else { t.ebay_title() }}</h1>
+                <h1 class={PageTitle {}}>{if live.is_some() { t.ebay_title_connected() } else { t.ebay_title() }}</h1>
                 if live.is_none() { <p class={Muted}>{t.ebay_description()}</p> }
                 if screen.test_account {
                     <p class={Row}>
@@ -1268,7 +1269,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
                 <EbaySetupPart t={t} setup={setup} connection_id={id} here={&here} test_account={screen.test_account} />
             }
             <section class={Section} aria-labelledby="ebay-state">
-                <h2 id="ebay-state" class={PartTitle}>{state}</h2>
+                <h2 id="ebay-state" class={PartTitle {}}>{state}</h2>
                 if let Some(id) = live.filter(|_| screen.state == EbayState::Connected && screen.authorization_available) {
                     <EbayCheckPanel t={t} id={id} screen={screen.matches.as_ref()} reason={None} />
                     <p class={Row}><a class={outline()} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
@@ -1360,7 +1361,7 @@ fn EbayCheck<'a>(t: ChannelsMsg, id: &'a str, check: &'a crate::ebay_matches::Ma
     html! {
         <div class={Section}>
             if check.state == "checking" {
-                <h2 class={PartTitle}>{t.ebay_matches_checking()}</h2>
+                <h2 class={PartTitle {}}>{t.ebay_matches_checking()}</h2>
                 <p role="status" class={Strong}>
                     if let Some(total) = check.total {
                         {t.ebay_matches_progress(EbayMatchesProgress {checked:check.checked,total})}
@@ -1410,7 +1411,7 @@ pub fn EbayMatchesPage<'a>(
         <section id={EbayMatchesId} class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.ebay_matches_eyebrow()}</p>
-                <h1 class={Title}>{t.ebay_matches_title()}</h1>
+                <h1 class={PageTitle {}}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
             if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
@@ -1455,7 +1456,7 @@ pub fn EbayMatchesPage<'a>(
                         <input type="hidden" name={f.intent} value="review">
                         <input type="hidden" name={f.proof} value={&screen.proof}>
                         if screen.unknown > 0 {
-                            <h2 class={PartTitle}>{t.ebay_matches_unidentified()}</h2>
+                            <h2 class={PartTitle {}}>{t.ebay_matches_unidentified()}</h2>
                             <p class={Muted}>{t.ebay_matches_unidentified_hold()}</p>
                             for row in screen.rows.iter().filter(|r| r.status == "unknown") {
                                 <div class={Card}>
@@ -1475,7 +1476,7 @@ pub fn EbayMatchesPage<'a>(
                             </label>
                         }
                         if screen.needs_review > 0 {
-                            <h2 class={PartTitle}>{t.ebay_matches_review()}</h2>
+                            <h2 class={PartTitle {}}>{t.ebay_matches_review()}</h2>
                             <p class={Muted}>{t.ebay_matches_choose()}</p>
                         }
                         for row in screen.rows.iter().filter(|r| r.leave_key.is_some()) {
@@ -1502,7 +1503,7 @@ pub fn EbayMatchesPage<'a>(
                 }
                 if screen.pending > 0 {
                     <form class={Section} method="post" action={&model} data-patch>
-                        <h2 class={PartTitle}>{t.ebay_matches_preview()}</h2>
+                        <h2 class={PartTitle {}}>{t.ebay_matches_preview()}</h2>
                         <p class={Muted}>{t.ebay_matches_protection()}</p>
                         <div class={Row}>
                             <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
@@ -1549,7 +1550,7 @@ pub fn EbayMatchesPage<'a>(
                                     _ => { <span class={Muted}>{t.ebay_matches_unsupported()}</span> }
                                 }
                             </div>
-                            <h2 class={PartTitle}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</h2>
+                            <h2 class={PartTitle {}}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</h2>
                             <OfferFacts t={t} row={row} />
                         </section>
                     }
@@ -1600,7 +1601,7 @@ pub fn EbayNewListingsPage<'a>(
         <section id={EbayNewListingsId} class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.ebay_matches_eyebrow()}</p>
-                <h1 class={Title}>{p.ebay_new_title()}</h1>
+                <h1 class={PageTitle {}}>{p.ebay_new_title()}</h1>
                 <p class={Muted}>{p.ebay_new_intro()}</p>
             </header>
             if let Some(listings) = listings {
@@ -1619,7 +1620,7 @@ pub fn EbayNewListingsPage<'a>(
                 }
                 if listings.waiting.count > 0 {
                     <section class={Card}>
-                        <div role="status"><h2 class={PartTitle}>{p.ebay_new_waiting(listings.waiting.count)}</h2></div>
+                        <div role="status"><h2 class={PartTitle {}}>{p.ebay_new_waiting(listings.waiting.count)}</h2></div>
                         <p class={Muted}>{p.ebay_new_waiting_hint()}</p>
                         <form method="get" action={&here} data-patch on:connect={js::poll(target, signal)}>
                             <button class={outline()} type="submit">{p.ebay_new_refresh()}</button>
@@ -1628,7 +1629,7 @@ pub fn EbayNewListingsPage<'a>(
                 }
                 if listings.ready.count > 0 {
                     <form class={Section} method="post" action={&here} data-patch>
-                        <h2 class={PartTitle}>{p.ebay_new_ready(listings.ready.count)}</h2>
+                        <h2 class={PartTitle {}}>{p.ebay_new_ready(listings.ready.count)}</h2>
                         <p class={Row}>
                             <button type="submit" class={primary()} name={f.listings} value={READY}>
                                 {p.ebay_new_list_all(listings.ready.count)}
@@ -1666,7 +1667,7 @@ pub fn EbayNewListingsPage<'a>(
                 }
                 if listings.refused.count > 0 {
                     <form class={Section} method="post" action={&here} data-patch>
-                        <h2 class={PartTitle}>{p.ebay_new_refused(listings.refused.count)}</h2>
+                        <h2 class={PartTitle {}}>{p.ebay_new_refused(listings.refused.count)}</h2>
                         <ul class={Cards} role="list">
                             for item in &listings.refused.items {
                                 <li class={Card}>
@@ -1785,7 +1786,7 @@ fn EbayNewListingsProblem<'a>(p: Pilot, id: &'a str, group: &'a crate::ebay_new_
     };
     html! {
         <section class={Section}>
-            <h2 class={PartTitle}>{title} ": " {group.listings.count}</h2>
+            <h2 class={PartTitle {}}>{title} ": " {group.listings.count}</h2>
             <p class={Muted}>{hint}</p>
             match group.problem.as_str() {
                 "matches" => { <p><a href={matches_url(id, false)}>{p.ebay_new_problem_matches_action()}</a></p> }
@@ -1878,7 +1879,7 @@ fn EbayLegacyPanel<'a>(
     let staying = legacy.rows.iter().filter(|r| r.adopt_key.is_none()).count();
     html! {
         <section class={Section}>
-            <h2 class={PartTitle}>{t.ebay_matches_legacy_title()}</h2>
+            <h2 class={PartTitle {}}>{t.ebay_matches_legacy_title()}</h2>
             if legacy.census == "needs-access" {
                 <div class={Callout::WARNING}>
                     <p>{t.ebay_matches_legacy_needs_access()}</p>
@@ -1998,7 +1999,7 @@ pub fn ChannelsPending<'a>(t: ChannelsMsg, p: Pilot, words: &'a str, refresh: &'
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.connections_eyebrow()}</p>
-                <h1 class={Title}>{t.connections_connection_title()}</h1>
+                <h1 class={PageTitle {}}>{t.connections_connection_title()}</h1>
             </header>
             <div class={Callout::INFO} role="status">
                 <p>{words}</p>
@@ -2036,14 +2037,14 @@ pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [C
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.publication_eyebrow()}</p>
-                <h1 class={Title}>{t.publication_title()}</h1>
+                <h1 class={PageTitle {}}>{t.publication_title()}</h1>
                 <p class={Muted}>{t.publication_description()}</p>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={url::Channels::default()}>{p.channels_connections()}</a>
                 </nav>
             </header>
             <section class={Section} aria-labelledby="publication-connections">
-                <h2 id="publication-connections" class={PartTitle}>{t.publication_connections()}</h2>
+                <h2 id="publication-connections" class={PartTitle {}}>{t.publication_connections()}</h2>
                 if connections.is_empty() {
                     <EmptyState title={t.publication_empty_title()}>
                         <p>{t.publication_empty_description()}</p>
@@ -2092,7 +2093,7 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
         <div class={Page}>
             <header class={Header}>
                 <p class={Eyebrow}>{t.publication_eyebrow()}</p>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 if screen.detail.as_ref().is_some_and(|d| d.connection.sync_available && !d.connection.sync_waits()) {
                     <p class={Muted}>{t.publication_connection_description()}</p>
                 }
@@ -2182,7 +2183,7 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
     let sample = shown.template.replace("{trackingLink}", "https://track.easypost.com/track/v1/example");
     html! {
         <section class={Section} aria-labelledby="shipped-message-settings">
-            <h2 id="shipped-message-settings" class={PartTitle}>{t.publication_settings_shipped_message_title()}</h2>
+            <h2 id="shipped-message-settings" class={PartTitle {}}>{t.publication_settings_shipped_message_title()}</h2>
             if detail.shipped_message.is_default { <p class={Muted}>{t.publication_settings_shipped_message_default()}</p> }
             <p class={Strong}>{t.publication_settings_shipped_message_preview_label()}</p>
             <p class={Muted}>{sample}</p>
@@ -2223,7 +2224,7 @@ fn SyncStart<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail: &'a Chan
     let here = url::ChannelPublication { id: &screen.id, place: screen.place.here() };
     html! {
         <section class={Section} aria-labelledby="publication-start">
-            <h2 id="publication-start" class={PartTitle}>{t.publication_start_title(channel)}</h2>
+            <h2 id="publication-start" class={PartTitle {}}>{t.publication_start_title(channel)}</h2>
             <form class={(Card, Form)} method="post" action={&here}>
                 <p>{t.publication_start_description(channel)}</p>
                 <p>{t.publication_start_replaces(channel)}</p>
@@ -2266,7 +2267,7 @@ fn PublicationSettingsForm<'a>(
     let here = url::ChannelPublication { id: &screen.id, place: screen.place.here() };
     html! {
         <section class={Section} aria-labelledby="publication-settings">
-            <h2 id="publication-settings" class={PartTitle}>{t.publication_settings_title()}</h2>
+            <h2 id="publication-settings" class={PartTitle {}}>{t.publication_settings_title()}</h2>
             if read.category_allowlist.as_ref().is_some_and(Vec::is_empty) {
                 <div class={Callout::WARNING}><p>{t.publication_settings_category_allowlist_none()}</p></div>
             }
@@ -2440,7 +2441,7 @@ fn BlockedListings<'a>(t: ChannelsMsg, detail: &'a ChannelPublication) -> impl R
     html! {
         if !blocked.items.is_empty() {
             <section class={Section} aria-labelledby="publication-blocked">
-                <h2 id="publication-blocked" class={PartTitle}>{t.publication_blocked_title()}</h2>
+                <h2 id="publication-blocked" class={PartTitle {}}>{t.publication_blocked_title()}</h2>
                 if blocked.total > shown {
                     <p class={Muted}>
                         {t.publication_blocked_truncated_description(crate::text::channels_msg::PublicationBlockedTruncatedDescription { shown, total: blocked.total })}
@@ -2478,7 +2479,7 @@ fn MappingReview<'a>(t: ChannelsMsg, p: Pilot, screen: &'a PublicationScreen, de
     html! {
         if incomplete || !review.items.is_empty() || next.is_some() {
             <section class={Section} aria-labelledby="publication-mapping">
-                <h2 id="publication-mapping" class={PartTitle}>{t.publication_mapping_title()}</h2>
+                <h2 id="publication-mapping" class={PartTitle {}}>{t.publication_mapping_title()}</h2>
                 if incomplete {
                     <div class={Callout::WARNING}>
                         <p class={Strong}>{t.publication_mapping_incomplete_title()}</p>
@@ -2683,7 +2684,7 @@ fn ManualSync<'a>(
     html! {
         <section class={Section} aria-labelledby="manual-sync">
             <div class={Row}>
-                <h2 id="manual-sync" class={PartTitle}>{t.manual_sync_title()}</h2>
+                <h2 id="manual-sync" class={PartTitle {}}>{t.manual_sync_title()}</h2>
                 if recovery {
                     <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
                         {t.manual_sync_recovery_badge()}
@@ -2983,7 +2984,7 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
     };
     html! {
         <section class={Section} aria-labelledby="staged-status">
-            <h2 id="staged-status" class={PartTitle}>{title}</h2>
+            <h2 id="staged-status" class={PartTitle {}}>{title}</h2>
             <div
                 class={if matches!(status.kind.as_str(), "staged-applied" | "moving-live") {
                     Callout::INFO

@@ -10,6 +10,7 @@ use corten::{form::Within, prelude::*, view::Id};
 use platform::{
     auth::passkey,
     buttons::{outline, primary},
+    heading::{PageTitle, PartTitle},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -151,7 +152,7 @@ pub fn SignInPage<'a>(p: Pilot, screen: &'a SignInScreen) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{p.sign_in_title()}</h1>
+                <h1 class={PageTitle {}}>{p.sign_in_title()}</h1>
                 match &screen.identifier {
                     Some((identifier, _)) => {
                         <div class={Who}>
@@ -342,7 +343,7 @@ pub fn AccountSelectPage<'a>(p: Pilot, memberships: &'a [Membership], error: Opt
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{p.sign_in_choose_title()}</h1>
+                <h1 class={PageTitle {}}>{p.sign_in_choose_title()}</h1>
                 <p>{p.sign_in_choose_about()}</p>
             </header>
             if let Some(error) = error {
@@ -352,7 +353,7 @@ pub fn AccountSelectPage<'a>(p: Pilot, memberships: &'a [Membership], error: Opt
                 for membership in memberships {
                     <li class={(panel(), Account)}>
                         <div>
-                            <h2 class={Name}>{&membership.account_name}</h2>
+                            <h2 class={PartTitle {}}>{&membership.account_name}</h2>
                             <p class={About}>{p.sign_in_choose_role(&membership.role_label)}</p>
                         </div>
                         <form method="post" action={url::AccountSelect { back: back.clone() }}>
@@ -378,7 +379,7 @@ pub fn LinkFailed<'a>(p: Pilot, title: &'a str, text: &'a str, again: &'a url::S
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 <p>{text}</p>
             </header>
             <a class={primary()} href={again}>{p.sign_in_link_new()}</a>
@@ -404,7 +405,7 @@ pub fn RegisterPage<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
-                <h1 class={Title}>{p.sign_in_register_title()}</h1>
+                <h1 class={PageTitle {}}>{p.sign_in_register_title()}</h1>
                 <p>{p.sign_in_register_about()}</p>
             </header>
             if let Some((title, text)) = screen.context {
@@ -647,7 +648,7 @@ pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
                 match &screen.invitation {
                     Invitation::Pending { invited_by_name, account_name, role_label, email, .. } => {
                         <header class={Header}>
-                            <h1 class={Title}>{p.sign_in_join_title(account_name)}</h1>
+                            <h1 class={PageTitle {}}>{p.sign_in_join_title(account_name)}</h1>
                             <p>
                                 {p.sign_in_join_about(crate::text::pilot::SignInJoinAbout { inviter: invited_by_name, role: role_label })}
                             </p>
@@ -693,7 +694,7 @@ fn Attempt<'a>(p: Pilot, phase: Phase, attempt: &'a str, action: &'a url::Invite
     let open = !matches!(phase, Phase::AcceptedReauthRequired | Phase::RouteDenied);
     html! {
         <header class={Header} role="status">
-            <h1 class={Title}>{title}</h1>
+            <h1 class={PageTitle {}}>{title}</h1>
             <p>{about}</p>
         </header>
         if open {
@@ -713,7 +714,7 @@ fn Ended<'a>(p: Pilot, invitation: &'a Invitation) -> impl Render {
     let used = *invitation == Invitation::Accepted;
     html! {
         <header class={Header}>
-            <h1 class={Title}>
+            <h1 class={PageTitle {}}>
                 {match invitation {
                     Invitation::Expired => p.sign_in_join_expired(),
                     Invitation::Revoked => p.sign_in_join_revoked(),

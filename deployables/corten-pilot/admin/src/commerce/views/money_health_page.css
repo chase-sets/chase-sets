@@ -9,10 +9,6 @@
   display: grid;
   gap: var(--space-3);
 }
-.header h1 {
-  margin: 0;
-  font: 600 1.75rem/1.25 var(--font-display);
-}
 .eyebrow {
   margin: 0;
   font-size: 0.8125rem;

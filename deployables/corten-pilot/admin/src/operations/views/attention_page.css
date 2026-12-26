@@ -11,11 +11,6 @@
   padding-inline-end: clamp(9rem, 20vw, 17rem);
   /* Surface::Editorial owns the material; this rule owns the mast layout. */
 }
-.mast h1 {
-  margin: 0;
-  font: 600 clamp(1.75rem, 3vw, 2.5rem)/1.1 var(--font-display);
-  letter-spacing: -0.045em;
-}
 .eyebrow {
   display: flex;
   align-items: center;
@@ -87,7 +82,6 @@
   }
   .mast h1 {
     padding-inline-end: 3.5rem;
-    font-size: 1.625rem;
   }
   .intro {
     font-size: 0.875rem;
@@ -122,15 +116,10 @@
   gap: var(--space-3);
   margin-block-end: var(--space-4);
 }
-.heading {
-  margin: 0;
-  font: 600 1.5rem/1.3 var(--font-display);
-}
 .degraded .heading {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: 1rem;
 }
 .muted {
   font-size: 0.875rem;

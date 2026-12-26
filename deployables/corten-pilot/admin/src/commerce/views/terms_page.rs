@@ -8,8 +8,11 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::buttons::{outline, primary};
 use platform::callout::Callout;
+use platform::{
+    buttons::{outline, primary},
+    heading::{LeadTitle, PageTitle, PartTitle, SubTitle},
+};
 
 use crate::{
     commerce::{
@@ -75,7 +78,7 @@ fn TermsBadge<'a>(words: &'a str, tone: &'static str) -> impl Render {
 fn TermsCompare<'a>(t: Com, title: &'a str, left: &'a str, right: &'a str, rows: Vec<(&'a str, String, String)>) -> impl Render {
     html! {
         <section class={Part}>
-            <h3 class={Minor}>{title}</h3>
+            <h3 class={SubTitle {}}>{title}</h3>
             <div class={Scroll}>
                 <table class={Table}>
                     <thead>
@@ -105,7 +108,7 @@ fn TermsCompare<'a>(t: Com, title: &'a str, left: &'a str, right: &'a str, rows:
 fn TermsHistory<'a>(t: Com, history: &'a [HistoryItem]) -> impl Render {
     html! {
         <section class={Part}>
-            <h3 class={Minor}>{t.ct_revision_history()}</h3>
+            <h3 class={SubTitle {}}>{t.ct_revision_history()}</h3>
             if history.is_empty() {
                 <p class={Muted}>{t.ct_no_revision_history()}</p>
             } else {
@@ -201,7 +204,7 @@ fn TermsSheet<'a, C: Render>(t: Com, title: &'a str, description: Option<&'a str
         >
             <header class={Head}>
                 <div>
-                    <h2 id={TermsSheetTitleId} class={Words}>{title}</h2>
+                    <h2 id={TermsSheetTitleId} class={LeadTitle {}}>{title}</h2>
                     if let Some(description) = description {
                         <p>{description}</p>
                     }
@@ -268,7 +271,7 @@ fn ScheduleSheet<'a>(t: Com, schedule: &'a Schedule, active: Option<&'a Schedule
             />
             <TermsHistory t={t} history={&schedule.history} />
             <section class={Part}>
-                <h3 class={Minor}>{t.ct_revise_schedule()}</h3>
+                <h3 class={SubTitle {}}>{t.ct_revise_schedule()}</h3>
                 <form class={Form} method="post">
                     <input type="hidden" name={f.intent} value="revise-schedule">
                     <input type="hidden" name={f.id} value={&schedule.schedule_id}>
@@ -328,7 +331,7 @@ fn AgreementSheet<'a>(
             }
             <TermsHistory t={t} history={&agreement.history} />
             <section class={Part}>
-                <h3 class={Minor}>{t.ct_revise_override()}</h3>
+                <h3 class={SubTitle {}}>{t.ct_revise_override()}</h3>
                 <form class={Form} method="post">
                     <input type="hidden" name={f.intent} value="revise-agreement">
                     <input type="hidden" name={f.id} value={&agreement.agreement_id}>
@@ -420,7 +423,7 @@ fn TermCard<'a>(t: Com, term: &'a Term) -> impl Render {
     html! {
         <li class={Term}>
             <TermsBadge words={&fees.status} tone={tone} />
-            <h3 class={Minor}>{&fees.label}</h3>
+            <h3 class={SubTitle {}}>{&fees.label}</h3>
             <p class={Muted}>{subtitle}</p>
             if let Some(account) = account {
                 <p class={(Small, Words)}>{account}</p>
@@ -446,7 +449,7 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
             <header class={Header}>
                 <div>
                     <p class={Eyebrow}>{t.ct_eyebrow()}</p>
-                    <h1>{t.ct_title()}</h1>
+                    <h1 class={PageTitle {}}>{t.ct_title()}</h1>
                     <p class={Muted}>{t.ct_description()}</p>
                 </div>
                 <div class={Actions}>
@@ -486,7 +489,7 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                         words={source(t, published)}
                         tone={if published.source == "policy" { "success" } else { "warning" }}
                     />
-                    <h2 class={Heading} id="ct-published">{&published.value.label}</h2>
+                    <h2 class={PartTitle {}} id="ct-published">{&published.value.label}</h2>
                     <TermsFacts
                         rows={vec![
                             (t.ct_marketplace_fee(), fee(t, published.value.marketplace_sales_fee_percentage_bps, &published.value.marketplace_sales_fee_fixed_amount)),
@@ -498,7 +501,7 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                 </section>
             }
             <section class={Part} aria-labelledby="ct-active">
-                <h2 class={Heading} id="ct-active">{t.ct_active_and_scheduled()}</h2>
+                <h2 class={PartTitle {}} id="ct-active">{t.ct_active_and_scheduled()}</h2>
                 <ul class={Cards}>
                     for term in list {
                         <TermCard t={t} term={term} />

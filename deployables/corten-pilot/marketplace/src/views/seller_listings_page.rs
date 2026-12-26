@@ -21,6 +21,7 @@ use platform::{
     buttons::{outline, primary},
     callout::Callout,
     glyphs,
+    heading::{PageTitle, PartTitle},
     ink_foil::{Density, FoilPanel},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -227,7 +228,7 @@ pub fn SellerListingsPage<'a>(
                         <Icon glyph={glyphs::STORE} />
                         {t.list_seller()}
                     </p>
-                    <h1 class={Title}>{t.list_listings()}</h1>
+                    <h1 class={PageTitle {}}>{t.list_listings()}</h1>
                     <p class={Muted}>{t.list_create_publish_and_manage_seller_listings()}</p>
                 </div>
                 <p class={Actions}>
@@ -266,7 +267,7 @@ pub fn SellerListingsPage<'a>(
                 data-surface-role="seller-listings"
                 aria-labelledby="current-title"
             >
-                <h2 id="current-title" class={PartTitle}>{t.list_current_listings()}</h2>
+                <h2 id="current-title" class={PartTitle {}}>{t.list_current_listings()}</h2>
                 <FilterForm t={t} p={p} filters={filters} />
                 <BulkForm t={t} p={p} screen={screen} />
             </section>
@@ -762,7 +763,7 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
     html! {
         <section id={ListingHealthId} class={(Panel, FoilPanel { density: Density::Work })} aria-labelledby="health-title">
             <div class={Tight}>
-                <h2 id="health-title" class={PartTitle}>{t.list_listing_health()}</h2>
+                <h2 id="health-title" class={PartTitle {}}>{t.list_listing_health()}</h2>
                 <p class={Muted}>{t.list_track_active_supply_drafts_and_sellable()}</p>
             </div>
             <dl class={(Metrics, StatusRail)}>
@@ -799,7 +800,7 @@ fn Reliability<'a>(t: SellerListingsMsg, metrics: &'a SellerMetrics) -> impl Ren
     html! {
         <section class={(Panel, FoilPanel { density: Density::Work })} aria-labelledby="reliability-title">
             <div class={Tight}>
-                <h2 id="reliability-title" class={PartTitle}>{t.list_seller_reliability()}</h2>
+                <h2 id="reliability-title" class={PartTitle {}}>{t.list_seller_reliability()}</h2>
                 <p class={Muted}>{t.list_seller_reliability_description(metrics.window_days)}</p>
             </div>
             <dl class={Metrics}>

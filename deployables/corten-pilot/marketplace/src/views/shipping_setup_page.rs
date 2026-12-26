@@ -7,12 +7,15 @@
 //! `Select`, each `required` but line 2, at most 200 long, as marketplace's are. One column on a
 //! phone; from 40rem the city, state, postal code and country two across.
 use corten::{form::Within, prelude::*};
-use platform::ui::{
-    alert::{Alert, AlertEmphasis, AlertVariant},
-    button::{Button, ButtonSize, ButtonVariant},
-    field::Field,
-    input::Input,
-    select::Select,
+use platform::{
+    heading::PageTitle,
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        button::{Button, ButtonSize, ButtonVariant},
+        field::Field,
+        input::Input,
+        select::Select,
+    },
 };
 
 use crate::{
@@ -47,7 +50,7 @@ pub fn ShippingSetupPage<'a>(t: ShippingSetupMsg, screen: &'a Screen) -> impl Re
     let preferences = [(PREPAID, t.label_prepaid()), (LATER, t.label_later())];
     html! {
         <header class={Header}>
-            <h1 class={Title}>{t.title()}</h1>
+            <h1 class={PageTitle {}}>{t.title()}</h1>
             <p class={Muted}>{t.description()}</p>
         </header>
         <p class={Actions}><a class={secondary} href={url::SellList::PATH}>{t.back()}</a></p>

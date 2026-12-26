@@ -9,6 +9,7 @@ use corten::{
 };
 use platform::{
     chart::{Chart, Point, TimeSeries},
+    heading::{PartTitle, ReadingTitle},
     ink_foil::{ActionRow, Density, FoilAction, FoilPanel},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
@@ -148,7 +149,7 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
             </nav>
             <header class={Head}>
                 <div class={Identity}>
-                    <h1 class={Title}>{&page.title}</h1>
+                    <h1 class={ReadingTitle {}}>{&page.title}</h1>
                     if let Some(subtitle) = page.subtitle.as_deref().filter(|s| !s.is_empty()) {
                         <p class={Subtitle}>{subtitle}</p>
                     }
@@ -168,7 +169,7 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                         class={(Section, FoilPanel { density: Density::Browse })}
                         aria-labelledby={format!("{}-heading", group.summary_id)}
                     >
-                        <h2 class={SectionTitle} id={format!("{}-heading", group.summary_id)}>{&group.history}</h2>
+                        <h2 class={PartTitle {}} id={format!("{}-heading", group.summary_id)}>{&group.history}</h2>
                         match &group.chart {
                             Chart::Plot(plot) => {
                                 <TimeSeries plot={plot} label={&label} summary={&group.summary} summary_id={&group.summary_id} />
@@ -184,7 +185,7 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                         aria-labelledby={format!("{}-stats", group.summary_id)}
                         data-currency={group.currency.as_deref()}
                     >
-                        <h2 class={SectionTitle} id={format!("{}-stats", group.summary_id)}>{&group.stats}</h2>
+                        <h2 class={PartTitle {}} id={format!("{}-stats", group.summary_id)}>{&group.stats}</h2>
                         <dl class={(KitStats { surface: StatsSurface::Plain }, StatsGrid)}>
                             <Stat
                                 label={t.page_last_sold()}
@@ -218,7 +219,7 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                 </div>
             }
             <section class={Section} aria-labelledby="buy-or-sell">
-                <h2 class={SectionTitle} id="buy-or-sell">{t.page_buy_or_sell()}</h2>
+                <h2 class={PartTitle {}} id="buy-or-sell">{t.page_buy_or_sell()}</h2>
                 <div class={(Actions, ActionRow {})}>
                     <a class={FoilAction { variant: ButtonVariant::Outline }} href={&screen.item}>
                         {t.page_create_a_price_alert()}
@@ -246,7 +247,7 @@ fn Empty<'a>(title: &'a str, text: &'a str) -> impl Render {
                     ></path>
                 </svg>
             </span>
-            <p class={EmptyTitle}>{title}</p>
+            <p class={PartTitle {}}>{title}</p>
             <p class={Muted}>{text}</p>
         </div>
     }

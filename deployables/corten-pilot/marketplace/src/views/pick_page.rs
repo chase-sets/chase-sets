@@ -4,6 +4,7 @@ use corten_ui::PrintButton;
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
+    heading::{PageTitle, PartTitle},
     ui::{
         input::Input,
         missing_picture::MissingPicture,
@@ -32,7 +33,7 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
     html! {
         <section id={PickListId} class={Page}>
             <div class={Tools}><a href={url::SaleShipments::default()}>{t.picks_back()}</a></div>
-            <h1 class={Title}>{t.picks_title()}</h1>
+            <h1 class={PageTitle {}}>{t.picks_title()}</h1>
             <PickNotice message={notice} />
             match screen {
                 Screen::Preparing{delay,attempt} => {
@@ -93,7 +94,7 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                 if let Some(revision) = &input.revision { <input type="hidden" name={f.revision} value={revision}> }
                 if let Some(replace) = &input.replace { <input type="hidden" name={f.replace} value={replace}> }
                 if let Some(start) = input.start { <input type="hidden" name={f.start} value={start.to_string()}> }
-                if !input.row.is_empty() { <h2>{t.picks_draft()}</h2> }
+                if !input.row.is_empty() { <h2 class={PartTitle {}}>{t.picks_draft()}</h2> }
                 for (index,id) in input.row.iter().enumerate() {
                     <input type="hidden" name={f.row} value={id}>
                     if let Some(label) = input.label.get(index) {
@@ -161,7 +162,7 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
     html! {
         if input.order.is_empty() && !page.resume.is_empty() {
             <section class={Panel}>
-                <h2>{t.picks_saved()}</h2>
+                <h2 class={PartTitle {}}>{t.picks_saved()}</h2>
                 for saved in &page.resume {
                     <form method="post" action={url::PickList} data-patch class={Saved}>
                         for id in &saved.record_ids { <input type="hidden" name={f.order} value={id}> }
@@ -183,7 +184,9 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
             </section>
         }
         <form method="post" action={url::PickList} data-patch class={Panel}>
-            <h2>{t.picks_ready_summary(pilot::PicksReadySummary{orders:page.order_count,units:page.quantity})}</h2>
+            <h2 class={PartTitle {}}>
+                {t.picks_ready_summary(pilot::PicksReadySummary{orders:page.order_count,units:page.quantity})}
+            </h2>
             if !input.order.is_empty() {
                 <p>{t.picks_summary(pilot::PicksSummary{label:t.picks_selected(),value:input.order.len()})}</p>
                 for id in &input.order { <input type="hidden" name={f.order} value={id}> }
@@ -221,7 +224,7 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
         if page.needs_owner { <p class={Callout::WARNING}>{t.picks_needs_owner()}</p> }
         if !page.blocked.is_empty() {
             <section class={Panel}>
-                <h2>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:page.blocked_count})}</h2>
+                <h2 class={PartTitle {}}>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:page.blocked_count})}</h2>
                 for block in &page.blocked {
                     <div class={Callout::WARNING}>
                         <strong>{t.picks_order(&block.external_order_reference)}</strong>

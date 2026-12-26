@@ -18,9 +18,8 @@
   text-transform: uppercase;
   color: var(--color-text-secondary);
 }
-.title {
-  margin: 0 0 var(--space-2);
-  font: 600 1.75rem/1.25 var(--font-display);
+.apart {
+  margin-block-end: var(--space-2);
 }
 .lead {
   margin: 0;
@@ -39,10 +38,6 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-}
-.part-title {
-  margin: 0;
-  font: 600 1.25rem/1.4 var(--font-display);
 }
 .muted {
   margin: 0;
