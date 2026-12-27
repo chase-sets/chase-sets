@@ -247,9 +247,8 @@ describe("Deploy Production wiring for the marketplace", () => {
     });
     expect(smoke.env).not.toHaveProperty("MARKETPLACE_APP");
     expect(smoke.env).not.toHaveProperty("SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN");
-    expect(smoke.run).toMatch(
-      /if \[ -n "\$marketplace_domain" \]; then\n[\s\S]*?smoke_urls\+=\("https:\/\/\$\{marketplace_domain\}"\)\n[\s\S]*?export SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN="true"\nelse\n/,
-    );
+    // live-hosts.test.mjs covers that the script adds the marketplace host and requires the sign-in there.
+    expect(smoke.run).toContain('node scripts/live-hosts.mjs production smoke "$GITHUB_WORKSPACE"');
   });
 
   it("probes only paths the Corten marketplace answers", () => {
