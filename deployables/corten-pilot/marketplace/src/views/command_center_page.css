@@ -149,17 +149,6 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 0.9375rem/1.4 var(--font-body);
-}
 .unavailable {
   margin: 0;
   color: var(--color-danger);
@@ -173,14 +162,4 @@
 }
 .status:has(> form:only-child) {
   display: none;
-}
-
-.empty {
-  display: grid;
-  gap: var(--space-1);
-  justify-items: center;
-  padding: var(--space-8) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
 }

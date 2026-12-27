@@ -6,8 +6,8 @@ use corten::prelude::*;
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{outline, primary},
-    heading::{PageTitle, PartTitle},
-    ui::badge::BadgeTone,
+    heading::{HeadStack, PageTitle, PartTitle},
+    ui::{badge::BadgeTone, empty_state::EmptyState},
 };
 
 use crate::{support::LookupScreen, text::Sup, views::toned};
@@ -15,7 +15,7 @@ use crate::{support::LookupScreen, text::Sup, views::toned};
 #[component(css)]
 pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             <h1 class={PageTitle {}}>{t.lookup_title()}</h1>
             <p class={Muted}>{t.lookup_description()}</p>
         </header>
@@ -77,10 +77,9 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
                         }
                     </div>
                 } else {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.lookup_not_found_title()}</p>
-                        <p class={Muted}>{t.lookup_not_found_description(&screen.query)}</p>
-                    </div>
+                    <EmptyState title={t.lookup_not_found_title()}>
+                        <p>{t.lookup_not_found_description(&screen.query)}</p>
+                    </EmptyState>
                 }
             </section>
         }

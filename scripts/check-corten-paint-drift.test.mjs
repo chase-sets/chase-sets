@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   checkChosenFill,
+  checkDashedBorders,
   checkFigureFace,
+  checkBareHeadings,
+  checkFolds,
   checkBareTables,
   checkFilterSubmits,
   checkLocalBadges,
   checkLocalChips,
   checkLocalPhoneSummaries,
+  checkLocalEyebrows,
   checkLocalTables,
   checkPluralMarks,
   checkQuietOpeners,
@@ -16,6 +20,11 @@ import {
   checkStorySurfaces,
   checkSurfaceRoles,
   checkTouchHover,
+  checkWayBack,
+  checkHeadActions,
+  checkButtonKinds,
+  checkLocalFields,
+  checkOwnRedButtons,
   collectLocalButtonCounts,
   collectLocalHeadingCounts,
   collectLocalNoticeCounts,
@@ -181,6 +190,133 @@ describe("Corten paint drift guard", () => {
     expect(checkLocalTables(file("marketplace/src/views/repricing_page"))).toEqual([]);
   });
 
+  it("keeps one look for the line above a title", () => {
+    const line = "/* .eyebrow */\n.eyebrow {\n  color: var(--color-text-secondary);\n}";
+    const file = (path) => ({ [`deployables/corten-pilot/${path}.css`]: line });
+    expect(checkLocalEyebrows(file("admin/src/growth/views/promo_page"))).toEqual([
+      "deployables/corten-pilot/admin/src/growth/views/promo_page.css:2: draw .eyebrow with platform::heading::Eyebrow instead of a page's own rule.",
+    ]);
+    expect(checkLocalEyebrows(file("public/src/views/home_page"))).toEqual([]);
+    expect(checkLocalEyebrows(file("platform/src/page_title"))).toEqual([]);
+  });
+
+  it("holds the way back to one shared link at the top of a page's head", () => {
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    const head = (link) =>
+      `<header class={HeadStack {}}>\n  ${link}\n  <h1 class={PageTitle {}}>{t.title()}</h1>\n</header>`;
+    const button = "<a class={outline()} href={url::Money::default()}>{p.money_back()}</a>";
+    const passed = "<a class={outline()} href={href}>{*label}</a>";
+    expect(
+      checkWayBack(
+        {
+          [`${views}order_page.css`]: ".backdrop {\n  inset: 0;\n}",
+          "deployables/corten-pilot/platform/src/page_title.css": ".back-link {}",
+        },
+        {
+          [`${views}money_page.rs`]: head("<BackLink href={&url::Money::default().href()} label={p.money_back()} />"),
+          [`${views}wizard_page.rs`]: `<form>${button}</form>`,
+          [`${views}checkout_page.rs`]: head(button),
+        },
+      ),
+    ).toEqual([]);
+    expect(
+      checkWayBack(
+        { [`${views}order_page.css`]: "\n.back {\n  color: blue;\n}" },
+        { [`${views}money_page.rs`]: head(button) },
+      ),
+    ).toEqual([
+      `${views}order_page.css:2: draw the way back with platform::heading::BackLink instead of a page's own rule.`,
+      `${views}money_page.rs:2: put the way back first in the head with platform::heading::BackLink.`,
+    ]);
+    expect(checkWayBack({}, { [`${views}agents_page.rs`]: head(passed) })).toHaveLength(1);
+    const named = "<a class={Button { variant: ButtonVariant::Outline }} href={back}>\n    {t.wb_return()}\n  </a>";
+    for (const href of ["back", "&back", "back.clone()", "screen.back_url"]) {
+      const link = named.replace("href={back}", `href={${href}}`);
+      expect(checkWayBack({}, { [`${views}desk_page.rs`]: head(link) })).toHaveLength(1);
+    }
+    const last = "<p class={Row}><a href={url::Connection { id }}>{p.ebay_new_back()}</a></p>";
+    expect(checkWayBack({}, { [`${views}channels_page.rs`]: `${head("")}\n${last}` })).toEqual([
+      `${views}channels_page.rs:5: put the way back first in the head with platform::heading::BackLink.`,
+    ]);
+  });
+
+  it("keeps a page's actions beside its title", () => {
+    const file = "deployables/corten-pilot/marketplace/src/views/money_page.rs";
+    const title = "<h1 class={PageTitle {}}>{t.title()}</h1>";
+    const nav = "<nav class={Row}><a class={outline()} href={url::Desk}>{t.desk()}</a></nav>";
+    const beside = `<header class={HeadRow {}}>\n<div class={HeadStack {}}><div>${title}</div></div>\n${nav}\n</header>`;
+    const under = `<header class={(HeadStack {}, Header)}>\n${title}\n${nav}\n</header>`;
+    const button = `<div class={HeadStack {}}><div>${title}</div><button class={primary()}>{t.add()}</button></div>`;
+    expect(checkHeadActions({ [file]: beside })).toEqual([]);
+    expect(checkHeadActions({ [file]: under })).toEqual([
+      `${file}:3: put a page's actions beside its HeadStack, in a HeadRow.`,
+    ]);
+    expect(checkHeadActions({ [file]: button })).toHaveLength(1);
+  });
+
+  it("has one button for what does not lead", () => {
+    const file = "deployables/corten-pilot/marketplace/src/views/money_page.rs";
+    expect(checkButtonKinds({ [file]: "<button class={outline()}>" })).toEqual([]);
+    expect(checkButtonKinds({ [file]: "\n<button class={Button { variant: ButtonVariant::Secondary }}>" })).toEqual([
+      `${file}:2: draw a button that does not lead as outline, not secondary.`,
+    ]);
+  });
+
+  it("leaves a red button to the shared one", () => {
+    const page = "deployables/corten-pilot/admin/src/catalog/views/observation_page";
+    const view = { [`${page}.rs`]: '<button type="submit" class={(outline(), Reject)}>\n<p class={Wrong}>' };
+    const red = "draw a red button with platform::buttons::destructive, not a page's own rule.";
+    expect(
+      checkOwnRedButtons(
+        {
+          [`${page}.css`]:
+            ".actions {\n  gap: 1rem;\n}\n.reject {\n  background: var(--color-danger);\n}\n.actions > button:hover {\n  color: var(--color-danger);\n}",
+        },
+        view,
+      ),
+    ).toEqual([`${page}.css:4: ${red}`, `${page}.css:7: ${red}`]);
+    // Words and marks may be red: they say what is wrong.
+    expect(
+      checkOwnRedButtons({ [`${page}.css`]: ".wrong, .step::before {\n  color: var(--color-danger);\n}" }, view),
+    ).toEqual([]);
+  });
+
+  it("leaves a field's border and fill to the platform", () => {
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    expect(
+      checkLocalFields(
+        {
+          [`${views}imports_page.css`]:
+            '.field input[type="file"] {\n  border: 1px dashed;\n}\n.field textarea {\n  min-height: 10rem;\n}',
+          [`${views}save_dialog.css`]:
+            '.choice:has(input:checked) {\n  border-color: blue;\n}\n.pick input[type="checkbox"] {\n  border-radius: 0;\n}',
+          [`${views}cart_page.css`]: ".amount {\n  --control-height: 3rem;\n  width: 6rem;\n}\n.row {\n  border: 0;\n}",
+          "deployables/corten-pilot/platform/src/unit_box.css": ".unit > input {\n  background: transparent;\n}",
+        },
+        { [`${views}cart_page.rs`]: '<div class={Row}><input class={Amount} name="amount" value={a > b}></div>' },
+      ),
+    ).toEqual([]);
+    expect(
+      checkLocalFields(
+        {
+          [`${views}desk_page.css`]: "\n.field > :is(input, select) {\n  border: 1px solid;\n}",
+          [`${views}cart_page.css`]: ".quantity-box {\n  background: white;\n}",
+          "deployables/corten-pilot/admin/static/style.css": "input {\n  border-bottom-width: 2px;\n}",
+          [`${views}orders_page.css`]: ".words {\n  outline-color: red;\n}",
+        },
+        {
+          [`${views}cart_page.rs`]: "<select class={(QuantityBox, Wide)} name={f.quantity}>",
+          [`${views}orders_page.rs`]: "<input class={(Input {}, Words)}>",
+        },
+      ),
+    ).toEqual([
+      `${views}desk_page.css:2: leave a field's border and fill to platform's page_canvas.css.`,
+      `${views}cart_page.css:1: leave a field's border and fill to platform's page_canvas.css.`,
+      "deployables/corten-pilot/admin/static/style.css:1: leave a field's border and fill to platform's page_canvas.css.",
+      `${views}orders_page.css:1: leave a field's border and fill to platform's page_canvas.css.`,
+    ]);
+  });
+
   it("refuses an admin table that is not on the shared sheet", () => {
     const views = "deployables/corten-pilot/admin/src/growth/views/";
     const table = (around) => `html! {\n    ${around}\n            <table aria-label="Rows">\n}`;
@@ -327,6 +463,112 @@ describe("Corten paint drift guard", () => {
     ]);
   });
 
+  it("leaves a dashed edge to what takes a file, a missing picture and a test stamp", () => {
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    const page = `${views}orders_page.css`;
+    expect(
+      checkDashedBorders({
+        [page]: "/* .empty { border: 1px dashed red; } */\n.row {\n  border: 1px solid red;\n}",
+        [`${views}imports_page.css`]: '.field input[type="file"] {\n  border: 1px dashed red;\n}',
+        [`${views}seller_listing_page.css`]: ".drop {\n  border: 1px dashed red;\n}",
+        "deployables/corten-pilot/platform/src/ui/missing_picture.css": ".missing-picture { border: 1px dashed red; }",
+      }),
+    ).toEqual([]);
+    expect(
+      checkDashedBorders({ [page]: ".row {\n  gap: 0;\n}\n.drop,\n.empty {\n  border-block: 1px dashed red;\n}" }),
+    ).toEqual([`${page}:4: say that a list is empty with platform::ui::empty_state::EmptyState, not a dashed box.`]);
+    // An allowed name is allowed in its own file only, and beside nothing else.
+    const elsewhere = {
+      [page]: ".drop { border: 1px dashed red; }",
+      [`${views}seller_listing_page.css`]: ".drop, .empty { border: 1px dashed red; }",
+      [`${views}desk_page.css`]: ".row { border: 2px dotted red; }",
+      [`${views}cart_page.css`]: ".row { --edge: 1px dashed red; }",
+    };
+    expect(checkDashedBorders(elsewhere)).toHaveLength(4);
+  });
+
+  it("sizes every heading", () => {
+    const page = "deployables/corten-pilot/admin/src/catalog/views/integrations_page.rs";
+    expect(
+      checkBareHeadings(
+        {
+          [page]: [
+            "<h2 id={id} class={PartTitle {}}>{title}</h2>",
+            "<div class={DialogHeader {}}>\n  <h2 id={&title_id}>{title}</h2>",
+            '<header class={CardHeader {}}><h2 id="mh-runs">',
+            '<Alert variant={variant}>\n  <h2 id="listing-status">',
+            "/// `<h2>` in a comment",
+            "if count < 3 {\n  <Alert variant={variant}><h4 id={id}>{title}</h4></Alert>",
+            "<h3 class={VisuallyHidden {}}>{title}</h3> // a <p> of its own",
+            "<header class={CardHeader {}}><h4 id={id}>{title}</h4></header>",
+            "<Alert><h3 id={id}>{title}</h3></Alert>",
+          ].join("\n"),
+          [`${page.replace("integrations_page.rs", "tests.rs")}`]: "<h2>",
+          "deployables/corten-pilot/platform/src/ui/recovery_state.rs": "<div><h1>{title}</h1>",
+        },
+        {},
+      ),
+    ).toEqual([]);
+    // A page's own class counts when its component's stylesheet gives that class itself a size.
+    const own = "#[component(css = IntegrationsPage)]\nfn Block() -> impl Render {\n  <h2 class={Words}>{title}</h2>";
+    const sheet = page.replace(".rs", ".css");
+    expect(checkBareHeadings({ [page]: own }, { [sheet]: ".words {\n  font-size: 1rem;\n}" })).toEqual([]);
+    for (const styles of [
+      { [sheet]: ".words {\n  overflow-wrap: anywhere;\n}\n.words small,\n.words-2 {\n  font-size: 1rem;\n}" },
+      { [sheet.replace("integrations_page", "daily_page")]: ".words {\n  font-size: 1rem;\n}" },
+      { [sheet]: ".words {\n  font: inherit;\n}\n@media (width < 48rem) {\n  .words {\n    font-size: 1rem;\n  }\n}" },
+    ]) {
+      expect(checkBareHeadings({ [page]: own }, styles)).toHaveLength(1);
+    }
+    const sized = { [sheet]: ".words {\n  font-size: 1rem;\n}" };
+    expect(checkBareHeadings({ [page]: own.replace("class={Words}", "id={Words}") }, sized)).toHaveLength(1);
+    const allowed = own.replace("\nfn", "\n#[allow(dead_code)]\nfn");
+    expect(checkBareHeadings({ [page]: allowed }, sized)).toEqual([]);
+    // What a box sizes: straight inside it, and the levels it names.
+    for (const outside of [
+      "<header class={CardHeader {}}><KitStack><h2 id={id}>{title}</h2>",
+      "fn Block(tone: Option<Callout>) -> impl Render {\n  html! { <h3 id={id}>{title}</h3>",
+      "<Alert variant={variant}><p>{text}</p></Alert>\n<h2 id={id}>{title}</h2>",
+      "<div class={Callout::INFO}><h4 id={id}>{title}</h4>",
+      "<div class={DialogHeader {}}><h1 id={id}>{title}</h1>",
+    ]) {
+      expect(checkBareHeadings({ [page]: outside }, {})).toHaveLength(1);
+    }
+    const bare = "<header class={(CardHeader {}, ModuleHead)}>\n  <div>\n    <h2 id={id}>{title}</h2>";
+    expect(checkBareHeadings({ [page]: bare }, {})).toEqual([
+      `${page}:3: size the heading with platform::heading, or put it in the kit's header.`,
+    ]);
+  });
+
+  it("folds a page's parts in one of three ways", () => {
+    const views = "deployables/corten-pilot/marketplace/src/views/";
+    const page = `${views}orders_page.rs`;
+    expect(
+      checkFolds({
+        [page]: [
+          "<Fold title={t.notes()} note={None} open={false}>",
+          '<details class={(Accordion {}, Stage)} name="stage" open={a > b}>\n  <summary>{title}</summary>',
+          "<details class={More}><summary class={small::outline()}>{t.reject()}</summary>",
+        ].join("\n"),
+        [`${views}search_page.rs`]: "<details class={Facet} open><summary>",
+        [`${views}tests.rs`]: "<details><summary>",
+        "deployables/corten-pilot/platform/src/fold.rs": "<details class={Fold} open={open}><summary>",
+      }),
+    ).toEqual([]);
+    const own = "<div>\n  <details class={Facet} open={open}>\n    <summary>{t.more()}</summary>";
+    expect(checkFolds({ [page]: own })).toEqual([
+      `${page}:2: fold it with platform::fold::Fold, or FoldLine inside a part.`,
+    ]);
+    expect(checkFolds({ [`${views}search_page.rs`]: "<details class={Other}><summary>" })).toHaveLength(1);
+    // The Accordion look alone is a box with a title, which is what Fold is for.
+    const alone = "<details class={(Accordion {}, Notes)} open={open}>\n  <summary>{title}</summary>";
+    expect(checkFolds({ [page]: alone })).toHaveLength(1);
+    const elsewhere = alone.replace("<summary>", '<summary name="stage">');
+    expect(checkFolds({ [page]: elsewhere })).toHaveLength(1);
+    const group = "<details class={(Accordion {}, AddressGroup)} open={missing}>\n  <summary>{title}</summary>";
+    expect(checkFolds({ [`${views}shipment_page.rs`]: group })).toEqual([]);
+  });
+
   it("keeps red for the confirmation, not for what opens it", () => {
     const page = "deployables/corten-pilot/admin/src/access/views/account_page.rs";
     const opener = (look) =>
@@ -403,16 +645,16 @@ describe("Corten paint drift guard", () => {
     const page = "deployables/corten-pilot/marketplace/src/views/page.css";
     const counts = collectLocalHeadingCounts({
       [page]:
-        "/* font: 600 1rem var(--font-display) */\n.title { font: 600 1.3rem/1.2 var(--font-display); }\n@media (width < 48rem) {\n  .name { font-family: var(--font-display, serif); }\n}\n.price { font-family: var(--font-mono); }",
+        "/* font: 600 1rem var(--font-display) */\n.title { font: 600 1.3rem/1.2 var(--font-display); }\n@media (width < 48rem) {\n  .name { font-family: var(--font-display, serif); }\n}\n.price { font-family: var(--font-mono); }\n.panel > h3 { margin: 0; font-size: 1rem; }\n.panel h3 { margin: 0; }\n.panel h3 small { font-size: 1rem; }",
       "deployables/corten-pilot/platform/src/page_title.css": ".page-title { font-family: var(--font-display); }",
     });
-    expect(counts).toEqual({ [page]: 2 });
-    expect(compareLocalHeadingCounts(counts, { [page]: 2 })).toEqual([]);
-    expect(compareLocalHeadingCounts(counts, { [page]: 3 })).toEqual([
-      `${page}: 2 heading rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    expect(counts).toEqual({ [page]: 3 });
+    expect(compareLocalHeadingCounts(counts, { [page]: 3 })).toEqual([]);
+    expect(compareLocalHeadingCounts(counts, { [page]: 4 })).toEqual([
+      `${page}: 3 heading rules, 4 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
     ]);
     expect(compareLocalHeadingCounts(counts, {})).toEqual([
-      `${page}: 2 heading rules, 0 allowed; use a size from platform::heading.`,
+      `${page}: 3 heading rules, 0 allowed; use a size from platform::heading.`,
     ]);
   });
 

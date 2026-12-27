@@ -191,7 +191,7 @@ pub fn ArchiveForm<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, id: &'a str, draft:
                 <input type="hidden" name={*name} value={value.as_str()}>
             }
             <p class={Buttons}>
-                <button class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} type="submit">
+                <button class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} type="submit">
                     {t.page_archive_location()}
                 </button>
                 <span class={Hint}>{p.locations_archive_help()}</span>

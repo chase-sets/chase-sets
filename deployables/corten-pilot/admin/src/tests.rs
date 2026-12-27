@@ -3174,22 +3174,19 @@ impl Pilot {
     }
 }
 
-/// A stacked table's row action (a scope's, catalog list's or item's View, a policy's Open) is a 44px
-/// touch target below the wide breakpoint, where the table stacks into cards, as admin-web's card
-/// actions are; wider, the compact button stays.
+/// A row's action (a scope's, a catalog list's or an item's View, a policy's Open) is the kit's small
+/// Button, which is a 44px touch target at every width.
 #[tokio::test]
-async fn a_stacked_rows_action_is_a_44px_touch_target_at_phone_width() {
+async fn a_rows_action_is_the_small_button_and_a_44px_touch_target() {
     let pilot = Pilot::new().await;
-    let cases = [
-        ("/catalog/scopes", "staff", "scope-row-view__view"),
-        ("/catalog/dimensions", "staff", "list-page__view"),
-        ("/catalog/catalog-items", "staff", "item-form__view"),
-        ("/commerce/postage-policies", "staff", "policy-table__open"),
-    ];
-    for (path, who, class) in cases {
-        let (status, _, html) = pilot.send(get(path, Some(who))).await;
+    for path in ["/catalog/scopes", "/catalog/dimensions", "/catalog/catalog-items", "/commerce/postage-policies"] {
+        let (status, _, html) = pilot.send(get(path, Some("staff"))).await;
         assert_eq!(status, StatusCode::OK, "{path}: {html}");
-        assert!(html.contains(class), "{path} draws {class}: {html}");
+        let mut rows = html.split("<tbody").skip(1).filter_map(|rest| rest.split("</tbody>").next());
+        assert!(
+            rows.any(|rows| rows.contains(r#"<a class="button__button button__outline button__sm" href="#)),
+            "{path}: {html}"
+        );
         let mut css = String::new();
         for (at, _) in html.match_indices(".css\"") {
             let start = html[..at].rfind("href=\"").unwrap() + 6;
@@ -3197,11 +3194,9 @@ async fn a_stacked_rows_action_is_a_44px_touch_target_at_phone_width() {
             assert_eq!(status, StatusCode::OK, "{}", &html[start..at + 4]);
             css.push_str(&sheet);
         }
-        let stacked = css.split("@media").skip(1).any(|block| {
-            let block = &block[..block.find("}}").or_else(|| block.find("}\n}")).unwrap_or(block.len())];
-            block.contains("not") && block.contains(&format!(".{class}")) && block.contains("2.75rem")
-        });
-        assert!(stacked, "{path}: .{class} has no 44px rule below the wide breakpoint: {css}");
+        for size in ["--control-height-sm:2.75rem;", ".button__sm{min-height:var(--control-height-sm);"] {
+            assert!(css.contains(size), "{path} has no {size}: {css}");
+        }
     }
 }
 /// The admin's small buttons and button links take the theme's small control height (44px, the design
@@ -3412,6 +3407,11 @@ async fn the_home_lists_the_sections_the_viewer_may_open_and_sends_one_with_one_
     let (status, _, html) = pilot.send(get("/", Some("reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("No admin sections available") && !html.contains("Admin sections</h1>"), "{html}");
+    let main = &html[html.find("<main").unwrap()..html.find("</main>").unwrap()];
+    assert!(
+        main.contains(r#"<form method="post" action="/access/sign-out">"#) && main.contains("Sign out"),
+        "the way to another account: {main}"
+    );
     // Someone not signed in signs in first.
     let (status, headers, _) = pilot.send(get("/", None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -3487,7 +3487,10 @@ async fn the_list_asks_the_api_as_admin_web_does_and_pages() {
     let calls = pilot.catalog_calls();
     assert_eq!(calls[0].path, "/api/catalog/dimensions?search=cond&status=active&limit=50&offset=50", "{calls:?}");
     assert_eq!(calls[0].headers["chase-sets-read-target-context"], "catalog");
-    assert!(html.contains(r#"<a class="list-page__view" href="/catalog/dimensions/dim_seed">View</a>"#), "{html}");
+    assert!(
+        html.contains(r#"<a class="button__button button__outline button__sm" href="/catalog/dimensions/dim_seed">View</a>"#),
+        "{html}"
+    );
     assert!(html.contains(r#"href="/catalog/dimensions?search=cond&amp;status=active" rel="prev""#), "{html}");
     assert!(html.contains(r#"href="/catalog/dimensions?search=cond&amp;status=active&amp;page=3" rel="next""#), "{html}");
     assert!(html.contains("Page 2 of 3"), "{html}");
@@ -4259,7 +4262,7 @@ async fn a_list_draws_its_rows_on_open_and_again_on_each_change_resuming_after_a
             data.contains("Page 2 of 3") && !data.contains(r#"role="search""#),
             "the rows, pager and bulk bar, not the filters: {data}"
         );
-        assert!(data.contains("120 matching Dimensions"), "the bar's count is drawn with the rows: {data}");
+        assert!(data.contains("Matching Dimensions: 120"), "the bar's count is drawn with the rows: {data}");
     }
     let reads: Vec<_> = pilot.catalog_calls()[before..].iter().map(|c| c.path.clone()).collect();
     assert_eq!(reads, vec!["/api/catalog/dimensions?status=active&limit=50&offset=50"; 3], "the same list each time");
@@ -4320,7 +4323,7 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     );
     assert!(
         html.contains(
-            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"120 matching Dimensions",entity:"Dimensions",selected:%["","count"," ","entityName"," selected"]})"#
+            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""]})"#
         ),
         "the count's text is the catalog's message, sent unfilled: {html}"
     );
@@ -4522,7 +4525,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
         "the API's query names"
     );
     assert!(html.contains("<title>Catalog Items | Catalog Admin</title>"), "{html}");
-    assert!(html.contains("75 matching Catalog Items") && html.contains("Page 2 of 2"), "{html}");
+    assert!(html.contains("Matching Catalog Items: 75") && html.contains("Page 2 of 2"), "{html}");
     assert!(
         html.contains(&labelled_cell("Title", "Title cat_a"))
             && html.contains(&labelled_cell("Language", "Japanese"))
@@ -4531,7 +4534,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
     );
     assert!(html.contains(&labelled_cell("Source", "tcgplayer, pokemon")), "the sources: {html}");
     assert!(html.contains(r#"href="/catalog/catalog-items/cat_a""#), "the item's page is the pilot's: {html}");
-    assert!(html.contains(r#"<details class="list-page__more" open>"#), "a folded filter that is set opens them: {html}");
+    assert!(html.contains(r#"<details class="fold__fold-line" open>"#), "a folded filter that is set opens them: {html}");
     assert!(html.contains(r#"value="missing" selected"#), "{html}");
     assert!(html.contains(r#"formaction="/catalog/catalog-items/drafts?status=draft&amp;language=ja&amp;blueprintState=missing&amp;hasImages=false&amp;page=2" data-checked"#), "{html}");
     assert!(html.contains(r#"<option value="mergeTags">Merge Tags</option>"#) && html.contains(r#"name="tags""#), "{html}");
@@ -4544,7 +4547,7 @@ async fn the_items_list_asks_the_api_with_admin_webs_filters_and_draws_its_colum
     let (status, _, html) = pilot.send(get("/catalog/catalog-items", Some("catalog-reader"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!html.contains("catalog-bulk\"") && !html.contains("New Catalog Item"), "no writes for catalog.view: {html}");
-    assert!(!html.contains("<details class=\"list-page__more\" open>"), "{html}");
+    assert!(!html.contains("<details class=\"fold__fold-line\" open>"), "{html}");
 }
 
 #[tokio::test]
@@ -4862,7 +4865,7 @@ async fn the_items_page_counts_changes_and_a_reload_draws_the_rows_and_a_new_str
     assert_eq!(events.len(), 2, "{events:?}");
     let (event, id, data) = &events[0];
     assert_eq!((event.as_str(), id.as_str()), ("patch", "2.0.c2"), "the count rides on the cursor: {events:?}");
-    assert!(data.starts_with(r#"<div id="catalog-changes""#) && data.contains("2 Catalog Items changed"), "{data}");
+    assert!(data.starts_with(r#"<div id="catalog-changes""#) && data.contains("Changed Catalog Items: 2"), "{data}");
     assert!(data.contains(r#"<input type="hidden" name="status" value="draft">"#) && data.contains(">Reload</button>"), "{data}");
     assert_eq!(events[1].1, "2.0.c2", "the same records again after a reconnect: still two");
     assert_eq!(pilot.calls_to("/api/realtime/")[0].path, "/api/realtime/public/events?topic=catalog%3Aadmin%3Acatalog-items");
@@ -4872,7 +4875,7 @@ async fn the_items_page_counts_changes_and_a_reload_draws_the_rows_and_a_new_str
     let mut req = get("/catalog/catalog-items/live", Some("staff"));
     req.headers_mut().insert("last-event-id", "5.0.c2".parse().unwrap());
     let resumed = pilot.events_with_ids(req, 1).await;
-    assert!(resumed[0].2.contains("7 Catalog Items changed") && resumed[0].1 == "7.0.c2", "{resumed:?}");
+    assert!(resumed[0].2.contains("Changed Catalog Items: 7") && resumed[0].1 == "7.0.c2", "{resumed:?}");
     assert!(pilot.calls_to("/api/realtime/").iter().any(|c| c.path.ends_with("&cursor=c2")), "from its cursor");
 
     // Reload, with the script: the rows, and a new element to stream from, counting from none.
@@ -5759,7 +5762,8 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
     assert_eq!(html.matches(r#"data-promoted-catalog-item-id="itm_1""#).count(), 1, "{html}");
     assert!(html.contains(r#"href="/catalog/scopes/scp_paf?jobs=c2" rel="next""#), "{html}");
     // The editions: English canonical, Japanese open with its candidate and its commands.
-    assert!(html.contains(r#"data-link="pending-review""#) && html.contains("Confidence is below high."), "{html}");
+    assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "only what needs a decision is open: {html}");
+    assert!(html.contains("Confidence is below high."), "{html}");
     assert!(html.contains(r#"data-language-edition-command="alias.defer""#), "{html}");
     // The import-to-promotion section: one read of the daily surface for the scope's own page, whose
     // journey the API composes from the Scope Record, its commands posting with the working set that
@@ -6118,7 +6122,7 @@ async fn the_unmapped_scope_inbox_lists_what_waits_and_filters_by_domain() {
     let (status, _, html) = pilot.send(get("/catalog/scope-coverage", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("<title>Unmapped Scope Inbox | Catalog Admin"), "{html}");
-    assert!(html.contains("1 scope records with 2 pending proposals (1 high-confidence)."), "{html}");
+    assert!(html.contains("Scope records: 1. Pending proposals: 2, high-confidence: 1."), "{html}");
     assert!(
         html.contains("Paldean Fates") && html.contains("New canonical record") && html.contains("2 pending (1 high-confidence)")
     );
@@ -7909,9 +7913,9 @@ async fn an_ended_return_tells_support_why_what_to_do_and_what_the_buyer_reads()
         (
             "req_ended_closed",
             [
-                "The carrier didn&#39;t scan the package by 5/22/2026",
+                "The carrier didn&#39;t scan the package by May 22, 2026",
                 "No refund has been sent, and one can&#39;t be started from this case.",
-                "The buyer is told they can report the problem again until 6/5/2026",
+                "The buyer is told they can report the problem again until Jun 5, 2026",
             ],
         ),
     ];
@@ -9262,8 +9266,8 @@ async fn commercial_terms_lists_the_published_schedule_and_the_active_and_schedu
         "Existing fee locks stay fixed",
         "Published policy",
         "Standard seller terms",
-        "5% + $0.00",
-        "$25.00",
+        r#"<span class="numeric-value__amount">5% + $0.00</span>"#,
+        r#"<span class="numeric-value__amount">$25.00</span>"#,
         "Jul 3, 2026, 12:00 AM UTC",
         "Effective Jan 1, 2099, 12:00 AM UTC",
         "Override expires Jun 1, 2099, 12:00 AM UTC",
@@ -11522,7 +11526,7 @@ async fn integration_health_draws_the_apis_composed_surface_for_its_address() {
         "the page's own address is the surface's location, as the API reads it"
     );
     assert!(html.contains("<title>Integration Health | Catalog Integrations"), "{html}");
-    assert!(html.contains("Pull provider data, review Source Observations, promote Catalog facts"), "the shell: {html}");
+    assert!(html.contains("Provider imports"), "the shell: {html}");
     assert!(
         html.contains(">12<") && html.contains("3 changed") && html.contains("Draft Catalog Item updates"),
         "its metrics: {html}"
@@ -11695,7 +11699,8 @@ async fn an_unreadable_projection_says_so_in_its_panel_and_a_failed_read_is_the_
         assert_eq!(html.contains("Rollout controls are open"), open, "{provider}: {html}");
         // Nor is there a count to give: a 0 would say that none is in force.
         let stops = html.split("Rollout stops</dt>").nth(1).and_then(|rest| rest.split_once('>')).unwrap().1;
-        assert!(stops.starts_with(if open { "0<" } else { "Unavailable<" }), "{provider}: {html}");
+        let said = if open { "0<" } else { r#"<span class="numeric-value__words">Unavailable<"# };
+        assert!(stops.starts_with(said), "{provider}: {html}");
     }
     let (status, _, _) = pilot.send(get("/catalog/integrations/health?providerKey=broken", Some("catalog-reader"))).await;
     assert_ne!(status, StatusCode::OK);
@@ -13757,8 +13762,12 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
     ] {
         assert!(html.contains(text), "{text}: {html}");
     }
-    for amount in ["-$4.50", "$10.00", "$300.00", "$304.50", "$25.00", "$125.00", "$50.00"] {
+    for amount in ["$25.00", "$125.00", "$50.00"] {
         assert!(html.contains(&format!(r#"<span class="numeric-value__amount">{amount}</span>"#)), "{html}");
+    }
+    // The balance's four are the kit's figures, whose place already has the numeric face.
+    for amount in ["-$4.50", "$10.00", "$300.00", "$304.50"] {
+        assert!(html.contains(&format!(r#"<dd class="stats__value">{amount}</dd>"#)), "{amount}: {html}");
     }
     assert!(!html.contains("<span class=\"numeric-value__amount\">\u{2014}</span>"), "{html}");
     // A requested adjustment that needs an elevated approver asks for one in its Approve dialog;
@@ -13793,6 +13802,7 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
     let (status, _, html) = pilot.send(get("/commerce/wallet-workbench/acc_none", Some("wallet-viewer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(html.contains("Account wallet not found") && html.contains("acc_none"), "{html}");
+    assert!(page_body(&html).contains(r#"role="alert""#), "said as it arrives: {html}");
     let (status, _, html) = pilot.send(get("/commerce/wallet-workbench/acc_down", Some("wallet-viewer"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(html.contains("Wallet workbench unavailable"), "{html}");
@@ -13969,7 +13979,7 @@ async fn the_offline_page_is_the_same_for_everyone() {
         assert!(if session.is_none() { cache.starts_with("public, max-age=0") } else { cache.starts_with("private") }, "{cache}");
         assert!(page.contains("<title>Offline | Chase Sets Admin</title>"), "{page}");
         assert!(page.contains("Admin is offline"), "{page}");
-        assert!(page.contains(r#"href="">Try again</a>"#), "{page}");
+        assert!(page.contains(r#"href="" data-reload>Try again</a>"#), "{page}");
         assert!(page.contains(r#"<link rel="manifest" href="/manifest.webmanifest">"#), "{page}");
         // No staff member's nav, and nothing asked of the API.
         assert!(!page.contains("<nav"), "{page}");

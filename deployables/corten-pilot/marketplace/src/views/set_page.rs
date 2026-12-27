@@ -4,8 +4,11 @@
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
-    heading::{PageTitle, PartTitle},
-    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+    heading::PageTitle,
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        empty_state::EmptyState,
+    },
 };
 
 use super::search_page::ItemCards;
@@ -32,11 +35,10 @@ pub fn SetPage<'a>(t: SearchMsg, set: &'a Set) -> impl Render {
                 <p class={Facts}>{&facts}</p>
             </header>
             if set.items.is_empty() {
-                <div class={Empty}>
-                    <h2 class={PartTitle {}}>{t.set_no_cards_yet()}</h2>
-                    <p class={Muted}>{t.set_this_set_does_not_have_any_cataloged_cards_yet()}</p>
-                    <a class={primary()} href={&browse}>{t.set_browse_marketplace()}</a>
-                </div>
+                <EmptyState title={t.set_no_cards_yet()}>
+                    <p>{t.set_this_set_does_not_have_any_cataloged_cards_yet()}</p>
+                    <p><a class={primary()} href={&browse}>{t.set_browse_marketplace()}</a></p>
+                </EmptyState>
             } else {
                 <ItemCards t={t} items={&set.items} shelf={false} from={None} />
                 if more {

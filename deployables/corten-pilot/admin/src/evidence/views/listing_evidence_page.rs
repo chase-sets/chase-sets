@@ -21,7 +21,7 @@ use crate::{
 use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
 };
 
 /// The selector kinds whose values the API lists; a kind with no values listed is typed.
@@ -199,8 +199,8 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
     let rewritable = |lifecycle: &str| matches!(lifecycle, "draft" | "validated");
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{o.lep_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{o.lep_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{o.lep_title()}</h1>
                 <p class={Muted}>{o.lep_description()}</p>
             </header>

@@ -1,15 +1,5 @@
 .header {
-  display: grid;
-  gap: var(--space-1);
   margin-block-end: var(--space-5);
-}
-.eyebrow {
-  margin: 0;
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-secondary);
 }
 .muted {
   margin: 0;
@@ -33,18 +23,6 @@
   margin: 0;
   font-size: 0.875rem;
   overflow-wrap: anywhere;
-}
-.empty {
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
 }
 .table td {
   min-inline-size: 6rem;

@@ -6,18 +6,6 @@
   gap: var(--space-4);
   min-width: 0;
 }
-.header {
-  display: grid;
-  gap: var(--space-3);
-}
-.eyebrow {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-secondary);
-}
 .muted {
   margin: 0;
   font-size: 0.875rem;
@@ -88,6 +76,11 @@
   align-items: center;
   min-height: 1.5rem;
 }
+@media not (--wide) {
+  .links a {
+    min-height: 2.75rem;
+  }
+}
 .facts {
   display: grid;
   gap: var(--space-2) var(--space-4);
@@ -119,18 +112,6 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.field input,
-.field select {
-  min-height: 2.75rem;
-  max-inline-size: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-background);
-  color: var(--color-text);
-  font: inherit;
-  font-weight: 400;
-}
 .pills {
   display: flex;
   flex-wrap: wrap;
@@ -148,12 +129,6 @@
 }
 .table [data-tone] {
   white-space: nowrap;
-}
-.nothing {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-6) var(--space-4);
-  text-align: center;
 }
 @media (min-width: 40rem) {
   .filters,

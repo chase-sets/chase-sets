@@ -292,7 +292,7 @@ fn AddressCard<'a>(
                 />
             </Fold>
             <RecordActions>
-                <AskFirst id={&dialog} label={t.page_archive()} removes={true} />
+                <AskFirst id={&dialog} label={t.page_archive()} />
             </RecordActions>
             <ConfirmDialog
                 p={p}

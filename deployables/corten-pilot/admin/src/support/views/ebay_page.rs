@@ -8,8 +8,8 @@ use corten::{
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::primary,
-    heading::{PageTitle, PartTitle},
-    ui::table::CellLabel,
+    heading::{HeadStack, PageTitle, PartTitle},
+    ui::{empty_state::EmptyState, table::CellLabel},
 };
 
 use crate::{
@@ -27,7 +27,7 @@ fn when(t: Sup, at: &str) -> String {
 pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
     let f = crate::support::ebay::LookupForm::FIELDS;
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             <h1 class={PageTitle {}}>{t.ebay_title()}</h1>
             <p class={Muted}>{t.ebay_description()}</p>
         </header>
@@ -48,9 +48,7 @@ pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
             <section class={Part}>
                 <h2 class={PartTitle {}}>{t.ebay_receipts()}</h2>
                 if matches.is_empty() {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.ebay_empty()}</p>
-                    </div>
+                    <EmptyState title={t.ebay_empty()}>{""}</EmptyState>
                 } else {
                     let head = [t.ebay_notification(), t.ebay_event_date(), t.ebay_expires_at()];
                     <SheetRows sheet={TableSheet::FRAMED} label={t.ebay_receipts()} head={&head}>

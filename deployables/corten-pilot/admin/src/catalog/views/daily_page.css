@@ -291,7 +291,7 @@
   scroll-margin-block: 6rem;
 }
 .decision legend {
-  padding-inline: var(--space-2);
+  padding: 0 var(--space-2);
   font: 600 1.0625rem/1.35 var(--font-display);
 }
 .decision button {
@@ -354,12 +354,7 @@ corten-live[status="closed"] .read-in {
   padding: 0;
   border: 0;
 }
-/* A candidate's blocking conflicts to resolve in its detail sheet, each conflict a group of its own. */
-.resolve > h3 {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
+/* One of a candidate's blocking conflicts in its detail sheet, a group of its own. */
 .conflict {
   display: grid;
   gap: var(--space-3);
@@ -381,11 +376,6 @@ corten-live[status="closed"] .read-in {
 .evidence-list {
   display: grid;
   gap: var(--space-1);
-}
-.evidence-list > h3 {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 .evidence-list > ul {
   display: grid;

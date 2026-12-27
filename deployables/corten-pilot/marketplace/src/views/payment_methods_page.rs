@@ -243,7 +243,7 @@ fn MethodCard<'a>(p: Pilot, clock: Clock, screen: &'a MethodsScreen, method: &'a
                             </button>
                         </form>
                     }
-                    <AskFirst id={&dialog} label={p.payment_methods_remove()} removes={true} />
+                    <AskFirst id={&dialog} label={p.payment_methods_remove()} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}

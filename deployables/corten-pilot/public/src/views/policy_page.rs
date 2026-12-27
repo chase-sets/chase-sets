@@ -12,7 +12,7 @@
 use corten::prelude::*;
 use platform::{
     callout::Callout,
-    heading::{LeadTitle, PartTitle, ReadingTitle},
+    heading::{Eyebrow, LeadTitle, PartTitle, ReadingTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -90,7 +90,7 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
         >
             <header class={Header}>
                 <div class={Heading}>
-                    <p class={Eyebrow}>{doc.eyebrow(t)}</p>
+                    <p class={Eyebrow {}}>{doc.eyebrow(t)}</p>
                     <h1 class={ReadingTitle {}}>{&policy.title}</h1>
                     <p class={Description}>{&policy.description}</p>
                 </div>

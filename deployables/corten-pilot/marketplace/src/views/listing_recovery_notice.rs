@@ -60,7 +60,7 @@ pub fn ListingRecoveryNotice<'a>(
         clear.map(|clear| (clear, t.start_another()))
     };
     let retry = !recovery.retry_target_ids.is_empty();
-    let secondary = Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md };
+    let secondary = Button { variant: ButtonVariant::Outline, size: ButtonSize::Md };
     html! {
         <div class={Notice}>
             <Alert variant={variant} emphasis={AlertEmphasis::Soft}>

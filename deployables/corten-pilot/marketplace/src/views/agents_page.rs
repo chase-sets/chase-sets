@@ -2,7 +2,7 @@
 //! assistant (the connector URL with Copy, Learn more and each assistant's steps; folded once one is
 //! connected, so the ones connected are not a screen down), then one card per grant (its name and
 //! status, scope count, spend and when it was connected) linking to its page. A grant's page: the
-//! breadcrumb, the name with its status, what the last write did, Revoke access (a dialog that asks first) and
+//! way back, the name with its status, what the last write did, Revoke access (a dialog that asks first) and
 //! the revoke's state, then its agent, scopes by family, spend, the spending mandate's form, the
 //! webhook's form (a new secret shown once, with Copy) and its activity. The consent: who asks,
 //! where the answer goes and as which account, the access by family, Approve and Deny, and Use
@@ -13,11 +13,11 @@ use corten_ui::CopyButton;
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle, SubTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
-use super::{Fold, account_home_page::humanized};
+use super::{Fold, account_frame::AccountHeader, account_home_page::humanized};
 use crate::{
     agents::{
         ConsentAsk, ConsentScreen, DecideInput, GrantScreen, ListScreen, MandateInput, Place, Posted, RAILS, Revocation,
@@ -190,12 +190,7 @@ pub fn AgentsPage<'a>(
         ),
     ];
     html! {
-        <header class={Header}>
-            <h1 class={PageTitle {}}>{t.list_connected_agents()}</h1>
-            if let Some((href, label)) = &back {
-                <a class={outline()} href={href}>{*label}</a>
-            }
-        </header>
+        <AccountHeader p={p} title={t.list_connected_agents()} description={p.agents_about()} back={back.clone()} />
         <div class={How}>
             <Fold title={t.list_connect_title()} note={None} open={screen.grants.is_empty()}>
                 <div class={Connect}>
@@ -221,7 +216,7 @@ pub fn AgentsPage<'a>(
                     <div class={Assistants}>
                         for (name, steps) in &assistants {
                             <div>
-                                <h3 class={Name}>{*name}</h3>
+                                <h3 class={SubTitle {}}>{*name}</h3>
                                 <ol class={Steps}>
                                     for step in steps {
                                         <li>{step}</li>
@@ -279,7 +274,7 @@ fn Scopes<'a>(scopes: &'a [String], none: &'a str) -> impl Render {
             <div class={Families}>
                 for (family, scopes) in &families {
                     <div>
-                        <h3 class={Name}>{&family.label}</h3>
+                        <h3 class={SubTitle {}}>{&family.label}</h3>
                         <ul class={Steps}>
                             for scope in scopes {
                                 <li>{&format!("{} - {}", scope.label, scope.description)}</li>
@@ -312,16 +307,14 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
     let stuck = revocation.is_some_and(Revocation::stuck);
     let r = RevokeInput::FIELDS;
     html! {
-        <nav class={Crumbs} aria-label={t.list_connected_agents()}>
-            <a href={url::Agents}>{t.list_connected_agents()}</a>
-            <span aria-hidden="true">"/"</span>
-            <span aria-current="page">{name}</span>
-        </nav>
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
+            <BackLink href={&url::Agents.href()} label={p.agents_back()} />
             <h1 class={PageTitle {}}>{name}</h1>
-            <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>
-                {status(t, &grant.status)}
-            </span>
+            <p>
+                <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>
+                    {status(t, &grant.status)}
+                </span>
+            </p>
         </header>
         <div class={Status} role="status" aria-live="polite">
             if let Some((tone, text)) = banner {

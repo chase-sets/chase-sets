@@ -120,13 +120,6 @@
   align-items: center;
   margin: 0;
 }
-.empty {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-4);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-lg);
-}
 /* A row's actions share one line where the table has columns; stacked on a phone, they wrap. */
 @media (--md) {
   .table .actions,

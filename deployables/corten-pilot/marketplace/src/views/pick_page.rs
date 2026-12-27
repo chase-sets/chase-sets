@@ -4,7 +4,7 @@ use corten_ui::PrintButton;
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
     ui::{
         input::Input,
         missing_picture::MissingPicture,
@@ -32,8 +32,10 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
     };
     html! {
         <section id={PickListId} class={Page}>
-            <div class={Tools}><a href={url::SaleShipments::default()}>{t.picks_back()}</a></div>
-            <h1 class={PageTitle {}}>{t.picks_title()}</h1>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::SaleShipments::default().href()} label={t.picks_back()} />
+                <h1 class={PageTitle {}}>{t.picks_title()}</h1>
+            </header>
             <PickNotice message={notice} />
             match screen {
                 Screen::Preparing{delay,attempt} => {

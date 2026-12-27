@@ -2,18 +2,7 @@
    From 64rem the summary sits beside the rest. Every control is at least --control-height tall and
    nothing is wider than the screen. */
 .header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: end;
-  justify-content: space-between;
   margin-block-end: var(--space-5);
-}
-.heading {
-  display: grid;
-  gap: var(--space-2);
-  max-width: 48rem;
-  min-width: 0;
 }
 .muted,
 .hint {

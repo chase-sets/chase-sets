@@ -11,7 +11,7 @@ use corten::{form::Within, i18n::Currency, prelude::*};
 use platform::{
     buttons::outline,
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
@@ -173,11 +173,11 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
         _ => (p.money_payout_step_paid(), p.money_payout_arrives().to_owned(), todo()),
     });
     html! {
-        <header class={Header}>
-            <h1 class={PageTitle {}}>{t.detail_payout_title(&payout.display_reference)}</h1>
-            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>
-                {p.money_payout_back()}
-            </a>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Money::default().href()} label={p.money_payout_back()} />
+                <h1 class={PageTitle {}}>{t.detail_payout_title(&payout.display_reference)}</h1>
+            </div>
         </header>
         <div class={Narrow}>
             <div class={Callout { variant }} role={Callout::role(variant)}>
@@ -250,11 +250,11 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
 #[component(css = MoneyPage)]
 pub fn PayoutPreparing(p: Pilot) -> impl Render {
     html! {
-        <header class={Header}>
-            <h1 class={PageTitle {}}>{p.money_payout_preparing()}</h1>
-            <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::Money::default()}>
-                {p.money_payout_back()}
-            </a>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Money::default().href()} label={p.money_payout_back()} />
+                <h1 class={PageTitle {}}>{p.money_payout_preparing()}</h1>
+            </div>
         </header>
         <p class={Muted} role="status">{p.money_payout_preparing_note()}</p>
     }
@@ -277,8 +277,8 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
         },
     );
     html! {
-        <header class={Header}>
-            <div class={Tight}>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{t.page_title()}</h1>
                 <p class={Muted}>{p.money_description()}</p>
             </div>

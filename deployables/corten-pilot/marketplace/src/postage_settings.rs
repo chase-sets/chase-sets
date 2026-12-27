@@ -8,7 +8,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
         button::{Button, ButtonSize, ButtonVariant},
@@ -278,9 +278,11 @@ pub fn PostageSettingsPage<'a>(
     }
     html! {
         <section class={Page}>
-            <p class={Muted}><a href={url::Postage{batch:None}}>{t.postage_settings_back()}</a></p>
-            <h1 class={PageTitle {}}>{t.postage_settings_title()}</h1>
-            <p class={Muted}>{t.postage_settings_intro()}</p>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::Postage{batch:None}.href()} label={t.postage_settings_back()} />
+                <h1 class={PageTitle {}}>{t.postage_settings_title()}</h1>
+                <p class={Muted}>{t.postage_settings_intro()}</p>
+            </header>
             if saved {
                 <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}><p>{t.postage_settings_saved()}</p></Alert>
             }

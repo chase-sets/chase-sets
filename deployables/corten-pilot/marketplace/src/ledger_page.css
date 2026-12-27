@@ -18,13 +18,6 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
-.upload-form summary {
-  font-weight: 600;
-  cursor: pointer;
-}
-.upload-form summary ~ * {
-  margin-top: var(--space-2);
-}
 .heading,
 .group-row {
   display: flex;

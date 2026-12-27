@@ -46,8 +46,20 @@ paint one of its own: `check:corten-paint-drift` counts the page rules that fill
 color and lets the count only go down. What it still counts in admin and public are badges, toasts,
 and previews, not notices.
 
+Nothing to show, and could not show it, never look alike. A list with nothing in it is the shared
+`EmptyState`: what is empty in a few words, why or what would fill it when that is not obvious, and at
+most one button for the next step. It is not a warning, and it never stands for a read that failed: a
+part that could not be read says so in a `Callout` with a way to try again, and a whole page that
+could not be shown (not found, refused, offline) is `RecoveryState`, whose one leading button is the
+way on. After a write with no answer, neither offers to repeat it. A dashed edge means "put a file
+here" or "a picture is missing"; `check:corten-paint-drift` refuses it anywhere else.
+
 A list or a form that most visits do not need goes behind its title, in Corten with the shared
-`Fold`. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
+`Fold`: a box of its own, for a part of the page. A few more facts inside a part, which already has a
+box, go behind one line of text, `FoldLine`. A list of parts that open one at a time is the kit's
+`Accordion`, and a question a button asks may open under that button. `check:corten-paint-drift`
+refuses any other fold, except the few it names whose closed line carries more than a title: a state, a
+count or a price. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
 fold open when somebody has to act on what is inside, such as a refused form. Do not fold a part
 that is empty or a single value: say it in plain view. Keep the button that adds to a list outside
 the list's fold.
@@ -56,9 +68,10 @@ Aim for one filled primary action on a page: the first thing the person should d
 action on every row of a list is `outline`, a search or filter button beside a list is `outline`, and
 a link that only opens the row is `ghost`. Red is for the button that does what cannot be undone,
 whether it confirms a question or acts at once. A control that only opens that question is not red,
-and neither is one that takes a row off a list it can be put back on. In Corten,
-`check:corten-paint-drift` refuses a red link or summary, a red button that opens a dialog, and a filled
-button on a filter form. The route pictures and the operator page smoke refuse a page, or an open
+and neither is one that takes a row off a list it can be put back on. Every other button is `outline`:
+the kit's filled gray `secondary` is a second way to say the same thing, and pages do not use it. In
+Corten, `check:corten-paint-drift` refuses `secondary`, a red link or summary, a red button that opens a
+dialog, a page's own rule that colors a button or its words red, and a filled button on a filter form. The route pictures and the operator page smoke refuse a page, or an open
 dialog, that shows two different filled buttons at once.
 
 What is chosen never looks like that primary action. The current page, filter, sort, page number, or
@@ -105,7 +118,21 @@ borders; a page may still give one column its own width.
   such as a sheet or the state an order is in. `PartTitle` names a part, a panel or a list, and
   `SubTitle` a group inside one or an item of a list. `ReadingTitle` is the title of a public page
   that is read rather than worked in. In Corten they are classes from `platform::heading`. The
-  landing and Browse headlines are the brand's voice and keep a size of their own.
+  landing and Browse headlines are the brand's voice and keep a size of their own, so the guard's
+  count of page-sized headings goes down but never reaches zero.
+- A page's head is one part everywhere: an `Eyebrow` that says which area the page belongs to and
+  never repeats the title, the title, and one short line on what the page is for, in a `HeadStack`.
+  Its actions sit beside it in a `HeadRow` and drop below it on a phone; the guard refuses them inside
+  the `HeadStack`. A work page's head has no icon, picture or box of its own.
+- A page opened from another starts its head with the way back: a `BackLink` that names the page above
+  it ("Back to listings"), in the eyebrow's place. It is never one of the page's action buttons, and it
+  is not repeated at the end of the page. A step inside a flow keeps its own Back button beside the
+  button that goes on.
+- What someone types in or picks from is one field in every app: one box, one focus ring, one error
+  border, and one thin arrow on a select. In Corten `page_canvas.css` draws it for every bare
+  `input`, `select` and `textarea`; a unit or a glyph inside the box is a `UnitBox` or a `SearchBox`.
+  A page gives a field its place and width, and its size only through `--control-height` and
+  `--control-font-size`. `check:corten-paint-drift` refuses a page that draws its own.
 - Keep catalog identity exact: game, set, printed number, condition, and grading data stay
   distinct. Do not merge catalog art, an estimate, and a delivered total into one figure.
 - Use status words such as `estimated`, `exact`, `unavailable`, `coming`, and `draft` when the

@@ -218,7 +218,6 @@ pub(super) fn ReviseBody<'a>(
                         <label class={Field}>
                             <span class={Label}>{t.editor_name()}</span>
                             <input
-                                class={Input}
                                 type="text"
                                 name={f.name}
                                 value={shown(&body["name"])}
@@ -289,7 +288,7 @@ fn ScopeFields<'a>(t: RepricingMsg, p: Pilot, scope: &'a Value, categories: &'a 
     html! {
         <label class={Field}>
             <span class={Label}>{t.editor_scope()}</span>
-            <select class={Input} name={f.scope}>
+            <select name={f.scope}>
                 <option value="all-listings" selected={kind != "catalog-filter" && kind != "listing-set"}>
                     {t.editor_scope_all()}
                 </option>
@@ -323,7 +322,7 @@ fn ScopeFields<'a>(t: RepricingMsg, p: Pilot, scope: &'a Value, categories: &'a 
         if kind == "listing-set" {
             <label class={Field}>
                 <span class={Label}>{t.editor_scope_listing_ids()}</span>
-                <input class={Input} type="text" name={f.listings} value={&listings} autocomplete="off">
+                <input type="text" name={f.listings} value={&listings} autocomplete="off">
             </label>
         }
     }
@@ -355,7 +354,7 @@ fn NumberField<'a>(label: &'a str, name: FieldName<String>, value: &'a Value) ->
     html! {
         <label class={Field}>
             <span class={Label}>{label}</span>
-            <input class={Input} type="number" inputmode="decimal" step="any" name={name} value={shown(value)}>
+            <input type="number" inputmode="decimal" step="any" name={name} value={shown(value)}>
         </label>
     }
 }
@@ -383,7 +382,7 @@ fn BodyFields<'a>(t: RepricingMsg, p: Pilot, screen: &'a ReviseScreen) -> impl R
         }
         <label class={Field}>
             <span class={Label}>{t.editor_excluded()}</span>
-            <input class={Input} type="text" name={f.excluded} value={&excluded} autocomplete="off">
+            <input type="text" name={f.excluded} value={&excluded} autocomplete="off">
         </label>
         <NumberField label={t.editor_cap()} name={f.cap} value={&body["maxChangesPerDay"]} />
         if advanced {
@@ -492,7 +491,7 @@ fn ConditionFields<'a>(
         <fieldset class={(Group, Fieldset)} aria-label={t.editor_condition()} data-repricing-condition={at.as_str()}>
             <label class={Field}>
                 <span class={Label}>{t.editor_condition()}</span>
-                <select class={Input} name={row.kind}>
+                <select name={row.kind}>
                     for option in CONDITIONS {
                         <option value={option} selected={option == kind}>{condition_name(t, option)}</option>
                     }
@@ -501,7 +500,7 @@ fn ConditionFields<'a>(
             if kind == "category" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_condition_category()}</span>
-                    <select class={Input} name={row.category}>
+                    <select name={row.category}>
                         <option value="" selected={category.is_empty()}>{t.editor_choose()}</option>
                         // A category the list does not offer stays chosen, so the next post keeps it.
                         if !category.is_empty() && !categories.iter().any(|option| option.id == category) {
@@ -529,7 +528,7 @@ fn ConditionFields<'a>(
             if let Some(number) = &number {
                 <label class={Field}>
                     <span class={Label}>{condition_name(t, kind)}</span>
-                    <input class={Input} type="number" inputmode="decimal" step="any" name={row.value} value={number}>
+                    <input type="number" inputmode="decimal" step="any" name={row.value} value={number}>
                 </label>
             }
             if cost {
@@ -555,11 +554,11 @@ fn ConditionFields<'a>(
                 </fieldset>
                 <label class={Field}>
                     <span class={Label}>{t.editor_schedule_start()}</span>
-                    <input class={Input} type="time" name={row.start} value={shown(&condition["startTime"])}>
+                    <input type="time" name={row.start} value={shown(&condition["startTime"])}>
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.editor_schedule_end()}</span>
-                    <input class={Input} type="time" name={row.end} value={shown(&condition["endTime"])}>
+                    <input type="time" name={row.end} value={shown(&condition["endTime"])}>
                 </label>
             }
             <p class={Row}>
@@ -599,7 +598,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         <label class={Field}>
             <span class={Label}>{t.editor_currency()}</span>
             <input
-                class={Input}
                 type="text"
                 name={row.currency}
                 value={shown(&directive["currencyCode"])}
@@ -623,7 +621,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         </p>
         <label class={Field}>
             <span class={Label}>{t.editor_offset()}</span>
-            <select class={Input} name={row.offset}>
+            <select name={row.offset}>
                 for (value, words) in percent_or_amount {
                     <option value={value} selected={value == offset}>{words}</option>
                 }
@@ -633,7 +631,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             if offset == "percent" {
                 <span class={Label}>{t.editor_offset_percent()}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="decimal"
                     step="any"
@@ -643,7 +640,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             } else {
                 <span class={Label}>{t.editor_offset_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.offset_value}
@@ -655,7 +651,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         <FloorFields t={t} rule={rule} floor={&directive["floor"]} />
         <label class={Field}>
             <span class={Label}>{t.editor_ceiling()}</span>
-            <select class={Input} name={row.ceiling}>
+            <select name={row.ceiling}>
                 <option value="none" selected={ceiling == "none"}>{t.editor_mode_none()}</option>
                 for (value, words) in percent_or_amount {
                     <option value={value} selected={value == ceiling}>{words}</option>
@@ -666,7 +662,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             <label class={Field}>
                 <span class={Label}>{t.editor_ceiling_percent()}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="decimal"
                     step="any"
@@ -679,7 +674,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             <label class={Field}>
                 <span class={Label}>{t.editor_ceiling_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.ceiling_value}
@@ -690,7 +684,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         }
         <label class={Field}>
             <span class={Label}>{t.editor_tolerance()}</span>
-            <select class={Input} name={row.tolerance}>
+            <select name={row.tolerance}>
                 for (value, words) in percent_or_amount {
                     <option value={value} selected={value == tolerance}>{words}</option>
                 }
@@ -700,7 +694,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             if tolerance == "percent" {
                 <span class={Label}>{t.editor_tolerance_percent()}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="decimal"
                     step="any"
@@ -710,7 +703,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             } else {
                 <span class={Label}>{t.editor_tolerance_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.tolerance_value}
@@ -721,7 +713,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         </label>
         <label class={Field}>
             <span class={Label}>{t.editor_rounding()}</span>
-            <select class={Input} name={row.rounding}>
+            <select name={row.rounding}>
                 <option value="none" selected={rounding == "none"}>{t.editor_rounding_none()}</option>
                 <option value="charm" selected={rounding == "charm"}>{t.editor_rounding_charm()}</option>
                 <option value="increment" selected={rounding == "increment"}>{t.editor_rounding_increment()}</option>
@@ -731,7 +723,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
             <label class={Field}>
                 <span class={Label}>{t.editor_rounding_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.increment}
@@ -743,7 +734,6 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         <label class={Field}>
             <span class={Label}>{t.editor_max_move()}</span>
             <input
-                class={Input}
                 type="number"
                 inputmode="decimal"
                 step="any"
@@ -753,7 +743,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         </label>
         <label class={Field}>
             <span class={Label}>{t.editor_terminal()}</span>
-            <select class={Input} name={row.terminal}>
+            <select name={row.terminal}>
                 <option value="hold" selected={terminal == "hold"}>{t.editor_terminal_hold()}</option>
                 <option value="pause" selected={terminal == "pause"}>{t.editor_terminal_pause()}</option>
                 <option value="fallback-price" selected={terminal == "fallback-price"}>{t.editor_terminal_fallback()}</option>
@@ -764,7 +754,7 @@ fn DirectiveFields<'a>(t: RepricingMsg, rule: u32, index: usize, directive: &'a 
         if let Some((label, value)) = &terminal_value {
             <label class={Field}>
                 <span class={Label}>{*label}</span>
-                <input class={Input} type="text" name={row.terminal_value} value={value} autocomplete="off">
+                <input type="text" name={row.terminal_value} value={value} autocomplete="off">
             </label>
         }
     }
@@ -778,7 +768,7 @@ fn FloorFields<'a>(t: RepricingMsg, rule: u32, floor: &'a Value) -> impl Render 
     html! {
         <label class={Field}>
             <span class={Label}>{t.editor_floor()}</span>
-            <select class={Input} name={row.floor}>
+            <select name={row.floor}>
                 <option value="absolute" selected={!cost}>{t.editor_floor_absolute()}</option>
                 <option value="cost-basis-plus-margin" selected={cost}>{t.editor_floor_cost()}</option>
             </select>
@@ -787,7 +777,6 @@ fn FloorFields<'a>(t: RepricingMsg, rule: u32, floor: &'a Value) -> impl Render 
             <label class={Field}>
                 <span class={Label}>{t.editor_floor_margin()}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="decimal"
                     step="any"
@@ -798,7 +787,6 @@ fn FloorFields<'a>(t: RepricingMsg, rule: u32, floor: &'a Value) -> impl Render 
             <label class={Field}>
                 <span class={Label}>{t.editor_floor_fallback()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.fallback}
@@ -811,7 +799,6 @@ fn FloorFields<'a>(t: RepricingMsg, rule: u32, floor: &'a Value) -> impl Render 
             <label class={Field}>
                 <span class={Label}>{t.editor_floor_amount()}</span>
                 <input
-                    class={Input}
                     type="text"
                     inputmode="decimal"
                     name={row.amount}
@@ -850,7 +837,7 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
             } else {
                 <label class={Field}>
                     <span class={Label}>{t.editor_anchor()}</span>
-                    <select class={Input} name={row.source}>
+                    <select name={row.source}>
                         for option in ANCHORS {
                             <option value={option} selected={option == source}>{anchor_name(t, option)}</option>
                         }
@@ -864,7 +851,6 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
                 <label class={Field}>
                     <span class={Label}>{t.editor_percentile()}</span>
                     <input
-                        class={Input}
                         type="number"
                         inputmode="decimal"
                         step="any"
@@ -878,7 +864,7 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
             if advanced && source == "lowest-competing-ask" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_stratum()}</span>
-                    <select class={Input} name={row.strata}>
+                    <select name={row.strata}>
                         <option value="hard" selected={!any}>{t.editor_stratum_hard()}</option>
                         <option value="any" selected={any}>{t.editor_stratum_any()}</option>
                     </select>
@@ -892,7 +878,6 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
                 <label class={Field}>
                     <span class={Label}>{t.editor_band_minimum()}</span>
                     <input
-                        class={Input}
                         type="number"
                         inputmode="decimal"
                         step="any"

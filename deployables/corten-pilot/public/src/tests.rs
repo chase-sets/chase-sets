@@ -618,7 +618,11 @@ async fn an_unknown_page_is_not_found_and_a_failed_read_is_a_502_no_cache_keeps(
     let (status, headers, page) = site.get("/market/down", None).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{page}");
     assert_eq!(cache(&headers), "private, no-cache");
-    assert!(page.contains("Public page error"), "{page}");
+    assert!(page.contains("Something went wrong") && page.contains(r#"href="" data-reload>Try again</a>"#), "{page}");
+    // A post that cannot be taken is not a page to load again.
+    let (status, _, page) = site.post("/market/down", "a=b", None).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{page}");
+    assert!(page.contains("This request could not be completed.") && !page.contains("Try again</a>"), "{page}");
 }
 
 #[tokio::test]
@@ -1071,7 +1075,7 @@ async fn the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wav
         "{page}"
     );
     // Copy is corten-ui's CopyButton on the link's field, counted when it reports a copy.
-    assert!(page.contains(r#"<input class="#) && page.contains(r#"id="welcome-referral-link" type="url" readonly"#), "{page}");
+    assert!(page.contains(r#"<input id="welcome-referral-link" type="url" readonly"#), "{page}");
     assert!(
         page.contains(r#"data-scope="ui-copy-button" type="button" class="button__button button__outline button__md" hidden"#),
         "{page}"

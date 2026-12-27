@@ -2265,12 +2265,15 @@ async function accountPages(js, theme, forcedColors = "none") {
   const people = main.getByRole("region", { name: "People" }).getByRole("listitem");
   await expect(people).toHaveCount(2);
   await expect(people.first()).toContainText("An account needs at least one owner.");
+  await people.nth(1).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await people.nth(1).getByText("Change role", { exact: true }).tap();
   await expect(people.nth(1).getByLabel("Role")).toHaveValue("manager");
   await people.nth(1).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await capture(page, "account-team-role", theme, js);
   await asks("account-team-remove", people.nth(1).getByRole("button", { name: "Remove" }), "Remove Synthetic Manager?");
-  await main.getByText("Invite someone", { exact: true }).tap();
+  const inviting = main.getByText("Invite someone", { exact: true });
+  await inviting.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await inviting.tap();
   const invite = page.locator("#invite-form");
   await expect(invite.getByLabel("Role", { exact: true })).toHaveValue("viewer");
   await invite.getByLabel("Email").fill("bad@chasesets.test");
@@ -2557,6 +2560,9 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await tabsClear(main.getByLabel("2 out of 5 stars"), "writing a review");
   await main.getByLabel("Arrived damaged").check();
   await show(stars.first());
+  // The box asks for five lines, so an empty one shows there is room to say what happened.
+  const words = main.getByRole("textbox");
+  assert((await words.boundingBox()).height >= 100, "the review box is too short for a few lines");
   await capture(page, "review-write-low", theme, js);
   await main.getByRole("button", { name: "Submit review" }).tap();
   const first = main.getByRole("group", { name: "Resolve this order first?" });

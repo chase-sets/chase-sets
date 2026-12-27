@@ -22,3 +22,17 @@ pub fn Fold<'a, C: Render>(title: &'a str, note: Option<&'a str>, open: bool, ch
         </details>
     }
 }
+
+/// A few more facts or words inside a part, behind one line of text: no box, since the part has one.
+#[component(css = Fold)]
+pub fn FoldLine<'a, C: Render>(title: &'a str, open: bool, children: C) -> impl Render {
+    html! {
+        <details class={FoldLine} open={open}>
+            <summary>
+                <span class={LineName}>{title}</span>
+                <Icon glyph={glyphs::CHEVRON_DOWN} />
+            </summary>
+            <div class={LineBody}>{children}</div>
+        </details>
+    }
+}

@@ -13,7 +13,7 @@ export const catalogProviderScopeMappingEnglishTranslations = {
   "catalog.features.providerScopeMapping.ui.unmappedScopeInboxPage.loading": "Loading the unmapped-scope inbox…",
   "catalog.features.providerScopeMapping.ui.unmappedScopeInboxPage.summary.title": "Pending review",
   "catalog.features.providerScopeMapping.ui.unmappedScopeInboxPage.summary.description":
-    "{groups} scope records with {candidates} pending proposals ({highConfidence} high-confidence).",
+    "Scope records: {groups}. Pending proposals: {candidates}, high-confidence: {highConfidence}.",
   "catalog.features.providerScopeMapping.ui.unmappedScopeInboxPage.nothing.pending.title": "Nothing pending review",
   "catalog.features.providerScopeMapping.ui.unmappedScopeInboxPage.nothing.pending.description":
     "Every provider scope proposal has been reviewed.",

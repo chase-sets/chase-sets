@@ -328,7 +328,7 @@ pub fn item_rows<'a>(
                         <ItemTableRow t={t} row={row} select={select} />
                     }
                 </Table>
-                <Pager t={t} p={p} page={screen.page} pages={screen.pages} previous={previous.as_deref()} next={next.as_deref()} />
+                <Pager p={p} page={screen.page} pages={screen.pages} previous={previous.as_deref()} next={next.as_deref()} />
             }
         };
         if manage {
@@ -389,7 +389,7 @@ fn ItemTableRow<'a>(t: Cat, row: &'a ItemRow, select: Option<Pilot>) -> impl Ren
                 <CellLabel>{t.item_list_status()}</CellLabel>
                 <StatusPill status={&row.status} toned={false} />
             </td>
-            <td><a class={View} href={&page}>{t.list_view()}</a></td>
+            <td><a class={small::outline()} href={&page}>{t.list_view()}</a></td>
         </tr>
     }
 }

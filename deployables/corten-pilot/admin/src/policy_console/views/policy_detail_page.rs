@@ -7,7 +7,7 @@ use corten::{form::DrawZone, prelude::*};
 use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::{
         badge::BadgeTone,
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -50,8 +50,8 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
     let action = url::Policy { policy_key: &overview.policy_key, after_write: None };
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{o.policy_detail_eyebrow(&overview.context_name).to_string()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{o.policy_detail_eyebrow(&overview.context_name).to_string()}</p>
                 <h1 class={PageTitle {}}>{&overview.policy_key}</h1>
                 <p class={(Muted, Words)}>{&overview.schema_summary}</p>
             </header>

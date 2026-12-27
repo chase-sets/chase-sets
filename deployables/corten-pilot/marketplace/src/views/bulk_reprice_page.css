@@ -1,17 +1,5 @@
 .header {
-  display: grid;
-  gap: var(--space-2);
-  max-width: 48rem;
   margin-block-end: var(--space-5);
-  min-width: 0;
-}
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .muted {
   margin: 0;
@@ -25,9 +13,6 @@
 }
 .strong[data-tone="danger"] {
   color: var(--color-danger);
-}
-.header > nav {
-  margin-block-start: var(--space-2);
 }
 .row {
   display: flex;
@@ -77,12 +62,6 @@
 .label {
   font-size: 0.875rem;
   font-weight: 600;
-}
-.input {
-  min-width: 0;
-  max-width: 100%;
-  min-height: var(--control-height);
-  font: inherit;
 }
 .job-row {
   display: flex;

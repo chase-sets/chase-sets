@@ -11,7 +11,7 @@ use corten::prelude::*;
 use corten_ui::PrintButton;
 use platform::{
     buttons::{outline, primary},
-    heading::PageTitle,
+    heading::{Eyebrow, PageTitle},
 };
 
 use super::{order_page::display_reference, packing_page::address_lines, product_options::options_text};
@@ -41,7 +41,7 @@ pub fn PackingSlipsPage<'a>(t: ShipmentsMsg, screen: &'a SlipsScreen, shipment_i
         <div class={Page}>
             <div class={Toolbar}>
                 <div class={Copy}>
-                    <p class={Eyebrow}>{t.slip_seller()}</p>
+                    <p class={Eyebrow {}}>{t.slip_seller()}</p>
                     <h1 class={PageTitle {}}>{t.slip_packing_slips()}</h1>
                     <p class={Muted}>{t.slip_ready_to_print(screen.slips.len())}</p>
                 </div>

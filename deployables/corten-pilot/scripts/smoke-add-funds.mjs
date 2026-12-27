@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { stripeStandIn } from "./fixture-pictures.mjs";
+import { plainFigures } from "./figures.mjs";
 import { axeRules } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -39,6 +40,7 @@ async function check(page, name, theme, js = true) {
       .map((c) => c.textContent.trim() || c.outerHTML),
   );
   assert.deepEqual(small, [], `${name} has small tap targets`);
+  assert.deepEqual(await plainFigures(page), [], `${name}: a figure on its own is in the figure face`);
   if (js) {
     if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
     const findings = await main.evaluate(

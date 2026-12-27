@@ -1,9 +1,4 @@
 .header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
   margin-block-end: var(--space-5);
 }
 .actions {
@@ -52,67 +47,11 @@
     text-align: start;
   }
 }
-.view {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  font-weight: 600;
-  text-decoration: none;
-}
-@media (hover: hover) {
-  .view:hover {
-    border-color: var(--color-primary);
-    color: var(--color-primary);
-  }
-}
-.empty {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-6);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-  color: var(--color-text-secondary);
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
-  color: var(--color-text);
-}
-.pages {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: center;
-  margin-block: var(--space-5);
-}
 .more {
   grid-column: 1 / -1;
-}
-.more summary {
-  padding-block: var(--space-3);
-  cursor: pointer;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--color-text-secondary);
 }
 .more-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
   gap: var(--space-3);
-  margin-block-start: var(--space-1);
-}
-
-/* Stacked at phone width, a row's View is a 44px touch target, as admin-web's card action is. */
-@media not (--wide) {
-  .view {
-    min-height: 2.75rem;
-  }
 }

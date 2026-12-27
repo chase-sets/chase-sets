@@ -74,14 +74,6 @@
 .summary .save:has(.error) {
   grid-column: 1/-1;
 }
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.09em;
-  font-weight: 600;
-}
 .subtitle {
   margin: 0;
   color: var(--color-text-secondary);
@@ -232,10 +224,6 @@
   }
   .gallery .thumb:has(:checked) {
     box-shadow: 0 0 0 1px var(--color-primary);
-  }
-  .market-col input,
-  .market-col select {
-    font-size: 1rem;
   }
 }
 /* Smaller than a real picture on a phone, so an item without one still opens on what to do. */
@@ -543,16 +531,6 @@
   display: inline-block;
   padding: 0.625rem 0;
 }
-.empty {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-5);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.empty p {
-  margin: 0;
-}
 .rows {
   display: grid;
   gap: var(--space-2);
@@ -650,15 +628,7 @@
 .quantity-field input,
 .offer-fields input,
 .text-field input {
-  width: 100%;
   max-width: 8rem;
-  min-height: var(--control-height, 2.75rem);
-  padding: var(--control-py, var(--space-2)) var(--control-px, var(--space-3));
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
   font-variant-numeric: tabular-nums;
 }
 .buy-actions {
@@ -709,22 +679,16 @@
 .product-buy > summary > * {
   grid-column: 1;
 }
-/* The disclosure's own marker, since the summary is a grid: + folded, - open. */
-.product-buy > summary::after {
-  content: "+";
+/* The same mark as every other fold's (platform's fold.css), beside both lines. */
+.product-buy > summary > svg {
   grid-column: 2;
   grid-row: 1 / span 2;
   align-self: center;
-  display: inline-grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-weight: 600;
+  width: 1.125rem;
+  color: var(--color-text-secondary);
 }
-.product-buy[open] > summary::after {
-  content: "\2212";
+.product-buy[open] > summary > svg {
+  rotate: 180deg;
 }
 .product-buy[open] > summary {
   margin-bottom: var(--space-3);

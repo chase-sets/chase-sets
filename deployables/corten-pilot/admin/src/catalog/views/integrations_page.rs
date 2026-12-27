@@ -8,13 +8,14 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    heading::PageTitle,
+    heading::{BackLink, Eyebrow, HeadStack, PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, StatValue},
     theme::gap_4,
     ui::{
         accordion::Accordion,
         alert::{Alert, AlertEmphasis, AlertVariant},
-        button::{Button, ButtonSize, ButtonVariant},
         card::{Card, CardContent, CardHeader, CardSize, CardSurface},
+        empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
         table::{CellLabel, Table, TableLayout},
     },
@@ -79,13 +80,13 @@ pub(super) fn Banner<'a>(tone: &'static str, title: &'a str, description: &'a st
     }
 }
 
-/// A metric (`MetricStrip`'s item).
+/// A metric (`MetricStrip`'s item): a figure, or the words that stand where one would.
 #[component(css = IntegrationsPage)]
-pub(super) fn Metric<'a>(label: &'a str, value: String, trend: String) -> impl Render {
+pub(super) fn Metric<'a>(label: &'a str, value: MoneyDisplay, trend: String) -> impl Render {
     html! {
         <div class={Metric}>
             <dt>{label}</dt>
-            <dd class={Value}>{value}</dd>
+            <dd class={Value}><StatValue value={value} /></dd>
             <dd class={Trend}>{trend}</dd>
         </div>
     }
@@ -110,10 +111,9 @@ pub(super) fn Pairs<'a>(items: &'a [(&'a str, String)]) -> impl Render {
 #[component(css = IntegrationsPage)]
 pub(super) fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Nothing}>
-            <p class={Strong}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            <p>{description}</p>
+        </EmptyState>
     }
 }
 
@@ -261,8 +261,8 @@ pub(super) fn Module<'a, C: Render>(
         <section class={Card { size: CardSize::Md, surface: CardSurface::Raised }} aria-labelledby={id}>
             <header class={(CardHeader {}, ModuleHead)}>
                 <div>
-                    <h2 id={id}>{title}</h2>
-                    <p>{description}</p>
+                    <h2 id={id} class={PartTitle {}}>{title}</h2>
+                    <p class={Muted}>{description}</p>
                 </div>
                 <div class={Status}><Pill text={status} tone={tone} /></div>
             </header>
@@ -455,9 +455,9 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
     let status = health_label(t, &health.status);
     // Without the controls there is no count, and a 0 would say that none is in force.
     let stops = if health.rollout_controls.is_empty() {
-        t.wb_health_status_unavailable().to_owned()
+        MoneyDisplay::Fallback(t.wb_health_status_unavailable().to_owned())
     } else {
-        s.rollout_stops.to_string()
+        s.rollout_stops.to_string().into()
     };
     html! {
         <Module
@@ -470,22 +470,22 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
             <dl class={Metrics}>
                 <Metric
                     label={t.wb_health_metric_ready_units()}
-                    value={format!("{}/{}", s.ready_units, s.total_units)}
+                    value={format!("{}/{}", s.ready_units, s.total_units).into()}
                     trend={t.wb_health_metric_ready_units_trend().to_owned()}
                 />
                 <Metric
                     label={t.wb_health_metric_blocked_units()}
-                    value={s.blocked_units.to_string()}
+                    value={s.blocked_units.to_string().into()}
                     trend={t.wb_health_metric_blocked_units_trend().to_owned()}
                 />
                 <Metric
                     label={t.wb_health_metric_degraded_providers()}
-                    value={s.degraded_providers.to_string()}
+                    value={s.degraded_providers.to_string().into()}
                     trend={t.wb_health_metric_degraded_providers_trend().to_owned()}
                 />
                 <Metric
                     label={t.wb_health_metric_active_jobs()}
-                    value={s.active_jobs.to_string()}
+                    value={s.active_jobs.to_string().into()}
                     trend={t.wb_health_metric_active_jobs_trend().to_owned()}
                 />
                 <Metric
@@ -495,7 +495,7 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                 />
                 <Metric
                     label={t.wb_health_metric_audit_entries()}
-                    value={s.audit_entries.to_string()}
+                    value={s.audit_entries.to_string().into()}
                     trend={t.wb_health_metric_audit_entries_trend().to_owned()}
                 />
             </dl>
@@ -930,17 +930,17 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
             <dl class={Metrics}>
                 <Metric
                     label={t.wb_audit_metric_timeline()}
-                    value={audit.summary.timeline_events.to_string()}
+                    value={audit.summary.timeline_events.to_string().into()}
                     trend={audit.freshness.clone()}
                 />
                 <Metric
                     label={t.wb_audit_metric_links()}
-                    value={audit.summary.redacted_evidence_links.to_string()}
+                    value={audit.summary.redacted_evidence_links.to_string().into()}
                     trend={t.wb_audit_metric_links_trend().to_owned()}
                 />
                 <Metric
                     label={t.wb_audit_metric_projection()}
-                    value={audit.summary.partial_projection_count.to_string()}
+                    value={audit.summary.partial_projection_count.to_string().into()}
                     trend={audit.projection_state.query_key.clone()}
                 />
             </dl>
@@ -1347,27 +1347,27 @@ fn GovernanceWorkspace<'a>(
             <dl class={Metrics}>
                 <Metric
                     label={t.wb_gov_metric_rollout_stops()}
-                    value={g.summary.active_rollout_stops.to_string()}
+                    value={g.summary.active_rollout_stops.to_string().into()}
                     trend={g.rollout_mode.label.clone()}
                 />
                 <Metric
                     label={t.wb_gov_metric_denied_commands()}
-                    value={g.summary.denied_commands.to_string()}
+                    value={g.summary.denied_commands.to_string().into()}
                     trend={"catalog.manage".to_owned()}
                 />
                 <Metric
                     label={t.wb_gov_metric_blocked_commands()}
-                    value={g.summary.blocked_commands.to_string()}
+                    value={g.summary.blocked_commands.to_string().into()}
                     trend={g.rollout_mode.worker_state.clone()}
                 />
                 <Metric
                     label={t.wb_gov_metric_observability()}
-                    value={g.summary.degraded_signals.to_string()}
+                    value={g.summary.degraded_signals.to_string().into()}
                     trend={p.integrations_alert_links(g.summary.alert_count).to_string()}
                 />
                 <Metric
                     label={t.wb_gov_metric_deletion_evidence()}
-                    value={g.summary.deletion_evidence_count.to_string()}
+                    value={g.summary.deletion_evidence_count.to_string().into()}
                     trend={g.legacy_removal_evidence.required_disposition.clone()}
                 />
             </dl>
@@ -1640,39 +1640,33 @@ pub(super) struct Counts<'a> {
 pub(super) fn Shell<'a, C: Render>(t: Cat, back: Option<String>, counts: Counts<'a>, children: C) -> impl Render {
     html! {
         <div class={Page} data-catalog-primary-workbench>
-            <header class={Header}>
-                <div>
-                    <p class={Eyebrow}>{t.wb_eyebrow()}</p>
-                    <h1 class={PageTitle {}}>{t.wb_title()}</h1>
-                    <p class={Muted}>{t.wb_description()}</p>
-                </div>
-                if let Some(back) = &back {
-                    <div class={Actions}>
-                        <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }} href={back}>
-                            {t.wb_return()}
-                        </a>
-                    </div>
+            <header class={(HeadStack {}, Header)}>
+                match &back {
+                    Some(back) => { <BackLink href={back} label={t.wb_return()} /> }
+                    None => { <p class={Eyebrow {}}>{t.wb_eyebrow()}</p> }
                 }
+                <h1 class={PageTitle {}}>{t.wb_title()}</h1>
+                <p class={Muted}>{t.wb_description()}</p>
             </header>
             <dl class={Metrics}>
                 <Metric
                     label={t.wb_metric_observed()}
-                    value={counts.observed.to_string()}
+                    value={counts.observed.to_string().into()}
                     trend={t.wb_metric_changed(counts.changed).to_string()}
                 />
                 <Metric
                     label={t.wb_metric_ready_for_preview()}
-                    value={counts.ready.to_string()}
+                    value={counts.ready.to_string().into()}
                     trend={t.wb_metric_promotion_candidates().to_owned()}
                 />
                 <Metric
                     label={t.wb_metric_active_jobs()}
-                    value={counts.active_jobs.to_string()}
+                    value={counts.active_jobs.to_string().into()}
                     trend={t.wb_metric_job_view(counts.freshness).to_string()}
                 />
                 <Metric
                     label={t.wb_item_updates()}
-                    value={counts.destructive.to_string()}
+                    value={counts.destructive.to_string().into()}
                     trend={t.wb_metric_promotion_preview().to_owned()}
                 />
             </dl>

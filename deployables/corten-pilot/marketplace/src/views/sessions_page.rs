@@ -163,7 +163,7 @@ fn SessionCard<'a>(p: Pilot, clock: Clock, viewer: &'a Viewer, session: &'a Sess
             <RecordActions>
                 <a class={outline()} href={url::SessionPage { id, place: Place::default() }}>{p.account_pages_details()}</a>
                 if active && !this {
-                    <AskFirst id={&dialog} label={p.account_pages_sessions_sign_out()} removes={true} />
+                    <AskFirst id={&dialog} label={p.account_pages_sessions_sign_out()} />
                 }
             </RecordActions>
             if active && !this {
@@ -205,7 +205,7 @@ pub fn SessionPage<'a>(p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a S
                 <SessionFacts p={p} clock={clock} viewer={viewer} session={s} />
                 if active && !this {
                     <RecordActions>
-                        <AskFirst id={dialog} label={p.account_pages_sessions_sign_out()} removes={true} />
+                        <AskFirst id={dialog} label={p.account_pages_sessions_sign_out()} />
                     </RecordActions>
                     <SignOutDialog p={p} dialog={dialog} session={id} />
                 }

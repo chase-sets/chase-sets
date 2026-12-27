@@ -4,10 +4,11 @@
 //! block of labelled lines) and the order protection reserve.
 use corten::prelude::*;
 use platform::{
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -44,8 +45,8 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
     let reserve = &s.protection_reserve;
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{o.oe_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{o.oe_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{o.oe_title()}</h1>
                 <p class={Muted}>{o.oe_description()}</p>
             </header>
@@ -70,10 +71,9 @@ pub fn OfferEconomicsPage<'a>(o: Ops, snapshot: &'a Snapshot) -> impl Render {
             <section class={Card} aria-labelledby="oe-trend">
                 <h2 class={PartTitle {}} id="oe-trend">{o.oe_sell_through_trend()}</h2>
                 if s.weekly_sell_through.is_empty() {
-                    <div class={Nothing}>
-                        <p class={Strong}>{o.oe_sell_through_empty_title()}</p>
-                        <p class={Muted}>{o.oe_sell_through_empty_description()}</p>
-                    </div>
+                    <EmptyState title={o.oe_sell_through_empty_title()}>
+                        <p>{o.oe_sell_through_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>

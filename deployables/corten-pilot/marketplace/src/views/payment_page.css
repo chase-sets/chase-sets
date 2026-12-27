@@ -15,21 +15,6 @@
   --page-bar-height: 7rem;
   padding-block-end: 9rem;
 }
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: end;
-  justify-content: space-between;
-}
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -125,16 +110,6 @@
 .label {
   font-size: 0.875rem;
   font-weight: 600;
-}
-.input {
-  width: 100%;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-input);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
 }
 .divider {
   width: 100%;
@@ -287,28 +262,11 @@
   background: var(--color-danger);
 }
 
-/* Staff's details, folded. */
-.fold {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.fold > summary {
-  display: grid;
-  gap: 0.125rem;
-  min-height: var(--control-height);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-  align-content: center;
-}
-.fold[open] > summary {
-  border-block-end: 1px solid var(--color-border);
-}
+/* Staff's details, in a fold. */
 .facts {
   display: grid;
   gap: var(--space-2);
   margin: 0;
-  padding: var(--space-4);
 }
 .facts div {
   display: grid;

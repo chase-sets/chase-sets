@@ -11,9 +11,10 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     buttons::{ghost, outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -468,8 +469,8 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
         .to_string();
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.gs_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.gs_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{t.gs_title()}</h1>
                 <p class={Muted}>{t.gs_description()}</p>
             </header>
@@ -622,10 +623,9 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                     <p class={Muted}>{t.gs_feed_rows_description()}</p>
                 </div>
                 if screen.feed.rows.is_empty() {
-                    <div class={(Nothing, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                        <p class={Strong}>{t.gs_no_rows()}</p>
-                        <p class={Muted}>{t.gs_no_rows_description()}</p>
-                    </div>
+                    <EmptyState title={t.gs_no_rows()}>
+                        <p>{t.gs_no_rows_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::FRAMED}>
                         <KitTable layout={TableLayout::Stack}>

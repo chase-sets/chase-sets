@@ -8,7 +8,7 @@ use corten::{SubmitKey, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
 };
 
@@ -29,9 +29,11 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
     html! {
         if !screen.available {
             // Pricing has it switched off: say so, and offer nothing that would fail.
-            <header class={Header}>
-                <p class={Eyebrow}>{t.bulk_seller()}</p>
-                <h1 class={PageTitle {}}>{t.bulk_bulk_reprice()}</h1>
+            <header class={(HeadRow {}, Header)}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.bulk_seller()}</p>
+                    <h1 class={PageTitle {}}>{t.bulk_bulk_reprice()}</h1>
+                </div>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>
                     <a class={outline()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
                 </nav>
@@ -41,10 +43,12 @@ pub fn BulkRepricePage<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) ->
                 <p>{t.bulk_unavailable()}</p>
             </div>
         } else {
-            <header class={Header}>
-                <p class={Eyebrow}>{t.bulk_seller()}</p>
-                <h1 class={PageTitle {}}>{t.bulk_bulk_reprice()}</h1>
-                <p class={Muted}>{t.bulk_upload_a_csv()}</p>
+            <header class={(HeadRow {}, Header)}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.bulk_seller()}</p>
+                    <h1 class={PageTitle {}}>{t.bulk_bulk_reprice()}</h1>
+                    <p class={Muted}>{t.bulk_upload_a_csv()}</p>
+                </div>
                 <nav class={Row} aria-label={p.bulk_reprice_pages()}>
                     <a class={outline()} href={url::BulkRepriceTemplate} download>{t.bulk_download_template()}</a>
                     <a class={outline()} href={url::Recommendations::default()}>{t.bulk_recommendations()}</a>
@@ -87,7 +91,7 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
                     <p class={Muted}>{t.bulk_upload_description()}</p>
                     <label class={Field}>
                         <span class={Label}>{t.bulk_csv_file()}</span>
-                        <input class={Input} type="file" name={f.file} accept=".csv,text/csv" required disabled={active}>
+                        <input type="file" name={f.file} accept=".csv,text/csv" required disabled={active}>
                     </label>
                     <p class={Row}>
                         <button type="submit" class={primary()} disabled={active}>{t.bulk_upload()}</button>
@@ -99,7 +103,7 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
                     <h2 id="bulk-job-title" class={PartTitle {}}>{t.bulk_job_status()}</h2>
                     <div class={Card}>
                         <div class={Tight}>
-                            <h3 class={Strong}>{t.bulk_progress()}</h3>
+                            <h3 class={SubTitle {}}>{t.bulk_progress()}</h3>
                             <p class={Muted} role="status">{job.progress.message.as_deref().unwrap_or(&job.status)}</p>
                         </div>
                         <dl class={KitStats { surface: StatsSurface::Plain }}>

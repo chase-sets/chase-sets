@@ -15,6 +15,7 @@ use platform::{
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::ButtonVariant,
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
     },
 };
@@ -174,9 +175,13 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                             Chart::Plot(plot) => {
                                 <TimeSeries plot={plot} label={&label} summary={&group.summary} summary_id={&group.summary_id} />
                             }
-                            Chart::Empty => { <Empty title={p.chart_empty_title()} text={p.chart_empty_description()} /> }
+                            Chart::Empty => {
+                                <EmptyState title={p.chart_empty_title()}><p>{p.chart_empty_description()}</p></EmptyState>
+                            }
                             Chart::Insufficient => {
-                                <Empty title={p.chart_insufficient_title()} text={p.chart_insufficient_description()} />
+                                <EmptyState title={p.chart_insufficient_title()}>
+                                    <p>{p.chart_insufficient_description()}</p>
+                                </EmptyState>
                             }
                         }
                     </section>
@@ -227,28 +232,6 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                     <a class={FoilAction { variant: ButtonVariant::Outline }} href={&screen.item}>{t.page_sell_yours()}</a>
                 </div>
             </section>
-        </div>
-    }
-}
-
-/// The design system's chart `EmptyState`: its chart icon, a title and what to expect.
-#[component(css = MarketPage)]
-fn Empty<'a>(title: &'a str, text: &'a str) -> impl Render {
-    html! {
-        <div class={EmptyChart}>
-            <span class={Icon} aria-hidden="true">
-                <svg viewBox="0 0 24 24" width="20" height="20" focusable="false">
-                    <path
-                        d="M4 20h16M7 16v-5M12 16V7M17 16v-8"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                    ></path>
-                </svg>
-            </span>
-            <p class={PartTitle {}}>{title}</p>
-            <p class={Muted}>{text}</p>
         </div>
     }
 }

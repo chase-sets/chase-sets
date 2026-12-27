@@ -20,12 +20,6 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
-.panel summary {
-  cursor: pointer;
-}
-.panel details p {
-  margin-top: var(--space-2);
-}
 .panel form {
   display: grid;
   gap: var(--space-3);

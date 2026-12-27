@@ -2,19 +2,7 @@
    its preview from 64rem. Every control is at least --control-height tall, and nothing is wider
    than the screen. */
 .header {
-  display: grid;
-  gap: var(--space-2);
-  max-width: 48rem;
   margin-block-end: var(--space-5);
-  min-width: 0;
-}
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .muted {
   margin: 0;
@@ -41,26 +29,11 @@
 .tight p {
   margin: 0;
 }
-.shipping {
-  min-width: 0;
-  border-block-start: 1px solid var(--color-border);
-  padding-block-start: var(--space-3);
-}
-.shipping summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-.shipping > p {
-  margin-block: var(--space-3);
-}
 .shipping-amounts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
   align-items: end;
   gap: var(--space-3);
-}
-.header > nav {
-  margin-block-start: var(--space-2);
 }
 .row {
   display: flex;
@@ -89,9 +62,6 @@
 }
 .card > p {
   margin: 0;
-}
-.empty {
-  justify-items: start;
 }
 .actions {
   display: flex;
@@ -274,16 +244,6 @@
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
-.input {
-  width: 100%;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-}
 .checks {
   display: grid;
   gap: var(--space-1);
@@ -374,9 +334,6 @@
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.rules h3 {
-  font-size: 1rem;
 }
 .table tbody .hint {
   display: block;

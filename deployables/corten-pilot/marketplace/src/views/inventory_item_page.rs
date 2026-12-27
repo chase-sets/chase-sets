@@ -13,14 +13,12 @@ use std::time::{Duration, SystemTime};
 use corten::{i18n::parse_timestamp, prelude::*, view::Id};
 use platform::{
     callout::{Callout, CalloutApart},
-    glyphs,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         chip::{Chip, Chips},
-        icon::Icon,
         motion::{Effect, Motion},
     },
 };
@@ -205,12 +203,9 @@ pub fn InventoryItemPage<'a>(
     let title = item.item_title.as_deref().unwrap_or(&item.catalog_catalog_item_id);
     let sale = drafts.sale();
     html! {
-        <header class={(Header, Motion {effect: Effect::Controls})}>
-            <div class={Heading}>
-                <p class={Eyebrow}>
-                    <Icon glyph={glyphs::STORE} />
-                    {t.item_seller()}
-                </p>
+        <header class={(HeadRow {}, Header, Motion {effect: Effect::Controls})}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Inventory::default().href()} label={t.item_back_to_inventory()} />
                 <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &item.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
@@ -234,9 +229,6 @@ pub fn InventoryItemPage<'a>(
                         {t.list_create_listing()}
                     </a>
                 }
-                <a class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} href={url::Inventory::default()}>
-                    {t.item_back_to_inventory()}
-                </a>
             </p>
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&here} />
@@ -491,8 +483,8 @@ fn HoldCard<'a>(
     html! {
         <li
             data-active={active.then_some("")}
-            class={(Panel, Surface { elevation: Elevation::Tinted })}
-            data-elevation-role="furniture"
+            class={(Panel, Surface { elevation: Elevation::Outlined })}
+            data-elevation-role="entity"
         >
             <p class={(Row, Lead)}>
                 <span class={Strong}>{own.clone().unwrap_or_else(|| purpose(t, &hold.purpose))}</span>
@@ -520,7 +512,7 @@ fn HoldCard<'a>(
             if let Some(order) = order {
                 <p class={Row}>
                     <a
-                        class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                         href={url::Sale { id: order, after: Default::default() }}
                     >
                         {t.item_view_order(order)}
@@ -560,7 +552,7 @@ pub fn ReleaseForm<'a>(
             enabled={screen.status.writes()}
         >
             <p class={Row}>
-                <button class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} type="submit">
+                <button class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} type="submit">
                     {t.item_release_hold()}
                 </button>
             </p>
@@ -643,7 +635,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -
                             </p>
                             if let Some(order) = source_order(entry.source_ref.as_ref()) {
                                 <a
-                                    class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                                     href={url::Sale { id: order, after: Default::default() }}
                                 >
                                     {t.item_view_order(order)}

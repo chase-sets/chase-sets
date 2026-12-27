@@ -2,11 +2,7 @@
    queue, and from 48rem a row is one line: its urgency, its summary and its link. Every link is at
    least --control-height tall, and nothing is wider than the screen. */
 .header {
-  display: grid;
-  gap: var(--space-1);
-  max-width: 48rem;
   margin-block-end: var(--space-5);
-  min-width: 0;
 }
 .muted {
   margin: 0;
@@ -77,30 +73,6 @@
 }
 .action {
   margin-block-start: var(--space-1);
-}
-.more > summary {
-  display: flex;
-  align-items: center;
-  width: fit-content;
-  min-height: var(--control-height);
-  color: var(--color-primary);
-  font-weight: 600;
-  cursor: pointer;
-}
-.more > summary::before {
-  content: "";
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-inline: 0.25rem 0.75rem;
-  border-inline-end: 2px solid;
-  border-block-end: 2px solid;
-  rotate: -45deg;
-}
-.more[open] > summary::before {
-  rotate: 45deg;
-}
-.more > summary::-webkit-details-marker {
-  display: none;
 }
 .panel {
   display: grid;

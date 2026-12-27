@@ -36,7 +36,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -210,9 +210,9 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
     let items = item_count(t, screen);
     html! {
         <div class={Checkout} data-checkout>
-            <header class={Header}>
-                <div class={HeaderText}>
-                    <p class={Eyebrow}>{t.page_secure_checkout()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.page_secure_checkout()}</p>
                     <h1 class={PageTitle {}}>{t.page_checkout()}</h1>
                     // Orders waiting for payment take no change, so nothing here invites one.
                     if screen.session.payment_id.is_none() && !screen.cancelled && !screen.settled {
@@ -588,7 +588,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     if !screen.addresses.is_empty() {
                         <label class={Field}>
                             <span class={Label}>{t.page_saved_shipping_address()}</span>
-                            <select class={Input} name={f.shipping_address_id}>
+                            <select name={f.shipping_address_id}>
                                 <option value={MANUAL} selected={picked == MANUAL}>{t.page_enter_a_new_address()}</option>
                                 for saved in &screen.addresses {
                                     <option value={&saved.shipping_address_id} selected={picked == saved.shipping_address_id}>
@@ -621,7 +621,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         />
                         <label class={Field}>
                             <span class={Label}>{t.page_country()}</span>
-                            <select class={Input} name={f.shipping_country} autocomplete="shipping country">
+                            <select name={f.shipping_country} autocomplete="shipping country">
                                 <option value="US" selected>{t.page_country_united_states()}</option>
                             </select>
                         </label>
@@ -687,7 +687,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     <p class={Muted}>{t.page_shipping_method_description()}</p>
                     <label class={Field}>
                         <span class={Label}>{t.page_shipping_option()}</span>
-                        <select class={Input} name={f.shipping_option}>
+                        <select name={f.shipping_option}>
                             for choice in SHIPPING {
                                 <option value={choice} selected={choice == option}>{shipping_label(t, choice)}</option>
                             }
@@ -748,7 +748,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             // After Pay now, never the form's first submit: Verify email in its place is only a link.
             if screen.holds_stock() && screen.can_confirm && screen.verify_email.is_none() {
                 <section class={Policies} aria-labelledby="checkout-cancel">
-                    <h2 class={Strong} id="checkout-cancel">{t.page_cancel_checkout_title()}</h2>
+                    <h2 class={SubTitle {}} id="checkout-cancel">{t.page_cancel_checkout_title()}</h2>
                     <p class={Muted}>{t.page_cancel_checkout_description()}</p>
                     <p>
                         <button type="submit" class={outline()} name={f.intent} value="cancel-checkout" formnovalidate>
@@ -777,7 +777,7 @@ fn TextField<'a, N: AttrValue>(label: &'a str, name: N, value: &'a str, auto: &'
     html! {
         <label class={Field}>
             <span class={Label}>{label}</span>
-            <input class={Input} type="text" name={name} value={value} autocomplete={auto} required={required}>
+            <input type="text" name={name} value={value} autocomplete={auto} required={required}>
         </label>
     }
 }
@@ -808,7 +808,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen)
                 {retry}
                 <label class={Field}>
                     <span class={Label}>{t.page_payment_method()}</span>
-                    <select class={Input} name={f.preview_payment_method_category}>
+                    <select name={f.preview_payment_method_category}>
                         for method in &screen.methods {
                             <option value={method} selected={*method == screen.method}>{method_label(t, method)}</option>
                         }
@@ -817,7 +817,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen)
                 if !screen.instruments.is_empty() {
                     <label class={Field}>
                         <span class={Label}>{t.page_saved_payment()}</span>
-                        <select class={Input} name={f.saved_checkout_instrument_id}>
+                        <select name={f.saved_checkout_instrument_id}>
                             for i in &screen.instruments {
                                 <option
                                     value={&i.instrument_id}
@@ -1106,7 +1106,6 @@ fn Contact<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                     <label class={Field}>
                         <span class={Label}>{t.page_contact_name()}</span>
                         <input
-                            class={Input}
                             type="text"
                             name={f.contact_name}
                             value={attempt.map_or("", |a| a.name.as_str())}
@@ -1118,7 +1117,6 @@ fn Contact<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 <label class={Field}>
                     <span class={Label}>{t.page_email()}</span>
                     <input
-                        class={Input}
                         type="email"
                         name={f.shipping_email}
                         value={email}
@@ -1264,9 +1262,9 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Confirmatio
     };
     html! {
         <div class={Checkout} data-confirmation={&screen.session_id}>
-            <header class={Header}>
-                <div class={HeaderText}>
-                    <p class={Eyebrow}>{t.confirmation_eyebrow()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.confirmation_eyebrow()}</p>
                     <h1 class={PageTitle {}}>{t.confirmation_title()}</h1>
                     if copy.ready {
                         <p class={Muted}>{t.confirmation_description()}</p>

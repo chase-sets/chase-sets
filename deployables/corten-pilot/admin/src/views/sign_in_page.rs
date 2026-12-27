@@ -8,7 +8,7 @@ use platform::callout::Callout;
 use platform::{
     auth::{Kind, Membership, Method, passkey},
     buttons::{outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{HeadStack, PageTitle, PartTitle},
 };
 
 use crate::{
@@ -23,7 +23,7 @@ use crate::{
 pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen, workspace: &'a WorkspaceStart) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{t.page_sign_in()}</h1>
                 <p class={Muted}>{t.page_use_social_email_or_phone()}</p>
             </header>
@@ -93,7 +93,7 @@ fn Start<'a>(t: SignInMsg, ask: &'a Ask, workspace: &'a WorkspaceStart) -> impl 
                 <input type="hidden" name={f.sign_in_method} value={Method::Password.key()}>
                 <label class={Field}>
                     <span class={Label}>{t.page_email_or_phone()}</span>
-                    <input class={Input} type="text" name={f.sign_in_identifier} autocomplete="username" required>
+                    <input type="text" name={f.sign_in_identifier} autocomplete="username" required>
                 </label>
                 <button type="submit" class={primary()}>{t.page_continue()}</button>
             </form>
@@ -142,7 +142,7 @@ fn Challenge<'a>(
                     <input type="hidden" name={f.email} value={identifier}>
                     <label class={Field}>
                         <span class={Label}>{t.page_password_2()}</span>
-                        <input class={Input} type="password" name={f.password} autocomplete="current-password" required>
+                        <input type="password" name={f.password} autocomplete="current-password" required>
                     </label>
                     <button type="submit" class={primary()}>{t.page_sign_in_2()}</button>
                 </form>
@@ -170,7 +170,6 @@ fn Challenge<'a>(
                         <label class={Field}>
                             <span class={Label}>{t.page_phone_code_2()}</span>
                             <input
-                                class={Input}
                                 type="text"
                                 name={f.code}
                                 autocomplete="one-time-code"
@@ -225,7 +224,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
     let f = SelectForm::FIELDS;
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{t.select_choose_account()}</h1>
                 <p class={Muted}>{t.select_this_user_can_act_for_more()}</p>
             </header>
@@ -233,6 +232,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                 <div class={Callout::DANGER} role="alert"><p>{error}</p></div>
             }
             for membership in memberships {
+                let named = format!("account-{}", membership.account_id);
                 <form
                     class={(Card, Form)}
                     method="post"
@@ -240,10 +240,10 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                 >
                     <input type="hidden" name={f.account_id} value={&membership.account_id}>
                     <div class={Tight}>
-                        <h2 class={PartTitle {}}>{&membership.account_name}</h2>
+                        <h2 class={PartTitle {}} id={&named}>{&membership.account_name}</h2>
                         <p class={Muted}>{t.select_role(&membership.role_label)}</p>
                     </div>
-                    <button type="submit" class={outline()}>{t.select_continue()}</button>
+                    <button type="submit" class={outline()} aria-describedby={&named}>{t.select_continue()}</button>
                 </form>
             }
         </div>
@@ -255,7 +255,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
 pub fn MagicLinkFailed<'a>(t: SignInMsg, title: &'a str, description: &'a str, again: &'a url::SignIn) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </header>

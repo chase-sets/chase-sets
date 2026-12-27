@@ -211,7 +211,7 @@ fn AttentionCoverage<'a>(t: Cat, query: &'a ScopeQuery, queue: &'a AttentionQueu
             if paged.is_some() {
                 <p class={CoverageLinks}>
                     <a
-                        class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                         href={&all}
                         data-attention-page="summary"
                     >
@@ -259,7 +259,7 @@ fn KindLine<'a>(t: Cat, query: &'a ScopeQuery, k: AttentionKind, coverage: &'a K
     let next = coverage.next_offset.map(|offset| page_href(query, Some(k), offset));
     // A zero-length window belongs to a kind another page is not showing; its link opens that kind.
     let opens = coverage.limit == 0;
-    let link = Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm };
+    let link = Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm };
     html! {
         <span class={KindRow} data-attention-coverage-kind={k.as_str()}>
             if let Some(label) = &label {

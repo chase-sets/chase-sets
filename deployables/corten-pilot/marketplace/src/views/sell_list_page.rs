@@ -18,7 +18,7 @@ use corten::{
 use platform::{
     buttons::{ghost, outline, primary},
     callout::{Callout, CalloutBeside},
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -215,10 +215,10 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a Sell
     let sign_in = crate::app::sign_in_back_to(&back).map(|u| u.to_string()).unwrap_or_default();
     let continue_label = if screen.account { t.page_continue_to_seller_checkout() } else { t.page_create_account_to_continue() };
     html! {
-        <header class={Header}>
-            <div class={Heading}>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
                 if desk {
-                    <p class={Eyebrow}>{t.page_seller_desk()}</p>
+                    <p class={Eyebrow {}}>{t.page_seller_desk()}</p>
                 }
                 <h1 class={PageTitle {}}>{if desk { t.page_offers_and_sell_list() } else { t.page_sell_list() }}</h1>
                 <p class={Muted}>{t.page_simple_review_description()}</p>

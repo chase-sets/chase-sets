@@ -2,7 +2,8 @@
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
+    numeric_value::NumericValue,
     surface::{Elevation, Surface},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -28,9 +29,11 @@ fn shown(p: Pilot, cents: i64) -> String {
 #[component(css = super::money_page::MoneyPage)]
 pub fn WithdrawPage<'a>(p: Pilot, clock: Clock, screen: &'a WithdrawScreen) -> impl Render {
     html! {
-        <header class={Header}>
-            <h1 class={PageTitle {}}>{p.withdraw_title()}</h1>
-            <a class={outline()} href={url::Money::default()}>{p.add_funds_back_money()}</a>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Money::default().href()} label={p.add_funds_back_money()} />
+                <h1 class={PageTitle {}}>{p.withdraw_title()}</h1>
+            </div>
         </header>
         <div class={Narrow}>
             if let Some(said) = &screen.said {
@@ -147,7 +150,7 @@ fn Payment<'a>(p: Pilot, clock: Clock, row: &'a LotRow) -> impl Render {
                 ] {
                     <div>
                         <dt>{label}</dt>
-                        <dd>{dollars(p, amount)}</dd>
+                        <dd><NumericValue value={&dollars(p, amount)} /></dd>
                     </div>
                 }
             </dl>
@@ -178,7 +181,7 @@ fn Status<'a>(p: Pilot, refund: &'a Refund) -> impl Render {
     html! {
         <p class={Lead} data-refund={&refund.id}>
             <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{says}</span>
-            if matches!(refund.stage, Stage::InProgress | Stage::Submitted) { <span>{amount}</span> }
+            if matches!(refund.stage, Stage::InProgress | Stage::Submitted) { <NumericValue value={&amount} /> }
         </p>
     }
 }

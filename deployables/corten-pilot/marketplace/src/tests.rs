@@ -5822,7 +5822,9 @@ async fn an_empty_cart_offers_to_keep_shopping() {
     assert!(page.contains("Know your total before you pay"), "{page}");
     assert!(!page.contains("Review your items"), "nothing to review yet: {page}");
     assert!(
-        html.contains(r#"class="empty-state__empty-state" aria-label="Your buy cart is empty" data-state="empty"#),
+        html.contains(
+            r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">Your buy cart is empty</p>"#
+        ),
         "the empty cart keeps the focused empty-state treatment: {html}"
     );
     assert!(html.contains(r#"href="http://localhost:7753/search">Keep shopping<"#), "{html}");
@@ -10146,7 +10148,7 @@ async fn a_set_page_shows_the_set_and_its_cards_and_links_to_all_of_them() {
     assert!(search_reads(&pilot).is_empty(), "the set's read has its items");
 
     let (_, _, html) = pilot.send(get("/sets/empty-set", None)).await;
-    assert!(html.contains(">No cards yet</h2>") && html.contains(r#"href="/search">Browse marketplace</a>"#), "{html}");
+    assert!(html.contains(">No cards yet</p>") && html.contains(r#"href="/search">Browse marketplace</a>"#), "{html}");
 }
 
 #[tokio::test]
@@ -12183,7 +12185,10 @@ async fn the_buyers_shipments_are_cards_with_tracking_or_their_reference() {
     assert!(shown.contains("Shipments Follow each package from packing to delivery."), "{shown}");
     assert!(shown.contains("Shipment shp_done Delivered From Chase Sets 2 items Tracking 1ZDONE Open shipment"), "{shown}");
     assert!(shown.contains("Shipment SHP-TEE49CFY Not packed yet From Chase Sets 2 items Open shipment"), "{shown}");
-    assert!(html.contains(r#"href="/account/shipments/shp_done">Open shipment</a>"#), "{html}");
+    assert!(
+        html.contains(r#"href="/account/shipments/shp_done" aria-describedby="shipment-card-shp_done">Open shipment</a>"#),
+        "{html}"
+    );
     let paths: Vec<_> = shipment_calls(&pilot).into_iter().map(|c| c.path).collect();
     assert_eq!(paths, [format!("{BUYER_SHIPMENTS}?limit=100&offset=0")], "the first 100, as marketplace reads them");
     // A data client gets the list.
@@ -12208,7 +12213,7 @@ async fn a_buyers_shipment_says_where_it_is_and_only_what_helps_them_receive_it(
     assert!(shown.contains("1 × Twilight Masquerade Elite Trainer Box Sealed Elite Trainer Box"), "{shown}");
     assert!(shown.contains("1 × Charizard Raw Near Mint"), "{shown}");
     assert!(!html.contains("data-many"), "one of each is not marked: {html}");
-    assert!(html.contains(r#"href="/account/shipments">Back to shipments</a>"#), "{html}");
+    assert_eq!(hrefs(&html, "Back to shipments"), ["/account/shipments"], "{html}");
     // The label and what the seller paid for it are the seller's.
     for seller_only in ["Print packing slip", "Label", "Postage", "$5.99", "lbl_1", "Other actions", "Problems", "Ship to"] {
         assert!(!shown.contains(seller_only), "a buyer sees no {seller_only}: {shown}");
@@ -12234,7 +12239,7 @@ async fn a_sale_shipment_folds_its_label_history_and_a_delivered_one_offers_no_a
         html.contains(r#"href="/account/sales/shipments/packing-slips?shipmentIds=shp_done&amp;format=letter" target="_blank""#),
         "{html}"
     );
-    assert!(html.contains(r#"href="/account/sales/shipments">Back to shipments</a>"#), "the command center: {html}");
+    assert_eq!(hrefs(&html, "Back to shipments"), ["/account/sales/shipments"], "the command center: {html}");
     // What the seller reads: the label and its refund in words, what the order needs, the problem.
     assert!(shown.contains("We couldn’t buy this label No rate for this package."), "{shown}");
     assert!(shown.contains("Label refund We asked the carrier to refund this label. Reference rfd_9"), "{shown}");
@@ -12561,6 +12566,27 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert!(answer.contains("Already recorded: 1"), "{answer}");
     }
+    // The form is folded until it is wanted. A refused file is answered in it, so it comes back open.
+    let form = |html: &str| {
+        let form = html.find(r#"enctype="multipart/form-data""#).expect("the upload form");
+        html[html[..form].rfind("<details").expect("its fold")..form].to_owned()
+    };
+    assert!(!form(&page).split('>').next().unwrap().contains(" open"), "{page}");
+    let empty = post_multipart(uri, "history_seller", &[("attempt", &new_attempt())], &[("file", "orders.csv", "text/csv", b"")]);
+    let (status, _, refused) = pilot.send(empty).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let form = form(&refused);
+    assert!(form.split('>').next().unwrap().contains(" open") && form.contains("Check the CSV headings"), "{form}");
+    // The page puts the focus on why. A patch puts it on the field that is wrong, which says why.
+    assert!(form.contains(r#"role="alert" tabindex="-1" autofocus"#), "{form}");
+    let mut empty =
+        post_multipart(uri, "history_seller", &[("attempt", &new_attempt())], &[("file", "orders.csv", "text/csv", b"")]);
+    empty.headers_mut().insert("corten", "action".parse().unwrap());
+    let (_, _, patched) = pilot.send(empty).await;
+    let field = &patched[patched.find(r#"type="file""#).expect("the file field")..];
+    let field = field.split('>').next().unwrap();
+    assert!(field.contains(r#"aria-invalid="true""#) && field.contains("aria-describedby="), "{patched}");
+    assert!(!page.contains("aria-invalid"), "{page}");
     assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
 }
 
@@ -13028,7 +13054,10 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     assert!(!html.contains("brand-new-action"), "{html}");
     assert!(html.contains(r#"<select"#) && html.contains(r#"name="exception_type""#), "a problem's type: {html}");
     assert!(html.contains(r#"<option value="carrier-delay" selected>"#), "{html}");
-    assert!(html.contains(r#"href="/account/sales/shipments/shp_rtd">Open shipment</a>"#), "{html}");
+    assert!(
+        html.contains(r#"href="/account/sales/shipments/shp_rtd" aria-describedby="shipment-title-shp_rtd">Open shipment</a>"#),
+        "{html}"
+    );
     assert!(center_writes(&pilot).is_empty(), "drawing the page sends nothing");
 
     let (status, _, html) = pilot.send(get("/account/sales/shipments", Some("channel_quiet"))).await;
@@ -13429,7 +13458,7 @@ async fn the_packing_page_shows_the_lock_progress_lines_and_finish_only_once_eve
     let (status, _, html) = pilot.send(get("/account/sales/shipments/shp_pack/packing", Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Seller Pack shipment Order ORD-D116ACF7 for Collector Zero."), "{shown}");
+    assert!(shown.contains("Back to shipments Pack shipment Order ORD-D116ACF7 for Collector Zero."), "{shown}");
     assert!(shown.contains("Order changes are locked Started Oct 24, 2026, 3:00 PM UTC."), "{shown}");
     assert!(shown.contains("2 of 3 items packed 67%"), "{shown}");
     assert!(shown.contains("Charizard Raw Near Mint ×2 1 of 2 packed"), "{shown}");
@@ -13451,7 +13480,7 @@ async fn the_packing_page_shows_the_lock_progress_lines_and_finish_only_once_eve
     assert!(html.contains(r#"<span id="ship-to" hidden>Collector Zero"#), "{html}");
     assert!(html.contains(r#"ui.copy_button.copy($t,"ship-to""#), "{html}");
     // The command center.
-    assert!(html.contains(r#"href="/account/sales/shipments">Back to shipments</a>"#), "{html}");
+    assert_eq!(hrefs(&html, "Back to shipments"), ["/account/sales/shipments"], "{html}");
 
     let (_, _, html) = pilot.send(get("/account/sales/shipments/shp_full/packing", Some("shipper"))).await;
     let shown = text(&html);
@@ -14471,7 +14500,7 @@ async fn a_session_shows_its_details_and_offers_only_what_auth_would_do() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("Sign-in details One browser or device you signed in on."), "{shown}");
-    assert!(html.contains(r#"href="/account/sessions">All sign-ins</a>"#), "the way back to the list: {html}");
+    assert_eq!(hrefs(&html, "All sign-ins"), ["/account/sessions"], "the way back to the list: {html}");
     assert!(html.contains(r#"action="/account/sessions/ses_one/switch""#), "{html}");
     assert!(
         html.contains(r#"<option value="acc_two">"#) && !html.contains(r#"<option value="acc_seller">"#),
@@ -14855,7 +14884,8 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     let (status, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_one"), Some("buyer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(html.contains(r#"<a href="/account/agents">Connected agents</a>"#), "{html}");
+    let mut links = html.split(r#"href="/account/agents""#).skip(1).filter_map(|rest| rest.split_once("</a>"));
+    assert!(links.any(|(link, _)| link.ends_with("Back to connected agents")), "{html}");
     assert!(!shown.contains("interrupted cleanup"), "nothing has happened to it yet: {shown}");
     assert!(shown.contains("Catalog Read catalog - Find catalog items"), "{shown}");
     assert!(shown.contains("Orders Read orders - Read order and purchase history"), "{shown}");
@@ -15219,11 +15249,11 @@ async fn the_addresses_page_shows_each_address_with_its_actions() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(
-        shown.contains("Account Shipping addresses Save where you want orders sent, then choose one at checkout."),
+        shown.contains("Back to account Shipping addresses Save where you want orders sent, then choose one at checkout."),
         "{shown}"
     );
     assert!(shown.contains("Home Default Synthetic Collector 1 Test Way Austin, TX 78701 United States"), "{shown}");
-    assert!(html.contains(r#"href="/account">Back to account</a>"#), "the pilot's account page: {html}");
+    assert_eq!(hrefs(&html, "Back to account"), ["/account"], "the pilot's account page: {html}");
     assert!(html.contains(r#"action="/account/shipping-addresses/adr_work/default""#), "Work may be made the default");
     assert!(!html.contains(r#"action="/account/shipping-addresses/adr_home/default""#), "Home is the default already");
     assert!(html.contains(r#"action="/account/shipping-addresses/adr_home/archive""#), "{html}");
@@ -18369,7 +18399,7 @@ async fn a_match_from_inventory_lists_the_item_at_the_offers_price_and_has_no_li
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for words in [
-        "Offer from a buyer Pikachu List this item first, then you can accept or decline the offer.",
+        "Back to offer matches Pikachu List this item first, then you can accept or decline the offer.",
         "The offer Open From your stock $17.75 each",
         "Quantity requested 2 Available to sell 3 List it to fill this offer",
     ] {
@@ -18417,7 +18447,7 @@ async fn an_offer_matchs_page_shows_its_terms_and_an_unknown_one_is_not_found() 
     assert_eq!(post_write_outcomes(), [("read_data", "none", "fresh", String::new())]);
     let page = text(&html);
     for words in [
-        "Offer from a buyer Pikachu",
+        "Back to offer matches Pikachu A buyer wants to buy this from you.",
         "Open You have enough $17.75 each $2.24 below your price (88.79%)",
         "Buyer Collector Zero",
         "What you would be paid Offer price $17.75 each Sales fee $1.30 You get, each $16.45 After sales fees, before shipping and order protection. Fees checked ",
@@ -19544,8 +19574,12 @@ async fn an_empty_inventory_list_uses_the_shared_empty_state_surface() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("stock_empty"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains(r#"class="empty-state__empty-state""#), "{html}");
-    assert!(html.contains(r#"aria-label="Nothing in stock yet" data-state="empty""#), "{html}");
+    assert!(
+        html.contains(
+            r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">Nothing in stock yet</p>"#
+        ),
+        "{html}"
+    );
     assert!(html.contains("Add what you have in stock, then list it for sale."), "{html}");
     // With nothing to show, the form is what the page is for.
     let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
@@ -19954,6 +19988,7 @@ async fn the_item_page_shows_its_holds_and_ledger_and_data_clients_get_the_scree
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(STOCK_ITEM, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(hrefs(&html, "Back to inventory"), ["/account/inventory"]);
     let page = text(&html);
     for shown in [
         "Charizard",
@@ -19976,7 +20011,7 @@ async fn the_item_page_shows_its_holds_and_ledger_and_data_clients_get_the_scree
         assert!(!page.contains(raw), "no code or fixed API text: {raw}: {page}");
     }
     assert!(html.contains(r#"surface__elevated" data-elevation-role="entity">"#), "{html}");
-    assert_eq!(html.matches(r#"surface__tinted" data-elevation-role="furniture">"#).count(), 3, "the three holds");
+    assert_eq!(html.matches(r#"surface__outlined" data-elevation-role="entity">"#).count(), 3, "the three holds");
     // The three forms are behind the shared fold, as every other form on the stock pages is.
     assert_eq!(html.matches(r#"<details class="fold__fold">"#).count(), 3, "{html}");
     assert!(html.contains(r#"action="/account/inventory/items/inv_1/holds/hld_manual/release""#), "{html}");
@@ -21145,7 +21180,9 @@ async fn an_empty_recommendations_list_uses_the_shared_empty_state_surface() {
     let (status, _, html) = pilot.send(get(RECS_SCREEN, Some("pricer_empty"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains(r#"class="empty-state__empty-state" aria-label="No recommendations" data-state="empty""#),
+        html.contains(
+            r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">No recommendations</p>"#
+        ),
         "the empty recommendations state uses the shared surface: {html}"
     );
     assert!(text(&html).contains("Suggestions show up here once similar items are listed, offered on or sold."), "{html}");
@@ -22573,7 +22610,7 @@ async fn the_checkout_shows_the_session_payments_quote_the_wallet_and_the_saved_
         "Payments' quote, not one the page makes: {page}"
     );
     // Before a payment starts, the way back is to the cart.
-    let head = html.split(r#"class="checkout-page__header""#).nth(1).unwrap().split("</header>").next().unwrap();
+    let head = html.split(r#"class="page-title__head-row""#).nth(1).unwrap().split("</header>").next().unwrap();
     assert!(head.contains("Back to buy cart") && !head.contains("Go to purchases"), "{head}");
     assert!(
         html.contains(r#"data-total><span class="numeric-value__amount">$638.83</span></dd>"#),
@@ -22815,7 +22852,7 @@ async fn pay_now_confirms_what_was_reviewed_and_the_page_shows_the_payment() {
     assert!(html.contains(r#"href="/account/payments/pay_1""#), "the pilot's payment page: {html}");
     assert!(!html.contains(r#"value="confirm-checkout""#), "{html}");
     // The cart no longer leads anywhere useful: the header goes to the account's purchases.
-    let head = html.split(r#"class="checkout-page__header""#).nth(1).unwrap().split("</header>").next().unwrap();
+    let head = html.split(r#"class="page-title__head-row""#).nth(1).unwrap().split("</header>").next().unwrap();
     assert_eq!(hrefs(head, "Go to purchases"), ["/account/purchases"], "{head}");
     assert!(!head.contains("Back to buy cart"), "{head}");
 }
@@ -23547,7 +23584,7 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(elsewhere.contains("trusted-types corten;") || elsewhere.ends_with("trusted-types corten"), "{elsewhere}");
     assert!(headers["permissions-policy"].to_str().unwrap().contains("payment=()"), "elsewhere payment is denied");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Complete your payment Your order is waiting for payment."), "{page}");
+    assert!(page.contains("Back to purchases Complete your payment Your order is waiting for payment."), "{page}");
     assert!(!page.contains("Payment pay_1"), "the payment's id is the system's, not the buyer's: {page}");
     assert!(page.contains("Pay by Oct 25, 2099, 3:10 PM UTC to keep this order."), "Ordering's deadline: {page}");
     // The total and the fee in it, then how it is paid.
@@ -23767,7 +23804,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Choose how to pay"), "{page}");
+    assert!(page.contains("Back to purchases Choose how to pay"), "{page}");
     assert!(page.contains("This payment covers 1 purchase."), "{page}");
     // The summary: what the total due is made of, and what of it the wallet pays.
     for shown in [
@@ -30730,7 +30767,7 @@ async fn an_empty_import_list_uses_the_shared_empty_state_surface() {
     let (status, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("batches_empty"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(
-        html.contains(r#"class="empty-state__empty-state" aria-label="No imports yet" data-state="empty""#),
+        html.contains(r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">No imports yet</p>"#),
         "the empty imports state uses the shared surface: {html}"
     );
     assert!(text(&html).contains("Upload a CSV and check it before anything is added to your stock."), "{html}");
@@ -31315,7 +31352,7 @@ async fn an_offers_page_shows_its_overview_and_the_changes_its_status_allows() {
     let (status, _, html) = pilot.send(get("/account/offers/submitted/off_open", Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Pikachu Jungle 60/64 Back to your offers"), "{shown}");
+    assert!(shown.contains("Back to your offers Pikachu Jungle 60/64"), "{shown}");
     assert!(
         shown.contains(
             "Open to sellers Any seller with this item can accept it. You pay only if a seller accepts and you complete checkout. Pause Withdraw"
@@ -31407,7 +31444,7 @@ async fn an_offer_whose_read_has_not_caught_up_says_it_is_preparing_and_reads_ag
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(post_write_outcomes(), [("read_pending", "refreshable-catching-up", "fresh-write-read-transient", String::new())]);
     let shown = text(&html);
-    assert!(shown.contains("Saving your offer Back to your offers Your offer was sent."), "{shown}");
+    assert!(shown.contains("Back to your offers Saving your offer Your offer was sent."), "{shown}");
     assert!(shown.contains("Check again"), "{shown}");
     assert!(html.contains(r#"data-corten-read-again="2""#), "{html}");
     assert!(html.contains(&format!(r#"href="{}""#, to.replace('&', "&amp;"))), "Refresh keeps the receipt: {html}");
@@ -32789,11 +32826,7 @@ async fn a_connections_publication_shows_its_settings_blocked_listings_and_mappi
     let (status, _, html) = pilot.send(get(PUBLICATION, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let words = text(&html);
-    assert!(
-        words.contains("Sales Channels TCGplayer Prices and quantities on this channel follow")
-            && words.contains("Back to channel sync"),
-        "{words}"
-    );
+    assert!(words.contains("Back to channel sync TCGplayer Prices and quantities on this channel follow"), "{words}");
     assert!(
         html.contains(r#"name="titlePrefix" value="[CS] ""#) && html.contains(r#"name="publishQuantityCap" value="5""#),
         "{html}"
@@ -32987,7 +33020,7 @@ async fn syncing_a_channel_starts_with_one_choice_that_says_what_it_does() {
     // A channel Chase Sets cannot update says so instead of offering it.
     let (_, _, html) = pilot.send(get(&at("conn_later"), Some("channeler"))).await;
     let words = text(&html);
-    assert!(words.contains("Sales Channels eBay") && words.contains("Syncing to eBay is not available yet"), "{words}");
+    assert!(words.contains("Back to channel sync eBay") && words.contains("Syncing to eBay is not available yet"), "{words}");
     assert!(
         !words.contains("on this channel follow") && !words.contains("Start syncing") && !words.contains("Message buyers"),
         "{words}"
@@ -33100,7 +33133,9 @@ async fn channels_lists_the_connections_by_status_and_page_and_shows_a_connectio
     assert!(
         text(&html).contains("No channel connections")
             && html.contains(r#"href="/account/channels?status=paused" aria-current="page""#)
-            && html.contains(r#"class="empty-state__empty-state" aria-label="No channel connections" data-state="empty""#),
+            && html.contains(
+                r#"class="empty-state__empty-state" data-state="empty"><p class="empty-state__title">No channel connections</p>"#
+            ),
         "{html}"
     );
     let (status, _, html) = pilot.send(get("/account/channels?status=disconnected", Some("channeler"))).await;
@@ -34298,6 +34333,7 @@ async fn new_ebay_listings_are_one_button_away_and_say_what_holds_the_rest_back(
     let path = "/account/channels/ebay/conn_active/new-listings";
     let (status, _, html) = pilot.send(get(path, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(hrefs(&html, "Back to eBay connection"), ["/account/channels/ebay?connectionId=conn_active"]);
     let words = text(&html);
     for expected in [
         "List all 140 cards on eBay",
@@ -34385,6 +34421,7 @@ async fn ebay_listing_matches_show_background_progress_and_only_poll_with_get() 
     let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Checked 128 of 245 inventory items") && html.contains("Refresh progress"), "{html}");
+    assert_eq!(hrefs(&html, "Back to eBay connection"), ["/account/channels/ebay?connectionId=ebay_checking"]);
     assert!(html.contains(r#"method="get""#) && html.contains("data-patch"));
     assert!(!html.contains("No listings were available") && !html.contains("Check for existing eBay listings"));
     let mut poll = get(path, Some("channeler"));
@@ -34661,7 +34698,7 @@ async fn ebay_seller_setup_picks_policies_and_location_pairs_and_activates_the_c
 async fn ebay_seller_setup_creates_the_ebay_location_a_seller_does_not_have() {
     let pilot = Pilot::new().await;
     let at = |id: &str| format!("{EBAY_SCREEN}?connectionId={id}");
-    let storage_select = r#"<select class="channels-page__control" name="storageLocationId">"#;
+    let storage_select = r#"<select name="storageLocationId">"#;
 
     // One storage location and nothing on eBay: nothing to choose, and what will be made is said first.
     let (status, _, html) = pilot.send(get(&at("ebay_create"), Some("channel_solo"))).await;
@@ -34670,10 +34707,7 @@ async fn ebay_seller_setup_creates_the_ebay_location_a_seller_does_not_have() {
     assert!(words.contains("Chase Sets will create your eBay location from: Main shelf (78701, US)"), "{words}");
     assert!(words.contains("does not send eBay the street address"), "{words}");
     assert!(html.contains(r#"<input type="hidden" name="storageLocationId" value="loc_main">"#), "{html}");
-    assert!(
-        !html.contains("<select class=\"channels-page__control\" name=\"storageLocationId\"")
-            && !html.contains(r#"value="add-pair""#)
-    );
+    assert!(!html.contains("<select name=\"storageLocationId\"") && !html.contains(r#"value="add-pair""#));
     assert!(!html.contains(r#"name="merchantLocationKey""#), "{html}");
 
     // Saving that form asks Channels for the location.
@@ -36093,7 +36127,7 @@ async fn a_guests_started_payment_continues_on_the_guest_payment_page() {
     assert!(html.contains(r#"href="/checkout/payments/pay_1""#), "{html}");
     assert!(!html.contains(r#"href="/account/payments/pay_1""#), "{html}");
     // A guest has no purchases page, and the cart no longer holds the order: the header has neither.
-    let head = html.split(r#"class="checkout-page__header""#).nth(1).unwrap().split("</header>").next().unwrap();
+    let head = html.split(r#"class="page-title__head-row""#).nth(1).unwrap().split("</header>").next().unwrap();
     assert!(!head.contains("<a "), "{head}");
 }
 
@@ -36365,9 +36399,8 @@ async fn the_offline_page_is_the_same_for_everyone() {
     assert!(headers[header::CACHE_CONTROL].to_str().unwrap().starts_with("public, max-age=0"), "{headers:?}");
     assert!(page.contains("<title>Offline | Chase Sets</title>"), "{page}");
     assert!(page.contains("You are offline"), "{page}");
-    assert!(page.contains("Marketplace records stay protected"), "{page}");
     // Try again loads the address asked for, with or without a script.
-    assert!(page.contains(r#"href="">Try again</a>"#), "{page}");
+    assert!(page.contains(r#"href="" data-reload>Try again</a>"#), "{page}");
     assert!(page.contains(r#"<link rel="manifest" href="/manifest.webmanifest">"#), "{page}");
     // A signed-in member's request draws no nav and asks nothing of the API.
     let before = pilot.stand.calls.lock().unwrap().len();
@@ -39263,7 +39296,8 @@ async fn a_commit_or_fix_to_a_connector_check_is_not_sent() {
     assert!(!import_calls(&pilot).iter().any(|c| c.method == Method::POST), "neither is sent");
 }
 
-/// What removes access or a record is the last of its card's actions, marked as that, and asks first.
+/// What removes access or a record is the last of its card's actions and asks first. The button that asks
+/// is outlined: only the one that answers is red.
 #[tokio::test]
 async fn what_removes_something_is_the_last_of_its_cards_actions_and_asks_first() {
     let pilot = Pilot::new().await;
@@ -39280,17 +39314,11 @@ async fn what_removes_something_is_the_last_of_its_cards_actions_and_asks_first(
         let opens = format!(r#"command="show-modal" commandfor="{dialog}""#);
         let at = html.find(&opens).unwrap_or_else(|| panic!("{path} {opens}: {html}"));
         let button = &html[html[..at].rfind("<button").unwrap()..at];
-        assert!(button.contains("account-header__removes"), "{path}: marked as what removes: {button}");
+        assert!(button.contains("button__outline"), "{path}: opening a question undoes nothing: {button}");
         let earlier = html.find(before).unwrap_or_else(|| panic!("{path} {before}: {html}"));
         assert!(earlier < at, "{path}: {before} comes before what removes");
-        assert!(html.contains(&format!(r#"<dialog id="{dialog}""#)), "{path}: it asks first: {html}");
-    }
-    // Replacing a key takes nothing away for good, so it is not marked; revoking it is.
-    let (_, _, html) = pilot.send(get(SECURITY, Some("guard"))).await;
-    for (dialog, removes) in [("replace-key-dialog-key_live", false), ("revoke-key-dialog-key_live", true)] {
-        let opens = format!(r#"command="show-modal" commandfor="{dialog}""#);
-        let at = html.find(&opens).unwrap_or_else(|| panic!("{opens}: {html}"));
-        let button = &html[html[..at].rfind("<button").unwrap()..at];
-        assert_eq!(button.contains("account-header__removes"), removes, "{dialog}: {button}");
+        let asked = html.find(&format!(r#"<dialog id="{dialog}""#)).unwrap_or_else(|| panic!("{path}: it asks first: {html}"));
+        let question = &html[asked..asked + html[asked..].find("</dialog>").unwrap()];
+        assert!(question.contains("button__destructive"), "{path}: the answer is red: {question}");
     }
 }

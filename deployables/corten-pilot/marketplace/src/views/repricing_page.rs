@@ -15,11 +15,13 @@ use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    fold::Fold,
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         visually_hidden::VisuallyHidden,
     },
@@ -271,10 +273,12 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a Re
     let health = url::PricingHealth::default();
     let recommendations = url::Recommendations::default().href();
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.list_eyebrow()}</p>
-            <h1 class={PageTitle {}}>{t.list_caption()}</h1>
-            <p class={Muted}>{t.list_description()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.list_eyebrow()}</p>
+                <h1 class={PageTitle {}}>{t.list_caption()}</h1>
+                <p class={Muted}>{t.list_description()}</p>
+            </div>
             <nav class={Row} aria-label={p.repricing_pages()}>
                 <a class={outline()} href={url::Desk}>{p.repricing_desk()}</a>
                 <a class={outline()} href={&health}>{t.pricing_health()}</a>
@@ -428,9 +432,10 @@ fn PoliciesPart<'a>(t: RepricingMsg, screen: &'a RepricingScreen) -> impl Render
                     <p>{t.shared_catching_up_description()}</p>
                 </div>
             } else if rows.is_empty() {
-                <div class={(Card, Empty)} data-repricing-policies-empty="true">
-                    <p class={Strong}>{t.list_empty_title()}</p>
-                    <p class={Muted}>{t.list_empty_description()}</p>
+                <div data-repricing-policies-empty="true">
+                    <EmptyState title={t.list_empty_title()}>
+                        <p>{t.list_empty_description()}</p>
+                    </EmptyState>
                 </div>
             } else {
                 <table class={Table} data-repricing-policies="true">
@@ -521,10 +526,9 @@ fn DryRunsPart<'a>(t: RepricingMsg, clock: Clock, runs: &'a [RepricingDryRun]) -
         <section class={Section} aria-labelledby="repricing-runs-title">
             <h2 id="repricing-runs-title" class={PartTitle {}}>{t.list_dry_runs_title()}</h2>
             if runs.is_empty() {
-                <div class={(Card, Empty)}>
-                    <p class={Strong}>{t.list_dry_runs_empty_title()}</p>
-                    <p class={Muted}>{t.list_dry_runs_empty_description()}</p>
-                </div>
+                <EmptyState title={t.list_dry_runs_empty_title()}>
+                    <p>{t.list_dry_runs_empty_description()}</p>
+                </EmptyState>
             } else {
                 <table class={Table} data-repricing-dry-runs="true">
                     <caption class={VisuallyHidden {}}>{t.list_dry_runs_caption()}</caption>
@@ -808,7 +812,6 @@ pub fn PresetFields<'a>(
             <label class={Field}>
                 <span class={Label}>{t.editor_name()}</span>
                 <input
-                    class={Input}
                     type="text"
                     name={names.name}
                     value={&e.name}
@@ -818,7 +821,7 @@ pub fn PresetFields<'a>(
             </label>
             <label class={Field}>
                 <span class={Label}>{t.editor_strategy()}</span>
-                <select class={Input} name={names.preset}>
+                <select name={names.preset}>
                     for preset in Preset::offered(facts) {
                         <option value={preset.key()} selected={preset == e.preset}>{preset.title(t)}</option>
                     }
@@ -828,7 +831,6 @@ pub fn PresetFields<'a>(
             <label class={Field}>
                 <span class={Label}>{knob_label}</span>
                 <input
-                    class={Input}
                     type="number"
                     inputmode="numeric"
                     name={names.knob}
@@ -842,7 +844,6 @@ pub fn PresetFields<'a>(
                 <label class={Field}>
                     <span class={Label}>{t.editor_age()}</span>
                     <input
-                        class={Input}
                         type="number"
                         inputmode="numeric"
                         name={names.age}
@@ -857,7 +858,6 @@ pub fn PresetFields<'a>(
                 <label class={Field}>
                     <span class={Label}>{t.editor_currency()}</span>
                     <input
-                        class={Input}
                         type="text"
                         name={names.currency}
                         value={&e.currency}
@@ -870,7 +870,7 @@ pub fn PresetFields<'a>(
             } else {
                 <label class={Field}>
                     <span class={Label}>{t.editor_currency()}</span>
-                    <select class={Input} name={names.currency}>
+                    <select name={names.currency}>
                         <option value="" selected={e.currency.is_empty()}>{t.editor_choose()}</option>
                         // A currency no listing prices in stays chosen, so the next post keeps it.
                         if !e.currency.is_empty() && !codes.contains(&e.currency) {
@@ -884,7 +884,7 @@ pub fn PresetFields<'a>(
             }
             <label class={Field}>
                 <span class={Label}>{t.editor_floor()}</span>
-                <select class={Input} name={names.floor}>
+                <select name={names.floor}>
                     <option value="absolute" selected={!cost}>{t.editor_floor_absolute()}</option>
                     <option value="cost-basis-plus-margin" selected={cost}>{t.editor_floor_cost()}</option>
                 </select>
@@ -892,12 +892,11 @@ pub fn PresetFields<'a>(
             if cost {
                 <label class={Field}>
                     <span class={Label}>{t.editor_floor_margin()}</span>
-                    <input class={Input} type="number" inputmode="decimal" name={names.margin} value={&margin} step="any">
+                    <input type="number" inputmode="decimal" name={names.margin} value={&margin} step="any">
                 </label>
                 <label class={Field}>
                     <span class={Label}>{t.editor_floor_fallback()}</span>
                     <input
-                        class={Input}
                         type="text"
                         inputmode="decimal"
                         name={names.fallback}
@@ -910,7 +909,6 @@ pub fn PresetFields<'a>(
                 <label class={Field}>
                     <span class={Label}>{t.editor_floor_amount()}</span>
                     <input
-                        class={Input}
                         type="text"
                         inputmode="decimal"
                         name={names.amount}
@@ -921,7 +919,7 @@ pub fn PresetFields<'a>(
             }
             <label class={Field}>
                 <span class={Label}>{t.editor_scope()}</span>
-                <select class={Input} name={names.scope}>
+                <select name={names.scope}>
                     <option value="all-listings" selected={scope_kind == "all-listings"}>{t.editor_scope_all()}</option>
                     <option value="catalog-filter" selected={scope_kind == "catalog-filter"}>
                         {t.editor_scope_categories()}
@@ -959,7 +957,7 @@ pub fn PresetFields<'a>(
             if scope_kind == "listing-set" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_scope_listing_ids()}</span>
-                    <input class={Input} type="text" name={names.listings} value={&listings} autocomplete="off">
+                    <input type="text" name={names.listings} value={&listings} autocomplete="off">
                 </label>
             }
         </fieldset>
@@ -1446,12 +1444,9 @@ fn price(t: RepricingMsg, trace: &RepricingTrace, currency: Option<&str>) -> Str
 #[component(css = RepricingPage)]
 pub fn RepricingPolicyCatchingUp(t: RepricingMsg, refresh: String) -> impl Render {
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.detail_eyebrow()}</p>
+        <header class={(HeadStack {}, Header)}>
+            <BackLink href={&url::Repricing::default().href()} label={t.detail_back()} />
             <h1 class={PageTitle {}}>{t.shared_catching_up_title()}</h1>
-            <nav class={Row}>
-                <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
-            </nav>
         </header>
         <div class={Callout::INFO} role="status" data-repricing-catching-up="true">
             <p class={Strong}>{t.shared_catching_up_title()}</p>
@@ -1514,17 +1509,18 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
         (t.detail_field_updated(), updated),
     ];
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.detail_eyebrow()}</p>
-            <h1 class={PageTitle {}}>{name}</h1>
-            <p class={Row}>
-                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
-                    {label}
-                </span>
-            </p>
-            <nav class={Row} aria-label={p.repricing_policy_actions()}>
-                <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
-                if screen.manage && deletable {
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Repricing::default().href()} label={t.detail_back()} />
+                <h1 class={PageTitle {}}>{name}</h1>
+                <p class={Row}>
+                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
+                        {label}
+                    </span>
+                </p>
+            </div>
+            if screen.manage && deletable {
+                <nav class={Row} aria-label={p.repricing_policy_actions()}>
                     <a class={outline()} href={&edit}>{t.editor_revise()}</a>
                     if let Some((value, words)) = change {
                         <form class={Inline} method="post" action={&here}>
@@ -1535,9 +1531,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                     <button type="button" class={outline()} command="show-modal" commandfor={DeleteDialogId}>
                         {t.detail_delete()}
                     </button>
-                }
-            </nav>
-            if screen.manage && deletable {
+                </nav>
                 <dialog
                     id={DeleteDialogId}
                     class={Dialog}
@@ -1604,7 +1598,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
             <ol class={Rules} data-repricing-policy-rules="true">
                 for (index, rule) in policy.rules.iter().enumerate() {
                     <li class={Card}>
-                        <h3 class={Strong}>{t.body_rule(&(index + 1).to_string())}</h3>
+                        <h3 class={SubTitle {}}>{t.body_rule(&(index + 1).to_string())}</h3>
                         <dl class={Pairs}>
                             for (key, value) in rule_summary(t, p, rule, screen.categories.as_deref()) {
                                 <div>
@@ -1614,8 +1608,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                             }
                         </dl>
                         if let Some((summary, terms, error)) = shipping(index) {
-                            <details class={Shipping} open={error.is_some()}>
-                                <summary>{t.detail_shipping_title(&summary)}</summary>
+                            <Fold title={&t.detail_shipping_title(&summary).to_string()} note={None} open={error.is_some()}>
                                 <p class={Muted}>{t.detail_shipping_hint()}</p>
                                 if !terms.multiple {
                                     if let (Some(threshold), Some(below), Some(above)) = (&terms.suggested_threshold, &terms.suggested_below, &terms.suggested_above) {
@@ -1683,7 +1676,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                                                 <label class={Field}>
                                                     <span>{t.detail_shipping_threshold(&terms.currency_code)}</span>
                                                     <input
-                                                        class={Input}
                                                         name={f.threshold}
                                                         type="number"
                                                         min="0.02"
@@ -1696,7 +1688,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                                                 <label class={Field}>
                                                     <span>{t.detail_shipping_below()}</span>
                                                     <input
-                                                        class={Input}
                                                         name={f.cost_below}
                                                         type="number"
                                                         step="0.01"
@@ -1708,7 +1699,6 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                                                 <label class={Field}>
                                                     <span>{t.detail_shipping_above()}</span>
                                                     <input
-                                                        class={Input}
                                                         name={f.cost_above}
                                                         type="number"
                                                         step="0.01"
@@ -1725,7 +1715,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                                         </div>
                                     </form>
                                 }
-                            </details>
+                            </Fold>
                         }
                     </li>
                 }
@@ -1807,9 +1797,10 @@ fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> 
                     <p>{t.activity_error_description()}</p>
                 </div>
             } else if rows.is_empty() {
-                <div class={(Card, Empty)} data-repricing-activity-empty="true">
-                    <p class={Strong}>{t.activity_empty_title()}</p>
-                    <p class={Muted}>{t.activity_empty_description()}</p>
+                <div data-repricing-activity-empty="true">
+                    <EmptyState title={t.activity_empty_title()}>
+                        <p>{t.activity_empty_description()}</p>
+                    </EmptyState>
                 </div>
             } else {
                 <table class={Table} data-repricing-activity="true">

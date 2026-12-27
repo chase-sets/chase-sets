@@ -9,7 +9,7 @@ use corten::prelude::*;
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -151,10 +151,12 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
     ];
     html! {
         <div id={RecommendationsPartId} class={Part} data-recommendations-busy={if busy { "true" } else { "false" }}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.recs_seller()}</p>
-                <h1 class={PageTitle {}}>{t.recs_recommendations()}</h1>
-                <p class={Muted}>{t.recs_review_market_signals_and_copy()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.recs_seller()}</p>
+                    <h1 class={PageTitle {}}>{t.recs_recommendations()}</h1>
+                    <p class={Muted}>{t.recs_review_market_signals_and_copy()}</p>
+                </div>
                 <nav class={Row} aria-label={p.recommendations_pages()}>
                     <a class={outline()} href={url::Repricing::default()}>{t.list_caption()}</a>
                     if screen.manage {

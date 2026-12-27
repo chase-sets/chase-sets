@@ -2376,7 +2376,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .area(|area| url::account_select::area(area, shared.clone()).components(views::SIGN_IN))
         .area(|area| url::sign_out::area(area, shared.clone()))
         .area(|area| url::appearance::area(area, shared.clone()))
-        .area(|area| url::offline::area(area, shared.clone()).components(views::OFFLINE))
+        .area(|area| url::offline::area(area, shared.clone()))
         .error_page(views::error_page, shared)
 }
 

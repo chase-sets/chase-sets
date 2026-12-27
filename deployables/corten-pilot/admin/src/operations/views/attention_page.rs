@@ -11,10 +11,11 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     glyphs,
-    heading::{PageTitle, PartTitle, SubTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::BadgeTone,
+        empty_state::EmptyState,
         icon::Icon,
         motion::{Effect, Motion},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -51,18 +52,14 @@ pub fn AttentionPage<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
     let live = url::AttentionLive.href();
     let page = url::Attention.href();
     html! {
-        <header class={(Mast, Surface { elevation: Elevation::Editorial })}>
-            <p class={Eyebrow}>
-                <Icon glyph={glyphs::SHIELD} />
-                {t.attention_eyebrow()}
-            </p>
+        <header class={HeadStack {}}>
+            <p class={Eyebrow {}}>{t.attention_eyebrow()}</p>
             <h1 class={PageTitle {}}>{t.attention_title()}</h1>
-            <div class={StackArt} aria-hidden="true"><Icon glyph={glyphs::BELL} /></div>
+            <p class={Intro}>{t.attention_description()}</p>
         </header>
         <LiveStatus words={&words} id={ids::LIVE} src={&live} reload={&page} kept={&[]}>
             {queue_body(t, p, queue)}
         </LiveStatus>
-        <p class={Intro}>{t.attention_description()}</p>
     }
 }
 
@@ -174,10 +171,9 @@ fn QueueParts<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
             >
                 <h2 class={PartTitle {}} id="attention-queue-title">{t.attention_queue_title()}</h2>
                 if queue.items.is_empty() {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.attention_empty_title()}</p>
-                        <p class={Muted}>{t.attention_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.attention_empty_title()}>
+                        <p>{t.attention_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={Scroll}>
                         <table class={Table}>

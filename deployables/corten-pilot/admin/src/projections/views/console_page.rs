@@ -14,6 +14,7 @@ use platform::{
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::CellLabel,
     },
@@ -276,10 +277,9 @@ pub(crate) fn Named<'a>(name: &'a str, detail: &'a str) -> impl Render {
 #[component(css = ConsolePage)]
 pub(crate) fn Nothing<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Empty}>
-            <p class={EmptyTitle}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            <p>{description}</p>
+        </EmptyState>
     }
 }
 
@@ -408,10 +408,9 @@ fn RepairQueue<'a>(t: Ops, rows: Vec<&'a RepairItem>, filters: &'a url::Filters)
             <h2 class={PartTitle {}} id="projections-repair-title">{t.projections_repair_queue()}</h2>
             <p class={Muted}>{t.projections_repair_queue_description()}</p>
             if rows.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.projections_no_attention()}</p>
-                    <p class={Muted}>{t.projections_no_attention_description()}</p>
-                </div>
+                <EmptyState title={t.projections_no_attention()}>
+                    <p>{t.projections_no_attention_description()}</p>
+                </EmptyState>
             } else {
                 <SheetRows sheet={TableSheet::FRAMED} label={t.projections_repair_queue()} head={&head}>
                     for item in rows.iter() {
@@ -499,10 +498,9 @@ fn Operations<'a>(t: Ops, rows: Vec<&'a Operation>, filters: &'a url::Filters) -
             <h2 class={PartTitle {}} id="projections-operations-title">{t.projections_recent_operations()}</h2>
             <p class={Muted}>{t.projections_recent_operations_description()}</p>
             if rows.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.projections_no_projection_operations()}</p>
-                    <p class={Muted}>{t.projections_no_projection_operations_description()}</p>
-                </div>
+                <EmptyState title={t.projections_no_projection_operations()}>
+                    <p>{t.projections_no_projection_operations_description()}</p>
+                </EmptyState>
             } else {
                 <SheetRows sheet={TableSheet::FRAMED} label={t.projections_recent_operations()} head={&head}>
                     for operation in rows.iter() {

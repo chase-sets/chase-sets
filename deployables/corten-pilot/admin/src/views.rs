@@ -30,7 +30,7 @@ mod admin_nav;
 mod index_page;
 mod lifecycle;
 mod live_status;
-mod offline_page;
+mod pager;
 mod policy_fields;
 mod policy_sheet;
 mod policy_table;
@@ -43,7 +43,7 @@ pub use admin_nav::{AdminNav, SectionNav, SectionNavId, section_label};
 pub use index_page::{HomeSection, IndexPage};
 pub use lifecycle::{ActivateForm, CloneForm, Lifecycle, RetireForm};
 pub use live_status::{LiveStatus, LiveWords};
-pub use offline_page::OfflinePage;
+pub use pager::Pager;
 pub use platform::section::{Banner, PageHeader, Section};
 pub use policy_fields::{CreateForm, FlagsNoLongerOffered, PolicyFields, ReviseForm};
 pub use policy_sheet::{PolicySheet, PreviewResult};
@@ -60,8 +60,8 @@ pub use table_sheet::{SheetRows, TableSheet};
 /// every area's side sheets, and corten-ui's `MenuButton` the account menu. The layout's
 /// toaster is the kit's `Toasts` around corten-ui's `Toaster`. The home's (`IndexPage`) is here
 /// because no area can be at `/`, and the error page's (`RecoveryState`, its `Button` and mark)
-/// because any address can fail. Its `Badge` is every area's statuses and tags (`toned`), and
-/// `Chip` its lists' status filters.
+/// because any address can fail; the offline page draws it too. Its `Badge` is every area's statuses and tags (`toned`), and
+/// `Chip` its lists' status filters, and `EmptyState` what a list says with nothing in it.
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::ui::motion::Motion,
@@ -74,6 +74,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::nav_bar::NavBar,
     platform::ui::table::Table,
     TableSheet,
+    pager::Pager,
     platform::ui::stats::Stats,
     platform::ui::stack::Stack,
     platform::ui::visually_hidden::VisuallyHidden,
@@ -86,6 +87,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::chip::Chip,
     platform::ui::alert::Alert,
     platform::callout::Callout,
+    platform::ui::empty_state::EmptyState,
     RecoveryState,
     platform::search::SearchBox,
     corten_ui::MenuButton,
@@ -101,9 +103,6 @@ pub const COMPONENTS: &[Component] = &[
 /// Signing in (`/access/sign-in`, its magic link and account selection): the page's stylesheet and the
 /// passkey step's script.
 pub const SIGN_IN: &[Component] = &[SignInPage, platform::auth::passkey::COMPONENT];
-
-/// The offline page (`/offline`), which the service worker keeps for a navigation it cannot make.
-pub const OFFLINE: &[Component] = &[OfflinePage];
 
 /// A live stream's status, which the catalog and the Operations Attention queue render: both areas
 /// list it, so its stylesheet is one those two share. Its Live badge's dot is the kit's `LiveDot`,
@@ -319,7 +318,7 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
     let identified = !matches!(failure, Failure::Unidentified { .. });
     let retry = (read && server_error).then(|| p.error_retry());
     // Home is the second choice beside Try again, and the only one without it.
-    let variant = if retry.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Primary };
+    let variant = if retry.is_some() { ButtonVariant::Outline } else { ButtonVariant::Primary };
     req.page(html! {
         <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
             <RecoveryState title={title} text={text} brand={brand} retry={retry}>

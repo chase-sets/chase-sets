@@ -2,8 +2,14 @@
 .unit {
   background: var(--color-surface);
 }
-.unit > input[type] {
+.unit > input {
   min-height: 0;
   border-radius: 0;
   background: transparent;
+}
+/* The unit keeps the size of the words typed beside it (page_canvas.css). */
+@media (hover: none), (width < 48rem) {
+  .unit {
+    --control-font-size: 1rem;
+  }
 }

@@ -7,11 +7,6 @@
   margin-inline: auto;
   min-width: 0;
 }
-.header {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-}
 .muted {
   margin: 0;
   color: var(--color-text-secondary);
@@ -71,17 +66,6 @@
 .label {
   font-size: 0.875rem;
   font-weight: 600;
-}
-/* style.css sizes the text inputs; a password is one too. */
-.input {
-  width: 100%;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-input);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
 }
 /* The methods: a segmented control of links, one row, each an equal share. */
 .methods {

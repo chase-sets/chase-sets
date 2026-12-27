@@ -6,8 +6,10 @@
 use corten::{form::Errors, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
-    heading::{PageTitle, PartTitle},
+    callout::Callout,
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     money::cents,
+    numeric_value::NumericValue,
     surface::{Elevation, Surface},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -84,12 +86,21 @@ pub fn AddFundsPage<'a>(p: Pilot, screen: &'a AddFundsScreen) -> impl Render {
     });
     let back = place.back();
     html! {
-        <header class={Header}>
-            <div class={Tight}>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                if let Some(session) = back.checkout.as_deref().filter(|_| back.labels.is_none()) {
+                    <BackLink
+                        href={&url::BuyCheckout { id: session, place: Default::default() }.href()}
+                        label={p.add_funds_back_checkout()}
+                    />
+                } else if back.labels.is_none() {
+                    <BackLink href={&url::Money::default().href()} label={p.add_funds_back_money()} />
+                }
                 <h1 class={PageTitle {}}>{p.add_funds_title()}</h1>
                 if !matches!(screen.step, Step::Closed { .. }) { <p class={Muted}>{p.add_funds_intro()}</p> }
             </div>
-            <Back p={p} back={&back} lead={false} />
+            // The way back to a label review is a form, so it is a button beside the title.
+            if back.labels.is_some() { <Back p={p} back={&back} lead={false} /> }
         </header>
         <div class={Narrow}>
             if let Some(need) = &need {
@@ -101,7 +112,7 @@ pub fn AddFundsPage<'a>(p: Pilot, screen: &'a AddFundsScreen) -> impl Render {
                 }
                 Step::Review(review) => { <Agree p={p} place={place} review={review} /> }
                 Step::Closed { why, again, support, posted } => {
-                    <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <div class={Callout::WARNING} role="alert">
                         <strong>{p.add_funds_unavailable_title()}</strong>
                         <p>{why}</p>
                         if *posted { <p>{p.add_funds_not_charged()}</p> }
@@ -117,7 +128,7 @@ pub fn AddFundsPage<'a>(p: Pilot, screen: &'a AddFundsScreen) -> impl Render {
                                 }
                             </p>
                         }
-                    </Alert>
+                    </div>
                 }
             }
         </div>
@@ -190,15 +201,15 @@ fn Agree<'a>(p: Pilot, place: &'a Place, review: &'a Review) -> impl Render {
             <dl class={Breakdown}>
                 <div>
                     <dt>{p.add_funds_row_added()}</dt>
-                    <dd>{dollars(p, &review.amount)}</dd>
+                    <dd><NumericValue value={&dollars(p, &review.amount)} /></dd>
                 </div>
                 <div>
                     <dt>{p.add_funds_row_fee()}</dt>
-                    <dd>{dollars(p, &review.fee)}</dd>
+                    <dd><NumericValue value={&dollars(p, &review.fee)} /></dd>
                 </div>
                 <div class={Total}>
                     <dt>{p.add_funds_row_total()}</dt>
-                    <dd>{dollars(p, &review.total)}</dd>
+                    <dd><NumericValue value={&dollars(p, &review.total)} /></dd>
                 </div>
             </dl>
             <p class={Muted}>{p.add_funds_review_note()} " " {p.add_funds_returns()}</p>
@@ -252,11 +263,9 @@ pub fn FundingContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a FundingScreen) ->
         .collect();
     html! {
         <div id={FundingContentId} class={(Page, Narrow)} data-funding={&screen.id} data-stage={stage_name(screen.stage)}>
-            <header class={Header}>
-                <div class={Tight} role="status">
-                    <h1 class={PageTitle {}}>{&title}</h1>
-                    if let Some(says) = &says { <p>{says}</p> }
-                </div>
+            <header class={HeadStack {}} role="status">
+                <h1 class={PageTitle {}}>{&title}</h1>
+                if let Some(says) = &says { <p>{says}</p> }
             </header>
             if screen.stage == Stage::Declined {
                 <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
@@ -268,20 +277,20 @@ pub fn FundingContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a FundingScreen) ->
                 <dl class={(Card, Breakdown)}>
                     <div>
                         <dt>{p.add_funds_row_added()}</dt>
-                        <dd>{&amount}</dd>
+                        <dd><NumericValue value={&amount} /></dd>
                     </div>
                     <div>
                         <dt>{p.add_funds_row_fee()}</dt>
-                        <dd>{dollars(p, &funding.fee_amount)}</dd>
+                        <dd><NumericValue value={&dollars(p, &funding.fee_amount)} /></dd>
                     </div>
                     <div>
                         <dt>{p.add_funds_row_total()}</dt>
-                        <dd>{&total}</dd>
+                        <dd><NumericValue value={&total} /></dd>
                     </div>
                     if let Some(refunded) = refunded {
                         <div>
                             <dt>{p.add_funds_row_refunded()}</dt>
-                            <dd>{dollars(p, refunded)}</dd>
+                            <dd><NumericValue value={&dollars(p, refunded)} /></dd>
                         </div>
                     }
                 </dl>

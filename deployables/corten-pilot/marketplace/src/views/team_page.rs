@@ -288,7 +288,7 @@ fn MemberCard<'a>(p: Pilot, member: &'a Membership, you: bool, only_owner: bool,
                     </form>
                 </Fold>
                 <RecordActions>
-                    <AskFirst id={&dialog} label={p.account_pages_team_remove()} removes={true} />
+                    <AskFirst id={&dialog} label={p.account_pages_team_remove()} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}
@@ -376,7 +376,7 @@ fn InvitationCard<'a>(p: Pilot, clock: Clock, invitation: &'a Invitation, may: M
                             {p.account_pages_team_send_again()}
                         </button>
                     </form>
-                    <AskFirst id={&dialog} label={p.account_pages_team_cancel()} removes={true} />
+                    <AskFirst id={&dialog} label={p.account_pages_team_cancel()} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}

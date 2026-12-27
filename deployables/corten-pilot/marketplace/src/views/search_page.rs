@@ -21,9 +21,11 @@ use platform::{
         chip::{Chip, ChipRemove, Chips},
         icon::Icon,
         input::Input,
+        input_group::Adornment,
         orientation::{OrientationDestination, OrientationPath, OrientationRail},
         visually_hidden::VisuallyHidden,
     },
+    unit_box::UnitBox,
 };
 
 use super::{
@@ -847,8 +849,8 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                     <div class={Prices}>
                         <label class={Field}>
                             <span>{t.page_minimum_price()}</span>
-                            <span class={Money}>
-                                <span aria-hidden="true">"$"</span>
+                            <span class={UnitBox {}}>
+                                <Adornment>"$"</Adornment>
                                 <input
                                     name={f.price_min}
                                     inputmode="decimal"
@@ -860,8 +862,8 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                         </label>
                         <label class={Field}>
                             <span>{t.page_maximum_price()}</span>
-                            <span class={Money}>
-                                <span aria-hidden="true">"$"</span>
+                            <span class={UnitBox {}}>
+                                <Adornment>"$"</Adornment>
                                 <input
                                     name={f.price_max}
                                     inputmode="decimal"
@@ -1070,7 +1072,6 @@ fn FacetChoices<'a>(t: SearchMsg, facet: &'a Facet) -> impl Render {
                 if searched {
                     <input
                         type="search"
-                        class={Find}
                         aria-label={&t.page_facet_option_search_label(&facet.label).to_string()}
                         placeholder={&t.page_facet_option_search_placeholder(&facet.label).to_string()}
                         hidden

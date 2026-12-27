@@ -397,9 +397,6 @@
     text-align: start;
     font-variant-numeric: tabular-nums;
   }
-  .controls input {
-    font-size: 1rem;
-  }
 }
 /* Keep keyboard focus and editing in view without moving the checkout button
    away from a pointer when the button itself receives focus. */

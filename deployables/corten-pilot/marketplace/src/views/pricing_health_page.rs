@@ -15,11 +15,11 @@ use corten::{
 };
 use platform::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    fold::FoldLine,
+    heading::{BackLink, Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, NumericValue, StatValue},
     surface::{Elevation, Surface},
     ui::{
-        accordion::Accordion,
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
@@ -254,10 +254,10 @@ pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'
     let w = Words { t, p, clock };
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::Repricing::default().href()} label={t.health_back()} />
                 <h1 class={PageTitle {}}>{t.pricing_health()}</h1>
                 <p class={Muted}>{p.health_intro()}</p>
-                <p><a href={url::Repricing::default()}>{t.health_back()}</a></p>
             </header>
             <Outcome w={w} screen={screen} />
             match &screen.data {
@@ -444,7 +444,7 @@ fn Policy<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> im
                 None => {
                     if !data.computing {
                         <div class={Tight} data-pricing-health-unchecked>
-                            <h3 class={SubTitle}>{p.health_unchecked()}</h3>
+                            <h3 class={SubTitle {}}>{p.health_unchecked()}</h3>
                             <p class={Muted}>{p.health_unchecked_text()}</p>
                         </div>
                     }
@@ -534,8 +534,8 @@ fn Next<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> impl
                 data-pricing-health-advice={data.recommendation.as_ref().map_or("compare-goals", |r| r.kind.as_str())}
                 data-surface-role="pricing-next"
             >
-                <h3 id="pricing-health-next" class={Eyebrow}>{p.health_next()}</h3>
-                <p class={SubTitle}>{title}</p>
+                <h3 id="pricing-health-next" class={Eyebrow {}}>{p.health_next()}</h3>
+                <p class={SubTitle {}}>{title}</p>
                 <p>{text.join(" ")}</p>
                 match go {
                     Go::Goals => <p><a href={PricingGoalsId.fragment()}>{p.health_next_review()}</a></p>,
@@ -622,7 +622,7 @@ fn CurrencyFigures<'a>(w: Words, currency: &'a str, summary: &'a HealthCurrency,
     html! {
         <div class={Tight} data-pricing-health-currency={currency}>
             if named {
-                <h3 class={SubTitle}>{currency}</h3>
+                <h3 class={SubTitle {}}>{currency}</h3>
             }
             <dl class={(Stats { surface: StatsSurface::Cards }, FigureRow)}>
                 <Stat
@@ -723,15 +723,14 @@ fn Workings<'a>(w: Words, data: &'a PricingHealth, health: &'a HealthSummary, ta
     let several = health.currencies.len() > 1;
     let days = move |value: Option<f64>| value.map_or_else(|| w.missing(), |d| w.days(d));
     html! {
-        <details class={(Accordion {}, Fold)} data-pricing-health-workings>
-            <summary>{p.health_details()}</summary>
+        <FoldLine title={p.health_details()} open={false}>
             <div class={Tight}>
                 for (currency, summary) in &health.currencies {
                     let c = &summary.coverage;
                     let profit = &summary.profit_per_day;
                     let turn = &summary.capital_turn;
                     if several {
-                        <h3 class={SubTitle}>{currency}</h3>
+                        <h3 class={SubTitle {}}>{currency}</h3>
                     }
                     <dl class={Pairs}>
                         <Fact
@@ -769,7 +768,7 @@ fn Workings<'a>(w: Words, data: &'a PricingHealth, health: &'a HealthSummary, ta
                     }
                 </dl>
             </div>
-        </details>
+        </FoldLine>
     }
 }
 
@@ -819,7 +818,7 @@ fn Goals<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> imp
                 <ul class={GoalList}>
                     for goal in &data.goals {
                         <li>
-                            <h3 class={SubTitle}>{w.goal(goal)}</h3>
+                            <h3 class={SubTitle {}}>{w.goal(goal)}</h3>
                             if let Some(explained) = w.goal_explained(goal) {
                                 <p class={Muted}>{explained}</p>
                             }
@@ -932,11 +931,10 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
             </table>
         </Table>
         if !done.is_empty() {
-            <details class={(Accordion {}, Fold)}>
-                <summary>{p.health_comparison_details()}</summary>
+            <FoldLine title={p.health_comparison_details()} open={false}>
                 <div class={Tight}>
                     for c in done {
-                        <h3 class={SubTitle}>{w.goal_named(&data.goals, &c.goal_id, c.goal_version)}</h3>
+                        <h3 class={SubTitle {}}>{w.goal_named(&data.goals, &c.goal_id, c.goal_version)}</h3>
                         <dl class={Pairs}>
                             <Fact
                                 label={p.health_comparison_covered()}
@@ -962,7 +960,7 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
                         </dl>
                     }
                 </div>
-            </details>
+            </FoldLine>
         }
     }
 }
@@ -1087,8 +1085,7 @@ fn Ask<'a>(w: Words, c: &'a HealthCandidate, target: &'a HealthPolicy, hash: &'a
                 <p>{p.health_ask_limits(&limits)}</p>
             }
             <p>{p.health_ask_when()}</p>
-            <details class={(Accordion {}, Fold)}>
-                <summary>{p.health_ask_exact()}</summary>
+            <FoldLine title={p.health_ask_exact()} open={false}>
                 <dl class={Pairs}>
                     if !settings.is_empty() {
                         <Fact label={p.health_ask_settings()} value={settings.join(", ")} />
@@ -1102,7 +1099,7 @@ fn Ask<'a>(w: Words, c: &'a HealthCandidate, target: &'a HealthPolicy, hash: &'a
                     />
                     <Fact label={p.health_check_id()} value={html! { <span class={Code}>{&c.dry_run_id}</span> }} />
                 </dl>
-            </details>
+            </FoldLine>
             <form class={DialogFooter {}} method="post" action={url::PricingHealth { place: Place::of(&target.policy_id) }}>
                 <input type="hidden" name={f.policy_id} value={&target.policy_id}>
                 <input type="hidden" name={f.dry_run_id} value={&c.dry_run_id}>

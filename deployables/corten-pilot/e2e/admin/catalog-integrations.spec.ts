@@ -339,11 +339,10 @@ test.describe.serial("catalog admin integrations", () => {
     await expect(page).toHaveURL(/\/catalog\/integrations$/);
     await expect(
       page.getByRole("heading", {
-        name: "Pull provider data, review Source Observations, promote Catalog facts",
+        name: "Provider imports",
       }),
     ).toBeVisible();
     await expectAdminWebHydrated(page);
-    await expectVisibleText(page, "Catalog control plane");
     const runSyncStageTrigger = page.getByRole("button", { name: "Run sync" }).first();
     await clickUntilDisclosureExpanded(runSyncStageTrigger, true);
     const catalogSyncCommand = page.locator('form[data-catalog-primary-workbench-command="scope.sync"]');

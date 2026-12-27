@@ -109,9 +109,9 @@ const ids = [];
   const other = await ctx.newPage();
   const second = await create(other, `Smoke ${stamp} b`);
   ids.push(second);
-  await changes.getByText(/Catalog Items changed/).waitFor({ timeout: 30_000 });
+  await changes.getByText(/Changed Catalog Items/).waitFor({ timeout: 30_000 });
   check(
-    /^\d+ Catalog Items changed$/.test((await changes.locator("span").textContent()) ?? ""),
+    /^Changed Catalog Items: \d+$/.test((await changes.locator("span").textContent()) ?? ""),
     "the bar counts the change",
   );
   check((await page.locator("#catalog-rows tbody tr").count()) === 1, "the rows did not move under the user");
@@ -126,7 +126,7 @@ const ids = [];
     "a checked box keeps its mark through Reload",
   );
   check(
-    (await page.locator("#catalog-bulk output").textContent()) === "1 Catalog Items selected",
+    (await page.locator("#catalog-bulk output").textContent()) === "Selected Catalog Items: 1",
     "the count follows the box",
   );
 

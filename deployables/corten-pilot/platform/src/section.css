@@ -4,22 +4,12 @@
   margin-block: var(--space-6);
 }
 .header {
-  display: grid;
-  gap: var(--space-1);
   margin-block-end: var(--space-5);
-}
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.025em;
-  text-transform: uppercase;
 }
 .description {
   margin: 0;
   color: var(--color-text-secondary);
-  max-width: 48rem;
+  font-size: 0.875rem;
 }
 .info-title {
   font-weight: 600;

@@ -3,7 +3,7 @@
 use corten::{i18n::Decimal, prelude::*, style::Class};
 use platform::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::MoneyDisplay,
 };
 
@@ -104,14 +104,7 @@ fn wait(t: TurnaroundMsg, median: Option<f64>) -> String {
 }
 
 /// Pricing's forecast of how long what is listed now takes to sell: a separate estimate.
-fn quantity_proxy(
-    t: TurnaroundMsg,
-    pricing: Option<&PricingHealth>,
-    section: Class,
-    currency_title: Class,
-    muted: Class,
-    facts: Class,
-) -> impl Render {
+fn quantity_proxy(t: TurnaroundMsg, pricing: Option<&PricingHealth>, section: Class, muted: Class, facts: Class) -> impl Render {
     let summary = pricing.and_then(|p| p.health.as_ref());
     html! {
         <section class={section} aria-labelledby="turnaround-quantity-proxy">
@@ -119,7 +112,7 @@ fn quantity_proxy(
             <p class={muted}>{t.quantity_proxy_description()}</p>
             if let Some(summary) = summary {
                 for (currency, values) in &summary.currencies {
-                    <h3 class={currency_title}>{word(t, "currency", &[("currency", currency)])}</h3>
+                    <h3 class={SubTitle {}}>{word(t, "currency", &[("currency", currency)])}</h3>
                     <dl class={facts}>
                         <div>
                             <dt>{t.median_wait()}</dt>
@@ -148,13 +141,12 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
     let currencies = report.map_or_else(Vec::new, |r| ranked(&r.currencies));
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.eyebrow()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <BackLink href={&url::Desk.href()} label={t.back()} />
                     <h1 class={PageTitle {}}>{t.title()}</h1>
                     <p class={Muted}>{t.description()}</p>
                 </div>
-                <a href={url::Desk}>{t.back()}</a>
             </header>
             <section class={Section} aria-labelledby="turnaround-publication">
                 <h2 id="turnaround-publication" class={PartTitle {}}>{t.timing_title()}</h2>
@@ -162,7 +154,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                     <p class={Headline} data-turnaround="headline">{headline(t, currencies.first().copied())}</p>
                     for report in &currencies {
                         <section class={Currency} aria-label={word(t, "currency", &[("currency", &report.currency_code)])}>
-                            <h3 class={CurrencyTitle}>{word(t, "currency", &[("currency", &report.currency_code)])}</h3>
+                            <h3 class={SubTitle {}}>{word(t, "currency", &[("currency", &report.currency_code)])}</h3>
                             <dl class={Facts}>
                                 <div>
                                     <dt>{t.waiting()}</dt>
@@ -260,7 +252,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                     </div>
                 }
             </section>
-            {quantity_proxy(t, screen.pricing.as_ref(), Section, CurrencyTitle, Muted, Facts)}
+            {quantity_proxy(t, screen.pricing.as_ref(), Section, Muted, Facts)}
         </div>
     }
 }
