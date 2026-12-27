@@ -140,6 +140,24 @@ impl DimensionRule {
         })
     }
 
+    /// Whether it allows what `was` did, on the same terms, and perhaps more Options. A rule without
+    /// Options allows all of them, so naming some would take others away. An older event does not
+    /// say that a Dimension is optional.
+    pub fn allows_all_that(&self, was: &Self) -> bool {
+        let now = &self.allowed_option_ids;
+        let is_open = was.allowed_option_ids.is_empty();
+        self.dimension_id == was.dimension_id
+            && self.required == Some(was.required.unwrap_or(false))
+            && self.applies_when == was.applies_when
+            && is_open == now.is_empty()
+            && was.allowed_option_ids.iter().all(|id| now.contains(id))
+    }
+
+    /// Whether it names more Options than `was`. Both are normal ones.
+    pub fn allows_more_than(&self, was: &Self) -> bool {
+        self.allowed_option_ids.len() > was.allowed_option_ids.len()
+    }
+
     /// `normalizeDimensionRule`
     pub fn normal(self) -> Result<Self, Refused> {
         let Self {
@@ -327,6 +345,13 @@ mod tests {
             serde_json::to_string(&rule).unwrap(),
             r#"{"dimensionId":"dim_1","allowedOptionIds":[],"appliesWhen":[]}"#
         );
+        for (required, is_the_same) in [(Some(false), true), (Some(true), false), (None, false)] {
+            let now = DimensionRule {
+                required,
+                ..rule.clone()
+            };
+            assert_eq!(now.allows_all_that(&rule), is_the_same);
+        }
         let rule: FieldRule = read(&json!({ "fieldId": "fld_1" })).unwrap();
         assert_eq!(
             serde_json::to_string(&rule).unwrap(),

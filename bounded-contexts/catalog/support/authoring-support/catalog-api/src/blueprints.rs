@@ -96,6 +96,16 @@ impl Blueprint {
                 .iter()
                 .any(|rule| rule.required != now[&rule.field_id])
     }
+
+    /// `onlyAddsAllowedOptions`: every product there is keeps its identity under `rules`, which are
+    /// normal ones.
+    fn is_only_widened_by(&self, rules: &[DimensionRule]) -> bool {
+        let was = &self.dimension_rules;
+        let mut both = rules.iter().zip(was);
+        rules.len() == was.len()
+            && both.clone().all(|(rule, was)| rule.allows_all_that(was))
+            && both.any(|(rule, was)| rule.allows_more_than(was))
+    }
 }
 
 impl Record for Blueprint {
@@ -203,8 +213,14 @@ impl Command {
                 (FIELDS_SET, json!({ "fieldRules": rules }))
             }
             Self::SetDimensions(rules) => {
-                changes()?;
+                if !is(Status::Active) {
+                    changes()?;
+                }
                 let rules = dimension_rules("Blueprint", rules)?;
+                must(
+                    is(Status::Draft) || now.is_only_widened_by(&rules),
+                    "An active blueprint can only allow more options of its dimensions.",
+                )?;
                 (DIMENSIONS_SET, json!({ "dimensionRules": rules }))
             }
             Self::SetOrder(order) => {
@@ -433,16 +449,106 @@ mod tests {
         let eased = [("fld_c", false), ("fld_b", false), ("fld_a", true)];
         let set = does(&mut now, fields(&eased)).unwrap();
         assert_eq!(set["fieldRules"][0]["fieldId"], "fld_a");
-        for other in [
-            dimensions(&[]),
-            ordered(&[]),
-            Command::Attach("cmp_1".into()),
-        ] {
+        for other in [ordered(&[]), Command::Attach("cmp_1".into())] {
             assert_eq!(does(&mut now, other).unwrap_err(), CLOSED);
         }
         does(&mut now, Command::Deprecate).unwrap();
         let eased = [("fld_a", false), ("fld_b", false), ("fld_c", false)];
         assert_eq!(does(&mut now, fields(&eased)).unwrap_err(), CLOSED);
+    }
+
+    #[test]
+    fn one_in_use_only_takes_more_options() {
+        let rule = |id: &str, required: bool, options: &[&str], on: &[&str]| {
+            let applies = on
+                .iter()
+                .map(|id| json!({ "dimensionId": id, "optionIds": ["chc_1"] }));
+            json!({
+                "dimensionId": id, "required": required, "allowedOptionIds": options,
+                "appliesWhen": applies.collect::<Vec<_>>(),
+            })
+        };
+        let set = |rules: &[Value]| {
+            let sent = json!({ "dimensionRules": rules });
+            Command::SetDimensions(
+                sent_rules(&sent, "dimensionRules", DimensionRule::sent).unwrap(),
+            )
+        };
+        let form = rule("dim_a", true, &["chc_1"], &[]);
+        let grade = |options: &[&str]| rule("dim_b", true, options, &["dim_a"]);
+        let finish = rule("dim_c", false, &[], &[]);
+        let mut now = created();
+        let first = [form.clone(), grade(&["chc_8"]), finish.clone()];
+        does(&mut now, set(&first)).unwrap();
+        does(&mut now, ordered(&["dim_c", "dim_a", "dim_b"])).unwrap();
+        does(&mut now, Command::Publish).unwrap();
+        let more = grade(&["chc_9", "chc_8"]);
+        for other in [
+            &first[..],
+            &[form.clone(), grade(&["chc_9"]), finish.clone()],
+            &[form.clone(), grade(&[]), finish.clone()],
+            &[
+                form.clone(),
+                grade(&["chc_8"]),
+                rule("dim_c", false, &["chc_9"], &[]),
+            ],
+            &[
+                rule("dim_a", true, &["chc_1", "chc_2"], &[]),
+                grade(&["chc_9"]),
+                finish.clone(),
+            ],
+            &[form.clone(), more.clone()],
+            &[
+                form.clone(),
+                more.clone(),
+                finish.clone(),
+                rule("dim_d", true, &["chc_1"], &[]),
+            ],
+            &[
+                rule("dim_d", true, &["chc_1"], &[]),
+                more.clone(),
+                finish.clone(),
+            ],
+            &[
+                form.clone(),
+                rule("dim_b", false, &["chc_8", "chc_9"], &["dim_a"]),
+                finish.clone(),
+            ],
+            &[
+                form.clone(),
+                rule("dim_b", true, &["chc_8", "chc_9"], &[]),
+                finish.clone(),
+            ],
+        ] {
+            let refused = does(&mut now, set(other)).unwrap_err();
+            let told = "An active blueprint can only allow more options of its dimensions.";
+            assert_eq!(refused, told, "{other:?}");
+        }
+        let next = [finish, more, form];
+        let told = does(&mut now, set(&next)).unwrap();
+        let options = &told["dimensionRules"][1]["allowedOptionIds"];
+        assert_eq!(options, &json!(["chc_8", "chc_9"]));
+        let held = &now.as_ref().unwrap().canonical_dimension_order;
+        assert_eq!(held, &["dim_c", "dim_a", "dim_b"]);
+        does(&mut now, Command::Deprecate).unwrap();
+        let mut further = next.clone();
+        further[1] = grade(&["chc_7", "chc_8", "chc_9"]);
+        assert_eq!(does(&mut now, set(&further)).unwrap_err(), CLOSED);
+    }
+
+    #[test]
+    fn saying_that_an_older_rule_is_optional_is_no_change_to_a_blueprint_in_use() {
+        let old = json!({ "dimensionRules": [{ "dimensionId": "dim_a", "allowedOptionIds": ["chc_1"] }] });
+        let now = Blueprint::after(created(), DIMENSIONS_SET, &old);
+        let mut now = Blueprint::after(now, PUBLISHED, &json!({}));
+        let set = |options: &[&str]| {
+            let rule =
+                json!({ "dimensionId": "dim_a", "required": false, "allowedOptionIds": options });
+            Command::SetDimensions(vec![DimensionRule::sent(&rule, "").unwrap()])
+        };
+        let told = "An active blueprint can only allow more options of its dimensions.";
+        assert_eq!(does(&mut now, set(&["chc_1"])).unwrap_err(), told);
+        does(&mut now, set(&["chc_1", "chc_2"])).unwrap();
     }
 
     #[test]
