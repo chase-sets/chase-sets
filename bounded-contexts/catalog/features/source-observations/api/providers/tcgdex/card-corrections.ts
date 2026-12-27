@@ -15,7 +15,10 @@ const blackStarPromoSetIds: ReadonlySet<string> = new Set([
   "mep",
 ]);
 
-/** Expansions printed without reverse foils. TCGdex marks one on two Jungle cards, in every language it has. */
+/**
+ * Expansions printed without reverse foils. TCGdex marks one on two Jungle cards, in every language
+ * it has, and details the ordinary print as that reverse foil.
+ */
 const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
   "base1",
   "base2",
@@ -31,7 +34,11 @@ const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
 ]);
 
 export function correctTcgdexCard<
-  Card extends Readonly<{ rarity?: string; variants?: Readonly<Record<string, boolean>> }>,
+  Card extends Readonly<{
+    rarity?: string;
+    variants?: Readonly<Record<string, boolean>>;
+    variants_detailed?: readonly Readonly<Record<string, unknown>>[];
+  }>,
 >(card: Card, setId: string): Card {
   if (blackStarPromoSetIds.has(setId)) {
     return { ...card, rarity: "Promo" };
@@ -40,7 +47,13 @@ export function correctTcgdexCard<
   if (variants?.reverse && setIdsWithoutReverseFoils.has(setId)) {
     // The card itself is real, so unless it is a holo the mark stands for the ordinary printing.
     const normal = variants.normal === true || variants.holo !== true;
-    return { ...card, variants: { ...variants, normal, reverse: false } };
+    return {
+      ...card,
+      variants: { ...variants, normal, reverse: false },
+      variants_detailed: card.variants_detailed?.map((detail) =>
+        detail.type === "reverse" ? { ...detail, type: "normal" } : detail,
+      ),
+    };
   }
   return card;
 }

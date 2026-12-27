@@ -894,33 +894,38 @@ it.skipIf(!config)(
         await retired("f", "f-fine");
         console.info("f: failures");
 
-        // A foil held out until Catalog had its Item is matched again once it has, by the next export
-        // of any kind. One held out against that Item stays out.
+        // A SKU held out for its printing is matched again once Catalog can place it, by the next
+        // export of any kind: its product names its own Item, or the Item's label proves the printing.
+        // One held out against that Item stays out, as does one whose Item models its printing.
         await connected("g");
-        const held = async (sku: string, product: string, card: string) =>
+        const held = async (sku: string, product: string, card: string, printing = "Holofoil") =>
           inStock(
             `INSERT INTO inventory_channel_sku_links
               (account_id,provider_key,sku_id,connection_id,evidence_digest,listing,state,reason,facts,catalog_item_id,next_attempt_at,updated_at)
               VALUES ($1,'tcgplayer',$2,'g',$3,'{}','excluded','printing-not-in-catalog',$4::jsonb,$5,$6,$6)`,
-            [
-              accountOf("g"),
-              sku,
-              "1".repeat(64),
-              JSON.stringify({ printing: "Holofoil", productId: product }),
-              card,
-              ago(50),
-            ],
+            [accountOf("g"), sku, "1".repeat(64), JSON.stringify({ printing, productId: product }), card, ago(50)],
           );
         await held("701", "555", "card-plain");
         await held("702", "556", "card-foil");
         await held("703", "557", "card-plain");
+        await held("704", "558", "card-plain", "1st Edition Holofoil");
+        await held("705", "558", "card-first", "Unlimited Holofoil");
+        await held("706", "558", "card-ordinary", "Reverse Holofoil");
+        await held("707", "559", "card-labelled", "Unlimited");
+        await held("708", "559", "card-modelled", "Unlimited");
+        await held("709", "559", "card-draft", "Unlimited");
         await inStock(
-          "INSERT INTO inventory_catalog_items (catalog_item_id,status,updated_at) VALUES ('card-foil','active',$1),('card-draft','draft',$1)",
+          `INSERT INTO inventory_catalog_items (catalog_item_id,status,updated_at,card_variant,product_schema)
+            VALUES ('card-foil','active',$1,NULL,NULL),('card-draft','draft',$1,'Standard Set',NULL),
+              ('card-ordinary','active',$1,'Standard Set Foil',NULL),('card-first','active',$1,'1st Edition',NULL),
+              ('card-labelled','active',$1,'Standard Set','{"dimensions":[{"dimensionId":"d","dimensionName":"Condition"}]}'),
+              ('card-modelled','active',$1,'Standard Set','{"dimensions":[{"dimensionId":"d","dimensionName":"Fin-ish"}]}')`,
           [ago(50)],
         );
         await inStock(
           `INSERT INTO inventory_catalog_external_catalog_item_references (provider_key,external_key,catalog_item_id,updated_at)
-            VALUES ('tcgplayer','product:555:foil','card-foil',$1),('tcgplayer','product:556:foil','card-foil',$1),('tcgplayer','product:557:foil','card-draft',$1)`,
+            VALUES ('tcgplayer','product:555:foil','card-foil',$1),('tcgplayer','product:556:foil','card-foil',$1),('tcgplayer','product:557:foil','card-draft',$1),
+              ('tcgplayer','product:558','card-ordinary',$1),('tcgplayer','product:558:1st-edition','card-first',$1)`,
           [ago(50)],
         );
         await sent("g", "any", live(ago(5), { sku: "700" }));
@@ -2120,7 +2125,7 @@ const RECEIPTS: readonly string[] = [
   "f-reread=ran 2 2 2 | processed 2 | ",
   "f-reread-reads=601 matching claim 0, 602 matching claim 0, 603 matching claim 0, 604 matching claim 0, 605 matching claim 0, 606 matching claim 0 | 144 replaced queued 1 rows, 146 replaced queued 1 rows, 148 replaced queued 1 rows, 150 replaced queued 1 rows, 152 replaced queued 1 rows, 154 queued 1 rows | 1:1+2:1+3:1+4:1+5:1+6:1 noted 154 read 154 | 1:1+2:1+3:1+4:1+5:1+6:1 noted 155 read 155",
   "g-foils=ran 3 3 1 | processed 1 | ",
-  "g-foils-reads=700 matching claim 0, 701 matching claim 1, 702 excluded printing-not-in-catalog claim 0, 703 excluded printing-not-in-catalog claim 0 | 156 queued 1 rows | 1:1 noted 156 read 156",
+  "g-foils-reads=700 matching claim 0, 701 matching claim 1, 702 excluded printing-not-in-catalog claim 0, 703 excluded printing-not-in-catalog claim 0, 704 matching claim 1, 705 matching claim 1, 706 excluded printing-not-in-catalog claim 0, 707 matching claim 1, 708 excluded printing-not-in-catalog claim 0, 709 excluded printing-not-in-catalog claim 0 | 156 queued 1 rows | 1:1 noted 156 read 156",
   "h-large=ran 2 2 0 | processed 0 | ",
   "h-small=ran 3 3 1 | processed 1 | ",
   "h-small-reads=804 matching claim 0, 805 matching claim 0 | 158 queued 2 rows | 1:2 noted 158 read 158",

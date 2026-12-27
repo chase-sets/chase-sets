@@ -1,20 +1,12 @@
 import { correctTcgdexCard } from "./tcgdex/card-corrections";
+import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card-variants";
 import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { SourceObservationPokemonCardNormalized } from "../../domain/domain";
 import type { CatalogAssetStorage } from "../seeding/asset-storage";
 import { normalizeProductAssetSet, type CatalogImageProcessor } from "../seeding/product-asset-normalization";
-import {
-  type CatalogProviderIntegrationProfile,
-  type CatalogProviderExternalReferenceRule,
-  type CatalogProviderVariantRule,
-  type TcgdexJsonConnectorProfile,
-} from "../provider-integration-profiles";
-import {
-  dropRepeatedCatalogItemReferencesAcrossVariants,
-  extractCatalogProviderExternalReferences,
-} from "../promotion/provider-external-reference-extractor";
+import type { CatalogProviderIntegrationProfile, TcgdexJsonConnectorProfile } from "../provider-integration-profiles";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -107,14 +99,6 @@ export type TcgdexCard = Readonly<{
 export type TcgdexObservationPayload = Readonly<{
   observedAt: string;
   payload: JsonObject;
-}>;
-
-type PokemonCardVariant = Readonly<{
-  key: string;
-  displayName: string;
-  sourceKey: string | null;
-  isPrimaryImage: boolean;
-  parallelSet: boolean;
 }>;
 
 export type TcgdexSetImportProgress = Readonly<{
@@ -366,13 +350,13 @@ async function toObservations(input: {
   const card = correctTcgdexCard(input.card, input.set.id);
   const sourceImageUrls = input.card.image ? [`${input.card.image}/${connector.highQualityAssetVariant}`] : [];
   const variants = normalizeVariants(card.variants);
-  const cardVariants = normalizeCardVariants(input.profile, card.variants);
-  const externalCatalogItemReferencesByVariant = marketplaceCatalogItemReferencesByVariantKey(
-    input.profile,
+  const cardVariants = tcgdexCardVariants(input.profile, card);
+  const externalCatalogItemReferencesByVariant = tcgdexCardReferencesByVariant({
+    profile: input.profile,
     card,
     cardVariants,
-    input.languageCode,
-  );
+    languageCode: input.languageCode,
+  });
 
   return cardVariants.map((variant) => {
     const externalCatalogItemReferences = externalCatalogItemReferencesByVariant.get(variant.key) ?? [];
@@ -491,87 +475,11 @@ export async function normalizeTcgdexImageAsset(input: {
 }
 
 function sanitizeTcgdexCardPayload(card: TcgdexCard): JsonRecord {
-  const { pricing: _pricing, ...payload } = card as TcgdexCard & {
-    pricing?: unknown;
-  };
-  return payload;
-}
-
-function marketplaceCatalogItemReferencesByVariantKey(
-  profile: CatalogProviderIntegrationProfile,
-  card: TcgdexCard,
-  cardVariants: readonly PokemonCardVariant[],
-  languageCode: string,
-): Map<
-  string,
-  readonly NonNullable<SourceObservationPokemonCardNormalized["externalCatalogItemReferences"]>[number][]
-> {
-  const referencesByVariant = new Map<
-    string,
-    NonNullable<SourceObservationPokemonCardNormalized["externalCatalogItemReferences"]>[number][]
-  >();
-
-  for (const variant of cardVariants) {
-    const variantScope = variantRuleByVariantKey(profile, variant.key) ?? {
-      variantKey: variant.key,
-      sourceKeys: variant.sourceKey ? [variant.sourceKey] : [],
-      pricingKeys: [variant.key],
-    };
-    const payloads = [
-      card,
-      ...(card.variants_detailed ?? []).filter((detail) => variantDetailMatches(profile, detail, variant)),
-    ];
-    const resultReferences = payloads.flatMap(
-      (payload) =>
-        extractCatalogProviderExternalReferences({
-          rules: marketplaceReferenceRules(profile).filter((rule) => rule.target === "catalog-item-reference"),
-          payload: toJsonValue(payload),
-          variant: variantScope,
-          languageCode,
-        }).externalCatalogItemReferences,
-    );
-    referencesByVariant.set(variant.key, uniqueExternalCatalogItemReferences(resultReferences));
-  }
-
-  return new Map(dropRepeatedCatalogItemReferencesAcrossVariants(referencesByVariant));
-}
-
-function variantDetailMatches(
-  profile: CatalogProviderIntegrationProfile,
-  detail: JsonRecord,
-  variant: PokemonCardVariant,
-): boolean {
-  const sourceKey = stringField(detail, ["type", "variant", "variantType", "key", "name"]);
-  return sourceKey ? normalizeVariantKey(profile, sourceKey) === variant.key : false;
-}
-
-function valueField(record: JsonRecord, keys: readonly string[]): unknown {
-  for (const key of keys) {
-    if (key && record[key] !== undefined && record[key] !== null) {
-      return record[key];
-    }
-  }
-
-  return null;
-}
-
-function stringField(record: JsonRecord, keys: readonly string[]): string | null {
-  const value = valueField(record, keys);
-  return typeof value === "string" || typeof value === "number" ? String(value) : null;
-}
-
-function uniqueExternalCatalogItemReferences(
-  references: readonly NonNullable<SourceObservationPokemonCardNormalized["externalCatalogItemReferences"]>[number][],
-): NonNullable<SourceObservationPokemonCardNormalized["externalCatalogItemReferences"]>[number][] {
-  const seen = new Set<string>();
-  return references.filter((reference) => {
-    const key = `${reference.providerKey.trim().toLowerCase()}:${reference.externalKey.trim().toLowerCase()}`;
-    if (seen.has(key)) {
-      return false;
-    }
-    seen.add(key);
-    return true;
-  });
+  // Prices change daily and are no fact about the card, on the card or on one version of it.
+  const { pricing: _pricing, ...payload } = card;
+  const details = payload.variants_detailed?.map(({ pricing: _detailPricing, ...detail }) => detail);
+  // The record hash reads the keys in order, so the list keeps its place.
+  return details ? { ...payload, variants_detailed: details } : payload;
 }
 
 function normalizeVariants(variants: Readonly<Record<string, boolean>> | undefined): JsonObject {
@@ -584,139 +492,6 @@ function normalizeVariants(variants: Readonly<Record<string, boolean>> | undefin
       .filter(([, value]) => typeof value === "boolean")
       .sort(([left], [right]) => left.localeCompare(right)),
   );
-}
-
-function normalizeCardVariants(
-  profile: CatalogProviderIntegrationProfile,
-  variants: Readonly<Record<string, boolean>> | undefined,
-): readonly PokemonCardVariant[] {
-  const sourceKeysByVariantKey = new Map<string, string>();
-  Object.entries(variants ?? {})
-    .filter(([, value]) => value === true)
-    .map(([key]) => key.trim())
-    .filter((key) => key.length > 0)
-    .sort(compareVariantSourceKeysForProfile(profile))
-    .forEach((sourceKey) => {
-      const variantKey = normalizeVariantKey(profile, sourceKey);
-      if (!sourceKeysByVariantKey.has(variantKey)) {
-        sourceKeysByVariantKey.set(variantKey, sourceKey);
-      }
-    });
-  const sourceKeys = Array.from(sourceKeysByVariantKey.values());
-
-  if (sourceKeys.length === 0) {
-    return [
-      {
-        key: "standard",
-        displayName: "Standard Set",
-        sourceKey: null,
-        isPrimaryImage: true,
-        parallelSet: false,
-      },
-    ];
-  }
-
-  const primaryKey =
-    sourceKeys.find((key) => normalizeVariantKey(profile, key) === "standard") ?? sourceKeys[0] ?? null;
-
-  return sourceKeys.map((sourceKey) => {
-    const key = normalizeVariantKey(profile, sourceKey);
-
-    return {
-      key,
-      displayName: variantLabel(profile, sourceKey),
-      sourceKey,
-      isPrimaryImage: sourceKey === primaryKey,
-      parallelSet: isParallelSetVariant(profile, key),
-    };
-  });
-}
-
-function compareVariantSourceKeysForProfile(profile: CatalogProviderIntegrationProfile) {
-  return (left: string, right: string): number => {
-    const leftOrder = variantSortOrder(profile, left);
-    const rightOrder = variantSortOrder(profile, right);
-
-    return leftOrder === rightOrder ? left.localeCompare(right) : leftOrder - rightOrder;
-  };
-}
-
-function variantSortOrder(profile: CatalogProviderIntegrationProfile, sourceKey: string): number {
-  return variantRuleBySourceKey(profile, sourceKey)?.sortOrder ?? 100;
-}
-
-function isParallelSetVariant(profile: CatalogProviderIntegrationProfile, variantKey: string): boolean {
-  return variantRuleByVariantKey(profile, variantKey)?.parallelSet ?? false;
-}
-
-function normalizeVariantKey(profile: CatalogProviderIntegrationProfile, sourceKey: string): string {
-  const key = sourceKey.trim();
-  const compact = key.toLowerCase().replace(/[^a-z0-9]+/g, "");
-  const rule = variantRuleByCompactSourceKey(profile, compact);
-
-  if (rule) {
-    return rule.variantKey;
-  }
-
-  return key
-    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "");
-}
-
-function variantLabel(profile: CatalogProviderIntegrationProfile, sourceKey: string): string {
-  return (
-    variantRuleBySourceKey(profile, sourceKey)?.displayName ??
-    `${profile.normalizedObservationMapping.unknownVariantLabelPrefix} - ${humanizeVariantKey(sourceKey)}`
-  );
-}
-
-function marketplaceReferenceRules(
-  profile: CatalogProviderIntegrationProfile,
-): readonly CatalogProviderExternalReferenceRule[] {
-  return profile.externalReferenceExtractionRules.rules;
-}
-
-function variantRules(profile: CatalogProviderIntegrationProfile): readonly CatalogProviderVariantRule[] {
-  return profile.normalizedObservationMapping.variantRules;
-}
-
-function variantRuleBySourceKey(
-  profile: CatalogProviderIntegrationProfile,
-  sourceKey: string,
-): CatalogProviderVariantRule | null {
-  return variantRuleByCompactSourceKey(profile, sourceKey.toLowerCase().replace(/[^a-z0-9]+/g, ""));
-}
-
-function variantRuleByCompactSourceKey(
-  profile: CatalogProviderIntegrationProfile,
-  compactSourceKey: string,
-): CatalogProviderVariantRule | null {
-  return (
-    variantRules(profile).find((rule) =>
-      rule.sourceKeys.some((sourceKey) => sourceKey.toLowerCase().replace(/[^a-z0-9]+/g, "") === compactSourceKey),
-    ) ?? null
-  );
-}
-
-function variantRuleByVariantKey(
-  profile: CatalogProviderIntegrationProfile,
-  variantKey: string,
-): CatalogProviderVariantRule | null {
-  return variantRules(profile).find((rule) => rule.variantKey === variantKey) ?? null;
-}
-
-function humanizeVariantKey(sourceKey: string): string {
-  return sourceKey
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[^a-zA-Z0-9]+/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((part) => `${part[0]?.toUpperCase() ?? ""}${part.slice(1)}`)
-    .join(" ");
 }
 
 function buildImageDisclaimer(variantLabel: string): string {
