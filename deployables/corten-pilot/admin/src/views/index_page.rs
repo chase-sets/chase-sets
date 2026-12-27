@@ -37,7 +37,7 @@ pub fn IndexPage<'a>(t: SiteMsg, sign_out: &'a str, sections: &'a [HomeSection])
                 brand={None}
                 retry={None}
             >
-                <form method="post" action={crate::sign_in::sign_out::SignOut}>
+                <form method="post" action={crate::sign_in::sign_out::SignOut} data-patch>
                     <button type="submit" class={primary()}>{sign_out}</button>
                 </form>
             </RecoveryState>

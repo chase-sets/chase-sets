@@ -22,8 +22,8 @@ use platform::{
         badge::BadgeTone,
         empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
-        tab_strip::TabStrip,
         table::{CellLabel, Table as KitTable, TableLayout},
+        tabs::Tabs,
     },
 };
 
@@ -140,9 +140,9 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
             <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <div class={Panels}>
-            <TabStrip>
+            <Tabs>
                 <TabGroup id={AccountHubId} label={name} tabs={&tabs} selected={selected} />
-            </TabStrip>
+            </Tabs>
         </div>
     }
 }
