@@ -37,17 +37,41 @@ pub enum Completion {
 /// names.
 pub struct Steps<'a> {
     schedule: &'a Schedule,
-    endpoint: Endpoint<'a>,
-    target: Session,
-    control: &'a Client,
-    /// Opened when first used and kept for the rest of the pass.
+    /// A job's own, for `reopen`.
+    endpoint: Option<Endpoint<'a>>,
+    target: &'a mut Session,
+    /// A job's control plane.
+    control: Option<&'a Client>,
+    /// Opened when first used and kept for the rest of the pass, or in a group's pass
+    /// until it opens another.
     further: Vec<(&'static str, Session)>,
     active: &'a dyn Fn() -> bool,
     started: Instant,
     completion: Completion,
 }
 
-impl Steps<'_> {
+impl<'a> Steps<'a> {
+    /// Those of a group's pass, between the transactions of its facts
+    /// (`Projection::after_rollback`). They have the group's lease and no
+    /// schedule, so nothing here depends on how they end.
+    pub(super) fn of_pass(
+        schedule: &'a Schedule,
+        target: &'a mut Session,
+        active: &'a dyn Fn() -> bool,
+        started: Instant,
+    ) -> Self {
+        Self {
+            schedule,
+            endpoint: None,
+            target,
+            control: None,
+            further: Vec::new(),
+            active,
+            started,
+            completion: Completion::Record,
+        }
+    }
+
     /// Asks for another end than `Completion::Record` for a run that says in its
     /// `Done` what went wrong, which an error cannot. Of several, the last in
     /// `Completion`'s order holds, and the longest wait.
@@ -68,7 +92,8 @@ impl Steps<'_> {
     /// Whether an evidence window is open. While one is, the incumbent creates and
     /// cancels nothing at Stripe but in the window's own name, which no job has.
     pub async fn evidence_window_open(&self) -> Result<bool, Error> {
-        let row = self.control.query_one(EVIDENCE_WINDOW, &[]).await;
+        let control = self.control.ok_or(Error::State)?;
+        let row = control.query_one(EVIDENCE_WINDOW, &[]).await;
         row.and_then(|row| row.try_get(0))
             .map_err(|_| Error::Database)
     }
@@ -172,15 +197,20 @@ impl Steps<'_> {
     /// Gives the job's own context a new session after `Error::Drain`, for work
     /// that must be recorded all the same. The transaction whose end was not
     /// confirmed may have been kept, or still be running for as long as the
-    /// schedule lets it, so what follows must hold its own against it too.
+    /// schedule lets it, so what follows must hold its own against it too. A group's
+    /// pass ends instead: `Error::State`.
     pub async fn reopen(&mut self) -> Result<(), Error> {
-        self.target = Session::open(self.endpoint).await?;
+        *self.target = Session::open(self.endpoint.ok_or(Error::State)?).await?;
         Ok(())
     }
 
-    /// Opens a session on `context`, unless this pass already has one.
+    /// Opens a session on `context`, unless this pass already has one. A group's pass
+    /// has one at a time, which is what its connections are counted by.
     async fn open(&mut self, context: &'static str) -> Result<(), Error> {
         if self.client(context).is_none() {
+            if self.endpoint.is_none() {
+                self.further.clear();
+            }
             self.further.push((context, contexts::open(context).await?));
         }
         Ok(())
@@ -337,7 +367,7 @@ async fn fenced(
         return Err(Error::Identity);
     }
     let endpoint = target;
-    let target = Session::open(endpoint).await?;
+    let mut target = Session::open(endpoint).await?;
     let pass = held(
         &schedule.lease(),
         schedule.pass_timeout,
@@ -356,9 +386,9 @@ async fn fenced(
                 }
                 let mut steps = Steps {
                     schedule,
-                    endpoint,
-                    target,
-                    control,
+                    endpoint: Some(endpoint),
+                    target: &mut target,
+                    control: Some(control),
                     further: Vec::new(),
                     active,
                     started: Instant::now(),

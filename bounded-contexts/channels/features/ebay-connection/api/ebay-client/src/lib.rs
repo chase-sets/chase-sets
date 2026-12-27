@@ -1,7 +1,7 @@
 //! What the native eBay jobs share: the deployment's eBay application and what
 //! they ask eBay with it, the sellers' stored credentials and, with
-//! `native-postgres`, a Connection's history, its binding and the closure that
-//! every change of a Connection goes through.
+//! `native-postgres`, a Connection's history, its binding, its disconnect and the
+//! closure that every change of a Connection goes through.
 //!
 //! Nothing here can print a secret: no type that holds one is `Debug`, and a
 //! failure says only what kind it is.
@@ -16,6 +16,8 @@ mod tests;
 
 #[cfg(feature = "native-postgres")]
 pub mod closure;
+#[cfg(feature = "native-postgres")]
+pub mod disconnect;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 
