@@ -40,6 +40,7 @@ export const contextManifest = {
   scheduledJobs: [
     ...providerScopeDiscovery.scheduledJobs,
     ...catalogItems.scheduledJobs,
+    ...productMeasures.scheduledJobs,
     ...sourceObservations.scheduledJobs,
     {
       id: "catalog.authoring-bulk-jobs",

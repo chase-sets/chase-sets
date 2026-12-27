@@ -17,7 +17,17 @@ The profile produces a `Resolved Product Measure` for each matching Product. Dow
 
 ## Publishing Resolved Product Measures
 
-Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published, when a Category is assigned to or removed from it, and when one of its Field values is set or cleared. Nothing else triggers it: a Blueprint cannot change once it is active, and a profile change does not republish existing Catalog Items. To apply changed profiles to them, raise the reaction's `subscriptionVersion`: the reaction then reads every event again and appends only where the measures differ.
+Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published, when a Category is assigned to or removed from it, and when one of its Field values is set or cleared.
+
+A changed Blueprint or profile gives Catalog Items other measures without an event of their own. The worker job `catalog.product-measure-sweep` publishes those:
+
+- Every minute it compares each published Blueprint's rules, and the profiles that can match it, with what it last checked that Blueprint's items against. When they differ, it goes through the active items of that Blueprint in pages, for about five seconds a minute, and publishes where the measures differ.
+- `catalog_product_measure_sweeps` holds one row per Blueprint with the position, so a stopped job goes on where it was. `completed_at` is empty while items are left.
+- An item it cannot publish is counted in `failed_items`, with the latest reason in `last_error`, and the others go on. The job then fails that pass, so the worker logs an error, and tries the Blueprint's items again after an hour.
+- It waits while the Catalog Item or Blueprint projection is behind or being rebuilt, and logs why.
+- When a code change gives other measures for the same rules and profiles, raise `sweepVersion` in `features/product-measures/read-model/sweeps.ts`; the job then checks every item once.
+
+Both follow the same rules for an item:
 
 - Only an active Catalog Item with a Blueprint is resolved. An event for a draft, archived or removed item is handled without a publication.
 - An active item that no profile matches gets one publication with no Products. A Category or Field value change that leaves no match replaces the previous set with an empty one.
@@ -61,4 +71,4 @@ An import records a sealed product's form in a field and assigns the same Catego
 
 Irregular products such as metal cards, jumbo cards, and collection boxes should receive a more specific profile or override before checkout is allowed.
 
-Bootstrap seeds the reusable profiles before the seed publishes any Catalog Item, so a rerun after an interrupted seed never finds published items without a profile. Under the production data profiles it publishes no measures and does not run the reaction; the worker's reaction publishes them after deployment, existing Catalog Items included. A `scenario-seed` bootstrap also resolves every existing scenario Catalog Item, and the reaction's catch-up in that bootstrap publishes nothing further for them.
+Bootstrap seeds the reusable profiles before the seed publishes any Catalog Item, so a rerun after an interrupted seed never finds published items without a profile. Under the production data profiles it publishes no measures and does not run the reaction; the worker's reaction publishes them after deployment, existing Catalog Items included. A `scenario-seed` bootstrap also runs the sweep to its end, so it costs time only when a Blueprint or a profile changed, and the reaction's catch-up in that bootstrap publishes nothing further for those items.

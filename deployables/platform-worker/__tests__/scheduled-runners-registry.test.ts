@@ -54,6 +54,11 @@ const displayIdentityRunner = {
   lease: "job:catalog.display-identity-recompute",
   intervalMs: 60_000,
 };
+const productMeasureSweepRunner = {
+  name: "catalog.product-measure-sweep",
+  lease: "job:catalog.product-measure-sweep",
+  intervalMs: 60_000,
+};
 const checkoutHoldExpiryRunner = {
   name: "inventory.checkout-hold-expiry",
   lease: "job:inventory.checkout-hold-expiry",
@@ -110,6 +115,7 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       expected.scheduled.splice(next, 0, recoveryRunner);
     }
     const afterScopeRefresh = expected.scheduled.findIndex(({ name }) => name === "catalog.provider-scope-refresh") + 1;
+    expected.scheduled.splice(afterScopeRefresh, 0, productMeasureSweepRunner);
     if (enabled) expected.scheduled.splice(afterScopeRefresh, 0, displayIdentityRunner);
     const embedding = expected.scheduled.findIndex(({ name }) => name === "discovery.search-embedding-enrichment");
     expected.scheduled.splice(embedding, 0, checkoutHoldExpiryRunner);
@@ -129,6 +135,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(supportReturnLabelRunner.name);
   expectedIntervals.add(channelLabelPurchaseRunner.name);
   expectedIntervals.add(displayIdentityRunner.name);
+  expectedIntervals.add(productMeasureSweepRunner.name);
   expectedIntervals.add(checkoutHoldExpiryRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();

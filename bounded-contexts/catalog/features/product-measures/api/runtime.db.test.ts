@@ -25,7 +25,7 @@ const context = {
   audit: { performedByUserId: "usr_product_measures" as never, forAccountId: "acc_product_measures" as never },
 };
 
-describeDb("resolving every Catalog Item's measures", () => {
+describeDb("sweeping the measures of a Blueprint's items", () => {
   let pool: PgTransactionalPool;
 
   beforeAll(async () => {
@@ -99,14 +99,47 @@ describeDb("resolving every Catalog Item's measures", () => {
     return new Map(result.rows.map((row) => [row.item, row]));
   }
 
+  async function sweeps() {
+    const result = await pool.query<{ blueprint_id: string }>(
+      `SELECT blueprint_id, after_item_id, failed_items, last_error, completed_at IS NOT NULL AS completed
+       FROM catalog_product_measure_sweeps ORDER BY blueprint_id`,
+    );
+    return Object.fromEntries(result.rows.map(({ blueprint_id, ...row }) => [blueprint_id, row]));
+  }
+
+  /** What an operator does who allows one more Option on an active Blueprint. */
+  async function allowOption(blueprintId: string, optionId: string) {
+    await pool.query(
+      `UPDATE catalog_blueprints
+       SET dimension_rules = jsonb_insert(dimension_rules, '{0,allowedOptionIds,-1}', to_jsonb($2::text), true)
+       WHERE blueprint_id = $1`,
+      [blueprintId, optionId],
+    );
+  }
+
+  async function publishedProducts(item: string) {
+    const result = await pool.query<{ ids: string[] }>(
+      `SELECT ARRAY(SELECT product ->> 'productId' FROM jsonb_array_elements(payload -> 'products') AS product) AS ids
+       FROM event_store_events WHERE stream_id = 'catalog.product-measures-' || $1
+       ORDER BY stream_version DESC LIMIT 1`,
+      [item],
+    );
+    return result.rows[0]?.ids;
+  }
+
   async function eventCount() {
     return (await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM event_store_events")).rows[0]!
       .count;
   }
 
-  it("publishes every item once, then reads unchanged items by page and publishes nothing", async () => {
-    const { services } = await setup();
-    await services.resolveAllCatalogItemMeasures(context);
+  it("publishes every item once, then checks no item until a Blueprint or a profile changes", async () => {
+    const { services, upsertProfile } = await setup();
+    await expect(services.sweepProductMeasures(context)).resolves.toEqual({
+      checked: 120,
+      resolved: 120,
+      failed: 0,
+      lastError: null,
+    });
 
     const published = await newestPublications();
     expect(published.size).toBe(120);
@@ -115,22 +148,144 @@ describeDb("resolving every Catalog Item's measures", () => {
     expect(published.get("cat_0001")).toMatchObject({ event_type: resolvedType, stream_version: 1, weight: "0.064" });
     const events = await eventCount();
 
+    // The seed writes its profiles again every time, with the same measures.
+    await upsertProfile(0.064);
     const query = vi.spyOn(pool, "query");
-    await services.resolveAllCatalogItemMeasures(context);
-    // The items, the profiles and the publications for each of three pages.
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 0 });
+    // The profiles, and the Blueprints with their positions.
     const statements = query.mock.calls.length;
     query.mockRestore();
-    expect(statements).toBe(9);
+    expect(statements).toBe(2);
     expect(await eventCount()).toBe(events);
+  });
+
+  it("publishes the new Products of every item when a Blueprint in use allows one more Option", async () => {
+    const { services } = await setup();
+    await services.sweepProductMeasures(context);
+    const events = await eventCount();
+
+    await allowOption("bp_card", "option-new");
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 119, resolved: 119 });
+
+    for (const item of ["cat_0001", "cat_0061", "cat_0120"])
+      expect(await publishedProducts(item), item).toEqual(
+        ["option-0", "option-1", "option-new"].map((option) => `${item}::form:${option}`),
+      );
+    expect(await eventCount()).toBe(events + 119);
+  });
+
+  it("goes on from its saved position after it stopped, and publishes nothing twice", async () => {
+    const { services } = await setup();
+    // No time at all still checks one item, so every pass moves on.
+    for (const item of ["cat_0001", "cat_0002"]) {
+      await expect(services.sweepProductMeasures(context, { maxDurationMs: 0 })).resolves.toMatchObject({ checked: 1 });
+      expect(await sweeps()).toEqual({
+        bp_card: { after_item_id: item, failed_items: 0, last_error: null, completed: false },
+      });
+    }
+
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 118, resolved: 118 });
+
+    expect(await sweeps()).toMatchObject({
+      bp_card: { after_item_id: "cat_0120", completed: true },
+      bp_large: { after_item_id: "cat_0060", completed: true },
+    });
+    const published = await newestPublications();
+    published.delete("cat_0060");
+    expect(published.size).toBe(119);
+    for (const [item, publication] of published) expect(publication, item).toMatchObject({ stream_version: 1 });
+  });
+
+  it("starts a Blueprint's items again when its rules change halfway", async () => {
+    const { services } = await setup(10);
+    await services.sweepProductMeasures(context, { maxDurationMs: 0 });
+
+    await allowOption("bp_card", "option-new");
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 10, resolved: 10 });
+
+    expect(await publishedProducts("cat_0001")).toHaveLength(3);
+  });
+
+  it("counts an item it cannot publish, finishes the others and tries it again after an hour", async () => {
+    const { eventStore, services } = await setup(10);
+    const append = eventStore.appendToStream;
+    const failing = vi.spyOn(eventStore, "appendToStream").mockImplementation(async (input) => {
+      if (input.streamId.endsWith("cat_0003")) throw new Error("refused");
+      return append(input);
+    });
+    const outcome = { failed: 1, lastError: "cat_0003: refused" };
+    await expect(services.sweepProductMeasures(context)).resolves.toEqual({ checked: 10, resolved: 9, ...outcome });
+    expect(await sweeps()).toMatchObject({
+      bp_card: { after_item_id: "cat_0010", failed_items: 1, last_error: outcome.lastError, completed: true },
+    });
+    failing.mockRestore();
+
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 0 });
+    await pool.query("UPDATE catalog_product_measure_sweeps SET completed_at = completed_at - interval '61 minutes'");
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({
+      checked: 10,
+      resolved: 1,
+      failed: 0,
+    });
+    expect(await sweeps()).toMatchObject({ bp_card: { failed_items: 0, last_error: null, completed: true } });
+  });
+
+  it("never replaces a publication another writer made from newer rows", async () => {
+    const { eventStore, services } = await setup(1);
+    const append = eventStore.appendToStream;
+    let raced = false;
+    const racing = vi.spyOn(eventStore, "appendToStream").mockImplementation(async (input) => {
+      if (!raced) {
+        raced = true;
+        await allowOption("bp_card", "option-new");
+        await services.resolveCatalogItemMeasures("cat_0001", context);
+      }
+      return append(input);
+    });
+
+    await services.sweepProductMeasures(context);
+    racing.mockRestore();
+
+    expect(raced).toBe(true);
+    expect(await publishedProducts("cat_0001")).toHaveLength(3);
+    expect(await eventCount()).toBe(1);
+  });
+
+  it("leaves items that are not active, draft Blueprints and a Catalog without profiles alone", async () => {
+    const { services } = await setup(4);
+    await pool.query("UPDATE catalog_items SET status = 'draft' WHERE catalog_item_id = 'cat_0001'");
+    await pool.query("UPDATE catalog_items SET status = 'archived' WHERE catalog_item_id = 'cat_0002'");
+    await pool.query("UPDATE catalog_items SET blueprint_id = NULL WHERE catalog_item_id = 'cat_0003'");
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 1, resolved: 1 });
+    expect([...(await newestPublications()).keys()]).toEqual(["cat_0004"]);
+
+    await allowOption("bp_card", "option-new");
+    await pool.query("UPDATE catalog_blueprints SET status = 'draft'");
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 0 });
+    await pool.query("UPDATE catalog_blueprints SET status = 'active'");
+    const profiles = await pool.query("DELETE FROM catalog_product_measure_profiles");
+    expect(profiles.rowCount).toBe(1);
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 0 });
+  });
+
+  it("checks nothing while the rows it reads are not current", async () => {
+    const { services } = await setup(4);
+    const answers = [true, false];
+    const sourcesAreCurrent = vi.fn(async () => answers.shift() ?? false);
+
+    await expect(services.sweepProductMeasures(context, { sourcesAreCurrent })).resolves.toMatchObject({ checked: 4 });
+
+    // Asked again before the next page.
+    expect(sourcesAreCurrent).toHaveBeenCalledTimes(2);
   });
 
   it("publishes again for every item a changed profile reaches", async () => {
     const { services, upsertProfile } = await setup();
-    await services.resolveAllCatalogItemMeasures(context);
+    await services.sweepProductMeasures(context);
     const before = await newestPublications();
 
     await upsertProfile(0.07);
-    await services.resolveAllCatalogItemMeasures(context);
+    await services.sweepProductMeasures(context);
 
     const after = await newestPublications();
     expect(after.get("cat_0060")!.stream_version).toBe(before.get("cat_0060")!.stream_version * 2);
@@ -140,28 +295,26 @@ describeDb("resolving every Catalog Item's measures", () => {
       expect(publication, item).toMatchObject({ event_type: resolvedType, stream_version: 2, weight: "0.07" });
   });
 
-  it("applies a profile that changes during the pass to every later page", async () => {
+  it("starts again when a profile changes during the pass, so the pages before it get the change too", async () => {
     const { services, upsertProfile } = await setup();
-    await services.resolveAllCatalogItemMeasures(context);
-
     const original = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
     let pages = 0;
     const query = vi.spyOn(pool, "query").mockImplementation((async (...args: unknown[]) => {
       if (String(args[0]).includes("ORDER BY item.catalog_item_id") && ++pages === 2) await upsertProfile(0.07);
       return original(...args);
     }) as never);
-    await services.resolveAllCatalogItemMeasures(context);
+    await services.sweepProductMeasures(context);
     query.mockRestore();
 
     const after = await newestPublications();
-    expect(after.get("cat_0050")).toMatchObject({ stream_version: 1, weight: "0.064" });
-    expect(after.get("cat_0051")).toMatchObject({ stream_version: 2, weight: "0.07" });
-    expect(after.get("cat_0120")).toMatchObject({ stream_version: 2, weight: "0.07" });
+    expect(after.get("cat_0050")).toMatchObject({ stream_version: 2, weight: "0.07" });
+    expect(after.get("cat_0051")).toMatchObject({ stream_version: 1, weight: "0.07" });
+    expect(after.get("cat_0120")).toMatchObject({ stream_version: 1, weight: "0.07" });
   });
 
   it("repairs only the items whose newest event is not a complete publication", async () => {
     const { eventStore, services } = await setup();
-    await services.resolveAllCatalogItemMeasures(context);
+    await services.sweepProductMeasures(context);
     const large = (await newestPublications()).get("cat_0060")!.stream_version;
     await pool.query("DELETE FROM event_store_streams WHERE stream_id = 'catalog.product-measures-cat_0001'");
     await eventStore.appendToStream({
@@ -188,7 +341,9 @@ describeDb("resolving every Catalog Item's measures", () => {
     });
     const events = await eventCount();
 
-    await services.resolveAllCatalogItemMeasures(context);
+    // As a raised sweep version does: every item is checked once more.
+    await pool.query("DELETE FROM catalog_product_measure_sweeps");
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 120, resolved: 3 });
 
     const repaired = await newestPublications();
     expect(repaired.get("cat_0001")).toMatchObject({ event_type: resolvedType, stream_version: 1 });
@@ -202,11 +357,13 @@ describeDb("resolving every Catalog Item's measures", () => {
 
   it("finishes on an empty Catalog and on one that ends exactly at a page", async () => {
     const { services } = await setup(50);
-    await services.resolveAllCatalogItemMeasures(context);
+    await services.sweepProductMeasures(context);
     expect(await eventCount()).toBe(50);
+    expect(await sweeps()).toMatchObject({ bp_card: { after_item_id: "cat_0050", completed: true } });
 
     await pool.query("DELETE FROM catalog_items");
-    await services.resolveAllCatalogItemMeasures(context);
-    expect(await eventCount()).toBe(50);
+    await pool.query("DELETE FROM catalog_product_measure_sweeps");
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 0 });
+    expect(await sweeps()).toMatchObject({ bp_card: { completed: true }, bp_large: { completed: true } });
   });
 });

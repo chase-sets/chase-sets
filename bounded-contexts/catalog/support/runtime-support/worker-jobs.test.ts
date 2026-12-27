@@ -7,6 +7,10 @@ import {
 } from "../../features/catalog-items/read-model/display-identity";
 import { readCatalogDurableWorkflowStatuses } from "./worker-jobs";
 
+type Input = Parameters<typeof catalog.workerJobFactories.createCatalogDisplayIdentityRecomputeRunners>[0] &
+  Parameters<typeof catalog.workerJobFactories.createCatalogProductMeasureSweepRunners>[0] &
+  Parameters<typeof catalog.workerJobFactories.createCatalogProviderScopeRefreshRunners>[0] &
+  Parameters<typeof catalog.workerJobFactories.createCatalogBulkJobRunners>[0];
 const JOB_ID = "catalog.display-identity-recompute";
 const entry = { contextName: "catalog", manifest: contextManifest, module: catalog };
 const aliasHealth = {
@@ -65,9 +69,6 @@ function setup(
     projections?: readonly (typeof currentProjection)[];
   }> = {},
 ) {
-  type Input = Parameters<typeof catalog.workerJobFactories.createCatalogDisplayIdentityRecomputeRunners>[0] &
-    Parameters<typeof catalog.workerJobFactories.createCatalogProviderScopeRefreshRunners>[0] &
-    Parameters<typeof catalog.workerJobFactories.createCatalogBulkJobRunners>[0];
   const claimedPasses = vi.fn();
   const process = vi.fn(async (_context: unknown, pass: { sourcesAreCurrent: () => Promise<boolean> }) => {
     if (!(await pass.sourcesAreCurrent())) return nothingDone;
@@ -134,6 +135,94 @@ function setup(
     logger,
   };
 }
+
+describe("Catalog product measure sweep job", () => {
+  const SWEEP_JOB = "catalog.product-measure-sweep";
+  const swept = { checked: 50, resolved: 3, failed: 0, lastError: null as string | null };
+  const projectionsAt = (state: Partial<typeof currentProjection> = {}) => [
+    currentProjection,
+    { ...currentProjection, projectionName: "catalog-blueprint-projection", ...state },
+  ];
+
+  function setupSweep(result = swept, projections = projectionsAt()) {
+    const sweepProductMeasures = vi.fn(
+      async (_context: unknown, options: { sourcesAreCurrent: () => Promise<boolean> }) =>
+        (await options.sourcesAreCurrent()) ? result : { ...swept, checked: 0, resolved: 0 },
+    );
+    const controlPlane = {
+      claimScheduledRunner: vi.fn(async () => true),
+      recordScheduledRunnerCompleted: vi.fn(async () => undefined),
+    };
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const services = { catalog: { productMeasures: { sweepProductMeasures } } };
+    const projectionGroups = projections.map((status) => ({
+      projectionName: status.projectionName,
+      targetContextName: status.targetContextName,
+      subscriptionRunners: [],
+      refreshStatus: async () => status,
+      getStatus: () => status,
+    }));
+    const input = {
+      services,
+      runtime: { services, mountedContexts: [], projectionGroups, subscriptionRunners: [] },
+      config: {},
+      controlPlane,
+      logger,
+    } as unknown as Input;
+    const runnerFor = (profile: "landing" | "proof" | "public") =>
+      composeWorkerJobs([entry], input, profile).scheduled.find(({ name }) => name === SWEEP_JOB);
+    return { runnerFor, sweepProductMeasures, controlPlane, logger };
+  }
+
+  it.each(["proof", "public"] as const)("runs one short pass a minute on %s", async (profile) => {
+    const job = setupSweep();
+
+    await expect(job.runnerFor(profile)!.runOnce()).resolves.toMatchObject({ processed: 50 });
+
+    expect(job.controlPlane.claimScheduledRunner).toHaveBeenCalledWith({ runnerName: SWEEP_JOB, intervalMs: 60_000 });
+    expect(job.sweepProductMeasures).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ tenantId: "tnt_identity" }),
+      { maxDurationMs: 5_000, sourcesAreCurrent: expect.any(Function) },
+    );
+    expect(job.logger.info).toHaveBeenCalledExactlyOnceWith("Catalog product measure sweep pass completed.", {
+      type: SWEEP_JOB,
+      result: swept,
+      held: null,
+    });
+    expect(job.controlPlane.recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: SWEEP_JOB });
+  });
+
+  it("logs nothing when nothing was left to check, and does not run on the landing profile", async () => {
+    const job = setupSweep({ ...swept, checked: 0, resolved: 0 });
+
+    await job.runnerFor("proof")!.runOnce();
+
+    expect(job.logger.info).not.toHaveBeenCalled();
+    expect(job.runnerFor("landing")).toBeUndefined();
+  });
+
+  it("holds and says why while a projection it reads is behind", async () => {
+    const job = setupSweep(swept, projectionsAt({ caughtUp: false, state: "behind", outstandingEventCount: "7" }));
+
+    await expect(job.runnerFor("proof")!.runOnce()).resolves.toMatchObject({ processed: 0 });
+
+    expect(job.logger.info).toHaveBeenCalledExactlyOnceWith(
+      "Catalog product measure sweep pass completed.",
+      expect.objectContaining({ held: "catalog-blueprint-projection: behind, 7 event(s) outstanding, 0 blocked" }),
+    );
+  });
+
+  it("logs the outcome, then fails the runner when an item could not be published", async () => {
+    const job = setupSweep({ ...swept, failed: 2, lastError: "cat_1: too large" });
+
+    await expect(job.runnerFor("proof")!.runOnce()).rejects.toThrow(
+      "Catalog product measure sweep could not publish 2 item(s). Latest: cat_1: too large",
+    );
+
+    expect(job.logger.info).toHaveBeenCalledOnce();
+    expect(job.controlPlane.recordScheduledRunnerCompleted).not.toHaveBeenCalled();
+  });
+});
 
 describe("Catalog display identity recompute job", () => {
   it.each(["proof", "public"] as const)(
