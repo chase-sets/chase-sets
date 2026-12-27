@@ -61,7 +61,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "function rowIdForBatchRow",
             "export function indexInventoryImportCommitRows",
-            0xb1e2_e9c5_1774_5c04,
+            0x2efe_9563_7435_6094,
         ),
         (
             RUNTIME,
@@ -73,7 +73,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "async function ensureCreateBatchHeader",
             "function assertMatchingCreateJob",
-            0xba3f_7949_0b5d_6c87,
+            0x062c_bf7c_64aa_945d,
         ),
         (
             RUNTIME,
@@ -91,7 +91,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "async function processNextCreateBatchWorkUnit",
             "class InventoryImportBatchClaimLostError",
-            0xc5ac_ddf4_385a_8159,
+            0x4f18_b19b_5c28_78cd,
         ),
         (
             RUNTIME,
