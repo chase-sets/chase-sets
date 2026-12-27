@@ -9926,33 +9926,6 @@
             },
             {
               "id": null,
-              "name": "Terraform init observability without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform format observability",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate observability",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform plan shared observability",
               "uses": null,
               "run": true,
@@ -10030,33 +10003,6 @@
             },
             {
               "id": null,
-              "name": "Terraform init platform without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform format platform",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate platform",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform plan preview platform",
               "uses": null,
               "run": true,
@@ -10066,61 +10012,7 @@
             },
             {
               "id": null,
-              "name": "Terraform init catalog assets without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform format catalog assets",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate catalog assets",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform plan preview catalog assets",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform init state bootstrap",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform format state bootstrap",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate state bootstrap",
               "uses": null,
               "run": true,
               "if": null,
@@ -10172,24 +10064,6 @@
             },
             {
               "id": null,
-              "name": "Terraform init platform without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate platform",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform plan production platform",
               "uses": null,
               "run": true,
@@ -10199,52 +10073,7 @@
             },
             {
               "id": null,
-              "name": "Terraform init catalog assets without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate catalog assets",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform plan production catalog assets",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform init DOKS without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform format DOKS",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate DOKS",
               "uses": null,
               "run": true,
               "if": null,
@@ -10296,52 +10125,7 @@
             },
             {
               "id": null,
-              "name": "Terraform init staging environment DNS without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform format staging environment DNS",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate staging environment DNS",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform plan staging environment DNS",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform init platform without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate platform",
               "uses": null,
               "run": true,
               "if": null,
@@ -10359,52 +10143,7 @@
             },
             {
               "id": null,
-              "name": "Terraform init catalog assets without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate catalog assets",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Terraform plan staging catalog assets",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform init DOKS without remote backend",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform format DOKS",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Terraform validate DOKS",
               "uses": null,
               "run": true,
               "if": null,
