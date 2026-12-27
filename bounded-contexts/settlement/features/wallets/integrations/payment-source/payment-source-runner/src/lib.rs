@@ -449,8 +449,8 @@ impl<'a> Payment<'a> {
             None => Ok(()),
             currency => usd(currency),
         };
-        // An available entry for the payment itself. It cannot be negative, and a
-        // debit spends first what the payment's own hold reserved.
+        // An available entry for the payment itself. Its amount cannot be negative, and
+        // a debit spends first what the payment's own hold reserved.
         let entry = |account: String, entry: &str, kind, credit, cents, description| {
             dollars()?;
             if cents < 0 {
