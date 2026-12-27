@@ -962,6 +962,7 @@
     "discard": "Forget this change",
     "discard_confirmation": "Stop checking on this change? This doesn’t cancel or undo it. If you’re not sure what happened, contact support first.",
     "storage_unavailable": "Your browser couldn’t save this step, so nothing was sent. Try again, or use another browser.",
+    "center_applied": "The shipment is updated.",
     "center_unconfirmed_title": "We could not confirm your last shipment action",
     "center_unconfirmed": "Shipment actions are paused until we can confirm whether it was saved. Check again in a moment.",
     "copied": "Copied"

@@ -447,6 +447,7 @@ fn Scan<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: 
                             name={f.code}
                             type="search"
                             autocomplete="off"
+                            required
                             placeholder={t.packing_scan_placeholder()}
                             aria-describedby="packing-scan-note packing-scan-feedback"
                         >

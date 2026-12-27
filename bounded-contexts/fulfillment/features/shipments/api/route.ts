@@ -59,8 +59,13 @@ function requireShipmentAccess(
   return { actor, response: null };
 }
 
+/** Errors the language raises for a mistake in our code. Their words mean nothing to the person asking. */
+const programmingErrors = [TypeError, RangeError, ReferenceError, SyntaxError];
+
 function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("fulfillment.features.shipments.api.route.request.failed");
+  return error instanceof Error && !programmingErrors.some((kind) => error instanceof kind)
+    ? error.message
+    : t("fulfillment.features.shipments.api.route.request.failed");
 }
 
 function isPostageWebhookVerificationError(error: unknown) {

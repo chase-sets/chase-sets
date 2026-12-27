@@ -14,6 +14,7 @@ import {
   createAccountSaleShipmentRoutes,
   createPostageProviderWebhookRoutes,
 } from "./route";
+import { FulfillmentDomainError } from "../domain/common";
 import { createFulfillmentShipmentRuntime, type FulfillmentShipmentServices } from "./runtime";
 
 const MUTATION_HEADERS = {
@@ -921,6 +922,40 @@ describe("fulfillment shipment routes", () => {
       },
       expect.any(Object),
     );
+  });
+
+  it.each([
+    [
+      new TypeError("Cannot read properties of undefined (reading 'find')"),
+      "Something went wrong on our side. Try again, and contact support if it keeps happening.",
+    ],
+    [new FulfillmentDomainError("Shipment not found."), "Shipment not found."],
+  ])("answers a mistake in our code in plain words and a refusal in its own: %s", async (error, message) => {
+    const services = createServices();
+    vi.mocked(services.purchaseUspsLabel).mockRejectedValueOnce(error);
+    const app = buildSellerApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_seller",
+        accountId: "acc_seller",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["fulfillment.view", "fulfillment.manage"],
+      },
+      services,
+    });
+
+    const response = await app.fetch(
+      new Request("http://fulfillment.test/account/sales/shipments/shp_1/label/purchase", {
+        method: "POST",
+        headers: MUTATION_HEADERS,
+        body: "{}",
+      }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: { message } });
   });
 
   it("leaves the USPS service to the package when the request names none", async () => {
