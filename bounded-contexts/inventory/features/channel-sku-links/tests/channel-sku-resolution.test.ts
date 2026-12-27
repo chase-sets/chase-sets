@@ -432,6 +432,63 @@ describe("resolving a TCGplayer SKU to one exact Catalog Product", () => {
     ).toMatchObject({ kind: "matched" });
   });
 
+  describe("an option that applies only with another dimension's option", () => {
+    const only = (
+      of: InventoryProductDimension,
+      optionId: string,
+      dimensionId: string,
+      ...optionIds: string[]
+    ): InventoryProductDimension => ({
+      ...of,
+      allowedOptions: of.allowedOptions.map((option) =>
+        option.optionId === optionId ? { ...option, appliesWhen: [{ dimensionId, optionIds }] } : option,
+      ),
+    });
+    const edition = dimension("dim_edition", "Edition", [
+      ["first", "1st Edition"],
+      ["unlimited", "Unlimited"],
+    ]);
+
+    it("is left out of the question once the choices rule it out", () => {
+      const firstOnly = (printed: string) =>
+        target({ productSchema: schema(condition, printing, only(edition, "opt_first", "dim_printing", printed)) });
+      expect(resolveChannelSku(facts, firstOnly("opt_normal"))).toMatchObject({ optionIds: ["opt_unlimited"] });
+      expect(resolveChannelSku(facts, firstOnly("opt_holofoil"))).toMatchObject({
+        optionIds: ["opt_first", "opt_unlimited"],
+      });
+      const answer = [{ dimensionId: "dim_edition", optionId: "opt_first" }];
+      expect(resolveChannelSku(facts, firstOnly("opt_holofoil"), answer)).toMatchObject({ kind: "matched" });
+      expect(resolveChannelSku(facts, firstOnly("opt_normal"), answer)).toMatchObject({
+        question: "choose-details",
+        optionIds: ["opt_unlimited"],
+      });
+    });
+
+    it("holds out a fact whose option the choices rule out, and never asks between no options", () => {
+      const holofoilFor = (graded: string) =>
+        target({ productSchema: schema(condition, only(printing, "opt_holofoil", "dim_condition", graded)) });
+      expect(resolveChannelSku(facts, holofoilFor("opt_near-mint"))).toMatchObject({ kind: "matched" });
+      expect(resolveChannelSku(facts, holofoilFor("opt_good"))).toEqual({
+        kind: "excluded",
+        reason: "printing-not-in-catalog",
+      });
+      const none = only({ ...edition, allowedOptions: [edition.allowedOptions[0]!] }, "opt_first", "dim_gone", "opt_x");
+      expect(resolveChannelSku(facts, target({ productSchema: schema(condition, printing, none) }))).toEqual({
+        kind: "excluded",
+        reason: "not-in-catalog",
+      });
+    });
+
+    it("stays possible while the dimension it waits on is still to be chosen", () => {
+      const waiting = only(printing, "opt_holofoil", "dim_edition", "opt_first");
+      const item = target({ productSchema: schema(condition, waiting, edition) });
+      expect(resolveChannelSku(facts, item)).toMatchObject({ kind: "needs-you", dimensionId: "dim_edition" });
+      const choose = (optionId: string) => resolveChannelSku(facts, item, [{ dimensionId: "dim_edition", optionId }]);
+      expect(choose("opt_first")).toMatchObject({ kind: "matched" });
+      expect(choose("opt_unlimited")).not.toMatchObject({ kind: "matched" });
+    });
+  });
+
   it("holds out SKUs whose product is missing or inactive in the Catalog", () => {
     expect(resolveChannelSku(facts, null)).toEqual({ kind: "excluded", reason: "not-in-catalog" });
     expect(resolveChannelSku(facts, target({ status: "draft" }))).toEqual({

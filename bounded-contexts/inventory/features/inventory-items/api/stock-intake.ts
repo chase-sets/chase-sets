@@ -9,6 +9,7 @@ import { getStorageLocation } from "../../storage-locations/read-model/queries";
 import { classifyInventoryGradedSelection, inventoryGradedSelections } from "../integrations/catalog/graded-selection";
 import {
   createInventoryProductDescriptor,
+  getApplicableOptions,
   getOptionLabel,
   getOrderedDimensions,
   isDimensionActive,
@@ -144,7 +145,11 @@ export function stockIntakeSelections(schema: InventoryProductSchema | null): re
       return [{ option: varied, selectedOptions }];
     }
     if (!isDimensionActive(dimension, chosen)) return choose(index + 1, chosen, varied);
-    const options = dimension.allowedOptions.filter(
+    // An option that waits on a later choice cannot be ruled in or out yet.
+    const later = new Set(dimensions.slice(index + 1).map(({ dimensionId }) => dimensionId));
+    if (dimension.allowedOptions.some((option) => option.appliesWhen?.some((clause) => later.has(clause.dimensionId))))
+      return null;
+    const options = getApplicableOptions(dimension, chosen).filter(
       ({ optionId }) =>
         !graded.some((pair) => pair.dimensionId === dimension.dimensionId && pair.optionId === optionId),
     );

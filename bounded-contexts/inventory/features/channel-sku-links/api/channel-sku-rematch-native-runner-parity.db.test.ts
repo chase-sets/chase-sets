@@ -300,12 +300,13 @@ const provenPrintings = {
   "Etched Foil": "Foil",
 } as const;
 
-type Option = Readonly<{ optionId: string; code: string; label: string }>;
+type Clauses = readonly Readonly<{ dimensionId: string; optionIds: readonly string[] }>[];
+type Option = Readonly<{ optionId: string; code: string; label: string; appliesWhen?: Clauses }>;
 type Dimension = Readonly<{
   dimensionId: string;
   dimensionName: string;
   required: boolean;
-  appliesWhen: readonly Readonly<{ dimensionId: string; optionIds: readonly string[] }>[];
+  appliesWhen: Clauses;
   allowedOptions: readonly Option[];
 }>;
 type Schema = Readonly<{
@@ -400,6 +401,24 @@ function randomSeed(count: number, fitting = false): Seed {
   const [prefix, firstSku, firstProduct] = fitting ? ["fit_", 10_001, 1001] : ["", 1, 1];
   const spelled = (code: string) =>
     chance(0.1) ? code.toUpperCase().replaceAll("-", " ") : chance(0.05) ? code.replaceAll("-", "_") : code;
+  // One item in five has options that apply only with an option of another dimension, or of one it lacks.
+  const guards = generator(fitting ? 14283 : 14282);
+  const guarded = (dimensions: readonly Dimension[]) => {
+    if (!guards.chance(0.2)) return dimensions;
+    const waitsOn = (of: Dimension) => {
+      const { dimensionId, allowedOptions } = guards.pick([
+        ...dimensions.filter((other) => other !== of),
+        dimension("dim_gone", "Gone", ["gone"]),
+      ]);
+      return [{ dimensionId, optionIds: guards.some(allowedOptions, 0.7).map(({ optionId }) => optionId) }];
+    };
+    return dimensions.map((of) => ({
+      ...of,
+      allowedOptions: of.allowedOptions.map((option) =>
+        guards.chance(0.3) ? { ...option, appliesWhen: waitsOn(of) } : option,
+      ),
+    }));
+  };
   const randomSchema = (): Schema => {
     const dimensions: Dimension[] = [];
     const form = chance(0.6)
@@ -473,7 +492,7 @@ function randomSeed(count: number, fitting = false): Seed {
     const order = ordered.canonicalDimensionOrder.filter(() => chance(0.985));
     return {
       canonicalDimensionOrder: chance(0.03) ? [...order, { dimensionId: "dim_gone", dimensionName: "Gone" }] : order,
-      dimensions,
+      dimensions: guarded(dimensions),
     };
   };
   const items: Item[] = Array.from({ length: 160 }, (_, at) => ({
@@ -713,21 +732,8 @@ it.skipIf(!config)(
           }
           note(`${label}-random`, `${batches} batches ${claimed} claimed ${processed} written`);
           note(`${label}-failed`, `${refused.length} refused ${unavailable} unavailable`);
-          // Each is a question without an answer, which a link refuses: its item requires a choice of no options.
-          const unanswerable = seed.items.filter(({ product_schema }) =>
-            (product_schema as Schema | null)?.dimensions.some(
-              ({ required, allowedOptions }) => required && allowedOptions.length === 0,
-            ),
-          );
-          for (const failure of refused) {
-            const { sku_id, facts } = seed.links.find(({ sku_id }) => failure === `${sku_id}:match-refused`)!;
-            const keys = [`sku:${sku_id}`, `product:${(facts as { productId: string }).productId}`];
-            const named = [...seed.products, ...seed.references].filter(({ external_key }) =>
-              [...keys, ...sharedEndings.map((ending) => `${keys[1]}${ending}`)].includes(external_key),
-            );
-            const items = named.map(({ catalog_item_id }) => catalog_item_id);
-            expect(unanswerable.some(({ catalog_item_id }) => items.includes(catalog_item_id))).toBe(true);
-          }
+          // No question is without an answer, which a link would refuse.
+          expect(refused).toEqual([]);
           const skus = [seed.links.map(({ sku_id }) => sku_id)];
           const outcomes = await all(
             inc,

@@ -3118,6 +3118,9 @@ pub struct DimensionOption {
     #[serde(default)]
     pub display_order: i64,
     pub numeric_value: Option<f64>,
+    /// The selections under which the option applies; empty when it always does.
+    #[serde(default)]
+    pub applies_when: Vec<Clause>,
 }
 
 /// One dimension's option, as a listing or an offer names its product.

@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS marketplace_catalog_dimension_options (
   code text NOT NULL,
   label_i18n jsonb NOT NULL DEFAULT '{"defaultLocale":"en","values":{}}'::jsonb,
   label text NOT NULL DEFAULT '',
+  applies_when jsonb NOT NULL DEFAULT '[]'::jsonb,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -231,6 +232,15 @@ ALTER TABLE marketplace_supply_holds
 `;
 
 export const marketplaceSupplyProjectionSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261227_marketplace_catalog_dimension_option_applies_when",
+    description: "Mirror each Option's applicability; existing rows take none, which means the Option always applies.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      `ALTER TABLE marketplace_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb`,
+    ],
+  },
   {
     migrationId: "20261028_marketplace_supply_acquisition_cost_currency",
     description: "Preserve Inventory acquisition cost denomination without inferring historical currency.",

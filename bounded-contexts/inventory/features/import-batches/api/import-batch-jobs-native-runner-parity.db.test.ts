@@ -225,6 +225,7 @@ const odd: Readonly<Record<string, CreateRequest>> = {
       { ...good, catalogItemId, "option:Condition": "Near Mint" },
       { ...good, catalogItemId, "option:dim_condition": "opt_nm", "option:Condition": "Lightly Played" },
     ]),
+    { ...good, catalogItemId: "cat_guarded", "option:Condition": "Near Mint", "option:Finish": "foil" },
   ),
   references: own(
     ...generated(2, 60, [
@@ -1110,6 +1111,7 @@ const REFUSALS: string[] = [
   "Selected options must use an allowed option for Finish.",
   "Selected options must use an allowed option for Form.",
   "Selected options must use an allowed option for Wear.",
+  "Selected options must use an option for Condition that applies to the other options.",
   "Selected options schema is invalid.",
   "Seller SKU '...' has multiple mappings for this account: ...",
   "Seller SKU '...' is not mapped for this account.",

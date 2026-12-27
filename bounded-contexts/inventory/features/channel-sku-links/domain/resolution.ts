@@ -13,6 +13,7 @@ import {
   isDimensionActive,
   selectionEntriesToRecord,
   type InventoryProductDimension,
+  type InventoryProductOption,
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
 } from "../../inventory-items/integrations/catalog/versioning";
@@ -190,9 +191,9 @@ function optionKeysFor(kind: FactDimension, facts: TcgplayerSkuFacts, languageCo
 }
 
 /** The options a fact names, in Catalog order: an option is named only when its code is one of the keys. */
-function namedOptions(dimension: InventoryProductDimension, optionKeys: readonly string[]): readonly string[] {
+function namedOptions(options: readonly InventoryProductOption[], optionKeys: readonly string[]): readonly string[] {
   const keys = new Set(optionKeys.map(key).filter(Boolean));
-  return dimension.allowedOptions.filter((option) => keys.has(key(option.code))).map((option) => option.optionId);
+  return options.filter((option) => keys.has(key(option.code))).map((option) => option.optionId);
 }
 
 const questionFor: Readonly<Record<FactDimension, ChannelSkuQuestion>> = {
@@ -208,18 +209,21 @@ const exclusionFor: Readonly<Record<FactDimension, ChannelSkuExclusion>> = {
   language: "language-not-in-catalog",
 };
 
-function allowed(
+/**
+ * Whether the choices made so far already keep an option from applying. A clause on a dimension
+ * still to be chosen does not, unless the item has no such dimension.
+ */
+function ruledOut(
   schema: InventoryProductSchema | null,
-  entry: InventorySelectedOptionEntry | undefined,
-): entry is InventorySelectedOptionEntry {
-  return Boolean(
-    entry &&
-    schema?.dimensions.some(
-      (dimension) =>
-        dimension.dimensionId === entry.dimensionId &&
-        dimension.allowedOptions.some((option) => option.optionId === entry.optionId),
-    ),
-  );
+  option: InventoryProductOption,
+  selections: Readonly<Record<string, string>>,
+): boolean {
+  return (option.appliesWhen ?? []).some(({ dimensionId, optionIds }) => {
+    const chosen = selections[dimensionId];
+    return chosen === undefined
+      ? !schema?.dimensions.some((dimension) => dimension.dimensionId === dimensionId)
+      : !optionIds.includes(chosen);
+  });
 }
 
 /**
@@ -276,9 +280,11 @@ export function resolveChannelSku(
   /** Fills one dimension from the facts; a resolution ends matching here, null moves on. */
   const decide = (kind: FactDimension, dimension: InventoryProductDimension): ChannelSkuResolution | null => {
     // A dimension an earlier answer switched off (a slab's raw condition) is not asked or filled.
-    if (!isDimensionActive(dimension, selectionEntriesToRecord(selection))) return null;
+    const selections = selectionEntriesToRecord(selection);
+    if (!isDimensionActive(dimension, selections)) return null;
     const referenced = exact?.find((entry) => entry.dimensionId === dimension.dimensionId)?.optionId ?? null;
-    const optionIds = namedOptions(dimension, optionKeysFor(kind, facts, languageCode));
+    const possible = dimension.allowedOptions.filter((option) => !ruledOut(schema, option, selections));
+    const optionIds = namedOptions(possible, optionKeysFor(kind, facts, languageCode));
     if (optionIds.length === 0) return { kind: "excluded", reason: exclusionFor[kind] };
     if (kind === "form") {
       // One TCGplayer SKU carries raw cards and graded slabs a seller lists under its condition,
@@ -394,7 +400,7 @@ export function resolveChannelSku(
   // else from the seller's answer, and only while the facts leave that dimension in play.
   const answered = new Set(selection.map((entry) => entry.dimensionId));
   for (const entry of [...(exact ?? []), ...sellerSelection]) {
-    if (answered.has(entry.dimensionId) || !allowed(schema, entry) || !inPlay(schema, entry, selection)) continue;
+    if (answered.has(entry.dimensionId) || !inPlay(schema, entry, selection)) continue;
     selection.push({ dimensionId: entry.dimensionId, optionId: entry.optionId });
     answered.add(entry.dimensionId);
   }
@@ -429,7 +435,8 @@ function unsupportedFact(
     // Two form dimensions leave no single question a seller could answer.
     if (kind === "form" && dimensions.length > 1) return "catalog-reference-conflict";
     for (const dimension of dimensions) {
-      if (namedOptions(dimension, optionKeysFor(kind, facts, languageCode)).length === 0) return exclusionFor[kind];
+      const optionKeys = optionKeysFor(kind, facts, languageCode);
+      if (namedOptions(dimension.allowedOptions, optionKeys).length === 0) return exclusionFor[kind];
     }
     if (dimensions.length > 0 || kind === "form") continue;
     if (kind === "language") {
@@ -505,8 +512,12 @@ function inPlay(
   entry: InventorySelectedOptionEntry,
   selection: readonly InventorySelectedOptionEntry[],
 ): boolean {
+  const selections = selectionEntriesToRecord(selection);
   const dimension = schema?.dimensions.find((candidate) => candidate.dimensionId === entry.dimensionId);
-  return Boolean(dimension && isDimensionActive(dimension, selectionEntriesToRecord(selection)));
+  const option = dimension?.allowedOptions.find((candidate) => candidate.optionId === entry.optionId);
+  return Boolean(
+    dimension && option && isDimensionActive(dimension, selections) && !ruledOut(schema, option, selections),
+  );
 }
 
 function needsDetails(
@@ -520,13 +531,14 @@ function needsDetails(
         (dimension) => dimension.required && isDimensionActive(dimension, record) && !record[dimension.dimensionId],
       )
     : undefined;
-  if (!missing) return { kind: "excluded", reason: "not-in-catalog" };
+  const options = missing?.allowedOptions.filter((option) => !ruledOut(schema, option, record)) ?? [];
+  if (!missing || options.length === 0) return { kind: "excluded", reason: "not-in-catalog" };
   return {
     kind: "needs-you",
     question: "choose-details",
     catalogItemId: target.catalogItemId,
     dimensionId: missing.dimensionId,
-    optionIds: missing.allowedOptions.map((option) => option.optionId),
+    optionIds: options.map((option) => option.optionId),
     selectedOptions: selection.filter((entry) => record[entry.dimensionId] === entry.optionId),
     rawCandidate: null,
   };

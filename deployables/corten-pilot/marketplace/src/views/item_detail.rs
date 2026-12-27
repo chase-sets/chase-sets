@@ -1155,7 +1155,7 @@ fn DimensionChoice<'a>(
     let picks = &screen.picks;
     let id = dimension.dimension_id.as_str();
     let selected = picks.get(id);
-    let options = ordered_options(dimension);
+    let options = ordered_options(dimension, picks);
     let summaries = screen.option_summaries.get(id);
     let note = move |option: &str| option_note(t, screen.market, summaries.and_then(|s| s.get(option)).and_then(Option::as_ref));
     let with = move |option: Option<&str>| -> String {

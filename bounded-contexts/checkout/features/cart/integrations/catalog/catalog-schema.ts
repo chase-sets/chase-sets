@@ -1,3 +1,5 @@
+import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
+
 export const checkoutCatalogProjectionSchemaSql = `
 CREATE TABLE IF NOT EXISTS checkout_catalog_items (
   catalog_item_id text PRIMARY KEY,
@@ -40,9 +42,22 @@ CREATE TABLE IF NOT EXISTS checkout_catalog_dimension_options (
   code text NOT NULL,
   label_i18n jsonb NOT NULL DEFAULT '{"defaultLocale":"en","values":{}}'::jsonb,
   label text NOT NULL DEFAULT '',
+  applies_when jsonb NOT NULL DEFAULT '[]'::jsonb,
   updated_at timestamptz NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS checkout_catalog_dimension_options_dimension_idx
   ON checkout_catalog_dimension_options (dimension_id);
 `;
+
+export const checkoutCatalogProjectionSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261227_checkout_catalog_dimension_option_applies_when",
+    description: "Mirror each Option's applicability; existing rows take none, which means the Option always applies.",
+    statements: [
+      "SET LOCAL lock_timeout = '5s';",
+      `ALTER TABLE checkout_catalog_dimension_options
+  ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb`,
+    ],
+  },
+];
