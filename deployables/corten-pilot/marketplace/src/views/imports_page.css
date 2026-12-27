@@ -405,11 +405,15 @@
   .table:not(.history) th:first-child {
     width: 3.5rem;
   }
+  .table:not(.history) th:nth-child(3),
+  .table:not(.history) th:nth-child(5) {
+    width: 6.75rem;
+  }
   .table:not(.history) th.end {
-    width: 6rem;
+    width: 5.75rem;
   }
   .table:not(.history) th:last-child {
-    width: 26%;
+    width: 22%;
   }
   .line td {
     overflow-wrap: anywhere;

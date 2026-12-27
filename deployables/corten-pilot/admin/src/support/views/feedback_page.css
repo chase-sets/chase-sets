@@ -174,7 +174,7 @@
 
 /* Stacked, a row's link is a full target's height: its label stands level with its words. */
 @media not (--wide) {
-  .table td:has(> .open) {
+  .table td:last-child {
     align-items: center;
   }
 }

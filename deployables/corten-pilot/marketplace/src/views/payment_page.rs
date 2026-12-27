@@ -441,14 +441,14 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
 /// Staff's view of the provider's side (`showSupportDetails`), folded unless the payment failed.
 #[component(css = PaymentPage)]
 fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) -> impl Render {
-    let count = payment.provider_events.len().to_string();
-    let status = t
-        .provider_events_status_summary(crate::text::payment_msg::ProviderEventsStatusSummary {
-            count: &count,
-            status: &payment.processor_status,
-        })
-        .to_string();
     html! {
+        let count = payment.provider_events.len().to_string();
+        let status = t
+            .provider_events_status_summary(crate::text::payment_msg::ProviderEventsStatusSummary {
+                count: &count,
+                status: &payment.processor_status,
+            })
+            .to_string();
         <Fold title={t.support_details()} note={Some(&status)} open={payment.failure_code.is_some()}>
             <dl class={Facts}>
                 <div>

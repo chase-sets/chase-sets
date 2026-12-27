@@ -133,7 +133,7 @@
   .table tbody td {
     grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr);
   }
-  .table td:has(> .open) {
+  .table td:last-child {
     align-items: center;
   }
 }
