@@ -191,9 +191,9 @@ const resolveAllPageSize = 50;
  * Resolves every Catalog Item again, so a changed profile reaches items that were already resolved. The seed runs
  * this over the whole catalog several times and almost nothing has changed, so it reads the items and their newest
  * publications a page at a time. Only an item whose newest publication is not current is resolved on its own.
+ * The profiles are read with each page, because no reaction publishes an item again when only a profile changes.
  */
 async function resolveAllCatalogItemMeasures(deps: CatalogRuntimeDeps, context: EventStoreContext) {
-  const profiles = await listProductMeasureProfiles(deps.db);
   let after = "";
   for (;;) {
     const page = await deps.db.query<CatalogProductRow>(
@@ -203,6 +203,7 @@ async function resolveAllCatalogItemMeasures(deps: CatalogRuntimeDeps, context: 
      LIMIT $2`,
       [after, resolveAllPageSize],
     );
+    const profiles = await listProductMeasureProfiles(deps.db);
     const publications = await loadNewestPublications(
       deps.db,
       page.rows.map((item) => item.catalog_item_id),

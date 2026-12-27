@@ -117,10 +117,10 @@ describeDb("resolving every Catalog Item's measures", () => {
 
     const query = vi.spyOn(pool, "query");
     await services.resolveAllCatalogItemMeasures(context);
-    // The profiles, then the items and their publications for each of three pages.
+    // The items, the profiles and the publications for each of three pages.
     const statements = query.mock.calls.length;
     query.mockRestore();
-    expect(statements).toBe(7);
+    expect(statements).toBe(9);
     expect(await eventCount()).toBe(events);
   });
 
@@ -138,6 +138,25 @@ describeDb("resolving every Catalog Item's measures", () => {
     expect(after.size).toBe(119);
     for (const [item, publication] of after)
       expect(publication, item).toMatchObject({ event_type: resolvedType, stream_version: 2, weight: "0.07" });
+  });
+
+  it("applies a profile that changes during the pass to every later page", async () => {
+    const { services, upsertProfile } = await setup();
+    await services.resolveAllCatalogItemMeasures(context);
+
+    const original = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    let pages = 0;
+    const query = vi.spyOn(pool, "query").mockImplementation((async (...args: unknown[]) => {
+      if (String(args[0]).includes("ORDER BY item.catalog_item_id") && ++pages === 2) await upsertProfile(0.07);
+      return original(...args);
+    }) as never);
+    await services.resolveAllCatalogItemMeasures(context);
+    query.mockRestore();
+
+    const after = await newestPublications();
+    expect(after.get("cat_0050")).toMatchObject({ stream_version: 1, weight: "0.064" });
+    expect(after.get("cat_0051")).toMatchObject({ stream_version: 2, weight: "0.07" });
+    expect(after.get("cat_0120")).toMatchObject({ stream_version: 2, weight: "0.07" });
   });
 
   it("repairs only the items whose newest event is not a complete publication", async () => {
