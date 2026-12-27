@@ -520,14 +520,14 @@ function nativeApiSettings(contexts) {
 }
 
 // The API's native host (deployables/platform-api/native) in front of the TypeScript API, in the same
-// pod. It relays what the contexts above do not own. Taking this away hands the port back to the
-// TypeScript API.
+// pod. Named no context, as here, it relays every request and opens no database session. Taking this
+// away hands the port back to the TypeScript API.
 //
 // On a rollout the host stops taking requests after 5 s, once the Service has let go of the pod, and
 // the TypeScript API begins its own drain of up to 30 s 5 s later. Its command is `start:production`
 // with node in place of the container shell, as the worker's is: a shell or pnpm as the first process
 // never forwards SIGTERM, so the API would go on until it is killed.
-export const nativeApiHost = {
+export const nativeApiRelay = {
   command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js",
   nativeHost: {
     enabled: true,
@@ -536,10 +536,18 @@ export const nativeApiHost = {
     drainDelaySeconds: 5,
     upstreamDrainDelaySeconds: 10,
     resources: { requests: { cpu: "25m", memory: "32Mi" }, limits: { cpu: "1", memory: "128Mi" } },
+  },
+  terminationGracePeriodSeconds: 60,
+};
+
+// The same host where it answers the contexts above itself: staging and previews.
+export const nativeApiHost = {
+  ...nativeApiRelay,
+  nativeHost: {
+    ...nativeApiRelay.nativeHost,
     env: { PLATFORM_API_NATIVE_CONTEXTS: Object.keys(nativeApiContexts).join(",") },
     componentEnv: nativeApiSettings(nativeApiContexts),
   },
-  terminationGracePeriodSeconds: 60,
 };
 
 export const doksStagingApiOverrides = {
@@ -1012,7 +1020,8 @@ export function buildPlatformHelmProductionValues(options = {}) {
           {
             resources: { requests, limits: productionAppComponentLimits },
             topologySpreadConstraints: productionHostnameSpread,
-            ...(name === "platform-api" ? { envOverrides: productionApiEnvOverrides } : {}),
+            // The API's native host only relays here: it answers no context yet.
+            ...(name === "platform-api" ? { envOverrides: productionApiEnvOverrides, ...nativeApiRelay } : {}),
             ...(name === "platform-worker" ? productionWorker : {}),
           },
         ]),

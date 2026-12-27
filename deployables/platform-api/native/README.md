@@ -2,10 +2,10 @@
 
 The Rust host for `deployables/platform-api`. It answers the bounded contexts it is told to and
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
-platform image holds it as `/usr/local/bin/chase-sets-platform-api`. In staging and previews the
+platform image holds it as `/usr/local/bin/chase-sets-platform-api`. The
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
-pod, and names the contexts it answers there: `nativeApiContexts` in
-`scripts/render-platform-helm-values.mjs`. Production does not run it.
+pod. In staging and previews it answers the contexts `nativeApiContexts` names in
+`scripts/render-platform-helm-values.mjs`. In production it answers none and relays everything.
 
 ## What a request passes
 

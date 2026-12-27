@@ -10,6 +10,7 @@ import {
   buildPlatformHelmStagingValues,
   nativeApiContexts,
   nativeApiHost,
+  nativeApiRelay,
 } from "./render-platform-helm-values.mjs";
 
 const chart = "infrastructure/helm/platform";
@@ -71,6 +72,7 @@ describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", buildPlatformHelmStagingValues],
     ["preview", buildPlatformHelmPreviewValues],
+    ["production", buildPlatformHelmProductionValues],
   ])("stands in front of the TypeScript API in %s", (_environment, build) => {
     const all = documents(render(build()));
     const { containers, terminationGracePeriodSeconds } = workload(all).spec.template.spec;
@@ -212,11 +214,14 @@ describe("the platform API's native host in its pod", () => {
     ]);
   });
 
-  it("is absent from production and changes nothing where it is off", () => {
-    const production = workload(documents(render(buildPlatformHelmProductionValues()))).spec.template.spec;
-    expect(production.containers.map(({ name }) => name)).toEqual(["platform-api"]);
-    expect(production.containers[0].ports[0]).toMatchObject({ name: "http", containerPort: 8080 });
+  it("only relays in production, with no context, database or host name", () => {
+    const { containers } = workload(documents(render(buildPlatformHelmProductionValues()))).spec.template.spec;
+    expect(containers[1].env.map(({ name }) => name)).toEqual(["HOST", "PORT", "PLATFORM_API_UPSTREAM"]);
+    expect(containers[1].volumeMounts).toBeUndefined();
+    expect(nativeApiRelay.nativeHost).not.toHaveProperty("env");
+  });
 
+  it("changes nothing where it is off", () => {
     const staging = buildPlatformHelmStagingValues();
     const { nativeHost: _host, terminationGracePeriodSeconds: _grace, ...api } = staging.components["platform-api"];
     const without = { ...staging, components: { ...staging.components, "platform-api": api } };
