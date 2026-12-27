@@ -7943,7 +7943,7 @@ async fn an_account_takes_an_offer_as_a_seller_and_needs_to_manage_offers() {
     assert!(sell_calls(&pilot).is_empty());
 
     // Without a listing of its own for the item, the page says so before and after the press.
-    let needs = "To accept an offer you need this item on sale in a listing of your own. List it below, or publish one you paused, then accept the offer.";
+    let needs = "To accept an offer you need this item on sale in a listing of your own. List it below, or check your listings if you already have one. Then accept the offer.";
     let (_, _, page) = pilot.send(get(SELL_PAGE, Some("trader"))).await;
     assert!(text(&page).contains(needs), "{page}");
     let (status, _, html) = pilot.send(post(SELL_LIST, "trader", "market=sell&intent=sell-now&offer=off_high", false)).await;
