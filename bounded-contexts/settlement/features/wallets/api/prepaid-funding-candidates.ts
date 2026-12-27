@@ -4,8 +4,15 @@ import type { WalletPrepaidBalanceDetail } from "./runtime";
 
 export const PREPAID_FUNDING_CANDIDATES_PAGE_SIZE = 100;
 
-/** An account's funded lots together with the version of the wallet stream they were read at. */
-export type WalletPrepaidFundingLots = Readonly<{ revision: number; detail: WalletPrepaidBalanceDetail }>;
+/**
+ * An account's funded lots together with the version of the wallet stream they were read at.
+ * `refundableTotalAmount` is what refunds of all of them could ask for together.
+ */
+export type WalletPrepaidFundingLots = Readonly<{
+  revision: number;
+  detail: WalletPrepaidBalanceDetail;
+  refundableTotalAmount: string;
+}>;
 
 export type SettlementPrepaidFundingCandidate = Readonly<{
   funding_id: string;
@@ -38,6 +45,12 @@ export type SettlementPrepaidFundingCandidates = Readonly<{
   revision: number;
   /** Every lot the wallet holds, whatever is left in it. */
   total_lot_count: number;
+  /**
+   * What refunds of every lot could ask for together, the same on every page of one read. It is less
+   * than the lots' own refundable amounts added up when the account owes money: each lot is limited
+   * by the debt alone, and all of them together only once.
+   */
+  refundable_total_amount: string;
   items: readonly SettlementPrepaidFundingCandidate[];
   /** The last funding ID of this page, or null on the last page. */
   next_cursor: string | null;
@@ -92,7 +105,7 @@ function candidates(detail: WalletPrepaidBalanceDetail): SettlementPrepaidFundin
  * page answers `changed`: the reader starts again instead of mixing two versions.
  */
 export function pagePrepaidFundingCandidates(
-  { revision, detail }: WalletPrepaidFundingLots,
+  { revision, detail, refundableTotalAmount }: WalletPrepaidFundingLots,
   request: PrepaidFundingCandidatesRequest,
 ): PrepaidFundingCandidatesResult {
   const { after } = request;
@@ -107,6 +120,7 @@ export function pagePrepaidFundingCandidates(
     page: {
       revision,
       total_lot_count: all.length,
+      refundable_total_amount: refundableTotalAmount,
       items,
       next_cursor: more ? items[items.length - 1]!.funding_id : null,
     },

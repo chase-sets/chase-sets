@@ -81,6 +81,7 @@ import { isPrepaidBalanceEnabled, PREPAID_BALANCE_OFF_MESSAGE } from "./prepaid-
 import type { WalletPrepaidFundingLots } from "./prepaid-funding-candidates";
 import {
   SettlementDomainError,
+  addMoney,
   compareMoney,
   normalizeCurrencyCode,
   normalizeLedgerEntryDirection,
@@ -603,8 +604,14 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
 
   async function loadPrepaidFundingLots(accountId: AccountId): Promise<WalletPrepaidFundingLots> {
     const { state, version } = await repository.load(`settlement.wallet-${accountId}`);
+    const refundable = prepaidRefundableAmount(state);
+    // What a lost dispute left in its lot can be spent and never refunded.
+    const undisputed = state.prepaidLots
+      .filter((lot) => !state.prepaidDisputes.some((dispute) => dispute.fundingId === lot.fundingId))
+      .reduce((total, lot) => addMoney(total, prepaidLotUnreservedAmount(state, lot)), "0.00");
     return {
       revision: version,
+      refundableTotalAmount: compareMoney(undisputed, refundable) <= 0 ? undisputed : refundable,
       detail: {
         accountId,
         currencyCode: state.currencyCode,
@@ -618,11 +625,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
             heldAmount: prepaidLotHeldAmount(state, lot.fundingId),
             reservedForRefundAmount: prepaidLotReservedAmount(state, lot.fundingId),
             spendableAmount: hasPendingPrepaidDispute(state, lot.fundingId) ? "0.00" : unreserved,
-            refundableAmount: disputed
-              ? "0.00"
-              : compareMoney(unreserved, prepaidRefundableAmount(state)) <= 0
-                ? unreserved
-                : prepaidRefundableAmount(state),
+            refundableAmount: disputed ? "0.00" : compareMoney(unreserved, refundable) <= 0 ? unreserved : refundable,
           };
         }),
         refundReservations: state.prepaidRefundReservations,

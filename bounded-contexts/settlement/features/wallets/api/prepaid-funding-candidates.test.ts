@@ -31,6 +31,7 @@ const lot = (fundingId: string, patch: Partial<Lot> = {}): Lot => ({
 const empty = { remainingAmount: ZERO, spendableAmount: ZERO, refundableAmount: ZERO };
 const wallet = (lots: readonly Lot[], revision = 7): WalletPrepaidFundingLots => ({
   revision,
+  refundableTotalAmount: "8.00",
   detail: {
     accountId: "acc_seller",
     currencyCode: "usd",
@@ -83,7 +84,7 @@ describe("the read of an account's funded lots", () => {
       const response = await request(next);
       expect(response.status).toBe(200);
       const page = (await response.json()) as SettlementPrepaidFundingCandidates;
-      expect(page).toMatchObject({ revision: 7, total_lot_count: 230 });
+      expect(page).toMatchObject({ revision: 7, total_lot_count: 230, refundable_total_amount: "8.00" });
       expect(page.items.length).toBeLessThanOrEqual(100);
       seen.push(...page.items.map((item) => item.funding_id));
       if (!page.next_cursor) break;
@@ -146,7 +147,13 @@ describe("the read of an account's funded lots", () => {
 
   it("reads an account without lots as a complete empty list", async () => {
     const response = await app(() => wallet([], 0)).request(path);
-    expect(await response.json()).toEqual({ revision: 0, total_lot_count: 0, items: [], next_cursor: null });
+    expect(await response.json()).toEqual({
+      revision: 0,
+      total_lot_count: 0,
+      refundable_total_amount: "8.00",
+      items: [],
+      next_cursor: null,
+    });
   });
 
   it("answers for one funding only once the wallet holds it and the balance shows it", async () => {
