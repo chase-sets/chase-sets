@@ -5,6 +5,7 @@ import type {
   WalletPrepaidDisputeLostRecordedEvent,
   WalletPrepaidFundedEvent,
   WalletPrepaidRefundCommittedEvent,
+  WalletPrepaidRefundFailureCreditedEvent,
   WalletPrepaidRefundExceptionRecordedEvent,
   WalletPrepaidRefundReleasedEvent,
   WalletPrepaidRefundReservedEvent,
@@ -83,7 +84,7 @@ async function projectPrepaidMovement(
   movement: Readonly<{
     ledgerEntryId: string;
     accountId: string;
-    kind: "wallet-funding" | "wallet-funding-refund" | "wallet-funding-clawback";
+    kind: "wallet-funding" | "wallet-funding-refund" | "wallet-funding-refund-failure" | "wallet-funding-clawback";
     direction: "credit" | "debit";
     amount: string;
     currencyCode: string;
@@ -440,6 +441,21 @@ export function buildWalletProjectionHandlers(db: PgQueryable): ProjectorHandler
         currencyCode: data.currencyCode,
         description: "Added funds refunded to card",
         occurredAt: data.committedAt,
+      });
+    },
+    // The reservation's row stays committed: its debit happened. The money coming back is its own
+    // ledger row, keyed by the refund, so a replayed event credits the wallet row once.
+    "settlement.wallet.prepaid-refund-failure-credited.v1": async (event, context) => {
+      const data = event.data as WalletPrepaidRefundFailureCreditedEvent["data"];
+      await projectPrepaidMovement(resolveProjectionDb(context, db), {
+        ledgerEntryId: data.ledgerEntryId,
+        accountId: data.accountId,
+        kind: "wallet-funding-refund-failure",
+        direction: "credit",
+        amount: data.amount,
+        currencyCode: data.currencyCode,
+        description: "Refund to card did not go through",
+        occurredAt: data.creditedAt,
       });
     },
     "settlement.wallet.prepaid-clawed-back.v1": async (event, context) => {

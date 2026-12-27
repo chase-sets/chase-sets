@@ -2543,6 +2543,7 @@
       "adjustment": "Balance correction",
       "added": "Money added by card",
       "added_back": "Added money refunded to your card",
+      "added_back_failed": "Card refund failed, money returned to your balance",
       "added_dispute": "Card dispute on added money",
       "other": "Other",
       "see_sale": "See sale",

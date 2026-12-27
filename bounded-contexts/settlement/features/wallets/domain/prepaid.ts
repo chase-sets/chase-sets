@@ -21,12 +21,13 @@ export type WalletPrepaidLot = Readonly<{
   capturedAt: string;
 }>;
 
-export type WalletPrepaidRefundReservationStatus = "active" | "committed" | "released";
+export type WalletPrepaidRefundReservationStatus = "active" | "committed" | "released" | "credited";
 
 /**
  * Money in one lot set aside for one refund to the card. It moves nothing until the refund is known
  * to have succeeded (committed) or to have not happened (released). Neither ending can be undone,
- * and nothing ends a reservation on a timer.
+ * and nothing ends a reservation on a timer. A committed refund that the processor then failed is
+ * returned to its lot once (credited); that is the only step after an ending, and it is the last.
  */
 export type WalletPrepaidRefundReservation = Readonly<{
   reservationId: string;
@@ -36,6 +37,8 @@ export type WalletPrepaidRefundReservation = Readonly<{
   status: WalletPrepaidRefundReservationStatus;
   reservedAt: string;
   settledAt: string | null;
+  /** The processor's refund the commit named. Only a failure of that same refund may be credited. */
+  processorRefundReference?: string;
 }>;
 
 /**
@@ -55,9 +58,15 @@ export type WalletPrepaidDispute = Readonly<{
 export type WalletPrepaidRefundExceptionReason =
   | "reservation-missing"
   | "reservation-mismatch"
-  | "reservation-released";
+  | "reservation-released"
+  | "failure-reservation-missing"
+  | "failure-reservation-mismatch"
+  | "failure-reservation-not-committed";
 
-/** A refund the card processor reports as paid that matches no usable reservation. Nothing was debited for it. */
+/**
+ * A refund the card processor reports as paid, or as failed after it was paid, that matches no
+ * usable reservation. Nothing was debited or credited for it.
+ */
 export type WalletPrepaidRefundException = Readonly<{
   reservationId: string;
   fundingId: string;
@@ -86,6 +95,11 @@ export type PrepaidRefundReservationDecision =
 export type PrepaidRefundCommitDecision =
   | Readonly<{ outcome: "commit"; reservation: WalletPrepaidRefundReservation }>
   | Readonly<{ outcome: "committed" }>
+  | Readonly<{ outcome: "exception"; reason: WalletPrepaidRefundExceptionReason }>;
+
+export type PrepaidRefundFailureCreditDecision =
+  | Readonly<{ outcome: "credit"; reservation: WalletPrepaidRefundReservation }>
+  | Readonly<{ outcome: "credited" }>
   | Readonly<{ outcome: "exception"; reason: WalletPrepaidRefundExceptionReason }>;
 
 const ZERO = "0.00";
@@ -273,7 +287,12 @@ export function evaluatePrepaidRefundReservation(
     (reservation) => reservation.fundingId === identity.fundingId && reservation.refundId === identity.refundId,
   );
   if (prior) {
-    if (prior.status === "released" || compareMoney(prior.amount, identity.amount) !== 0) {
+    // A refund that ended without paying, either way, is over: asking again needs a new refund id.
+    if (
+      prior.status === "released" ||
+      prior.status === "credited" ||
+      compareMoney(prior.amount, identity.amount) !== 0
+    ) {
       return { outcome: "refused", reason: "identity-conflict" };
     }
     return { outcome: "existing", reservation: prior };
@@ -310,6 +329,39 @@ export function evaluatePrepaidRefundCommit(
     return { outcome: "exception", reason: "reservation-mismatch" };
   }
   if (reservation.status === "released") return { outcome: "exception", reason: "reservation-released" };
-  if (reservation.status === "committed") return { outcome: "committed" };
+  // A refund that was committed and then returned was committed: asking again changes nothing.
+  if (reservation.status === "committed" || reservation.status === "credited") return { outcome: "committed" };
   return { outcome: "commit", reservation };
+}
+
+/**
+ * Matches a refund that failed after it was paid to its committed reservation. Only an exact match,
+ * naming the same processor refund the commit named, may return the money, and only once. Anything
+ * else is an exception, never a credit: a reservation that was never committed took no money, and
+ * one that was released already gave its money back.
+ */
+export function evaluatePrepaidRefundFailureCredit(
+  state: WalletState,
+  fact: PrepaidRefundIdentity & Readonly<{ reservationId: string; processorRefundReference: string }>,
+): PrepaidRefundFailureCreditDecision {
+  const reservation = state.prepaidRefundReservations.find(
+    (candidate) => candidate.reservationId === fact.reservationId,
+  );
+  if (!reservation) return { outcome: "exception", reason: "failure-reservation-missing" };
+  if (
+    reservation.fundingId !== fact.fundingId ||
+    reservation.refundId !== fact.refundId ||
+    compareMoney(reservation.amount, fact.amount) !== 0 ||
+    !isWalletCurrency(state, fact.currencyCode)
+  ) {
+    return { outcome: "exception", reason: "failure-reservation-mismatch" };
+  }
+  if (reservation.status === "active" || reservation.status === "released") {
+    return { outcome: "exception", reason: "failure-reservation-not-committed" };
+  }
+  if (reservation.processorRefundReference !== fact.processorRefundReference) {
+    return { outcome: "exception", reason: "failure-reservation-mismatch" };
+  }
+  if (reservation.status === "credited") return { outcome: "credited" };
+  return { outcome: "credit", reservation };
 }

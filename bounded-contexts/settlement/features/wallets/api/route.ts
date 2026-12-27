@@ -3,6 +3,7 @@ import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
 import { accountLedgerEntry } from "../read-model/queries";
+import type { WalletFundingForeignRefundItem, WalletFundingRefundAttentionPort } from "./funding-refund-attention-port";
 import { readPrepaidAttention } from "./prepaid-attention";
 import type { WalletServices } from "./runtime";
 
@@ -56,6 +57,28 @@ async function operatorReason(request: { json(): Promise<unknown> }): Promise<st
   return reason.length <= 500 ? reason : "";
 }
 
+function foreignRefund(refund: WalletFundingForeignRefundItem) {
+  return {
+    processor_refund_reference: refund.processorRefundReference,
+    amount: refund.amount,
+    currency_code: refund.currencyCode,
+    status: refund.status,
+  };
+}
+
+/** Payments' refusals of an operator's request, as answers. Anything else is thrown on. */
+function fundingRefundRefusal(error: unknown): Readonly<{ body: object; status: 400 | 404 | 409 }> {
+  if (error instanceof TypedIdBoundaryDomainError) return { body: error.body, status: 400 };
+  const code = error && typeof error === "object" && "code" in error ? error.code : null;
+  if (code === "refund_not_found" || code === "refund_attention_not_found")
+    return { body: { error: { code } }, status: 404 };
+  if (code === "refund_recheck_reason_required" || code === "refund_attention_acknowledgement_invalid")
+    return { body: { error: { code } }, status: 400 };
+  // The refund is not one a recheck applies to, or something else moved it on while this ran.
+  if (typeof code === "string" && code.startsWith("refund_")) return { body: { error: { code } }, status: 409 };
+  throw error;
+}
+
 /** A reconciling operator with the context an operator action is recorded under. */
 function requireKeptFactOperator(c: {
   get(key: "actor"): SettlementApiEnv["Variables"]["actor"];
@@ -88,7 +111,7 @@ function keptFactActionStatus(result: Readonly<{ outcome: string; reason?: strin
   return result.reason === "not-found" ? 404 : 409;
 }
 
-export function createWalletRoutes(services: WalletServices) {
+export function createWalletRoutes(services: WalletServices, fundingRefunds?: WalletFundingRefundAttentionPort) {
   const app = new Hono<SettlementApiEnv>();
 
   app.get("/wallet", async (c) => {
@@ -110,21 +133,66 @@ export function createWalletRoutes(services: WalletServices) {
    * and every operator action on a kept fact, newest first, also for facts since returned or
    * applied. `limit` sizes all four lists; `offset`, `held_offset`, `failing_offset` and
    * `actions_offset` page each one.
+   * `wallet_funding_refund_attention` adds the Wallet Funding Refunds that wait for a person in
+   * Payments, paged by `limit` and `offset`. It is null when that read is not there, and
+   * `wallet_funding_refund_attention_status` says why: `unbound` on a host without Payments,
+   * `unavailable` when the read failed. Settlement's own items are returned either way. Matters an
+   * operator has acknowledged are left out unless `include_acknowledged=true` is asked for; the
+   * counts are the same either way.
    */
   app.get("/wallet/prepaid/attention", async (c) => {
     const access = requireWalletAccess(c, "payouts.reconcile");
     if (access.response) {
       return access.response;
     }
-    return c.json(
-      await readPrepaidAttention(services, {
-        limit: Number(c.req.query("limit") ?? 50),
-        offset: Number(c.req.query("offset") ?? 0),
-        heldOffset: Number(c.req.query("held_offset") ?? 0),
-        failingOffset: Number(c.req.query("failing_offset") ?? 0),
-        actionsOffset: Number(c.req.query("actions_offset") ?? 0),
-      }),
-    );
+    const page = {
+      limit: Number(c.req.query("limit") ?? 50),
+      offset: Number(c.req.query("offset") ?? 0),
+    };
+    const attention = await readPrepaidAttention(services, {
+      ...page,
+      heldOffset: Number(c.req.query("held_offset") ?? 0),
+      failingOffset: Number(c.req.query("failing_offset") ?? 0),
+      actionsOffset: Number(c.req.query("actions_offset") ?? 0),
+    });
+    let refunds: Awaited<ReturnType<WalletFundingRefundAttentionPort["listAttention"]>> | null = null;
+    let refundsStatus: "ok" | "unbound" | "unavailable" = fundingRefunds ? "ok" : "unbound";
+    if (fundingRefunds) {
+      try {
+        refunds = await fundingRefunds.listAttention({
+          ...page,
+          includeAcknowledged: c.req.query("include_acknowledged") === "true",
+        });
+      } catch {
+        // Settlement's own items are still shown when the Payments read fails.
+        refundsStatus = "unavailable";
+      }
+    }
+    return c.json({
+      ...attention,
+      wallet_funding_refund_attention_status: refundsStatus,
+      wallet_funding_refund_attention: refunds && {
+        total: refunds.total,
+        recorded_count: refunds.recordedTotal,
+        acknowledged_count: refunds.acknowledgedTotal,
+        count: refunds.items.length,
+        items: refunds.items.map((item) => ({
+          kind: item.kind,
+          funding_id: item.fundingId,
+          account_id: item.accountId,
+          refund_id: item.refundId,
+          reason: item.reason,
+          processor_refund_reference: item.processorRefundReference,
+          status: item.status,
+          operation_status: item.operationStatus,
+          at: item.at,
+          attention_index: item.attentionIndex,
+          acknowledgement: item.acknowledgement,
+          foreign_refunds: item.foreignRefunds && item.foreignRefunds.map(foreignRefund),
+          live_refund_total: item.liveRefundTotal,
+        })),
+      },
+    });
   });
 
   /**
@@ -155,6 +223,106 @@ export function createWalletRoutes(services: WalletServices) {
     if (!reason) return c.json({ error: { code: "validation_failed" } }, 400);
     const result = await services.returnKeptFundingFacts(c.req.param("eventId"), { reason }, access.context);
     return c.json(result, keptFactActionStatus(result));
+  });
+
+  /**
+   * Has a refused Wallet Funding Refund creation looked at again, now. Payments reads the processor
+   * again and settles only on what it says, by the same rules as its scheduled pass; the operator
+   * cannot choose the outcome or set a listed refund aside. Who asked and why is kept with the
+   * refund whether or not it stays held, and the answer shows the payment's other refunds that keep
+   * it held. Asked again for a refund that has moved on, it answers with where the refund stands.
+   */
+  app.post("/wallet/prepaid/funding-refunds/:fundingId/:refundId/recheck", async (c) => {
+    const access = requireWalletAccess(c, "payouts.reconcile");
+    if (access.response) {
+      return access.response;
+    }
+    const context = c.get("context");
+    if (!context) {
+      return c.json(
+        {
+          error: {
+            code: "authentication_required",
+            message: t("settlement.features.wallets.api.route.authentication.context.missing"),
+          },
+        },
+        401,
+      );
+    }
+    if (!fundingRefunds) return c.json({ error: { code: "wallet_funding_refunds_unavailable" } }, 503);
+    const reason = await operatorReason(c.req);
+    if (!reason) return c.json({ error: { code: "validation_failed" } }, 400);
+    try {
+      const refund = await fundingRefunds.recheckRejectedRefund(
+        {
+          fundingId: parseTypedIdBoundary(c.req.param("fundingId"), "wfp", "fundingId"),
+          refundId: parseTypedIdBoundary(c.req.param("refundId"), "wfr", "refundId"),
+          reason,
+          by: access.actor.userId,
+        },
+        context,
+      );
+      return c.json({
+        refund_id: refund.refundId,
+        status: refund.status,
+        exception: refund.exception ?? null,
+        processor_refund_reference: refund.processorRefundReference,
+        foreign_refunds: (refund.otherRefunds?.foreignRefunds ?? []).map(foreignRefund),
+        live_refund_total: refund.otherRefunds?.liveRefundTotal ?? null,
+        recheck: refund.recheck ?? null,
+      });
+    } catch (error) {
+      const refusal = fundingRefundRefusal(error);
+      return c.json(refusal.body, refusal.status);
+    }
+  });
+
+  /**
+   * Records that an operator has taken on one recorded Wallet Funding Refund matter, named by its
+   * funding and its `attention_index`. The matter stays on record and still holds what it held; it
+   * is no longer counted as waiting. The first acknowledgement stands.
+   */
+  app.post("/wallet/prepaid/funding-refund-attention/:fundingId/:index/acknowledge", async (c) => {
+    const access = requireWalletAccess(c, "payouts.reconcile");
+    if (access.response) {
+      return access.response;
+    }
+    const context = c.get("context");
+    if (!context) {
+      return c.json(
+        {
+          error: {
+            code: "authentication_required",
+            message: t("settlement.features.wallets.api.route.authentication.context.missing"),
+          },
+        },
+        401,
+      );
+    }
+    if (!fundingRefunds) return c.json({ error: { code: "wallet_funding_refunds_unavailable" } }, 503);
+    const reason = await operatorReason(c.req);
+    const index = /^\d{1,6}$/.test(c.req.param("index")) ? Number(c.req.param("index")) : null;
+    if (!reason || index === null) return c.json({ error: { code: "validation_failed" } }, 400);
+    try {
+      const acknowledged = await fundingRefunds.acknowledgeAttention(
+        {
+          fundingId: parseTypedIdBoundary(c.req.param("fundingId"), "wfp", "fundingId"),
+          index,
+          reason,
+          by: access.actor.userId,
+        },
+        context,
+      );
+      return c.json({
+        funding_id: acknowledged.fundingId,
+        attention_index: acknowledged.index,
+        reason: acknowledged.reason,
+        acknowledgement: acknowledged.acknowledgement,
+      });
+    } catch (error) {
+      const refusal = fundingRefundRefusal(error);
+      return c.json(refusal.body, refusal.status);
+    }
   });
 
   /** Operator view of one account's Prepaid Balance, read from its wallet stream. */

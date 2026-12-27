@@ -943,7 +943,48 @@ it.skipIf(!config)(
           "p ledger-entry-posted debit 15.00",
           "p ledger-entry-posted debit 1.00 wfp_2:1.00",
         ]);
-        console.info("p: added funds spent, returned and taken back for a lost dispute");
+        // A refund to the card that was refused, and one that failed after it was
+        // paid, leave their money in the lot for the next label.
+        const cardRefund = (kind: string, refundId: string, amount: string, said: Record<string, unknown>) =>
+          stored("p", `prepaid-refund-${kind}.v1`, {
+            reservationId: "prr_wfp_2_" + refundId,
+            fundingId: "wfp_2",
+            refundId,
+            amount,
+            ...said,
+          });
+        await cardRefund("reserved", "wfr_1", "1.00", { currencyCode: "usd", reservedAt: "2026-11-08T10:00:00.000Z" });
+        await cardRefund("released", "wfr_1", "1.00", {
+          evidence: "create-rejected",
+          providerRequestId: "req_1",
+          rejectionCode: "charge_disputed",
+          absenceEvidenceId: "req_2",
+          releasedAt: "2026-11-08T10:01:00.000Z",
+        });
+        await cardRefund("reserved", "wfr_2", "4.00", { currencyCode: "usd", reservedAt: "2026-11-08T10:02:00.000Z" });
+        await cardRefund("committed", "wfr_2", "4.00", {
+          ledgerEntryId: "led_wallet_funding_refund_wfp_2_wfr_2",
+          currencyCode: "usd",
+          factId: "fact_paid",
+          committedAt: "2026-11-08T10:03:00.000Z",
+          processorRefundReference: "re_2",
+        });
+        await cardRefund("failure-credited", "wfr_2", "4.00", {
+          ledgerEntryId: "led_wallet_funding_refund_failure_wfp_2_wfr_2",
+          currencyCode: "usd",
+          processorRefundReference: "re_2",
+          failureReason: "declined",
+          failureBalanceTransactionReference: null,
+          factId: "fact_failed",
+          creditedAt: "2026-11-08T10:04:00.000Z",
+        });
+        spending = await size();
+        await labelled("p5", "p", 500);
+        note("p-refunded", await probe());
+        await ts();
+        await parity();
+        expect(await facts(spending)).toEqual(["p ledger-entry-posted debit 5.00 wfp_2:4.25"]);
+        console.info("p: added funds spent, returned, refunded and taken back for a lost dispute");
 
         // A time the port cannot say JavaScript reads, a payload that is no
         // object and a missing activation stall the group before the fact until
@@ -1109,12 +1150,13 @@ it.skipIf(!config)(
         "p=applied 58 5",
         "p-disputed=applied 61 3",
         "p-freed=applied 63 2",
+        "p-refunded=applied 65 2",
         "s-time=page refused",
         "s-data=source refused",
         "s-data-incumbent=stalled",
         "s-inactive=page refused",
-        "s-mended=applied 66 2",
-        "d=applied 99 33",
+        "s-mended=applied 68 2",
+        "d=applied 101 33",
         'd-blocked=[["q1",1],["q10",0],["q11",0],["q12",0],["q13",0],["q2",1],["q3",0],["q4",0],["q5",0],["q6",0],["q7",0],["q8",0],["q9",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",

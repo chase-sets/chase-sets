@@ -18,9 +18,23 @@ const reservation = { ...identity, reservationId: "prr_wfp_1_wfr_1" };
 const paid = { ...reservation, processorRefundReference: "re_1", processorPaymentReference: "pi_1", factId: "fact_1" };
 const failed = {
   ...reservation,
+  evidence: "refund-failed",
   processorRefundReference: "re_1",
   processorStatus: "failed",
   evidenceId: "evt_1",
+} as const;
+const refused = {
+  ...reservation,
+  evidence: "create-rejected",
+  providerRequestId: "req_refused",
+  rejectionCode: "charge_disputed",
+  absenceEvidenceId: "req_listed",
+} as const;
+const failedAfterPaid = {
+  ...paid,
+  failureReason: "expired_or_canceled_card",
+  failureBalanceTransactionReference: "txn_1",
+  factId: "fact_failed_1",
 } as const;
 
 function createWallets(prepaidBalanceEnabled: () => boolean = () => true) {
@@ -126,24 +140,138 @@ describe("prepaid refund authority", () => {
     await expect(authority.commit(paid)).rejects.toThrow("prepaid_refund_commit_exception:reservation-released");
   });
 
+  it("releases a refund the processor refused to make, once, and never after a commit", async () => {
+    const wallets = await fundedWallets();
+    const authority = createPrepaidRefundAuthority(wallets);
+    await authority.reserve(identity);
+
+    expect(await authority.release(refused)).toEqual({ outcome: "released" });
+    expect(await authority.release(refused)).toEqual({ outcome: "released" });
+    expect((await wallets.getPrepaidBalance(SELLER as AccountId)).lots[0]).toMatchObject({
+      reservedForRefundAmount: "0.00",
+      refundableAmount: "25.00",
+    });
+    expect((await wallets.loadWalletState(SELLER as AccountId)).prepaidBalanceAmount).toBe("25.00");
+
+    const other = { ...identity, refundId: "wfr_2" };
+    const otherReservation = { ...other, reservationId: "prr_wfp_1_wfr_2" };
+    await authority.reserve(other);
+    await authority.commit({ ...paid, ...otherReservation });
+    await expect(authority.release({ ...refused, ...otherReservation })).rejects.toThrow(
+      "A paid refund cannot be released.",
+    );
+    await expect(authority.release({ ...refused, absenceEvidenceId: " ", refundId: "wfr_3" })).rejects.toThrow();
+  });
+
+  it("credits a committed refund that then failed exactly once, on every retry and in any order with its fact", async () => {
+    const wallets = await fundedWallets();
+    const authority = createPrepaidRefundAuthority(wallets);
+    await authority.reserve(identity);
+
+    // Not committed yet: nothing to return, and the caller is told so.
+    await expect(authority.credit(failedAfterPaid)).rejects.toThrow(
+      "prepaid_refund_credit_exception:failure-reservation-not-committed",
+    );
+    expect((await wallets.loadWalletState(SELLER as AccountId)).prepaidBalanceAmount).toBe("25.00");
+
+    await authority.commit(paid);
+    expect((await wallets.loadWalletState(SELLER as AccountId)).prepaidBalanceAmount).toBe("15.00");
+    await expect(authority.credit({ ...failedAfterPaid, processorRefundReference: "re_other" })).rejects.toThrow(
+      "prepaid_refund_credit_exception:failure-reservation-mismatch",
+    );
+    expect(await Promise.all([authority.credit(failedAfterPaid), authority.credit(failedAfterPaid)])).toEqual([
+      { outcome: "credited" },
+      { outcome: "credited" },
+    ]);
+    expect(await authority.credit(failedAfterPaid)).toEqual({ outcome: "credited" });
+    // A commit that is asked for again after the credit changes nothing.
+    expect(await authority.commit(paid)).toEqual({ outcome: "committed" });
+
+    const state = await wallets.loadWalletState(SELLER as AccountId);
+    expect(state.prepaidBalanceAmount).toBe("25.00");
+    expect(state.prepaidLots[0]).toMatchObject({ refundedAmount: "0.00" });
+    expect(state.prepaidRefundReservations).toEqual([expect.objectContaining({ status: "credited" })]);
+    await expect(authority.release(failed)).rejects.toThrow("A paid refund cannot be released.");
+    expect(await authority.reserve(identity)).toEqual({ outcome: "refused", reason: "identity-conflict" });
+  });
+
+  it("writes no credit while Prepaid Balance is off", async () => {
+    let enabled = true;
+    const wallets = createWallets(() => enabled);
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: SELLER as never },
+    };
+    await wallets.creditPrepaidFunding(
+      {
+        accountId: SELLER as AccountId,
+        fundingId: "wfp_1",
+        requestedAmount: "25.00",
+        feeAmount: "0.89",
+        grossAmount: "25.89",
+        currencyCode: "usd",
+        capturedAt: "2026-12-01T00:00:00.000Z",
+      },
+      context,
+    );
+    const authority = createPrepaidRefundAuthority(wallets);
+    await authority.reserve(identity);
+    await authority.commit(paid);
+    enabled = false;
+    await expect(authority.credit(failedAfterPaid)).rejects.toThrow();
+    expect((await wallets.loadWalletState(SELLER as AccountId)).prepaidRefundReservations).toEqual([
+      expect.objectContaining({ status: "committed" }),
+    ]);
+    enabled = true;
+    expect(await authority.credit(failedAfterPaid)).toEqual({ outcome: "credited" });
+  });
+
   it("passes each call to the wallet for the refund's own account", async () => {
     const wallets = {
       reservePrepaidRefund: vi.fn(async () => ({ outcome: "reserved" as const, reservationId: "prr_wfp_1_wfr_1" })),
       commitPrepaidRefund: vi.fn(async () => ({ outcome: "committed" as const })),
       releasePrepaidRefund: vi.fn(async () => {}),
+      creditPrepaidRefundFailure: vi.fn(async () => ({ outcome: "credited" as const })),
     };
     const authority = createPrepaidRefundAuthority(wallets);
     await authority.reserve(identity);
     await authority.commit(paid);
     await authority.release(failed);
+    await authority.release(refused);
+    await authority.credit(failedAfterPaid);
 
     const audit = { audit: expect.objectContaining({ forAccountId: SELLER }) };
     expect(wallets.reservePrepaidRefund).toHaveBeenCalledWith(identity, expect.objectContaining(audit));
     expect(wallets.commitPrepaidRefund).toHaveBeenCalledWith(
-      { ...reservation, factId: "fact_1" },
+      { ...reservation, factId: "fact_1", processorRefundReference: "re_1" },
       expect.objectContaining(audit),
     );
-    expect(wallets.releasePrepaidRefund).toHaveBeenCalledWith(
+    expect(wallets.creditPrepaidRefundFailure).toHaveBeenCalledWith(
+      {
+        ...reservation,
+        processorRefundReference: "re_1",
+        failureReason: "expired_or_canceled_card",
+        failureBalanceTransactionReference: "txn_1",
+        factId: "fact_failed_1",
+      },
+      expect.objectContaining(audit),
+    );
+    expect(wallets.releasePrepaidRefund).toHaveBeenLastCalledWith(
+      {
+        accountId: SELLER,
+        reservationId: "prr_wfp_1_wfr_1",
+        fundingId: "wfp_1",
+        refundId: "wfr_1",
+        amount: "10.00",
+        evidence: "create-rejected",
+        providerRequestId: "req_refused",
+        rejectionCode: "charge_disputed",
+        absenceEvidenceId: "req_listed",
+      },
+      expect.objectContaining(audit),
+    );
+    expect(wallets.releasePrepaidRefund).toHaveBeenNthCalledWith(
+      1,
       {
         accountId: SELLER,
         reservationId: "prr_wfp_1_wfr_1",
@@ -162,5 +290,7 @@ describe("prepaid refund authority", () => {
     expect(await authority.reserve(identity)).toEqual({ outcome: "refused", reason: "unavailable" });
     await expect(authority.commit(paid)).rejects.toThrow("Prepaid Balance is not turned on.");
     await expect(authority.release(failed)).rejects.toThrow("Prepaid Balance is not turned on.");
+    await expect(authority.release(refused)).rejects.toThrow("Prepaid Balance is not turned on.");
+    await expect(authority.credit(failedAfterPaid)).rejects.toThrow("Prepaid Balance is not turned on.");
   });
 });

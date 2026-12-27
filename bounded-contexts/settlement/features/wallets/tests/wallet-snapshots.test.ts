@@ -17,6 +17,8 @@ const FOLD_DIGESTS: Readonly<Record<number, string>> = {
   1: "864194f7e8d76fb3c293f35c2c9843e19e5c6c7924a67465cd826b9e12cda7fa",
   // Card money kept in lots: new state members and seven new event types.
   2: "ba3314e43e70d71939d96b52ba97ce0bb361be5ec1e574db13ac880fed282200",
+  // A paid card refund that failed goes back to its lot: one new event type and reservation status.
+  3: "582b50f8baadbbf970222ab12433c0780f50daef57af900d3ba8bc29e8543765",
 };
 
 type Fold = (state: WalletState, event: WalletEvent) => WalletState;
@@ -56,7 +58,11 @@ describe("wallet snapshot contents", () => {
     const state = stored(COMPLETE_WALLET_HISTORY.reduce(evolveWallet, initialWalletState));
     expect(state.prepaidBalanceAmount).toBe("0.00");
     expect(state.prepaidLots.map((lot) => lot.fundingId)).toEqual(["wfp_1", "wfp_2"]);
-    expect(state.prepaidRefundReservations.map((reservation) => reservation.status)).toEqual(["committed", "released"]);
+    expect(state.prepaidRefundReservations.map((reservation) => reservation.status)).toEqual([
+      "committed",
+      "released",
+      "credited",
+    ]);
     expect(state.prepaidDisputes.map((dispute) => dispute.status)).toEqual(["applied", "applied"]);
     expect(state.prepaidRefundExceptions).toHaveLength(1);
   });
@@ -144,6 +150,13 @@ describe("wallet snapshot version", () => {
       "a paid card refund that leaves its lot as it was",
       (state, event) =>
         event.type === "settlement.wallet.prepaid-refund-committed.v1"
+          ? { ...evolveWallet(state, event), prepaidLots: state.prepaidLots }
+          : evolveWallet(state, event),
+    ],
+    [
+      "a paid card refund that failed and leaves its lot as it was",
+      (state, event) =>
+        event.type === "settlement.wallet.prepaid-refund-failure-credited.v1"
           ? { ...evolveWallet(state, event), prepaidLots: state.prepaidLots }
           : evolveWallet(state, event),
     ],

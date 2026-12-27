@@ -46,9 +46,11 @@ moves a wallet:
   that finds nothing set aside in the lot takes the disputed amount back in its own
   append: from that lot, then from the open ones, then from available balance. The
   dispute's fee is a debit of available balance.
+- A refund to the card takes its money from its lot once it is paid. One that fails
+  after that puts the money back.
 
 `SETTLEMENT_PREPAID_BALANCE_ENABLED` decides whether such money can be added, refunded
-or disputed. Neither side reads it for the three rules above.
+or disputed. Neither side reads it for the rules above.
 
 An append commits with the label's row, the fact's ledger row and the checkpoint.
 Its ledger row records no output position, because the incumbent registers a
