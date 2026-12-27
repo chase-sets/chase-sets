@@ -198,7 +198,8 @@ test.describe("marketplace shell menus", () => {
     // The script is in place once a press outside closes the menu; before that the page is still loading.
     await expect(async () => {
       if (!(await menu.evaluate((details: HTMLDetailsElement) => details.open))) await button.click();
-      await page.getByRole("heading", { level: 1 }).click();
+      // The open menu covers the middle of the heading, so the press is at its start.
+      await page.getByRole("heading", { level: 1 }).click({ position: { x: 4, y: 4 } });
       await expect(menu).not.toHaveAttribute("open", "", { timeout: 500 });
     }).toPass();
 
