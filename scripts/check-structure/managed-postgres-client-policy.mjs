@@ -350,7 +350,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "3106e382ff613e049eaf1daee986aca34d99aa797792c22ff9bd07c41ad72ebe",
+  manifest: "50d40984b2e682b5bce003f28a80df0c8f476a0ffdbba7dad45dc8db87aa1310",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "9f2f5b5403b6b85c1603ea96175bc6901f892944ca75a4bbb458efc195c69461",

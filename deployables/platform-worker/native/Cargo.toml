@@ -300,3 +300,14 @@ opt-level = 3
 
 [profile.dev.package.sha2]
 opt-level = 3
+
+# The host mostly waits for Postgres. Level 1 compiles in half the time of level 3, which every release that
+# changes a native crate waits for, and rebuilds every group with the same CPU time.
+[profile.release]
+opt-level = 1
+
+[profile.release.package.postgres-protocol]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
