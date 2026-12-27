@@ -6,6 +6,7 @@ const authored = () => import("./native-parity/catalog-authored");
 const structure = () => import("./native-parity/catalog-structure");
 const contents = () => import("./native-parity/catalog-contents");
 const items = () => import("./native-parity/catalog-items");
+const publishing = () => import("./native-parity/catalog-publishing");
 
 describeParity(
   "the native host answers for the Catalog",
@@ -15,10 +16,11 @@ describeParity(
     lists: async () => (await reads()).lists,
     "one record": async () => (await reads()).details,
     "what a change of many would do": async () => (await reads()).previews,
-    "what an edit or a removal of many items would do": async () => (await items()).previews,
+    "what a change of many items would do": async () => (await items()).previews,
     "an item and its texts": async () => (await items()).texts,
     "what an item has": async () => (await items()).parts,
     "what an item is known by": async () => (await items()).references,
+    "an item that is published": async () => (await publishing()).publishing,
     "the end of an item": async () => (await items()).ends,
     "an item changed twice at once": async () => (await items()).overtaken,
     dimensions: async () => (await changes()).dimensions,

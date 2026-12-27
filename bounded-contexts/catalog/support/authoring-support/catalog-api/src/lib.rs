@@ -17,6 +17,7 @@ mod item;
 mod items;
 mod lines;
 mod order;
+mod publishing;
 mod references;
 mod routes;
 mod sent;

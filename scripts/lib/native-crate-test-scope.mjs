@@ -1,5 +1,5 @@
 // Selects the native (Rust) crates under bounded-contexts/ and infrastructure/, and the platform
-// API's native host, whose cargo tests a change can affect. Most of them pin a TypeScript incumbent
+// API's and worker's native hosts, whose cargo tests a change can affect. Most of them pin a TypeScript incumbent
 // in their own unit tests (include_str! of the incumbent's projection.ts, contracts and fixtures), so
 // a change to that incumbent must run the crate's tests even though no Rust changed.
 //
@@ -20,10 +20,9 @@ import { fileURLToPath } from "node:url";
 const rootDir = fileURLToPath(new URL("../../", import.meta.url));
 
 const crateRoots = ["bounded-contexts", "infrastructure"];
-// The image build compiles the platform API's native host without running its tests, which read the
-// TypeScript it answers for. The platform worker's native host is tested where its image is built, and
-// the Corten pilot by a job of its own.
-const hostCrates = ["deployables/platform-api/native"];
+// The image build compiles both native hosts without running their tests. The Corten pilot is tested by
+// a job of its own.
+const hostCrates = ["deployables/platform-api/native", "deployables/platform-worker/native"];
 const skippedDirectories = new Set(["node_modules", "target", "dist", "coverage"]);
 
 export const nativeCrateScopeSelector = "scripts/lib/native-crate-test-scope.mjs";

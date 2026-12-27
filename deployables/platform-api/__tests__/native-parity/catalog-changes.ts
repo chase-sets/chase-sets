@@ -432,6 +432,16 @@ export async function readAfterWrite(bench: Bench) {
       "/items?limit=1",
       ["catalog-admin-catalog-item-projection", "catalog-item-projection", "catalog-blueprint-projection"],
     ],
+    [
+      `/items/${item.kept}`,
+      [
+        "catalog-admin-catalog-item-projection",
+        "catalog-item-projection",
+        "catalog-field-projection",
+        "catalog-display-template-projection",
+        "catalog-alias-projection",
+      ],
+    ],
   ];
   paths.push(...some.map(([path]) => path));
   const position = await last(bench);
@@ -476,10 +486,7 @@ export async function relayed(bench: Bench) {
     ["the items that are to change", 400, at("/items/bulk-lifecycle/confirm", admin, post)],
     ["the items that are to be edited", 400, at("/items/bulk-edit/confirm", admin, post)],
     ["the items that are to be removed", 400, at("/items/bulk-remove-drafts/confirm", admin, post)],
-    ["the items that would be published", 400, at("/items/bulk-publish/preview", admin, post)],
-    ["an item", 200, at(`/items/${item.kept}`, admin)],
-    ["an item without a session", 401, at(`/items/${item.kept}`, "nobody")],
-    ["an item that is published", 400, at(`/items/${item.missing}/publish`, admin, post)],
+    ["the items without a session", 401, at("/items/bulk-publish/confirm", "nobody", post)],
     ["an item that gets a Category", 400, at(`/items/${item.missing}/categories/${category.active}`, admin, post)],
     [
       "an item that loses a Category",
@@ -536,6 +543,8 @@ const tables = {
     "SELECT to_jsonb(row)::text AS row FROM catalog_admin_catalog_item_list_pages row ORDER BY catalog_item_id",
   "items as they are answered":
     "SELECT to_jsonb(row)::text AS row FROM catalog_admin_catalog_item_detail_pages row ORDER BY catalog_item_id",
+  "what items are shown as":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_item_display_identities row ORDER BY catalog_item_id, language_code",
   "references to products":
     "SELECT to_jsonb(row)::text AS row FROM catalog_external_product_references row ORDER BY provider_key, external_key",
   "references to items":
@@ -543,6 +552,13 @@ const tables = {
   barcodes: "SELECT to_jsonb(row)::text AS row FROM catalog_item_gtins row ORDER BY gtin",
   "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
 } as const;
+
+/** A page of items by their ids: the API orders them by title alone, and some have the same one by now. */
+function byId({ text }: Answer) {
+  const page = JSON.parse(readable(text)) as { items: { catalog_item_id: string }[] };
+  page.items.sort((left, right) => (left.catalog_item_id < right.catalog_item_id ? -1 : 1));
+  return JSON.stringify(page);
+}
 
 /** Everything stored on both sides, and nothing a caller wrote in what the native host tells others. */
 export async function stored(bench: Bench) {
@@ -552,7 +568,10 @@ export async function stored(bench: Bench) {
     const rows = await compare.rows(name, (side) => databases.on(side, "catalog"), sql);
     compare.note(`${name} at all`, rows > 0 ? null : "none");
   }
-  for (const kind of kinds) await compare.same(`${kind} after it all`, 200, at(`/${kind}?limit=500`, "platform admin"));
+  for (const kind of kinds)
+    await compare.same(`${kind} after it all`, 200, at(`/${kind}?limit=500`, "platform admin"), {
+      ...(kind === "items" ? { told: byId } : {}),
+    });
   for (const dimensionId of [id("dim", 200), ...Object.values(dimension).filter((one) => one !== dimension.missing)])
     await compare.same(`${dimensionId} after it all`, 200, at(`/dimensions/${dimensionId}`, "platform admin"));
   for (const [name, text, told] of [
@@ -617,15 +636,37 @@ export async function bothAtOnce(
   ask: Ask,
   hashOf: (answer: Answer) => string | null = () => null,
 ) {
+  const asks = [
+    ["back", 200, ask],
+    ["front", 409, ask],
+  ] as const;
+  await inTurn(bench, "both at once", heldStream(stream), asks, hashOf);
+}
+
+/** Asks for one thing after another at the doors named, each while the ones before it wait for a lock. */
+export async function inTurn(
+  bench: Bench,
+  name: string,
+  lock: Parameters<typeof whileHeld>[2],
+  asks: readonly (readonly [door: "back" | "front", status: number, ask: Ask])[],
+  hashOf: (answer: Answer) => string | null = () => null,
+) {
   const { compare } = bench;
   const told = await Promise.all(
-    sides.map(async (side) => {
-      const doors = ["back", "front"] as const;
-      const asks = doors.map((door) => () => compare.alone("both at once", side, ask, door));
-      return whileHeld(bench, side, heldStream(stream), asks);
-    }),
+    sides.map((side) =>
+      whileHeld(
+        bench,
+        side,
+        lock,
+        asks.map(
+          ([door, , ask]) =>
+            () =>
+              compare.alone(name, side, ask, door),
+        ),
+      ),
+    ),
   );
-  for (const [n, status] of [200, 409].entries()) {
+  for (const [n, [, status]] of asks.entries()) {
     const [typescript, native] = [told[0]![n]!, told[1]![n]!];
     const hashes = [hashOf(typescript), hashOf(native)] as const;
     if (hashes[0] && hashes[1]) compare.twins.pair(hashes[0], hashes[1]);

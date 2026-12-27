@@ -68,6 +68,14 @@ const BUILD: &str = match option_env!("CHASE_SETS_BUILD_ID") {
     Some(build) => build,
     None => "unversioned",
 };
+// The Auth groups lowercase emails with Rust's case tables and stall on any
+// character V8 would change differently, which holds only while Rust's tables
+// are at least as new as the incumbent's Node (24.x, Unicode 17). An older
+// toolchain does not compile the host.
+const _: () = assert!(
+    char::UNICODE_VERSION.0 >= 17,
+    "The host needs a Rust toolchain with Unicode 17 case tables."
+);
 #[cfg(test)]
 type Outcome = Result<Option<Applied>, Error>;
 type RecoveryOutcome = Result<Option<Recovered>, Error>;

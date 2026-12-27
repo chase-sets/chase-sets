@@ -9,9 +9,9 @@ const english = (en: string, more: Readonly<Record<string, string>> = {}) => ({
   values: { en, ...more },
 });
 
-/** What an edit or a removal would do to the items named, or to all that a list holds. */
+/** What an edit, a removal or a publication would do to the items named, or to all that a list holds. */
 export async function previews({ compare, at }: Bench) {
-  const ask = (name: string, status: number, what: "edit" | "remove-drafts", body: unknown) =>
+  const ask = (name: string, status: number, what: "edit" | "remove-drafts" | "publish", body: unknown) =>
     compare.same(
       `${what}: ${name}`,
       status,
@@ -42,7 +42,19 @@ export async function previews({ compare, at }: Bench) {
     ])
       await ask(`${JSON.stringify(operation)} of ${of}`, 200, "edit", { selection, operation });
     await ask(`of ${of}`, 200, "remove-drafts", { selection });
+    await ask(`of ${of}`, 200, "publish", { selection });
   }
+  for (const query of [
+    null,
+    "draft",
+    { status: 7 },
+    { language: " en ", hasImages: "false" },
+    { source: "parity", hasSourceReferences: "true" },
+    { missingRequiredFields: "true" },
+    { blueprintState: "missing", blueprintId: blueprint.active },
+    { status: "none" },
+  ])
+    await ask(`what ${JSON.stringify(query)} lists`, 200, "publish", { selection: { mode: "filter", query } });
   const selection = { ids: every };
   for (const operation of [
     undefined,
@@ -73,6 +85,7 @@ export async function previews({ compare, at }: Bench) {
   ] as const) {
     await ask(name, 400, "edit", { selection, operation });
     await ask(name, 400, "remove-drafts", { selection });
+    if (name !== "a list that holds nothing") await ask(name, 400, "publish", { selection });
   }
   for (const [name, body] of [
     ["a list for a body", []],
@@ -82,6 +95,7 @@ export async function previews({ compare, at }: Bench) {
   ] as const) {
     await ask(name, 400, "edit", body);
     await ask(name, 400, "remove-drafts", body);
+    if (typeof body !== "string") await ask(name, 400, "publish", body);
   }
 }
 
