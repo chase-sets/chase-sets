@@ -121,6 +121,18 @@ Production smoke sets `SMOKE_ADMIN_TOPOLOGY`; when production runs with the mark
 | SMOKE-PROBE-CATALOG-BULK-JOB-STREAM | `/api/catalog/source-observations/bulk-jobs/topology-smoke/events` | SMOKE-API-CATALOG-BULK-JOB-STREAM |
 | SMOKE-PROBE-CATALOG-AUTHORING-JOB-STREAM | `/api/catalog/bulk-authoring-jobs/topology-smoke/events` | SMOKE-API-CATALOG-AUTHORING-JOB-STREAM |
 
+## Signed-In Reads
+
+After the probes, `pnpm run smoke:platform` makes these reads with the same admin session. A probe accepts a refusal; these do not. Each must answer 200 with its data, so a release fails when the API server that answers a context does not recognize a caller's session. Every context the native API host answers (`nativeApiContexts` in `scripts/render-platform-helm-values.mjs`) needs one. They run with `SMOKE_ADMIN_WEB=absent` too, and are skipped when production runs with the marketplace platform disabled.
+
+| ID | Path |
+| --- | --- |
+| SMOKE-READ-NOTIFICATIONS-UNREAD | `/api/notifications/center/unread-count` |
+| SMOKE-READ-NOTIFICATIONS-PREFERENCES | `/api/notifications/preferences` |
+| SMOKE-READ-COLLECTIONS-SAVED-LISTS | `/api/collections/saved-lists` |
+| SMOKE-READ-SETTLEMENT-ADJUSTMENTS | `/api/settlement/wallet-adjustments?limit=1` |
+| SMOKE-READ-DISCOVERY-PRODUCT-ALERTS | `/api/marketplace/account/product-alerts` |
+
 ## Topology Modes
 
 | Mode | Closure Expectation |

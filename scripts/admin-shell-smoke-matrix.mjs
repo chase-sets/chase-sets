@@ -588,6 +588,16 @@ export const ADMIN_DEPLOYED_API_SMOKE_PROBES = [
   },
 ];
 
+// The probes above accept a refusal, so they pass on an API server that does not recognize the caller's session. Each
+// of these reads must succeed and carry its answer. There is one for every context that either API server may answer.
+export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
+  { id: "SMOKE-READ-NOTIFICATIONS-UNREAD", path: "/api/notifications/center/unread-count", answerKey: "unread" },
+  { id: "SMOKE-READ-NOTIFICATIONS-PREFERENCES", path: "/api/notifications/preferences", answerKey: "items" },
+  { id: "SMOKE-READ-COLLECTIONS-SAVED-LISTS", path: "/api/collections/saved-lists", answerKey: "items" },
+  { id: "SMOKE-READ-SETTLEMENT-ADJUSTMENTS", path: "/api/settlement/wallet-adjustments?limit=1", answerKey: "items" },
+  { id: "SMOKE-READ-DISCOVERY-PRODUCT-ALERTS", path: "/api/marketplace/account/product-alerts", answerKey: "items" },
+];
+
 function requiresFulfillmentPostage(row) {
   return row.coverageIds.includes(ADMIN_FULFILLMENT_POSTAGE_SMOKE_COVERAGE_ID);
 }
@@ -618,6 +628,10 @@ function supportsDeployedApiProbeForTopology(probe, topologyMode) {
 export function selectAdminDeployedPageSmokeRows(options = {}) {
   const { requireFulfillmentPostage = true } = options;
   return ADMIN_DEPLOYED_PAGE_SMOKE_ROWS.filter((row) => requireFulfillmentPostage || !requiresFulfillmentPostage(row));
+}
+
+export function selectAdminDeployedSignedInReads({ topologyMode = "staging" } = {}) {
+  return topologyMode === "production-platform-disabled" ? [] : ADMIN_DEPLOYED_SIGNED_IN_READS;
 }
 
 export function selectAdminDeployedApiSmokeProbes(options = {}) {
