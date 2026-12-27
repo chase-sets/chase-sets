@@ -3,7 +3,7 @@
 //! active and scheduled terms as cards (one column on a phone, more as the width allows). A sheet
 //! opens over the page as an open `<dialog>` closed by a link back to the page; corten-ui's dialog
 //! makes it modal with JavaScript. Every form is a plain post or get; the script only re-reads Create
-//! account override when its account changes, which Review does without it.
+//! account override when its account changes, which a button does without it.
 use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
@@ -148,10 +148,15 @@ fn TermsHistory<'a>(t: Com, history: &'a [HistoryItem]) -> impl Render {
     }
 }
 
+/// An instant as its field holds it: in UTC, without the zone (`instant` puts it back).
+fn utc_field(at: &str) -> &str {
+    at.trim().trim_end_matches('Z')
+}
+
 /// The fee fields every form shares (`TermsFields`). A schedule always states a Shipping
 /// Allowance; an override's may be left blank to follow the schedule.
 #[component(css = TermsPage)]
-fn TermsFields<'a>(t: Com, form: &'a TermsForm, submit: &'a str, follows_schedule_when_blank: bool) -> impl Render {
+fn TermsFields<'a>(t: Com, p: Pilot, form: &'a TermsForm, submit: &'a str, follows_schedule_when_blank: bool) -> impl Render {
     let f = TermsForm::FIELDS;
     html! {
         <label class={Field}><span>{t.ct_label()}</span><input type="text" name={f.label} value={&form.label} required></label>
@@ -165,6 +170,7 @@ fn TermsFields<'a>(t: Com, form: &'a TermsForm, submit: &'a str, follows_schedul
                 max="10000"
                 required
             >
+            <span class={Small}>{p.terms_bps_hint()}</span>
         </label>
         <label class={Field}>
             <span>{t.ct_marketplace_fixed_amount()}</span>
@@ -199,22 +205,42 @@ fn TermsFields<'a>(t: Com, form: &'a TermsForm, submit: &'a str, follows_schedul
         </label>
         <label class={Field}>
             <span>{t.ct_effective_from()}</span>
-            <input type="text" name={f.effective_from} value={&form.effective_from} required>
+            <input type="datetime-local" step="0.001" name={f.effective_from} value={utc_field(&form.effective_from)} required>
+            <span class={Small}>{p.terms_utc_hint()}</span>
         </label>
         <label class={Field}>
             <span>{t.ct_effective_until()}</span>
-            <input type="text" name={f.effective_until} value={&form.effective_until}>
+            <input type="datetime-local" step="0.001" name={f.effective_until} value={utc_field(&form.effective_until)}>
+            <span class={Small}>{p.terms_until_hint()}</span>
         </label>
         <button type="submit" class={primary()}>{submit}</button>
     }
 }
 
-/// A sheet over the page (`ResponsiveEditSheet`), closed by a link back to it.
+/// Why the last write was not saved.
 #[component(css = TermsPage)]
-fn TermsSheet<'a, C: Render>(t: Com, title: &'a str, description: Option<&'a str>, close: &'a str, children: C) -> impl Render {
+fn NotSaved<'a>(t: Com, error: &'a str) -> impl Render {
+    html! {
+        <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
+            <p class={Strong}>{t.ct_change_rejected()}</p>
+            <p>{error}</p>
+        </div>
+    }
+}
+
+/// A sheet over the page (`ResponsiveEditSheet`), closed by a link back to it. A refused write is
+/// said here, since the sheet covers the page.
+#[component(css = TermsPage)]
+fn TermsSheet<'a, C: Render>(
+    t: Com,
+    title: &'a str,
+    description: Option<&'a str>,
+    close: &'a str,
+    error: Option<&'a str>,
+    children: C,
+) -> impl Render {
     let back = refs();
     let page = url::Terms::default().href();
-    let _ = t;
     html! {
         <dialog
             class={Drawer}
@@ -231,6 +257,9 @@ fn TermsSheet<'a, C: Render>(t: Com, title: &'a str, description: Option<&'a str
                 </div>
                 <a ref={back} class={Close} href={&page} aria-label={close}>"\u{d7}"</a>
             </header>
+            if let Some(error) = error {
+                <NotSaved t={t} error={error} />
+            }
             {children}
         </dialog>
     }
@@ -252,7 +281,14 @@ fn TermsFacts(rows: Vec<(&'static str, MoneyDisplay)>) -> impl Render {
 }
 
 #[component(css = TermsPage)]
-fn ScheduleSheet<'a>(t: Com, schedule: &'a Schedule, active: Option<&'a Schedule>, sent: Option<&'a TermsForm>) -> impl Render {
+fn ScheduleSheet<'a>(
+    t: Com,
+    p: Pilot,
+    schedule: &'a Schedule,
+    active: Option<&'a Schedule>,
+    sent: Option<&'a TermsForm>,
+    error: Option<&'a str>,
+) -> impl Render {
     let f = TermsForm::FIELDS;
     let fees = &schedule.fees;
     let form = sent.cloned().unwrap_or_else(|| TermsForm::from_fees(fees));
@@ -280,7 +316,13 @@ fn ScheduleSheet<'a>(t: Com, schedule: &'a Schedule, active: Option<&'a Schedule
         (t.ct_effective_until(), words(until(t, fees))),
     ];
     html! {
-        <TermsSheet t={t} title={&fees.label} description={Some(t.ct_schedule_sheet_description())} close={t.ct_close_schedule()}>
+        <TermsSheet
+            t={t}
+            title={&fees.label}
+            description={Some(t.ct_schedule_sheet_description())}
+            close={t.ct_close_schedule()}
+            error={error}
+        >
             <TermsFacts rows={facts} />
             <TermsCompare
                 t={t}
@@ -295,7 +337,13 @@ fn ScheduleSheet<'a>(t: Com, schedule: &'a Schedule, active: Option<&'a Schedule
                 <form class={Form} method="post">
                     <input type="hidden" name={f.intent} value="revise-schedule">
                     <input type="hidden" name={f.id} value={&schedule.schedule_id}>
-                    <TermsFields t={t} form={&form} submit={t.ct_save_schedule_revision()} follows_schedule_when_blank={false} />
+                    <TermsFields
+                        t={t}
+                        p={p}
+                        form={&form}
+                        submit={t.ct_save_schedule_revision()}
+                        follows_schedule_when_blank={false}
+                    />
                 </form>
             </section>
         </TermsSheet>
@@ -305,9 +353,11 @@ fn ScheduleSheet<'a>(t: Com, schedule: &'a Schedule, active: Option<&'a Schedule
 #[component(css = TermsPage)]
 fn AgreementSheet<'a>(
     t: Com,
+    p: Pilot,
     agreement: &'a Agreement,
     published: Option<&'a Published>,
     sent: Option<&'a TermsForm>,
+    error: Option<&'a str>,
 ) -> impl Render {
     let f = TermsForm::FIELDS;
     let fees = &agreement.fees;
@@ -324,6 +374,7 @@ fn AgreementSheet<'a>(
             title={&fees.label}
             description={Some(t.ct_agreement_sheet_description())}
             close={t.ct_close_agreement()}
+            error={error}
         >
             <TermsFacts rows={facts} />
             if let Some(published) = published {
@@ -355,7 +406,13 @@ fn AgreementSheet<'a>(
                 <form class={Form} method="post">
                     <input type="hidden" name={f.intent} value="revise-agreement">
                     <input type="hidden" name={f.id} value={&agreement.agreement_id}>
-                    <TermsFields t={t} form={&form} submit={t.ct_save_account_override()} follows_schedule_when_blank={true} />
+                    <TermsFields
+                        t={t}
+                        p={p}
+                        form={&form}
+                        submit={t.ct_save_account_override()}
+                        follows_schedule_when_blank={true}
+                    />
                 </form>
             </section>
         </TermsSheet>
@@ -363,11 +420,11 @@ fn AgreementSheet<'a>(
 }
 
 #[component(css = TermsPage)]
-fn CreateScheduleSheet<'a>(t: Com, form: TermsForm, account_type: &'a str) -> impl Render {
+fn CreateScheduleSheet<'a>(t: Com, p: Pilot, form: TermsForm, account_type: &'a str, error: Option<&'a str>) -> impl Render {
     let f = TermsForm::FIELDS;
     let kinds = [("personal", t.ct_personal()), ("business", t.ct_business()), ("enterprise", t.ct_enterprise())];
     html! {
-        <TermsSheet t={t} title={t.ct_create_schedule()} description={None} close={t.ct_close_create_schedule()}>
+        <TermsSheet t={t} title={t.ct_create_schedule()} description={None} close={t.ct_close_create_schedule()} error={error}>
             <form class={Form} method="post">
                 <input type="hidden" name={f.intent} value="create-schedule">
                 <label class={Field}>
@@ -378,17 +435,24 @@ fn CreateScheduleSheet<'a>(t: Com, form: TermsForm, account_type: &'a str) -> im
                         }
                     </select>
                 </label>
-                <TermsFields t={t} form={form} submit={t.ct_save_schedule()} follows_schedule_when_blank={false} />
+                <TermsFields t={t} p={p} form={form} submit={t.ct_save_schedule()} follows_schedule_when_blank={false} />
             </form>
         </TermsSheet>
     }
 }
 
 /// Create account override. The account's select belongs to the save form, so a save always sends
-/// the account on screen; Review re-reads the starting terms for it (with JavaScript, choosing an
-/// account does, through the page's script).
+/// the account on screen. Choosing an account re-reads the starting terms for it, through the
+/// page's script; without one a button does, which says so: it replaces what was typed.
 #[component(css = TermsPage, js = TermsPage)]
-fn CreateAgreementSheet<'a>(t: Com, form: TermsForm, accounts: &'a [AccountOption], chosen_account: &'a str) -> impl Render {
+fn CreateAgreementSheet<'a>(
+    t: Com,
+    p: Pilot,
+    form: TermsForm,
+    accounts: &'a [AccountOption],
+    chosen_account: &'a str,
+    error: Option<&'a str>,
+) -> impl Render {
     let f = TermsForm::FIELDS;
     html! {
         <TermsSheet
@@ -396,6 +460,7 @@ fn CreateAgreementSheet<'a>(t: Com, form: TermsForm, accounts: &'a [AccountOptio
             title={t.ct_create_account_override()}
             description={Some(t.ct_create_account_override_description())}
             close={t.ct_close_create_override()}
+            error={error}
         >
             <form class={Form} method="post">
                 <input type="hidden" name={f.intent} value="create-agreement">
@@ -409,9 +474,9 @@ fn CreateAgreementSheet<'a>(t: Com, form: TermsForm, accounts: &'a [AccountOptio
                         }
                     </select>
                 </label>
-                <TermsFields t={t} form={form} submit={t.ct_save_account_override()} follows_schedule_when_blank={true} />
-                <button type="submit" class={outline()} name={f.review} value="account" formnovalidate>
-                    {t.ct_review()}
+                <TermsFields t={t} p={p} form={form} submit={t.ct_save_account_override()} follows_schedule_when_blank={true} />
+                <button type="submit" class={(outline(), Unscripted)} name={f.review} value="account" formnovalidate>
+                    {p.terms_start_from_account()}
                 </button>
             </form>
         </TermsSheet>
@@ -457,6 +522,7 @@ fn TermCard<'a>(t: Com, term: &'a Term) -> impl Render {
 
 #[component(css, js)]
 pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
+    let error = screen.error.as_deref();
     let sent = |intent: &str| screen.sent.as_ref().filter(|s| s.intent == intent);
     let list = screen.home.as_ref().map_or(&[][..], |home| &home.active_terms);
     let asked = match &screen.sheet {
@@ -494,11 +560,8 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                     <p>{error}</p>
                 </div>
             }
-            if let Some(error) = &screen.error {
-                <div class={Callout::DANGER} role="alert">
-                    <p class={Strong}>{t.ct_change_rejected()}</p>
-                    <p>{error}</p>
-                </div>
+            if let (Sheet::None, Some(error)) = (&screen.sheet, &screen.error) {
+                <NotSaved t={t} error={error} />
             }
             if screen.catching_up {
                 <p class={Callout::INFO} role="status">{crate::views::saved_unseen(p)}</p>
@@ -532,6 +595,8 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                 Sheet::Schedule(schedule) => {
                     <ScheduleSheet
                         t={t}
+                        p={p}
+                        error={error}
                         schedule={schedule}
                         active={screen.home.as_ref().and_then(|home| home.schedule_comparison.as_ref())}
                         sent={sent("revise-schedule")}
@@ -540,6 +605,8 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                 Sheet::Agreement(agreement) => {
                     <AgreementSheet
                         t={t}
+                        p={p}
+                        error={error}
                         agreement={agreement}
                         published={screen.published.as_ref()}
                         sent={sent("revise-agreement")}
@@ -549,6 +616,8 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                     if let Some(home) = &screen.home {
                         <CreateScheduleSheet
                             t={t}
+                            p={p}
+                            error={error}
                             form={sent("create-schedule").cloned().unwrap_or_else(|| TermsForm::starting(&home.starting_terms.schedule, t.ct_new_schedule()))}
                             account_type={sent("create-schedule").map_or("business", |s| s.account_type.as_str())}
                         />
@@ -557,6 +626,8 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                 Sheet::CreateAgreement { .. } => {
                     <CreateAgreementSheet
                         t={t}
+                        p={p}
+                        error={error}
                         form={sent("create-agreement").cloned().unwrap_or_else(|| {
                             let kind = screen.accounts.iter().find(|a| a.account_id == chosen_account).map(|a| a.account_type.as_str());
                             match &screen.home {
