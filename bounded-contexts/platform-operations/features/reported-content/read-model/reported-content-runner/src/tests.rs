@@ -490,7 +490,22 @@ fn a_record_its_reader_refuses_quarantines_the_stream() {
         cases.extend(each(key, vec![json!(""), json!(0), json!({})]));
     }
     cases.extend(each("submittedAt", times()));
+    cases.extend(each("recovery", vec![json!(null), json!([]), json!("x")]));
     refuses(REPORT_SUBMITTED, &listing_report(), cases);
+    // A report sent as an attempt carries Marketplace's recovery record, and is the same report.
+    let sent = with(
+        listing_report(),
+        "recovery",
+        Some(json!({ "mutationKind": "listing.report" })),
+    );
+    assert_eq!(
+        plan_of(REPORT_SUBMITTED, sent.clone()),
+        plan_of(REPORT_SUBMITTED, listing_report())
+    );
+    assert_eq!(
+        plan_of(REPORT_SUBMITTED, with(sent, "x", Some(json!(1)))),
+        Err(Stop::Poison)
+    );
 
     let mut cases: Vec<Case> = Vec::new();
     cases.extend(each("actionId", vec![json!(RPT), json!("rca_1")]));
@@ -1294,7 +1309,7 @@ fn the_payload_readers_are_the_incumbents() {
             ),
             "export const marketplaceListingEnforcementSources",
             "export type MarketplaceListingPriceTarget",
-            (10902, 0x26a5_a847_a466_ad3b),
+            (11142, 0xbe9d_9b43_d67f_1a4e),
         ),
         (
             include_str!(

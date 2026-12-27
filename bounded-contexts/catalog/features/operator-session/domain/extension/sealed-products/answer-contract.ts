@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { parseTcgplayerSealedProductObservationPost, sealedRequestMaxProducts } from "./contract";
+import {
+  parseTcgplayerCardProductObservationPost,
+  type TcgplayerCardProductObservationPost,
+} from "../card-products/contract";
+import {
+  parseTcgplayerSealedProductObservationPost,
+  sealedRequestMaxProducts,
+  type TcgplayerSealedProductObservationPost,
+} from "./contract";
 import {
   isSealedShapePath,
   sealedShapeIssueCodes,
@@ -68,14 +76,22 @@ const failure = z
   })
   .refine(({ code, responseShape }) => !responseShape || code === "provider-response-unqualified");
 
+/** One part of a set's products: sealed products in detail, or cards by name. */
+export type SetProductsPost = TcgplayerSealedProductObservationPost | TcgplayerCardProductObservationPost;
+
+export function isCardProductsPost(post: SetProductsPost): post is TcgplayerCardProductObservationPost {
+  return "kind" in post;
+}
+
 export function parseSealedAnswer(value: unknown, part: string | null) {
   if (part === null) {
     const parsed = z.union([manifest, failure]).safeParse(value);
     return parsed.success ? parsed.data : null;
   }
   if (!/^(0|[1-9]\d{0,2})$/.test(part) || Number(part) >= sealedAnswerLimits.maxParts) return null;
-  const parsed = parseTcgplayerSealedProductObservationPost(value);
-  return parsed.ok ? { kind: "part" as const, partIndex: Number(part), post: parsed.post } : null;
+  const sealed = parseTcgplayerSealedProductObservationPost(value);
+  const post: SetProductsPost | null = sealed.ok ? sealed.post : parseTcgplayerCardProductObservationPost(value);
+  return post ? { kind: "part" as const, partIndex: Number(part), post } : null;
 }
 
 export type SealedAnswer = NonNullable<ReturnType<typeof parseSealedAnswer>>;

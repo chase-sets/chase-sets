@@ -98,7 +98,7 @@ import {
   integrationProfileSnapshotKey,
 } from "./source-observation-promotion-execution";
 import { createSetNameRequestRuntime } from "./source-observation-set-name-requests";
-import { sealedRequestProductLine } from "./providers/tcgplayer/sealed-request-coordinates";
+import { setProductsRequestLine } from "./providers/tcgplayer/sealed-request-coordinates";
 import {
   createCatalogProviderIntegrationProfileVersionStore,
   lockActiveCatalogProviderProfileVersion,
@@ -484,7 +484,7 @@ export function createSourceObservationRuntime(
         const sealed = job.payload.scope.execution === "extension-sealed-products";
         if (
           !unit ||
-          String(sealed ? sealedRequestProductLine(unit) : catalogSetNamesProductLineId(unit)) !==
+          String(sealed ? setProductsRequestLine(unit) : catalogSetNamesProductLineId(unit)) !==
             job.payload.scope.productLineId
         )
           return false;

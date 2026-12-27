@@ -19,7 +19,7 @@ export interface BillingDetails {
 
 /**
  * What Stripe's fields start with: the buyer's email, name and address from the first order that
- * has an email.
+ * has an email, else the signed-in buyer's own email.
  */
 export interface Defaults {
   /** None for a card payment into the prepaid balance: Stripe's fields ask for what they need. */
