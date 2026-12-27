@@ -17,6 +17,7 @@ import { standbyContexts } from "./postgres-convergence-preflight.mjs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { ADMIN_WEB_API_DEPENDENCIES } from "./admin-shell-smoke-matrix.mjs";
+import { runtimeSecretEnv } from "./apply-runtime-secret.mjs";
 import { classifyChanges } from "./change-scope.mjs";
 import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 import { listContextManifests } from "./lib/repo.mjs";
@@ -1575,19 +1576,22 @@ describe("production Catalog integration deploy preflight (#8072)", () => {
     }
     // Preserved, not rebuilt: the production environment's provider secrets reach the API and worker
     // runtime Secret through the same step as Stripe and EasyPost.
-    const secretStep = jobStep("Apply production Kubernetes runtime secrets").run;
+    // apply-runtime-secret.test.mjs runs that step.
+    expect(jobStep("Apply production Kubernetes runtime secrets").run).toContain(
+      "node scripts/apply-runtime-secret.mjs production ",
+    );
+    const secretScript = readFileSync(resolve("scripts/apply-runtime-secret.mjs"), "utf8");
     expect(readFileSync(resolve("scripts/deployment-configuration.mjs"), "utf8")).not.toContain(
       "TCGPLAYER_AUTOMATION_TCG_AUTH_COOKIE",
     );
-    expect(secretStep).not.toContain("TCGPLAYER_AUTOMATION_TCG_AUTH_COOKIE");
+    expect(secretScript).not.toContain("TCGPLAYER_AUTOMATION_TCG_AUTH_COOKIE");
     for (const [name, envName] of [
       ...providerCredentials,
       ["STRIPE_SECRET_KEY", "TF_VAR_stripe_secret_key"],
       ["EASYPOST_API_KEY", "TF_VAR_easypost_api_key"],
     ]) {
-      expect(secretStep).toContain(`export ${name}="\${${envName}:-}"`);
+      expect(runtimeSecretEnv({ [envName]: "synthetic" })[name]).toBe("synthetic");
     }
-    expect(secretStep).toContain("--deployment-environment production");
     const runtimeComponents = JSON.parse(shippedRuntimeValues).components;
     for (const consumer of ["platform-api", "platform-worker"]) {
       expect(runtimeComponents[consumer].env).not.toEqual(
