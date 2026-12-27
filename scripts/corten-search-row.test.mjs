@@ -50,7 +50,8 @@ describe("the phone header's search row", () => {
 
   it("stays folded when a new layout moves the page and the scroll is told first", () => {
     scroll(200);
-    Object.assign(size, { width: 320, height: 3400 });
+    // What Chromium did once while a full page was captured: one pixel wide for a moment, then back.
+    Object.assign(size, { width: 1, height: 10507 });
     scroll(723);
     Object.assign(size, { width: 390, height: 3000 });
     scroll(200);
