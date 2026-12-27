@@ -13,7 +13,6 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
-use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -35,8 +34,12 @@ pub static TABLE: Table = Table {
     name: "catalog_dimensions",
     id: "dimension_id",
     plural: "Dimensions",
+    begin: ("activate", "activated"),
+    order: "key ASC",
+    searched: &["key", "name"],
     equal: &[("value_kind", "valueKind")],
     flags: &[],
+    more: |_, _| {},
 };
 
 pub const NOT_FOUND: &str = "Dimension not found.";
@@ -273,10 +276,7 @@ impl Wanted {
         let code = sent::text(body, "code")?;
         let numeric_value = match body.get("numericValue") {
             None | Some(Value::Null) => Value::Null,
-            // As JavaScript writes the number back.
-            Some(number @ Value::Number(_)) => {
-                serde_json::from_str(&js::stringify(number)).unwrap_or(Value::Null)
-            }
+            Some(number @ Value::Number(_)) => sent::as_written(number),
             Some(_) => return Err(Refused("numericValue must be a number.".into())),
         };
         Ok(Self {

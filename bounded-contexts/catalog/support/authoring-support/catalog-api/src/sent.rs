@@ -44,6 +44,18 @@ pub fn text(sent: &Value, name: &str) -> Result<String, Refused> {
     Ok(js::trim(text).to_owned())
 }
 
+/// A text as it was written. One that is not there or is null is an empty one.
+pub fn text_or_none(sent: &Value, name: &str) -> Result<String, Refused> {
+    let text = given(sent, name).map_or(Some(""), Value::as_str);
+    let text = text.ok_or_else(|| Refused(format!("{name} must be text.")))?;
+    Ok(text.to_owned())
+}
+
+/// A value as JavaScript writes it back: 5.0 is 5, and a number like a big id loses its last digits.
+pub fn as_written(value: &Value) -> Value {
+    serde_json::from_str(&js::stringify(value)).unwrap_or_default()
+}
+
 /// `parseTypedIdBoundary`: only the kind of an id is looked at.
 pub fn id(given: Option<&str>, prefix: &str, name: &str) -> Result<String, Refused> {
     let id = js::trim(given.unwrap_or_default());
@@ -127,5 +139,28 @@ mod tests {
         ] {
             assert_eq!(told(text(&none, "key")), "key must be text.");
         }
+    }
+
+    #[test]
+    fn a_text_that_may_be_missing_is_kept_as_it_was_written() {
+        let sent = |body: Value| text_or_none(&body, "key");
+        assert_eq!(sent(json!({ "key": " a\n" })).unwrap(), " a\n");
+        for none in [json!({}), json!({ "key": null }), json!(null), json!([])] {
+            assert_eq!(sent(none).unwrap(), "");
+        }
+        for none in [json!({ "key": 1 }), json!({ "key": ["a"] })] {
+            assert_eq!(told(sent(none)), "key must be text.");
+        }
+    }
+
+    #[test]
+    fn a_number_is_written_back_as_javascript_writes_it() {
+        let sent: Value =
+            serde_json::from_str(r#"{ "a": [5.0, 1e21, 12345678901234567890], "b": "5.0" }"#)
+                .unwrap();
+        assert_eq!(
+            as_written(&sent).to_string(),
+            r#"{"a":[5,1e+21,12345678901234567000],"b":"5.0"}"#
+        );
     }
 }

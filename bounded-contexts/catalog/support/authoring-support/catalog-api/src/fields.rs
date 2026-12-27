@@ -24,8 +24,12 @@ pub static TABLE: Table = Table {
     name: "catalog_fields",
     id: "field_id",
     plural: "Fields",
+    begin: ("activate", "activated"),
+    order: "key ASC",
+    searched: &["key", "name"],
     equal: &[("value_type", "valueType")],
     flags: &["filterable", "searchable", "sortable"],
+    more: |_, _| {},
 };
 
 pub const NOT_FOUND: &str = "Field not found.";

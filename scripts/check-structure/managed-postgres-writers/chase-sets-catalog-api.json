@@ -1,19 +1,22 @@
 {
   "dir": "bounded-contexts/catalog/support/authoring-support/catalog-api",
-  "holds": "The native Catalog authoring routes append to the streams of Dimensions and Fields and read their pages.",
+  "holds": "The native Catalog authoring routes append to the streams of Dimensions, Fields, display templates and reference data and read their pages.",
   "manifest": "c246a337440db4b5e8dd3d90b84bfb0118b8c5524faa92befc0a7f5b7d078091",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
-    "src/bulk.rs": "14764d9949c43a2a98c9898c0a21bc5dc528d5b9be5b208d11c57a083d46fe90",
-    "src/command.rs": "9de8f75070ef8b478a9ddf9c3d453fe2ac797acd872a3a0382d163be09e2cdff",
-    "src/dimensions.rs": "8b5c02000e3c50c691b7739a6e9c170a832f2df80ef326208741be44562d9f8c",
-    "src/fields.rs": "b13d5010f7bc7b9140e776a635396a1413623843772c90161a4297922ec71b42",
-    "src/incumbent_tests.rs": "d04d7b643f71fda8114c89765ef1f4aa9239235a62edae57df8c14513854b55b",
-    "src/lib.rs": "c8cd08739deb7e7c6a6eb9c6d22834569b719b0e22ecded04c1ddb43600f31a9",
+    "src/authored.rs": "ca7760be82bff964e2088e0bda881ff1856cdff5779b0064aa578ca2d0fec638",
+    "src/bulk.rs": "ef02a30f126ee3673a63d946f9294b050796aa3e62240d5d0689946e427cbc02",
+    "src/command.rs": "b9c6cc8e917586acc4675351e3d9ffd5942fd4af0c219b52014aa5c9463980ee",
+    "src/dimensions.rs": "4ed88f3a1ba6bd7d97e056d7529371944fed72ca0a6790cbac546a5b04047cba",
+    "src/fields.rs": "a81e978f3fa5935d30021cb1768e0dbaa8915cd24639a0b354028e1d6f16d791",
+    "src/incumbent_tests.rs": "aa13885a42e0beb71cbd2d6a48ac1a2fad731e0068f9d3fe1f6b9617b40639a3",
+    "src/lib.rs": "882a4f39a3bf075243c6f17415559e32f3fad950e578e603e043eb02dae44fbe",
     "src/order.rs": "964743c3d47f2e583318aaf3836770314d9c2cedff7806a40111db30c1bbf3bb",
-    "src/routes.rs": "a98d332463fcd0b76241501e73c99385b6dec3bb87d26456586e02fff74ff0c4",
-    "src/sent.rs": "61e254d56b526a5365037613119303eec3e33c5dd38e85e8a035d658a58baaf3",
-    "src/table.rs": "d01544f534f4d30ab1a96dbbcd04d638748d33b1a4ff89bee21522e6794acfd4",
-    "src/text.rs": "872a1d54ea9d27d798940945de57c662eb92902534e47b242dd37dc89619ff2e"
+    "src/references.rs": "694bd5c07b22cbb10ef5e1ba2e98a73a124e5713cd417b9bf78cb5c91015ab95",
+    "src/routes.rs": "c7c53fdaa199407e75ed9d4f524151e11632884d7f31cdb37acd4cea2e27a14c",
+    "src/sent.rs": "af1633a6edf687c3bcdbce7f84b2c69dbed3dbce315013001adba4bd6ba01dd5",
+    "src/table.rs": "cbfa7cad40c885f12ae80258144012c6cc41b6fbf492edf83119cbf0c5e4f839",
+    "src/templates.rs": "0225a077d66c063a9ac20a795a50199c1e3f479d2a9e514c4bfad85cbc87b72b",
+    "src/text.rs": "bdc953803716ef8cbf8af38c623c1e9f3a12211e5babc30659a87f78a1e0b181"
   }
 }

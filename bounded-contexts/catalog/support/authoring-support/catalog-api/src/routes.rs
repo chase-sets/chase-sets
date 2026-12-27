@@ -2,10 +2,13 @@
 //! route files of the features it mounts.
 
 use crate::{
-    NAME, Stop, bulk,
+    NAME, Stop, authored, bulk,
     command::Commands,
-    dimensions, fields, sent,
+    dimensions, fields,
+    references::{self, ReferenceRecord, ReferenceType},
+    sent,
     table::{Row, Table},
+    templates::{self, Template},
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Body, Call, Context, Failed, Mount, Projection, Refusals,
@@ -89,6 +92,29 @@ pub static CONTEXT: Context = Context {
             post(fields::ACTIVATE),
             post(fields::DEPRECATE),
             post(fields::ARCHIVE),
+            read(templates::ALL),
+            post(templates::ALL),
+            read(templates::ONE),
+            put(templates::ONE),
+            post(templates::PUBLISH),
+            post(templates::DEPRECATE),
+            post(templates::ARCHIVE),
+            read(references::types::ALL),
+            post(references::types::ALL),
+            post(references::types::PREVIEW),
+            read(references::types::ONE),
+            put(references::types::ONE),
+            post(references::types::PUBLISH),
+            post(references::types::DEPRECATE),
+            post(references::types::ARCHIVE),
+            read(references::records::ALL),
+            post(references::records::ALL),
+            post(references::records::PREVIEW),
+            read(references::records::ONE),
+            put(references::records::ONE),
+            post(references::records::PUBLISH),
+            post(references::records::DEPRECATE),
+            post(references::records::ARCHIVE),
         ],
         relayed: &[],
         projections: projections! {
@@ -140,6 +166,7 @@ impl Answers for Routes {
 
 impl Routes {
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
+        use references::{records, types};
         let db = &self.catalog;
         let id = call.params.get("id");
         let rule = (rule.method.as_str(), rule.path);
@@ -150,6 +177,16 @@ impl Routes {
             }
             ("GET", fields::ALL) => Answer::ok(fields::TABLE.page(db, &call.query).await?),
             ("GET", fields::ONE) => found(fields::TABLE.row(db, id).await?, fields::NOT_FOUND),
+            ("GET", templates::ALL) => Answer::ok(templates::TABLE.page(db, &call.query).await?),
+            ("GET", templates::ONE) => {
+                found(templates::TABLE.row(db, id).await?, templates::NOT_FOUND)
+            }
+            ("GET", types::ALL) => Answer::ok(types::TABLE.page(db, &call.query).await?),
+            ("GET", types::ONE) => found(types::TABLE.row(db, id).await?, types::NOT_FOUND),
+            ("GET", records::ALL) => Answer::ok(records::TABLE.page(db, &call.query).await?),
+            ("GET", records::ONE) => found(records::TABLE.row(db, id).await?, records::NOT_FOUND),
+            ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
+            ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,
             ("POST", dimensions::PREVIEW) => preview(db, &dimensions::TABLE, call.body).await?,
             ("POST", fields::PREVIEW) => preview(db, &fields::TABLE, call.body).await?,
             _ => return self.command(rule, call).await,
@@ -169,10 +206,17 @@ impl Routes {
             commits: &call.commits,
         };
         let (params, body) = (&call.params, call.body);
-        let answer = if rule.1.starts_with(dimensions::ALL) {
+        let is_about = |all| rule.1.starts_with(all);
+        let answer = if is_about(dimensions::ALL) {
             dimensions::command(&commands, rule, params, body).await?
-        } else {
+        } else if is_about(fields::ALL) {
             fields::command(&commands, rule, params, body).await?
+        } else if is_about(templates::ALL) {
+            authored::command::<Template>(&commands, rule, params, body).await?
+        } else if is_about(references::types::ALL) {
+            authored::command::<ReferenceType>(&commands, rule, params, body).await?
+        } else {
+            authored::command::<ReferenceRecord>(&commands, rule, params, body).await?
         };
         answer.ok_or_else(|| unhandled().into())
     }
@@ -206,8 +250,9 @@ mod tests {
     async fn answered(
         rule: &'static Rule,
         path: &str,
-        body: &'static str,
+        body: impl Into<Vec<u8>>,
     ) -> Result<Answer, Failed> {
+        let body = body.into();
         let limits = store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -234,28 +279,39 @@ mod tests {
         (CONTEXT.answers)(&hosted).answer(rule, call).await
     }
 
-    /// The path of a rule about one record of its kind.
-    fn path(rule: &Rule) -> String {
-        let id = if rule.path.starts_with(dimensions::ALL) {
-            "dim_1"
-        } else {
-            "fld_1"
-        };
-        rule.path.replace("{id}", id).replace("{optionId}", "chc_1")
+    /// The kinds of records: their paths, an id of one, and what takes one out of draft.
+    const KINDS: [(&str, &str, &str); 5] = [
+        (dimensions::ALL, "dim_1", "activate"),
+        (fields::ALL, "fld_1", "activate"),
+        (templates::ALL, "dtp_1", "publish"),
+        (references::types::ALL, "rft_1", "publish"),
+        (references::records::ALL, "ref_1", "publish"),
+    ];
+
+    /// The path of a rule about one record of its kind, and a body it can read.
+    fn asked(rule: &Rule) -> (String, String) {
+        let mut kinds = KINDS.iter();
+        let kind = kinds.find(|(all, ..)| rule.path.starts_with(all));
+        let (_, id, begin) = kind.unwrap();
+        let path = rule.path.replace("{id}", id).replace("{optionId}", "chc_1");
+        (path, BODY.replace("begin", begin))
     }
 
     /// A body every route can read.
     const BODY: &str = r#"{
         "dimensionId": "dim_1", "fieldId": "fld_1", "optionId": "chc_1", "optionIds": [], "key": "a",
-        "code": "a", "name": "A", "label": "A", "valueType": "string", "action": "activate",
+        "code": "a", "name": "A", "label": "A", "valueType": "string", "action": "begin",
         "behavior": { "filterable": true, "searchable": true, "sortable": true },
+        "displayTemplateId": "dtp_1", "target": {}, "titleTemplate": "{item.title}",
+        "referenceTypeId": "rft_1", "referenceRecordId": "ref_1", "typeKey": "a",
         "selection": { "ids": ["dim_1"] }
     }"#;
 
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
-            let told = answered(rule, &path(rule), BODY).await;
+            let (path, body) = asked(rule);
+            let told = answered(rule, &path, body).await;
             assert_ne!(told, Err(unhandled()), "{} {}", rule.method, rule.path);
             assert!(told.is_err(), "{} {}", rule.method, rule.path);
         }
@@ -379,6 +435,35 @@ mod tests {
                 "/api/catalog/fields/dim_1/archive",
                 "",
                 "fieldId must start with fld_.",
+            ),
+            (
+                "POST",
+                templates::ALL,
+                templates::ALL,
+                r#"{"displayTemplateId":"dtp_1","target":[]}"#,
+                "Display Template target is required.",
+            ),
+            (
+                "POST",
+                references::types::PUBLISH,
+                "/api/catalog/reference-types/ref_1/publish",
+                "",
+                "referenceTypeId must start with rft_.",
+            ),
+            (
+                "PUT",
+                references::records::ONE,
+                "/api/catalog/reference-records/ref_1",
+                r#"{"relationships":[{"relationshipType":"a"}]}"#,
+                "A relationship needs a relationshipType and a referenceId.",
+            ),
+            // Reference data is published, and nothing of it is activated.
+            (
+                "POST",
+                references::records::PREVIEW,
+                references::records::PREVIEW,
+                r#"{"action":"activate"}"#,
+                "Unknown bulk action: activate.",
             ),
         ] {
             let refused = answered(rule(method, path), given, body).await.unwrap();

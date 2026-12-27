@@ -12,11 +12,14 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 /// Each action, the status it starts from, and what a record then is.
-const ACTIONS: [(&str, &str, &str); 3] = [
-    ("activate", "draft", "activated"),
-    ("deprecate", "active", "deprecated"),
-    ("archive", "deprecated", "archived"),
-];
+fn actions(table: &Table) -> [(&'static str, &'static str, &'static str); 3] {
+    let (begin, begun) = table.begin;
+    [
+        (begin, "draft", begun),
+        ("deprecate", "active", "deprecated"),
+        ("archive", "deprecated", "archived"),
+    ]
+}
 
 /// The records a caller means: those they name, or all that a list holds.
 enum Selection<'a> {
@@ -49,9 +52,10 @@ impl<'a> Selection<'a> {
 pub async fn preview(db: &Pool, table: &Table, sent: &Value) -> Result<Value, Stop> {
     let selection = Selection::of(sent);
     let action = coerce::text(sent.get("action")).unwrap_or_default();
-    let known = ACTIONS.iter().find(|(name, ..)| *name == action);
-    let &(_, from, done) =
-        known.ok_or_else(|| Refused(format!("Unknown bulk action: {action}.")))?;
+    let mut actions = actions(table).into_iter();
+    let (_, from, done) = actions
+        .find(|(name, ..)| *name == action)
+        .ok_or_else(|| Refused(format!("Unknown bulk action: {action}.")))?;
     let mode = selection.mode();
     let ids = match selection {
         Selection::Named(ids) => ids,
