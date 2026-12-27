@@ -18,6 +18,7 @@ mod batch_documents;
 mod bulk_cart;
 mod bulk_reprice;
 mod buying;
+mod card_title;
 mod cart;
 mod cart_attempt;
 mod category_names;

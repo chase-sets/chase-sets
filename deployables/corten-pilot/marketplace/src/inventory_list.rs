@@ -8,6 +8,11 @@
 //! An applied create goes where marketplace's does: the `returnTo` it was given, else the new item's
 //! page, with the write's receipt.
 //!
+//! A slab listed on eBay starts the form too: the eBay check links here with the listing's title,
+//! certificate and price (`slab`). The title is searched until something is searched or chosen, and
+//! what it says of the grade is chosen for the seller to check. With a price, the create also saves a
+//! draft listing, which is what the next check matches the eBay listing to.
+//!
 //! The search is a GET of the page too. It stays in the address through the pages, Record sale and a
 //! refused create, so the list comes back to the same matches.
 //!
@@ -159,7 +164,25 @@ pub struct ItemFields {
     pub total_quantity: String,
     pub acquisition_cost_amount: String,
     pub certification_number: String,
+    pub listing_title: String,
+    pub listing_price_amount: String,
     pub return_to: String,
+}
+
+/// Create inventory item for a slab the seller already lists on eBay: its title, certificate and
+/// price from there, and the page to go back to.
+pub fn slab(title: &str, certificate: &str, price: Option<&str>, back: &str) -> String {
+    let f = ItemFields::FIELDS;
+    let fields = [
+        (f.listing_title, title),
+        (f.certification_number, certificate),
+        (f.listing_price_amount, price.unwrap_or_default()),
+        (f.total_quantity, "1"),
+        (f.return_to, back),
+    ];
+    let fields: Vec<String> =
+        fields.iter().map(|(name, value)| format!("{}={}", name.as_str(), crate::api::segment(value))).collect();
+    format!("{}?{}", url::Inventory::default().href(), fields.join("&"))
 }
 
 /// Create inventory item as the page draws it.
@@ -173,6 +196,10 @@ pub struct CreateItem {
     pub cost_amount: String,
     /// A graded card's certification number, optional.
     pub certification_number: String,
+    /// The title of the eBay listing the slab is already on, when the eBay check sent the seller here.
+    pub listing_title: String,
+    /// That listing's price, which the slab's draft listing here starts at; empty adds stock only.
+    pub listing_price: String,
     /// Where an applied create goes instead of the item's page (`safeAccountReturnTo`).
     pub return_to: Option<String>,
     pub errors: Errors,
@@ -182,13 +209,21 @@ impl CreateItem {
     fn read(raw: &Raw) -> Self {
         let f = ItemFields::FIELDS;
         let get = |name: FieldName<String>| first(raw, name.as_str());
+        let mut draft = Draft::read(raw);
+        let listing_title = get(f.listing_title);
+        // The listing's title until the seller searches for something, an emptied search included.
+        if !raw.contains_key(f.q.as_str()) {
+            draft.q.clone_from(&listing_title);
+        }
         CreateItem {
-            draft: Draft::read(raw),
+            draft,
             catalog: Catalog::Idle,
             storage_location_id: get(f.storage_location_id),
             total_quantity: get(f.total_quantity),
             cost_amount: get(f.acquisition_cost_amount),
             certification_number: get(f.certification_number),
+            listing_title,
+            listing_price: get(f.listing_price_amount),
             return_to: safe_return_to(&get(f.return_to)),
             errors: Errors::new(),
         }
@@ -206,6 +241,22 @@ impl CreateItem {
     /// The chosen catalog item, active, with every option it needs.
     pub fn ready(&self) -> Option<(&crate::api::CatalogItem, &crate::items::Picks)> {
         self.catalog.ready()
+    }
+
+    /// The catalog picker, as the form leaves it. A slab's options are what its title says and what
+    /// the seller chose, never a default: another grade would be another product.
+    async fn pick(&self, caller: &crate::api::Caller<'_>) -> Catalog {
+        match listing_new::catalog(caller, &self.draft).await {
+            Catalog::Chosen { item, reset, .. } if !self.listing_title.is_empty() => {
+                let picks = match &item.product_schema {
+                    Some(_) if self.draft.chosen => crate::card_title::slab_options(&item, &self.listing_title),
+                    Some(schema) => crate::items::normalize(schema, &self.draft.options),
+                    None => crate::items::Picks::new(),
+                };
+                Catalog::Chosen { item, picks, reset }
+            }
+            catalog => catalog,
+        }
     }
 
     /// Whether the chosen product is Graded, so the form asks for its certification number.
@@ -427,7 +478,7 @@ async fn render(
         caller.inventory_items(place.searching(), limit, offset),
         caller.locations(),
         status,
-        listing_new::catalog(&plain, &create.draft),
+        create.pick(&plain),
         fresh,
         unlisted,
     );
@@ -566,7 +617,7 @@ pub(crate) async fn create(
     let attempt = first(&raw, f.inventory_mutation_attempt_id.as_str());
     let mut create = CreateItem::read(&raw);
     let caller = config.platform.caller(&headers, config.proto, None);
-    create.catalog = listing_new::catalog(&caller, &create.draft).await;
+    create.catalog = create.pick(&caller).await;
     let mut errors = Errors::new();
     if !valid_attempt(&attempt) {
         errors.add_form(p.check_attempt());
@@ -584,6 +635,13 @@ pub(crate) async fn create(
     if quantity.is_none() {
         errors.add(f.total_quantity, p.inventory_quantity());
     }
+    // The price of the draft listing a slab from eBay also gets, for a seller who may list it.
+    let price = Some(create.listing_price.trim())
+        .filter(|price| !price.is_empty() && !create.listing_title.is_empty() && viewer.actor.can(LISTINGS_MANAGE))
+        .map(|price| listing_new::typed_money(p, price));
+    if price.as_deref().is_some_and(|price| platform::money::decimal(price).is_none()) {
+        errors.add(f.listing_price_amount, p.inventory_price());
+    }
     let graded = create.graded();
     if errors.is_empty()
         && let (Some((item, picks)), Some(quantity)) = (create.ready(), quantity)
@@ -599,7 +657,19 @@ pub(crate) async fn create(
             certification_number: graded.then(|| optional(&create.certification_number)),
         };
         match caller.create_item(&attempt, &command).await {
-            Ok((id, receipt)) => return created(&req, &create, &id, &attempt, receipt),
+            Ok((id, receipt)) => {
+                if let Some(price) = price {
+                    let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
+                    if let Err(error) = listing_new::save_draft(&caller, &id, &price, quantity, &attempt).await {
+                        // The slab is in stock all the same: Create listing, with what is known, says what is wrong.
+                        tracing::warn!("the draft listing of a slab from eBay failed: {error}");
+                        let (item, price) = (crate::api::segment(&id), crate::api::segment(&price));
+                        let to = format!("{}?inventoryItemId={item}&priceAmount={price}", url::NewListing.href());
+                        return req.redirect(&to.parse::<corten::http::Uri>().map_err(corten::Error::new)?);
+                    }
+                }
+                return created(&req, &create, &id, &attempt, receipt);
+            }
             Err(error) => match failed(&caller, Family::ItemCreate, "draft", &attempt, error).await {
                 Failed::Refused(refused) => errors = refused,
                 // The same attempt created the item before; the list confirms it.
