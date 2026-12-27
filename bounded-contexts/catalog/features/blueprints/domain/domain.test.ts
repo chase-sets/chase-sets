@@ -302,11 +302,13 @@ describe("Blueprint aggregate", () => {
           },
           { type: "catalog.blueprint.published", data: {} },
         ] as unknown as BlueprintEvent[]);
-        const set = (required?: boolean, allowedOptionIds = [raw, graded]) => () =>
-          decide(decideBlueprint, older, {
-            type: "SetBlueprintDimensions" as const,
-            dimensionRules: [{ dimensionId: dimA, required: required!, allowedOptionIds }],
-          });
+        const set =
+          (required?: boolean, allowedOptionIds = [raw, graded]) =>
+          () =>
+            decide(decideBlueprint, older, {
+              type: "SetBlueprintDimensions" as const,
+              dimensionRules: [{ dimensionId: dimA, required: required!, allowedOptionIds }],
+            });
 
         expect(set(false)()).toHaveLength(1);
         for (const other of [set(true), set(undefined), set(false, [raw])]) {
