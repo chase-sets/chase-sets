@@ -21,7 +21,8 @@ use corten::{
 };
 use platform::{
     callout::Callout,
-    heading::{LeadTitle, PageTitle, PartTitle, SubTitle},
+    fold::Fold,
+    heading::{BackLink, HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -135,6 +136,10 @@ pub fn ShipmentList<'a>(t: ShipmentsMsg, p: Pilot, screen: &'a ListScreen) -> im
     }
 }
 
+/// Which shipment a card in the list is about, for its link.
+#[derive(Id)]
+struct ShipmentCardId<'a>(&'a str);
+
 /// A shipment in the list.
 #[component(css = ShipmentPage)]
 fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -> impl Render {
@@ -144,7 +149,7 @@ fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -
     html! {
         <article class={(Panel, Surface { elevation: Elevation::Outlined })}>
             <div class={Row}>
-                <h2 class={SubTitle {}}>{&title}</h2>
+                <h2 id={ShipmentCardId(&shipment.shipment_id)} class={SubTitle {}}>{&title}</h2>
                 <span class={Badge { tone: tone(status), emphasis: BadgeEmphasis::Soft }}>{status_label(t, status)}</span>
             </div>
             <div>
@@ -157,7 +162,11 @@ fn ShipmentCardView<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentCard) -
                 }
             </div>
             <p class={Row}>
-                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={&open}>
+                <a
+                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                    href={&open}
+                    aria-describedby={ShipmentCardId(&shipment.shipment_id)}
+                >
                     {t.list_open_shipment()}
                 </a>
             </p>
@@ -301,8 +310,8 @@ pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, clock: Clock, viewer: &'a Vie
         .collect();
     html! {
         <div class={Page}>
-            <header class={Heading}>
-                <p><a class={Back} href={&back}>{t.detail_back()}</a></p>
+            <header class={HeadStack {}}>
+                <BackLink href={&back} label={t.detail_back()} />
                 <h1 class={PageTitle {}}>{&title}</h1>
                 <p class={Muted}>{&description}</p>
             </header>
@@ -721,8 +730,7 @@ fn History<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentDetail) -> impl 
     let any = !facts.is_empty() || !s.postage_label_operations.is_empty() || !s.postage_provider_events.is_empty();
     html! {
         if any {
-            <details class={(Accordion {}, Records)}>
-                <summary>{p.shipment_history_title()}</summary>
+            <Fold title={p.shipment_history_title()} note={None} open={false}>
                 <div class={RecordList}>
                     <p class={Muted}>{p.shipment_history_description()}</p>
                     if !facts.is_empty() {
@@ -738,7 +746,7 @@ fn History<'a>(t: ShipmentsMsg, p: Pilot, shipment: &'a ShipmentDetail) -> impl 
                         }
                     }
                 </div>
-            </details>
+            </Fold>
         }
     }
 }
@@ -1011,7 +1019,7 @@ fn ActionBody<'a>(
     // Voiding and cancelling take something away; the rest record what happened.
     let variant = match action {
         ShipmentAction::VoidLabel | ShipmentAction::CancelShipment => ButtonVariant::Destructive,
-        _ => ButtonVariant::Secondary,
+        _ => ButtonVariant::Outline,
     };
     html! {
         if !words.is_empty() {

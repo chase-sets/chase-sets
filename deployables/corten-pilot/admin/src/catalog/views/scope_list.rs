@@ -16,6 +16,7 @@ use crate::{
         url,
     },
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// The lifecycle statuses the list filters by, shown as their values (as admin-web's are).
@@ -128,7 +129,7 @@ fn scope_rows<'a>(t: Cat, p: Pilot, query: &'a url::ScopeQuery, screen: &'a List
                     <ScopeRowView t={t} row={row} />
                 }
             </Table>
-            <Pager t={t} p={p} page={screen.page} pages={screen.pages} previous={previous.as_deref()} next={next.as_deref()} />
+            <Pager p={p} page={screen.page} pages={screen.pages} previous={previous.as_deref()} next={next.as_deref()} />
         }
     }
 }
@@ -197,7 +198,7 @@ pub fn ScopeRowView<'a>(t: Cat, row: &'a ScopeRecord) -> impl Render {
                 <CellLabel>{t.scopes_column_sync()}</CellLabel>
                 <TonePill text={sync} tone={sync_tone} />
             </td>
-            <td><a class={View} href={&view}>{t.list_view()}</a></td>
+            <td><a class={small::outline()} href={&view}>{t.list_view()}</a></td>
         </tr>
     }
 }

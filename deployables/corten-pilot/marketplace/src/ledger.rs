@@ -9,7 +9,7 @@ use crate::{
     recovery::valid_attempt,
     text::{Pilot, pilot},
     uploads,
-    views::{Fold, Layout},
+    views::Layout,
 };
 use corten::{
     Relay, SubmitKey,
@@ -18,7 +18,8 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    heading::{PageTitle, PartTitle},
+    fold::{Fold, FoldLine},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::button::{Button, ButtonSize, ButtonVariant},
 };
@@ -389,8 +390,10 @@ pub fn LedgerPage<'a>(
     let expected_label = if portal { t.ledger_portal_expected() } else { t.ledger_expected() };
     html! {
         <section id={LedgerId} class={Page}>
-            <a href={url::Imports::default()}>{t.ledger_back()}</a>
-            <h1 class={PageTitle {}}>{t.ledger_title()}</h1>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::Imports::default().href()} label={t.ledger_back()} />
+                <h1 class={PageTitle {}}>{t.ledger_title()}</h1>
+            </header>
             if let Some(Err(message)) = &notice { <strong role="alert">{message}</strong> }
             if let Some(Ok(message)) = &notice {
                 <p role="status">{if portal {t.ledger_portal_success()}else{message.as_str()}}</p>
@@ -579,13 +582,12 @@ pub fn LedgerPage<'a>(
                     >
                         {SubmitKey::field(f.attempt)}
                         <p>{t.ledger_instructions()}</p>
-                        <details>
-                            <summary>{t.ledger_format()}</summary>
+                        <FoldLine title={t.ledger_format()} open={false}>
                             <a href={url::LedgerTemplate}>{t.ledger_template()}</a>
                             <p>{t.ledger_ledger_limit()}</p>
                             <p>{t.ledger_explain()}</p>
                             <p>{t.ledger_kinds()}</p>
-                        </details>
+                        </FoldLine>
                         <input type="file" name={f.file} accept=".csv,text/csv" required aria-label={t.ledger_file()}>
                         <button type="submit" class={Button{variant:ButtonVariant::Primary,size:ButtonSize::Md}}>
                             {t.ledger_upload()}

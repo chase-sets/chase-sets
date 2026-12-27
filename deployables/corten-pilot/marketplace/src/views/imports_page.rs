@@ -17,7 +17,7 @@
 use corten::{i18n::Currency, prelude::*};
 
 use super::{
-    EmptyState, Fold,
+    Fold,
     inventory_page::{Picker, language},
     listing_new_page::handlers as picker,
     product_options::options_text,
@@ -34,13 +34,12 @@ use crate::{
 };
 use platform::{
     callout::Callout,
-    glyphs,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
-        icon::Icon,
+        empty_state::EmptyState,
         motion::{Effect, Motion},
     },
 };
@@ -150,12 +149,9 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
     let shadow = screen.shadow();
     html! {
         <div class={(Page, Motion { effect: Effect::Controls })}>
-            <header class={Header}>
-                <div class={Heading}>
-                    <p class={Eyebrow}>
-                        <Icon glyph={glyphs::STORE} />
-                        {t.page_seller()}
-                    </p>
+            <header class={(HeadRow {}, Header)}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.page_seller()}</p>
                     <h1 class={PageTitle {}}>{t.page_inventory_import()}</h1>
                     if detail.is_none() {
                         <p class={Muted}>{t.page_upload_review_and_commit_csv()}</p>
@@ -621,10 +617,9 @@ fn Review<'a>(
                 </div>
             }
             if detail.rows.is_empty() {
-                <div class={Empty}>
-                    <p class={Strong}>{t.page_no_rows()}</p>
-                    <p class={Muted}>{t.page_upload_csv_to_review_rows()}</p>
-                </div>
+                <EmptyState title={t.page_no_rows()}>
+                    <p>{t.page_upload_csv_to_review_rows()}</p>
+                </EmptyState>
             } else {
                 <table class={Table}>
                     <thead>

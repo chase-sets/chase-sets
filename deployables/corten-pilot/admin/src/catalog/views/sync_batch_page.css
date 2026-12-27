@@ -3,21 +3,6 @@
   gap: var(--space-5);
   min-width: 0;
 }
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: flex-start;
-  justify-content: space-between;
-}
-.eyebrow {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-secondary);
-}
 .apart {
   margin-block-end: var(--space-2);
 }

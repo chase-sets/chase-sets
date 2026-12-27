@@ -19,10 +19,10 @@ use corten_ui::CheckboxGroup;
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    fold::FoldLine,
+    heading::{HeadStack, PageTitle, PartTitle},
     theme::gap_2,
     ui::{
-        accordion::Accordion,
         badge::{Badge, BadgeEmphasis, BadgeTone},
         checkboxes::Checkboxes,
         empty_state::EmptyState,
@@ -119,7 +119,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
     let opened = screen.ask.opened.as_deref().filter(|o| !o.is_empty());
     let none = screen.buyer.is_empty() && screen.seller.is_empty();
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             <h1 class={PageTitle {}}>{t.list_title()}</h1>
             <p class={Muted}>{t.list_description()}</p>
         </header>
@@ -209,8 +209,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
                 <h2 id="support-flows-title" class={PartTitle {}}>{t.list_available_flows()}</h2>
                 <p class={Muted}>{t.list_available_flows_description()}</p>
             </div>
-            <details class={(Accordion {}, Fold)}>
-                <summary>{t.list_available_flows_show()}</summary>
+            <FoldLine title={t.list_available_flows_show()} open={false}>
                 <table class={Table}>
                     <thead>
                         <tr>
@@ -229,7 +228,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
                         }
                     </tbody>
                 </table>
-            </details>
+            </FoldLine>
         </section>
     }
 }
@@ -455,8 +454,7 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role,
                     <p class={(Small, Strong)}>{next}</p>
                 </div>
             }
-            <details class={(Accordion {}, Fold)}>
-                <summary>{t.remedy_details()}</summary>
+            <FoldLine title={t.remedy_details()} open={false}>
                 <div class={Tight}>
                     if let Some(coverage) = coverage(t, status) {
                         <p class={Small}>{coverage}</p>
@@ -472,7 +470,7 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role,
                         {t.remedy_policy_link()}
                     </a>
                 </div>
-            </details>
+            </FoldLine>
         </div>
     }
 }

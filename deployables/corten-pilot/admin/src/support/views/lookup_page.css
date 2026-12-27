@@ -1,6 +1,4 @@
 .header {
-  display: grid;
-  gap: var(--space-1);
   margin-block-end: var(--space-5);
 }
 .part {
@@ -26,16 +24,6 @@
   gap: var(--space-1);
   font-size: 0.875rem;
   font-weight: 600;
-}
-.field input {
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-background);
-  color: var(--color-text);
-  font: inherit;
-  font-weight: 400;
 }
 .card {
   display: grid;
@@ -65,18 +53,6 @@
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--color-text-secondary);
-}
-.empty {
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
 }
 @media (min-width: 40rem) {
   .search {

@@ -1,15 +1,7 @@
 /* Mobile first: one column, each control the full width and at least 2.75rem tall; from 48rem a
    card's facts sit side by side, the mandate's caps in a row, and the decisions on one line. */
 .header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
   margin-block-end: var(--space-4);
-}
-/* The way back to the account, at the row's end where the title leaves room. */
-.header > a {
-  margin-inline-start: auto;
 }
 /* How to connect an assistant, inside its fold; the connected ones follow it. */
 .connect {
@@ -80,8 +72,7 @@
 .buttons button,
 .decisions button,
 .actions button,
-.form input:not([type="checkbox"]),
-.crumbs a {
+.form input:not([type="checkbox"]) {
   min-height: 2.75rem;
 }
 .decisions {
@@ -158,19 +149,6 @@
 .details dd.muted {
   font-weight: 400;
 }
-.crumbs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-block-end: var(--space-3);
-  font-size: 0.875rem;
-}
-.crumbs a,
-.crumbs > span {
-  display: inline-flex;
-  align-items: center;
-  overflow-wrap: anywhere;
-}
 .status:empty {
   display: none;
 }
@@ -184,16 +162,6 @@
   gap: var(--space-3);
   margin-block-end: var(--space-5);
 }
-/* Revoke access takes the agent's access away: the kit's outline, its words in the danger color,
-   as the account pages draw what removes something. */
-.actions > button {
-  color: var(--color-danger);
-}
-@media (hover: hover) {
-  .actions > button:hover {
-    color: var(--color-danger);
-  }
-}
 .form,
 .fields,
 .rails {
@@ -206,9 +174,6 @@
   margin: 0;
   padding: 0;
   border: 0;
-}
-.rails legend {
-  padding: 0;
 }
 .field {
   display: grid;

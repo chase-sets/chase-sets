@@ -7,7 +7,7 @@
 use corten::prelude::*;
 use platform::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -118,7 +118,7 @@ pub fn CheckoutStartPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) 
     let (heading, about) = header(t, p, screen);
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{heading}</h1>
                 <p class={Muted}>{about}</p>
             </header>

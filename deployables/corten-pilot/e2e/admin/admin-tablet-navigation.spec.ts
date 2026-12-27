@@ -68,7 +68,7 @@ test.describe("admin tablet navigation", () => {
       await expect(page).toHaveURL(/\/catalog\/integrations$/);
       await expect(
         page.getByRole("heading", {
-          name: "Pull provider data, review Source Observations, promote Catalog facts",
+          name: "Provider imports",
         }),
       ).toBeVisible();
       await expectAdminWebHydrated(page);
@@ -203,7 +203,7 @@ test.describe("admin tablet navigation", () => {
     await expectPageOk(page, "/catalog/integrations");
     await expect(
       page.getByRole("heading", {
-        name: "Pull provider data, review Source Observations, promote Catalog facts",
+        name: "Provider imports",
       }),
     ).toBeVisible();
     await expectAdminWebHydrated(page);
@@ -220,7 +220,7 @@ test.describe("admin tablet navigation", () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(
       page.getByRole("heading", {
-        name: "Pull provider data, review Source Observations, promote Catalog facts",
+        name: "Provider imports",
       }),
     ).toBeVisible();
     await expect(sectionBar(page)).toBeHidden();

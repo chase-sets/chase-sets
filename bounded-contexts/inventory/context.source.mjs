@@ -133,6 +133,20 @@ export const contextManifest = {
       projectionHandlerSetNames: ["inventory-fulfillment-recovered-item-workflow"],
     },
     {
+      sourceContextName: "fulfillment",
+      projectionName: "inventory-order-dispatch-workflow",
+      subscriptionVersion: 1,
+      sourceContextMount: "when-mounted",
+      eventTypes: [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.dispatched",
+        "fulfillment.shipment.delivered",
+        "fulfillment.shipment.returned",
+      ],
+      order: 32,
+      projectionHandlerSetNames: ["inventory-order-dispatch-workflow"],
+    },
+    {
       sourceContextName: "marketplace",
       projectionName: "inventory-turnaround-publication-projection",
       subscriptionVersion: 1,
@@ -189,6 +203,15 @@ export const contextManifest = {
     },
     {
       projectionName: "inventory-fulfillment-recovered-item-workflow",
+      sourceContextNames: ["fulfillment"],
+      optionalSourceContextNames: ["fulfillment"],
+      ownedTables: [],
+      requiredDuringBootstrap: false,
+      resetStrategy: "replay-only",
+      sideEffectOnly: true,
+    },
+    {
+      projectionName: "inventory-order-dispatch-workflow",
       sourceContextNames: ["fulfillment"],
       optionalSourceContextNames: ["fulfillment"],
       ownedTables: [],

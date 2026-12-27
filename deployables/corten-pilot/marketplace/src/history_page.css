@@ -20,9 +20,6 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
-.panel summary {
-  cursor: pointer;
-}
 .panel p {
   margin-top: var(--space-1);
 }
@@ -51,7 +48,6 @@
 }
 .upload-form {
   justify-items: start;
-  margin-top: var(--space-3);
 }
 .upload-form input {
   max-width: 100%;

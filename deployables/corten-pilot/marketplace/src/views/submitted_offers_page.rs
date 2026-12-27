@@ -20,6 +20,7 @@ use platform::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         card::{CardPanel, CardSize, CardSurface},
+        chip::{Chip, Chips},
         dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
         empty_state::EmptyState,
     },
@@ -330,10 +331,10 @@ fn Filters<'a>(t: SubmittedOffersMsg, screen: &'a OffersScreen) -> impl Patch {
     html! {
         <div id={OfferFiltersId}>
             if let Some(counts) = counts {
-                <nav class={Filter} aria-label={t.lifecycle_status_filter()} data-keep-place>
+                <nav class={Chips {}} aria-label={t.lifecycle_status_filter()} data-keep-place>
                     for status in statuses {
                         <a
-                            class={Choice}
+                            class={Chip {}}
                             id={OfferFilterId(status.unwrap_or("all"))}
                             href={url::SubmittedOffers { place: Place::of(status) }}
                             aria-current={if status == current { Some("page") } else { None }}
@@ -366,7 +367,7 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, clock: Clock, screen: &'a OffersScr
     html! {
         <div id={SubmittedRowsId}>
             if away {
-                <div class={Hidden}>
+                <div class={Apart}>
                     <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
                         <strong>{p.submitted_offers_away_all()}</strong>
                         if screen.time_away {
@@ -378,15 +379,19 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, clock: Clock, screen: &'a OffersScr
             if items.is_empty() {
                 match screen.place.status() {
                     None => {
-                        <EmptyState title={p.submitted_offers_empty_title()}>
-                            <p>{p.submitted_offers_empty_about()}</p>
-                            <p><a class={primary()} href={url::Home::default()}>{p.submitted_offers_empty_browse()}</a></p>
-                        </EmptyState>
+                        <div class={Apart}>
+                            <EmptyState title={p.submitted_offers_empty_title()}>
+                                <p>{p.submitted_offers_empty_about()}</p>
+                                <p><a class={primary()} href={url::Home::default()}>{p.submitted_offers_empty_browse()}</a></p>
+                            </EmptyState>
+                        </div>
                     }
                     Some(status) => {
-                        <EmptyState title={empty_title(p, status)}>
-                            <p>{p.submitted_offers_empty_filter_about()}</p>
-                        </EmptyState>
+                        <div class={Apart}>
+                            <EmptyState title={empty_title(p, status)}>
+                                <p>{p.submitted_offers_empty_filter_about()}</p>
+                            </EmptyState>
+                        </div>
                     }
                 }
             } else {

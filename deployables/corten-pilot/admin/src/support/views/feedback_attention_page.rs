@@ -6,11 +6,12 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
         button::{Button, ButtonSize, ButtonVariant},
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -88,8 +89,8 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
         None => t.cfa_empty().to_owned(),
     };
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.cfa_title()}</p>
+        <header class={(HeadStack {}, Header)}>
+            <p class={Eyebrow {}}>{t.fb_eyebrow()}</p>
             <h1 class={PageTitle {}}>{t.cfa_title()}</h1>
             <p class={Muted}>{t.cfa_description()}</p>
         </header>
@@ -115,10 +116,9 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
                 </p>
             }
             if screen.items.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{empty}</p>
-                    <p class={Muted}>{t.cfa_description()}</p>
-                </div>
+                <EmptyState title={&empty}>
+                    <p>{t.cfa_description()}</p>
+                </EmptyState>
             } else {
                 <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>

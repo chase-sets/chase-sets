@@ -270,6 +270,35 @@
       "order": 3
     },
     {
+      "subscriptionName": "inventory.order-dispatch-workflow",
+      "handlerKind": "projection",
+      "projectionName": "inventory-order-dispatch-workflow",
+      "sourceContextName": "fulfillment",
+      "targetContextName": "inventory",
+      "subscriptionVersion": 1,
+      "checkpointKey": "inventory-order-dispatch-workflow:fulfillment:v1",
+      "handlers": {
+        "fulfillment.shipment.created": "<function>",
+        "fulfillment.shipment.dispatched": "<function>",
+        "fulfillment.shipment.delivered": "<function>",
+        "fulfillment.shipment.returned": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.dispatched",
+        "fulfillment.shipment.delivered",
+        "fulfillment.shipment.returned"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 32
+    },
+    {
       "subscriptionName": "inventory.order-reservation-workflow",
       "handlerKind": "projection",
       "projectionName": "inventory-order-reservation-workflow",
@@ -586,6 +615,35 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 30
+    },
+    {
+      "subscriptionName": "inventory.order-dispatch-workflow",
+      "handlerKind": "projection",
+      "sourceContextName": "fulfillment",
+      "sourceContextMount": "when-mounted",
+      "projectionName": "inventory-order-dispatch-workflow",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "fulfillment.shipment.created": "<function>",
+        "fulfillment.shipment.dispatched": "<function>",
+        "fulfillment.shipment.delivered": "<function>",
+        "fulfillment.shipment.returned": "<function>"
+      },
+      "eventTypes": [
+        "fulfillment.shipment.created",
+        "fulfillment.shipment.dispatched",
+        "fulfillment.shipment.delivered",
+        "fulfillment.shipment.returned"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 32
     },
     {
       "subscriptionName": "inventory.order-reservation-workflow",

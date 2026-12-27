@@ -4,15 +4,17 @@
 //! JavaScript the sheet is an open, non-modal `<dialog>` closed by a link back to the queue; corten-ui's
 //! `dialog::modalClosedBy` makes it modal and sends Escape to that link. Each case and remedy action
 //! is its own form, so none needs a script; the remedy lifecycle, Other actions and the full case
-//! context are `<details>`.
+//! context are folds.
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::{Callout, CalloutApart},
-    heading::{LeadTitle, PageTitle, PartTitle, SubTitle},
+    fold::Fold,
+    heading::{HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
     ui::{
         badge::BadgeTone,
         chip::{Chip, Chips},
+        empty_state::EmptyState,
         stack::{Gap, StackStart},
         table::{CellLabel, Table as KitTable, TableLayout},
     },
@@ -31,7 +33,7 @@ use crate::{
         RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
-    views::{toned, toned_by_name},
+    views::{Pager, small, toned, toned_by_name},
 };
 
 /// The sheet's title, which names it.
@@ -110,10 +112,10 @@ fn done(t: Sup, action: &str) -> Option<&'static str> {
     })
 }
 
-/// A time as admin-web's short `formatDateTime`, else "N/A".
+/// A time as every other admin page writes it, else "N/A".
 fn when(t: Sup, at: Option<&str>) -> String {
     at.and_then(parse_timestamp)
-        .map_or_else(|| t.ops_not_applicable().to_owned(), |at| t.date_time(at, DateStyle::Short, TimeStyle::Short).to_string())
+        .map_or_else(|| t.ops_not_applicable().to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 /// Why a return ended, what support can do about it, and what the buyer is told.
@@ -203,12 +205,13 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
     let f = &screen.filters;
     let q = crate::support::requests::url::Queue::FIELDS;
     let here = url::Requests { queue: f.at(None, None), notice: url::Notice::default() };
-    let pages = (screen.queue.total.div_ceil(u64::from(f.limit))).max(1);
-    let page = u64::from(f.offset / f.limit) + 1;
-    let previous = (f.offset > 0)
-        .then(|| url::Requests { queue: f.at(None, Some(f.offset.saturating_sub(f.limit))), notice: url::Notice::default() });
+    let pages = u32::try_from(screen.queue.total.div_ceil(u64::from(f.limit))).unwrap_or(u32::MAX).max(1);
+    let page = f.offset / f.limit + 1;
+    let previous = (f.offset > 0).then(|| {
+        url::Requests { queue: f.at(None, Some(f.offset.saturating_sub(f.limit))), notice: url::Notice::default() }.href()
+    });
     let next = (u64::from(f.offset) + u64::from(f.limit) < screen.queue.total)
-        .then(|| url::Requests { queue: f.at(None, Some(f.offset + f.limit)), notice: url::Notice::default() });
+        .then(|| url::Requests { queue: f.at(None, Some(f.offset + f.limit)), notice: url::Notice::default() }.href());
     let flow_title = |flow: &str| screen.flows.iter().find(|x| x.flow_type == flow).map_or(flow.to_owned(), |x| x.title.clone());
     let mut chips: Vec<String> = Vec::new();
     if !f.search.is_empty() {
@@ -230,7 +233,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
         chips.push(t.ops_overdue_filter_chip().to_owned());
     }
     html! {
-        <header class={Header}>
+        <header class={(HeadStack {}, Header)}>
             <h1 class={PageTitle {}}>{t.ops_title()}</h1>
             <p class={Muted}>{t.ops_description()}</p>
         </header>
@@ -331,14 +334,13 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                 </form>
             </div>
             if screen.queue.items.is_empty() {
-                <div class={Empty}>
-                    if f.status == "unresolved" {
-                        <p class={EmptyTitle}>{t.ops_no_unresolved_requests()}</p>
-                    } else {
-                        <p class={EmptyTitle}>{t.ops_no_requests()}</p>
-                        <p class={Muted}>{t.ops_no_requests_description()}</p>
-                    }
-                </div>
+                if f.status == "unresolved" {
+                    <EmptyState title={t.ops_no_unresolved_requests()}>{""}</EmptyState>
+                } else {
+                    <EmptyState title={t.ops_no_requests()}>
+                        <p>{t.ops_no_requests_description()}</p>
+                    </EmptyState>
+                }
             } else {
                 <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
@@ -362,13 +364,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                     </KitTable>
                 </div>
             }
-            if previous.is_some() || next.is_some() {
-                <nav class={Pages} aria-label={p.pages_label()}>
-                    if let Some(href) = &previous { <a class={Open} href={href} rel="prev">{p.pages_previous()}</a> }
-                    <span>{p.pages_current(crate::text::pilot::PagesCurrent { page, pages })}</span>
-                    if let Some(href) = &next { <a class={Open} href={href} rel="next">{p.pages_next()}</a> }
-                </nav>
-            }
+            <Pager p={p} page={page} pages={pages} previous={previous.as_deref()} next={next.as_deref()} />
         </section>
         if let Some(detail) = &screen.selected {
             <RequestSheet t={t} p={p} screen={screen} detail={detail} now={now} title={&flow_title(&detail.row.flow_type)} />
@@ -421,7 +417,7 @@ fn QueueRow<'a>(t: Sup, row: &'a Row, screen: &'a QueueScreen, now: SystemTime, 
             </td>
             <td>
                 <CellLabel>{t.ops_action()}</CellLabel>
-                <a class={Open} href={&open}>{t.ops_open()}</a>
+                <a class={small::outline()} href={&open}>{t.ops_open()}</a>
             </td>
         </tr>
     }
@@ -559,10 +555,9 @@ fn RequestSheet<'a>(
             <section class={Part}>
                 <h3 class={SubTitle {}}>{t.ops_notes()}</h3>
                 if notes.is_empty() {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.ops_notes_empty()}</p>
-                        <p class={Muted}>{t.ops_notes_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.ops_notes_empty()}>
+                        <p>{t.ops_notes_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <ul class={List}>
                         for note in &notes {
@@ -588,22 +583,21 @@ fn RequestSheet<'a>(
                 <h3 class={SubTitle {}}>{t.ops_audit_trail()}</h3>
                 <AuditTrail t={t} detail={detail} />
             </section>
-            if detail.has_remedy() {
-                <details class={More} open={remedy_open}>
-                    <summary>{t.ops_remedy_workflow_title()}</summary>
-                    <RemedyPanel t={t} screen={screen} detail={detail} href={&action} />
-                </details>
-            }
-            <details class={More}>
-                <summary>{t.ops_full_case()}</summary>
-                <p class={Muted}>{t.ops_full_case_description()}</p>
-                <CaseContext t={t} detail={detail} />
-            </details>
-            <details class={More} open={screen.refusal.is_some()}>
-                <summary>{t.ops_other_actions()}</summary>
-                <p class={Muted}>{t.ops_other_actions_description()}</p>
-                <OtherActions t={t} detail={detail} recommended={recommended} href={&action} />
-            </details>
+            <div class={Folds}>
+                if detail.has_remedy() {
+                    <Fold title={t.ops_remedy_workflow_title()} note={None} open={remedy_open}>
+                        <RemedyPanel t={t} screen={screen} detail={detail} href={&action} />
+                    </Fold>
+                }
+                <Fold title={t.ops_full_case()} note={None} open={false}>
+                    <p class={Muted}>{t.ops_full_case_description()}</p>
+                    <CaseContext t={t} detail={detail} />
+                </Fold>
+                <Fold title={t.ops_other_actions()} note={None} open={screen.refusal.is_some()}>
+                    <p class={Muted}>{t.ops_other_actions_description()}</p>
+                    <OtherActions t={t} detail={detail} recommended={recommended} href={&action} />
+                </Fold>
+            </div>
         </dialog>
     }
 }
@@ -661,10 +655,9 @@ fn RemedyPanel<'a>(t: Sup, screen: &'a QueueScreen, detail: &'a Detail, href: &'
                 <Workflow t={t} offer={offer} workflow={workflow} remedy={detail.remedy.as_ref()} href={href} />
             }
             (None, None) => {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.ops_remedy_unavailable_title()}</p>
-                    <p class={Muted}>{t.ops_remedy_unavailable_description()}</p>
-                </div>
+                <EmptyState title={t.ops_remedy_unavailable_title()}>
+                    <p>{t.ops_remedy_unavailable_description()}</p>
+                </EmptyState>
             }
             (None, Some(propose)) => {
                 <Proposal t={t} propose={propose} screen={screen} detail={detail} href={href} />
@@ -811,7 +804,7 @@ fn Preview<'a>(t: Sup, preview: &'a RemedyPreview) -> impl Render {
     ];
     html! {
         <section class={Card} role="status">
-            <h4 class={Strong}>{t.ops_remedy_preview_title()}</h4>
+            <h4 class={SubTitle {}}>{t.ops_remedy_preview_title()}</h4>
             <dl class={Facts}>
                 for (label, value) in &rows {
                     <div>
@@ -1090,10 +1083,9 @@ fn AuditTrail<'a>(t: Sup, detail: &'a Detail) -> impl Render {
     let items: Vec<Activity<'_>> = detail.activity();
     html! {
         if items.is_empty() {
-            <div class={Empty}>
-                <p class={EmptyTitle}>{t.ops_audit_empty()}</p>
-                <p class={Muted}>{t.ops_audit_empty_description()}</p>
-            </div>
+            <EmptyState title={t.ops_audit_empty()}>
+                <p>{t.ops_audit_empty_description()}</p>
+            </EmptyState>
         } else {
             <ul class={List}>
                 for item in &items {
@@ -1212,9 +1204,7 @@ fn Adjudication<'a>(t: Sup, detail: &'a Detail) -> impl Render {
                     </ul>
                 }
             } else {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.ops_adjudication_no_buyer_position()}</p>
-                </div>
+                <EmptyState title={t.ops_adjudication_no_buyer_position()}>{""}</EmptyState>
             }
         </section>
     }
@@ -1264,10 +1254,9 @@ fn CaseContext<'a>(t: Sup, detail: &'a Detail) -> impl Render {
     let evidence: Vec<_> = detail.evidence.iter().filter(|e| e.evidence_type != "support-note").collect();
     html! {
         if detail.order_return_context.is_empty() {
-            <div class={Empty}>
-                <p class={EmptyTitle}>{t.ops_no_return_context()}</p>
-                <p class={Muted}>{t.ops_no_return_context_description()}</p>
-            </div>
+            <EmptyState title={t.ops_no_return_context()}>
+                <p>{t.ops_no_return_context_description()}</p>
+            </EmptyState>
         } else {
             <ul class={List}>
                 for line in &detail.order_return_context {
@@ -1291,10 +1280,9 @@ fn CaseContext<'a>(t: Sup, detail: &'a Detail) -> impl Render {
             </ul>
         }
         if evidence.is_empty() {
-            <div class={Empty}>
-                <p class={EmptyTitle}>{t.ops_no_evidence()}</p>
-                <p class={Muted}>{t.ops_no_evidence_description()}</p>
-            </div>
+            <EmptyState title={t.ops_no_evidence()}>
+                <p>{t.ops_no_evidence_description()}</p>
+            </EmptyState>
         } else {
             <ul class={List}>
                 for item in &evidence {

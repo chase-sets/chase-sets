@@ -125,7 +125,6 @@ pub fn ref_type_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}

@@ -5,7 +5,7 @@ use corten::prelude::*;
 use platform::callout::Callout;
 use platform::{
     buttons::outline,
-    heading::{LeadTitle, PartTitle, ReadingTitle},
+    heading::{Eyebrow, LeadTitle, PartTitle, ReadingTitle},
 };
 
 use crate::{
@@ -23,7 +23,7 @@ pub fn HelpHub(t: HelpMsg) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
-                <p class={Eyebrow}>{t.eyebrow()}</p>
+                <p class={Eyebrow {}}>{t.eyebrow()}</p>
                 <h1 class={ReadingTitle {}}>{t.title()}</h1>
                 <p class={Muted}>{t.description()}</p>
             </header>
@@ -80,7 +80,7 @@ pub fn HelpCategoryPage(t: HelpMsg, category: Category) -> impl Render {
         <div class={Page}>
             <Trail t={t} category={category} article={None} />
             <header class={Header}>
-                <p class={Eyebrow}>{t.category_eyebrow()}</p>
+                <p class={Eyebrow {}}>{t.category_eyebrow()}</p>
                 <h1 class={ReadingTitle {}}>{category.title(t)}</h1>
                 <p class={Muted}>{category.description(t)}</p>
             </header>
@@ -126,7 +126,7 @@ pub fn HelpArticlePage<'a>(
                 <Trail t={t} category={article.category} article={Some(article.title.as_str())} />
             }
             <header class={Header}>
-                <p class={Eyebrow}>{article.audience.title(t)}</p>
+                <p class={Eyebrow {}}>{article.audience.title(t)}</p>
                 <h1 class={ReadingTitle {}}>{&article.title}</h1>
                 <p class={Muted}>{&article.description}</p>
             </header>
@@ -286,7 +286,7 @@ pub fn DeveloperPortal(d: DevelopersMsg) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
-                <p class={Eyebrow}>{d.eyebrow()}</p>
+                <p class={Eyebrow {}}>{d.eyebrow()}</p>
                 <h1 class={ReadingTitle {}}>{d.title()}</h1>
                 <p class={Muted}>{d.description()}</p>
             </header>
@@ -333,7 +333,7 @@ pub fn DeveloperArticle<'a>(
                 </ol>
             </nav>
             <header class={Header}>
-                <p class={Eyebrow}>{d.eyebrow()}</p>
+                <p class={Eyebrow {}}>{d.eyebrow()}</p>
                 <h1 class={ReadingTitle {}}>{&article.title}</h1>
                 <p class={Muted}>{&article.description}</p>
             </header>

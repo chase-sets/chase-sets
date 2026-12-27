@@ -12,12 +12,13 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     search::{SearchBox, SearchGlyph},
     ui::{
         badge::BadgeTone,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
+        visually_hidden::VisuallyHidden,
     },
 };
 
@@ -215,9 +216,9 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
     let version = screen.expected_version.map(|v| v.to_string()).unwrap_or_default();
     html! {
         <div class={Station} on:connect={js::watch(target, signal)}>
-            <header class={Header}>
-                <div>
-                    <p class={Eyebrow}>{t.ri_eyebrow()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.ri_eyebrow()}</p>
                     <h1 class={PageTitle {}}>{t.ri_title()}</h1>
                     <p class={Muted}>{t.ri_description()}</p>
                 </div>
@@ -470,7 +471,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
-                            <caption>{t.ri_queue_caption()}</caption>
+                            <caption class={VisuallyHidden {}}>{t.ri_queue_caption()}</caption>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.ri_return_shipment()}</th>
@@ -516,7 +517,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table}>
-                            <caption>{t.ri_unidentified_caption()}</caption>
+                            <caption class={VisuallyHidden {}}>{t.ri_unidentified_caption()}</caption>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.ri_custody_identifier()}</th>

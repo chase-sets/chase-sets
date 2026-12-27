@@ -16,15 +16,15 @@
   cursor: pointer;
   list-style: none;
 }
-.fold > summary::-webkit-details-marker {
+:is(.fold, .fold-line) > summary::-webkit-details-marker {
   display: none;
 }
-.fold > summary svg {
+:is(.fold, .fold-line) > summary svg {
   flex: none;
   width: 1.125rem;
   color: var(--color-text-secondary);
 }
-.fold[open] > summary svg {
+:is(.fold, .fold-line)[open] > summary svg {
   rotate: 180deg;
 }
 /* A note that does not fit beside the title goes below it, so neither is squeezed. */
@@ -57,8 +57,39 @@
   padding-block-start: var(--space-4);
   border-block-start: 1px solid var(--color-border);
 }
+/* Inside a part, which has its own box: one line of text, and what it folds under it. */
+.fold-line {
+  min-width: 0;
+}
+.fold-line > summary {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 2.75rem;
+  gap: var(--space-2);
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+}
+.line-name {
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .fold-line > summary:hover .line-name {
+    text-decoration: underline;
+  }
+}
+.line-body {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding-block: var(--space-1) var(--space-2);
+}
 @media (prefers-reduced-motion: no-preference) {
-  .fold > summary svg {
+  :is(.fold, .fold-line) > summary svg {
     transition: rotate var(--motion-base) var(--motion-ease);
   }
 }

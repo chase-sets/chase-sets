@@ -39,11 +39,6 @@ main {
   margin: 0 auto;
   padding: var(--space-6);
 }
-/* The error page's detail under corten dev: an API's long message wraps, not past a phone's edge. */
-main > pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 a {
   color: var(--color-primary);
 }
@@ -74,38 +69,6 @@ a {
   outline-offset: 2px;
 }
 
-input[type="text"],
-input[type="search"],
-input[type="number"],
-:where(input:not([type]), input[type="email"], input[type="password"], input[type="tel"], input[type="url"], textarea),
-:where(input[type="date"], input[type="datetime-local"]),
-select {
-  width: 100%;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-input);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-  font-weight: 400;
-  /* The page's line height would make a date taller than a text field, and both taller than a select. */
-  line-height: 1.25rem;
-}
-textarea {
-  line-height: inherit;
-}
-input[aria-invalid="true"] {
-  border-color: var(--color-danger);
-}
-input[type="checkbox"] {
-  width: 1.125rem;
-  height: 1.125rem;
-}
-input[type="checkbox"],
-input[type="radio"] {
-  accent-color: var(--color-primary);
-}
 button {
   min-height: var(--control-height);
   padding: var(--control-py) var(--control-px);
@@ -127,31 +90,6 @@ button {
 button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-/* The kit's Select is drawn by the page, where Chrome's own arrow is a solid triangle from the font.
-   This is the thin arrow every other select has; its border keeps it in forced colors. */
-select::picker-icon {
-  flex: none;
-  width: 0.4375rem;
-  height: 0.4375rem;
-  margin-inline-end: 0.125rem;
-  border: solid currentcolor;
-  border-width: 0 1.5px 1.5px 0;
-  translate: 0 -0.125rem;
-  rotate: 45deg;
-  content: "";
-}
-/* The browser draws a file input's button itself, in its own grey; this makes it an outline button. */
-input::file-selector-button {
-  min-height: var(--control-height);
-  margin-inline-end: var(--space-3);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 600 0.875rem/1 var(--font-body);
-  cursor: pointer;
 }
 form[aria-busy="true"] {
   opacity: 0.6;

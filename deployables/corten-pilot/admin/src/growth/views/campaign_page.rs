@@ -3,9 +3,10 @@
 //! funnel dashboard's link. The tables stack on a phone, a row a block of labelled lines.
 use corten::prelude::*;
 use platform::{
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
     ui::{
         badge::BadgeTone,
+        empty_state::EmptyState,
         progress::{Progress as KitProgress, ProgressSize, ProgressTone},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -71,10 +72,9 @@ fn Figure<'a>(label: &'a str, value: String) -> impl Render {
 #[component(css = CampaignPage)]
 fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Nothing}>
-            <p class={Strong}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            <p>{description}</p>
+        </EmptyState>
     }
 }
 
@@ -85,8 +85,8 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
     let funnel = crate::views::admin_web(FUNNEL_DASHBOARD).map(|u| u.to_string()).unwrap_or_else(|| FUNNEL_DASHBOARD.to_owned());
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.admin_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.admin_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{t.admin_campaign_analytics_title()}</h1>
                 <p class={Muted}>{t.admin_campaign_analytics_description()}</p>
             </header>

@@ -14,6 +14,7 @@ use platform::{
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
+        empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout},
         visually_hidden::VisuallyHidden,
@@ -23,7 +24,7 @@ use platform::{
 use crate::{
     support::feedback::{BulkForm, Entry, ItemForm, ItemScreen, ListScreen, STATUSES, TOPICS, WORKFLOWS, url},
     text::{Pilot, Sup},
-    views::toned,
+    views::{small, toned},
 };
 
 /// A topic's words, else the topic as it is (admin-web's `topicLabel`).
@@ -174,10 +175,9 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
         <section class={Part}>
             <h2 class={PartTitle {}}>{t.fb_review_queue()}</h2>
             if screen.entries.items.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{t.fb_empty_title()}</p>
-                    <p class={Muted}>{t.fb_empty_description()}</p>
-                </div>
+                <EmptyState title={t.fb_empty_title()}>
+                    <p>{t.fb_empty_description()}</p>
+                </EmptyState>
             } else {
                 <form class={Queue} method="post" action={&here}>
                     if screen.can_manage {
@@ -256,7 +256,7 @@ fn Row<'a>(t: Sup, p: Pilot, entry: &'a Entry, select: bool, field: corten::Fiel
             </td>
             <td>
                 <CellLabel>{t.fb_action()}</CellLabel>
-                <a class={Open} href={url::Item { id: &entry.feedback_id, after_write: None }}>{t.fb_open()}</a>
+                <a class={small::outline()} href={url::Item { id: &entry.feedback_id, after_write: None }}>{t.fb_open()}</a>
             </td>
         </tr>
     }
@@ -281,9 +281,13 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
     let follow_up = if entry.follow_up_consent { t.fb_yes() } else { t.fb_no() };
     html! {
         let title = t.fb_detail_title(&entry.feedback_id).to_string();
-        <crate::views::PageHeader eyebrow={t.fb_eyebrow()} title={&title} description={t.fb_detail_description()} />
+        <platform::section::BackHeader
+            href={&url::Feedback::default().href()}
+            back={t.fb_back()}
+            title={&title}
+            description={t.fb_detail_description()}
+        />
         <div class={Links}>
-            <a class={outline()} href={url::Feedback::default()}>{t.fb_back()}</a>
             if screen.can_manage && entry.status == "new" {
                 <form method="post" action={&here}>
                     <button type="submit" class={primary()} name={f.intent} value="review">{t.fb_mark_reviewed()}</button>

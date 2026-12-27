@@ -199,8 +199,8 @@ fn KeyCard<'a>(p: Pilot, key: &'a ApiKey, said: &'a Said) -> impl Render {
             }
             if active {
                 <RecordActions>
-                    <AskFirst id={&replace} label={p.account_pages_security_replace()} removes={false} />
-                    <AskFirst id={&revoke} label={p.account_pages_security_revoke()} removes={true} />
+                    <AskFirst id={&replace} label={p.account_pages_security_replace()} />
+                    <AskFirst id={&revoke} label={p.account_pages_security_revoke()} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}

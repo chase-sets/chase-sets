@@ -14,7 +14,13 @@ use std::time::Duration;
 
 use corten::{Media, prelude::*};
 
-use crate::{app::Static, text::SiteMsg, views};
+use platform::ui::recovery_state::RecoveryState;
+
+use crate::{
+    app::Static,
+    text::{Pilot, SiteMsg},
+    views,
+};
 
 /// The design system's logo, which admin-web serves as its favicon.
 const FAVICON: &str = include_str!("../favicon.svg");
@@ -67,7 +73,7 @@ pub mod files {
     }
 }
 
-/// The offline page, an area for its stylesheet, which no other page loads. Public.
+/// The offline page. Public.
 #[corten::routes(state = crate::app::Shared, area = Offline)]
 pub mod offline_page {
     #[route("/offline", get = crate::site::offline)]
@@ -111,10 +117,19 @@ pub(crate) async fn offline(req: Req) -> Public<HtmlResult> {
 
 fn offline_view<For>(req: &Req) -> corten::Result<corten::HtmlResponse<For>> {
     let t: SiteMsg = req.t();
+    let p: Pilot = req.t();
     let head = html! { <meta name="robots" content="noindex"> };
     req.page(html! {
         <views::Layout req={req} viewer={None} title={t.offline_title()} head={head}>
-            <views::OfflinePage t={t} />
+            // The service worker answers under the address asked for, so Try again loads that one.
+            <RecoveryState
+                title={t.offline_heading()}
+                text={t.offline_description()}
+                brand={Some(p.error_brand())}
+                retry={Some(t.offline_retry())}
+            >
+                {""}
+            </RecoveryState>
         </views::Layout>
     })
 }

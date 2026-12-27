@@ -19,7 +19,7 @@ use corten::{
 use platform::{
     buttons::{outline, primary},
     callout::{Callout, CalloutApart},
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -73,7 +73,6 @@ fn line_payout(t: SellCheckoutMsg, estimate: Option<&SaleEstimateLine>) -> Money
 /// The words that differ between an account's page and a guest's.
 #[derive(Clone, Copy)]
 struct Words {
-    eyebrow: &'static str,
     title: &'static str,
     description: &'static str,
     back_to_sell_list: &'static str,
@@ -124,7 +123,6 @@ impl Words {
     fn of(t: SellCheckoutMsg, p: Pilot, account: bool) -> Self {
         if account {
             Words {
-                eyebrow: t.signed_eyebrow(),
                 title: t.signed_title(),
                 description: p.sale_review_description(),
                 back_to_sell_list: t.signed_back_to_sell_list(),
@@ -170,7 +168,6 @@ impl Words {
             }
         } else {
             Words {
-                eyebrow: t.guest_eyebrow(),
                 title: t.guest_title(),
                 description: t.guest_description(),
                 back_to_sell_list: t.guest_back_to_sell_list(),
@@ -288,9 +285,9 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
     let count = t.signed_summary_count(quantity).to_string();
     let back = url::SellList::PATH;
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{w.eyebrow}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={back} label={w.back_to_sell_list} />
                 <h1 class={PageTitle {}}>{w.title}</h1>
                 // A confirm not known to have finished may already have sold something, so neither this
                 // nor the summary says that nothing is sold yet.
@@ -298,10 +295,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                     <p class={Muted}>{w.description}</p>
                 }
             </div>
-            <p class={Row}>
-                <a class={outline()} href={back}>{w.back_to_sell_list}</a>
-                <a class={outline()} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
-            </p>
+            <a class={outline()} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
         </header>
         if let Some(attempt) = &screen.attempt {
             <AttemptBanner s={s} p={p} screen={screen} attempt={attempt} />
@@ -871,25 +865,24 @@ pub fn SellConfirmationPage<'a>(
     ];
     let recorded_at = clock.moment(&confirmation.confirmed_at);
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.signed_eyebrow()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                if sold || listed {
+                    <BackLink href={url::SellList::PATH} label={t.signed_back_to_sell_list()} />
+                } else {
+                    <p class={Eyebrow {}}>{t.signed_eyebrow()}</p>
+                }
                 <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </div>
-            <p class={Row}>
-                // Where what was confirmed goes on: a sale, else a listing, else the list it came from.
-                if sold {
-                    <a class={primary()} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
-                } else if listed {
-                    <a class={primary()} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
-                }
-                if sold || listed {
-                    <a class={outline()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
-                } else {
-                    <a class={primary()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
-                }
-            </p>
+            // Where what was confirmed goes on: a sale, else a listing, else the list it came from.
+            if sold {
+                <a class={primary()} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
+            } else if listed {
+                <a class={primary()} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
+            } else {
+                <a class={primary()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+            }
         </header>
         <div class={Layout}>
             <div class={Main}>

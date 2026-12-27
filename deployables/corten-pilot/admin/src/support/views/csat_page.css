@@ -1,15 +1,5 @@
 .header {
-  display: grid;
-  gap: var(--space-1);
   margin-block-end: var(--space-5);
-}
-.eyebrow {
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .muted {
   margin: 0;
@@ -44,18 +34,6 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.field select,
-.field input {
-  width: 100%;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-background);
-  color: var(--color-text);
-  font: inherit;
-  font-weight: 400;
-}
 .words {
   overflow-wrap: anywhere;
 }
@@ -66,18 +44,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
-}
-.empty-box {
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
-.empty-box p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
 }
 @media (min-width: 40rem) {
   .fields {

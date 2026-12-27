@@ -237,7 +237,7 @@ export const checkoutEnglishTranslations = {
     "We couldn't load this checkout's contact. Reload the page in a few minutes to continue. Nothing was reserved or ordered.",
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate": "Delivery estimate",
   "checkout.features.sessions.ui.checkoutPage.delivery.estimate.summary":
-    "{shippingOption}: {window}. Packages: {packageCount}, {serviceLevel}.",
+    "{shippingOption}: {window}. Packages: {packageCount}. Service: {serviceLevel}.",
   "checkout.features.sessions.ui.checkoutPage.delivery.expected": "Expected {window}",
   "checkout.features.sessions.ui.checkoutPage.delivery.window": "{earliest} to {latest}",
   "checkout.features.sessions.ui.checkoutPage.delivery.packagesOne": "{count} package",

@@ -17,7 +17,7 @@ use corten::{
 };
 use platform::{
     buttons::{destructive, outline, primary},
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -161,8 +161,9 @@ pub fn SellerListingPage<'a>(
     let title = l.item_title.as_deref().unwrap_or(&l.catalog_catalog_item_id);
     let editable = manage && l.status != "withdrawn";
     html! {
-        <header class={Header}>
-            <div class={Heading}>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::SellerListings::default().href()} label={t.page_back_to_listings()} />
                 <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &l.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
@@ -176,7 +177,6 @@ pub fn SellerListingPage<'a>(
                     }
                 </p>
             </div>
-            <a class={outline()} href={url::SellerListings::default()}>{t.page_back_to_listings()}</a>
         </header>
         <Said t={t} p={p} r={r} id={id} screen={screen} />
         <div class={Columns}>
@@ -1103,7 +1103,7 @@ fn FeeHistory<'a>(
 #[component(css = SellerListingPage)]
 pub fn ListingPreparing<'a>(t: SellerListingMsg, p: Pilot, again: &'a str) -> impl Render {
     html! {
-        <header class={Header}><h1 class={PageTitle {}}>{t.route_listing_preparing()}</h1></header>
+        <header class={(HeadRow {}, Header)}><h1 class={PageTitle {}}>{t.route_listing_preparing()}</h1></header>
         <div role="status">
             <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{p.listing_page_preparing()}</p></Alert>
         </div>

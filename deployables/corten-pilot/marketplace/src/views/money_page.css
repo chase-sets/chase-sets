@@ -2,11 +2,6 @@
    the screen. From 48rem a row's facts sit beside its action; from 64rem the balance's activity
    sits beside the payouts. */
 .header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: end;
-  justify-content: space-between;
   margin-block-end: var(--space-5);
 }
 .muted {

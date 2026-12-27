@@ -11,17 +11,10 @@
   justify-items: start;
   min-width: 0;
 }
-.facts,
-.muted {
+.facts {
   margin: 0;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
-}
-.empty {
-  display: grid;
-  gap: var(--space-3);
-  justify-items: start;
-  padding: var(--space-6) 0;
 }
 .more {
   display: flex;

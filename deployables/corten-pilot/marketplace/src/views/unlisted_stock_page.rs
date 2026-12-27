@@ -6,12 +6,10 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::outline,
     callout::Callout,
-    glyphs,
-    heading::{PageTitle, PartTitle, SubTitle},
+    heading::{BackLink, PageTitle, PartTitle, SubTitle},
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
         chip::{Chip, Chips},
-        icon::Icon,
     },
 };
 
@@ -69,10 +67,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
     html! {
         <section id={UnlistedStockId} class={Page}>
             <header class={Intro}>
-                <a class={Back} href={url::Inventory::default()}>
-                    <Icon glyph={glyphs::CHEVRON_LEFT} />
-                    {p.unlisted_stock_back()}
-                </a>
+                <BackLink href={&url::Inventory::default().href()} label={p.unlisted_stock_back()} />
                 <h1 class={PageTitle {}}>{p.unlisted_stock_title()}</h1>
             </header>
             <div role="status">

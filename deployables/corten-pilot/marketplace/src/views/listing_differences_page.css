@@ -22,19 +22,6 @@
 .intro {
   gap: var(--space-1);
 }
-.back {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  gap: var(--space-1);
-  min-height: var(--control-height);
-  font-size: 0.875rem;
-  font-weight: 600;
-  text-decoration: none;
-}
-.back svg {
-  width: 1rem;
-}
 .muted {
   color: var(--color-text-secondary);
   font-size: 0.9375rem;

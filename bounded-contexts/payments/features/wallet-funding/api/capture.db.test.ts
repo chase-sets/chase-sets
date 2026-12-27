@@ -68,6 +68,7 @@ describe("wallet-funding-capture-once", () => {
       processorRefundReference: "re_synthetic_db",
       processorStatus: "succeeded",
     }),
+    gateway: Partial<PaymentProcessorGateway> = {},
   ) {
     const stripe = createStripePaymentProcessorGateway({
       secretKey: "sk_test_synthetic",
@@ -88,6 +89,7 @@ describe("wallet-funding-capture-once", () => {
           processorRedirectUrl: null,
           processorStatus: "requires_confirmation",
         }),
+        ...gateway,
       },
       prepaidBalanceSwitch: { acceptsFunding: () => true },
       walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms: "not-active" }) },
@@ -198,6 +200,41 @@ describe("wallet-funding-capture-once", () => {
         )
       ).rows,
     ).toEqual([{ released: false }]);
+  });
+  it("ends a funding the processor never created a payment for, and gives its amount back to the limit", async () => {
+    const fundingId: WalletFundingId = "wfp_synthetic_never_created";
+    const lookup = vi.fn<NonNullable<PaymentProcessorGateway["retrievePaymentResultByPaymentId"]>>(async () => null);
+    const runtime = services(undefined, undefined, undefined, {
+      createPaymentSession: async () => {
+        throw new Error("synthetic timeout");
+      },
+      retrievePaymentResultByPaymentId: lookup,
+    });
+    const remaining = async () => {
+      const availability = await runtime.walletFunding.availability("acc_synthetic");
+      return availability.available ? availability.rollingRemainingAmount : null;
+    };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    await create(runtime, fundingId);
+    await project(fundingId);
+    expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+      checked: 1,
+      attention: [{ fundingId, classification: "funding-provider-outcome-unknown" }],
+    });
+    expect(await remaining()).toBe("1990.00");
+
+    vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+    expect(await runtime.walletFunding.reconcile(context)).toMatchObject({ checked: 1, attentionCount: 0 });
+    expect(await remaining()).toBe("2000.00");
+    await project(fundingId);
+    expect((await runtime.walletFunding.list("acc_synthetic"))[0].state).toMatchObject({
+      status: "failed",
+      submissionClaimed: true,
+      processorPaymentReference: null,
+    });
+    expect((await runtime.walletFunding.reconcile(context)).checked).toBe(0);
+    expect(lookup).toHaveBeenCalledTimes(2);
   });
   function refundAuthority(): PrepaidRefundAuthority {
     return {

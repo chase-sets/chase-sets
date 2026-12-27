@@ -118,9 +118,6 @@
   min-width: 0;
   text-overflow: ellipsis;
 }
-.mast .words input::placeholder {
-  color: var(--color-text-secondary);
-}
 .mast .words:focus-within {
   outline: 2px solid var(--color-ring);
   outline-offset: 2px;
@@ -432,11 +429,6 @@
     text-align: center;
     overflow-wrap: anywhere;
   }
-  .filters input,
-  .sort select,
-  .words input {
-    font-size: 1rem;
-  }
   .filters .choices a,
   .filters .game-name:not(:has(a)) {
     min-height: var(--control-height);
@@ -595,20 +587,6 @@
 .more:not([open]) .less-label {
   display: none;
 }
-.find {
-  width: 100%;
-  min-height: 2.5rem;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--color-input);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-}
-.find:focus-visible {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 2px;
-}
 .check {
   display: flex;
   gap: var(--space-2);
@@ -633,33 +611,6 @@
   gap: var(--space-1);
   font-size: 0.875rem;
   font-weight: 600;
-}
-.money {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--color-input);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-.money input {
-  width: 100%;
-  min-height: 2.5rem;
-  border: 0;
-  background: transparent;
-  color: var(--color-text);
-  font: inherit;
-}
-.money:focus-within {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 2px;
-}
-.money input:focus-visible {
-  outline: none;
-}
-.money:has(input:user-invalid) {
-  border-color: var(--color-danger);
 }
 
 .empty {

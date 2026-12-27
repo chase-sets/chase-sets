@@ -31,7 +31,8 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    fold::Fold,
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     money::cents,
     numeric_value::{MoneyDisplay, NumericValue},
     surface::{Elevation, Surface},
@@ -163,17 +164,18 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
     let retry = url::BuyerPaymentNew { place: crate::payment_start::StartPlace::of(&payment.order_ids) };
     html! {
         <div id={PaymentContentId} class={Page} data-payment={&payment.payment_id} data-status={&payment.status}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.secure_checkout()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    if screen.guest {
+                        <p class={Eyebrow {}}>{t.secure_checkout()}</p>
+                    } else {
+                        <BackLink href={&url::Purchases::default().href()} label={t.back_to_purchases()} />
+                    }
                     <h1 class={PageTitle {}}>{title}</h1>
                     if let Some(says) = says {
                         <p>{says}</p>
                     }
                 </div>
-                if !screen.guest {
-                    <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
-                }
             </header>
             <PhoneSummary title={t.payment_summary()} note={None} amount={&total}>
                 <Summary t={t} payment={payment} />
@@ -474,70 +476,63 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, entry: &'a Entry<'a>) -> impl Render {
 /// Staff's view of the provider's side (`showSupportDetails`), folded unless the payment failed.
 #[component(css = PaymentPage)]
 fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) -> impl Render {
-    let count = payment.provider_events.len().to_string();
     html! {
-        <section
-            class={(Section, Surface { elevation: Elevation::Process })}
-            aria-labelledby="payment-support-title"
-            data-surface-role="payment-support"
-        >
-            <h2 id="payment-support-title" class={PartTitle {}}>{t.support_details()}</h2>
-            <details class={Fold} open={payment.failure_code.is_some()}>
-                <summary>
-                    <span class={Strong}>{t.support_details()}</span>
-                    <span class={Muted}>
-                        {t.provider_events_status_summary(crate::text::payment_msg::ProviderEventsStatusSummary { count: &count, status: &payment.processor_status })}
-                    </span>
-                </summary>
-                <dl class={Facts}>
+        let count = payment.provider_events.len().to_string();
+        let status = t
+            .provider_events_status_summary(crate::text::payment_msg::ProviderEventsStatusSummary {
+                count: &count,
+                status: &payment.processor_status,
+            })
+            .to_string();
+        <Fold title={t.support_details()} note={Some(&status)} open={payment.failure_code.is_some()}>
+            <dl class={Facts}>
+                <div>
+                    <dt>{term(t.internal_payment())}</dt>
+                    <dd>{&payment.payment_id}</dd>
+                </div>
+                <div>
+                    <dt>{term(t.account())}</dt>
+                    <dd>{&payment.buyer_account_id}</dd>
+                </div>
+                if let Some(reference) = &payment.processor_payment_reference {
                     <div>
-                        <dt>{term(t.internal_payment())}</dt>
-                        <dd>{&payment.payment_id}</dd>
+                        <dt>{term(t.processor_reference())}</dt>
+                        <dd>{reference}</dd>
                     </div>
+                }
+                <div>
+                    <dt>{term(t.processor_status())}</dt>
+                    <dd>{&payment.processor_status}</dd>
+                </div>
+                <div>
+                    <dt>{term(t.source())}</dt>
+                    <dd>
+                        {payment.source_context.as_deref().unwrap_or("direct")} " / "
+                        {payment.source_reference_id.as_deref().unwrap_or("none")}
+                    </dd>
+                </div>
+                <div>
+                    <dt>{term(t.updated())}</dt>
+                    <dd>{clock.moment(&payment.updated_at)}</dd>
+                </div>
+                <div>
+                    <dt>{term(t.provider_events())}</dt>
+                    <dd>{&count}</dd>
+                </div>
+                for event in &payment.provider_events {
                     <div>
-                        <dt>{term(t.account())}</dt>
-                        <dd>{&payment.buyer_account_id}</dd>
+                        <dt>{term(t.provider_event())}</dt>
+                        <dd>{&event.provider_event_id} ": " {provider_event(t, &event.event_kind)}</dd>
                     </div>
-                    if let Some(reference) = &payment.processor_payment_reference {
-                        <div>
-                            <dt>{term(t.processor_reference())}</dt>
-                            <dd>{reference}</dd>
-                        </div>
-                    }
+                }
+                if let Some(code) = &payment.failure_code {
                     <div>
-                        <dt>{term(t.processor_status())}</dt>
-                        <dd>{&payment.processor_status}</dd>
+                        <dt>{term(t.failure_code())}</dt>
+                        <dd>{code}</dd>
                     </div>
-                    <div>
-                        <dt>{term(t.source())}</dt>
-                        <dd>
-                            {payment.source_context.as_deref().unwrap_or("direct")} " / "
-                            {payment.source_reference_id.as_deref().unwrap_or("none")}
-                        </dd>
-                    </div>
-                    <div>
-                        <dt>{term(t.updated())}</dt>
-                        <dd>{clock.moment(&payment.updated_at)}</dd>
-                    </div>
-                    <div>
-                        <dt>{term(t.provider_events())}</dt>
-                        <dd>{&count}</dd>
-                    </div>
-                    for event in &payment.provider_events {
-                        <div>
-                            <dt>{term(t.provider_event())}</dt>
-                            <dd>{&event.provider_event_id} ": " {provider_event(t, &event.event_kind)}</dd>
-                        </div>
-                    }
-                    if let Some(code) = &payment.failure_code {
-                        <div>
-                            <dt>{term(t.failure_code())}</dt>
-                            <dd>{code}</dd>
-                        </div>
-                    }
-                </dl>
-            </details>
-        </section>
+                }
+            </dl>
+        </Fold>
     }
 }
 
@@ -603,14 +598,15 @@ pub enum NoticeNext {
 pub fn PaymentNotice(t: PaymentMsg, p: Pilot, title: &'static str, says: &'static str, next: NoticeNext) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <div class={Tight}>
-                    <p class={Eyebrow}>{t.secure_checkout()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    if next == NoticeNext::Purchases {
+                        <BackLink href={&url::Purchases::default().href()} label={t.back_to_purchases()} />
+                    } else {
+                        <p class={Eyebrow {}}>{t.secure_checkout()}</p>
+                    }
                     <h1 class={PageTitle {}}>{title}</h1>
                 </div>
-                if next == NoticeNext::Purchases {
-                    <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
-                }
             </header>
             <div class={Callout::INFO} role="status">
                 <p>{says}</p>

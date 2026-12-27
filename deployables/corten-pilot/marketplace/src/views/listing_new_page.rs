@@ -13,7 +13,7 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
 };
 
 use super::{Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
@@ -94,13 +94,12 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &
     let f = ListingFields::FIELDS;
     let back = url::SellerListings::default().href();
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.page_seller()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&back} label={t.page_back_to_listings()} />
                 <h1 class={PageTitle {}}>{t.page_create_listing()}</h1>
                 <p class={Muted}>{t.page_choose_a_product_price_and_quantity()} " " {t.page_list_without_managing_inventory()}</p>
             </div>
-            <a class={outline()} href={&back}>{t.page_back_to_listings()}</a>
         </header>
         <form
             id={ListingFormId}
@@ -658,9 +657,9 @@ fn Fees<'a>(t: ListingNewMsg, p: Pilot, preview: &'a TermsPreview) -> impl Rende
 pub fn ListingAccessRequired<'a>(t: ListingNewMsg, back: &'a str) -> impl Render {
     let sign_in = url::SignIn { ask: crate::sign_in::Ask::back_to(back) };
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.route_account_access()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.route_account_access()}</p>
                 <h1 class={PageTitle {}}>{t.route_account_access_required_title()}</h1>
                 <p class={Muted}>{t.route_account_access_required_description()}</p>
             </div>

@@ -802,8 +802,6 @@ export const marketplaceEnglishTranslations = {
     "Turn your listings back on to accept offers.",
   "marketplace.features.offers.ui.offerMatchListPage.accept.sell.list": "Accept Sell List",
   "marketplace.features.offers.ui.offerMatchListPage.active.matches": "Offers",
-  "marketplace.features.offers.ui.offerMatchListPage.add.selected.offers.then.review":
-    "Add the offers you want to your Sell List, then review fees, payout and shipping before you confirm the sale.",
   "marketplace.features.offers.ui.offerMatchListPage.add.to.sell.list": "Add to Sell List",
   "marketplace.features.offers.ui.offerMatchListPage.actions": "Actions",
   "marketplace.features.offers.ui.offerMatchListPage.at.or.above.ask": "At or above your price",

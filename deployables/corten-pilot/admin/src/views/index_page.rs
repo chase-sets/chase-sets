@@ -8,9 +8,10 @@
 //! the others, so every Open is an outline button.
 use corten::prelude::*;
 use platform::{
-    buttons::outline,
-    heading::{PageTitle, PartTitle},
+    buttons::{outline, primary},
+    heading::PartTitle,
     section::PageHeader,
+    ui::recovery_state::RecoveryState,
 };
 
 use crate::text::SiteMsg;
@@ -24,17 +25,22 @@ pub struct HomeSection {
 
 /// The sections, one column on a phone, two from 48rem and three from 80rem (admin-web's
 /// `Grid columns={{ base: 1, md: 2, xl: 3 }}`). Each Open names its section to a screen reader
-/// (`aria-describedby` its heading), since every one says Open.
+/// (`aria-describedby` its heading), since every one says Open. With none, the one way on is another
+/// account (`sign_out`).
 #[component(css)]
-pub fn IndexPage<'a>(t: SiteMsg, sections: &'a [HomeSection]) -> impl Render {
+pub fn IndexPage<'a>(t: SiteMsg, sign_out: &'a str, sections: &'a [HomeSection]) -> impl Render {
     html! {
         if sections.is_empty() {
-            <div class={Empty}>
-                <h1 class={PageTitle {}}>{t.index_no_admin_sections_available()}</h1>
-                <p class={Muted}>
-                    {t.index_your_account_is_signed_in_but_it_does_not_have_permission_to_view_any_admin_sections()}
-                </p>
-            </div>
+            <RecoveryState
+                title={t.index_no_admin_sections_available()}
+                text={t.index_your_account_is_signed_in_but_it_does_not_have_permission_to_view_any_admin_sections()}
+                brand={None}
+                retry={None}
+            >
+                <form method="post" action={crate::sign_in::sign_out::SignOut}>
+                    <button type="submit" class={primary()}>{sign_out}</button>
+                </form>
+            </RecoveryState>
         } else {
             <PageHeader
                 eyebrow={t.index_admin()}

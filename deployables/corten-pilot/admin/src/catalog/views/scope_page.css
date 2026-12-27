@@ -9,14 +9,6 @@
   align-items: center;
   margin-block-end: var(--space-2);
 }
-.eyebrow {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-secondary);
-}
 .apart {
   margin-block-end: var(--space-2);
 }
@@ -132,17 +124,17 @@
   gap: var(--space-1);
   align-items: flex-start;
 }
-.row-actions + .fold {
+.row-actions + .ask {
   margin-block-start: var(--space-1);
 }
 /* A reject or revoke: its button opens the reason under it, without JavaScript. */
-.fold > summary {
+.ask > summary {
   list-style: none;
 }
-.fold > summary::-webkit-details-marker {
+.ask > summary::-webkit-details-marker {
   display: none;
 }
-.fold[open] > summary {
+.ask[open] > summary {
   margin-block-end: var(--space-2);
 }
 .reason-form {
@@ -178,22 +170,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.edition {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-2);
-}
-.edition > summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: baseline;
-  padding: var(--space-3);
-  cursor: pointer;
-}
-.edition > :not(summary) {
-  margin: 0 var(--space-3) var(--space-3);
-}
 .candidate {
   display: grid;
   gap: var(--space-2);
@@ -210,19 +186,9 @@
 .reasons .label {
   margin: 0;
 }
-/* The all-scopes alias review on the scopes list: folded, as admin-web's is. */
+/* The all-scopes alias review on the scopes list. */
 .all-scopes {
   margin-block-end: var(--space-5);
-  background: var(--color-surface);
-}
-.all-scopes > summary {
-  justify-content: space-between;
-  align-items: center;
-}
-.inner {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
 }
 /* The bulk bar: the reason and Reject first in the form (Enter rejects), drawn under the buttons. */
 .bulk-bar {
@@ -247,17 +213,12 @@
   inline-size: 1.25rem;
   block-size: 1.25rem;
 }
-.evidence > summary {
-  cursor: pointer;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-.evidence dl {
+.evidence {
   display: grid;
   gap: var(--space-1);
-  margin: var(--space-2) 0 0;
+  margin: 0;
 }
-.evidence dl > div {
+.evidence > div {
   display: grid;
   grid-template-columns: minmax(0, 10rem) minmax(0, 1fr);
   gap: var(--space-2);

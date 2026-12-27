@@ -21,7 +21,7 @@ use platform::{
     buttons::{outline, primary},
     callout::Callout,
     glyphs,
-    heading::{PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     ink_foil::{Density, FoilPanel},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -222,12 +222,9 @@ pub fn SellerListingsPage<'a>(
                     <p>{p.listing_page_unsent()}</p>
                 </div>
             }
-            <header class={Header}>
-                <div class={Heading}>
-                    <p class={Eyebrow}>
-                        <Icon glyph={glyphs::STORE} />
-                        {t.list_seller()}
-                    </p>
+            <header class={(HeadRow {}, Header)}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.list_seller()}</p>
                     <h1 class={PageTitle {}}>{t.list_listings()}</h1>
                     <p class={Muted}>{t.list_create_publish_and_manage_seller_listings()}</p>
                 </div>

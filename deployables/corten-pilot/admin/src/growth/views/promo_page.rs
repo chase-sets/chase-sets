@@ -9,9 +9,10 @@ use jiff::Timestamp;
 use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
-    heading::{LeadTitle, PageTitle, PartTitle},
+    heading::{Eyebrow, HeadStack, LeadTitle, PageTitle, PartTitle},
     ui::{
         badge::BadgeTone,
+        empty_state::EmptyState,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
 };
@@ -219,8 +220,8 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
     let live: Vec<&Message> = screen.messages.iter().filter(|m| m.status(now) == Status::Active).collect();
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.promo_admin_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.promo_admin_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{t.promo_admin_title()}</h1>
                 <p class={Muted}>{t.promo_admin_description()}</p>
             </header>
@@ -250,10 +251,9 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
             <section class={Card} aria-labelledby="pb-messages">
                 <h2 class={PartTitle {}} id="pb-messages">{t.promo_messages_title()}</h2>
                 if screen.messages.is_empty() {
-                    <div class={Nothing}>
-                        <p class={Strong}>{t.promo_empty_title()}</p>
-                        <p class={Muted}>{t.promo_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.promo_empty_title()}>
+                        <p>{t.promo_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>

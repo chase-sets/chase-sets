@@ -3,7 +3,7 @@
 //! console read's diagnostics, each filtered as the console is, and the selected record's sheet.
 //! Read-only but for the sheet's repairs, which come back here. On a phone each table row is a block.
 use corten::prelude::*;
-use platform::ui::table::CellLabel;
+use platform::{heading::SubTitle, section::BackHeader, ui::table::CellLabel};
 use serde_json::{Map, Value};
 
 use super::{
@@ -19,7 +19,7 @@ use crate::{
         url,
     },
     text::Ops,
-    views::{PageHeader, SheetRows, TableSheet},
+    views::{SheetRows, TableSheet},
 };
 
 /// The wake pipeline's dashboard and runbook, as admin-web links them.
@@ -33,13 +33,13 @@ pub fn ReferencePage<'a>(t: Ops, screen: &'a Screen, filters: &'a url::Filters, 
     let console = &screen.console;
     let back = filters.select(None).on(url::Via::Console);
     html! {
-        <PageHeader
-            eyebrow={t.projections_eyebrow()}
+        <BackHeader
+            href={&back}
+            back={t.projections_back_to_operations()}
             title={t.projections_reference_title()}
             description={t.projections_reference_description()}
         />
         <div class={Actions}>
-            <LinkButton href={&back} label={t.projections_back_to_operations()} compact={false} />
             <LinkButton href={GRAFANA} label={t.projections_wake_open_grafana()} compact={false} />
             <LinkButton href={RUNBOOK} label={t.projections_wake_open_runbook()} compact={false} />
         </div>
@@ -366,7 +366,7 @@ fn Diagnostics<'a>(t: Ops, console: &'a Snapshot) -> impl Render {
         <div class={Panels}>
             for (title, rows) in [(t.projections_snapshot_diagnostics(), &snapshot), (t.projections_operation_diagnostics(), &operations)] {
                 <section class={Panel} aria-label={title}>
-                    <h3>{title}</h3>
+                    <h3 class={SubTitle {}}>{title}</h3>
                     <dl>
                         for (key, value) in rows {
                             <div>

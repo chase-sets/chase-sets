@@ -28,13 +28,16 @@ use corten::{
     prelude::*,
     seo,
 };
-use platform::telemetry::{Counter, KeyValue};
+use platform::{
+    telemetry::{Counter, KeyValue},
+    ui::recovery_state::RecoveryState,
+};
 use serde_json::{Map, Value};
 
 use crate::{
     api::Sitemaps as _,
     app::{Shared, marketplace_origin, url},
-    text::SiteMsg,
+    text::{Pilot, SiteMsg},
     views,
 };
 
@@ -274,10 +277,19 @@ pub(crate) async fn offline(req: Req) -> Public<HtmlResult> {
 
 fn offline_page<For>(req: &Req) -> corten::Result<corten::HtmlResponse<For>> {
     let t: SiteMsg = req.t();
+    let p: Pilot = req.t();
     let head = html! { <meta name="robots" content="noindex"> };
     req.page(html! {
         <views::Frame req={req} viewer={None} shell={false} title={t.offline_title()} head={head}>
-            <views::OfflinePage t={t} />
+            // The service worker answers under the address asked for, so Try again loads that one.
+            <RecoveryState
+                title={t.offline_heading()}
+                text={t.offline_description()}
+                brand={Some(p.shell_brand())}
+                retry={Some(t.offline_retry())}
+            >
+                {""}
+            </RecoveryState>
         </views::Frame>
     })
 }

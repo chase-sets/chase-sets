@@ -565,6 +565,10 @@ export interface PaymentProcessorGateway {
    */
   closePayment(processorPaymentReference: string): Promise<ProcessorPaymentClosure | null>;
   retrieveCheckoutSessionPaymentIntentReference?(processorPaymentReference: string): Promise<string | null>;
+  /**
+   * The payment the processor holds for one of our payment ids. Null only when it answers that it holds none; it throws
+   * when the answer cannot be read.
+   */
   retrievePaymentResultByPaymentId?(
     paymentId: ProcessorPaymentId,
   ): Promise<ProcessorPaymentReconciliationResult | null>;

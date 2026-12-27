@@ -140,6 +140,8 @@ export type WalletFundingCommand =
   | Readonly<{ type: "Quote"; quote: WalletFundingQuote }>
   | Readonly<{ type: "ClaimCreation"; at: string }>
   | Readonly<{ type: "FailUnsubmitted"; at: string }>
+  /** The processor, asked long after its payment was to be created, holds none for this funding. */
+  | Readonly<{ type: "FailNeverCreated"; at: string }>
   | Readonly<{ type: "RecordCreated"; processorPaymentReference: string; processorRedirectUrl: string | null }>
   | Readonly<{
       type: "ObserveFunding";
@@ -326,6 +328,17 @@ export function refundSettlementHold(
   return state.refunds[refundId]?.unverifiedSuccess ? "unverified" : null;
 }
 
+/**
+ * Whether a funding is over without a charge: its payment was cancelled, or it ended without the
+ * processor ever holding one. A failed funding that has a payment can still be paid on it.
+ */
+export function walletFundingClosed(state: WalletFundingState): boolean {
+  return (
+    !state.capturedAt &&
+    (state.status === "cancelled" || (state.status === "failed" && state.processorPaymentReference === null))
+  );
+}
+
 export function decideWalletFunding(
   state: WalletFundingState,
   command: WalletFundingCommand,
@@ -372,6 +385,11 @@ export function decideWalletFunding(
   if (command.type === "FailUnsubmitted") {
     if (state.submissionClaimed || state.status !== "quoted") return [];
     return [{ type: "payments.wallet-funding-failed", data: { ...fact(state, command.at), reason: "stale_pending" } }];
+  }
+  if (command.type === "FailNeverCreated") {
+    // A payment recorded since the processor was asked stands.
+    if (!state.submissionClaimed || state.processorPaymentReference || state.status !== "quoted") return [];
+    return [{ type: "payments.wallet-funding-failed", data: { ...fact(state, command.at), reason: "never_created" } }];
   }
   if (command.type === "RecordCreated") {
     fundingRule(command.processorPaymentReference.trim(), "funding_provider_reference_required");

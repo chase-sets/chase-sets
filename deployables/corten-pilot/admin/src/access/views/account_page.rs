@@ -16,10 +16,11 @@ use corten_ui::{CopyButton, Tab as UiTab, TabGroup};
 use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{self, destructive, outline, primary},
-    heading::PartTitle,
+    heading::{PageTitle, PartTitle},
     theme::gap_3,
     ui::{
         badge::BadgeTone,
+        empty_state::EmptyState,
         stack::{Gap, Stack as KitStack},
         tab_strip::TabStrip,
         table::{CellLabel, Table as KitTable, TableLayout},
@@ -462,10 +463,9 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
                 </dialog>
             }
             if hub.memberships.is_empty() {
-                <div class={Empty}>
-                    <p class={Strong}>{t.account_team_empty()}</p>
-                    <p class={Muted}>{t.account_team_empty_description()}</p>
-                </div>
+                <EmptyState title={t.account_team_empty()}>
+                    <p>{t.account_team_empty_description()}</p>
+                </EmptyState>
             } else {
                 <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
@@ -846,10 +846,9 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
                 </form>
             }
             if hub.api_keys.is_empty() {
-                <div class={Empty}>
-                    <p class={Strong}>{t.api_keys_no_api_keys_yet()}</p>
-                    <p class={Muted}>{t.account_api_access_empty_description()}</p>
-                </div>
+                <EmptyState title={t.api_keys_no_api_keys_yet()}>
+                    <p>{t.account_api_access_empty_description()}</p>
+                </EmptyState>
             } else {
                 <div class={crate::views::TableSheet::PLAIN}>
                     <KitTable layout={TableLayout::Stack}>
@@ -949,10 +948,9 @@ fn KeyRow<'a>(t: Acc, p: Pilot, id: &'a str, key_: &'a ApiKey, manage: bool) -> 
 fn Audit<'a>(t: Acc, hub: &'a Hub) -> impl Render {
     html! {
         if hub.audit_events.is_empty() {
-            <div class={Empty}>
-                <p class={Strong}>{t.account_audit_empty()}</p>
-                <p class={Muted}>{t.account_audit_empty_description()}</p>
-            </div>
+            <EmptyState title={t.account_audit_empty()}>
+                <p>{t.account_audit_empty_description()}</p>
+            </EmptyState>
         } else {
             <ol class={Timeline}>
                 for event in &hub.audit_events {
@@ -993,7 +991,7 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
             <span aria-current="page">{user}</span>
         </nav>
         <div class={Head}>
-            <h1>{&title}</h1>
+            <h1 class={PageTitle {}}>{&title}</h1>
         </div>
         <p class={Pills}>
             if active {

@@ -18,8 +18,8 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    fold::Fold,
-    heading::{PageTitle, PartTitle},
+    fold::{Fold, FoldLine},
+    heading::{BackLink, PageTitle, PartTitle},
     numeric_value::NumericValue,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
@@ -324,7 +324,7 @@ fn StampForm<'a>(t: Pilot, typed: &'a StampCost, errors: &'a Errors, action: url
                 >
             </Field>
             <p>
-                <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                <button class={Button {variant:ButtonVariant::Outline,size:ButtonSize::Md}} type="submit">
                     {t.earnings_stamp_save()}
                 </button>
             </p>
@@ -368,8 +368,8 @@ pub fn EarningsPage<'a>(
     .collect();
     html! {
         <section class={Page}>
-            <a href={url::Sales::default()}>{t.earnings_back()}</a>
             <header class={Intro}>
+                <BackLink href={&url::Sales::default().href()} label={t.earnings_back()} />
                 <h1 class={PageTitle {}}>{t.earnings_title()}</h1>
                 <p class={Muted}>{t.earnings_intro()}</p>
             </header>
@@ -424,11 +424,10 @@ pub fn EarningsPage<'a>(
                         </div>
                     }
                     if earnings.limited { <p>{t.earnings_limited(earnings.order_count)}</p> }
-                    <details>
-                        <summary>{t.earnings_how()}</summary>
+                    <FoldLine title={t.earnings_how()} open={false}>
                         <p>{t.earnings_how_note()}</p>
                         <p>{t.earnings_how_estimate()}</p>
-                    </details>
+                    </FoldLine>
                 </div>
                 if let Some(cost) = &earnings.stamp_cost {
                     <section class={Panel}>

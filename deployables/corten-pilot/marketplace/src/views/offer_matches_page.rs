@@ -15,7 +15,7 @@ use corten::{
 };
 use platform::{
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::{NumericValue, UnitValue},
     theme::gap_3,
     ui::{
@@ -149,11 +149,10 @@ fn InventoryAction<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch, variant: Butto
 #[component(css)]
 pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches: &'a OfferMatches) -> impl Render {
     html! {
-        <header class={Header}>
-            <div class={Heading}>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
                 <h1 class={PageTitle {}}>{t.list_offer_matches()}</h1>
                 <p class={Muted}>{t.list_compare_best_offers_to_your_listing()}</p>
-                <p class={Muted}>{t.list_add_selected_offers_then_review()}</p>
             </div>
             <p class={Actions}>
                 <a
@@ -421,17 +420,12 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
     let submitted = offer.status == "submitted";
     let label = |text: &'a str| text.trim_end_matches([':', ' ']);
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.detail_offer_match()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::OfferMatches::default().href()} label={t.detail_back_to_offer_matches()} />
                 <h1 class={PageTitle {}}>{&offer.item_title}</h1>
                 <p class={Muted}>{t.source_list_before_responding()}</p>
             </div>
-            <p class={Actions}>
-                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::OfferMatches::default()}>
-                    {t.detail_back_to_offer_matches()}
-                </a>
-            </p>
         </header>
         <div class={Notes} role="status" aria-live="polite">
             if let Some(refusal) = &screen.refusal {
@@ -496,17 +490,12 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
     let offer_price = price(t, offer);
     let listing_price = money(&offer.listing_price_amount, Some(&offer.listing_price_currency_code), t);
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.detail_offer_match()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::OfferMatches::default().href()} label={t.detail_back_to_offer_matches()} />
                 <h1 class={PageTitle {}}>{&offer.item_title}</h1>
                 <p class={Muted}>{t.detail_review_an_offer_match_that_matches()}</p>
             </div>
-            <p class={Actions}>
-                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::OfferMatches::default()}>
-                    {t.detail_back_to_offer_matches()}
-                </a>
-            </p>
         </header>
         <div class={Notes} role="status" aria-live="polite">
             if let Some(refusal) = &screen.refusal {

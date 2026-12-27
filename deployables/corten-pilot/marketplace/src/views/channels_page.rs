@@ -14,15 +14,16 @@ use corten::{
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
+        empty_state::EmptyState,
         steps::{Step, StepState, Steps, StepsLayout},
     },
 };
 
-use super::{EmptyState, Fold};
+use super::Fold;
 use crate::{
     api::{
         AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
@@ -106,10 +107,12 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
     let f = ConnectForm::FIELDS;
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.connections_eyebrow()}</p>
-                <h1 class={PageTitle {}}>{t.connections_title()}</h1>
-                <p class={Muted}>{t.connections_description()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.connections_eyebrow()}</p>
+                    <h1 class={PageTitle {}}>{t.connections_title()}</h1>
+                    <p class={Muted}>{t.connections_description()}</p>
+                </div>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={url::ChannelPublications}>{t.publication_title()}</a>
                 </nav>
@@ -120,7 +123,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                     <form class={Form} method="post" action={url::Channels::default()}>
                         <label class={Field}>
                             <span class={Strong}>{t.connections_provider()}</span>
-                            <select class={Control} name={f.provider_key} required>
+                            <select name={f.provider_key} required>
                                 for provider in &screen.providers {
                                     <option value={provider}>{provider_word(t, provider)}</option>
                                 }
@@ -239,15 +242,16 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
     let f = ConnectionForm::FIELDS;
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.connections_eyebrow()}</p>
-                <h1 class={PageTitle {}}>{provider_word(t, &connection.provider_key)}</h1>
-                <p class={Muted}>{t.connections_connection_description()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <BackLink href={&url::Channels::default().href()} label={t.connections_back()} />
+                    <h1 class={PageTitle {}}>{provider_word(t, &connection.provider_key)}</h1>
+                    <p class={Muted}>{t.connections_connection_description()}</p>
+                </div>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={publication_href(&connection.connection_id)}>
                         {t.publication_manage()}
                     </a>
-                    <a class={outline()} href={url::Channels::default()}>{t.connections_back()}</a>
                 </nav>
             </header>
             if let Some(error) = &screen.error {
@@ -951,7 +955,6 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                     <label class={Field}>
                         <span class={Strong}>{policy_word(t, kind)}</span>
                         <select
-                            class={Control}
                             name={[f.fulfillment_policy_id, f.payment_policy_id, f.return_policy_id][index]}
                             required
                         >
@@ -981,7 +984,7 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                             <li class={Pair}>
                                 <label class={Field}>
                                     <span class={Strong}>{t.connections_locations()}</span>
-                                    <select class={Control} name={f.storage_location_id}>
+                                    <select name={f.storage_location_id}>
                                         <option value="">{t.ebay_setup_unpaired()}</option>
                                         for location in locations {
                                             <option
@@ -996,7 +999,7 @@ fn EbaySetupForm<'a>(t: ChannelsMsg, setup: &'a SetupScreen, connection_id: &'a 
                                 if !(creates && on_ebay.is_empty()) {
                                     <label class={Field}>
                                         <span class={Strong}>{t.ebay_setup_location()}</span>
-                                        <select class={Control} name={f.merchant_location_key}>
+                                        <select name={f.merchant_location_key}>
                                             <option value="">
                                                 {if creates { t.ebay_setup_create_location() } else { t.ebay_setup_unpaired() }}
                                             </option>
@@ -1199,7 +1202,7 @@ fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a Ebay
     let to_check = &panel.sales.to_check;
     let shown = to_check.orders.len() as u64;
     html! {
-        <h3 class={Strong}>{t.ebay_sales_to_check(to_check.count)}</h3>
+        <h3 class={SubTitle {}}>{t.ebay_sales_to_check(to_check.count)}</h3>
         if shown < to_check.count { <p class={Muted}>{t.ebay_sales_shown(shown)}</p> }
         <ul class={Cards}>
             for order in &to_check.orders {
@@ -1252,7 +1255,8 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
     let settled = matches!(screen.state, EbayState::Connected | EbayState::PendingSetup);
     html! {
         <div class={Page}>
-            <header class={Header}>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::Channels::default().href()} label={t.ebay_back()} />
                 <h1 class={PageTitle {}}>{if live.is_some() { t.ebay_title_connected() } else { t.ebay_title() }}</h1>
                 if live.is_none() { <p class={Muted}>{t.ebay_description()}</p> }
                 if screen.test_account {
@@ -1299,16 +1303,13 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
                         <EbayConsentCard t={t} screen={screen} here={&here} />
                     }
                 }
-                <div class={Row}>
-                    if let Some(id) = live {
-                        <form class={Inline} method="post" action={&here}>
-                            <input type="hidden" name={f.intent} value="disconnect">
-                            <input type="hidden" name={f.connection_id} value={id}>
-                            <button type="submit" class={outline()}>{t.ebay_disconnect()}</button>
-                        </form>
-                    }
-                    <a class={outline()} href={url::Channels::default()}>{t.ebay_back()}</a>
-                </div>
+                if let Some(id) = live {
+                    <form class={Inline} method="post" action={&here}>
+                        <input type="hidden" name={f.intent} value="disconnect">
+                        <input type="hidden" name={f.connection_id} value={id}>
+                        <button type="submit" class={outline()}>{t.ebay_disconnect()}</button>
+                    </form>
+                }
             </section>
         </div>
     }
@@ -1410,8 +1411,8 @@ pub fn EbayMatchesPage<'a>(
     let f = crate::ebay_matches::Choices::FIELDS;
     html! {
         <section id={EbayMatchesId} class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.ebay_matches_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::EbayConnect { place: EbayPlace::connection(id) }.href()} label={t.ebay_matches_back()} />
                 <h1 class={PageTitle {}}>{t.ebay_matches_title()}</h1>
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
@@ -1484,7 +1485,7 @@ pub fn EbayMatchesPage<'a>(
                             <label class={Card}>
                                 <span class={Strong}>{row.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                                 <OfferFacts t={t} row={row} />
-                                <select class={Control} name={f.choices}>
+                                <select name={f.choices}>
                                     <option value="">{t.ebay_matches_later()}</option>
                                     <option value={row.leave_key.as_deref().unwrap_or_default()}>{t.ebay_matches_skip()}</option>
                                     for choice in &row.choices {
@@ -1575,9 +1576,6 @@ pub fn EbayMatchesPage<'a>(
                     </button>
                 </form>
             }
-            <p class={Row}>
-                <a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{t.ebay_matches_back()}</a>
-            </p>
         </section>
     }
 }
@@ -1600,8 +1598,8 @@ pub fn EbayNewListingsPage<'a>(
     let problems = listings.map(|listings| p.ebay_new_problems(listings.blocked()).to_string()).unwrap_or_default();
     html! {
         <section id={EbayNewListingsId} class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.ebay_matches_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::EbayConnect { place: EbayPlace::connection(id) }.href()} label={p.ebay_new_back()} />
                 <h1 class={PageTitle {}}>{p.ebay_new_title()}</h1>
                 <p class={Muted}>{p.ebay_new_intro()}</p>
             </header>
@@ -1727,7 +1725,6 @@ pub fn EbayNewListingsPage<'a>(
                 <div class={Callout::WARNING} role="alert"><p>{p.ebay_new_failed()}</p></div>
                 <p class={Row}><a class={primary()} href={&here}>{p.ebay_new_retry()}</a></p>
             }
-            <p class={Row}><a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{p.ebay_new_back()}</a></p>
         </section>
     }
 }
@@ -1926,7 +1923,7 @@ fn EbayLegacyPanel<'a>(
                     }
                 } else if legacy.adoptable > 0 && !screen.needs_access {
                     <form class={Section} method="post" action={&model} data-patch>
-                        <h3 class={Strong}>{t.ebay_matches_legacy_move_title()}</h3>
+                        <h3 class={SubTitle {}}>{t.ebay_matches_legacy_move_title()}</h3>
                         <p class={Muted}>{t.ebay_matches_legacy_move_intro()}</p>
                         <input type="hidden" name={f.intent} value="adopt">
                         <input type="hidden" name={f.proof} value={&screen.proof}>
@@ -1998,8 +1995,8 @@ fn OfferFacts<'a>(t: ChannelsMsg, row: &'a crate::ebay_matches::Listing) -> impl
 pub fn ChannelsPending<'a>(t: ChannelsMsg, p: Pilot, words: &'a str, refresh: &'a str) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.connections_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.connections_eyebrow()}</p>
                 <h1 class={PageTitle {}}>{t.connections_connection_title()}</h1>
             </header>
             <div class={Callout::INFO} role="status">
@@ -2036,10 +2033,12 @@ fn sync_tone(connection: &ChannelPublicationSummary) -> BadgeTone {
 pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [ChannelPublicationSummary]) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.publication_eyebrow()}</p>
-                <h1 class={PageTitle {}}>{t.publication_title()}</h1>
-                <p class={Muted}>{t.publication_description()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.publication_eyebrow()}</p>
+                    <h1 class={PageTitle {}}>{t.publication_title()}</h1>
+                    <p class={Muted}>{t.publication_description()}</p>
+                </div>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={url::Channels::default()}>{p.channels_connections()}</a>
                 </nav>
@@ -2092,15 +2091,12 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
     let title = screen.detail.as_ref().map_or(t.publication_connection_title(), |d| provider_word(t, &d.connection.provider_key));
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.publication_eyebrow()}</p>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::ChannelPublications.href()} label={t.publication_back()} />
                 <h1 class={PageTitle {}}>{title}</h1>
                 if screen.detail.as_ref().is_some_and(|d| d.connection.sync_available && !d.connection.sync_waits()) {
                     <p class={Muted}>{t.publication_connection_description()}</p>
                 }
-                <p class={Row}>
-                    <a class={outline()} href={url::ChannelPublications}>{t.publication_back()}</a>
-                </p>
             </header>
             <div role="status" aria-live="polite">
                 match &screen.said {
@@ -2201,7 +2197,7 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
                         open={screen.shipped_sent.is_some()}
                     >
                         <div class={FoldBody}>
-                            <textarea class={(Control, Area)} name={f.shipped_message_template} rows="3" maxlength="400">
+                            <textarea name={f.shipped_message_template} rows="3" maxlength="400">
                                 {&shown.template}
                             </textarea>
                             <p class={Muted}>{t.publication_settings_shipped_message_preview("{trackingLink}")}</p>
@@ -2279,7 +2275,6 @@ fn PublicationSettingsForm<'a>(
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_publish_quantity_cap()}</span>
                         <input
-                            class={Control}
                             type="number"
                             name={f.publish_quantity_cap}
                             value={&shown.publish_quantity_cap}
@@ -2293,7 +2288,6 @@ fn PublicationSettingsForm<'a>(
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_low_stock_withhold()}</span>
                         <input
-                            class={Control}
                             type="number"
                             name={f.low_stock_withhold_units}
                             value={&shown.low_stock_withhold_units}
@@ -2307,7 +2301,6 @@ fn PublicationSettingsForm<'a>(
                     <label class={Field}>
                         <span class={Strong}>{t.publication_settings_price_increase()}</span>
                         <input
-                            class={Control}
                             type="number"
                             name={f.price_increase_percent}
                             value={&shown.price_increase_percent}
@@ -2325,7 +2318,6 @@ fn PublicationSettingsForm<'a>(
                             <label class={Field}>
                                 <span class={Strong}>{t.publication_settings_category_allowlist()}</span>
                                 <textarea
-                                    class={(Control, Area)}
                                     name={f.category_allowlist}
                                     rows="4"
                                     aria-describedby="publication-categories-hint"
@@ -2338,7 +2330,7 @@ fn PublicationSettingsForm<'a>(
                             </p>
                             <label class={Field}>
                                 <span class={Strong}>{t.publication_settings_excluded_listings()}</span>
-                                <textarea class={(Control, Area)} name={f.excluded_listing_ids} rows="4">
+                                <textarea name={f.excluded_listing_ids} rows="4">
                                     {&shown.excluded_listing_ids}
                                 </textarea>
                             </label>
@@ -2346,7 +2338,6 @@ fn PublicationSettingsForm<'a>(
                                 <label class={Field}>
                                     <span class={Strong}>{t.publication_settings_title_prefix()}</span>
                                     <input
-                                        class={Control}
                                         type="text"
                                         name={f.title_prefix}
                                         value={&shown.title_prefix}
@@ -2356,7 +2347,6 @@ fn PublicationSettingsForm<'a>(
                                 <label class={Field}>
                                     <span class={Strong}>{t.publication_settings_title_suffix()}</span>
                                     <input
-                                        class={Control}
                                         type="text"
                                         name={f.title_suffix}
                                         value={&shown.title_suffix}
@@ -2365,7 +2355,7 @@ fn PublicationSettingsForm<'a>(
                                 </label>
                                 <label class={Field}>
                                     <span class={Strong}>{t.publication_settings_description_footer()}</span>
-                                    <textarea class={(Control, Area)} name={f.description_footer} rows="3" maxlength="5000">
+                                    <textarea name={f.description_footer} rows="3" maxlength="5000">
                                         {&shown.description_footer}
                                     </textarea>
                                 </label>
@@ -2539,7 +2529,6 @@ fn Mapping<'a>(
                     <label class={Field}>
                         <span class={Strong}>{t.publication_mapping_target()}</span>
                         <input
-                            class={Control}
                             type="text"
                             name={f.target_key}
                             value={item.target_key.as_deref().unwrap_or_default()}
@@ -2858,7 +2847,7 @@ fn ManualSync<'a>(
                                 <input type="hidden" name={f.expected_revision} value={run.revision}>
                                 <label class={Field}>
                                     <span class={Strong}>{t.manual_sync_file_uploaded_label()}</span>
-                                    <input class={Control} name={f.file_name} required>
+                                    <input name={f.file_name} required>
                                 </label>
                                 <p class={Row}>
                                     <button type="submit" class={primary()}>{t.manual_sync_action_upload_attempt()}</button>
@@ -2892,7 +2881,7 @@ fn ManualSync<'a>(
                                     <label class={Field}>
                                         <span class={Strong}>{label}</span>
                                         <span class={Muted}>{hint}</span>
-                                        <input class={Control} type="file" name={g.export} accept=".csv,text/csv" required>
+                                        <input type="file" name={g.export} accept=".csv,text/csv" required>
                                     </label>
                                     <p class={Row}>
                                         <button
@@ -2925,15 +2914,15 @@ fn ManualSync<'a>(
                                         </dl>
                                         <label class={Field}>
                                             <span class={Strong}>{t.manual_sync_verify_file_name()}</span>
-                                            <input class={Control} name={f.file_name} required>
+                                            <input name={f.file_name} required>
                                         </label>
                                         <label class={Field}>
                                             <span class={Strong}>{t.manual_sync_verify_date_imported()}</span>
-                                            <input class={Control} name={f.date_imported_text} required>
+                                            <input name={f.date_imported_text} required>
                                         </label>
                                         <label class={Field}>
                                             <span class={Strong}>{t.manual_sync_verify_number_of_products()}</span>
-                                            <input class={Control} name={f.number_of_products} inputmode="numeric" required>
+                                            <input name={f.number_of_products} inputmode="numeric" required>
                                         </label>
                                         <p class={Row}>
                                             <button type="submit" class={primary()}>{t.manual_sync_action_verify()}</button>

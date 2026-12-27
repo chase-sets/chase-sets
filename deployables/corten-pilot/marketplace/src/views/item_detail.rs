@@ -11,13 +11,16 @@ use platform::{
     buttons::{outline, primary},
     callout::Callout,
     chart::{self, Chart, TimeSeries},
-    heading::{PageTitle, PartTitle, SubTitle},
+    glyphs,
+    heading::{Eyebrow, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         chip::Chip,
+        empty_state::EmptyState,
+        icon::Icon,
         missing_picture::MissingPicture,
         segmented::{SegmentedLinks, SegmentedWidth},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -442,7 +445,7 @@ pub fn ItemDetail<'a>(
             <header class={Summary}>
                 <div class={Identity}>
                     if let Some(blueprint) = &item.blueprint {
-                        <p class={Eyebrow}>{&blueprint.name}</p>
+                        <p class={Eyebrow {}}>{&blueprint.name}</p>
                     }
                     <h1 class={PageTitle {}}>{&item.title}</h1>
                     if let Some(subtitle) = &item.subtitle {
@@ -720,15 +723,15 @@ fn Sales<'a>(t: ItemMsg, clock: Clock, screen: &'a ItemScreen, address: &'a Addr
         <div class={Panel}>
             match &screen.history {
                 Some(History::NoProduct) => {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.panel_select_condition_title()}</p>
-                        <p class={Muted}>{t.panel_select_condition_description()}</p>
-                    </div>
+                    <EmptyState title={t.panel_select_condition_title()}>
+                        <p>{t.panel_select_condition_description()}</p>
+                    </EmptyState>
                 }
                 Some(History::Failed) => {
-                    <div class={Empty}>
+                    <div class={Callout::WARNING} role="alert">
                         <p class={Strong}>{t.panel_error_title()}</p>
-                        <p class={Muted}>{t.panel_error_description()}</p>
+                        <p>{t.panel_error_description()}</p>
+                        <a class={outline()} href={&again} data-reload>{p.error_retry()}</a>
                     </div>
                 }
                 Some(History::Read { stats, series }) => {
@@ -848,16 +851,14 @@ fn SalesRead<'a>(
                         />
                     }
                     Chart::Empty => {
-                        <div class={Empty}>
-                            <p class={Strong}>{t.panel_chart_empty_title()}</p>
-                            <p class={Muted}>{t.panel_chart_empty_description()}</p>
-                        </div>
+                        <EmptyState title={t.panel_chart_empty_title()}>
+                            <p>{t.panel_chart_empty_description()}</p>
+                        </EmptyState>
                     }
                     Chart::Insufficient => {
-                        <div class={Empty}>
-                            <p class={Strong}>{t.panel_chart_insufficient_title()}</p>
-                            <p class={Muted}>{t.panel_chart_insufficient_description()}</p>
-                        </div>
+                        <EmptyState title={t.panel_chart_insufficient_title()}>
+                            <p>{t.panel_chart_insufficient_description()}</p>
+                        </EmptyState>
                     }
                 }
             </section>
@@ -1222,7 +1223,9 @@ fn DimensionChoice<'a>(
                                 </option>
                             }
                         </select>
-                        <button id={(ItemChoiceId, "-apply-", id)} type="submit">{t.page_select()}</button>
+                        <button id={(ItemChoiceId, "-apply-", id)} class={outline()} type="submit">
+                            {t.page_select()}
+                        </button>
                     </div>
                 </form>
             }
@@ -1506,6 +1509,7 @@ fn Rail<'a>(
                     <summary on:click={analytics::workflow(target, "buy", "selected_product", "", viewer)}>
                         <span class={Strong}>{p.item_any_seller()}</span>
                         <span class={Muted}>{t.route_add_to_cart_workflow_helper()}</span>
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
                     </summary>
                     <form
                         class={Buy}
@@ -1550,6 +1554,7 @@ fn Rail<'a>(
                     <summary on:click={analytics::workflow(target, "buy", "make_offer", "", viewer)}>
                         <span class={Strong}>{t.route_make_an_offer()}</span>
                         <span class={Muted}>{t.route_make_offer_action_description()}</span>
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
                     </summary>
                     <form
                         class={Buy}
@@ -1772,6 +1777,7 @@ fn SellForms<'a>(
                 <summary on:click={analytics::workflow(target, "sell", "selected_product", "", viewer)}>
                     <span class={Strong}>{t.route_add_product_to_sell_list()}</span>
                     <span class={Muted}>{t.route_add_product_to_sell_list_action_description()}</span>
+                    <Icon glyph={glyphs::CHEVRON_DOWN} />
                 </summary>
                 <form
                     class={Buy}
@@ -1867,6 +1873,7 @@ fn ListForms<'a>(
             <summary on:click={analytics::workflow(target, "sell", "create_listing", gate, viewer)}>
                 <span class={Strong}>{t.route_sell_on_chase_sets()}</span>
                 <span class={Muted}>{t.route_list_for_sale_action_description()}</span>
+                <Icon glyph={glyphs::CHEVRON_DOWN} />
             </summary>
             if !may_list {
                 <dl class={Pairs}>
@@ -2099,6 +2106,7 @@ fn WatchForms<'a>(
                     <summary on:click={analytics::workflow(target, "watch", labels(side).0, "", viewer)}>
                         <span class={Strong}>{title}</span>
                         <span class={Muted}>{help}</span>
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
                     </summary>
                     <form
                         class={Buy}
@@ -2399,11 +2407,8 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
                 </p>
             }
             if screen.listings.is_empty() {
-                <div class={Empty}>
-                    <p>
-                        {if screen.all_listings > 0 { t.page_no_active_listings_match_these_filters() } else { t.page_sellers_have_not_published_inventory_for() }}
-                    </p>
-                </div>
+                let none = if screen.all_listings > 0 { t.page_no_active_listings_match_these_filters() } else { t.page_sellers_have_not_published_inventory_for() };
+                <EmptyState title={none}>{""}</EmptyState>
             } else {
                 <ul class={Rows}>
                     for l in &screen.listings {
@@ -2463,11 +2468,8 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
                 </p>
             }
             if screen.offers.is_empty() {
-                <div class={Empty}>
-                    <p>
-                        {if screen.all_offers > 0 { t.page_no_offers_match_these_filters() } else { t.page_buyers_have_not_placed_offers_for() }}
-                    </p>
-                </div>
+                let none = if screen.all_offers > 0 { t.page_no_offers_match_these_filters() } else { t.page_buyers_have_not_placed_offers_for() };
+                <EmptyState title={none}>{""}</EmptyState>
             } else {
                 <ul class={Rows}>
                     for o in &screen.offers {

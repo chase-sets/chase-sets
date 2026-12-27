@@ -5,27 +5,11 @@
   gap: var(--space-4);
   min-width: 0;
 }
-.header {
-  display: grid;
-  gap: var(--space-3);
-}
-.eyebrow {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--color-text-secondary);
-}
 .muted {
   margin: 0;
   font-size: 0.875rem;
   font-weight: 400;
   color: var(--color-text-secondary);
-}
-.strong {
-  margin: 0;
-  font-weight: 600;
 }
 .card {
   display: grid;
@@ -38,12 +22,4 @@
 }
 .card > p {
   margin: 0;
-}
-.nothing {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
 }

@@ -68,18 +68,6 @@
   gap: var(--space-3);
   margin-block: var(--space-6);
 }
-.empty {
-  padding: var(--space-6) var(--space-4);
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-}
-.empty p {
-  margin: 0;
-}
-.empty-title {
-  font-weight: 600;
-}
 .strong {
   display: block;
   font-weight: 600;
@@ -107,6 +95,6 @@
 }
 @media (min-width: 64rem) {
   .filters {
-    grid-template-columns: 2fr repeat(3, minmax(0, 1fr)) auto;
+    grid-template-columns: minmax(0, 1fr) repeat(3, minmax(9.5rem, 1fr)) auto;
   }
 }
