@@ -5,6 +5,7 @@ import {
   type RefreshedContextProjectionGroupStatus,
 } from "@chase-sets/bounded-context-runtime";
 import type { createProjectionReceiptPublisher } from "./control-plane";
+import { restingLines, type ProjectionRest } from "./projection-idle-check";
 import {
   categoryHostFingerprint,
   PROJECTION_HOST_UNAVAILABLE,
@@ -283,6 +284,24 @@ export function projectionPassFailure(error: unknown): PassFailure | undefined {
   return error instanceof Error ? passFailures.get(error) : undefined;
 }
 
+/** One subscription a pass found caught up, for restingLines. */
+export function restingMember(
+  binding: Pick<ProjectionBinding, "sourceContextName" | "checkpointKey">,
+  read: Readonly<{
+    writer: Readonly<{ position: string; token: string | null }>;
+    status: Readonly<{ blockedStreamCount: number; poisonEventCount: number }>;
+  }>,
+) {
+  return {
+    sourceContextName: binding.sourceContextName,
+    checkpointKey: binding.checkpointKey,
+    position: read.writer.position,
+    token: read.writer.token,
+    blockedStreams: read.status.blockedStreamCount,
+    poisonEvents: read.status.poisonEventCount,
+  };
+}
+
 // Local admission pressure, not a host outcome: callers defer without charging.
 export class ProjectionDispatchBusyError extends Error {
   constructor() {
@@ -526,8 +545,13 @@ export function createProjectionDispatch(
       admission.requiredPosition === undefined &&
       BigInt(before.status.sourceHeadGlobalPosition) <= before.position &&
       clock() - lastHostPassAt < IDLE_HOST_PASS_INTERVAL_MS
-    )
-      return { kind: "satisfied" as const, before, after: before, processed: 0 };
+    ) {
+      const rest: ProjectionRest = {
+        lines: restingLines(binding, generation!, [restingMember(binding, before)]),
+        forMs: lastHostPassAt + IDLE_HOST_PASS_INTERVAL_MS - clock(),
+      };
+      return { kind: "satisfied" as const, before, after: before, processed: 0, rest };
+    }
     if (input.leaseHeld) {
       progress.stage = "lease";
       const held = await bounded(input.leaseHeld(signal), signal);
