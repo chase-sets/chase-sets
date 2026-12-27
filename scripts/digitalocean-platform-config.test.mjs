@@ -7918,6 +7918,7 @@ cat "$GITHUB_OUTPUT"`,
     // A refused run never started its seed, so it reports the refusal and no seed failure.
     for (const [preflight, seed, cleanup, expected, seedFailed] of [
       ["failure", "skipped", "skipped", false, false],
+      ["cancelled", "skipped", "skipped", false, false],
       ["success", "failure", "success", false, true],
       ["success", "cancelled", "success", false, true],
       ["success", "skipped", "skipped", false, true],
@@ -7950,6 +7951,15 @@ cat "$GITHUB_OUTPUT"`,
       ).toBe(expected);
     }
     const signal = job.steps.find((step) => step.name === "Fail post-window advisory freshness signal");
+    // This signal alone keeps a refused run red.
+    for (const outcome of ["failure", "cancelled"]) {
+      const refused = {
+        advisory_preflight: { outcome },
+        post_window: { outcome: "skipped" },
+        scenario_seed: { outcome: "skipped" },
+      };
+      expect(advisoryCondition(signal.if, refused)).toBe(true);
+    }
     for (const [status, expected] of [
       ["unknown", true],
       ["stale", true],
