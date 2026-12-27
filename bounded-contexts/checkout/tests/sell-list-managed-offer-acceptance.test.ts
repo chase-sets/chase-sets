@@ -392,6 +392,21 @@ describe("Sell List acceptance of a managed Offer", () => {
     });
   });
 
+  it("does not say no Listing fits when the line's own Listing still does", async () => {
+    const marketplace = createManagedMarketplace();
+    marketplace.previewOfferAcceptanceTerms.mockRejectedValueOnce(new Error("Offer not found."));
+
+    const review = await reviewSellList(marketplace, undefined, [
+      offerMatchRow("off_managed", "cat_mewtwo::raw", "lst_seller"),
+    ]);
+
+    expect(review.offerReviews[0]).toMatchObject({
+      status: "unavailable",
+      message: "This offer can't be accepted right now. Try again in a few minutes.",
+      currentListingId: null,
+    });
+  });
+
   it("offers no other Listing when the one it finds has too little stock for the Offer", async () => {
     const short = {
       ...offerMatchRow("off_managed", "cat_mewtwo::raw", "lst_best_match"),

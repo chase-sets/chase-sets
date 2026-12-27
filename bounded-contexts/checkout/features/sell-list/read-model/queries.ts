@@ -642,6 +642,10 @@ function selectedOfferUnavailableMessage(
     if (match && !match.can_fulfill) {
       return "Your lowest-priced listing for this item doesn't have enough available for this offer. Add stock to it, then accept the offer.";
     }
+    if (match && !otherListing) {
+      // The line's own Listing still matches here, so what Marketplace refused is not known.
+      return "This offer can't be accepted right now. Try again in a few minutes.";
+    }
     return otherListing
       ? "The listing you added this offer with can't be used right now. You have another one on sale for this item."
       : "None of your listings on sale fits this offer. Put yours back on sale, or create one, then accept the offer.";
