@@ -11,8 +11,8 @@
 //! phone, with the confirm button kept in reach at the bottom.
 //!
 //! When the wallet does not cover the batch, the review says how much to add and the button buys only
-//! what it covers; until Money can add funds there is no button for it, only Review with my new
-//! balance. Weights come from each package's contents; under Package weights the seller may enter
+//! what it covers. Where the account can add funds, Add funds goes there for that amount and comes back
+//! to the same review; Review with my new balance asks again here. Weights come from each package's contents; under Package weights the seller may enter
 //! what the scale reads, typed or read from a USB scale, one package after another. The weights are
 //! fields of the same form as Buy, so Buy always sends what the fields hold and a weight changed
 //! since the review asks for a new one. Enter in a weight updates the total. Under each package the
@@ -40,7 +40,7 @@ use super::Fold;
 use crate::{
     app::url,
     picks::Ready,
-    postage::{Abilities, Batch, BatchPackage, Choice, Package, PostageInput, Preview, Quoting, Screen},
+    postage::{Abilities, Batch, BatchPackage, Choice, Funds as Funding, Package, PostageInput, Preview, Quoting, Screen},
     text::{Pilot, pilot},
 };
 
@@ -181,16 +181,21 @@ fn Rating<'a>(
             ></progress>
             <p class={Muted}>{t.postage_quoting_help()}</p>
             <form method="post" action={url::Postage{batch:None}} data-patch on:connect={js::resume(target,signal)}>
-                for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
-                for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
-                for (id, weight) in input.weighed.iter().zip(&input.weight) {
-                    <input type="hidden" name={f.weighed} value={id}>
-                    <input type="hidden" name={f.weight} value={weight}>
-                }
-                for choice in &input.service { <input type="hidden" name={f.service} value={choice}> }
                 <input type="hidden" name={f.batch} value={&preview.attempt}>
-                <input type="hidden" name={f.quoting} value="1">
-                <input type="hidden" name={f.step} value="review">
+                // A kept review is continued by its attempt alone: the API has its orders and weights.
+                if input.step == "resume" {
+                    <input type="hidden" name={f.step} value="resume">
+                } else {
+                    for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
+                    for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
+                    for (id, weight) in input.weighed.iter().zip(&input.weight) {
+                        <input type="hidden" name={f.weighed} value={id}>
+                        <input type="hidden" name={f.weight} value={weight}>
+                    }
+                    for choice in &input.service { <input type="hidden" name={f.service} value={choice}> }
+                    <input type="hidden" name={f.quoting} value="1">
+                    <input type="hidden" name={f.step} value="review">
+                }
                 <button class={primary()} type="submit">
                     {t.postage_continue()}
                 </button>
@@ -339,8 +344,9 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                 <p>
                     {t.postage_covers_prompt(pilot::PostageCoversPrompt{covered,total:preview.package_count,amount:dollars(t,shortfall)})}
                 </p>
-                <p class={Muted}>{t.postage_funds_coming()}</p>
+                if can.funds == Funding::AskOwner { <p class={Muted}>{t.postage_funds_ask()}</p> }
                 <div class={Actions}>
+                    // First of the form's buttons, so Enter in a weight reviews again, never leaves.
                     <button
                         class={outline()}
                         type="submit"
@@ -350,6 +356,17 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                     >
                         {t.postage_funds_again()}
                     </button>
+                    if can.funds == Funding::Offered {
+                        <button
+                            class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                            type="submit"
+                            form={ReviewFormId}
+                            name={f.step}
+                            value="funds"
+                        >
+                            {t.add_funds_link()}
+                        </button>
+                    }
                 </div>
             </div>
         }
@@ -624,7 +641,17 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
         if let Some(notice) = funding {
             <div role="alert" class={(Callout::WARNING, Funds)}>
                 <p>{recovery(t, &notice.message, notice.next_action.as_deref().unwrap_or_default())}</p>
-                <p class={Muted}>{t.postage_funds_coming()}</p>
+                if can.funds == Funding::AskOwner { <p class={Muted}>{t.postage_funds_ask()}</p> }
+                if can.funds == Funding::Offered {
+                    <div class={Actions}>
+                        <a
+                            class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
+                            href={url::AddFunds{place:crate::add_funds::Place{labels:Some(batch.attempt.clone()),..Default::default()}}}
+                        >
+                            {t.add_funds_link()}
+                        </a>
+                    </div>
+                }
             </div>
         }
         if !attention.is_empty() {

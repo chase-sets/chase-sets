@@ -89,6 +89,7 @@ describe("wallet-funding-capture-once", () => {
           processorStatus: "requires_confirmation",
         }),
       },
+      prepaidBalanceSwitch: { acceptsFunding: () => true },
       walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms: "not-active" }) },
       checkoutProcessingFeePolicyResolver: checkoutProcessingFeePolicyResolverFor(
         quotedCheckoutProcessingFeePolicyValue,

@@ -4,6 +4,7 @@ import {
   type WalletFundingRefundAttention,
   type WalletFundingRefundOperation,
 } from "../domain/refund-operation";
+import { walletFundingPaymentStarted } from "./runtime";
 
 /**
  * What an account holder is shown of their own Wallet Fundings. Every member is named here, so a
@@ -53,12 +54,16 @@ function accountQuoteView(quote: NonNullable<WalletFundingState["quote"]>) {
   };
 }
 
-/** One funding in the account's own list. */
+/**
+ * One funding as its account holder reads it, alone or in their list. `paymentStarted` tells a card
+ * payment that was started from a quote nobody confirmed: the status alone can still say quoted.
+ */
 export function accountFundingListView(fundingId: string, state: WalletFundingState) {
   return {
     ...(state.quote ? accountQuoteView(state.quote) : {}),
     fundingId,
     status: state.status,
+    paymentStarted: walletFundingPaymentStarted(state),
     refundedAmount: state.refundedAmount,
     capturedAt: state.capturedAt,
     refundAttention: (state.refundAttention ?? []).map(accountRefundAttentionView),

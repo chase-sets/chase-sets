@@ -22,7 +22,8 @@ export interface BillingDetails {
  * has an email.
  */
 export interface Defaults {
-  billingDetails: BillingDetails;
+  /** None for a card payment into the prepaid balance: Stripe's fields ask for what they need. */
+  billingDetails?: BillingDetails | null;
 }
 
 /**

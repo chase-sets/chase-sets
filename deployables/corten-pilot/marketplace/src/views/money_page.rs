@@ -9,6 +9,7 @@
 use corten::{form::Within, i18n::Currency, prelude::*};
 
 use platform::{
+    buttons::outline,
     callout::Callout,
     heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
@@ -31,7 +32,7 @@ use crate::{
     api::{BlockedPayout, Payout, WalletAdjustment, WalletEntry},
     app::url,
     clock::Clock,
-    money::{Confirmation, MoneyInput, MoneyScreen, PayoutScreen, Place},
+    money::{Confirmation, May, MoneyInput, MoneyScreen, PayoutScreen, Place},
     text::{MoneyMsg, Pilot},
 };
 
@@ -281,10 +282,19 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                 <h1 class={PageTitle {}}>{t.page_title()}</h1>
                 <p class={Muted}>{p.money_description()}</p>
             </div>
-            if screen.may.setup {
-                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::PayoutSetup::default()}>
-                    {t.page_manage_payout_account()}
-                </a>
+            let withdraw = screen.may.withdraw && wallet.added_funds().is_some();
+            if screen.may.setup || screen.may.add_funds || withdraw {
+                <div class={Row}>
+                    if screen.may.add_funds {
+                        <a class={outline()} href={url::AddFunds::default()}>{p.add_funds_link()}</a>
+                    }
+                    if withdraw {
+                        <a class={outline()} href={url::Withdraw}>{p.withdraw_link()}</a>
+                    }
+                    if screen.may.setup {
+                        <a class={outline()} href={url::PayoutSetup::default()}>{t.page_manage_payout_account()}</a>
+                    }
+                </div>
             }
         </header>
         <section aria-label={p.money_figures()}>
@@ -322,7 +332,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                 }
             </dl>
             <p class={(Muted, Under)}>
-                <a href={&on_marketplace("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
+                <a class={More} href={&on_marketplace("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
             </p>
         </section>
         if let Some(adjustment) = &screen.adjustment {
@@ -388,7 +398,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                 } else {
                     <ol class={List}>
                         for entry in &screen.entries {
-                            <EntryRow t={t} p={p} clock={clock} entry={entry} sales={screen.may.sales} />
+                            <EntryRow t={t} p={p} clock={clock} entry={entry} may={screen.may} />
                         }
                     </ol>
                 }
@@ -733,10 +743,11 @@ fn activity(p: Pilot, entry: &WalletEntry) -> &'static str {
 /// One movement of the balance: what it was, when, how much and which way, and the page it came
 /// from (a payout, a sale the viewer may open, or a correction's breakdown).
 #[component(css = MoneyPage)]
-fn EntryRow<'a>(t: MoneyMsg, p: Pilot, clock: Clock, entry: &'a WalletEntry, sales: bool) -> impl Render {
+fn EntryRow<'a>(t: MoneyMsg, p: Pilot, clock: Clock, entry: &'a WalletEntry, may: May) -> impl Render {
     let correction = entry.adjustment_display_reference.as_deref().filter(|r| entry.kind == "adjustment" && !r.is_empty());
     let sold = matches!(entry.kind.as_str(), "sale" | "rebate" | "refund") || disputed(entry);
-    let order = entry.order_id.as_deref().filter(|id| sales && sold && !id.is_empty());
+    let order = entry.order_id.as_deref().filter(|id| may.sales && sold && !id.is_empty());
+    let refund = may.withdraw && matches!(entry.kind.as_str(), "wallet-funding-refund" | "wallet-funding-refund-failure");
     let payout = entry.payout_id.as_deref().filter(|id| !id.is_empty());
     html! {
         <li class={(Item, Movement)} data-wallet-entry={&entry.ledger_entry_id}>
@@ -758,6 +769,8 @@ fn EntryRow<'a>(t: MoneyMsg, p: Pilot, clock: Clock, entry: &'a WalletEntry, sal
                 <a class={More} href={url::DeskPayout { id, place: Default::default() }}>{p.money_activity_see_payout()}</a>
             } else if let Some(id) = order {
                 <a class={More} href={url::Sale { id, after: Default::default() }}>{p.money_activity_see_sale()}</a>
+            } else if refund {
+                <a class={More} href={url::Withdraw}>{p.withdraw_refunds()}</a>
             }
         </li>
     }

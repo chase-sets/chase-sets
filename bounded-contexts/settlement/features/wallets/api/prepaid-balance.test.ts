@@ -426,6 +426,30 @@ describe("Prepaid Balance in the wallet runtime", () => {
     });
   });
 
+  it("limits what refunds of every lot can take together by what the account owes", async () => {
+    const wallets = createWallets();
+    for (const fundingId of ["wfp_1", "wfp_2", "wfp_3"]) await fund(wallets, fundingId, "10.00");
+    await wallets.recordPrepaidDisputeLost(
+      {
+        accountId: SELLER,
+        disputeId: "dp_1",
+        fundingId: "wfp_3",
+        disputeAmount: "4.00",
+        disputeFeeAmount: "15.00",
+        currencyCode: "usd",
+        recordedAt: AT,
+      },
+      context,
+    );
+    // 26.00 is left in the lots and 15.00 is owed, so either lot fits alone and both do not.
+    const owing = await wallets.getPrepaidFundingLots(SELLER);
+    expect(owing.detail.lots.map((lot) => lot.refundableAmount)).toEqual(["10.00", "10.00", "0.00"]);
+    expect(owing.refundableTotalAmount).toBe("11.00");
+    // With nothing owed the total is the lots' own amounts, without the disputed lot's 6.00.
+    await earn(wallets, "15.00");
+    expect((await wallets.getPrepaidFundingLots(SELLER)).refundableTotalAmount).toBe("20.00");
+  });
+
   it("keeps the money of a purchase held before a lost dispute, then takes the rest", async () => {
     const wallets = createWallets();
     await fund(wallets, "wfp_1", "25.00");

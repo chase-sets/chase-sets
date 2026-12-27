@@ -601,6 +601,18 @@ export async function getLedgerSaleCreditTotalForMonth(
   return result.rows[0]?.amount ?? "0.00";
 }
 
+/** Whether an entry of the account's wallet is in the read model. Its row is written together with the balance it moved. */
+export async function hasLedgerEntry(
+  db: PgQueryable,
+  params: Readonly<{ accountId: string; ledgerEntryId: string }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1 FROM settlement_ledger_entry_pages WHERE ledger_entry_id = $1 AND account_id = $2`,
+    [params.ledgerEntryId, params.accountId],
+  );
+  return result.rows.length > 0;
+}
+
 /** A refund reservation, a paid refund the wallet did not debit, or a lost card dispute on added funds. */
 export type SettlementPrepaidItemRow = Readonly<{
   account_id: string;

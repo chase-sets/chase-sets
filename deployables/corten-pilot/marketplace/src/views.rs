@@ -35,6 +35,7 @@ use crate::{
 mod account_frame;
 mod account_home_page;
 mod account_page;
+mod add_funds_page;
 mod address_page;
 mod agents_page;
 mod batch_documents_page;
@@ -110,10 +111,12 @@ mod take_home_line;
 mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
+mod withdraw_page;
 
 pub use account_frame::{AccountHeader, to_account};
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountListingsId, AccountPage, FeedbackId, ReviewId, account_live_parts};
+pub use add_funds_page::{AddFundsPage, FundingContent, FundingPage};
 pub use address_page::AddressPage;
 pub use agents_page::{AgentConsentPage, AgentPage, AgentsPage};
 pub use batch_documents_page::{BatchDocumentsPage, LabelRowId};
@@ -201,6 +204,7 @@ pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
 pub use unlisted_stock_page::UnlistedStockPage;
+pub use withdraw_page::WithdrawPage;
 
 /// Every component with a stylesheet or a script that pages in both areas render, tokens first.
 /// The kit's `Stack` is most screens' columns, its `Badge` every screen's status and tag and its
@@ -429,6 +433,12 @@ pub const TURNAROUND: &[Component] = &[Fold, TurnaroundPage];
 /// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
 /// open (corten-ui's `dialog::modalClosedBy`).
 pub const MONEY: &[Component] = &[MoneyPage, platform::ui::dialog::Dialog, platform::ui::stats::Stats];
+/// Add funds (`/account/desk/money/add`), drawn with the money page's stylesheet, and its payment's page
+/// with the payment page's, Stripe's step and the Stripe.js loader it imports.
+pub const ADD_FUNDS: &[Component] =
+    &[MoneyPage, PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT];
+/// Withdraw to card (`/account/desk/money/withdraw`), drawn with the money page's stylesheet.
+pub const WITHDRAW: &[Component] = &[MoneyPage];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
 pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.

@@ -18,6 +18,7 @@ import {
   listNegativeBalanceAccounts,
   listNegativeBalanceCollectionsCandidates,
   listPendingCreditEntriesMaturedBy,
+  hasLedgerEntry,
   listWalletEntries,
   type SettlementLedgerEntryRow,
   type SettlementOpenPrepaidItems,
@@ -39,6 +40,7 @@ import {
   decideWallet,
   evolveWallet,
   initialWalletState,
+  prepaidFundingLedgerEntryId,
   walletSpendableBalanceAmount,
   type ChargeSpendHoldCommand,
   type CommitPrepaidRefundCommand,
@@ -76,8 +78,10 @@ import {
   type WalletPrepaidRefundReservation,
 } from "../domain/prepaid";
 import { isPrepaidBalanceEnabled, PREPAID_BALANCE_OFF_MESSAGE } from "./prepaid-balance-setting";
+import type { WalletPrepaidFundingLots } from "./prepaid-funding-candidates";
 import {
   SettlementDomainError,
+  addMoney,
   compareMoney,
   normalizeCurrencyCode,
   normalizeLedgerEntryDirection,
@@ -371,6 +375,10 @@ export type WalletServices = Readonly<{
    * stream, for an operator looking at one account.
    */
   getPrepaidBalance: (accountId: AccountId) => Promise<WalletPrepaidBalanceDetail>;
+  /** The same read with the wallet version it was made at, for a reader that needs every lot. */
+  getPrepaidFundingLots: (accountId: AccountId) => Promise<WalletPrepaidFundingLots>;
+  /** Whether the balance `getWallet` answers already includes this funding. The wallet stream holds it a moment sooner. */
+  isPrepaidFundingShown: (accountId: AccountId, fundingId: string) => Promise<boolean>;
   /** Lists what an operator still has to look at across accounts. See `listOpenPrepaidItems`. */
   listOpenPrepaidItems: (
     params?: Readonly<{
@@ -592,6 +600,39 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       }
     }
     throw new SettlementDomainError("Prepaid balance change did not converge.");
+  }
+
+  async function loadPrepaidFundingLots(accountId: AccountId): Promise<WalletPrepaidFundingLots> {
+    const { state, version } = await repository.load(`settlement.wallet-${accountId}`);
+    const refundable = prepaidRefundableAmount(state);
+    // What a lost dispute left in its lot can be spent and never refunded.
+    const undisputed = state.prepaidLots
+      .filter((lot) => !state.prepaidDisputes.some((dispute) => dispute.fundingId === lot.fundingId))
+      .reduce((total, lot) => addMoney(total, prepaidLotUnreservedAmount(state, lot)), "0.00");
+    return {
+      revision: version,
+      refundableTotalAmount: compareMoney(undisputed, refundable) <= 0 ? undisputed : refundable,
+      detail: {
+        accountId,
+        currencyCode: state.currencyCode,
+        prepaidBalanceAmount: state.prepaidBalanceAmount,
+        lots: state.prepaidLots.map((lot) => {
+          const unreserved = prepaidLotUnreservedAmount(state, lot);
+          const disputed = state.prepaidDisputes.some((dispute) => dispute.fundingId === lot.fundingId);
+          return {
+            ...lot,
+            remainingAmount: prepaidLotRemainingAmount(lot),
+            heldAmount: prepaidLotHeldAmount(state, lot.fundingId),
+            reservedForRefundAmount: prepaidLotReservedAmount(state, lot.fundingId),
+            spendableAmount: hasPendingPrepaidDispute(state, lot.fundingId) ? "0.00" : unreserved,
+            refundableAmount: disputed ? "0.00" : compareMoney(unreserved, refundable) <= 0 ? unreserved : refundable,
+          };
+        }),
+        refundReservations: state.prepaidRefundReservations,
+        disputes: state.prepaidDisputes,
+        refundExceptions: state.prepaidRefundExceptions,
+      },
+    };
   }
 
   /**
@@ -1021,32 +1062,11 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       return walletSpendableBalanceAmount(state);
     },
     async getPrepaidBalance(accountId) {
-      const { state } = await repository.load(`settlement.wallet-${accountId}`);
-      return {
-        accountId,
-        currencyCode: state.currencyCode,
-        prepaidBalanceAmount: state.prepaidBalanceAmount,
-        lots: state.prepaidLots.map((lot) => {
-          const unreserved = prepaidLotUnreservedAmount(state, lot);
-          const disputed = state.prepaidDisputes.some((dispute) => dispute.fundingId === lot.fundingId);
-          return {
-            ...lot,
-            remainingAmount: prepaidLotRemainingAmount(lot),
-            heldAmount: prepaidLotHeldAmount(state, lot.fundingId),
-            reservedForRefundAmount: prepaidLotReservedAmount(state, lot.fundingId),
-            spendableAmount: hasPendingPrepaidDispute(state, lot.fundingId) ? "0.00" : unreserved,
-            refundableAmount: disputed
-              ? "0.00"
-              : compareMoney(unreserved, prepaidRefundableAmount(state)) <= 0
-                ? unreserved
-                : prepaidRefundableAmount(state),
-          };
-        }),
-        refundReservations: state.prepaidRefundReservations,
-        disputes: state.prepaidDisputes,
-        refundExceptions: state.prepaidRefundExceptions,
-      };
+      return (await loadPrepaidFundingLots(accountId)).detail;
     },
+    getPrepaidFundingLots: loadPrepaidFundingLots,
+    isPrepaidFundingShown: (accountId, fundingId) =>
+      hasLedgerEntry(deps.db, { accountId, ledgerEntryId: prepaidFundingLedgerEntryId(fundingId) }),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "settlement-wallet-projection",

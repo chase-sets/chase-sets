@@ -23,6 +23,7 @@ import { module as settlementModule } from "@chase-sets/settlement";
 import {
   applyKeptSettlementWalletFundingFacts,
   createMountedWalletFundingRefundAttentionPort,
+  createSettlementPrepaidBalanceSwitch,
   createSettlementPrepaidRefundAuthority,
 } from "@chase-sets/settlement/server";
 
@@ -152,6 +153,7 @@ describe("wallet-funding-refund-return", () => {
     const processor = scriptedProcessor();
     const payments = paymentsModule.createServices(pools.payments, {
       prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(pools.settlement),
+      prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
       processorGateway: processor.gateway,
       walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: true, paymentsTerms: "not-active" }) },
       checkoutProcessingFeePolicyResolver: {
@@ -243,16 +245,30 @@ describe("wallet-funding-refund-return", () => {
         credited: count("refund-failure-credited"),
       };
     }
+    /** What refunds could ask for now: only money Settlement records as back in its lot. */
+    const refundable = async () => (await settlement.wallets.getPrepaidFundingLots(accountId)).refundableTotalAmount;
     const operation = async (refundId: string) => (await payments.walletFunding.stateFor(fundingId)).refunds[refundId]!;
-    return { processor, payments, settlement, fundingRefunds, deliver, reported, refund, wallet, operation };
+    return {
+      processor,
+      payments,
+      settlement,
+      fundingRefunds,
+      deliver,
+      reported,
+      refund,
+      wallet,
+      refundable,
+      operation,
+    };
   }
 
   it("holds, releases and credits a funding refund once across Payments and Settlement", async () => {
     const h = compose();
-    const { quote } = await h.payments.walletFunding.create(
+    const quoted = await h.payments.walletFunding.create(
       { fundingId, accountId, requestedAmount: "10.00", currencyCode: "usd", paymentMethodCategory: "card" },
       context,
     );
+    if (quoted.outcome !== "quoted") throw new Error(`expected a quote, got ${quoted.outcome}`);
     const created = await h.payments.walletFunding.create(
       {
         fundingId,
@@ -260,7 +276,7 @@ describe("wallet-funding-refund-return", () => {
         requestedAmount: "10.00",
         currencyCode: "usd",
         paymentMethodCategory: "card",
-        quoteFingerprint: quote.quote_fingerprint,
+        quoteFingerprint: quoted.quote.quote_fingerprint,
       },
       context,
     );
@@ -288,7 +304,7 @@ describe("wallet-funding-refund-return", () => {
     // The money stays reserved in Settlement and the matter waits for an operator.
     const elsewhere = {
       processorRefundReference: "re_synthetic_elsewhere",
-      amount: quote.processor_amount,
+      amount: quoted.quote.processor_amount,
       currencyCode: "usd",
       status: "succeeded",
     };
@@ -297,11 +313,12 @@ describe("wallet-funding-refund-return", () => {
     expect(await h.refund("wfr_synthetic_refused", "4.00")).toMatchObject({
       status: "unknown",
       exception: "create-rejected-unknown-live-refund",
-      otherRefunds: { foreignRefunds: [elsewhere], liveRefundTotal: quote.processor_amount },
+      otherRefunds: { foreignRefunds: [elsewhere], liveRefundTotal: quoted.quote.processor_amount },
     });
     await h.deliver();
     const held = { ...untouched, balance: "10.00", reservedForRefund: "4.00" };
     expect(await h.wallet()).toEqual({ ...held, reservations: { wfr_synthetic_refused: "active" } });
+    expect(await h.refundable()).toBe("6.00");
     // Settlement's operator read shows it, with the other refund's id, amount, currency and status.
     const waiting = {
       kind: "waiting",
@@ -310,7 +327,7 @@ describe("wallet-funding-refund-return", () => {
       refundId: "wfr_synthetic_refused",
       reason: "create-rejected-unknown-live-refund",
       foreignRefunds: [elsewhere],
-      liveRefundTotal: quote.processor_amount,
+      liveRefundTotal: quoted.quote.processor_amount,
     };
     expect(await h.fundingRefunds.listAttention({})).toMatchObject({
       total: 1,
@@ -374,6 +391,7 @@ describe("wallet-funding-refund-return", () => {
     expect(await h.refund("wfr_synthetic_paid", "5.00")).toMatchObject({ status: "committed" });
     await h.deliver();
     expect(await h.wallet()).toMatchObject({ balance: "5.00", committed: 1, credited: 0 });
+    expect(await h.refundable()).toBe("5.00");
     await h.reported("wfr_synthetic_paid", "failed");
     await h.deliver();
     await h.deliver(true);
@@ -385,6 +403,7 @@ describe("wallet-funding-refund-return", () => {
       credited: 1,
       reservations: { wfr_synthetic_refused: "released", wfr_synthetic_paid: "credited" },
     });
+    expect(await h.refundable()).toBe("10.00");
 
     // A failure recorded while the setting is off, so Settlement cannot act, and then a report that
     // the refund was paid after all, which the processor confirms.

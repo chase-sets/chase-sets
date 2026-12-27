@@ -219,7 +219,21 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                         </div>
                     }
                     if screen.awaits_buyer() {
-                        <PaymentEntry t={t} screen={screen} total={total.text()} />
+                        <PaymentEntry
+                            t={t}
+                            entry={&Entry {
+                                stripe: payment
+                                    .processor_client_secret
+                                    .as_deref()
+                                    .zip(payment.processor_publishable_key.as_deref()),
+                                redirect: payment.processor_redirect_url.as_deref(),
+                                defaults: screen.defaults.as_ref(),
+                                action: screen.status_action(),
+                                since: &payment.status,
+                                carry: Vec::new(),
+                                charged: charged(t, payment, total.text()),
+                            }}
+                        />
                     }
                     // The claim's options (`guestClaimSection`), read after the write this page was. The
                     // page cannot tell whether Auth can claim the order, so the link promises nothing.
@@ -334,6 +348,35 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
     }
 }
 
+/// What the secure payment step needs, whichever page it is on: a payment's, or a card payment into
+/// the prepaid balance (see `add_funds`).
+pub struct Entry<'a> {
+    /// The client secret and publishable key Stripe's fields are mounted from.
+    pub stripe: Option<(&'a str, &'a str)>,
+    /// The provider's own page, for a payment it hands off by address.
+    pub redirect: Option<&'a str>,
+    /// What Stripe's fields start with; none when they cannot be shown.
+    pub defaults: Option<&'a Defaults>,
+    /// Where the status form asks once Stripe confirms, and the status it asks from.
+    pub action: String,
+    pub since: &'a str,
+    /// The rest of the status part's query.
+    pub carry: Vec<(&'static str, &'a str)>,
+    /// What Confirm payment charges, with its name, for the bar beside the button.
+    pub charged: (&'static str, String),
+}
+
+/// With wallet balance in the payment, Confirm payment charges the card or bank account only its
+/// part, so the bar beside the button says that amount and not the whole payment's.
+fn charged(t: PaymentMsg, payment: &AccountPayment, total: &str) -> (&'static str, String) {
+    if !some(&payment.balance_credit_amount) || !some(&payment.processor_amount) {
+        return (t.total(), total.to_owned());
+    }
+    let bank = payment.payment_method_category.as_deref() == Some("bank-account");
+    let method = if bank { t.bank_account() } else { t.card() };
+    (method, money(t, &payment.processor_amount, &payment.currency_code))
+}
+
 /// The secure payment step (or the provider's own page, by address):
 /// Stripe's fields, mounted by the script, Confirm payment (off until they are ready), and on a
 /// phone the bar with the total and Confirm payment. Once Stripe confirms, the script sends the
@@ -341,21 +384,10 @@ fn Summary<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
 /// part and draws its answer: a script may not draw markup from a string, since pages require
 /// Trusted Types.
 #[component(css = PaymentPage, js)]
-pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str) -> impl Render {
-    let payment = &screen.payment;
-    let stripe = payment.processor_client_secret.as_deref().zip(payment.processor_publishable_key.as_deref());
+pub fn PaymentEntry<'a>(t: PaymentMsg, entry: &'a Entry<'a>) -> impl Render {
     let (fields, skeleton, error, error_text, processing, status, until) = refs();
     let parts = js::Parts { fields, skeleton, error, error_text, processing, status, until };
-    let status_action = screen.status_action();
     let w = Watch::FIELDS;
-    // With wallet balance in the payment, Confirm payment charges the card or bank account only its
-    // part, so the bar beside the button says that amount and not the whole payment's.
-    let (bar_label, bar_amount) = if some(&payment.balance_credit_amount) && some(&payment.processor_amount) {
-        let method = if payment.payment_method_category.as_deref() == Some("bank-account") { t.bank_account() } else { t.card() };
-        (method, money(t, &payment.processor_amount, &payment.currency_code))
-    } else {
-        (t.total(), total.to_owned())
-    };
     html! {
         <section
             class={(Section, Entry, Surface { elevation: Elevation::Elevated })}
@@ -364,11 +396,11 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
             data-surface-role="payment-entry"
         >
             <h2 id="payment-entry-title" class={PartTitle {}}>{t.payment_details()}</h2>
-            match stripe {
+            match entry.stripe {
                 Some((secret, key)) => {
                     <div class={Body}>
                         <p>{t.payment_is_ready_enter_your_payment()}</p>
-                        if let Some(defaults) = &screen.defaults {
+                        if let Some(defaults) = entry.defaults {
                             <div class={(Provider, StripePaper {})} data-theme="light" aria-busy="true">
                                 <div ref={skeleton} class={Skeleton} aria-hidden="true"></div>
                                 <div
@@ -386,9 +418,12 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                                 <p class={Strong}>{t.payment_in_progress()}</p>
                                 <p>{t.the_payment_is_being_updated_by()}</p>
                             </div>
-                            <form ref={status} method="get" action={&status_action} data-patch hidden>
-                                <input type="hidden" name={w.since} value={&payment.status}>
+                            <form ref={status} method="get" action={&entry.action} data-patch hidden>
+                                <input type="hidden" name={w.since} value={entry.since}>
                                 <input type="hidden" ref={until} name={w.until} value="">
+                                for (name, value) in &entry.carry {
+                                    <input type="hidden" name={*name} value={*value}>
+                                }
                             </form>
                             // A phone has the bar's button, so this one is drawn from 48rem only.
                             <button
@@ -402,8 +437,8 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                             </button>
                             <div class={Bar} role="group" aria-label={t.payment_actions()}>
                                 <p class={BarTotal}>
-                                    <span class={Muted}>{bar_label}</span>
-                                    <span class={Strong}><NumericValue value={&bar_amount} /></span>
+                                    <span class={Muted}>{entry.charged.0}</span>
+                                    <span class={Strong}><NumericValue value={&entry.charged.1} /></span>
                                 </p>
                                 <button
                                     type="button"
@@ -424,10 +459,10 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                     </div>
                 }
                 None => {
-                    if let Some(redirect) = &payment.processor_redirect_url {
+                    if let Some(redirect) = entry.redirect {
                         <div class={Body}>
                             <p>{t.payment_is_ready_continue_to_the()}</p>
-                            <p><a class={(primary(), Wide)} href={redirect.as_str()}>{t.continue_to_secure_checkout()}</a></p>
+                            <p><a class={(primary(), Wide)} href={redirect}>{t.continue_to_secure_checkout()}</a></p>
                         </div>
                     } else {
                         <p class={Muted}>{t.secure_payment_confirmation_is_not_configured()}</p>
@@ -540,6 +575,7 @@ pub fn PaymentWatch<'a>(again: Option<&'a WatchRoute<'a>>) -> impl Patch {
         match again {
             Some(WatchRoute::Account(from)) => { {read.from(from)} }
             Some(WatchRoute::Guest(from)) => { {read.from(from)} }
+            Some(WatchRoute::Funds(from)) => { {read.from(from)} }
             None => {}
         }
     }
