@@ -28,6 +28,7 @@ import {
 import type { InventoryHostPorts, InventoryServices } from "./support/runtime-support/services";
 import { buildInventoryApi } from "./api";
 import { reserveOrderInventoryRequest } from "./features/reservations/api/order-reservation-workflow";
+import { buildOrderDispatchWorkflowHandlers } from "./features/holds/api/order-dispatch-workflow";
 import { withInventorySystemHoldReleaseAuthority } from "./features/holds/api/runtime";
 import {
   inventoryMutationAttemptFromSource,
@@ -101,6 +102,7 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
         "catalog.inventory-catalog-item-projection": () => buildInventoryCatalogItemProjectionHandlers(services.db),
         "marketplace.inventory-turnaround-publication-projection": () =>
           buildInventoryTurnaroundPublicationHandlers(services.db),
+        "fulfillment.inventory-order-dispatch-workflow": () => buildOrderDispatchWorkflowHandlers(services),
         "ordering.inventory-order-reservation-workflow": () => ({
           "ordering.order.created": async (event: Parameters<BcEventSubscriptionHandler>[0]) => {
             const data = event.data as OrderingOrderCreatedPayload;

@@ -168,6 +168,10 @@ single stock reduction paired with an order Hold's terminal consumption. The
 consumed Hold ledger row is an audit detail with a null quantity delta; the
 paired Inventory Item adjustment is the only quantity-bearing movement.
 
+Inventory consumes an order's Holds when its shipment is dispatched, or delivered or
+returned without a recorded dispatch: Total Quantity falls by the shipped units and
+Available Quantity stays the same.
+
 ## Hold Source Lookup
 
 A **Hold Source Lookup** is the reverse, exact-tenant query from an Ordering order id to the Hold streams whose Hold Source Reference carries it.

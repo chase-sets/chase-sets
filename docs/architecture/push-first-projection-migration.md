@@ -140,6 +140,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `inventory:inventory-hold-projection` | Inventory | **inventory** | push-enabled | 1/1 |
 | `inventory:inventory-item-ledger-projection` | Inventory | **inventory** | push-enabled | 1/1 |
 | `inventory:inventory-item-projection` | Inventory | **inventory** | push-enabled | 1/1 |
+| `inventory:inventory-order-dispatch-workflow` | Inventory | fulfillment | push-eligible | 0/1 |
 | `inventory:inventory-order-reservation-workflow` | Inventory | **ordering** | push-enabled | 1/1 |
 | `inventory:inventory-reservation-projection` | Inventory | **inventory** | push-enabled | 1/1 |
 | `inventory:inventory-recovered-item-projection` | Inventory | **inventory** | push-enabled | 1/1 |

@@ -30,6 +30,7 @@ import {
 type ReadStreamCall = Readonly<{ streamId: string; fromVersion: number; limit: number }>;
 
 const readStreamCallsByPool = vi.hoisted(() => new Map<object, ReadStreamCall[]>());
+const transactionStreamReads = vi.hoisted((): { client: object; input: ReadStreamCall }[] => []);
 const ignoreReadStreamLimitByPool = vi.hoisted(() => new Set<object>());
 const afterReadAllByPool = vi.hoisted(() => new Map<object, () => Promise<void>>());
 const alterHistoryByPool = vi.hoisted(
@@ -93,6 +94,10 @@ vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => {
             ignoreReadStreamLimitByPool.has(options.pool) ? { ...input, limit: Number.MAX_SAFE_INTEGER } : input,
           );
           return alterHistoryByPool.get(options.pool)?.(events) ?? events;
+        },
+        readStreamInTransaction: async (client: object, input: ReadStreamCall) => {
+          transactionStreamReads.push({ client, input: { ...input } });
+          return store.readStream(input);
         },
       };
     },
@@ -186,6 +191,7 @@ describe("bounded context subscription runner", () => {
   beforeEach(() => {
     resetMockPoolState();
     readStreamCallsByPool.clear();
+    transactionStreamReads.length = 0;
     ignoreReadStreamLimitByPool.clear();
     afterReadAllByPool.clear();
     alterHistoryByPool.clear();
@@ -374,6 +380,45 @@ describe("bounded context subscription runner", () => {
 
     expect(answers).toEqual([true]);
     expect(checks).toEqual(["transaction client"]);
+  });
+
+  it("reads a source prefix on the open transaction when both contexts share one pool", async () => {
+    const sharedPool = createMockPool();
+    const stream = "ordering.order-anchor";
+    const type = "ordering.order-group.formed";
+    sourceEventsByPool.set(
+      sharedPool,
+      Array.from({ length: 502 }, (_, index) =>
+        createStoredEvent(String(index + 1), index === 500 ? type : "ordering.private", { at: index + 1 }, stream),
+      ),
+    );
+    const transactionClients: unknown[] = [];
+    const histories: unknown[] = [];
+    const runner = createSubscriptionRunner("fulfillment", sharedPool as never, sharedPool as never, {
+      subscriptionName: "admission",
+      sourceContextName: "ordering",
+      projectionName: "admission",
+      subscriptionVersion: 1,
+      eventTypes: [type],
+      streamPrefixes: ["ordering.order-"],
+      handlers: {
+        [type]: async (_event, context) => {
+          transactionClients.push(context!.db);
+          histories.push((await context!.readSourceStreamHistory!()).map((event) => event.data));
+        },
+      },
+    });
+
+    await runner.runOnce();
+
+    expect(histories).toEqual([[{ at: 501 }]]);
+    // A second checkout here would wait for the backend this transaction already holds.
+    expect(readStreamCallsByPool.get(sharedPool)).toBeUndefined();
+    expect(transactionStreamReads.map(({ input }) => input)).toEqual([
+      { streamId: stream, fromVersion: 1, limit: 500 },
+      { streamId: stream, fromVersion: 501, limit: 1 },
+    ]);
+    expect(transactionStreamReads.every(({ client }) => client === transactionClients[0])).toBe(true);
   });
 
   it.each([
@@ -3516,7 +3561,7 @@ const SUBSCRIPTIONS_PATH = "infrastructure/bounded-context-runtime/subscriptions
 const PAGER_CONTRACT_TEST_PATH = "infrastructure/bounded-context-runtime/subscription-runner.test.ts";
 const PAGER_SITE_ID = "infrastructure/bounded-context-runtime/subscriptions.ts#readStream#2";
 const PAGER_CONTRACT_POINTER = `@stream-read-contract ${PAGER_CONTRACT_TEST_PATH}`;
-const PAGER_BASELINE_SHA256 = "491be6f8d3986374b105acd73ede9d4b7aa90041f095b803aab8bcb6451ae64d";
+const PAGER_BASELINE_SHA256 = "8420513f9a5fa3f93dc2fb34c34f96332f6731b693f0727eb8a3e87be07f49e1";
 const BLOCKED_STREAM_ID = "catalog.item-cat_pager_acceptance";
 const BLOCKED_STREAM_PROJECTION_NAME = "pager-acceptance-projection";
 const BLOCKED_STREAM_PROJECTION_KEY = `${BLOCKED_STREAM_PROJECTION_NAME}:catalog:v1`;

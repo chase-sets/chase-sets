@@ -1020,8 +1020,9 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // Inventory's client keeps only the three calls Checkout makes: thirteen other methods left it, and its storage
     // locations client went with its three (sixteen retained callers).
     // A checkout confirm looks up the holds an earlier confirm placed and never recorded (retained reader).
+    // A shipped order takes its units out of stock (retained hold reader).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      121, 108, 13,
+      122, 109, 13,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);
