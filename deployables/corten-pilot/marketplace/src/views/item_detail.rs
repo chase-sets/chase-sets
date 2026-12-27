@@ -2170,7 +2170,7 @@ fn Quantity<'a>(t: ItemMsg, id: &'a str, value: &'a str) -> impl Render {
 /// Add to List (marketplace's `AddToSavedListControl`), above the market's side, for the product
 /// chosen. An account's button opens the dialog the page drew (`command="show-modal"`, no
 /// script); a guest's posts the product, which goes to registration. After Add Product the page
-/// says where the product went, with the list in the account's collection.
+/// says which list the product went to.
 #[component(css = ItemDetail)]
 fn SaveToList<'a>(
     t: ItemMsg,
@@ -2236,7 +2236,6 @@ fn SaveToList<'a>(
                 } else {
                     <p>{t.saved_success_added(&saved.quantity)}</p>
                 }
-                <p><a class={outline()} href={&saved.collection}>{t.saved_view_collection()}</a></p>
             </div>
         }
     }

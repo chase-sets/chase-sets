@@ -664,6 +664,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 actor(&["orders.view", "listings.view", "channels.view"])
             }
             "looker" => actor(&["orders.view"]),
+            "buys_and_sells" => actor(&["accounts.view", "orders.view", "listings.view"]),
+            "only_buys" => actor(&["accounts.view", "orders.view"]),
             // Buyers who may open the order an accepted offer became, which Ordering names
             // (`offer_buyer`), does not have yet (`offer_buyer_early`) or cannot say (`offer_buyer_dark`).
             "offer_buyer" | "offer_buyer_early" | "offer_buyer_dark" => {
@@ -5948,6 +5950,25 @@ async fn the_nav_draws_the_carts_count_for_a_member_a_guest_cart_or_none() {
     assert_eq!(guest_cart_reads(&pilot).len(), reads, "nothing read without a guest cart");
 }
 
+/// The phone's bar holds five entries, and a seller has six: Purchases gives way, and is the first
+/// entry of the Account menu instead. Someone who only buys has it in the bar, once.
+#[tokio::test]
+async fn a_sellers_purchases_are_in_the_phones_account_menu_when_the_bar_has_no_room() {
+    let pilot = Pilot::new().await;
+    for (session, in_menu) in [("buys_and_sells", true), ("only_buys", false)] {
+        let (status, _, html) = pilot.send(get("/search", Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{session}: {html}");
+        let phone = html.split_once("</main>").unwrap().1.split_once("</nav>").unwrap().0;
+        assert_eq!(phone.matches(r#"href="/account/purchases""#).count(), 1, "{session}: {phone}");
+        let menu = phone.split("<details").find(|group| group.contains(r#"href="/account""#)).expect("the Account menu");
+        let menu = menu.split_once("</details>").unwrap().0;
+        assert_eq!(menu.contains(r#"href="/account/purchases""#), in_menu, "{session}: {menu}");
+        if in_menu {
+            assert!(menu.find("Purchases") < menu.find(r#"href="/account""#), "it leads the menu: {menu}");
+        }
+    }
+}
+
 /// A cart that cannot be read is no reason to lose the page: the shell draws no count.
 #[tokio::test]
 async fn a_page_draws_without_a_count_when_the_cart_cannot_be_read() {
@@ -8328,18 +8349,8 @@ async fn add_product_adds_to_a_new_or_a_recent_list_and_the_page_says_where_it_w
     assert_eq!(q["saved_list"], posted("new_list"));
     // The page after it reads the lists with the write's receipt, so the new list is there.
     let (_, _, html) = pilot.send(get(to, Some("watcher"))).await;
-    assert!(
-        text(&html)
-            .contains("Added to Chase cards The exact Product was added with a Tracked Quantity of 2. View in My Collection"),
-        "{html}"
-    );
-    assert!(
-        html.contains(&format!(
-            r#"href="http://localhost:7753/account/collection?section=lists&amp;list={}&amp;afterWrite=%7B"#,
-            posted("new_list")
-        )),
-        "{html}"
-    );
+    assert!(text(&html).contains("Added to Chase cards The exact Product was added with a Tracked Quantity of 2."), "{html}");
+    assert!(!html.contains("/account/collection"), "no page shows the list yet: {html}");
     let reads: Vec<Call> = saved_list_calls(&pilot).into_iter().filter(|c| c.path == RECENT_SAVED_LISTS).collect();
     let last = &reads[reads.len() - 2..];
     assert_eq!(waits_for(&last[0].headers), None, "first without the receipt: {reads:?}");
@@ -13965,8 +13976,8 @@ async fn a_marketplace_name_identity_refuses_says_how_to_fix_it_and_keeps_the_dr
     assert!(shown.contains("Your Marketplace name is public. Follow the Community Guidelines."), "{shown}");
     assert!(
         html.contains(
-            r#"href="http://localhost:7753/help/buying/community-guidelines-and-enforcement">Community Guidelines</a>"#
-        ) && html.contains(r#"href="http://localhost:7753/contact">Contact support</a>"#),
+            r#"href="http://localhost:7754/help/buying/community-guidelines-and-enforcement">Community Guidelines</a>"#
+        ) && html.contains(r#"href="http://localhost:7754/contact">Contact support</a>"#),
         "{html}"
     );
     assert!(!shown.contains("Your draft is still here"), "nothing was refused: {shown}");
@@ -25226,7 +25237,7 @@ async fn the_consent_history_lists_the_users_consents_and_offers_withdraw_on_a_c
     );
     assert!(shown.contains("Beta Terms Replaced Agreed on Oct 1, 2026"), "a policy the page does not know: {shown}");
     assert!(!shown.contains("Version 1.0"), "a version that means nothing to the reader is left out: {shown}");
-    assert!(html.contains(r#"href="http://localhost:7753/terms">Read the current policy</a>"#), "{html}");
+    assert!(html.contains(r#"href="http://localhost:7754/terms">Read the current policy</a>"#), "{html}");
     assert!(html.contains(r#"commandfor="withdraw-consent-dialog-cns_terms""#), "{html}");
     assert!(html.contains(r#"commandfor="withdraw-consent-dialog-cns_seller""#), "{html}");
     assert!(
@@ -27570,7 +27581,7 @@ async fn a_review_page_offers_the_reply_only_to_the_account_reviewed_and_links_i
     assert!(html.contains(r#"href="/account/reviews/received?role=seller""#), "back to where it was received: {html}");
     assert!(html.contains("Respond to this review") && html.contains(r#"<textarea id="reply-feedback""#), "{html}");
     assert!(html.contains(r#"name="intent" value="reply""#) && html.contains(r#"name="intent" value="report-review""#), "{html}");
-    assert!(html.contains("Community guidelines") && html.contains(r#"href="http://localhost:7753/contact""#), "{html}");
+    assert!(html.contains("Community guidelines") && html.contains(r#"href="http://localhost:7754/contact""#), "{html}");
 
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_mine"), Some("review_buyer"))).await;
     assert_eq!(hrefs(&html, "View order"), ["/account/purchases/ord_rev_mine"], "the buyer's order is a purchase: {html}");

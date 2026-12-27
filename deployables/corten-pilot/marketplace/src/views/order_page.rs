@@ -33,7 +33,7 @@ use platform::{
 };
 
 use super::{
-    marketplace,
+    on_public,
     pager::Pager,
     place_lines::{country_name, written},
     product_options::options,
@@ -446,10 +446,6 @@ fn payment_href(id: &str) -> String {
     crate::app::url::BuyerPayment { id, place: Default::default() }.href()
 }
 
-fn market_href(path: &str) -> String {
-    marketplace(path).map(|u| u.to_string()).unwrap_or_default()
-}
-
 fn cents(amount: &str) -> i64 {
     platform::money::cents(amount).unwrap_or(0)
 }
@@ -569,7 +565,7 @@ fn OrderView<'a>(
                     <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-protection">
                         <h2 id="order-protection" class={PartTitle {}}>{t.detail_buyer_protection()}</h2>
                         <p class={Muted}>{p.order_protection()}</p>
-                        <p><a href={&market_href("/help/buying/order-protection")}>{t.detail_protection_terms_link()}</a></p>
+                        <p><a href={&on_public("/help/buying/order-protection")}>{t.detail_protection_terms_link()}</a></p>
                     </section>
                 }
             </div>
@@ -1010,7 +1006,7 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
                         {p.order_payout_pending()}" "
                         <a href={crate::app::url::Money::default()}>{p.order_payout_money()}</a>
                         " \u{b7} "
-                        <a href={&market_href("/help/selling/getting-paid")}>{p.order_payout_how()}</a>
+                        <a href={&on_public("/help/selling/getting-paid")}>{p.order_payout_how()}</a>
                     </p>
                 }
             }

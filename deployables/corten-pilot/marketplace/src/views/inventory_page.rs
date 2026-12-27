@@ -114,6 +114,9 @@ pub fn InventoryPage<'a>(
                         {t.list_create_inventory_item()}
                     </a>
                 }
+                if may_add {
+                    <a class={outline()} href={url::Imports::default()}>{p.inventory_import()}</a>
+                }
                 <a class={outline()} href={url::Locations::default()}>{t.list_manage_locations()}</a>
                 <a class={outline()} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
             </div>

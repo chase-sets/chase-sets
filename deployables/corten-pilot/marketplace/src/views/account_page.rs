@@ -15,7 +15,7 @@ use platform::{
 };
 
 use super::{
-    on_marketplace,
+    on_public,
     pager::Pager,
     product_options::options_text,
     review_card::{
@@ -117,8 +117,8 @@ pub fn AccountPage<'a>(t: AccountMsg, reviews: ReviewsMsg, p: Pilot, clock: Cloc
                     <Head t={t} p={p} clock={clock} account={account} name={name} />
                     <Chips t={t} screen={screen} />
                     <div class={Notes}>
-                        <a href={&on_marketplace("/help/buying/order-protection")}>{p.account_protected()}</a>
-                        <a class={Aside} href={&on_marketplace("/contact")}>{p.account_report()}</a>
+                        <a href={&on_public("/help/buying/order-protection")}>{p.account_protected()}</a>
+                        <a class={Aside} href={&on_public("/contact")}>{p.account_report()}</a>
                     </div>
                 </section>
                 <Listings t={t} p={p} screen={screen} />

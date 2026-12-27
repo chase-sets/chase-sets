@@ -24,7 +24,7 @@ use crate::{
     app::url,
     payment_start::{ACCEPT_TERMS, StartForm, StartPlace, StartScreen, amount},
     text::{PaymentStartMsg, Pilot},
-    views::on_marketplace,
+    views::on_public,
 };
 
 /// The form, which the phone's bar submits too.
@@ -155,7 +155,7 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                     <p>{t.wallet_catching_up()}</p>
                 }
                 <div class={Actions}>
-                    <a class={outline()} href={on_marketplace("/terms")}>{t.terms_review()}</a>
+                    <a class={outline()} href={on_public("/terms")}>{t.terms_review()}</a>
                     if screen.pending {
                         <a class={outline()} href={&refresh}>{t.wallet_refresh()}</a>
                     } else {
