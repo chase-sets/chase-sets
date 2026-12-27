@@ -434,7 +434,9 @@ describe("Corten paint drift guard", () => {
         "deployables/corten-pilot/platform/src/ui/missing_picture.css": ".missing-picture { border: 1px dashed red; }",
       }),
     ).toEqual([]);
-    expect(checkDashedBorders({ [page]: ".row {\n  gap: 0;\n}\n.drop,\n.empty {\n  border-block: 1px dashed red;\n}" })).toEqual([
+    expect(
+      checkDashedBorders({ [page]: ".row {\n  gap: 0;\n}\n.drop,\n.empty {\n  border-block: 1px dashed red;\n}" }),
+    ).toEqual([
       `${page}:4: say that a list is empty with platform::ui::empty_state::EmptyState, not a dashed box.`,
     ]);
   });

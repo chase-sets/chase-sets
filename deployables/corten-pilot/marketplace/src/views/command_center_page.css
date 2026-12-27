@@ -163,4 +163,3 @@
 .status:has(> form:only-child) {
   display: none;
 }
-
