@@ -164,8 +164,8 @@
 }
 .facts > div {
   display: grid;
-  gap: var(--space-1);
-  grid-template-columns: minmax(7rem, auto) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  grid-template-columns: 9rem minmax(0, 1fr);
 }
 .facts dt {
   color: var(--color-text-secondary);

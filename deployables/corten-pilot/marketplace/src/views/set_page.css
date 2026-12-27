@@ -11,8 +11,7 @@
   justify-items: start;
   min-width: 0;
 }
-.facts,
-.muted {
+.facts {
   margin: 0;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;

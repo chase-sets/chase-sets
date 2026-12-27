@@ -11,10 +11,6 @@
   font-weight: 400;
   color: var(--color-text-secondary);
 }
-.strong {
-  margin: 0;
-  font-weight: 600;
-}
 .card {
   display: grid;
   gap: var(--space-3);
