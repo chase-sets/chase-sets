@@ -10,7 +10,13 @@ use chase_sets_discovery_voyage::{self as voyage, Voyage};
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_google_merchant::{self as merchant, Approval, Merchant};
 use chase_sets_object_storage::{Bucket, Settings as BucketSettings};
-use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
+use chase_sets_projection_runner::{
+    Replay,
+    postgres::{
+        Endpoints as SharedEndpoints,
+        idle::{Reader, Watched},
+    },
+};
 use chase_sets_ses_email::{Ses, Settings};
 use chase_sets_stripe::Stripe;
 use chase_sets_support_evidence_cleanup_runner::{Binding, Scope};
@@ -91,6 +97,22 @@ pub struct Scheduled {
     pub recipients: Option<Vec<String>>,
 }
 
+/// The idle check's private socket, and how it reaches each context the hosted groups
+/// read or write: through the context's pooler. They come together. It is not a
+/// projection, so nothing here decides what a pass does.
+pub struct Idle {
+    pub socket: String,
+    pooled: Vec<(&'static str, Pooled)>,
+}
+
+/// A context's address at its pooler, which knows the database by the pool's name. The
+/// role and the database behind it are those of the context's own binding.
+struct Pooled {
+    url: String,
+    server: String,
+    pool: String,
+}
+
 pub struct Config {
     pub socket: String,
     pub search: Option<Search>,
@@ -98,6 +120,7 @@ pub struct Config {
     pub shared: Vec<Shared>,
     pub multi: Vec<Multi>,
     pub jobs: Vec<Scheduled>,
+    pub idle: Option<Idle>,
     /// The account the jobs that ask Stripe use: present exactly with one of them.
     pub stripe: Option<Stripe>,
     /// The account the jobs that ask EasyPost use: present exactly with one of them.
@@ -214,11 +237,52 @@ fn socket_path(socket: &str) -> bool {
     })
 }
 
+/// The environment variable that carries a context's pooled address.
+fn pooled_variable(context: &str) -> String {
+    let name = context.to_ascii_uppercase().replace('-', "_");
+    format!("DISCOVERY_CATEGORY_{name}_POOLED_URL")
+}
+
 fn identifier(s: &str) -> bool {
     (1..=63).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && !s.starts_with("pg_")
+}
+
+/// A pool's name, which unlike a database's may have hyphens.
+fn pool_name(s: &str) -> bool {
+    (1..=63).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+/// The contract of every subscription the host serves passes for.
+fn replays<'a>(
+    search: &'a Option<Search>,
+    picker: &'a Option<Picker>,
+    shared: &'a [Shared],
+    multi: &'a [Multi],
+) -> impl Iterator<Item = &'static Replay> + 'a {
+    [&chase_sets_discovery_category_runner::REPLAY]
+        .into_iter()
+        .chain(
+            search
+                .iter()
+                .map(|_| &chase_sets_discovery_search_runner::REPLAY),
+        )
+        .chain(
+            picker
+                .iter()
+                .map(|_| &chase_sets_discovery_saved_list_picker_runner::REPLAY),
+        )
+        .chain(shared.iter().map(|s| s.group.replay))
+        .chain(
+            multi
+                .iter()
+                .flat_map(|m| m.group.members)
+                .map(|member| member.replay),
+        )
 }
 
 /// The address of a stand-in for a service, which may only be on this machine: what goes to
@@ -587,6 +651,7 @@ impl Config {
             }
             _ => return None,
         };
+        let idle_socket = get("DISCOVERY_IDLE_SOCKET");
         // Every further socket is a private endpoint of its own.
         let sockets: Vec<&str> = search
             .iter()
@@ -595,6 +660,7 @@ impl Config {
             .chain(shared.iter().map(|s| s.socket.as_str()))
             .chain(multi.iter().map(|m| m.socket.as_str()))
             .chain(jobs.iter().map(|j| j.socket.as_str()))
+            .chain(idle_socket.as_deref())
             .collect();
         for (i, path) in sockets.iter().enumerate() {
             if !socket_path(path) || *path == socket || sockets[..i].contains(path) {
@@ -643,13 +709,54 @@ impl Config {
                 return None;
             }
         }
+        // With the idle check, each context a hosted group reads or writes comes with its
+        // pooled address, and no other does.
+        let mut pooled = Vec::new();
+        let bound = [("catalog", &targets[0]), ("discovery", &targets[1])]
+            .into_iter()
+            .chain(contexts.iter().map(|(name, target)| (*name, target)));
+        let mut unread = vec!["control"];
+        for (context, target) in bound {
+            let read = replays(&search, &picker, &shared, &multi)
+                .any(|replay| [replay.source, replay.target].contains(&context));
+            if idle_socket.is_none() || !read {
+                unread.push(context);
+                continue;
+            }
+            let url = get(&pooled_variable(context))?;
+            let parsed = Url::parse(&url).ok()?;
+            let pool = parsed.path().strip_prefix('/')?.to_owned();
+            if !pool_name(&pool)
+                || !matches!(parsed.scheme(), "postgresql" | "postgres")
+                || parsed.username() != target.role
+                || parsed.password()?.is_empty()
+            {
+                return None;
+            }
+            let server = format!("{}:{}", parsed.host_str()?, parsed.port().unwrap_or(5432));
+            pooled.push((context, Pooled { url, server, pool }));
+        }
+        unread.extend(
+            optional_contexts()?
+                .into_iter()
+                .filter(|context| !contexts.iter().any(|(name, _)| name == context)),
+        );
+        if unread
+            .iter()
+            .any(|context| get(&pooled_variable(context)).is_some())
+        {
+            return None;
+        }
+        pooled.sort_by_key(|(context, _)| *context);
+        let idle = idle_socket.map(|socket| Idle { socket, pooled });
         // The parity marker selects the category fixture's database only.
         if comment.is_some()
             && (search.is_some()
                 || picker.is_some()
                 || !shared.is_empty()
                 || !multi.is_empty()
-                || !jobs.is_empty())
+                || !jobs.is_empty()
+                || idle.is_some())
         {
             return None;
         }
@@ -660,6 +767,7 @@ impl Config {
             shared,
             multi,
             jobs,
+            idle,
             stripe,
             easypost,
             voyage,
@@ -845,6 +953,42 @@ impl Config {
                 .endpoint(comment),
             control: control.endpoint(comment),
         })
+    }
+
+    /// The idle check's attested binding: each context it reads, in name order, as the
+    /// database, schema and role of its passes, and the pooler and pool it is read
+    /// through.
+    pub fn idle_binding(&self) -> Option<String> {
+        let named = self.idle.as_ref()?.pooled.iter().map(|(name, pooled)| {
+            let t = self.bound(name)?;
+            Some(format!(
+                "{name}={}.{}.{}@{}/{}",
+                t.database, t.schema, t.role, pooled.server, pooled.pool
+            ))
+        });
+        Some(named.collect::<Option<Vec<_>>>()?.join(" "))
+    }
+
+    /// What reads each of those contexts, with the groups that write it.
+    pub fn idle_readers(&self) -> Option<Vec<Reader<'_>>> {
+        let mut readers = Vec::new();
+        for (context, pooled) in &self.idle.as_ref()?.pooled {
+            let mut watched = Watched::default();
+            for replay in replays(&self.search, &self.picker, &self.shared, &self.multi)
+                .filter(|replay| replay.target == *context)
+            {
+                if !watched.projections.contains(&replay.projection) {
+                    watched.projections.push(replay.projection);
+                }
+                watched.checkpoints.push(replay.checkpoint);
+            }
+            let endpoint = Endpoint {
+                url: &pooled.url,
+                ..self.bound(context)?.endpoint(None)
+            };
+            readers.push(Reader::new(context, endpoint, watched)?);
+        }
+        Some(readers)
     }
 
     /// A job's attested binding: its contexts, then the control plane.
