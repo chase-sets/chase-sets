@@ -396,6 +396,35 @@ export function jobHostFingerprint(
   return line;
 }
 
+// A transaction pool's name, which unlike a database's may have hyphens.
+const POOL = /^[a-z0-9_-]{1,63}$/u;
+
+/** Where the host's idle check reads a context: its pooler, and the pool that stands for the database there. */
+export type HostPool = Readonly<{ server: string; pool: string }>;
+
+/**
+ * The exact fingerprint line the idle check's socket must attest: the build, then each
+ * context it reads, in name order, as the database of the context's own binding and the
+ * pool it is read through.
+ */
+export function idleHostFingerprint(
+  input: Readonly<{ build: string; pools: Readonly<Record<string, HostPool>>; databases: HostDatabases }>,
+) {
+  const { build, pools, databases } = input;
+  const contexts = Object.keys(pools).sort();
+  if (!BUILD.test(build) || !contexts.length || !contexts.every((name) => CONTEXT.test(name) && name !== "control"))
+    throw unavailable();
+  const named = contexts.map((name) => {
+    const { server, pool } = pools[name]!;
+    const bound = Object.hasOwn(databases, name) ? databases[name] : undefined;
+    if (!bound || !POOL.test(pool)) throw unavailable();
+    return `${namedDatabase({ ...databases, [name]: { ...bound, server } }, name)}/${pool}`;
+  });
+  const line = ["fingerprint v1", `build=${build}`, "check=idle", ...named].join(" ") + "\n";
+  if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
+  return line;
+}
+
 /**
  * The most cascade refreshes one pass of each projection may commit beyond its
  * events: the runner's chunk budget, which a dispatcher binding repeats.
@@ -791,6 +820,41 @@ export function createJobSocket(path: string | (() => string), job: string): Job
           replyLimit: JOB_REPLY_LIMIT,
         }),
       );
+    },
+  };
+}
+
+/** The native host's idle check, which only reads. */
+export type IdlePort = Readonly<{
+  attest: (signal: AbortSignal) => Promise<string>;
+  /**
+   * What is stored of every group the host serves, as its lines (see restingLines), or
+   * `unread <context>` for a context it could not read. Only while the host still attests
+   * exactly `fingerprint`.
+   */
+  check: (fingerprint: string, signal: AbortSignal) => Promise<readonly string[]>;
+}>;
+
+// The host gives each context 800 ms, all at once. A line has the names of one group or
+// checkpoint, so hundreds of groups take well under the limit.
+const IDLE_REQUEST: HostRequest = Object.freeze({ deadlineMs: 2_500, replyLimit: 262_144 });
+// Whole only with its last line.
+const IDLE_REPLY = /^(?:(?:head|group|member|unread) [\x21-\x7e]+(?: [\x21-\x7e]+)*\n)*end\n$/u;
+
+/** A client for the idle check's socket on the native host. */
+export function createIdleSocket(path: string | (() => string)): IdlePort {
+  const request = hostConnection(path);
+  return {
+    attest: async (signal) => {
+      const frame = await request("fingerprint\n", signal, FINGERPRINT_REQUEST);
+      if (!FINGERPRINT.test(frame)) throw unavailable();
+      return frame;
+    },
+    check: async (fingerprint, signal) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      const frame = await request(`idle.check ${fingerprint}`, signal, IDLE_REQUEST);
+      if (!IDLE_REPLY.test(frame)) throw unavailable();
+      return frame.split("\n").slice(0, -2);
     },
   };
 }

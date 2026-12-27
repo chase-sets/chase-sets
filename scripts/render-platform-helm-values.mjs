@@ -728,6 +728,7 @@ export function buildPlatformHelmValues(options = {}) {
   const {
     schemaVersion: _schemaVersion,
     productionEnvOverrides: _productionEnvOverrides,
+    productionEbayEnv,
     stagingEbayEnv,
     stagingApiEnv,
     stagingComponents: _stagingComponents,
@@ -763,6 +764,13 @@ export function buildPlatformHelmValues(options = {}) {
         ...hostEnv,
       ],
     };
+  }
+  if (options.deploymentEnvironment === "production") {
+    // The API connects real eBay accounts and the worker keeps their access current, so both carry
+    // the consent address and the switch beside the application keys every environment names.
+    for (const name of ["platform-api", "platform-worker"]) {
+      components[name] = { ...components[name], env: [...(components[name].env ?? []), ...productionEbayEnv] };
+    }
   }
   if (options.deploymentEnvironment === "staging") {
     // The API connects eBay test accounts and the worker keeps their access current, so both
@@ -1008,12 +1016,18 @@ const productionHostnameSpread = [
 export function buildPlatformHelmProductionValues(options = {}) {
   const rootDir = path.resolve(options.repoRoot ?? repoRoot);
   const { productionEnvOverrides, productionComponents } = readPlatformRuntimeValues(rootDir);
+  // Helm replaces lists, so the overlay carries each whole env: the API's with production's eBay entries,
+  // and the worker's with those and the native host's.
+  const { components } = buildPlatformHelmValues({ repoRoot: rootDir, deploymentEnvironment: "production" });
+  const productionApi = {
+    env: components["platform-api"].env,
+    envOverrides: productionApiEnvOverrides,
+    // The API's native host only relays here: it answers no context yet.
+    ...nativeApiRelay,
+  };
   const productionWorker = {
     terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
-    // Helm replaces lists, so the overlay carries the whole worker env with the native host's entries.
-    env: buildPlatformHelmValues({ repoRoot: rootDir, deploymentEnvironment: "production" }).components[
-      "platform-worker"
-    ].env,
+    env: components["platform-worker"].env,
   };
 
   return {
@@ -1038,8 +1052,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
           {
             resources: { requests, limits: productionAppComponentLimits },
             topologySpreadConstraints: productionHostnameSpread,
-            // The API's native host only relays here: it answers no context yet.
-            ...(name === "platform-api" ? { envOverrides: productionApiEnvOverrides, ...nativeApiRelay } : {}),
+            ...(name === "platform-api" ? productionApi : {}),
             ...(name === "platform-worker" ? productionWorker : {}),
           },
         ]),

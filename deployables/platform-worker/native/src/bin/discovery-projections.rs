@@ -2,15 +2,16 @@
 //! machine), one per hosted projection: the category projection always, and the
 //! search and Saved List picker projections, each registered shared group (see
 //! projections/shared.rs) and each registered scheduled job (see
-//! projections/jobs.rs) only when the worker configures its socket. One
-//! exact ASCII line followed by EOF per connection; a named pipe cannot
-//! half-close, so there the line ends at its newline. Each socket takes its run
-//! verb (`category.run`, `search.run`, `picker.run`, `<group>.run`), its
-//! recovery verb (`*.recover`), one leased step of its group's reset and replay, its
-//! rebuild verb (`*.rebuild`), an operator's rebuild: the same step, resetting
-//! even a current group, and its retry verb (`*.retry`), an operator's retry of
-//! one blocked stream. A job has only its run verb. Readiness is local admission
-//! after startup verification, not projection freshness.
+//! projections/jobs.rs) only when the worker configures its socket. So is the idle
+//! check, which only reads (see projections/idle.rs). One exact ASCII line followed
+//! by EOF per connection; a named pipe cannot half-close, so there the line ends at
+//! its newline. Each socket takes its run verb (`category.run`, `search.run`,
+//! `picker.run`, `<group>.run`), its recovery verb (`*.recover`), one leased step
+//! of its group's reset and replay, its rebuild verb (`*.rebuild`), an operator's
+//! rebuild: the same step, resetting even a current group, and its retry verb
+//! (`*.retry`), an operator's retry of one blocked stream. A job has only its run
+//! verb, and the idle check only `idle.check`. Readiness is local admission after
+//! startup verification, not projection freshness.
 use chase_sets_discovery_category_runner::postgres::{
     self, Applied, BlockedStreamRetryState, Error, Recovered, Recovery, Request, Retried,
     STREAM_ID_LIMIT, StillBlocked,
@@ -47,6 +48,8 @@ use tokio::{
 
 #[path = "../projections/config.rs"]
 mod config;
+#[path = "../projections/idle.rs"]
+mod idle;
 #[cfg(windows)]
 #[path = "../projections/pipe.rs"]
 mod pipe;
@@ -199,6 +202,19 @@ impl Line for JobPass {
             JobPass::NotDue => "not-due\n".into(),
             JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}\n"),
         }
+    }
+}
+
+/// What the idle check read of each context, then `end`, so that a reply cut short is
+/// never taken for a whole one.
+impl Line for idle::Answer {
+    fn line(self) -> String {
+        let mut reply = String::new();
+        for line in self.0.iter().flatten() {
+            reply.push_str(line);
+            reply.push('\n');
+        }
+        reply + "end\n"
     }
 }
 
@@ -455,6 +471,13 @@ fn job_fingerprint(
         schedule.target,
         schedule.lease(),
     );
+    (build_valid(build) && line.len() <= FINGERPRINT_LIMIT).then_some(line)
+}
+
+/// The idle check's fingerprint: the build and each context it reads, with where and
+/// as whom.
+fn idle_fingerprint(build: &str, binding: &str) -> Option<String> {
+    let line = format!("fingerprint v1 build={build} check=idle {binding}\n");
     (build_valid(build) && line.len() <= FINGERPRINT_LIMIT).then_some(line)
 }
 
@@ -1022,8 +1045,9 @@ where
     })
 }
 
-/// A job's service: its pass alone. A job has no checkpoint to recover from.
-fn job_service<'a, L, F>(
+/// A job's service, or the idle check's: its pass alone. Neither has a checkpoint to
+/// recover from.
+fn job_service<'a, L, A, F>(
     listener: L,
     verb: &'static str,
     attested: Arc<str>,
@@ -1031,7 +1055,8 @@ fn job_service<'a, L, F>(
 ) -> Service<'a>
 where
     L: Accept + 'a,
-    F: Future<Output = Result<Option<Done>, Error>> + 'a,
+    A: Line + 'a,
+    F: Future<Output = Result<Option<A>, Error>> + 'a,
 {
     Box::new(move |stopping, stop| {
         Box::pin(async move {
@@ -1320,6 +1345,16 @@ async fn host() -> Result<(), ()> {
             })
         })
         .collect::<Result<Vec<_>, ()>>()?;
+    let idle_host = match &config.idle {
+        None => None,
+        Some(idle) => {
+            let path = Path::new(&idle.socket);
+            private_endpoint(path)?;
+            let binding = config.idle_binding().ok_or(())?;
+            let attested: Arc<str> = idle_fingerprint(BUILD, &binding).ok_or(())?.into();
+            Some((path, attested, config.idle_readers().ok_or(())?))
+        }
+    };
     tokio::select! {
         biased;
         _ = term.recv() => return Ok(()),
@@ -1379,6 +1414,7 @@ async fn host() -> Result<(), ()> {
     paths.extend(shared_hosts.iter().map(|host| host.path));
     paths.extend(multi_hosts.iter().map(|host| host.path));
     paths.extend(job_hosts.iter().map(|host| host.path));
+    paths.extend(idle_host.as_ref().map(|(path, ..)| *path));
     let bound = bind_all(&paths)?;
     let (listeners, marks): (Vec<_>, Vec<_>) = bound.into_iter().unzip();
     let remove_all = || {
@@ -1388,13 +1424,14 @@ async fn host() -> Result<(), ()> {
             .map(|(path, mark)| remove_bound(path, mark))
             .fold(Ok(()), Result::and)
     };
-    let (owner, search_host, picker_host, shared_hosts, multi_hosts, job_hosts) = (
+    let (owner, search_host, picker_host, shared_hosts, multi_hosts, job_hosts, idle_host) = (
         &owner,
         &search_host,
         &picker_host,
         &shared_hosts,
         &multi_hosts,
         &job_hosts,
+        &idle_host,
     );
     // One listener per configured service, in bind order. Should that ever not
     // hold, the bound sockets are removed rather than left behind.
@@ -1615,6 +1652,14 @@ async fn host() -> Result<(), ()> {
                         .unwrap_or(Err(Error::Drain))
                         .map(Some)
                 },
+            ));
+        }
+        if let Some((_, attested, readers)) = idle_host {
+            services.push(job_service(
+                listeners.next()?,
+                "idle.check",
+                attested.clone(),
+                || async { Ok(Some(idle::Answer(join_all(idle::asked(readers)).await))) },
             ));
         }
         Some(services)

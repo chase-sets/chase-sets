@@ -13,6 +13,7 @@ import {
   projectionRecoveryOwned,
   raceAbort,
   rebuiltPositions,
+  restingMember,
   UNVERIFIED,
   writerReceiptCurrent,
   zeroMarkerMissing,
@@ -20,6 +21,7 @@ import {
   type PassProgress,
   type ProjectionBinding,
 } from "./projection-dispatch";
+import { restingLines, type ProjectionRest } from "./projection-idle-check";
 import {
   groupHostFingerprint,
   type GroupHostSetting,
@@ -294,8 +296,17 @@ export function createGroupProjectionDispatch(
       admission.requiredPosition === undefined &&
       before.members.every((member) => BigInt(member.status.sourceHeadGlobalPosition) <= member.position) &&
       clock() - lastHostPassAt < IDLE_HOST_PASS_INTERVAL_MS
-    )
-      return { kind: "satisfied" as const, before, after: before, processed: 0 };
+    ) {
+      const rest: ProjectionRest = {
+        lines: restingLines(
+          binding,
+          generation!,
+          before.members.map((read, i) => restingMember(members[i]!, read)),
+        ),
+        forMs: lastHostPassAt + IDLE_HOST_PASS_INTERVAL_MS - clock(),
+      };
+      return { kind: "satisfied" as const, before, after: before, processed: 0, rest };
+    }
     if (input.leaseHeld) {
       progress.stage = "lease";
       const held = await bounded(input.leaseHeld(signal), signal);
