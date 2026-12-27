@@ -1,0 +1,19 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/api/ordering-api",
+  "holds": "The native Ordering routes read purchases, sales, accepted offers, order capacity, postage policies and review outcomes.",
+  "manifest": "b8a597b7907f5cd77ed9302edd858773c253fb59f7549dd7f4a0dbb882cb14be",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-ordering-review-opportunity-runner",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/incumbent_tests.rs": "29326f702de1f3f0cb0d9d1cb5ddd771055f106911314f139091a71c3d5ce12d",
+    "src/lib.rs": "30412c9f59ed5fba5a23235ac188daf6757f6307a2ae96b09288c9f7b6704b3b",
+    "src/orders.rs": "e222384467f10c97925910c12138a9350fe3ecf35675a4ab2b48822095008ef2",
+    "src/postage.rs": "fc6d08d5261185d8975735995f1fabe3962f64b309931e683373460d88a3bc73",
+    "src/review.rs": "748b76f2f04500068300575a7b79209932ad3bd9d821fac77107d197eac7b6d2",
+    "src/routes.rs": "cb98c4053814188e5702da74d0a58c422e9377c5c415a1eae6a0928c4dd928a7"
+  }
+}

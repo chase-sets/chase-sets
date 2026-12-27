@@ -1133,9 +1133,15 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/discovery/support/market-support/sitemap-backend/**/*.rs
 !bounded-contexts/discovery/support/market-support/sitemap-backend/**/Cargo.toml
 !bounded-contexts/discovery/support/market-support/sitemap-backend/**/Cargo.lock
+!bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/*.rs
+!bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/Cargo.toml
+!bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/Cargo.lock
 !bounded-contexts/notifications/features/notification-center/api/notifications-api/**/*.rs
 !bounded-contexts/notifications/features/notification-center/api/notifications-api/**/Cargo.toml
 !bounded-contexts/notifications/features/notification-center/api/notifications-api/**/Cargo.lock
+!bounded-contexts/ordering/features/orders/api/ordering-api/**/*.rs
+!bounded-contexts/ordering/features/orders/api/ordering-api/**/Cargo.toml
+!bounded-contexts/ordering/features/orders/api/ordering-api/**/Cargo.lock
 !bounded-contexts/settlement/features/payouts/api/settlement-api/**/*.rs
 !bounded-contexts/settlement/features/payouts/api/settlement-api/**/Cargo.toml
 !bounded-contexts/settlement/features/payouts/api/settlement-api/**/Cargo.lock
@@ -1161,7 +1167,9 @@ bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/**/
 bounded-contexts/discovery/support/market-support/account-detail-backend/**/target
 bounded-contexts/discovery/support/market-support/listing-detail-backend/**/target
 bounded-contexts/discovery/support/market-support/sitemap-backend/**/target
+bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/target
 bounded-contexts/notifications/features/notification-center/api/notifications-api/**/target
+bounded-contexts/ordering/features/orders/api/ordering-api/**/target
 bounded-contexts/settlement/features/payouts/api/settlement-api/**/target
 bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows/**/target
 deployables/platform-api/native/**/target

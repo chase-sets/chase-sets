@@ -9,19 +9,19 @@
     "chase-sets-settlement-fulfillment-source-runner"
   ],
   "consumers": {
-    "src/adjustments.rs": "a73c52ef7c6abdb26b58114d052f7a5fb0c51cc25a0e3a17d09e13a922cbcb68",
+    "src/adjustments.rs": "e4e9f7100f471f87ab0ec6aced2fa810523f8868c72cd18cbd342f966e8a971f",
     "src/holds.rs": "d58edd1fdcec96710ff8a2d7cf7c66a3f76ad1596d32a8766ddb06ea0bf83509",
-    "src/incumbent_tests.rs": "07dda9e74d9744915131f49b43867ad9e9a4e174a057c483bd7ea840ba5641b7",
+    "src/incumbent_tests.rs": "80ce43e70d3c2d21b1ffd6c7fa704706ae5a5133aad9120f94f0dcd21e1e8c10",
     "src/lib.rs": "1e45002435de3b6c40a6bd594c5333d46a733527e744729c5323637a5cfe470e",
     "src/money.rs": "5f390e501515f4cd27757364ae833eaf9178eb75616384f33fafeb646d758b82",
     "src/operations.rs": "e0fa86eca9c2383962e6dd6d790e14abcd47434aa511010d6c476c0eb60f0c82",
-    "src/page.rs": "b222bb5f15fd7d7655c0f5edc81caa3615379d1f07f5f09b99fdfa6688e369c7",
-    "src/payouts.rs": "d3681357992b9c5aede1910cb1700de637760e6bd8ed610d384c091ec345f153",
+    "src/page.rs": "50999d29f672b76cd95ee89f1f4444929cd44f4742326e9caa6a2a957f4ced2b",
+    "src/payouts.rs": "d025293b6469149dea1c04139f2610db88c95061fe2fe093f1a297c9ff757beb",
     "src/readiness.rs": "2bdc0ed351cb8ca29028733a893f638d0b7c2968f531a38d0de0dec05b5bfb7a",
-    "src/reconciliation.rs": "8288412fd1071d58ee386395c6ef7ba616919891773c3d7e48ae005c1764611a",
-    "src/routes.rs": "06ab206da8dfe58ed236e7e3db6bb220f3ac6cd940e79bd7146e4391a3a1cecb",
+    "src/reconciliation.rs": "c94087b52222e881470965fa20a5041e21bf547e87f6fd681aa50240fb20beab",
+    "src/routes.rs": "90fc8fba016be221f9823b9adc5ee4d958c14c515661a979af827748a76b670b",
     "src/seller.rs": "6302a67600aec2bdc3c5f0f93a8143f9bcbc6eff75059d82e0b43019217c722a",
     "src/status.rs": "6f24a07ef307ab275112e72fb99958678eaabe5e351beb20c67c5be5380f1c32",
-    "src/wallet.rs": "852f46a30cc3525f6ebebc42bd90188e9722ca7c5f5c86443e777567227a7837"
+    "src/wallet.rs": "831d5a4b0f2eeb0a4a77eb0542463ce4e50948452548fe46a08c6f50824a36ac"
   }
 }

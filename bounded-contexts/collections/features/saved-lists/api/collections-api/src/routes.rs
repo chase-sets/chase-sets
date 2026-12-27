@@ -146,6 +146,7 @@ pub static CONTEXT: Context = Context {
         ],
     },
     reads: &["catalog"],
+    settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -382,7 +383,8 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let databases = HashMap::from([(NAME, pool.clone()), ("catalog", pool.clone())]);
-        (CONTEXT.answers)(&Hosted::new(databases, Arc::new(Limits::new(pool))))
+        let limits = Arc::new(Limits::new(pool));
+        (CONTEXT.answers)(&Hosted::new(databases, HashMap::new(), limits))
     }
 
     fn call(rule: &Rule, headers: HeaderMap, body: &'static str) -> Call {

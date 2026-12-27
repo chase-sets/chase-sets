@@ -74,6 +74,22 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(
                 SUBSCRIPTIONS,
+                "async function readConsistencySourceEvents(",
+                "\n/**\n * Whether a projection has applied one event",
+            ),
+            0x14ed_ad93_9004_2b00,
+        ),
+        (
+            part(
+                SUBSCRIPTIONS,
+                "export async function readOutputApplicationStatus(",
+                "\n}\n",
+            ),
+            0x4869_5945_a5b5_bf1e,
+        ),
+        (
+            part(
+                SUBSCRIPTIONS,
                 "function loadProjectionErrorSummary(",
                 "\n}\n",
             ),

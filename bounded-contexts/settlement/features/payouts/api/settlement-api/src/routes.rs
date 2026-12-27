@@ -4,13 +4,11 @@
 use crate::{
     NAME, Stop,
     adjustments::{self, Asked},
-    holds, milliseconds, operations,
-    page::{self, Page},
-    payouts, readiness, reconciliation, status, wallet,
+    holds, milliseconds, operations, page, payouts, readiness, reconciliation, status, wallet,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Subscription, Waits,
+    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page, Projection,
+    Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::{Pool, now};
 use http::{Method, StatusCode};
@@ -151,6 +149,7 @@ pub static CONTEXT: Context = Context {
         },
     },
     reads: &[],
+    settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -209,17 +208,17 @@ impl Routes {
             TIMELINE => payouts::timeline(&mut pool.session().await?, account, given("id")).await?,
             QUICK_AMOUNTS => payouts::quick_amounts(&mut pool.session().await?, account).await?,
             UNFINISHED => {
-                let limit = page::limit(query, 100.0, 500.0)?;
+                let limit = Page::limit(query, 100.0, 500.0)?;
                 let filter = query.get("filter");
                 operations::unfinished(&mut pool.session().await?, of, filter, limit).await?
             }
             RUNS => {
-                let limit = page::limit(query, 25.0, 100.0)?;
+                let limit = Page::limit(query, 25.0, 100.0)?;
                 operations::runs(&mut pool.session().await?, limit).await?
             }
             JOB => operations::job(&mut pool.session().await?, of, given("jobId")).await?,
             KEYS => {
-                let limit = page::limit(query, 25.0, 100.0)?;
+                let limit = Page::limit(query, 25.0, 100.0)?;
                 operations::keys(&mut pool.session().await?, of, limit).await?
             }
             HOLD => holds::read(&mut pool.session().await?, given("accountId")).await?,
@@ -232,7 +231,7 @@ impl Routes {
                 adjustments::single(&mut pool.session().await?, id).await?
             }
             REPORT => {
-                let page = Page::strict(query)?;
+                let page = page::strict(query)?;
                 reconciliation::report(&mut pool.session().await?, page).await?
             }
             SUMMARY => {
@@ -245,7 +244,7 @@ impl Routes {
             }
             LEDGER => {
                 let id = page::id(given("accountId"), "acc", "accountId")?;
-                let page = Page::strict(query)?;
+                let page = page::strict(query)?;
                 wallet::entries(&mut pool.session().await?, id, page).await?
             }
             _ => return Err(unhandled().into()),
@@ -292,6 +291,7 @@ mod tests {
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
             HashMap::from([(NAME, pool.clone())]),
+            HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
         let call = Call {

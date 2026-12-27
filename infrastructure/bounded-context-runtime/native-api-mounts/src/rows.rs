@@ -1,6 +1,6 @@
 //! Rows as node-postgres gives them to the TypeScript, which is how the read models take them.
 
-use chase_sets_api_mounts::Failed;
+use crate::Failed;
 use chase_sets_event_store::{Param, Pool, ToSql, Type};
 use chase_sets_projection_runner::postgres::row::node_row;
 use serde::de::DeserializeOwned;
@@ -12,6 +12,7 @@ pub const PAST_EVERY_ROW: f64 = i64::MAX as f64;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Bind<'a> {
     Text(&'a str),
+    Texts(&'a [&'a str]),
     Whole(i64),
 }
 
@@ -19,6 +20,7 @@ impl<'a> Bind<'a> {
     fn param(&'a self) -> Param<'a> {
         match self {
             Self::Text(text) => (text as &(dyn ToSql + Sync), Type::TEXT),
+            Self::Texts(texts) => (texts, Type::TEXT_ARRAY),
             Self::Whole(number) => (number, Type::INT8),
         }
     }

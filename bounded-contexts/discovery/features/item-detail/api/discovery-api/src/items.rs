@@ -1,10 +1,10 @@
 //! An item's page, and what its seller sees beside it.
 
-use crate::{
+use crate::told;
+use chase_sets_api_mounts::{
+    Answer, Caller, Failed,
     rows::{self, Bind, unread},
-    told,
 };
-use chase_sets_api_mounts::{Answer, Caller, Failed};
 use chase_sets_discovery_item_page::{
     ItemPageLookupError, ItemPageRead, ItemPageSelect,
     reply::{ItemPageReadError, read_public_item_page},

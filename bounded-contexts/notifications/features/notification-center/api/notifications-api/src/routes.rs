@@ -94,6 +94,7 @@ pub static CONTEXT: Context = Context {
         }],
     },
     reads: &[],
+    settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
@@ -198,6 +199,7 @@ mod tests {
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
             HashMap::from([(NAME, pool.clone())]),
+            HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
         let call = Call {

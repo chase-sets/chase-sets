@@ -22,6 +22,9 @@ export const publicHost = "api.test";
 /** How long a read waits for the projections it names, on both hosts. */
 export const patience = { timeoutMs: 600, pollIntervalMs: 25 };
 
+/** Where both hosts say the photos of a listing are. */
+const photos = "https://photos.example.test";
+
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
 /** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
@@ -38,6 +41,7 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
       processorGateway: createFakePaymentProcessorGateway(),
       moneyMovementGateway: createFakeMoneyMovementGateway(),
+      listingPhotoDelivery: { baseUrl: photos, allowLocal: false },
     },
   });
   const sync = async (context: PlatformApiContextName) => {
@@ -151,6 +155,7 @@ export async function nativeHosts(
         CHASE_SETS_DEV_POSTGRES_CA: certificates.caA,
         PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
         PLATFORM_API_NATIVE_CONTEXTS: contexts,
+        MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL: photos,
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...databases.nativeUrls(proxy.port, certificates.caA),

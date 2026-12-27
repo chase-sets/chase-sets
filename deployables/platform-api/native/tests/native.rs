@@ -51,6 +51,7 @@ static LISTS: Context = Context {
         projections: &[],
     },
     reads: &[],
+    settings: &[],
     answers: |_| Arc::new(Lists),
 };
 
@@ -114,6 +115,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "HOSTS" => Some("localhost".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
+        "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
         _ => None,
     };
     Config::from(var, known).unwrap()
@@ -159,7 +161,13 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     let names: Vec<_> = CONTEXTS.iter().map(|context| context.mount.name).collect();
     assert_eq!(
         names,
-        ["collections", "discovery", "notifications", "settlement"]
+        [
+            "collections",
+            "discovery",
+            "notifications",
+            "ordering",
+            "settlement"
+        ]
     );
     let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
     for context in CONTEXTS {
