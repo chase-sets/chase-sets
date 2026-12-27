@@ -101,12 +101,10 @@ impl Blueprint {
     /// normal ones.
     fn is_only_widened_by(&self, rules: &[DimensionRule]) -> bool {
         let was = &self.dimension_rules;
+        let mut both = rules.iter().zip(was);
         rules.len() == was.len()
-            && rules
-                .iter()
-                .zip(was)
-                .all(|(rule, was)| rule.allows_all_that(was))
-            && rules != was.as_slice()
+            && both.clone().all(|(rule, was)| rule.allows_all_that(was))
+            && both.any(|(rule, was)| rule.allows_more_than(was))
     }
 }
 
@@ -536,6 +534,19 @@ mod tests {
         let mut further = next.clone();
         further[1] = grade(&["chc_7", "chc_8", "chc_9"]);
         assert_eq!(does(&mut now, set(&further)).unwrap_err(), CLOSED);
+    }
+
+    #[test]
+    fn saying_that_an_older_rule_is_optional_is_no_change_to_a_blueprint_in_use() {
+        let rules = |rule: Value| json!({ "dimensionRules": [rule] });
+        let old = json!({ "dimensionId": "dim_a", "allowedOptionIds": ["chc_1"], "appliesWhen": [] });
+        let now = Blueprint::after(created(), DIMENSIONS_SET, &rules(old));
+        let mut now = Blueprint::after(now, PUBLISHED, &json!({}));
+        let same = Command::SetDimensions(vec![rule("dim_a", false, &["chc_1"], &[])]);
+        let told = "An active blueprint can only allow more options of its dimensions.";
+        assert_eq!(does(&mut now, same).unwrap_err(), told);
+        let more = Command::SetDimensions(vec![rule("dim_a", false, &["chc_1", "chc_2"], &[])]);
+        does(&mut now, more).unwrap();
     }
 
     #[test]

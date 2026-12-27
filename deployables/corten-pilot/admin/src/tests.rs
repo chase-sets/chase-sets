@@ -3151,6 +3151,8 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
         (Method::GET, "/blueprints/bpr_active") => {
             let mut active = catalog_blueprint("bpr_active");
             active["status"] = json!("active");
+            let clauses = active["dimension_rules"][0]["appliesWhen"].as_array_mut().unwrap();
+            clauses.push(json!({ "dimensionId": "dim_c", "dimensionName": "Size", "optionIds": [], "options": [] }));
             Json(active).into_response()
         }
         (Method::PUT, "/blueprints/bpr_active/dimensions") if !body.contains("chc_a") => {
@@ -4035,8 +4037,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     assert_eq!(
         body(3),
         json!({ "dimensionRules": [{ "dimensionId": "dim_x", "required": true, "allowedOptionIds": ["chc_1", "chc_2"],
-                                     "appliesWhen": [{ "dimensionId": "dim_b", "optionIds": ["chc_x", "chc_y"] },
-                                                     { "dimensionId": "dim_c", "optionIds": [] }] }] })
+                                     "appliesWhen": [{ "dimensionId": "dim_b", "optionIds": ["chc_x", "chc_y"] }] }] })
     );
     assert_eq!(sent[4].path, "/api/catalog/blueprints/bpr_seed/product-resolution-rules");
     assert_eq!(body(4), json!({ "canonicalDimensionOrder": ["dim_b", "dim_seed"] }));
@@ -4059,13 +4060,17 @@ async fn a_blueprint_in_use_only_offers_its_dimension_rules() {
     }
     let (_, headers, html) = pilot.send(opened(&format!("{at}/dimension-rules"))).await;
     assert!(headers.contains_key("corten-patch") && html.contains(r#"value="chc_a""#), "{html}");
-    let one_more = "dimension_id=dim_seed&required=0&allowed_option_ids=chc_a%2C+chc_new&applies_when=dim_b%3Dchc_x";
+    // A clause that never holds stays, or the change would be more than one Option. A new one does not.
+    assert!(html.contains(r#"value="dim_b=chc_x, dim_c=""#), "{html}");
+    let one_more = "dimension_id=dim_seed&required=0&allowed_option_ids=chc_a%2C+chc_new&applies_when=dim_b%3Dchc_x%2C+dim_c%3D%2C+dim_d%3D";
     let (status, _, _) = pilot.send(post(&format!("{at}/dimension-rules"), one_more, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let sent = pilot.catalog_writes();
     assert_eq!((sent.len(), sent[0].path.as_str()), (1, "/api/catalog/blueprints/bpr_active/dimensions"));
     let sent: Value = serde_json::from_str(&sent[0].body).unwrap();
     assert_eq!(sent["dimensionRules"][0]["allowedOptionIds"], json!(["chc_a", "chc_new"]));
+    let clauses = json!([{ "dimensionId": "dim_b", "optionIds": ["chc_x"] }, { "dimensionId": "dim_c", "optionIds": [] }]);
+    assert_eq!(sent["dimensionRules"][0]["appliesWhen"], clauses);
     // What the API refuses stays in the open dialog, with JavaScript and without.
     for patch in [true, false] {
         let swap = "dimension_id=dim_seed&required=0&allowed_option_ids=chc_new";

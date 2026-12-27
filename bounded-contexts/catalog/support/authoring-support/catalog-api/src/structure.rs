@@ -153,6 +153,11 @@ impl DimensionRule {
             && was.allowed_option_ids.iter().all(|id| now.contains(id))
     }
 
+    /// Whether it names more Options than `was`. Both are normal ones.
+    pub fn allows_more_than(&self, was: &Self) -> bool {
+        self.allowed_option_ids.len() > was.allowed_option_ids.len()
+    }
+
     /// `normalizeDimensionRule`
     pub fn normal(self) -> Result<Self, Refused> {
         let Self {

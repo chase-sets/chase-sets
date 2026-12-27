@@ -302,15 +302,15 @@ describe("Blueprint aggregate", () => {
           },
           { type: "catalog.blueprint.published", data: {} },
         ] as unknown as BlueprintEvent[]);
-        const set = (required?: boolean) => () =>
+        const set = (required?: boolean, allowedOptionIds = [raw, graded]) => () =>
           decide(decideBlueprint, older, {
             type: "SetBlueprintDimensions" as const,
-            dimensionRules: [{ dimensionId: dimA, required: required!, allowedOptionIds: [raw, graded] }],
+            dimensionRules: [{ dimensionId: dimA, required: required!, allowedOptionIds }],
           });
 
         expect(set(false)()).toHaveLength(1);
-        for (const other of [true, undefined]) {
-          expectDomainError(set(other), "An active blueprint can only allow more options of its dimensions.");
+        for (const other of [set(true), set(undefined), set(false, [raw])]) {
+          expectDomainError(other, "An active blueprint can only allow more options of its dimensions.");
         }
       });
 
