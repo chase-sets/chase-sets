@@ -13,7 +13,7 @@ import {
   installPlaywrightChromium,
   removeCache,
   validateCachePath,
-  resolveE2eCache,
+  resolveBrowserCache,
 } from "./playwright-chromium-install.mjs";
 import { runInstaller } from "./provider-browser-install-timeout.mjs";
 import { classifyDeploymentRootCause } from "./platform-deploy-incident.mjs";
@@ -484,7 +484,7 @@ describe("Playwright Chromium installer primitive", () => {
     const job = workflow.jobs["e2e-tests"];
     expect(job["timeout-minutes"]).toBe(25);
     expect(job["continue-on-error"]).toBeUndefined();
-    const at = job.steps.findIndex((step) => step.name === "Cache Playwright Chromium");
+    const at = job.steps.findIndex((step) => step.name === "Restore Playwright Chromium");
     const [cache, install, suites] = job.steps.slice(at, at + 3);
     expect(cache.with).toEqual({
       path: "${{ steps.e2e-browser-cache.outputs.path }}",
@@ -830,15 +830,46 @@ describe("Playwright Chromium installer primitive", () => {
   });
 });
 
-describe("E2E cache identity and retirement", () => {
-  it("installed-version/OS/arch identity is exact and HOME-derived, without fallback", () => {
-    const cache = resolveE2eCache({ HOME: makeCache(), RUNNER_OS: "Linux", RUNNER_ARCH: "X64" });
-    expect(path.isAbsolute(cache.cachePath)).toBe(true);
-    expect(cache.key).toMatch(/^e2e-playwright-Linux-X64-\d+\.\d+\.\d+-\d+-\d+-\d+$/);
-    const job = workflowJob("platform-pr.yml", "e2e-tests");
-    const step = job.steps.find((step) => step.name === "Cache Playwright Chromium");
-    expect(step.with["restore-keys"]).toBeUndefined();
-    expect(step.if).toBeUndefined();
+describe("browser cache identity and retirement", () => {
+  it("restores the copy that Deploy Staging saves on main", () => {
+    const temp = makeCache();
+    const cache = resolveBrowserCache({ RUNNER_TEMP: temp, RUNNER_OS: "Linux" });
+    const release = workflowJob("platform-production.yml", "deploy-staging").steps;
+    const saved = release.find((step) => step.name === "Cache Playwright Chromium for staging critical flows");
+    expect(saved.uses).toMatch(/^actions\/cache@/);
+    const version = release.find((step) => step.id === "staging-playwright-chromium");
+    expect(version.run).toContain(`version="$(pnpm exec playwright --version | awk '{print $2}')"`);
+    const installed = JSON.parse(readFileSync("node_modules/@playwright/test/package.json", "utf8")).version;
+    const resolved = (value) =>
+      value
+        .replace("${{ runner.temp }}", temp)
+        .replace("${{ runner.os }}", "Linux")
+        .replace("${{ steps.staging-playwright-chromium.outputs.version }}", installed);
+    expect(cache.cachePath).toBe(path.resolve(resolved(saved.with.path)));
+    expect(cache.key).toBe(resolved(saved.with.key));
+  });
+
+  it("never saves a browser copy from a pull request or merge group", () => {
+    const { jobs } = parse(readFileSync(".github/workflows/platform-pr.yml", "utf8"));
+    const restores = [];
+    for (const [id, { steps = [] }] of Object.entries(jobs)) {
+      const identity = steps.find((step) => (step.run ?? "").includes("--cache-identity"));
+      for (const step of steps.filter((step) => /^actions\/cache/.test(step.uses ?? ""))) {
+        if (
+          !/playwright/i.test(JSON.stringify(step)) &&
+          step.with.path !== `\${{ steps.${identity?.id}.outputs.path }}`
+        )
+          continue;
+        restores.push(id);
+        expect(step.uses, id).toMatch(/^actions\/cache\/restore@/);
+        expect(step.with, id).toEqual({
+          path: `\${{ steps.${identity.id}.outputs.path }}`,
+          key: `\${{ steps.${identity.id}.outputs.key }}`,
+        });
+        expect(step.if, id).toBeUndefined();
+      }
+    }
+    expect(restores).toHaveLength(4);
   });
 
   it("AC4 tracked-inventory/registry/runtime preflight rejects stale diagnostic paths and policy", () => {

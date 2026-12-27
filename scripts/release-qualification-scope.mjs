@@ -314,7 +314,6 @@ export const releaseQualificationScopeRegistry = Object.freeze({
     "platform-discovery-staging-temp-plan.yml": "ci",
     "platform-discovery-staging-temp-preserve.yml": "release",
     "platform-doks-foundation.yml": "release",
-    "platform-e2e-browser-cache.yml": "ci",
     "platform-emergency-recovery.yml": "release",
     "platform-ephemeral-verification.yml": "release",
     "platform-merge-gate-verification.yml": "release",
