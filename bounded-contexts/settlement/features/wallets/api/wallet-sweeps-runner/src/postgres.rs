@@ -12,6 +12,7 @@ use chase_sets_projection_runner::{
         job::{Job, Write, run_job_fenced},
         sweeps::Failed,
     },
+    time::{self, Parsed},
 };
 use chase_sets_settlement_clearance_window::POLICY_KEY;
 use chase_sets_settlement_fulfillment_source_runner::{
@@ -38,12 +39,25 @@ pub(crate) const EXPIRED: &str = "SELECT
        currency_code,
        placed_at,
        expires_at
-     FROM settlement_wallet_spend_holds
-     WHERE status = 'active'
-       AND expires_at IS NOT NULL
-       AND expires_at <= $1::text::timestamptz
-     ORDER BY expires_at ASC, hold_id ASC
+     FROM settlement_wallet_spend_holds hold
+     WHERE hold.status = 'active'
+       AND hold.expires_at IS NOT NULL
+       AND hold.expires_at <= $1::text::timestamptz
+       AND (
+         hold.expires_at <= $3::text::timestamptz
+         OR NOT EXISTS (
+           SELECT 1
+           FROM settlement_payment_sources payment
+           WHERE payment.payment_id = hold.payment_id
+             AND payment.status = 'pending-confirmation'
+         )
+       )
+     ORDER BY hold.expires_at ASC, hold.hold_id ASC
      LIMIT $2";
+
+/// `WAITING_PAYMENT_HOLD_EXTENSION_MS`: how long past its time limit a hold is
+/// kept while its payment waits for confirmation.
+pub(crate) const WAITING_PAYMENT_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 
 /// `listPendingCreditEntriesMaturedBy` without a claim owner.
 pub(crate) const MATURED: &str = "SELECT
@@ -219,8 +233,12 @@ impl Job for SpendHolds {
 
     async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Due>, Error> {
         let now = now()?;
+        let Parsed::Ms(ms) = time::parse(&now) else {
+            return Err(Error::State);
+        };
+        let waited = time::iso(ms - WAITING_PAYMENT_MS).ok_or(Error::State)?;
         let statement = handler.prepare(EXPIRED).await?;
-        let rows = handler.query(&statement, &[&now, &LIMIT]).await?;
+        let rows = handler.query(&statement, &[&now, &LIMIT, &waited]).await?;
         rows.iter()
             .map(|row| {
                 Ok(Due {

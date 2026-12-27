@@ -1652,6 +1652,136 @@ describe("resuming a parked refund", () => {
   });
 });
 
+describe("a refund that returns part of its amount to wallet balance", () => {
+  const operator = {
+    tenantId: "tnt_test" as never,
+    audit: { performedByUserId: "usr_operator" as never, forAccountId: "acc_platform" as never },
+  };
+  const held = (refundId: string, processorRefundReference: string, amount: string) => ({
+    refundId,
+    processorRefundReference,
+    amount,
+    processorStatus: "succeeded",
+  });
+
+  /** Records a refund request that names its wallet part, as a later release records it, and reserves it. */
+  async function reserved(
+    harness: ReturnType<typeof durabilityRuntime>,
+    refundId: string,
+    amount: string,
+    balanceCreditRefundAmount: string,
+  ) {
+    await harness.eventStore.appendToStream({
+      streamId: "payments.payment-pay_1" as never,
+      expectedVersion: "any" as never,
+      context: refundContext,
+      events: [
+        {
+          eventType: "payments.payment-refund-requested",
+          payload: {
+            paymentId: "pay_1",
+            refundId,
+            orderIds: ["ord_1"],
+            amount,
+            balanceCreditRefundAmount,
+            requestedAt: "2026-06-02T00:00:00.000Z",
+          },
+        },
+      ],
+    } as never);
+    await expect(harness.services.issueRefund(refundParams(refundId, amount), refundContext)).resolves.toMatchObject({
+      outcome: "reserved",
+      refundId,
+      amount,
+    });
+  }
+
+  it("asks the processor only for its own part, on the first submission and on every repeat", async () => {
+    const harness = durabilityRuntime({ effects: [processingEffect("rfd_split")], defer: true });
+    await reserved(harness, "rfd_split", "10.00", "3.00");
+    harness.createRefund.mockRejectedValueOnce(new ProviderTimeoutError(10_000));
+
+    await expect(harness.submit("rfd_split")).rejects.toBeInstanceOf(ProviderTimeoutError);
+    await expect(harness.submit("rfd_split")).resolves.toBeNull();
+
+    expect(harness.createRefund.mock.calls.map(([input]) => [input.amount, input.idempotencyKey])).toEqual([
+      ["7.00", "payments:refund:rfd_split"],
+      ["7.00", "payments:refund:rfd_split"],
+    ]);
+    // What waits on the refund is told the whole of it.
+    expect(harness.effects[0]).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+  });
+
+  it("takes only the processor's own part as the refund an operator resumes", async () => {
+    const harness = durabilityRuntime({ effects: [processingEffect("rfd_split")], defer: true });
+    await reserved(harness, "rfd_split", "10.00", "3.00");
+    const operation = harness.operations.get("payments:refund:rfd_split")!;
+    operation.status = "failed";
+    harness.effects[0]!.status = "manual-review";
+    const resume = () => harness.services.resumeParkedRefund({ refundId: "rfd_split", reason: "Checked." }, operator);
+
+    harness.retrievePaymentRefunds.mockResolvedValue({ refunds: [held("rfd_split", "re_split", "10.00")] });
+    await expect(resume()).resolves.toMatchObject({ outcome: "refused", code: "refund_processor_mismatch" });
+    expect(operation.status).toBe("failed");
+
+    harness.retrievePaymentRefunds.mockResolvedValue({ refunds: [held("rfd_split", "re_split", "7.00")] });
+    await expect(resume()).resolves.toMatchObject({ outcome: "at-processor", processorRefundReference: "re_split" });
+    expect(operation.status).toBe("succeeded");
+    expect(harness.effects[0]).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(harness.createRefund).not.toHaveBeenCalled();
+  });
+
+  it("takes other refunds of the payment as recorded by the processor's part of them", async () => {
+    const harness = durabilityRuntime({
+      effects: [{ ...processingEffect("rfd_parked"), status: "manual-review" }],
+      defer: true,
+    });
+    await harness.eventStore.appendToStream({
+      streamId: "payments.payment-pay_1" as never,
+      expectedVersion: "any" as never,
+      context: refundContext,
+      events: [
+        {
+          eventType: "payments.payment-refunded",
+          payload: {
+            paymentId: "pay_1",
+            refundId: "rfd_issued",
+            orderIds: ["ord_1"],
+            processorStatus: "succeeded",
+            processorRefundReference: "re_issued",
+            amount: "4.00",
+            balanceCreditRefundAmount: "1.00",
+            refundedAmount: "4.00",
+            orderRefundAmounts: [{ orderId: "ord_1", amount: "4.00" }],
+            refundedAt: "2026-06-01T00:01:00.000Z",
+          },
+        },
+      ],
+    } as never);
+    await reserved(harness, "rfd_open", "4.00", "2.00");
+    await harness.services.issueRefund(refundParams("rfd_parked", "2.00"), refundContext);
+    const resume = () => {
+      harness.operations.get("payments:refund:rfd_parked")!.status = "failed";
+      return harness.services.resumeParkedRefund({ refundId: "rfd_parked", reason: "Checked." }, operator);
+    };
+
+    for (const [issued, open] of [
+      ["4.00", "2.00"],
+      ["3.00", "4.00"],
+    ] as const) {
+      harness.retrievePaymentRefunds.mockResolvedValue({
+        refunds: [held("rfd_issued", "re_issued", issued), held("rfd_open", "re_open", open)],
+      });
+      await expect(resume()).resolves.toMatchObject({ code: "refund_processor_unrecorded_refunds" });
+    }
+
+    harness.retrievePaymentRefunds.mockResolvedValue({
+      refunds: [held("rfd_issued", "re_issued", "3.00"), held("rfd_open", "re_open", "2.00")],
+    });
+    await expect(resume()).resolves.toMatchObject({ outcome: "resumed", amount: "2.00" });
+  });
+});
+
 describe("a refund the processor reports as failed after accepting it", () => {
   const operator = {
     tenantId: "tnt_test" as never,

@@ -46,6 +46,9 @@ export function buildRefundTransactionalEmailProjectionHandlers(
     paymentId: data.paymentId,
     orderIds: data.orderIds,
     amount: data.amount,
+    ...("balanceCreditRefundAmount" in data && data.balanceCreditRefundAmount
+      ? { balanceCreditRefundAmount: data.balanceCreditRefundAmount }
+      : {}),
     currencyCode: data.currencyCode,
     correlationId,
   });

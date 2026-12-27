@@ -3,10 +3,10 @@ use serde_json::json;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
 const NOW: &str = "2026-12-21T12:00:00.000Z";
-const PROJECTOR_LENGTH: usize = 2758;
-const PROJECTOR_FNV: u64 = 0x8cf3_8c6f_abd5_4e7c;
-const INTENTS_LENGTH: usize = 2174;
-const INTENTS_FNV: u64 = 0x3e5b_a13e_29fa_8705;
+const PROJECTOR_LENGTH: usize = 2919;
+const PROJECTOR_FNV: u64 = 0xf5b0_e1c2_24d1_ef55;
+const INTENTS_LENGTH: usize = 2860;
+const INTENTS_FNV: u64 = 0x33c3_d391_18f6_edad;
 const MESSAGE_LENGTH: usize = 1067;
 const MESSAGE_FNV: u64 = 0xff3e_cfe1_ad89_caaa;
 const DEFINE_LENGTH: usize = 3504;
@@ -354,6 +354,63 @@ fn several_orders_name_the_payment() {
     assert_eq!(statement.values[1], "payments:refund_issued:undefined");
     assert!(statement.values[6].contains(r#""title":"Refund issued for undefined""#));
     assert!(statement.values[6].contains(r#""templateData":{"orderIds":"a, b"},"#));
+}
+
+/// Only an issued refund with a wallet part names its two parts, after the
+/// currency. An amount the incumbent cannot subtract throws.
+#[test]
+fn an_issued_refund_names_its_wallet_part() {
+    let sent = |kind: &str, amount: Value, part: Value| {
+        let mut payload = refund(json!(["ord_1"]));
+        payload["amount"] = amount;
+        payload["balanceCreditRefundAmount"] = part;
+        let planned = plan(&fact(kind, payload, None), "b@x.test", None, NOW)?;
+        let message: Value = serde_json::from_str(&planned.values[6]).unwrap();
+        assert_eq!(
+            message["channels"][0]["templateData"],
+            message["templateData"]
+        );
+        let (_, data) = planned.values[7]
+            .split_once(r#""currencyCode":"USD""#)
+            .unwrap();
+        Ok(data.trim_end_matches('}').to_owned())
+    };
+    let named = |processor: &str, wallet: &str| {
+        let wallet = format!(r#""balanceCreditRefundAmount":"{wallet}""#);
+        Ok(format!(
+            r#","processorRefundAmount":"{processor}",{wallet}"#
+        ))
+    };
+    for (amount, part, said) in [
+        ("12.00", "4.50", named("7.50", "4.50")),
+        // Its text is kept, and the card's part is written out.
+        ("12", " 4.5 ", named("7.50", " 4.5 ")),
+        ("12.00", "12.00", named("0.00", "12.00")),
+        ("9999999999.99", "0.01", named("9999999999.98", "0.01")),
+    ] {
+        assert_eq!(sent(ISSUED, json!(amount), json!(part)), said);
+        assert_eq!(sent(FAILED, json!(amount), json!(part)), Ok(String::new()));
+    }
+    for none in [
+        json!(null),
+        json!(""),
+        json!(0),
+        json!(false),
+        json!("0.00"),
+    ] {
+        assert_eq!(sent(ISSUED, json!("some"), none), Ok(String::new()));
+    }
+    for (amount, part, stop) in [
+        (json!("12.00"), json!("-1.00"), "balanceCreditRefundAmount"),
+        (json!("12.00"), json!(4.5), "balanceCreditRefundAmount"),
+        (json!("12.00"), json!("4.555"), "balanceCreditRefundAmount"),
+        (json!("12.00"), json!("12.01"), "amount"),
+        (json!("12."), json!("4.50"), "amount"),
+        (json!("10000000000.00"), json!("4.50"), "amount"),
+        (json!(null), json!("4.50"), "amount"),
+    ] {
+        assert_eq!(sent(ISSUED, amount, part), Err(Stop::Poison(stop)));
+    }
 }
 
 /// An object, or an array holding one, that the incumbent renders stalls
