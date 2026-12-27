@@ -33,6 +33,7 @@ import {
   type SettlementProviderOperationRow,
   type SettlementPayoutRow,
 } from "../read-model/queries";
+import { listBalanceCreditShortfalls } from "../../wallets/read-model/queries";
 import {
   calculateCanonicalMoneyOrThrow,
   CLOSED_PAYOUT_HAS_A_TRANSFER_ON_RECORD,
@@ -68,6 +69,7 @@ type PayoutReconciliationMember =
   | "listProviderIdempotencyKeys"
   | "listReconciliationRuns"
   | "listNegativeBalanceAccounts"
+  | "listBalanceCreditShortfalls"
   | "getPlatformBalanceForecast";
 
 /**
@@ -967,6 +969,7 @@ export function createPayoutReconciliation(
     listProviderIdempotencyKeys: (params) => listSettlementProviderIdempotencyKeys(deps.db, params),
     listReconciliationRuns: (params) => listSettlementReconciliationRuns(deps.db, params),
     listNegativeBalanceAccounts: (params = {}) => deps.wallets.listNegativeBalanceAccounts(params),
+    listBalanceCreditShortfalls: (params = {}) => listBalanceCreditShortfalls(deps.db, params),
     async getPlatformBalanceForecast(params) {
       const currencyCode = normalizeCurrencyCode(params?.currencyCode ?? "usd");
       const [platformBalance, payouts] = await Promise.all([

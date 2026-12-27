@@ -221,7 +221,8 @@ async function rows(db: PgQueryable) {
     await db.query(
       `SELECT refund_id,payment_id,order_ids::text AS order_ids,amount::text AS amount,currency_code,reason,processor_name,
         processor_refund_reference,processor_status,status,failure_code,failure_message,remedy_id,coverage_id,liability_funding_kind,
-        seller_funded_amount::text AS seller_funded_amount,platform_funded_amount::text AS platform_funded_amount,refund_trigger,reason_code,
+        seller_funded_amount::text AS seller_funded_amount,platform_funded_amount::text AS platform_funded_amount,
+        balance_credit_refund_amount::text AS balance_credit_refund_amount,refund_trigger,reason_code,
         requested_at::text AS requested_at,updated_at::text AS updated_at,issued_at::text AS issued_at,failed_at::text AS failed_at,last_stream_version
         FROM payments_refund_pages ORDER BY refund_id`,
     )
@@ -417,12 +418,17 @@ it.skipIf(!config)(
       await withProbe(config, fixture.passwords, async (probe) => {
         note("empty", await probe());
         // Requested with full causation, then issued; requested with none,
-        // failed, then issued, which clears the failure.
+        // failed, then issued, which clears the failure. The first returned a part
+        // to the buyer's wallet, and the second says it returned none.
         await refund("requested", "rfd_a", requested("rfd_a", { causation, orderIds: ["ord_1", "ord_2"] }));
-        await refund("issued", "rfd_a", issued("rfd_a"));
+        await refund("issued", "rfd_a", issued("rfd_a", { balanceCreditRefundAmount: "5.00" }));
         await refund("requested", "rfd_b", requested("rfd_b"));
         await refund("failed", "rfd_b", failed("rfd_b", { failureCode: null }));
-        await refund("issued", "rfd_b", issued("rfd_b", { processorRefundReference: null }));
+        await refund(
+          "issued",
+          "rfd_b",
+          issued("rfd_b", { processorRefundReference: null, balanceCreditRefundAmount: null }),
+        );
         // Causation over primitives and arrays reads nothing; `??` keeps
         // false, 0 and ""; numbers bind through String.
         await refund("requested", "rfd_c", requested("rfd_c", { causation: "rem" }));
@@ -471,11 +477,13 @@ it.skipIf(!config)(
           liability_funding_kind: "split",
           seller_funded_amount: "10.00",
           processor_refund_reference: "re_rfd_a",
+          balance_credit_refund_amount: "5.00",
         });
         expect(await page("rfd_b")).toMatchObject({
           status: "issued",
           failure_code: null,
           processor_refund_reference: null,
+          balance_credit_refund_amount: null,
         });
         expect(await page("rfd_c")).toMatchObject({ remedy_id: null, liability_funding_kind: null });
         expect(await page("rfd_d")).toMatchObject({ remedy_id: null });
@@ -550,7 +558,7 @@ it.skipIf(!config)(
         // Only PostgreSQL rejects these statements: a missing refund id or
         // order ids, an amount that is not numeric or overflows numeric(12,2),
         // a request or issue time that is not a timestamp, an issue with no
-        // time for updated_at. Each quarantines its stream on both sides, and
+        // time for updated_at or with a wallet part that is not numeric. Each quarantines its stream on both sides, and
         // later facts on it are deferred while another stream moves.
         await refund("requested", "rfd_q1", requested("rfd_q1", { refundId: undefined }));
         await refund("requested", "rfd_q2", requested("rfd_q2", { orderIds: undefined }));
@@ -560,6 +568,8 @@ it.skipIf(!config)(
         await refund("requested", "rfd_q5", requested("rfd_q5", { requestedAt: "soon" }));
         await refund("requested", "rfd_q6", requested("rfd_q6"));
         await refund("issued", "rfd_q6", issued("rfd_q6", { issuedAt: undefined }));
+        await refund("requested", "rfd_q7", requested("rfd_q7"));
+        await refund("issued", "rfd_q7", issued("rfd_q7", { balanceCreditRefundAmount: "some" }));
         await refund("issued", "rfd_a", issued("rfd_a", { processorStatus: "succeeded_again" }));
         note("d", await probe());
         await ts();
@@ -662,23 +672,23 @@ const RECEIPTS = [
   "f-after=applied 23 0",
   "g-steps=reset,completed",
   "g-after=applied 23 0",
-  // Six rejections and a moving stream; rfd_q2's issue is deferred behind
+  // Seven rejections and a moving stream; rfd_q2's issue is deferred behind
   // its refusal.
-  "d=applied 32 9",
-  'd-blocked=[["payments.refund-rfd_q1",0],["payments.refund-rfd_q2",1],["payments.refund-rfd_q3",0],["payments.refund-rfd_q4",0],["payments.refund-rfd_q5",0],["payments.refund-rfd_q6",0]]',
+  "d=applied 34 11",
+  'd-blocked=[["payments.refund-rfd_q1",0],["payments.refund-rfd_q2",1],["payments.refund-rfd_q3",0],["payments.refund-rfd_q4",0],["payments.refund-rfd_q5",0],["payments.refund-rfd_q6",0],["payments.refund-rfd_q7",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
   // Each stall is a refused page on the native side.
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 33 0",
+  "c-resume=applied 35 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 34 0",
+  "o-resume=applied 36 0",
   "r-native=page refused",
   "r-incumbent=1",
-  "r-resume=applied 35 0",
+  "r-resume=applied 37 0",
   "e-steps=reset,recovery database error",
   // The native replay stops at rfd_s1's unported bind, one past its checkpoint.
   "e-native-c=transient",

@@ -40,6 +40,8 @@ export type PaymentRefundRequest = Readonly<{
   refundId: RefundId;
   orderIds: readonly OrderId[];
   amount: string;
+  /** The part of `amount` that goes back to the buyer's wallet balance. The processor refunds the rest. */
+  balanceCreditRefundAmount: string;
 }>;
 
 export type IssuedPaymentRefund = Readonly<{
@@ -47,6 +49,8 @@ export type IssuedPaymentRefund = Readonly<{
   processorRefundReference: string | null;
   orderIds: readonly OrderId[];
   amount: string;
+  /** The part of `amount` that went back to the buyer's wallet balance. The processor returned the rest. */
+  balanceCreditRefundAmount: string;
 }>;
 
 export type PaymentFraudReview = Readonly<{
@@ -135,6 +139,8 @@ export type PaymentState = Readonly<{
   cancelledAt: string | null;
   refundedAt: string | null;
   refundedAmount: string;
+  /** The part of `refundedAmount` that went back to the buyer's wallet balance, not through the processor. */
+  balanceCreditRefundedAmount: string;
   refundedOrderAmounts: readonly OrderMoneyAmount[];
   refundRequests: readonly PaymentRefundRequest[];
   issuedRefunds: readonly IssuedPaymentRefund[];
@@ -201,6 +207,7 @@ export const initialPaymentState: PaymentState = {
   cancelledAt: null,
   refundedAt: null,
   refundedAmount: "0.00",
+  balanceCreditRefundedAmount: "0.00",
   refundedOrderAmounts: [],
   refundRequests: [],
   issuedRefunds: [],
@@ -334,7 +341,10 @@ export type RecordPaymentRefundCommand = Readonly<{
   orderIds?: readonly OrderId[] | null;
   processorStatus: string;
   processorRefundReference: string | null;
+  /** The whole refund, including any part that goes back to wallet balance. */
   amount: string | null;
+  /** The part of `amount` that goes back to the buyer's wallet balance. Absent means none. */
+  balanceCreditRefundAmount?: string | null;
   refundedAmount?: string | null;
   refundedAt: string;
 }>;
@@ -557,6 +567,8 @@ export type PaymentRefundRequestedEvent = DomainEvent<
     refundId: RefundId;
     orderIds: OrderId[];
     amount: string;
+    /** Present only when part of `amount` goes back to wallet balance. A request without it has no wallet part. */
+    balanceCreditRefundAmount?: string;
     requestedAt: string;
   }>
 >;
@@ -569,6 +581,8 @@ export type PaymentRefundedEvent = DomainEvent<
     orderIds: OrderId[];
     buyerAccountId: AccountId;
     amount: string;
+    /** Present only when part of `amount` went back to the buyer's wallet balance. */
+    balanceCreditRefundAmount?: string;
     refundedAmount: string;
     orderRefundAmounts: OrderMoneyAmount[];
     refundedOrderAmounts: OrderMoneyAmount[];
@@ -921,6 +935,11 @@ function filterSellerPayoutsForOrders(
 ): SellerPayoutComponent[] {
   const orderSet = new Set(orderIds);
   return sellerPayouts.filter((payout) => orderSet.has(payout.orderId));
+}
+
+/** Wallet balance applied to the payment that no refund has returned yet, in cents. */
+function refundableBalanceCreditCents(state: PaymentState) {
+  return moneyToCents(state.balanceCreditAmount ?? "0.00") - moneyToCents(state.balanceCreditRefundedAmount);
 }
 
 function findIssuedRefund(state: PaymentState, refundId: RefundId | null, processorRefundReference: string | null) {
@@ -1284,6 +1303,25 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
           "Cumulative refunded amount must match the refund delta.",
         );
       }
+      const balanceCreditRefundAmount = normalizeMoneyAmount(command.balanceCreditRefundAmount ?? "0.00", {
+        fieldName: "Wallet balance refund amount",
+        allowZero: true,
+      });
+      assert(
+        compareMoney(balanceCreditRefundAmount, refundAmount) <= 0,
+        "Wallet balance refund cannot exceed the refund amount.",
+      );
+      assert(
+        moneyToCents(balanceCreditRefundAmount) <= refundableBalanceCreditCents(state),
+        "Wallet balance refund cannot exceed the wallet balance applied to the payment.",
+      );
+      const plannedBalanceCreditRefundAmount =
+        state.refundRequests.find((request) => request.refundId === refundId)?.balanceCreditRefundAmount ?? "0.00";
+      assert(
+        compareMoney(balanceCreditRefundAmount, "0.00") === 0 ||
+          compareMoney(balanceCreditRefundAmount, plannedBalanceCreditRefundAmount) === 0,
+        "Wallet balance refund does not match the refund request.",
+      );
       const orderRefundAmounts = allocateRefundAmountToOrders(state, orderIds, refundAmount);
       const refundedOrderAmounts = mergeRefundedOrderAmounts(state.refundedOrderAmounts, orderRefundAmounts);
       return [
@@ -1295,6 +1333,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
             orderIds,
             buyerAccountId: state.buyerAccountId!,
             amount: refundAmount,
+            ...(compareMoney(balanceCreditRefundAmount, "0.00") > 0 ? { balanceCreditRefundAmount } : {}),
             refundedAmount: cumulativeRefundedAmount,
             orderRefundAmounts,
             refundedOrderAmounts,
@@ -1595,6 +1634,7 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
         cancelledAt: null,
         refundedAt: null,
         refundedAmount: "0.00",
+        balanceCreditRefundedAmount: "0.00",
         refundedOrderAmounts: [],
         refundRequests: [],
         issuedRefunds: [],
@@ -1677,6 +1717,7 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
             refundId: event.data.refundId,
             orderIds: [...event.data.orderIds],
             amount: event.data.amount,
+            balanceCreditRefundAmount: event.data.balanceCreditRefundAmount ?? "0.00",
           },
         ],
       };
@@ -1689,6 +1730,10 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
         failureMessage: null,
         refundedAt: event.data.refundedAt,
         refundedAmount: event.data.refundedAmount,
+        balanceCreditRefundedAmount: addMoney(
+          state.balanceCreditRefundedAmount,
+          event.data.balanceCreditRefundAmount ?? "0.00",
+        ),
         refundedOrderAmounts: normalizeOrderMoneyAmounts(
           event.data.refundedOrderAmounts ??
             mergeRefundedOrderAmounts(state.refundedOrderAmounts, event.data.orderRefundAmounts ?? []),
@@ -1702,6 +1747,7 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
             processorRefundReference: event.data.processorRefundReference ?? null,
             orderIds: [...event.data.orderIds],
             amount: event.data.amount,
+            balanceCreditRefundAmount: event.data.balanceCreditRefundAmount ?? "0.00",
           },
         ],
       };
