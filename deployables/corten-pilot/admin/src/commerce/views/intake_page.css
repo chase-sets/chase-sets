@@ -130,7 +130,7 @@
   overflow-wrap: anywhere;
 }
 .table caption {
-  padding: var(--space-3) var(--space-4) 0;
+  padding-block-end: var(--space-2);
   text-align: start;
   color: var(--color-text-secondary);
 }
