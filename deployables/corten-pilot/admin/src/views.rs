@@ -1,6 +1,6 @@
 //! The screen's views. Each component's stylesheet (and the sheet's script) is next to it in
 //! `views/`; `static/style.css` has the element defaults and the shell's frame.
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use corten::{
     Component,
@@ -284,15 +284,14 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
     let site: SiteMsg = req.t();
     let read = platform::session::Asked::repeatable(&req);
     let server_error = failure.status().is_server_error();
+    let pending = matches!(&failure, Failure::Failed { status, .. } if *status == StatusCode::SERVICE_UNAVAILABLE);
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {
         // An unknown address, or a record the API does not have.
         Failure::NotFound => (site.root_not_found_title(), p.error_not_found()),
         Failure::Refused { .. } | Failure::CrossSite => (p.error_forbidden_title(), p.error_forbidden()),
         // A read that has not caught up with the write before it (`read_failed`).
-        Failure::Failed { status, .. } if *status == StatusCode::SERVICE_UNAVAILABLE => {
-            (p.error_failed_title(), p.error_pending())
-        }
+        _ if pending => (p.error_pending_title(), p.error_pending_about()),
         Failure::Failed { status, .. } if *status == StatusCode::FORBIDDEN => (p.error_forbidden_title(), p.error_forbidden()),
         // The request did not arrive whole before the deadline (a 408 under `corten::serve`): an
         // upload whose connection stopped sending.
@@ -316,11 +315,11 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
     // Without a viewer there is no shell to name the product.
     let brand = viewer.is_none().then(|| p.error_brand());
     let identified = !matches!(failure, Failure::Unidentified { .. });
-    let retry = (read && server_error).then(|| p.error_retry());
+    let retry = (read && server_error).then(|| if pending { p.error_pending_check() } else { p.error_retry() });
     // Home is the second choice beside Try again, and the only one without it.
     let variant = if retry.is_some() { ButtonVariant::Outline } else { ButtonVariant::Primary };
     req.page(html! {
-        <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
+        <Layout req={&req} viewer={viewer.as_ref()} title={title} head={read_again(&req, pending)}>
             <RecoveryState title={title} text={text} brand={brand} retry={retry}>
                 if identified {
                     <a class={Button { variant, size: ButtonSize::Md }} href={crate::site::files::Home}>
@@ -333,6 +332,13 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
             }
         </Layout>
     })
+}
+
+/// Asks for the page again in 2 s while it is drawn without the write before it (`catching_up`),
+/// until the write is readable or its receipt is too old to wait for. Not for a form's own answer
+/// (a refusal, a new key's secret): reading its address again would drop what it says.
+pub fn read_again(req: &Req, catching_up: bool) -> Option<ReadAgain> {
+    (catching_up && platform::session::Asked::repeatable(req)).then_some(ReadAgain { after: Duration::from_secs(2) })
 }
 
 /// A link to an admin-web page outside the pilot.

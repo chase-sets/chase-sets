@@ -406,12 +406,13 @@ async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, 
     };
     let screen = HubScreen { hub, tab: shown.tab.key(), secret: shown.secret, refusal: shown.refusal, catching_up, unshipped };
     let t: Acc = req.t();
+    let again = crate::views::read_again(req, screen.catching_up);
     let view = html! { <views::AccountPage t={t} p={req.t()} viewer={viewer} screen={&screen} tab={shown.tab} /> };
     req.screen_with_status(
         shown.status.unwrap_or(StatusCode::OK),
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.route_account()} head="">
+            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.route_account()} head={again}>
                 {view}
             </crate::views::Layout>
         },

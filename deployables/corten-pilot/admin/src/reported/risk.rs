@@ -212,12 +212,13 @@ async fn draw(
     let screen = AlertScreen { alert, refusal, catching_up };
     let t: Ops = req.t();
     let title = t.risk_detail_meta_title(&views::alert_kind(t, &screen.alert.alert_kind)).to_string();
+    let again = crate::views::read_again(req, screen.catching_up);
     let view = html! { <views::AlertPage t={t} p={req.t()} screen={&screen} /> };
     req.screen_with_status(
         status,
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={&title} head="">
+            <crate::views::Layout req={req} viewer={Some(viewer)} title={&title} head={again}>
                 {view}
             </crate::views::Layout>
         },

@@ -242,12 +242,13 @@ async fn draw(
     };
     let screen = RecoveredScreen { items: list.items, metrics, form, error, done, catching_up };
     let (t, p): (Com, Pilot) = (req.t(), req.t());
+    let again = crate::views::read_again(req, screen.catching_up);
     let view = html! { <views::RecoveredPage t={t} p={p} screen={&screen} /> };
     req.screen_with_status(
         status,
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.rr_route_title()} head="">
+            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.rr_route_title()} head={again}>
                 {view}
             </crate::views::Layout>
         },

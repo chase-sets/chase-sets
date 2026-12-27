@@ -526,12 +526,13 @@ async fn draw(
         error: screen.error.as_deref(),
         load_error: screen.load_error.as_deref(),
     };
+    let again = crate::views::read_again(req, screen.catching_up);
     let view = html! { <views::TermsPage t={t} p={p} screen={&screen} /> };
     req.screen_with_status(
         status,
         &data,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.ct_meta_title()} head="">
+            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.ct_meta_title()} head={again}>
                 {view}
             </crate::views::Layout>
         },
