@@ -34,6 +34,21 @@ pub struct Applicability {
     applies_when: Vec<Clause>,
 }
 
+/// The rule a choice of Options breaks, in the words of `resolveProduct`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Misfit(pub &'static str);
+
+const NO_ORDER: Misfit =
+    Misfit("Product resolution requires a canonical order for every blueprint dimension.");
+const TWICE: Misfit = Misfit("Selections may include at most one option per dimension.");
+const INACTIVE: Misfit = Misfit("Selections cannot include inactive dimensions.");
+const REQUIRED: Misfit = Misfit("Selections must include every required dimension.");
+const NOT_ALLOWED: Misfit = Misfit("Selections must use only options allowed by the blueprint.");
+const UNKNOWN: Misfit =
+    Misfit("Selections cannot include dimensions not defined by the blueprint.");
+const NOT_WITH_THE_REST: Misfit =
+    Misfit("Selections must use only options that apply to the other selected options.");
+
 type Choice<'a> = HashMap<&'a str, &'a str>;
 
 fn texts(value: &Value) -> Option<Vec<String>> {
@@ -110,56 +125,68 @@ impl Blueprint {
         ruled.len() == self.rules.len() && ordered.len() == self.order.len() && ruled == ordered
     }
 
-    /// None when no Product of this Blueprint has these options.
+    /// The Dimensions of which the rules allow any Option.
+    pub fn open(&self) -> impl Iterator<Item = &str> {
+        let open = self.rules.iter().filter(|rule| rule.allowed.is_empty());
+        open.map(|rule| rule.dimension.as_str())
+    }
+
+    /// The Product with these options, or the first rule that no Product with them keeps.
     pub fn product(
         &self,
         item: &str,
         options: &[Selected],
         applicability: &[Applicability],
-    ) -> Option<Product> {
+    ) -> Result<Product, Misfit> {
         let choice: Choice<'_> = options
             .iter()
             .map(|option| (option.dimension_id.as_str(), option.option_id.as_str()))
             .collect();
-        let fits = |rule: &Rule| match choice.get(rule.dimension.as_str()) {
-            Some(chosen) => {
-                all_hold(&rule.applies_when, &choice)
-                    && (rule.allowed.is_empty() || rule.allowed.iter().any(|one| one == chosen))
+        let fits = |rule: &Rule| {
+            let applies = all_hold(&rule.applies_when, &choice);
+            match choice.get(rule.dimension.as_str()) {
+                Some(_) if !applies => Err(INACTIVE),
+                Some(chosen) => {
+                    let any = rule.allowed.is_empty();
+                    must(
+                        any || rule.allowed.iter().any(|one| one == chosen),
+                        NOT_ALLOWED,
+                    )
+                }
+                None => must(!rule.required || !applies, REQUIRED),
             }
-            None => !rule.required || !all_hold(&rule.applies_when, &choice),
         };
         let applies = |one: &Applicability| {
             choice.get(one.dimension.as_str()) != Some(&one.option.as_str())
                 || all_hold(&one.applies_when, &choice)
         };
         let known = |dimension: &&str| self.rules.iter().any(|rule| rule.dimension == **dimension);
-        let is_product = self.is_ordered()
-            && choice.len() == options.len()
-            && self.rules.iter().all(fits)
-            && choice.keys().all(known)
-            && applicability.iter().all(applies);
-        is_product.then(|| {
-            // An omitted Dimension keeps its place in the id, and is not a choice.
-            let part = |dimension: &String| {
-                let chosen = choice.get(dimension.as_str()).unwrap_or(&"-");
-                format!("{dimension}:{chosen}")
-            };
-            let key: Vec<_> = self.order.iter().map(part).collect();
-            Product {
-                id: format!("{item}::{}", key.join("|")),
-                options: self
-                    .order
-                    .iter()
-                    .filter_map(|dimension| {
-                        Some(Selected {
-                            dimension_id: dimension.clone(),
-                            option_id: (*choice.get(dimension.as_str())?).to_owned(),
-                        })
-                    })
-                    .collect(),
-            }
+        must(self.is_ordered(), NO_ORDER)?;
+        must(choice.len() == options.len(), TWICE)?;
+        self.rules.iter().try_for_each(fits)?;
+        must(choice.keys().all(known), UNKNOWN)?;
+        must(applicability.iter().all(applies), NOT_WITH_THE_REST)?;
+        // An omitted Dimension keeps its place in the id, and is not a choice.
+        let part = |dimension: &String| {
+            let chosen = choice.get(dimension.as_str()).unwrap_or(&"-");
+            format!("{dimension}:{chosen}")
+        };
+        let key: Vec<_> = self.order.iter().map(part).collect();
+        let chosen = self.order.iter().filter_map(|dimension| {
+            Some(Selected {
+                dimension_id: dimension.clone(),
+                option_id: (*choice.get(dimension.as_str())?).to_owned(),
+            })
+        });
+        Ok(Product {
+            id: format!("{item}::{}", key.join("|")),
+            options: chosen.collect(),
         })
     }
+}
+
+fn must(holds: bool, misfit: Misfit) -> Result<(), Misfit> {
+    holds.then_some(()).ok_or(misfit)
 }
 
 #[cfg(test)]
@@ -224,19 +251,23 @@ mod tests {
 
     #[test]
     fn a_choice_the_blueprint_does_not_allow_names_none() {
-        for options in [
-            &[][..],
-            &[("form", "raw")],
-            &[("form", "raw"), ("condition", "mp")],
-            &[("form", "raw"), ("condition", "nm"), ("company", "psa")],
-            &[("form", "raw"), ("condition", "nm"), ("other", "x")],
-            &[("form", "raw"), ("condition", "nm"), ("condition", "nm")],
-            &[("form", "raw"), ("condition", "nm"), ("signed", "no")],
-            &[("condition", "nm")],
+        let raw = [("form", "raw"), ("condition", "nm")];
+        for (options, misfit) in [
+            (&[][..], REQUIRED),
+            (&[("form", "raw")], REQUIRED),
+            (&[("form", "raw"), ("condition", "mp")], NOT_ALLOWED),
+            (&[raw[0], raw[1], ("company", "psa")], INACTIVE),
+            (&[raw[0], raw[1], ("other", "x")], UNKNOWN),
+            (&[raw[0], raw[1], raw[1]], TWICE),
+            (&[raw[0], raw[1], ("signed", "no")], NOT_ALLOWED),
+            (&[("condition", "nm")], REQUIRED),
+            // The first rule in the Blueprint's list is the one that is told.
+            (&[("form", "x"), ("other", "x")], NOT_ALLOWED),
+            (&[("form", "raw"), ("other", "x")], REQUIRED),
         ] {
             assert_eq!(
                 card().product("itm_1", &chosen(options), &[]),
-                None,
+                Err(misfit),
                 "{options:?}"
             );
         }
@@ -247,11 +278,12 @@ mod tests {
         let clauses = json!([{ "dimensionId": "form", "optionIds": ["graded"] }]);
         let signed = [Applicability::parse("signed", "yes", &clauses).unwrap()];
         let raw = [("form", "raw"), ("condition", "nm")];
-        assert!(card().product("itm_1", &chosen(&raw), &signed).is_some());
+        assert!(card().product("itm_1", &chosen(&raw), &signed).is_ok());
         let signed_raw = chosen(&[raw[0], raw[1], ("signed", "yes")]);
-        assert_eq!(card().product("itm_1", &signed_raw, &signed), None);
+        let refused = card().product("itm_1", &signed_raw, &signed);
+        assert_eq!(refused, Err(NOT_WITH_THE_REST));
         let graded = chosen(&[("form", "graded"), ("company", "psa"), ("signed", "yes")]);
-        assert!(card().product("itm_1", &graded, &signed).is_some());
+        assert!(card().product("itm_1", &graded, &signed).is_ok());
     }
 
     #[test]
@@ -261,7 +293,7 @@ mod tests {
             Blueprint::parse(&rules, &order)
                 .unwrap()
                 .product("itm_1", &[], &[])
-                .is_some()
+                != Err(NO_ORDER)
         };
         assert!(resolves(json!([]), json!([])));
         assert!(resolves(json!([rule]), json!(["finish"])));
@@ -269,6 +301,11 @@ mod tests {
         assert!(!resolves(json!([rule]), json!(["other"])));
         assert!(!resolves(json!([rule, rule]), json!(["finish", "finish"])));
         assert!(!resolves(json!([rule]), json!(["finish", "finish"])));
+    }
+
+    #[test]
+    fn a_dimension_without_a_list_of_options_is_open() {
+        assert_eq!(card().open().collect::<Vec<_>>(), ["company"]);
     }
 
     #[test]

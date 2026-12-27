@@ -11,14 +11,17 @@ pub async fn json(body: Body) -> Result<Value, Stop> {
     Ok(sent.ok_or_else(|| Refused("The request body must be JSON.".into()))?)
 }
 
-/// A body that may be something else than JSON, which is then None. PostgreSQL keeps no text with a
-/// NUL, so one is refused here rather than by a statement.
+/// A body that may be something else than JSON, which is then None.
 pub async fn any(body: Body) -> Result<Option<Value>, Stop> {
     let bytes = body.read().await.map_err(Stop::Told)?;
     let sent = coerce::parse(&bytes);
-    let is_kept = !sent.as_ref().is_some_and(holds_nul);
-    must(is_kept, "Text cannot hold the character NUL.")?;
+    without_nul(sent.as_ref().unwrap_or(&Value::Null))?;
     Ok(sent)
+}
+
+/// PostgreSQL keeps no text with a NUL, so one is refused here rather than by a statement.
+pub fn without_nul(sent: &Value) -> Result<(), Refused> {
+    must(!holds_nul(sent), "Text cannot hold the character NUL.")
 }
 
 fn holds_nul(sent: &Value) -> bool {

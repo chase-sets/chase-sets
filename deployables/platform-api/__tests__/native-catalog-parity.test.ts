@@ -4,6 +4,7 @@ const reads = () => import("./native-parity/catalog-reads");
 const changes = () => import("./native-parity/catalog-changes");
 const authored = () => import("./native-parity/catalog-authored");
 const structure = () => import("./native-parity/catalog-structure");
+const contents = () => import("./native-parity/catalog-contents");
 
 describeParity(
   "the native host answers for the Catalog",
@@ -19,6 +20,12 @@ describeParity(
     components: async () => (await structure()).components,
     blueprints: async () => (await structure()).blueprints,
     categories: async () => (await structure()).categories,
+    "what a sealed product is said to hold": async () => (await contents()).reads,
+    "what a sealed product holds": async () => (await contents()).changes,
+    "what a sealed product cannot hold": async () => (await contents()).refusals,
+    "two sayings at once of what a sealed product holds": async () => (await contents()).atOnce,
+    "a late saying of what a sealed product holds": async () => (await contents()).late,
+    "what a sealed product held under other rules": async () => (await contents()).outlived,
     "display templates": async () => (await authored()).templates,
     "reference types": async () => (await authored()).referenceTypes,
     "reference records": async () => (await authored()).referenceRecords,

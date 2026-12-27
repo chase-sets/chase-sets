@@ -1,7 +1,7 @@
 # Catalog API
 
-The 77 routes operators author Dimensions, Fields, Components, Blueprints, Categories, display
-templates and reference data with, under `/api/catalog`, for the
+The 84 routes operators author Dimensions, Fields, Components, Blueprints, Categories, display
+templates, reference data and what a sealed product holds with, under `/api/catalog`, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
@@ -32,6 +32,10 @@ so requests may be split between them.
 | `GET` and `POST /categories` | `categories.rs` |
 | `GET` and `PUT /categories/{id}` | `categories.rs` |
 | `POST /categories/{id}/publish`, `/deprecate` and `/archive` | `categories.rs` |
+| `GET /product-contents/content-types` and `/inclusion-policies` | `contents.rs` |
+| `GET`, `PUT` and `DELETE /product-contents/containers/{id}` | `contents.rs` |
+| `GET /product-contents/containers/{id}/authoring` | `contents.rs` |
+| `GET /product-contents/contained/{id}` | `contents.rs` |
 | `GET` and `POST /display-templates` | `templates.rs` |
 | `GET` and `PUT /display-templates/{id}` | `templates.rs` |
 | `POST /display-templates/{id}/publish`, `/deprecate` and `/archive` | `templates.rs` |
@@ -53,6 +57,14 @@ read model follows later, when the workers have applied the event. `authored.rs`
 Categories, display templates and reference data have in common, and `structure.rs` what Components
 and Blueprints do.
 
+What a container holds is changed at the version its caller last saw. The change appends two events,
+what was asked for and the lines as they were resolved (`lines.rs`), and then writes the rows of
+those lines itself, with the statements of
+[the projection](../../../features/product-contents/read-model/product-contents-runner/README.md).
+Lines that say what the last ones about the same options said append nothing, and only write those
+rows again. A command that stops between its events and its rows leaves the rows to the projection.
+The answer names no written events in its headers, as the TypeScript route's does not.
+
 ## Database access
 
 The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its login needs:
@@ -61,16 +73,20 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_components`, `catalog_admin_component_detail_pages`, `catalog_blueprints`,
    `catalog_admin_blueprint_detail_pages`, `catalog_admin_category_list_pages`,
    `catalog_admin_category_detail_pages`, `catalog_display_templates`, `catalog_reference_types`,
-   `catalog_reference_records`, `event_projection_blocked_streams`, `event_projection_poison_events`,
-   `event_projection_recovery_markers` and `event_subscription_checkpoints`.
-2. `SELECT, INSERT, UPDATE` on `event_store_streams`.
-3. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
+   `catalog_reference_records`, `catalog_items`, `catalog_product_content_types`,
+   `catalog_product_content_inclusion_policies`, `event_projection_blocked_streams`,
+   `event_projection_poison_events`, `event_projection_recovery_markers` and
+   `event_subscription_checkpoints`.
+2. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents`.
+3. `SELECT, INSERT, UPDATE` on `event_store_streams`.
+4. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
 1. What a rule of the Catalog does not allow is 400 `validation_failed`, with the reason. The path is
    looked at before the body, and the shape of the body before the record. A record nobody created is
-   404 to a read and 400 to a change.
+   404 to a read and 400 to a change. The reads of `/product-contents` say of an item that is not
+   there what they say of one that holds nothing.
 2. In a body, `key`, `typeKey`, `code`, `valueType` and `titleTemplate` are text, `numericValue` is a
    number or null, and `behavior` says true or false for `filterable`, `searchable` and `sortable`.
    Each of `attributeKeys` is text, and each of `relationships` has a `relationshipType` and a
@@ -98,7 +114,22 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     a rule of another shape or do not follow each other are 500. An append whose outcome is unknown is
     500 too.
 11. A read that names the writes it must see waits for every projection in `routes.rs`. When it waited
-    in vain, the 503 names those that are behind, in the order the workers run them.
+    in vain, the 503 names those that are behind, in the order the workers run them. The reads of
+    `/product-contents/containers/{id}` and `/contained/{id}` wait for the lines alone.
+12. A line of a container names a content type that is in use, and may name an item, one of its
+    products by `containedSelectedOptions`, an inclusion policy that is in use, a `quantity` and a
+    `provenance`. A quantity is read as JavaScript reads a number. It is a whole number from 1 that
+    fits 32 bits, or null for one nobody knows. `provenance` of another shape is empty. No line is
+    there twice, and a container with its chosen options does not hold itself, at any depth. Anything
+    else is 400.
+13. Chosen options are a list, or the text of one, and have to be one product of the item's Blueprint.
+    Without `containerSelectedOptions`, or with anything that is no list, the lines are about every
+    product of the container. The ids of its Dimensions are printable ASCII. A text that is JSON but
+    holds a value that cannot be kept, such as a number without end, is 400.
+14. `expectedVersion` is a whole number from 0. When the container's stream is at another version, the
+    change is 409 `conflict`, whatever its lines say. What cannot be read is 400 before that: a
+    `containedCatalogItemId` that is an id of another kind, a Dimension that
+    `containerSelectedOptions` names twice, chosen options that cannot be kept.
 
 ## Proof
 

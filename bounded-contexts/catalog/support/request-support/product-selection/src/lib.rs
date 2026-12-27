@@ -5,7 +5,7 @@ mod incumbent_tests;
 mod rules;
 
 use chase_sets_event_store::{DbError, Session, Type, column};
-use rules::{Applicability, Blueprint};
+pub use rules::{Applicability, Blueprint, Misfit};
 use serde_json::Value;
 
 const ITEM: &str = "SELECT status, blueprint_id FROM catalog_admin_catalog_item_detail_pages WHERE catalog_item_id = $1";
@@ -86,8 +86,9 @@ pub async fn resolve(
         .map_or(Resolution::Refused, Resolution::Product))
 }
 
-/// None when a stored clause cannot be read.
-async fn applicability(
+/// What the chosen Options ask of the rest of a choice: `listSelectedOptionApplicability` and
+/// `parseOptionApplicability`. None when a stored clause cannot be read.
+pub async fn applicability(
     catalog: &mut Session,
     options: &[Selected],
 ) -> Result<Option<Vec<Applicability>>, DbError> {

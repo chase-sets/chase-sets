@@ -5,7 +5,7 @@
   "through": ["chase-sets-event-store"],
   "consumers": {
     "src/incumbent_tests.rs": "2409c06d9fa4f33366bab92e9cc31c5bfc48378fd6adc975dfedc641978b1df6",
-    "src/lib.rs": "9508306851541c237d943653f2489468bf896fe9fb72215badb9b21ecce77546",
-    "src/rules.rs": "462b1285b9d5539e482a8e9349558ee18013b92141979593d5be20238a58b2a7"
+    "src/lib.rs": "159968a5fa0d36a144f9c44665a7b39ac0ba37c6ad9c45a2dd52b4a036f12667",
+    "src/rules.rs": "6cf2df79ddd223d6f6e0b4949ad11b786f1f3ba87e5871f0aac54f7acb7eaf9d"
   }
 }
