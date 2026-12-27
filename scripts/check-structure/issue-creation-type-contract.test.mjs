@@ -48,7 +48,7 @@ const reviewedSites = {
   // Both calls read the literal main ref; the production workflow cannot create issues.
   ".github/workflows/platform-production-cluster-addons.yml": 2,
   ".github/workflows/platform-production-stale-helm-recovery.yml": 1,
-  ".github/workflows/platform-production.yml": 2,
+  ".github/workflows/platform-production.yml": 1,
   ".github/workflows/platform-seed-packs-apply.yml": 2,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
   // Reads the production ref and the kept picture artifacts; its token cannot write.
@@ -109,7 +109,7 @@ const reviewedSiteContexts = {
     "75613c8838d7cdc0ec6d2326677e3740f3a88d38b01b98575a73e438a5fdf60e",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
     "e8c8db0eed7f72dcb661a9fc8545863eff4faa39346a53957b96164f57d821c4",
-  ".github/workflows/platform-production.yml": "4a22e39845ca6d248d7557fe43b55d4ca3055a97e695284a2e33e7479f252fe3",
+  ".github/workflows/platform-production.yml": "954bab9b413d65fc1932a00ec573b65d50a676ee250327dc03b908fee6eb7a66",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",

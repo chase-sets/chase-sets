@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { isCommitSha, readEnv, readOption } from "./lib/cli-options.mjs";
@@ -134,16 +136,53 @@ function isPositiveInteger(value) {
   return /^[1-9]\d*$/.test(value);
 }
 
+// Anyone who may dispatch the workflow can type a run ID, so the run itself has to show that it is the
+// dispatcher's own run for this commit on main.
+export function automaticDispatchCreatedAt(run, contract) {
+  if (
+    run?.name !== "Platform Release Candidate Dispatch" ||
+    run.event !== "push" ||
+    run.head_branch !== "main" ||
+    run.head_sha !== contract.releaseCommit ||
+    run.run_attempt !== Number(contract.dispatchAttempt)
+  )
+    throw new Error("Automatic dispatch provenance does not match the selected release commit.");
+  return run.created_at;
+}
+
+function readDispatchRun(repository, runId) {
+  const output = execFileSync("gh", ["api", `repos/${repository}/actions/runs/${runId}`], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  return JSON.parse(output);
+}
+
 async function main() {
+  const { GITHUB_OUTPUT, GITHUB_REPOSITORY, RELEASE_REF, STAGING_RECOVERY_ONLY } = process.env;
   const result = validateReleaseDispatchContract(parseReleaseDispatchContractArgs(process.argv.slice(2)));
   if (result.errors.length > 0) {
     for (const error of result.errors) console.error(`- ${error}`);
     process.exitCode = 1;
     return;
   }
-  console.log(`Validated ${result.contract.source} release dispatch for ${result.contract.releaseCommit}.`);
+  const { contract } = result;
+  console.log(`Validated ${contract.source} release dispatch for ${contract.releaseCommit}.`);
+  if (STAGING_RECOVERY_ONLY === "true" && RELEASE_REF?.toLowerCase() !== contract.releaseCommit)
+    throw new Error("Staging-only recovery must resolve to the requested commit SHA.");
+  const createdAt =
+    contract.source === "automatic"
+      ? automaticDispatchCreatedAt(readDispatchRun(GITHUB_REPOSITORY, contract.dispatchRunId), contract)
+      : "";
+  appendFileSync(GITHUB_OUTPUT, `dispatch_created_at=${createdAt}\n`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  await main();
+  try {
+    await main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }
