@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS payments_refund_pages (
   last_stream_version bigint NOT NULL DEFAULT 0
 );
 
+-- Workers write this column as soon as they start, which can be before the ledger migration has run.
+ALTER TABLE payments_refund_pages ADD COLUMN IF NOT EXISTS balance_credit_refund_amount numeric(12, 2) NULL;
+
 CREATE INDEX IF NOT EXISTS payments_refund_pages_pending_idx
   ON payments_refund_pages (status, updated_at)
   WHERE status NOT IN ('issued', 'failed');

@@ -522,10 +522,11 @@ export type SettlementSpendHoldRow = Readonly<{
  * Active spend holds whose expiry has elapsed by `now` -- the stale-hold sweep's
  * work list, so a reservation cannot leak and permanently withhold balance.
  *
- * A hold whose payment is still waiting for confirmation is left out however old it is: a slow
- * payment method can confirm after the hold's time limit, and the balance has to be there when it
- * does. Its capture, failure or cancellation ends the hold. The time limit still applies to a hold
- * with no payment on record and to a hold whose payment has ended.
+ * A hold whose payment is still waiting for confirmation gets 14 more days: a slow payment method can
+ * confirm after the hold's time limit, and the balance has to be there when it does. Its capture or
+ * failure ends the hold sooner. The extra time has an end because a payment can be left open with
+ * nothing to close it, for example when a seller cancels the unpaid sale. The time limit alone still
+ * applies to a hold with no payment on record and to a hold whose payment has ended.
  */
 export async function listExpiredActiveSpendHolds(
   db: PgQueryable,
@@ -545,11 +546,14 @@ export async function listExpiredActiveSpendHolds(
      WHERE hold.status = 'active'
        AND hold.expires_at IS NOT NULL
        AND hold.expires_at <= $1::timestamptz
-       AND NOT EXISTS (
-         SELECT 1
-         FROM settlement_payment_sources payment
-         WHERE payment.payment_id = hold.payment_id
-           AND payment.status = 'pending-confirmation'
+       AND (
+         hold.expires_at <= $1::timestamptz - INTERVAL '14 days'
+         OR NOT EXISTS (
+           SELECT 1
+           FROM settlement_payment_sources payment
+           WHERE payment.payment_id = hold.payment_id
+             AND payment.status = 'pending-confirmation'
+         )
        )
      ORDER BY hold.expires_at ASC, hold.hold_id ASC
      LIMIT $2`,

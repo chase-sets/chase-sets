@@ -230,6 +230,24 @@ describeDb("wallet balance held for a payment", () => {
     expect((await wallets.loadWalletState(buyer)).heldBalanceAmount).toBe("10.00");
   });
 
+  it("ends the hold of a payment nothing closed 14 days past the time limit", async () => {
+    const { wallets, payments, projectWallet, created, fund, hold, expiredHoldIds } = harness();
+    await fund("50.00");
+    // Eight hours past the limit, so 13 more days are inside the extra time and 14 more are past it.
+    const afterLimit = Date.parse(await hold("pay_synthetic_left_open", "20.00"));
+    await payments["payments.payment-created"]!(created("pay_synthetic_left_open", "20.00"));
+    await projectWallet();
+    const daysLater = (days: number) => new Date(afterLimit + days * 24 * 60 * 60_000).toISOString();
+
+    expect(await expiredHoldIds(daysLater(13))).toEqual([]);
+    expect(await expiredHoldIds(daysLater(14))).toEqual([balanceCreditHoldId("pay_synthetic_left_open")]);
+    await expect(wallets.sweepExpiredSpendHolds({ now: daysLater(14) }, context)).resolves.toEqual({
+      released: 1,
+      skipped: 0,
+    });
+    expect((await wallets.loadWalletState(buyer)).heldBalanceAmount).toBe("0.00");
+  });
+
   it("lists a captured payment whose applied balance was gone, until the wallet is back at zero", async () => {
     const { wallets, payments, projectWallet, created, captured, fund, hold } = harness();
     await fund("50.00");

@@ -240,8 +240,8 @@ A **Seller Checkout Risk Source Revision** is the publication counter within one
 
 Notes:
 
-- The Spend Hold of a Payment that is still waiting for confirmation stays in place past the hold's time limit, so the balance is there when a slow payment method confirms. The time limit applies to a hold with no Payment on record and to one whose Payment has ended.
-- A captured Payment always posts its debit. If the balance was no longer all there, the debit creates a Negative Balance instead of stopping the Payment's seller credits, and Money Health lists the Payment under `balance_credit_shortfalls` until the Wallet is back at zero.
+- The Spend Hold of a Payment that is still waiting for confirmation stays in place for up to 14 days past the hold's time limit, so the balance is there when a slow payment method confirms. The time limit alone applies to a hold with no Payment on record and to one whose Payment has ended.
+- A captured Payment always posts its debit. If the balance was no longer all there, the debit creates a Negative Balance instead of stopping the Payment's seller credits, and the money-health read (`GET /money-health`) lists the Payment under `balance_credit_shortfalls` until the Wallet is back at zero.
 - When the Payment is refunded, the part of the refund that Payments names in `balanceCreditRefundAmount` returns to the buyer's Wallet as one `platform-purchase` credit per refund.
 - The credits for one Payment never add up to more than its debit. A refund fact that would exceed it, or that names no refund, stops for operator review.
 
