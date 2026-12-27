@@ -29,10 +29,15 @@ does, `coerce` holds JavaScript's conversions, and `Limiter` is the policy-backe
 
 About the wait:
 
-1. A projection that a read still waits for is reported as `behind` or `degraded`, never as
-   `caught-up`. The host reads checkpoints only, not the source's last position.
+1. A projection that a read still waits for is reported as `behind` or `degraded`. It is
+   `caught-up` when it is past the write and only its record of the write is missing. The host
+   compares with the write, and the TypeScript API with the source's last position.
 2. A wait does not ask the workers to hurry (`platform_projection_wake_intents`). They poll every
    second, so a wait can last that long.
-3. A reaction can be waited for by its own checkpoint, as `Waits::All` does. `Waits::On` must not
-   name one: TypeScript then also waits for what other projections make of the events it appended,
-   and that is not here.
+3. A reaction can be waited for by its own checkpoint, as `Waits::All` does. A read that names one
+   uses `Waits::Through`, which also waits until the projections in `Reaction::readers` have applied
+   the events the reaction appended. `Waits::On` must not name a reaction.
+4. `Waits::Through` reads the events of the write from the context that wrote them, so
+   `Context::reads` must name it.
+5. A write too large to name its events waits until the readers reach the last event the context has.
+   TypeScript stops at the last one below any transaction still open, so this never waits for less.

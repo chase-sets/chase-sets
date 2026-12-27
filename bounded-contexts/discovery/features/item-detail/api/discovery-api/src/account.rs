@@ -1,7 +1,9 @@
 //! What an account keeps on the marketplace: its latest Saved Lists and its Product Alerts.
 
-use crate::rows::{self, Bind};
-use chase_sets_api_mounts::{Answer, Failed};
+use chase_sets_api_mounts::{
+    Answer, Failed,
+    rows::{self, Bind},
+};
 use chase_sets_event_store::Pool;
 use serde_json::{Map, Value, json};
 

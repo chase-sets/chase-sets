@@ -4,13 +4,12 @@
   "manifest": "a2ec7bfc5137ecf812a1e6d50fb3d7a833dd96b11e06e83acdbf65eaff9b4938",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
-    "src/account.rs": "a16a661c0e9b082fc78ef066366faf41445a360e3d5f7bba7f0ed05b1375b75a",
-    "src/categories.rs": "3e8091058843e6699c67be0e817c5c2c0972ea1c7a1b316891bb978d4b3dbd42",
-    "src/incumbent_tests.rs": "457e937a213c300624b7da9f1ade2b68f8799bb963c6339e608e7696f7a75a7d",
-    "src/items.rs": "3a2d46cdb05900f2c70aa12b21e32149e374ed6bd25315bb60393b5cd55fd101",
-    "src/lib.rs": "59ec845a87900403be954c60c2188c76b163ac922ef2a6ea5de9d7c9cbb49713",
-    "src/market.rs": "ea6d9e9750ea80acf081fb3d80e2da8bb15c181e8d1e4d850703a706c482843c",
-    "src/routes.rs": "4cccba7f758f742b54b4cc36499a7263d3793e69f279797ce7bde75967a02331",
-    "src/rows.rs": "abd105f9bc6ba179ea50786131c191a736bad148e86c61b7fa92d510d6be78e6"
+    "src/account.rs": "3604b89459c4215329fd392f3f323040cf749ef3e569b262b197b5249aba91ee",
+    "src/categories.rs": "e03dc68934ece50a175adac2c5adb9ae9252b8725d19f9b570711e04fb83f34c",
+    "src/incumbent_tests.rs": "9a07d720404edec0101732bb88f4156591cb2c2f760dfc5443aaed7d2bd3734a",
+    "src/items.rs": "c09332cda94b396dc41c7e3118b69f1c4afa8bdb0100f372dc0a2e6bcc486dad",
+    "src/lib.rs": "39e0a73b72c0e4200d94bb32459f88df891ae04ec31b090512db08b5ef363c03",
+    "src/market.rs": "e226bb2942eef59f137136e36f0b0b82963a031a451f9323247f22a9bf3eaecd",
+    "src/routes.rs": "dba56aef723384586ac75eda7ec11584b2951ce2ea746cade3a8d7e831adbbbb"
   }
 }

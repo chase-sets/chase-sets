@@ -24,16 +24,11 @@ use tracing::Instrument;
 /// As much as nginx lets through where no route says otherwise.
 const LARGEST_BODY: usize = 1024 * 1024;
 
-struct Ready {
-    /// The context's own database, where its projections keep their checkpoints.
-    database: Pool,
-    answers: Arc<dyn Answers>,
-}
-
 struct Shared {
-    /// By the name of their mount.
-    contexts: HashMap<&'static str, Ready>,
+    /// Each context's handlers, by the name of its mount.
+    contexts: HashMap<&'static str, Arc<dyn Answers>>,
     /// None when no context is enabled.
+    hosted: Option<Hosted>,
     actors: Option<Actors>,
     patience: Patience,
 }
@@ -49,22 +44,18 @@ impl Native {
         let actors = pool(AUTH)
             .zip(pool(IDENTITY))
             .map(|(auth, identity)| Actors::new(auth, identity));
-        let contexts = match pool(PLATFORM_OPERATIONS) {
-            Some(policies) => {
-                let hosted = Hosted::new(pools.clone(), Arc::new(Limits::new(policies)));
-                let ready = |context: &&'static Context| {
-                    let ready = Ready {
-                        database: hosted.database(context.mount.name),
-                        answers: (context.answers)(&hosted),
-                    };
-                    (context.mount.name, ready)
-                };
-                config.ownership.contexts().iter().map(ready).collect()
-            }
-            None => HashMap::new(),
+        let hosted = pool(PLATFORM_OPERATIONS).map(|policies| {
+            let limits = Arc::new(Limits::new(policies));
+            Hosted::new(pools.clone(), config.settings.clone(), limits)
+        });
+        let answers = |hosted: &Hosted| {
+            let ready =
+                |context: &&'static Context| (context.mount.name, (context.answers)(hosted));
+            config.ownership.contexts().iter().map(ready).collect()
         };
         Self(Arc::new(Shared {
-            contexts,
+            contexts: hosted.as_ref().map(answers).unwrap_or_default(),
+            hosted,
             actors,
             patience: config.patience,
         }))
@@ -83,15 +74,19 @@ impl Native {
             );
             errors::internal()
         };
-        let Some((ready, actors)) = self.0.contexts.get(mount.name).zip(self.0.actors.as_ref())
-        else {
+        let shared = &self.0;
+        let (Some(answers), Some(hosted), Some(actors)) = (
+            shared.contexts.get(mount.name),
+            &shared.hosted,
+            &shared.actors,
+        ) else {
             return failed("route", &"the context has no handlers");
         };
         let (parts, body) = request.into_parts();
 
         let caller = match rule.access {
             Access::Open => None,
-            Access::Optional | Access::SignedIn | Access::Permission(_) => {
+            Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
                 match actors.resolve(&credentials(&parts.headers)).await {
                     Ok(actor) => actor.map(|actor| Caller {
                         tenant_id: actor.tenant_id,
@@ -106,17 +101,9 @@ impl Native {
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
-        match wait(
-            mount,
-            rule,
-            &parts.headers,
-            &ready.database,
-            self.0.patience,
-        )
-        .await
-        {
+        match wait(mount, rule, &parts.headers, hosted, shared.patience).await {
             Ok(()) => {}
-            Err(Unfresh::Behind(answer)) => return errors::response(answer),
+            Err(Unfresh::Told(answer)) => return errors::response(answer),
             Err(Unfresh::Failed(why)) => return failed("wait", &why),
         }
 
@@ -130,7 +117,7 @@ impl Native {
             trace: trace(),
             commits: commits.clone(),
         };
-        let answering = ready.answers.clone().answer(rule, call);
+        let answering = answers.clone().answer(rule, call);
         let answered = if rule.method == Method::GET {
             answering.await
         } else {

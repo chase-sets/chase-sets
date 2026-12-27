@@ -532,7 +532,10 @@ fn a_read_waits_for_the_tables_the_context_names() {
             .collect();
         let waits: BTreeSet<&str> = match rule.waits {
             Waits::None => panic!("{path} waits for nothing"),
-            Waits::On(projections) => projections.iter().copied().collect(),
+            Waits::On(projections)
+            | Waits::Through {
+                on: projections, ..
+            } => projections.iter().copied().collect(),
             Waits::All => BTreeSet::new(),
         };
         assert_eq!(waits, projections, "{path}");

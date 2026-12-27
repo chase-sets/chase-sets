@@ -8,7 +8,11 @@ use crate::{
 };
 use chase_sets_api_mounts::{Context, Patience};
 use chase_sets_event_store::Limits;
-use std::{collections::BTreeMap, fmt, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt,
+    time::Duration,
+};
 
 /// The contexts this process answers, separated by commas. Unset, it answers none and relays all.
 pub const CONTEXTS: &str = "PLATFORM_API_NATIVE_CONTEXTS";
@@ -47,6 +51,8 @@ pub struct Config {
     pub ownership: Ownership,
     /// Empty when no context is enabled.
     pub databases: Databases,
+    /// What the enabled contexts read of the environment themselves.
+    pub settings: HashMap<&'static str, String>,
     pub patience: Patience,
     pub wakes: Wakes,
 }
@@ -59,6 +65,8 @@ pub enum ConfigRefused {
     /// Without the public name every owned route would answer 421.
     MissingHosts,
     MissingDatabase(String),
+    /// A setting that an enabled context needs.
+    MissingSetting(&'static str),
     NotPositive(&'static str),
 }
 
@@ -73,6 +81,7 @@ impl fmt::Display for ConfigRefused {
                 "{HOSTS} must name the hosts the native contexts are called by"
             ),
             Self::MissingDatabase(name) => write!(f, "neither {name} nor DATABASE_URL is set"),
+            Self::MissingSetting(name) => write!(f, "{name} is not set"),
             Self::NotPositive(name) => write!(f, "{name} must be a positive number"),
         }
     }
@@ -140,6 +149,16 @@ impl Config {
                 urls.insert(*context, url);
             }
         }
+        let mut settings = HashMap::new();
+        for setting in ownership.contexts().iter().flat_map(|one| one.settings) {
+            match set(setting.name) {
+                Some(value) => _ = settings.insert(setting.name, value),
+                None if setting.is_needed => {
+                    return Err(ConfigRefused::MissingSetting(setting.name));
+                }
+                None => {}
+            }
+        }
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
             idle: duration("DATABASE_POOL_IDLE_TIMEOUT_MS")?.unwrap_or(ms(30_000)),
@@ -154,6 +173,7 @@ impl Config {
             upstream,
             ownership,
             databases: Databases { urls, limits },
+            settings,
             patience,
             wakes: Wakes::from(var),
         })
@@ -163,7 +183,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Waits};
+    use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Setting, Waits};
     use corten::http::Method;
 
     static LISTS: Context = Context {
@@ -183,15 +203,26 @@ mod tests {
             projections: &[],
         },
         reads: &["catalog"],
+        settings: &[
+            Setting {
+                name: "PHOTO_BASE_URL",
+                is_needed: true,
+            },
+            Setting {
+                name: "PHOTO_STORAGE",
+                is_needed: false,
+            },
+        ],
         answers: |_| unreachable!("nothing is answered here"),
     };
 
     const RELAYED: (&str, &str) = (UPSTREAM, "http://platform-api:8080");
-    const NATIVE: [(&str, &str); 4] = [
+    const NATIVE: [(&str, &str); 5] = [
         RELAYED,
         (CONTEXTS, "saved-lists"),
         (HOSTS, "chasesets.test"),
         ("DATABASE_URL", "postgresql://api:secret@shared:5432/all"),
+        ("PHOTO_BASE_URL", " https://photos.test "),
     ];
 
     fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigRefused> {
@@ -215,6 +246,7 @@ mod tests {
             let relay_only = config(&[&[RELAYED], more].concat()).unwrap();
             assert!(relay_only.ownership.contexts().is_empty());
             assert!(relay_only.databases.urls.is_empty());
+            assert!(relay_only.settings.is_empty());
         }
     }
 
@@ -246,6 +278,10 @@ mod tests {
         assert_eq!(native.databases.limits.connections, 4);
         assert_eq!(native.databases.limits.wait, Duration::from_secs(5));
         assert_eq!(native.patience.timeout, Duration::from_millis(900));
+        assert_eq!(
+            native.settings,
+            HashMap::from([("PHOTO_BASE_URL", "https://photos.test".to_owned())])
+        );
         let said = format!("{native:?}");
         assert!(
             !said.contains("secret") && !said.contains("shared"),
@@ -279,6 +315,10 @@ mod tests {
             ])
             .unwrap_err(),
             ConfigRefused::MissingDatabase("DATABASE_URL_SAVED_LISTS".into())
+        );
+        assert_eq!(
+            with(&[("PHOTO_BASE_URL", " ")]).unwrap_err(),
+            ConfigRefused::MissingSetting("PHOTO_BASE_URL")
         );
         for wrong in ["0", "-1", "ten", "Infinity"] {
             assert_eq!(
