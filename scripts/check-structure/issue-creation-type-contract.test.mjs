@@ -121,7 +121,7 @@ const reviewedSiteContexts = {
   "scripts/connector-pairing-drill-deploy-binding.mjs":
     "6d3785ad8bc20505e7c58f78b51be268755920eef80a3ba888a7a54c72acaa60",
   "scripts/easypost-refund-event-replay.mjs": "0a1980a7006e3c58b1df5f799bb0092c322c9a41659314ebbd50679de83a6cfd",
-  "scripts/file-incident.sh": "609a3340e0eccaf79f83906f2139768ec7cd6f8e5e46325966fda34150c33ac5",
+  "scripts/file-incident.sh": "032a906cf5847025e52dc0f338538d29f140dd3fdcc23bb8ec37b7c8152bee52",
   "scripts/guest-buy-now-freshness-probe.mjs": "2faa364ba0e4b78dee01b4002df76145288c0ff4441d70bdf8a5c4ce4733ea38",
   "scripts/issue-form-labels.mjs": "685730538343e74f740e9a91d792adc0bf59597da76d723371afc6650066f7c9",
   "scripts/label-registry.mjs": "46c313eb294da7b9b35da564bff14ec0a94987b53c8c15a6b297cdf265ddf23c",
@@ -184,6 +184,8 @@ const incidentSteps = [
   [".github/workflows/platform-production.yml", "Create or update rollback incident issue"],
   [".github/workflows/platform-staging-advisory-evidence.yml", "Create, update, or resolve advisory evidence incident"],
 ];
+// This one only closes incidents, so it is the only step that does not end by filing one.
+const closingStep = [".github/workflows/platform-production.yml", "Close resolved deploy incidents"];
 const bash =
   process.platform === "win32"
     ? resolve(execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(), "../../../bin/bash.exe")
@@ -369,7 +371,7 @@ function assertCreatorCallers(workflow, path, readSource = read) {
       // No caller may normalize the command's error.
       expect(run, boundary).not.toMatch(/\|\|\s*(?:true|:|exit\s+0)|set\s+\+e/);
       // An incident step's close-only branch may return 0 before it files, so filing must be its last command.
-      if (run.includes(incidentScript))
+      if (run.includes(incidentScript) && step.name !== closingStep[1])
         expect(run.trimEnd().split("\n").at(-1), boundary).toBe(`bash ./${incidentScript} file "$title" "$body"`);
       else expect(run, boundary).not.toMatch(/exit\s+0/);
     }
@@ -656,7 +658,7 @@ describe("issue creation type contract", () => {
   });
 
   it("checks the repository out before every incident step that runs the script", () => {
-    for (const [path, name] of incidentSteps) {
+    for (const [path, name] of [...incidentSteps, closingStep]) {
       const { steps } = Object.values(parse(read(path)).jobs).find((job) =>
         job.steps?.some((step) => step.name === name),
       );
@@ -690,6 +692,69 @@ describe("issue creation type contract", () => {
       expect(result.stderr).toContain("Usage: file-incident.sh");
     },
   );
+
+  it("closes every open deploy incident after a release, and no other issue", () => {
+    const step = parse(read(closingStep[0])).jobs["close-resolved-deploy-incidents"].steps.find(
+      ({ name }) => name === closingStep[1],
+    );
+    expect(step.run.trimEnd().split("\n").at(-1)).toBe(
+      `bash ./${incidentScript} resolve-all "Incident: Platform Deploy" "$close_comment"`,
+    );
+    // The stand-in applies the script's own filter to the issues a title search could return.
+    const stubs = `
+      gh() {
+        if [[ "$1 $2" == "issue list" ]]; then
+          printf 'list %s\\n' "$*" >&2
+          while [[ "$1" != --jq ]]; do shift; done
+          printf '%s' "$SYNTHETIC_ISSUES" | jq -r "$2" | tr -d '\\r'
+        else
+          printf 'call %s\\n' "$*" >&2
+          return "$SYNTHETIC_CLOSE_EXIT"
+        fi
+      }
+      export -f gh
+    `;
+    const run = (issues, closeExit = 0) =>
+      spawnSync(bash, ["-c", `${stubs}\n${step.run}`], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_REPOSITORY: "synthetic/synthetic",
+          RUN_URL: "https://synthetic.invalid/runs/1",
+          RELEASE_COMMIT: "a".repeat(40),
+          SYNTHETIC_ISSUES: JSON.stringify(issues),
+          SYNTHETIC_CLOSE_EXIT: String(closeExit),
+        },
+      });
+    const incidents = [
+      { number: 1, title: "Incident: Platform Deploy unknown [c55a9ae95746]" },
+      { number: 2, title: "Incident: Platform Deploy rollback failed for aaaaaaaaaaaa" },
+    ];
+    const others = [
+      { number: 3, title: 'Explain "Incident: Platform Deploy unknown" better' },
+      { number: 4, title: "Incident: Platform Deployment notes" },
+      { number: 5, title: "Incident: Platform Deploy" },
+    ];
+
+    const closed = run([others[0], incidents[0], others[1], incidents[1], others[2]]);
+    expect(closed.status, closed.stderr).toBe(0);
+    expect(closed.stderr).toContain('--state open --search "Incident: Platform Deploy" in:title --limit 200');
+    expect(closed.stderr.match(/^call .*/gm)).toEqual(
+      incidents.map(
+        ({ number }) =>
+          `call issue close ${number} --repo synthetic/synthetic --comment Automated production deploy incident resolution.`,
+      ),
+    );
+    expect(closed.stderr).toContain("- Resolving workflow run: https://synthetic.invalid/runs/1\n");
+    expect(closed.stderr).toContain(`- Resolving release commit: ${"a".repeat(40)}\n`);
+
+    const none = run(others);
+    expect(none.status, none.stderr).toBe(0);
+    expect(none.stderr).not.toContain("call ");
+    const refused = run(incidents, 1);
+    expect(refused.status).toBe(1);
+    expect(refused.stderr.match(/^call /gm)).toHaveLength(1);
+  });
 
   it.each(scriptCreators)(
     "types the real %s::%s create function and fails every invalid response",

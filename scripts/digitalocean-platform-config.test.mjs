@@ -7002,7 +7002,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(rollbackStep).not.toContain("verify-deployment-transition");
 
     const incidentJob = workflowJob(platformProductionWorkflow, "close-resolved-deploy-incidents");
-    expect(incidentJob).toContain('startswith("Incident: Platform Deploy ")');
+    expect(incidentJob).toContain('file-incident.sh resolve-all "Incident: Platform Deploy" "$close_comment"');
     expect(incidentJob).not.toContain("verify-deployment-transition");
   });
 
