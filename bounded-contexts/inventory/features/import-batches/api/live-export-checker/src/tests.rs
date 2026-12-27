@@ -397,7 +397,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "safeRow",
             between(SNAPSHOT, "function safeRow(", "// Retained history"),
-            "c6d94441f404a7c6055a936bbaeb0ab3f0a1534d6e8ca4975cfc7f20214a75f4",
+            "b9bcf743ecf706955196765503fab1ff8ddb5ca272738a2c85d8b050f0e6c866",
         ),
         (
             "prepareInventoryImportSnapshot",
@@ -424,7 +424,7 @@ fn the_decisions_are_the_incumbents() {
                 "export function hasTcgplayerLiveColumns(",
                 "const adapters = ",
             ),
-            "2ee836b4ac0c5dc5fafa9be80414be418a031e15be361d7b0057ffcf9977f6a1",
+            "04a8d1285afe5c640c9589131e886a63660cb55049a72583cca7abf1c64e39ef",
         ),
         (
             "the tcgplayer-csv profile",
@@ -433,7 +433,7 @@ fn the_decisions_are_the_incumbents() {
                 "sourceKey: \"tcgplayer-csv\",\n    label:",
                 "sourceKey: \"ebay-csv\",",
             ),
-            "8ba22a188977ef815fd2612453ecd33eaceeb1dd9e83178470f515c1199d365c",
+            "bc404488783f2076f353c16d18d097ddbd08dcb46e9ea0d33da617717618b0a2",
         ),
         (
             "normalizeTcgplayerExportRow",

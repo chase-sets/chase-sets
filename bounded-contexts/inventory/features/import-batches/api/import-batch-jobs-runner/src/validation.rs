@@ -1,7 +1,7 @@
 //! What an import's row comes to, without what is looked up for it
 //! (`createInventoryImportRowValidator` of api/runtime.ts).
 use crate::{
-    selection::{Choice, value_called},
+    selection::Choice,
     snapshot::{Intent, Mode, Reference, SourceRow},
 };
 use chase_sets_projection_runner::{
@@ -226,17 +226,6 @@ pub fn unknown(references: &[Reference]) -> String {
         .map(|of| format!("{}:{}", of.provider, of.key));
     let named = named.collect::<Vec<_>>().join(", ");
     format!("External product references are not mapped to Chase Sets catalog items: {named}.")
-}
-
-/// `storageLocationLabelForRow`.
-pub fn location_name(row: &SourceRow) -> Option<&str> {
-    let names = [
-        "storageLocation",
-        "Storage Location Name",
-        "Location",
-        "Location Name",
-    ];
-    value_called(row, &names)
 }
 
 /// `storageLocationNameKey`: the same for two spellings of one name, which differ

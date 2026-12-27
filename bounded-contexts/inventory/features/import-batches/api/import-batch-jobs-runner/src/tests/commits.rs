@@ -116,19 +116,19 @@ fn the_rules_are_the_incumbent_text() {
             ADAPTERS,
             "function clean(",
             "function selectedOptionCandidates(",
-            0x2180_d392_939e_79ce,
+            0x8473_c8fc_f379_cc96,
         ),
         (
             ADAPTERS,
             "export function hasTcgplayerLiveColumns",
             "const adapters",
-            0x2ab8_cd68_b826_d07f,
+            0xf41c_b788_dfad_f83b,
         ),
         (
             PROFILES,
             "    sourceKey: \"tcgplayer-csv\"",
             "    sourceKey: \"ebay-csv\"",
-            0x4acc_cf76_8a2d_b229,
+            0x4295_fe84_554e_de5f,
         ),
         (
             QUERIES,

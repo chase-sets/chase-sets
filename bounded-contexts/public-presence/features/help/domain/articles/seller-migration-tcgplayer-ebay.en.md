@@ -59,7 +59,7 @@ This is a beta on-ramp, not a promise of a one-click marketplace migration or a 
 
 ## Before you upload
 
-Keep a copy of the source export. Decide which active Chase Sets storage location should receive the rows. For an export that represents the exact current stock, choose **Replace stock**; use **Add stock** only when the file contains intentional stock adjustments.
+Keep a copy of the source export. Decide which active Chase Sets storage location should receive the rows. If your stock is in more than one place, add a `Storage Location` column with the exact name of a location for each row. The location you choose at upload is only for rows that leave it blank, and a row that names a location you don't have is not imported. A file from Shopify already has a `Location` column, and Chase Sets reads it the same way unless you add your own. For an export that represents the exact current stock, choose **Replace stock**; use **Add stock** only when the file contains intentional stock adjustments.
 
 The seller-facing flow is [Inventory imports](/account/inventory/imports). You can upload from that page, choose where the file is from, review the rows that passed and the ones with problems, fix rows that need a catalog or option choice, and import the ready rows.
 
@@ -87,7 +87,7 @@ Give each graded card its own row with a quantity of 1, because one certificate 
 
 ## Rows that have sold out
 
-With **Replace stock**, a row with quantity 0 sets that item's stock to 0 at the storage location you chose, with or without a price. Stock at your other locations stays as it is. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.
+With **Replace stock**, a row with quantity 0 sets that item's stock to 0 at the row's storage location, with or without a price. Stock at your other locations stays as it is. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.
 
 If an order or hold is using some of the stock, that row is not imported and the review shows why. The other rows still import.
 

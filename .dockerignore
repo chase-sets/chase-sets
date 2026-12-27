@@ -1112,6 +1112,9 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/collections/features/saved-lists/api/collections-api/**/*.rs
 !bounded-contexts/collections/features/saved-lists/api/collections-api/**/Cargo.toml
 !bounded-contexts/collections/features/saved-lists/api/collections-api/**/Cargo.lock
+!bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/*.rs
+!bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/Cargo.toml
+!bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/Cargo.lock
 !bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/*.rs
 !bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/Cargo.toml
 !bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/Cargo.lock
@@ -1142,6 +1145,9 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/ordering/features/orders/api/ordering-api/**/*.rs
 !bounded-contexts/ordering/features/orders/api/ordering-api/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/api/ordering-api/**/Cargo.lock
+!bounded-contexts/payments/features/payments/api/payments-api/**/*.rs
+!bounded-contexts/payments/features/payments/api/payments-api/**/Cargo.toml
+!bounded-contexts/payments/features/payments/api/payments-api/**/Cargo.lock
 !bounded-contexts/settlement/features/payouts/api/settlement-api/**/*.rs
 !bounded-contexts/settlement/features/payouts/api/settlement-api/**/Cargo.toml
 !bounded-contexts/settlement/features/payouts/api/settlement-api/**/Cargo.lock
@@ -1160,6 +1166,7 @@ deployables/platform-worker/native/**/target
 bounded-contexts/auth/support/auth-support/request-actor/**/target
 bounded-contexts/catalog/support/request-support/product-selection/**/target
 bounded-contexts/collections/features/saved-lists/api/collections-api/**/target
+bounded-contexts/commercial-terms/support/runtime-support/native-public-fee-windows/**/target
 bounded-contexts/discovery/features/categories/read-model/category-list-backend/**/target
 bounded-contexts/discovery/features/item-detail/api/discovery-api/**/target
 bounded-contexts/discovery/features/item-detail/api/seller-overlay-backend/**/target
@@ -1170,6 +1177,7 @@ bounded-contexts/discovery/support/market-support/sitemap-backend/**/target
 bounded-contexts/marketplace/features/listings/domain/native-public-gallery/**/target
 bounded-contexts/notifications/features/notification-center/api/notifications-api/**/target
 bounded-contexts/ordering/features/orders/api/ordering-api/**/target
+bounded-contexts/payments/features/payments/api/payments-api/**/target
 bounded-contexts/settlement/features/payouts/api/settlement-api/**/target
 bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows/**/target
 deployables/platform-api/native/**/target
