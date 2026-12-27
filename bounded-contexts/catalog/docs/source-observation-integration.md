@@ -147,6 +147,8 @@ Known TCGdex variant keys are translated into official Pokemon set-bucket langua
 - `pokeBall` / `pokeball` -> `Premium Parallel Set - Poke Ball`
 - `masterBall` / `masterball` -> `Premium Parallel Set - Master Ball`
 
+Two facts TCGdex records wrongly for whole sets are corrected before a card becomes an observation (`providers/tcgdex/card-corrections.ts`). Every card in a Black Star Promos set gets the publisher's rarity, `Promo`. The expansions from Base Set to Neo Destiny were printed without reverse foils, so a `reverse` mark there creates no observation of its own; unless the card is a holo, it is read as the `Standard Set` printing. The source payload keeps what TCGdex sent.
+
 Unknown true variant keys are preserved as separate observations and humanized as `Unclassified Variant - <Label>` so imports remain forward-compatible while avoiding raw provider key casing and avoiding unsupported `parallel set` claims in Catalog titles, subtitles, and fields.
 
 Promoted variant Catalog Items keep printed card facts such as card name, card number, expansion, variant label, and rarity as Catalog Fields and Reference Records. Display Templates resolve the product-facing title and subtitle from those facts. For example, the default Pokemon single-card template can render `Abra 43/102` from `card-name`, `card-number`, and the Expansion Reference Record's `printed-card-count` attribute. If a set prints a different denominator or no denominator, operators edit the Expansion Reference Record's `printed-card-count` attribute in Catalog admin Reference Data instead of editing each Catalog Item title.
