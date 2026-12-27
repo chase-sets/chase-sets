@@ -7,7 +7,12 @@
 //! are its own few rules rather than the kit's Card, which only some areas link. No section leads
 //! the others, so every Open is an outline button.
 use corten::prelude::*;
-use platform::{buttons::outline, heading::PartTitle, section::PageHeader, ui::recovery_state::RecoveryState};
+use platform::{
+    buttons::{outline, primary},
+    heading::PartTitle,
+    section::PageHeader,
+    ui::recovery_state::RecoveryState,
+};
 
 use crate::text::SiteMsg;
 
@@ -33,7 +38,7 @@ pub fn IndexPage<'a>(t: SiteMsg, sign_out: &'a str, sections: &'a [HomeSection])
                 retry={None}
             >
                 <form method="post" action={crate::sign_in::sign_out::SignOut}>
-                    <button type="submit" class={outline()}>{sign_out}</button>
+                    <button type="submit" class={primary()}>{sign_out}</button>
                 </form>
             </RecoveryState>
         } else {

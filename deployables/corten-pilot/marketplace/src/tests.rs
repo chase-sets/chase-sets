@@ -12529,6 +12529,17 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert!(answer.contains("Already recorded: 1"), "{answer}");
     }
+    // The form is folded until it is wanted. A refused file is answered in it, so it comes back open.
+    let form = |html: &str| {
+        let form = html.find(r#"enctype="multipart/form-data""#).expect("the upload form");
+        html[html[..form].rfind("<details").expect("its fold")..form].to_owned()
+    };
+    assert!(!form(&page).split('>').next().unwrap().contains(" open"), "{page}");
+    let empty = post_multipart(uri, "history_seller", &[("attempt", &new_attempt())], &[("file", "orders.csv", "text/csv", b"")]);
+    let (status, _, refused) = pilot.send(empty).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    let form = form(&refused);
+    assert!(form.split('>').next().unwrap().contains(" open") && form.contains("Check the CSV headings"), "{form}");
     assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
 }
 
@@ -19930,6 +19941,7 @@ async fn the_item_page_shows_its_holds_and_ledger_and_data_clients_get_the_scree
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(STOCK_ITEM, Some("seller"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(hrefs(&html, "Back to inventory"), ["/account/inventory"]);
     let page = text(&html);
     for shown in [
         "Charizard",
@@ -33395,6 +33407,7 @@ async fn new_ebay_listings_are_one_button_away_and_say_what_holds_the_rest_back(
     let path = "/account/channels/ebay/conn_active/new-listings";
     let (status, _, html) = pilot.send(get(path, Some("channeler"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(hrefs(&html, "Back to eBay connection"), ["/account/channels/ebay?connectionId=conn_active"]);
     let words = text(&html);
     for expected in [
         "List all 140 cards on eBay",
@@ -33482,6 +33495,7 @@ async fn ebay_listing_matches_show_background_progress_and_only_poll_with_get() 
     let (status, _, html) = pilot.send(post(path, "channeler", "", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Checked 128 of 245 inventory items") && html.contains("Refresh progress"), "{html}");
+    assert_eq!(hrefs(&html, "Back to eBay connection"), ["/account/channels/ebay?connectionId=ebay_checking"]);
     assert!(html.contains(r#"method="get""#) && html.contains("data-patch"));
     assert!(!html.contains("No listings were available") && !html.contains("Check for existing eBay listings"));
     let mut poll = get(path, Some("channeler"));

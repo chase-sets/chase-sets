@@ -18,6 +18,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    callout::Callout,
     fold::{Fold, FoldLine},
     heading::{BackLink, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
@@ -150,24 +151,24 @@ async fn render(
     };
     let t: Pilot = req.t();
     let can_upload = viewer.actor.can(CHANNELS_MANAGE) && viewer.actor.can(ORDERS_MANAGE);
-    let status = if matches!(notice, Some(Err(()))) { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
-    let message = notice.map(|answer| match answer {
-        Ok(receipt) => {
-            t.history_added(pilot::HistoryAdded { inserted: receipt.inserted, unchanged: receipt.unchanged }).to_string()
-        }
-        Err(()) => t.history_invalid().to_owned(),
+    let refused = matches!(notice, Some(Err(())));
+    let status = if refused { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
+    let added = notice.and_then(Result::ok).map(|receipt| {
+        t.history_added(pilot::HistoryAdded { inserted: receipt.inserted, unchanged: receipt.unchanged }).to_string()
     });
     if let Some(action) = req.action() {
         return action.patch_with_status(
             status,
-            html! { <HistoryPage t={t} clock={clock} page={&page} notice={&message} can_upload={can_upload} /> },
+            html! {
+                <HistoryPage t={t} clock={clock} page={&page} added={&added} refused={refused} can_upload={can_upload} />
+            },
         );
     }
     req.page_with_status(
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.history_title()} head="">
-                <HistoryPage t={t} clock={clock} page={&page} notice={&message} can_upload={can_upload} />
+                <HistoryPage t={t} clock={clock} page={&page} added={&added} refused={refused} can_upload={can_upload} />
             </Layout>
         },
     )
@@ -196,9 +197,20 @@ fn at(offset: u32) -> url::OrderHistory {
 
 #[derive(Id)]
 pub struct HistoryId;
+#[derive(Id)]
+struct HistoryRefusedId;
 
+/// The imported orders. `added` says what the last file brought in; a `refused` one is answered in
+/// its own fold, which stays open beside the form it is about.
 #[component(css, js)]
-pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Option<String>, can_upload: bool) -> impl Patch {
+pub fn HistoryPage<'a>(
+    t: Pilot,
+    clock: Clock,
+    page: &'a Summary,
+    added: &'a Option<String>,
+    refused: bool,
+    can_upload: bool,
+) -> impl Patch {
     let progress = &page.history;
     let f = HistoryFile::FIELDS;
     html! {
@@ -237,7 +249,7 @@ pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Op
                     <p>{t.history_coverage_note()}</p>
                 </FoldLine>
             </div>
-            if let Some(message)=notice { <p role="status">{message}</p> }
+            if let Some(added)=added { <p class={Callout::SUCCESS} role="status">{added}</p> }
             <h2 class={PartTitle {}}>{t.history_count(page.count)}</h2>
             if page.items.is_empty() { <p>{t.history_empty()}</p> }
             for row in &page.items {
@@ -287,7 +299,10 @@ pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Op
                 if let Some(next)=page.next { <a href={at(next)}>{t.history_next()}</a> }
             </nav>
             if can_upload {
-                <Fold title={t.history_file()} note={None} open={false}>
+                <Fold title={t.history_file()} note={None} open={refused}>
+                    if refused {
+                        <p id={HistoryRefusedId} class={Callout::DANGER} tabindex="-1" autofocus>{t.history_invalid()}</p>
+                    }
                     <form
                         method="post"
                         action={url::OrderHistory::default()}

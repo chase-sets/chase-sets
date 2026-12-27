@@ -501,6 +501,11 @@ describe("Corten paint drift guard", () => {
       `${page}:2: fold it with platform::fold::Fold, or FoldLine inside a part.`,
     ]);
     expect(checkFolds({ [`${views}search_page.rs`]: "<details class={Other}><summary>" })).toHaveLength(1);
+    // The Accordion look alone is a box with a title, which is what Fold is for.
+    const alone = "<details class={(Accordion {}, Notes)} open={open}>\n  <summary>{title}</summary>";
+    expect(checkFolds({ [page]: alone })).toHaveLength(1);
+    const group = "<details class={(Accordion {}, AddressGroup)} open={missing}>\n  <summary>{title}</summary>";
+    expect(checkFolds({ [`${views}shipment_page.rs`]: group })).toEqual([]);
   });
 
   it("keeps red for the confirmation, not for what opens it", () => {

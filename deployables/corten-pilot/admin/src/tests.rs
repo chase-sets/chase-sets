@@ -13801,6 +13801,7 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
     let (status, _, html) = pilot.send(get("/commerce/wallet-workbench/acc_none", Some("wallet-viewer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(html.contains("Account wallet not found") && html.contains("acc_none"), "{html}");
+    assert!(page_body(&html).contains(r#"role="alert""#), "said as it arrives: {html}");
     let (status, _, html) = pilot.send(get("/commerce/wallet-workbench/acc_down", Some("wallet-viewer"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(html.contains("Wallet workbench unavailable"), "{html}");

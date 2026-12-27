@@ -616,6 +616,7 @@ const foldTag = new RegExp(
   "g",
 );
 const marketplaceViews = "deployables/corten-pilot/marketplace/src/views/";
+const catalogViews = "deployables/corten-pilot/admin/src/catalog/views/";
 /** Folds whose closed line is more than a title, and what each is. */
 const ownFolds = new Map([
   // The header's menus.
@@ -631,11 +632,18 @@ const ownFolds = new Map([
   // The public site's questions and its fee note.
   ["deployables/corten-pilot/public/src/views/home_page.rs", /class=\{(?:GroupItem|Disclosure)\}/],
   ["deployables/corten-pilot/public/src/views/compare_page.rs", /class=\{GroupItem\}/],
+  // A box in the kit's Accordion look whose line carries a state, a count or its own hooks.
+  [`${marketplaceViews}shipment_page.rs`, /class=\{\(Accordion \{\}, AddressGroup\)\}/],
+  [`${catalogViews}integrations_page.rs`, /class=\{\(Accordion \{\}, Drawer\)\}/],
+  [`${catalogViews}import_context.rs`, /class=\{\(Accordion \{\}, Bar, /],
+  [`${catalogViews}profile_sections.rs`, /class=\{\(Accordion \{\}, Sheet\)\}/],
+  [`${catalogViews}provider_page.rs`, /class=\{\(Accordion \{\}, JobBox\)\}/],
+  [`${catalogViews}validation.rs`, /class=\{\(Accordion \{\}, Sheet\)\}/],
 ]);
 
 /**
  * What a page folds opens from one of three things: a box with a title (`Fold`, or the kit's `Accordion`
- * for a list of them), a line of text inside a part (`FoldLine`), or a button.
+ * for a list of them that opens one at a time, so with a `name`), a line of text inside a part (`FoldLine`), or a button.
  */
 export function checkFolds(views) {
   const violations = [];
@@ -643,7 +651,8 @@ export function checkFolds(views) {
     if (file.startsWith("deployables/corten-pilot/platform/") || file.endsWith("/tests.rs")) continue;
     for (const fold of source.matchAll(foldTag)) {
       const [tag] = fold;
-      if (/Accordion \{\}|\b(?:primary|outline|ghost)\(\)/.test(tag) || ownFolds.get(file)?.test(tag)) continue;
+      const oneOfMany = /Accordion \{\}/.test(tag) && /\sname=/.test(tag);
+      if (oneOfMany || /\b(?:primary|outline|ghost)\(\)/.test(tag) || ownFolds.get(file)?.test(tag)) continue;
       const line = source.slice(0, fold.index).split("\n").length;
       violations.push(`${file}:${line}: fold it with platform::fold::Fold, or FoldLine inside a part.`);
     }
