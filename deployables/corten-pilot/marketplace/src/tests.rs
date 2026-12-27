@@ -23722,8 +23722,12 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     let (_, _, html) = pilot.send(get("/account/payments/pay_paid", Some("payer"))).await;
     let page = text(&html);
     assert!(page.contains("Payment received") && !html.contains("data-payment-confirm"), "{page}");
-    // An order with no email: Stripe needs one, so the step says so and mounts nothing.
+    // An order with no email: Stripe needs one, so the signed-in buyer's own is used.
     let (_, _, html) = pilot.send(get("/account/payments/pay_noemail", Some("payer"))).await;
+    assert!(!text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
+    assert!(html.contains("data-payment-confirm") && html.contains("seller@chasesets.test"), "{html}");
+    // A guest has no account to read one from: the step says so and mounts nothing.
+    let (_, _, html) = pilot.send(as_guest(Method::GET, "/checkout/payments/pay_noemail", "")).await;
     assert!(text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
     assert!(!html.contains("data-payment-confirm"), "{html}");
 }

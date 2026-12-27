@@ -203,12 +203,16 @@ impl CheckoutForm {
     }
 
     /// The address the session is given (`resolveCheckoutShippingAddress` for "use for this
-    /// checkout"): a saved address picked is used as saved; otherwise the typed one, which keeps
-    /// the saved address's id it was edited from.
+    /// checkout"): a saved address picked is used as saved, with the email of the Contact step, as
+    /// most saved addresses have none; otherwise the typed one, which keeps the saved address's id
+    /// it was edited from.
     fn address(&self, saved: &[SavedAddress]) -> SessionAddress {
         let picked = text(&self.shipping_address_id).filter(|id| id != MANUAL);
         match picked.as_deref().and_then(|id| saved.iter().find(|a| a.shipping_address_id == id)) {
-            Some(address) => from_saved(address),
+            Some(address) => {
+                let saved = from_saved(address);
+                SessionAddress { email: text(&self.shipping_email).or(saved.email), ..saved }
+            }
             None => SessionAddress { shipping_address_id: None, ..self.typed() },
         }
     }
@@ -597,7 +601,12 @@ fn deferred_card(screen: &Screen, key: &str) -> Option<DeferredCard> {
         amount,
         currency,
         quote: format!("{}:{}", screen.session.session_id, quote.quote_fingerprint),
-        defaults: card_defaults(&screen.session).or_else(|| screen.bound_contact().map(contact_defaults)),
+        defaults: screen
+            .session
+            .shipping_address
+            .as_ref()
+            .and_then(|_| card_defaults(&screen.address))
+            .or_else(|| screen.bound_contact().map(contact_defaults)),
     })
 }
 
@@ -617,11 +626,10 @@ fn balance_short(screen: &Screen, total: Option<&str>) -> Option<i64> {
     (open && short > 0).then_some(short)
 }
 
-/// What Stripe's fields start with: the session's contact and delivery address
+/// What Stripe's fields start with: the contact and delivery address
 /// (`paymentElementDefaultValues`); none without an email.
-fn card_defaults(session: &CheckoutSession) -> Option<crate::payment::Defaults> {
+fn card_defaults(address: &SessionAddress) -> Option<crate::payment::Defaults> {
     use crate::payment::{BillingAddress, BillingDetails, Defaults};
-    let address = session.shipping_address.as_ref()?;
     let email = address.email.as_deref().map(str::trim).filter(|e| !e.is_empty())?;
     Some(Defaults {
         billing_details: Some(BillingDetails {
@@ -657,7 +665,32 @@ pub struct Reads {
     pub guest: bool,
     /// A guest's contact as Auth holds it; read only for a guest's buy checkout.
     pub contact: Option<GuestContact>,
+    /// The signed-in buyer's own email; read only when the address the form starts from has none.
+    pub account_email: Option<String>,
     pub expired: bool,
+}
+
+/// The saved address the form starts from: the session's, else the default one, else the first.
+fn starting_saved<'a>(session: &CheckoutSession, addresses: &'a [SavedAddress]) -> Option<&'a SavedAddress> {
+    addresses
+        .iter()
+        .find(|a| Some(&a.shipping_address_id) == session.shipping_address_id.as_ref())
+        .or_else(|| addresses.iter().find(|a| a.is_default))
+        .or_else(|| addresses.first())
+}
+
+/// The address the form starts from: the session's, else the saved one. Orders already made have
+/// the session's alone.
+fn starting_address(session: &CheckoutSession, saved: Option<&SavedAddress>) -> SessionAddress {
+    match (&session.shipping_address, saved) {
+        (Some(address), _) => address.clone(),
+        (None, Some(saved)) if !settled(session) => from_saved(saved),
+        _ => SessionAddress { country: "US".into(), ..SessionAddress::default() },
+    }
+}
+
+fn lacks_email(address: &SessionAddress) -> bool {
+    address.email.as_deref().is_none_or(|email| email.trim().is_empty())
 }
 
 /// Whether the session's handoff expired before it made orders (`isExpiredCheckoutHandoff`).
@@ -741,6 +774,7 @@ impl Screen {
             can_save_payment,
             guest,
             contact: guest_contact,
+            account_email,
             expired,
         } = reads;
         let offer = session.source_type == "offer-intent";
@@ -793,18 +827,12 @@ impl Screen {
         let method = instrument.as_ref().map_or(selected.clone(), |i| i.payment_method_category.clone());
         let instruments: Vec<SavedInstrument> = ready.into_iter().filter(|i| i.payment_method_category == method).collect();
 
-        // The form starts from the session's address, else the default saved one; the orders' own
-        // address is the session's alone.
-        let saved = addresses
-            .iter()
-            .find(|a| Some(&a.shipping_address_id) == session.shipping_address_id.as_ref())
-            .or_else(|| addresses.iter().find(|a| a.is_default))
-            .or_else(|| addresses.first());
-        let address = match (&session.shipping_address, saved) {
-            (Some(address), _) => address.clone(),
-            (None, Some(saved)) if !settled => from_saved(saved),
-            _ => SessionAddress { country: "US".into(), ..SessionAddress::default() },
-        };
+        let saved = starting_saved(&session, &addresses);
+        let mut address = starting_address(&session, saved);
+        // A buyer who signed in is not asked for an email Chase Sets already has.
+        if !guest && !offer && lacks_email(&address) {
+            address.email = account_email;
+        }
 
         let edit = place.edit();
         let first_group = preview.as_ref().and_then(|p| p.seller_groups.first()).is_some();
@@ -816,7 +844,7 @@ impl Screen {
         // Only Auth's answer, never a shipping value, makes a guest's contact ready.
         let contact = match &guest_contact {
             Some(held) => matches!(held, GuestContact::Bound { .. }),
-            None => rows && address.email.as_deref().is_some_and(|e| !e.trim().is_empty()),
+            None => rows && !lacks_email(&address),
         };
         let delivery = rows && complete(&address);
         let first_group = rows && (first_group || settled);
@@ -1237,8 +1265,21 @@ async fn render(
         }
     };
     let can_save_payment = !offer && !guest && actor.can(ORDERS_MANAGE);
-    let reads =
-        Reads { session, wallet, addresses, instruments, payment, recorded_payment, can_save_payment, guest, contact, expired };
+    let asks_email = !offer && !guest && lacks_email(&starting_address(&session, starting_saved(&session, &addresses)));
+    let account_email = if asks_email { crate::account_home::own_email(&caller).await } else { None };
+    let reads = Reads {
+        session,
+        wallet,
+        addresses,
+        instruments,
+        payment,
+        recorded_payment,
+        can_save_payment,
+        guest,
+        contact,
+        account_email,
+        expired,
+    };
     let (status, error) = match &answer {
         Answer::Refused(status, error) => (*status, Some(error.clone())),
         Answer::Short(_) => (StatusCode::CONFLICT, None),
@@ -1957,6 +1998,7 @@ mod tests {
             can_save_payment: true,
             guest: false,
             contact: None,
+            account_email: None,
             expired: false,
         }
     }
@@ -2109,6 +2151,35 @@ mod tests {
         assert_eq!((sent.name.as_str(), sent.state.as_str(), sent.country.as_str()), ("Ada", "IL", "US"));
         assert!(complete(&sent) && sent.shipping_address_id.is_none());
         assert_eq!(signature(&sent), signature(&SessionAddress { state: "il".into(), ..sent.clone() }));
+    }
+
+    #[test]
+    fn a_saved_address_without_an_email_takes_the_contacts() {
+        let quiet = || SavedAddress { email: None, ..home() };
+        let picked = |email: &str| CheckoutForm {
+            shipping_address_id: "adr_home".into(),
+            shipping_email: email.into(),
+            ..Default::default()
+        };
+        let sent = picked(" typed@example.test ").address(&[quiet()]);
+        assert_eq!(sent.email.as_deref(), Some("typed@example.test"));
+        assert_eq!((sent.shipping_address_id.as_deref(), sent.line1.as_str()), (Some("adr_home"), "42 Binder Lane"));
+        // The email the page shows is the one sent, over the address's own; without one, its own.
+        assert_eq!(picked("typed@example.test").address(&[home()]).email.as_deref(), Some("typed@example.test"));
+        assert_eq!(picked(" ").address(&[home()]).email.as_deref(), Some("collector@chasesets.test"));
+
+        // The page asks for an email only when the account's is not known either.
+        let asked = Screen::new(reads(vec![quiet()], true), Place::default(), None);
+        assert!(!asked.steps.contact && asked.steps.show_contact);
+        let known = Reads { account_email: Some("mine@example.test".into()), ..reads(vec![quiet()], true) };
+        let known = Screen::new(known, Place::default(), None);
+        assert!(known.steps.contact && !known.steps.show_contact);
+        assert_eq!(known.contact_email(), "mine@example.test");
+        // What the page posts back is what it was reviewed with, so Pay now does not ask twice.
+        assert_eq!(signature(&picked(known.contact_email()).address(&[quiet()])), signature(&known.address));
+        // An address with its own email keeps it.
+        let own = Reads { account_email: Some("mine@example.test".into()), ..reads(vec![home()], true) };
+        assert_eq!(Screen::new(own, Place::default(), None).contact_email(), "collector@chasesets.test");
     }
 
     #[test]
