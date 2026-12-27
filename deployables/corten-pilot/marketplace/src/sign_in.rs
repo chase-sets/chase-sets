@@ -143,12 +143,15 @@ fn purpose(return_to: &str) -> Option<Purpose> {
     let is = |purpose: Purpose| query.split('&').any(|pair| pair.split_once('=') == Some((RETURN_PARAMETER, purpose.key())));
     let on = |pages: &str| path.strip_prefix(pages).is_some_and(|id| !id.is_empty() && !id.contains('/'));
     let (purchase, checkout) = (on("/account/purchases/"), on("/checkout/buy/session/"));
+    let selling = path.starts_with("/account/") || on("/items/");
     if purchase && is(Purpose::CancelPurchase) {
         Some(Purpose::CancelPurchase)
     } else if purchase && is(Purpose::PayPurchase) {
         Some(Purpose::PayPurchase)
     } else if checkout && is(Purpose::PayCheckout) {
         Some(Purpose::PayCheckout)
+    } else if selling && is(Purpose::Sell) {
+        Some(Purpose::Sell)
     } else {
         None
     }
@@ -176,6 +179,7 @@ pub fn context(p: Pilot, return_to: &str) -> Option<(&'static str, &'static str)
         Purpose::CancelPurchase => (p.sign_in_context_cancel(), p.sign_in_context_purchase_about()),
         Purpose::PayPurchase => (p.sign_in_context_pay(), p.sign_in_context_purchase_about()),
         Purpose::PayCheckout => (p.sign_in_context_checkout(), p.sign_in_context_checkout_about()),
+        Purpose::Sell => (p.sign_in_context_sell(), p.sign_in_context_sell_about()),
     })
 }
 

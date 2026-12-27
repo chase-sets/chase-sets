@@ -770,6 +770,14 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 "withheldPermissions": [{ "permission": "offers.manage", "reason": "email_verification_required" }],
             } }))
             .into_response(),
+            // A new seller: everything it sells with waits until its email is verified.
+            "seller_unverified" => Json(json!({ "actor": {
+                "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "owner",
+                "permissions": ["accounts.view", "offers.view", "listings.view", "pricing.view", "orders.view"],
+                "withheldPermissions": ["offers.manage", "listings.manage", "pricing.manage", "orders.manage"]
+                    .map(|permission| json!({ "permission": permission, "reason": "email_verification_required" })),
+            } }))
+            .into_response(),
             // An owner whose orders.manage Auth withholds until its email is verified, and an agent
             // acting for an owner with the same permissions (Auth withholds nothing from an agent).
             "unverified" | "unverified_agent" => {
@@ -19298,6 +19306,73 @@ async fn an_owner_whose_offers_manage_awaits_email_verification_may_still_change
     let (status, _, html) = pilot.send(get("/account/offers/submitted/off_open", Some("offers_unverified"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"name="row" value="pause:off_open""#), "{html}");
+}
+
+/// The sign-in that verifies a seller's email, back to `page` (its return address, encoded).
+fn verify_to_sell(page: &str) -> String {
+    format!("/sign-in?returnTo={page}verifyEmail%3Dsell&signInMethod=magic-link")
+}
+
+#[tokio::test]
+async fn a_new_seller_verifies_their_email_before_selling_and_is_not_asked_to_register() {
+    let pilot = Pilot::new().await;
+    // The item's Sell tab offers the one step left, not a second account.
+    let (status, _, html) = pilot.send(get(SELL_PAGE, Some("seller_unverified"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let verify = verify_to_sell("%2Fitems%2Fcharizard%3Fmarket%3Dsell%26");
+    assert!(html.contains(&format!(r#"href="{}""#, verify.replace('&', "&amp;"))), "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Verify your email to list this item"), "{shown}");
+    assert!(!html.contains("/register?") && !shown.contains("Set after registration"), "{html}");
+    // A visitor still drafts the listing, and one who may never list is still sent to register.
+    for session in [None, Some("buyer")] {
+        let (_, _, html) = pilot.send(get(SELL_PAGE, session)).await;
+        assert!(!text(&html).contains("Verify your email to list this item"), "{session:?}: {html}");
+    }
+    // A form sent anyway comes back to the Sell tab once the email is verified.
+    for (to, body) in [
+        ("/items/charizard/list", "market=sell&price=10&currency=USD&quantity=1"),
+        ("/items/charizard/ship-from", "market=sell&name=Shop"),
+        ("/items/charizard/sell-list", "market=sell&intent=sell-now&offer=off_high"),
+    ] {
+        let (status, headers, html) = pilot.send(post(to, "seller_unverified", body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{to}: {html}");
+        assert_eq!(headers[header::LOCATION], verify, "{to}");
+    }
+    // The selling pages do the same, a write going back to its screen.
+    for (request, page) in [
+        (get("/account/listings/new", Some("seller_unverified")), "%2Faccount%2Flistings%2Fnew%3F"),
+        (
+            get("/account/listings/new?claimListingIntent=ldi_1", Some("seller_unverified")),
+            "%2Faccount%2Flistings%2Fnew%3FclaimListingIntent%3Dldi_1%26",
+        ),
+        (get("/account/bulk-reprice", Some("seller_unverified")), "%2Faccount%2Fbulk-reprice%3F"),
+        (post("/account/listings/lst_1", "seller_unverified", "", false), "%2Faccount%2Flistings%2Flst_1%3F"),
+        (post("/account/desk/repricing", "seller_unverified", "", false), "%2Faccount%2Fdesk%2Frepricing%3F"),
+        (post("/account/offers/matches/off_1", "seller_unverified", "", false), "%2Faccount%2Foffers%2Fmatches%3F"),
+    ] {
+        let from = request.uri().clone();
+        let (status, headers, html) = pilot.send(request).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{from}: {html}");
+        assert_eq!(headers[header::LOCATION], verify_to_sell(page), "{from}");
+    }
+    let calls = pilot.stand.calls.lock().unwrap().clone();
+    assert!(!calls.iter().any(|c| c.method != Method::GET), "nothing was written: {calls:?}");
+    // One who may never list is still refused.
+    let (status, _, _) = pilot.send(get("/account/bulk-reprice", Some("offers_unverified"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // The page it leads to asks for nothing but the link, and its way back is not the page that sent them.
+    for (page, back, home) in [
+        ("%2Fitems%2Fcharizard%3Fmarket%3Dsell%26", "Back to this item", "/items/charizard?market=sell&amp;verifyEmail=sell"),
+        ("%2Faccount%2Flistings%2Fnew%3F", "Back to Seller Desk", "/account/desk"),
+    ] {
+        let (status, _, html) = pilot.send(get(&verify_to_sell(page), Some("seller_unverified"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert!(shown.contains("Verify your email to start selling") && shown.contains("Send the link"), "{shown}");
+        assert!(!shown.contains("New to Chase Sets?"), "{shown}");
+        assert!(html.contains(&format!(r#"href="{home}">{back}"#)), "{html}");
+    }
 }
 
 #[tokio::test]

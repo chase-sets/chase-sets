@@ -40,6 +40,7 @@ use crate::{
     buying::{BuyFields, BuyNotice, Intent as BuyIntent, RailForm, field},
     category_names::CategoryName,
     clock::Clock,
+    email_verification::{self, Purpose},
     items::{
         Address, Book, History, ItemScreen, ListingSetup, Market, OptionMarket, Picks, Range, active_dimensions, available,
         normalize, option_label, ordered_options,
@@ -1822,8 +1823,8 @@ fn SellForms<'a>(
 /// the price (the best listing's to start) in dollars and the quantity. Without a Listing
 /// stock location the form says the ship-from setup comes first, its button is disabled, and the
 /// setup's form follows. A guest drafts the listing without a ship-from and registers to publish
-/// it. Any other account is sent to marketplace's registration, as marketplace sends it. Plain
-/// forms (`listing`).
+/// it. An account that lists as soon as its email is verified gets the link that verifies it, and any
+/// other is sent to marketplace's registration, as marketplace sends it. Plain forms (`listing`).
 #[component(css = ItemDetail)]
 fn ListForms<'a>(
     t: ItemMsg,
@@ -1875,7 +1876,10 @@ fn ListForms<'a>(
                 <span class={Muted}>{t.route_list_for_sale_action_description()}</span>
                 <Icon glyph={glyphs::CHEVRON_DOWN} />
             </summary>
-            if !may_list {
+            if screen.listing_unverified {
+                <p class={Muted}>{p.item_list_verify_about()}</p>
+                <a class={primary()} href={email_verification::sign_in_href(here, Purpose::Sell)}>{p.item_list_verify()}</a>
+            } else if !may_list {
                 <dl class={Pairs}>
                     <div>
                         <dt>{t.route_asking_price()}</dt>

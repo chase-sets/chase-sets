@@ -38,6 +38,7 @@ use crate::{
     buying::{BuyNotice, quantity},
     cart_attempt::{self, State as Attempted},
     items::{self, Address, ItemScreen, Raw},
+    listing,
     text::ItemMsg,
 };
 
@@ -356,7 +357,7 @@ pub(crate) async fn add(
             };
             let may = matches!(session, Some(Session::Account(viewer)) if viewer.actor.can(OFFERS_MANAGE));
             if account && !may {
-                return Err(corten::Error::status(StatusCode::FORBIDDEN));
+                return listing::unable(&req, session, &slug, OFFERS_MANAGE);
             }
             offer_line(&item, offer)
         }

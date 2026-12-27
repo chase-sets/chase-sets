@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | A guest (or a guest checkout's session) | a listing draft intent, its owner in marketplace's cookie | marketplace's registration, which claims it |
 //! | An account with `listings.view` and `listings.manage` | its Listing stock, a listing and its publication | the item, its listing chosen |
+//! | An account whose `listings.manage` waits for its email to be verified | (no form: the sign-in that verifies it) | the item's Sell tab |
 //! | Another account | (no form: marketplace's registration link) | |
 //!
 //! An account's quick listing ships from a Listing stock location, which the Sell tab offers to
@@ -27,9 +28,10 @@ use serde_json::json;
 
 use crate::{
     api::{self, ApiError, Discovery as _, Inventory as _, Item, Listings as _, LocationCommand, segment},
-    app::{GUEST_CHECKOUT, Shared, sign_in_at, url},
+    app::{GUEST_CHECKOUT, LISTINGS_MANAGE, LISTINGS_VIEW, Shared, sign_in_at, url},
     auth::Session,
     buying::{self, BuyNotice},
+    email_verification::{self, Purpose},
     items::{self, Address, Market, Raw},
     selling,
     text::ItemMsg,
@@ -170,8 +172,30 @@ fn failed(error: ApiError) -> Failed {
     }
 }
 
+/// Is the viewer an account that lists as soon as its email is verified?
+pub fn listing_unverified(session: Option<&Session>) -> bool {
+    matches!(session, Some(Session::Account(viewer))
+        if viewer.actor.can(LISTINGS_VIEW) && email_verification::awaits(&viewer.actor, LISTINGS_MANAGE))
+}
+
+/// An account that may not sell on the item: the sign-in that verifies its email, back to the Sell
+/// tab, when `need` waits only for that; otherwise refused.
+pub(crate) fn unable(req: &Req, session: Option<&Session>, slug: &str, need: &str) -> HtmlResult {
+    match session {
+        Some(Session::Account(viewer)) if email_verification::awaits(&viewer.actor, need) => {
+            req.redirect(&email_verification::sign_in(&sell_tab(slug), Purpose::Sell))
+        }
+        _ => Err(corten::Error::status(StatusCode::FORBIDDEN)),
+    }
+}
+
+/// The item's Sell tab, as an address to return to.
+fn sell_tab(slug: &str) -> String {
+    format!("/items/{}?market=sell", segment(slug))
+}
+
 fn sign_in(req: &Req, slug: &str) -> HtmlResult {
-    match sign_in_at(&format!("/items/{}?market=sell", segment(slug))) {
+    match sign_in_at(&sell_tab(slug)) {
         Some(to) => req.redirect(&to),
         None => Err(corten::Error::status(StatusCode::INTERNAL_SERVER_ERROR)),
     }
@@ -259,7 +283,7 @@ pub(crate) async fn list(
         return Ok(res);
     }
     if !listing_features(session) {
-        return Err(corten::Error::status(StatusCode::FORBIDDEN));
+        return unable(&req, session, &slug, LISTINGS_MANAGE);
     }
     // One attempt for the form's three writes: the stock's ensure applies once per attempt, and
     // the listing's id is made from it.
@@ -350,7 +374,7 @@ pub(crate) async fn ship_from(
             return Err(corten::Error::status(StatusCode::FORBIDDEN));
         }
         Some(Session::Account(_)) if listing_features(session) => {}
-        Some(Session::Account(_)) => return Err(corten::Error::status(StatusCode::FORBIDDEN)),
+        Some(Session::Account(_)) => return unable(&req, session, &slug, LISTINGS_MANAGE),
         None => return sign_in(&req, &slug),
     }
     let refuse = |message: String, input: ShipFromInput| BuyNotice::ShipFromRefused { message, input };
