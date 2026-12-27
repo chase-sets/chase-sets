@@ -10,7 +10,7 @@ use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -291,7 +291,7 @@ fn Summary<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                 }
             </dl>
             if !evidence.is_empty() {
-                <h3 class={Strong}>{t.seller_evidence_at_acceptance()}</h3>
+                <h3 class={SubTitle {}}>{t.seller_evidence_at_acceptance()}</h3>
                 for line in evidence {
                     <div class={Evidence}>
                         <p class={Strong}>{&line.item_title}</p>

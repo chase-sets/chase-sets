@@ -230,7 +230,10 @@ describe("Corten paint drift guard", () => {
     ]);
     expect(checkWayBack({}, { [`${views}agents_page.rs`]: head(passed) })).toHaveLength(1);
     const named = "<a class={Button { variant: ButtonVariant::Outline }} href={back}>\n    {t.wb_return()}\n  </a>";
-    expect(checkWayBack({}, { [`${views}desk_page.rs`]: head(named) })).toHaveLength(1);
+    for (const href of ["back", "&back", "back.clone()", "screen.back_url"]) {
+      const link = named.replace("href={back}", `href={${href}}`);
+      expect(checkWayBack({}, { [`${views}desk_page.rs`]: head(link) })).toHaveLength(1);
+    }
     const last = "<p class={Row}><a href={url::Connection { id }}>{p.ebay_new_back()}</a></p>";
     expect(checkWayBack({}, { [`${views}channels_page.rs`]: `${head("")}\n${last}` })).toEqual([
       `${views}channels_page.rs:5: put the way back first in the head with platform::heading::BackLink.`,
@@ -512,11 +515,17 @@ describe("Corten paint drift guard", () => {
     for (const styles of [
       { [sheet]: ".words {\n  overflow-wrap: anywhere;\n}\n.words small,\n.words-2 {\n  font-size: 1rem;\n}" },
       { [sheet.replace("integrations_page", "daily_page")]: ".words {\n  font-size: 1rem;\n}" },
+      { [sheet]: ".words {\n  font: inherit;\n}\n@media (width < 48rem) {\n  .words {\n    font-size: 1rem;\n  }\n}" },
     ]) {
       expect(checkBareHeadings({ [page]: own }, styles)).toHaveLength(1);
     }
+    const sized = { [sheet]: ".words {\n  font-size: 1rem;\n}" };
+    expect(checkBareHeadings({ [page]: own.replace("class={Words}", "id={Words}") }, sized)).toHaveLength(1);
+    const allowed = own.replace("\nfn", "\n#[allow(dead_code)]\nfn");
+    expect(checkBareHeadings({ [page]: allowed }, sized)).toEqual([]);
     // What a box sizes: straight inside it, and the levels it names.
     for (const outside of [
+      "fn Block(tone: Option<Callout>) -> impl Render {\n  html! { <h3 id={id}>{title}</h3>",
       "<Alert variant={variant}><p>{text}</p></Alert>\n<h2 id={id}>{title}</h2>",
       "<div class={Callout::INFO}><h4 id={id}>{title}</h4>",
       "<div class={DialogHeader {}}><h1 id={id}>{title}</h1>",
@@ -552,6 +561,8 @@ describe("Corten paint drift guard", () => {
     // The Accordion look alone is a box with a title, which is what Fold is for.
     const alone = "<details class={(Accordion {}, Notes)} open={open}>\n  <summary>{title}</summary>";
     expect(checkFolds({ [page]: alone })).toHaveLength(1);
+    const elsewhere = alone.replace("<summary>", '<summary name="stage">');
+    expect(checkFolds({ [page]: elsewhere })).toHaveLength(1);
     const group = "<details class={(Accordion {}, AddressGroup)} open={missing}>\n  <summary>{title}</summary>";
     expect(checkFolds({ [`${views}shipment_page.rs`]: group })).toEqual([]);
   });

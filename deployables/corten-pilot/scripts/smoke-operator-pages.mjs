@@ -201,11 +201,16 @@ function measure({ phone, scope }) {
   if (main) {
     const [box, style] = [main.getBoundingClientRect(), getComputedStyle(main)];
     const [start, end] = [box.left + parseFloat(style.paddingLeft), box.right - parseFloat(style.paddingRight)];
-    const parts = "section, form, fieldset, header, article, details, div, dl, ul, ol, table";
+    const parts =
+      "section, form, fieldset, header, footer, nav, aside, article, figure, details, div, dl, ul, ol, p, pre, table";
     for (const el of [...main.querySelectorAll(parts)].filter(visible)) {
       let held = el.parentElement;
       while (held !== main && getComputedStyle(held).overflowX === "visible") held = held.parentElement;
       if (held !== main || el.closest("dialog, [popover]")) continue;
+      // A message over the page, such as a toast, has no margin to keep.
+      let over = el;
+      while (over !== main && getComputedStyle(over).position !== "fixed") over = over.parentElement;
+      if (over !== main) continue;
       const { left, right } = el.getBoundingClientRect();
       if (right > end + 1 || left < start - 1)
         found.push(`in the page's margin by ${Math.round(Math.max(right - end, start - left))}px: ${name(el)}`);

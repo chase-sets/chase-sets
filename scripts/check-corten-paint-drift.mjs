@@ -289,21 +289,26 @@ const headingHolders = [
   [/\bCardHeader\b|^<Alert\b/, /^<h[2-6]/],
   [/\b(?:DialogHeader|SheetHeader|Callout)\b/, /^<h[23]/],
 ];
+// The last tag before a heading. `Option<Callout>` in a signature is no tag: a component's name has a space after it.
+const tagStart = String.raw`<(?:/[A-Za-z]|[a-z][\w-]*[\s>]|[A-Z][\w:]*\s)`;
+const lastTag = new RegExp(String.raw`${tagStart}(?:(?!${tagStart})[\s\S])*$`);
 const sharedHeading = /\b(?:(?:Page|Lead|Part|Sub|Reading)Title|Eyebrow|VisuallyHidden|Badge) \{/;
 
-/** Whether a rule for `name` itself, not for something inside it, sets a text size. */
+/** Whether a rule for `name` itself, not for something inside it, sets a text size at every width. */
 function sizesText(css, name) {
-  const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const rules = css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/@(?:media|container)[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
   const own = new RegExp(String.raw`[.]${name}(?![\w-])[^\s>+~,]*\s*(?:,|$)`);
   return [...rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)].some(
-    ([, selector, body]) => own.test(selector) && /(?:^|[;\s])font(?:-size)?\s*:/.test(body),
+    ([, selector, body]) => own.test(selector) && /(?:^|[;\s])font(?:-size)?\s*:\s*(?!inherit)\S/.test(body),
   );
 }
 
 /** The stylesheet a component draws its own classes from: the one it names, or its own. */
 function stylesheetOf(before) {
   const [, args, name] =
-    [...before.matchAll(/#\[component\(([^\]]*)\)\]\s*(?:pub(?:\([^)]*\))? )?fn (\w+)/g)].pop() ?? [];
+    [...before.matchAll(/#\[component\(([^\]]*)\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?fn (\w+)/g)].pop() ?? [];
   const owner = args?.match(/css = (?:\w+::)*(\w+)/)?.[1] ?? name ?? "";
   return kebab(owner).replaceAll("-", "_");
 }
@@ -315,17 +320,19 @@ const kebab = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase(
  */
 export function checkBareHeadings(views, styles) {
   const violations = [];
+  const classes = new RegExp(String.raw`\bclass=${braced(3)}`);
   const tag = new RegExp(String.raw`<h[1-6]\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
   for (const [file, source] of Object.entries(views)) {
     if (file.startsWith("deployables/corten-pilot/platform/") || file.endsWith("/tests.rs")) continue;
     const markup = source.replace(/(?<![:"\w])\/\/.*$/gm, (comment) => " ".repeat(comment.length));
     for (const heading of markup.matchAll(tag)) {
       const before = markup.slice(0, heading.index);
-      const [holder = ""] = before.match(/<\/?[A-Za-z](?:(?!<\/?[A-Za-z])[\s\S])*$/) ?? [];
+      const [holder = ""] = before.match(lastTag) ?? [];
       if (headingHolders.some(([box, level]) => box.test(holder) && level.test(heading[0]))) continue;
       if (sharedHeading.test(heading[0])) continue;
       const sheet = `/${stylesheetOf(before)}.css`;
-      const own = [...heading[0].matchAll(/\b[A-Z]\w*\b/g)].map(([name]) => kebab(name));
+      const [drawn = ""] = heading[0].match(classes) ?? [];
+      const own = [...drawn.matchAll(/\b[A-Z]\w*\b/g)].map(([name]) => kebab(name));
       const sized = Object.entries(styles).some(
         ([path, css]) => path.endsWith(sheet) && own.some((name) => sizesText(css, name)),
       );
@@ -360,7 +367,7 @@ export function checkWayBack(styles, views) {
     if (ownWayBack.has(file)) continue;
     for (const head of source.matchAll(/<header\b[\s\S]*?<\/header>/g)) {
       for (const link of head[0].matchAll(
-        /<a\b(?![^>]*primary\(\))(?:[^>]*\shref=\{&?back\}|[^>]*>\s*\{(?:[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b|\*?label\}))/g,
+        /<a\b(?![^>]*primary\(\))(?:[^>]*\shref=\{&?(?:\w+\.)*back(?:_\w+)?(?:\.\w+\(\))*\}|[^>]*>\s*\{(?:[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b|\*?label\}))/g,
       )) {
         const line = source.slice(0, head.index + link.index).split("\n").length;
         violations.push(`${file}:${line}: put the way back first in the head with platform::heading::BackLink.`);

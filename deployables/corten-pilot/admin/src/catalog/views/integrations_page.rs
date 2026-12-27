@@ -86,7 +86,7 @@ pub(super) fn Metric<'a>(label: &'a str, value: MoneyDisplay, trend: String) -> 
     html! {
         <div class={Metric}>
             <dt>{label}</dt>
-            <dd class={Value}><StatValue value={&value} /></dd>
+            <dd class={Value}><StatValue value={value} /></dd>
             <dd class={Trend}>{trend}</dd>
         </div>
     }

@@ -4323,7 +4323,7 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     );
     assert!(
         html.contains(
-            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count"]})"#
+            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count",""]})"#
         ),
         "the count's text is the catalog's message, sent unfilled: {html}"
     );
@@ -11699,7 +11699,8 @@ async fn an_unreadable_projection_says_so_in_its_panel_and_a_failed_read_is_the_
         assert_eq!(html.contains("Rollout controls are open"), open, "{provider}: {html}");
         // Nor is there a count to give: a 0 would say that none is in force.
         let stops = html.split("Rollout stops</dt>").nth(1).and_then(|rest| rest.split_once('>')).unwrap().1;
-        assert!(stops.starts_with(if open { "0<" } else { "Unavailable<" }), "{provider}: {html}");
+        let said = if open { "0<" } else { r#"<span class="numeric-value__words">Unavailable<"# };
+        assert!(stops.starts_with(said), "{provider}: {html}");
     }
     let (status, _, _) = pilot.send(get("/catalog/integrations/health?providerKey=broken", Some("catalog-reader"))).await;
     assert_ne!(status, StatusCode::OK);

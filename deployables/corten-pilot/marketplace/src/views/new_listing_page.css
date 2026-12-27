@@ -102,6 +102,10 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
+/* Its name stands in the dashed line. */
+.photos > legend {
+  padding: 0 var(--space-1);
+}
 .photos input[type="file"] {
   min-height: var(--control-height);
 }
