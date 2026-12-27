@@ -2554,6 +2554,10 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         (Method::DELETE, path) if path.starts_with("/cat_full/external-") => {
             refusal(StatusCode::CONFLICT, "invalid_transition", "An import still uses this reference.")
         }
+        (Method::POST, "/cat_full/detach-promotion-target-references") => {
+            refusal(StatusCode::BAD_REQUEST, "validation_failed", "Imports count this reference as the other item.")
+        }
+        (Method::POST, "/cat_origin/detach-promotion-target-references") => written(StatusCode::OK, "cat_origin"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -4675,6 +4679,18 @@ async fn a_refused_rows_reason_is_not_left_in_a_closed_fold_without_a_script() {
             "1 reference",
             "An import still uses this reference.",
         ),
+        (
+            "catalog-item-references/release",
+            "provider_key=tcgplayer&external_key=k%2F1",
+            "2 references",
+            "Imports count this reference as the other item.",
+        ),
+        (
+            "product-references/release",
+            "provider_key=tcgplayer&external_key=p%2F1",
+            "1 reference",
+            "Imports count this reference as the other item.",
+        ),
     ] {
         let (status, _, html) = pilot.send(post(&format!("{base}/{at}"), body, false)).await;
         assert!(status.is_client_error() && html.contains("<html"), "{at}: {status} {html}");
@@ -4684,6 +4700,50 @@ async fn a_refused_rows_reason_is_not_left_in_a_closed_fold_without_a_script() {
         assert!(before[opened..].starts_with(r#"<details class="fold__fold" open>"#), "{at}: {html}");
         assert!(before[opened..].contains(&format!(r#"<span class="fold__name">{fold}</span>"#)), "{at}: {html}");
     }
+}
+
+#[tokio::test]
+async fn a_reference_is_unlinked_and_released_in_one_write() {
+    let pilot = Pilot::new().await;
+    let base = "/catalog/catalog-items/cat_origin";
+    let (_, _, html) = pilot.send(get(base, Some("staff"))).await;
+    for (sent_before, (kind, level, provider, key, done)) in [
+        ("catalog-item-references", "item", "admin-web", "k/1", "catalog_ref_released"),
+        ("product-references", "product", "tcgplayer", "p/1", "product_ref_released"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = format!("{base}/{kind}/release");
+        assert!(html.contains(&format!(r#"action="{at}""#)), "{at}: {html}");
+        let body = format!("provider_key={provider}&external_key={}", key.replace('/', "%2F"));
+        let (status, headers, _) = pilot.send(post(&at, &body, true)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{at}");
+        let to = headers["corten-location"].to_str().unwrap().to_owned();
+        assert!(to.ends_with(&format!("&done={done}")), "{to}");
+        let writes = pilot.catalog_writes();
+        assert_eq!(writes.len(), sent_before + 1, "one write");
+        assert_eq!(writes[sent_before].path, "/api/catalog/items/cat_origin/detach-promotion-target-references");
+        assert_eq!(
+            sent_json(&writes[sent_before]),
+            json!({ "references": [{ "level": level, "providerKey": provider, "externalKey": key }] })
+        );
+        let (_, _, after) = pilot.send(get(&to, Some("staff"))).await;
+        assert!(after.contains("Reference unlinked and released"), "{after}");
+    }
+
+    // Someone who may only read the catalog releases nothing.
+    for kind in ["catalog-item-references", "product-references"] {
+        let at = format!("{base}/{kind}/release");
+        let (status, _, _) = pilot.send(post_as("catalog-reader", &at, "provider_key=tcgplayer&external_key=p%2F1", true)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{at}");
+    }
+
+    // A form that names no reference sends nothing.
+    let at = format!("{base}/product-references/release");
+    let (status, _, _) = pilot.send(post(&at, "provider_key=tcgplayer&external_key=", true)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(pilot.catalog_writes().len(), 2);
 }
 
 #[tokio::test]

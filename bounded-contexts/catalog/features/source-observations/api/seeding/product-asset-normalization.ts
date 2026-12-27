@@ -478,7 +478,7 @@ async function storeVariant(input: {
   };
 }
 
-const sharpImageProcessor: CatalogImageProcessor = {
+export const sharpImageProcessor: CatalogImageProcessor = {
   async metadata(body) {
     const metadata = await sharp(body).metadata();
     if (!metadata.width || !metadata.height) {
@@ -496,7 +496,8 @@ const sharpImageProcessor: CatalogImageProcessor = {
       .trim({
         threshold: 8,
       })
-      .webp({ quality: 100, lossless: true })
+      // Only an intermediate, never stored, so the encoder does not spend seconds making it smaller.
+      .webp({ quality: 100, lossless: true, effort: 0 })
       .toBuffer({ resolveWithObject: true });
 
     return new Uint8Array(data);

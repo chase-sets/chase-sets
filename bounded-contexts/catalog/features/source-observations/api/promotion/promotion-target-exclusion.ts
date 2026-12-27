@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { CatalogItemServices } from "../../../catalog-items/api/runtime";
 import {
   decideCatalogItem,
@@ -259,6 +260,8 @@ export function createPromotionTargetExclusion(ports: {
     ];
     const results = await ports.append(inputs, input.validateAuthority ?? (async () => undefined));
     if (results.length !== inputs.length) throw new Error("promotion-target-detach-incomplete-append");
+    // The caller's receipt: without it a page reads the Item before the unlink has reached it.
+    recordCommittedEvents(results.flatMap((result) => result.storedEvents));
     return { itemId: input.itemId, detached, unlinked };
   };
 

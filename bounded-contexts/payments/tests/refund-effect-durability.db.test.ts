@@ -515,9 +515,11 @@ describe("refund reservations survive a processor that fails or does not answer 
     return scan(services);
   }
 
-  /** Runs the scheduled Payment reconciliation pass as it stands, submitting only what is due. */
-  const scan = (services: PaymentsServices) =>
-    services.payments.scanPaymentsNeedingReconciliation({ limit: 10, claimOwnerId: "wrk_synthetic_refunds" }, context);
+  /** Runs the scheduled refund decisions and then the Payment reconciliation pass, submitting only what is due. */
+  const scan = async (services: PaymentsServices, claimOwnerId = "wrk_synthetic_refunds") => {
+    await services.takeUpWaitingRefundDecisions();
+    return services.payments.scanPaymentsNeedingReconciliation({ limit: 10, claimOwnerId }, context);
+  };
 
   it("commits the reservation before the processor is asked", async () => {
     const orderId = "ord_synthetic_commit";
@@ -1917,14 +1919,7 @@ describe("refund reservations survive a processor that fails or does not answer 
     expect(await waitingOn(source.table, behind)).toMatchObject({ status: "awaiting-source", waiting: 1 });
     await applyCapture();
 
-    await Promise.all(
-      [first, second].map(({ services }, worker) =>
-        services.payments.scanPaymentsNeedingReconciliation(
-          { limit: 10, claimOwnerId: `wrk_synthetic_refunds_${worker}` },
-          context,
-        ),
-      ),
-    );
+    await Promise.all([first, second].map(({ services }, worker) => scan(services, `wrk_synthetic_refunds_${worker}`)));
     await scan(first.services);
 
     const refundId = source.refundId(behind);

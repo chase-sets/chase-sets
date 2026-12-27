@@ -15,6 +15,18 @@ export const contextManifest = {
       lockScope: "job:payments.wallet-funding-reconciliation",
     },
     {
+      id: "payments.refund-decisions",
+      schedule: {
+        kind: "configured-interval",
+        configKey: "paymentReconciliationIntervalMs",
+      },
+      runnerExport: "createPaymentsWalletFundingReconciliationRunners",
+      group: "scheduled",
+      order: 104,
+      runtimeProfiles: ["proof", "public"],
+      lockScope: "job:payments.refund-decisions",
+    },
+    {
       id: "payments.reconciliation",
       schedule: {
         kind: "configured-interval",

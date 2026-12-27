@@ -289,10 +289,11 @@ async function decideWaitingEvents(
  *
  * A decision that has to wait is tried a few more times a moment apart, which is enough for a read
  * model that is only a moment behind. When it still waits, the event is kept on the effect and
- * null is returned, so the delivery ends normally and the events after it go through; Payment
- * reconciliation decides it once the read model has caught up, and lists it for an operator while
- * it has not. After one delivery has waited in vain, those that follow shortly keep their event at
- * once, so a read model that stays behind holds each of them for no longer than it held the first.
+ * null is returned, so the delivery ends normally and the events after it go through; the
+ * payments.refund-decisions job decides it once the read model has caught up, and Payment
+ * reconciliation lists it for an operator while it has not. After one delivery has waited in vain,
+ * those that follow shortly keep their event at once, so a read model that stays behind holds each
+ * of them for no longer than it held the first.
  * While an effect has events waiting, later events of the same effect are kept behind them and
  * decided in the same order.
  *
@@ -344,14 +345,15 @@ export async function deliverRefundEffectEvent(
  * effect is decided in a transaction of its own, the way a delivery decides it, so one that still
  * waits or fails does not stop the others. An effect another worker is deciding is left to it.
  * Those tried and still waiting move to the back, and so do those that failed, so every waiting effect
- * gets its turn.
+ * gets its turn. Returns how many effects were looked at.
  */
 export async function takeUpWaitingRefundEffects(
   pool: PgTransactionalPool,
   deciders: readonly RefundEffectDecider[],
   options: Readonly<{ limit?: number }> = {},
-): Promise<void> {
+): Promise<number> {
   const limit = Math.max(1, Math.min(options.limit ?? 50, 200));
+  let checked = 0;
   for (const decider of deciders) {
     const { table, key, lock } = effectTables[decider.kind];
     const waiting = await pool.query<{ key: string }>(
@@ -362,6 +364,7 @@ export async function takeUpWaitingRefundEffects(
        LIMIT $1`,
       [limit],
     );
+    checked += waiting.rows.length;
     for (const row of waiting.rows) {
       const target: RefundEffectWaitTarget =
         decider.kind === "cancellation"
@@ -399,6 +402,7 @@ export async function takeUpWaitingRefundEffects(
       }
     }
   }
+  return checked;
 }
 
 /** One refund effect whose decision has waited longer than a read model normally takes, as a reconciliation pass reports it. */

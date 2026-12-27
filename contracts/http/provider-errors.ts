@@ -137,9 +137,18 @@ export type ProviderWebhookTelemetryEvent = Readonly<{
   causeCode?: ProviderWebhookCauseCode;
   tokenMint?: ProviderKeyAuthorityOutcome;
   keyFetch?: ProviderKeyAuthorityOutcome;
+  signatureRefusal?: ProviderSignatureRefusal | null;
 }>;
 
 export type ProviderKeyAuthorityOutcome = "not-attempted" | "succeeded" | "refused" | "unavailable";
+
+/** Why a signed provider notice was refused, safe to log: it never carries a value from the notice. */
+export type ProviderSignatureRefusal =
+  | "header-missing"
+  | "header-invalid"
+  | "digest-unsupported"
+  | "digest-mismatch"
+  | "signature-mismatch";
 
 export type ProviderWebhookCauseCode =
   | "postgres_idle_transaction_timeout"
