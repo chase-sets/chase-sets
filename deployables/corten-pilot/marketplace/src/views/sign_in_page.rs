@@ -212,10 +212,21 @@ pub fn VerifyEmailPage<'a>(p: Pilot, screen: &'a SignInScreen, verifying: &'a Ve
                 <Refused title={p.sign_in_verify_failed()} text={error} />
             }
             if sent {
-                <Said variant={AlertVariant::Success} title={p.sign_in_link_sent()} text={&p.sign_in_verify_sent(email).to_string()} />
+                <Said
+                    variant={AlertVariant::Success}
+                    title={p.sign_in_link_sent()}
+                    text={&p.sign_in_verify_sent(email).to_string()}
+                />
             }
             <section class={(panel(), Body)}>
-                <LinkForm p={p} ask={&screen.ask} identifier={email} sent={sent} about={p.sign_in_verify_link()} send={p.sign_in_verify_send()} />
+                <LinkForm
+                    p={p}
+                    ask={&screen.ask}
+                    identifier={email}
+                    sent={sent}
+                    about={p.sign_in_verify_link()}
+                    send={p.sign_in_verify_send()}
+                />
             </section>
             <p class={Foot}><a class={More} href={verifying.return_to.as_str()}>{back}</a></p>
         </div>
@@ -314,7 +325,14 @@ fn Challenge<'a>(p: Pilot, screen: &'a SignInScreen, identifier: &'a str, method
                 </form>
             }
             Method::MagicLink => {
-                <LinkForm p={p} ask={ask} identifier={identifier} sent={sent} about={p.sign_in_link_about()} send={p.sign_in_link_send()} />
+                <LinkForm
+                    p={p}
+                    ask={ask}
+                    identifier={identifier}
+                    sent={sent}
+                    about={p.sign_in_link_about()}
+                    send={p.sign_in_link_send()}
+                />
             }
             Method::PhoneCode => {
                 // The code's form once a code is sent: it sends the request's id back.
