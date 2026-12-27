@@ -35,6 +35,9 @@ import {
   normalizeLorcanaImageAsset,
   normalizePromotionImageAsset,
   normalizeProductAssetSet,
+  productAssetShape,
+  remakeProductAssetVariants,
+  type ProductAssetShape,
 } from "./seeding/product-asset-normalization";
 import { type PromotionAliasServices } from "./promotion/provider-promotion-alias-writer";
 import { createPromotionAliasReader } from "./promotion/provider-promotion-alias-reader";
@@ -552,8 +555,33 @@ export class CatalogAssetStorageError extends Error {
 export async function normalizePromotionProductAssetSet(
   input: Parameters<typeof storePromotionProductAssetSet>[0],
 ): Promise<ProductAssetSet | null> {
+  return withClassifiedPictureFailure(input, () => storePromotionProductAssetSet(input));
+}
+
+/** An Item's own picture with its sizes made again from its stored source. No provider is asked. */
+export async function remakePromotedPicture(input: {
+  deps: CatalogRuntimeDeps;
+  catalogItemId: CatalogItemId;
+  current: ProductAssetSet;
+  shape: ProductAssetShape;
+}): Promise<ProductAssetSet> {
+  const { catalogItemId, current, shape } = input;
+  return withClassifiedPictureFailure({ catalogItemId, providerKey: current.sourcePolicy.sourceProviderKey }, () =>
+    remakeProductAssetVariants({
+      current,
+      shape,
+      generatedAt: new Date().toISOString(),
+      assetStorage: requireCatalogAssetStorage(input.deps.assetStorage),
+    }),
+  );
+}
+
+async function withClassifiedPictureFailure<T>(
+  picture: Readonly<{ catalogItemId: CatalogItemId; providerKey: string }>,
+  prepare: () => Promise<T>,
+): Promise<T> {
   try {
-    return await storePromotionProductAssetSet(input);
+    return await prepare();
   } catch (error) {
     if (
       error instanceof CatalogAssetStorageError ||
@@ -562,7 +590,7 @@ export async function normalizePromotionProductAssetSet(
     ) {
       throw error;
     }
-    logPictureFailure(input, error);
+    logPictureFailure(picture, error);
     throw new CatalogAssetStorageError(error instanceof Error ? error.message : "Catalog asset processing failed.", {
       cause: error,
     });
@@ -572,7 +600,7 @@ export async function normalizePromotionProductAssetSet(
 // A promotion without its picture still counts as promoted, so this line is the only record of why.
 // Identifiers and codes only: messages can carry a source URL.
 function logPictureFailure(
-  { catalogItemId, providerKey }: Parameters<typeof storePromotionProductAssetSet>[0],
+  { catalogItemId, providerKey }: Readonly<{ catalogItemId: CatalogItemId; providerKey: string }>,
   error: unknown,
 ) {
   console.warn(
@@ -596,6 +624,7 @@ async function storePromotionProductAssetSet(input: {
   productAssetSource?: RepresentativeCatalogProductAssetSource | null;
   currentProductAssetSets?: readonly ProductAssetSet[];
 }): Promise<ProductAssetSet | null> {
+  const shape = productAssetShape(input.normalized.kind);
   if (input.productAssetSource) {
     const existing = await findStoredProductAssetSetBySourceHash(
       input.deps.db,
@@ -608,6 +637,7 @@ async function storePromotionProductAssetSet(input: {
 
     return normalizeProductAssetSet({
       sourceBody: input.productAssetSource.body,
+      shape,
       preparedSource: input.productAssetSource.preparedSource,
       sourceContentType: input.productAssetSource.contentType,
       sourceProviderKey: input.providerKey,
@@ -639,6 +669,7 @@ async function storePromotionProductAssetSet(input: {
     }
 
     return normalizeLorcanaImageAsset({
+      shape,
       providerKey: input.providerKey,
       imageUrls: evidence.imageUrls,
       observedAt: input.observedAt,
@@ -652,6 +683,7 @@ async function storePromotionProductAssetSet(input: {
   if (!sourceUrl) return null;
   const storageBaseKey = catalogItemAssetObjectBaseKey(input.catalogItemId);
   return normalizePromotionImageAsset({
+    shape,
     providerKey: input.providerKey,
     sourceUrl,
     observedAt: input.observedAt,

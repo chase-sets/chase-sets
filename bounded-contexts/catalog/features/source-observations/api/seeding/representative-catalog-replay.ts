@@ -30,7 +30,11 @@ import {
   type ObservationPackManifestV1,
   type ObservationPackObjectStorage,
 } from "./observation-pack";
-import { assertDecodableProductAssetSource } from "./product-asset-normalization";
+import {
+  assertDecodableProductAssetSource,
+  productAssetShape,
+  type ProductAssetShape,
+} from "./product-asset-normalization";
 import {
   createRepresentativeCatalogAssetPreparation,
   REPRESENTATIVE_CATALOG_ASSET_CONCURRENCY,
@@ -144,7 +148,7 @@ type PreflightAsset = RepresentativeCatalogProductAssetSource &
 type PreparedObservation = Readonly<{
   envelope: ObservationPackEnvelope;
   observation: CatalogProviderSourceObservationInput;
-  asset: PreflightAsset;
+  asset: PreflightAsset & Readonly<{ shape: ProductAssetShape }>;
   history: SourceObservationState | null;
 }>;
 
@@ -536,7 +540,7 @@ async function prepareObservations(
       preferredSourceReferences.find((reference) => selectedAsset.sourceReferences.includes(reference)) ??
       selectedAsset.sourceReferences[0] ??
       null;
-    const asset = { ...selectedAsset, sourceUrl };
+    const asset = { ...selectedAsset, sourceUrl, shape: productAssetShape(observation.normalized.kind) };
     const history = await loadObservationHistory(services, observation);
     prepared.push({ envelope, observation, asset, history });
   }

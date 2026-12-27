@@ -12,9 +12,17 @@ const source = (value: number) => {
     sourceHash: `sha256:${createHash("sha256").update(body).digest("hex")}`,
     contentType: "image/webp",
     sourceUrl: null,
+    shape: "pokemon-card" as const,
   };
 };
-const normalized = { sourceHash: "hash", displayHash: "display", width: 1, height: 1, variants: [] };
+const normalized = {
+  shape: "pokemon-card" as const,
+  sourceHash: "hash",
+  displayHash: "display",
+  width: 1,
+  height: 1,
+  variants: [],
+};
 
 describe("representative Catalog asset preparation", () => {
   it("coalesces simultaneous duplicate sources and returns input order despite completion order", async () => {
@@ -112,6 +120,17 @@ describe("representative Catalog asset preparation", () => {
     expect(normalize).toHaveBeenCalledTimes(1);
     await createRepresentativeCatalogAssetPreparation(normalize)([source(1)]);
     expect(normalize).toHaveBeenCalledTimes(2);
+  });
+
+  it("prepares one source again for another shape", async () => {
+    const normalize = vi.fn(async () => normalized);
+    const prepare = createRepresentativeCatalogAssetPreparation(normalize);
+    await prepare([source(1)]);
+    await prepare([{ ...source(1), shape: "as-pictured" }]);
+    expect(normalize.mock.calls).toEqual([
+      [source(1).body, "pokemon-card"],
+      [source(1).body, "as-pictured"],
+    ]);
   });
 
   it("rejects a mismatched source hash before normalization", async () => {

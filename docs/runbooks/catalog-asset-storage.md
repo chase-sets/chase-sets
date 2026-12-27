@@ -26,9 +26,9 @@ Each role's width is also a rendering contract. Product UI should render the rol
 | `catalog-detail` | 480w, 960w | item detail and admin review previews |
 | `source` | natural | provenance and future regeneration |
 
-All generated files are stored as `image/webp`, preserve aspect ratio, preserve alpha, and should be served with long-lived immutable cache headers. Display variants are generated from a normalized display source that trims transparent or near-empty edge padding before resizing. The original provider asset remains stored as the `source` variant for provenance and future regeneration.
+All generated files are stored as `image/webp`, preserve aspect ratio, preserve alpha, and should be served with long-lived immutable cache headers. Display variants are generated from a normalized display source that trims transparent or near-empty edge padding before resizing. A single card keeps its whole border and has its corners cut as transparency; see [Catalog item imagery](../../bounded-contexts/catalog/docs/catalog-item-imagery.md). The original provider asset remains stored as the `source` variant for provenance and future regeneration.
 
-Display variant object keys include both the source hash and the display-normalization fingerprint. When the normalization policy changes, new variant URLs are generated instead of overwriting immutable CDN objects with different bytes.
+Display variant object keys include both the source hash and the display-normalization fingerprint. When the normalization policy changes, new variant URLs are generated instead of overwriting immutable CDN objects with different bytes. Variants made before a card's corners were cut are made again from the stored `source` object when the Item's applied merge candidate is next processed, so Catalog needs to read the bucket as well as write to it. The older variant objects stay in the bucket.
 
 ## Retention And Removal
 
