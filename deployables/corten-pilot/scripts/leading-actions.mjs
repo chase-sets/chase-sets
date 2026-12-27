@@ -12,7 +12,12 @@ function rivals(scope) {
     const { width, height } = el.getBoundingClientRect();
     if (width <= 1 || height <= 1 || el.closest("dialog") !== dialog) continue;
     if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
-    const does = [el.href ?? el.form ?? el, el.value ?? "", el.getAttribute("commandfor") ?? "", el.getAttribute("formaction") ?? ""];
+    const does = [
+      el.href ?? el.form ?? el,
+      el.value ?? "",
+      el.getAttribute("commandfor") ?? "",
+      el.getAttribute("formaction") ?? "",
+    ];
     if (seen.some(([same]) => same.every((part, i) => part === does[i]))) continue;
     seen.push([does, (el.getAttribute("aria-label") || el.textContent).trim().replace(/\s+/g, " ").slice(0, 48)]);
   }
