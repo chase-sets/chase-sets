@@ -3,7 +3,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { SettlementDomainError } from "../../../support/runtime-support/common";
 import { createSettlementWalletWriter } from "./balance-credit-hold-port";
-import type { WalletServices } from "./runtime";
+import type { OutsidePrepaidRefundSettlementResult, WalletServices } from "./runtime";
 
 type PrepaidRefundIdentity = Readonly<{
   accountId: string;
@@ -30,6 +30,8 @@ type PrepaidRefundReservation = PrepaidRefundIdentity & Readonly<{ reservationId
  * - `credit` returns the money of a committed refund the processor then failed or cancelled, once.
  *   It throws when no exact committed reservation of that processor refund matches; the mismatch is
  *   then recorded on the wallet and nothing is credited.
+ * - `settleOutside` takes refunds Payments did not make off the lot and releases the refused refund
+ *   they kept on hold, together and once. See `settleOutsidePrepaidRefunds` for what it refuses.
  *
  * The shape matches Payments' `prepaidRefundAuthority` host port; the composition root binds it.
  */
@@ -71,6 +73,17 @@ export type SettlementPrepaidRefundAuthority = Readonly<{
         factId: string;
       }>,
   ): Promise<Readonly<{ outcome: "credited" }>>;
+  settleOutside(
+    settlement: PrepaidRefundReservation &
+      Readonly<{
+        providerRequestId: string;
+        rejectionCode: string;
+        absenceEvidenceId: string;
+        outsideRefunds: readonly Readonly<{ processorRefundReference: string; amount: string }>[];
+        unrelatedAdjustmentIds: readonly string[];
+        confirmOnly: boolean;
+      }>,
+  ): Promise<OutsidePrepaidRefundSettlementResult>;
 }>;
 
 /** Payments calls this port for an account's own refund, outside any request of Settlement's. */
@@ -84,7 +97,11 @@ function refundContext(accountId: string): EventStoreContext {
 export function createPrepaidRefundAuthority(
   wallets: Pick<
     WalletServices,
-    "reservePrepaidRefund" | "commitPrepaidRefund" | "releasePrepaidRefund" | "creditPrepaidRefundFailure"
+    | "reservePrepaidRefund"
+    | "commitPrepaidRefund"
+    | "releasePrepaidRefund"
+    | "creditPrepaidRefundFailure"
+    | "settleOutsidePrepaidRefunds"
   >,
 ): SettlementPrepaidRefundAuthority {
   return {
@@ -178,6 +195,26 @@ export function createPrepaidRefundAuthority(
       }
       return { outcome: "credited" };
     },
+    settleOutside: (settlement) =>
+      wallets.settleOutsidePrepaidRefunds(
+        {
+          accountId: settlement.accountId as AccountId,
+          fundingId: settlement.fundingId,
+          currencyCode: settlement.currencyCode,
+          held: {
+            reservationId: settlement.reservationId,
+            refundId: settlement.refundId,
+            amount: settlement.amount,
+            providerRequestId: settlement.providerRequestId,
+            rejectionCode: settlement.rejectionCode,
+            absenceEvidenceId: settlement.absenceEvidenceId,
+          },
+          outsideRefunds: settlement.outsideRefunds,
+          unrelatedAdjustmentIds: settlement.unrelatedAdjustmentIds,
+          confirmOnly: settlement.confirmOnly,
+        },
+        refundContext(settlement.accountId),
+      ),
   };
 }
 

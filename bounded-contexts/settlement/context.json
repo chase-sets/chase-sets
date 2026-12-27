@@ -1051,13 +1051,14 @@
       "strategy": "snapshot-return",
       "surfaces": [
         "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/funding-refunds/:fundingId/:refundId/recheck",
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/funding-refunds/:fundingId/:refundId/settle-outside-refund",
         "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/funding-refund-attention/:fundingId/:index/acknowledge"
       ],
       "visibleDestination": {
-        "description": "An operator's recheck of a refused Wallet Funding Refund creation and an operator's acknowledgement of a recorded refund matter return what Payments holds for that refund or matter after the command, without waiting for a read model."
+        "description": "An operator's recheck of a refused Wallet Funding Refund creation, their settlement of the outside refunds that hold one and their acknowledgement of a recorded refund matter return what Payments holds for that refund or matter after the command, without waiting for a read model."
       },
       "proof": {
-        "authoritativeResponse": "recheckRejectedRefund returns the refund operation read from its funding stream after the processor was read and the recheck was recorded, and acknowledgeAttention returns the acknowledged matter read from the same stream.",
+        "authoritativeResponse": "recheckRejectedRefund returns the refund operation read from its funding stream after the processor was read and the recheck was recorded, settleOutsideRefunds returns the same operation after the wallet stream confirmed the settlement, and acknowledgeAttention returns the acknowledged matter read from the same stream.",
         "tests": ["bounded-contexts/settlement/features/wallets/api/route.test.ts"]
       }
     },

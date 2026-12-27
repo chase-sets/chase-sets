@@ -162,8 +162,8 @@ describe("Privacy Policy candidate", () => {
     );
     const [capture, strategy, onboarding] = section.reviewManifest.assumptions;
     expect(capture.assertion).toContain("records capture");
-    expect(capture.evidenceRef).toContain("runtime.ts:3710-3763");
-    expect(capture.evidenceRef).toContain("domain.ts:1097-1134");
+    expect(capture.evidenceRef).toContain("runtime.ts:3716-3769");
+    expect(capture.evidenceRef).toContain("domain.ts:1116-1153");
     expect(capture.evidenceRef).not.toMatch(/1485-1515|0006-stripe-connect/);
     expect(strategy.evidenceRef).toBe("docs/adr/0006-stripe-connect-custom-account-experience.md:15");
     expect(onboarding.assertion).toContain("seller onboarding uses Stripe embedded components");

@@ -101,7 +101,7 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2979-3024",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2985-3030",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
@@ -132,7 +132,7 @@ const chargeSourceRoles = [
   },
   {
     role: "attachment is not capture",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1608-1622",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1648-1662",
     markers: ['state.status === "provider-pending"', 'status: "pending-confirmation"', "providerAttachedAt"],
   },
   {
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3710-3763",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3716-3769",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -199,7 +199,7 @@ const chargeSourceRoles = [
   },
   {
     role: "capture fact",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1097-1134",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1116-1153",
     markers: ['case "RecordPaymentCapture"', 'type: "payments.payment-captured"', "capturedAt,"],
   },
 ] as const;

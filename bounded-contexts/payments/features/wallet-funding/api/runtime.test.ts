@@ -127,6 +127,7 @@ function harness(options: Partial<WalletFundingRuntimeDeps> = {}) {
       calls.push("credit");
       return { outcome: "credited" };
     }),
+    settleOutside: vi.fn<PrepaidRefundAuthority["settleOutside"]>(async () => ({ outcome: "not-settled" })),
   };
   const query: PgQueryFunction = async <Row>(sql: string) => {
     const rows = sql.includes("COALESCE(sum")
@@ -1060,6 +1061,7 @@ describe("wallet-funding-refund-bounded (synthetic authority, not Settlement pro
         commit: async () => ({ outcome: "committed" }),
         release: async () => ({ outcome: "released" }),
         credit: async () => ({ outcome: "credited" }),
+        settleOutside: async () => ({ outcome: "not-settled" }),
       };
       const h = harness({ prepaidRefundAuthority: mode === "default" ? undefined : synthetic });
       await h.captured();
