@@ -31,8 +31,8 @@ function withDimensions() {
       type: "catalog.blueprint.dimensions-set",
       data: {
         dimensionRules: [
-          { dimensionId: dimA, required: true, allowedOptionIds: [], appliesWhen: [] },
-          { dimensionId: dimB, required: true, allowedOptionIds: [], appliesWhen: [] },
+          { dimensionId: dimA, required: true, allowedOptionIds: ["chc_a"], appliesWhen: [] },
+          { dimensionId: dimB, required: true, allowedOptionIds: ["chc_b"], appliesWhen: [] },
         ],
       },
     },
@@ -187,6 +187,31 @@ describe("Blueprint aggregate", () => {
         () => decide(decideBlueprint, state, { type: "PublishBlueprint" as const }),
         "Published blueprints require a canonical order for every dimension.",
       );
+    });
+
+    it("rejects publishing while a dimension allows no option", () => {
+      const state = givenEvents(withDimensions(), evolveBlueprint, [
+        {
+          type: "catalog.blueprint.dimensions-set",
+          data: {
+            dimensionRules: [
+              { dimensionId: dimA, required: true, allowedOptionIds: ["chc_a"], appliesWhen: [] },
+              { dimensionId: dimB, required: false, allowedOptionIds: [], appliesWhen: [] },
+            ],
+          },
+        },
+      ] as BlueprintEvent[]);
+
+      expectDomainError(
+        () => decide(decideBlueprint, state, { type: "PublishBlueprint" as const }),
+        "Published blueprints require at least one allowed option for every dimension.",
+      );
+    });
+
+    it("publishes a blueprint without dimensions", () => {
+      const events = decide(decideBlueprint, createdState(), { type: "PublishBlueprint" as const });
+
+      expect(events[0].type).toBe("catalog.blueprint.published");
     });
 
     it("rejects structural changes to active blueprints", () => {

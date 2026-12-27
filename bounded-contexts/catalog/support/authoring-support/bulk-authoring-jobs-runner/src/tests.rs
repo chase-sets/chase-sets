@@ -130,6 +130,7 @@ fn says_what_the_incumbent_says_of_each_record_and_knows_all_its_events() {
         }
     }
     assert!(SOURCES[3][1].contains(&format!("\"{}\"", lifecycle::UNORDERED)));
+    assert!(SOURCES[3][1].contains(&format!("\"{}\"", lifecycle::CLOSED)));
     assert!(LIFECYCLE.contains("\"Record was not found.\""));
     assert!(LIFECYCLE.contains(&format!("\"{}\"", lifecycle::CHOOSE_ONE)));
     assert!(LIFECYCLE.contains("`Unknown bulk action: ${action}.`"));
@@ -540,7 +541,9 @@ fn publishes_a_blueprint_whose_order_names_each_dimension_once() {
     let publish = &blueprints.actions[0];
     let made = ("created", json!({ "blueprintId": "bp" }));
     let rules = |dimensions: &[&str]| {
-        let rules = dimensions.iter().map(|id| json!({ "dimensionId": id }));
+        let rules = dimensions
+            .iter()
+            .map(|id| json!({ "dimensionId": id, "allowedOptionIds": ["chc"] }));
         let rules: Vec<_> = rules.collect();
         ("dimensions-set", json!({ "dimensionRules": rules }))
     };
@@ -580,6 +583,19 @@ fn publishes_a_blueprint_whose_order_names_each_dimension_once() {
         rules(&["a", "a"]),
         order(&["a", "a"])
     ]));
+    // Every dimension allows an option, which is asked after the order.
+    let open = |id: &str| json!({ "dimensionId": id, "allowedOptionIds": [] });
+    let set = |rules: Value| ("dimensions-set", json!({ "dimensionRules": rules }));
+    let closed = [made.clone(), set(json!([open("a")])), order(&["a"])];
+    let refused = |changes: &[(&str, Value)]| {
+        blueprints
+            .decide(publish, &of("blueprint", changes))
+            .unwrap()
+    };
+    assert_eq!(refused(&closed), Some(lifecycle::CLOSED.into()));
+    assert_eq!(refused(&closed[..2]), Some(lifecycle::UNORDERED.into()));
+    let [made, closed, order] = closed;
+    assert!(decide(&[made.clone(), closed, order, rules(&["a"])]));
     let broken = of("blueprint", &[made, ("dimensions-set", json!({}))]);
     assert_eq!(blueprints.decide(publish, &broken), Err(Unread));
 }
