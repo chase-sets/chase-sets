@@ -7048,8 +7048,7 @@ export const englishTranslations = {
   "fulfillment.features.shipments.api.route.idempotency.key.required": "A canonical UUIDv4 Idempotency-Key is required.",
   "fulfillment.features.shipments.api.route.packing.slips.require.shipments": "Select at least one shipment before printing packing slips.",
   "fulfillment.features.shipments.api.route.packing.slips.too.many.shipments": "Packing slip batches can include up to 100 shipments.",
-  "fulfillment.features.shipments.api.route.request.failed":
-    "Something went wrong on our side. Try again, and contact support if it keeps happening.",
+  "fulfillment.features.shipments.api.route.request.failed": "Something went wrong on our side. Try again, and contact support if it keeps happening.",
   "fulfillment.features.shipments.api.route.shipment.not.found": "Shipment not found.",
   "fulfillment.features.shipments.api.route.shipment.not.found.2": "Shipment not found.",
   "fulfillment.features.shipments.api.runtime.label.purchase.failed": "Label purchase failed.",
