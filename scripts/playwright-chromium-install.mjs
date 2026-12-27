@@ -11,8 +11,8 @@ import { TIMING_RECORD_PREFIX } from "./provider-browser-install-timing.mjs";
 export const PLAYWRIGHT_INSTALL_COMMAND = ["exec", "playwright", "install", "chromium"];
 export const PLAYWRIGHT_INSTALL_SITE = "playwright-chromium";
 
-// Only the release's Deploy Staging job saves this cache, on main. Every other job restores it, because a pull
-// request or merge group can only save a copy that no later run may read. The path and key must match that job's.
+// Main's staging jobs save this cache. Pull request and merge group jobs only restore it, because a copy they save
+// can be read by no other branch. The path and key must match the Deploy Staging job's.
 export function resolveBrowserCache(env = process.env) {
   const { version } = createRequire(import.meta.url)("@playwright/test/package.json");
   return {
