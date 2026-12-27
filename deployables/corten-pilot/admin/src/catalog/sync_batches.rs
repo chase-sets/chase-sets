@@ -130,6 +130,11 @@ impl BatchInput {
         }
     }
 
+    /// The form for these scopes, by id, with the first form's budget.
+    pub fn for_scopes(ids: &[&str]) -> Self {
+        BatchInput { selection_mode: "ids".into(), scope_record_ids: ids.join(","), ..BatchInput::blank() }
+    }
+
     /// The selection the form names (admin-web's `previewRequest`): explicit ids, comma-separated,
     /// or the scopes matching its domain, kind and language.
     pub fn selection(&self) -> Value {
@@ -502,13 +507,7 @@ impl Resolution {
     /// Preview resolved sets' fields: the resolved scopes with admin-web's fixed budget.
     pub fn preview_input(&self) -> BatchInput {
         let ids: Vec<&str> = self.resolved.iter().map(|r| r.scope_record_id.as_str()).collect();
-        BatchInput {
-            selection_mode: "ids".into(),
-            scope_record_ids: ids.join(","),
-            tcgdex_request_limit: "1000".into(),
-            scrydex_rate_request_limit: "1000".into(),
-            ..BatchInput::blank()
-        }
+        BatchInput::for_scopes(&ids)
     }
 }
 

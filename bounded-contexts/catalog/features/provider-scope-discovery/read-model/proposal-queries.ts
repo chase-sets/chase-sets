@@ -84,7 +84,7 @@ export async function listScopeRecordProposalPage(
      ${matching}
      ORDER BY lower(name) ASC, proposal_id ASC
      LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-    [...params, Math.min(Math.max(input.limit ?? 50, 1), 200), Math.max(input.offset ?? 0, 0)],
+    [...params, Math.min(Math.max(input.limit ?? 500, 1), 2_000), Math.max(input.offset ?? 0, 0)],
   );
   return { items: page.rows.map(toRecord), total: total.rows[0]?.total ?? 0 };
 }

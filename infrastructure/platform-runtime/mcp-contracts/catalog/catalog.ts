@@ -773,7 +773,10 @@ const tools: readonly McpToolDescriptor[] = [
     {
       reviewStatus: stringProperty("Proposal review status."),
       productDomain: stringProperty("Product domain."),
-      limit: integerProperty("Result limit."),
+      scopeKind: stringProperty("Scope kind."),
+      search: stringProperty("Words that must all be in the name or the set code."),
+      limit: integerProperty("Page size."),
+      offset: integerProperty("Page offset."),
     },
     [],
     "scope-record-proposal",
@@ -787,8 +790,10 @@ const tools: readonly McpToolDescriptor[] = [
         ...objectSchema(
           {
             proposalId: stringProperty("Scope Record proposal identifier."),
-            officialSetCode: stringProperty("Official set code, only when the proposal has none."),
-            releaseDate: stringProperty("Release date (YYYY-MM-DD), only when the proposal has none."),
+            officialSetCode: stringProperty("Official set code, only when the proposal has none. Replaces TCGdex's."),
+            releaseDate: stringProperty(
+              "Release date (YYYY-MM-DD), only when the proposal has none. Replaces TCGdex's.",
+            ),
           },
           ["proposalId"],
         ),
@@ -1005,7 +1010,7 @@ const workflowGuidance: Readonly<Record<string, string>> = {
   "catalog.publish-reference-record":
     "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
   "catalog.create-scopes-from-proposals":
-    "Create and publish a Scope Record from each proposal and accept its own provider mappings. The answer names what happened to each; send the same proposals again with a new idempotencyKey to finish any that failed or did not start. New Scope Records appear after projection.",
+    "Create and publish a Scope Record from each proposal and accept its own provider mappings. TCGdex is asked for a Pokemon set's missing date and code. The answer names what happened to each; send the same proposals again with a new idempotencyKey to finish any that failed or did not start. New Scope Records appear after projection.",
   "catalog.propose-scope-mapping":
     "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
   "catalog.cancel-scope-sync-batch":

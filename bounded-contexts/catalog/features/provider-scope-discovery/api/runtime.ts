@@ -38,6 +38,7 @@ import {
   type ScopeCreationItem,
   type ScopeCreationOutcome,
 } from "./proposal-bulk-creation";
+import type { TcgdexSetFactsReader } from "./proposal-set-facts";
 import {
   getProviderRefreshCadence,
   PROVIDER_REFRESH_CADENCE_CONFIG,
@@ -56,11 +57,7 @@ import {
   type ProviderScopeObservationInput,
   type ProviderScopeObservationRecord,
 } from "./refresh-schedule-store";
-import {
-  listCanonicalScopeRecordProposals,
-  type CanonicalScopeRecordProposalRecord,
-  type CanonicalScopeRecordProposalReviewStatus,
-} from "./scope-record-proposal-store";
+import { listScopeRecordProposalPage, type ScopeRecordProposalPageInput } from "../read-model/proposal-queries";
 import {
   classifyProviderScopeDiscoveryTarget,
   matchScopeObservationsToScopeRecords,
@@ -109,6 +106,8 @@ export type ProviderScopeDiscoveryPorts = Readonly<{
   >;
   /** Proposal acceptance authors Scope Records only through Reference Record commands. */
   referenceRecordCommandHandler: CommandHandler<ReferenceRecordCommand, ReferenceRecordState, ReferenceRecordEvent>;
+  /** What TCGdex's set list leaves out, read from the set itself before several sets are created. */
+  readTcgdexSetFacts: TcgdexSetFactsReader;
 }>;
 
 export class ExtensionScopeObservationError extends Error {
@@ -146,12 +145,8 @@ export type ProviderScopeDiscoveryServices = Readonly<{
     }>,
   ) => Promise<readonly ProviderScopeObservationRecord[]>;
   listCanonicalScopeRecordProposals: (
-    input?: Readonly<{
-      reviewStatus?: CanonicalScopeRecordProposalReviewStatus | null;
-      productDomain?: CanonicalScopeRecordProposalRecord["productDomain"] | null;
-      limit?: number;
-    }>,
-  ) => Promise<readonly CanonicalScopeRecordProposalRecord[]>;
+    input?: ScopeRecordProposalPageInput,
+  ) => ReturnType<typeof listScopeRecordProposalPage>;
   acceptCanonicalScopeRecordProposal: (input: {
     proposalId: string;
     request: CanonicalScopeRecordProposalAcceptRequest;
@@ -566,7 +561,7 @@ export function createProviderScopeDiscoveryRuntime(
     },
 
     listScopeObservations: (input = {}) => listProviderScopeObservations(db, input),
-    listCanonicalScopeRecordProposals: (input = {}) => listCanonicalScopeRecordProposals(db, input),
+    listCanonicalScopeRecordProposals: (input = {}) => listScopeRecordProposalPage(db, input),
     acceptCanonicalScopeRecordProposal: (input) =>
       input.request.mode === "create"
         ? answerWhenBusy(() =>
@@ -581,7 +576,11 @@ export function createProviderScopeDiscoveryRuntime(
     createScopesFromProposals: (input) =>
       answerWhenBusy(async () => ({
         ok: true as const,
-        items: await createScopesFromProposals(deps, acceptancePorts, input),
+        items: await createScopesFromProposals(
+          deps,
+          { ...acceptancePorts, readTcgdexSetFacts: ports.readTcgdexSetFacts },
+          input,
+        ),
       })),
   };
 }

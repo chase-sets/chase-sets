@@ -609,7 +609,7 @@ export function createSourceObservationRuntime(
       },
       readTcgdexSetFacts: async ({ languageCode, setId }) => {
         assertTcgdexOptionListAllowed(rolloutControlPolicy);
-        const profile = await requireCatalogImportProfileVersion(profileVersions, "tcgdex");
+        const { profile } = await requireCatalogImportProfileVersion(profileVersions, "tcgdex");
         return runProviderSendRequest(
           {
             provider: "tcgdex",

@@ -135,7 +135,7 @@ pub fn ref_type_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }

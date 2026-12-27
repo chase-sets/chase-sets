@@ -33,6 +33,12 @@ export const catalogProviderScopeDiscoveryEnglishTranslations = {
     "Another request is creating Scope Records. Nothing was changed. Try again in a moment.",
   "catalog.features.providerScopeDiscovery.api.route.create.failed":
     "Something went wrong while creating this Scope Record. Send the proposal again to finish it.",
+  "catalog.features.providerScopeDiscovery.api.route.create.never.printed":
+    "This set belongs to the Pokemon TCG Pocket app and was never printed, so nobody can sell its cards.",
+  "catalog.features.providerScopeDiscovery.api.route.create.provider.stopped":
+    "Requests to TCGdex are stopped, so this set's date and code could not be read. Nothing was changed.",
+  "catalog.features.providerScopeDiscovery.api.route.create.provider.unavailable":
+    "TCGdex did not answer for this set. Nothing was changed. Try again in a moment.",
   "catalog.features.providerScopeDiscovery.ui.schedulePanel.title": "Scheduled source-option refresh",
   "catalog.features.providerScopeDiscovery.ui.schedulePanel.description":
     "Free providers refresh their scope options on a schedule so new sets reach the scope registry without a manual pull. Credit-metered providers stay manual-only by config.",

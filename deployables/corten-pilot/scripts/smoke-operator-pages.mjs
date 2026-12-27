@@ -113,6 +113,7 @@ const PAGES = [
   ["coverage-scope", "/catalog/scope-coverage/scp_paf", "staff"],
   ["scopes", "/catalog/scopes", "staff"],
   ["scope", "/catalog/scopes/scp_paf", "staff"],
+  ["proposed-sets", "/catalog/scopes/proposed", "staff"],
   ["sync-batches", "/catalog/scopes/sync-batches", "staff"],
   ["sync-batch", "/catalog/scopes/sync-batches?batchId=ssb_1", "staff"],
   ["observation", "/catalog/source-observations/obs_card", "staff"],

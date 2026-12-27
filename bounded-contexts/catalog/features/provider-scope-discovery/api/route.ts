@@ -99,8 +99,8 @@ export function providerScopeDiscoveryRoutes(services: ProviderScopeDiscoverySer
       return permissionError;
     }
 
-    const items = await services.listCanonicalScopeRecordProposals(scopeRecordProposalListParams(c.req.query()));
-    return c.json({ items, total: items.length, count: items.length });
+    const page = await services.listCanonicalScopeRecordProposals(scopeRecordProposalListParams(c.req.query()));
+    return c.json({ ...page, count: page.items.length });
   });
 
   app.post("/canonical-scope-record-proposals/:proposalId/accept", async (c) => {
@@ -187,6 +187,10 @@ const acceptRefusalMessageKeys = {
   scope_record_proposal_parent_ineligible: "catalog.features.providerScopeDiscovery.api.route.accept.parent.ineligible",
   scope_record_proposal_attribute_missing: "catalog.features.providerScopeDiscovery.api.route.accept.attribute.missing",
   scope_record_proposal_creation_busy: "catalog.features.providerScopeDiscovery.api.route.create.busy",
+  scope_record_proposal_never_printed: "catalog.features.providerScopeDiscovery.api.route.create.never.printed",
+  scope_record_proposal_provider_stopped: "catalog.features.providerScopeDiscovery.api.route.create.provider.stopped",
+  scope_record_proposal_provider_unavailable:
+    "catalog.features.providerScopeDiscovery.api.route.create.provider.unavailable",
 } as const satisfies Record<CanonicalScopeRecordProposalAcceptRefusal["code"], string>;
 
 function refusalError(refusal: Pick<CanonicalScopeRecordProposalAcceptRefusal, "code" | "details">) {
@@ -323,7 +327,10 @@ export function scopeRecordProposalListParams(
   return {
     reviewStatus: proposalReviewStatusQueryValue(stringQueryValue(record, "reviewStatus")),
     productDomain: productDomainQueryValue(stringQueryValue(record, "productDomain")),
+    scopeKind: proposalScopeKindQueryValue(stringQueryValue(record, "scopeKind")),
+    search: stringQueryValue(record, "search"),
     limit: positiveIntegerQueryValue(stringQueryValue(record, "limit")) ?? undefined,
+    offset: positiveIntegerQueryValue(stringQueryValue(record, "offset")) ?? undefined,
   };
 }
 
@@ -335,6 +342,13 @@ function scopeKindQueryValue(value: string | undefined): ProviderScopeObservatio
     value === "set"
     ? value
     : null;
+}
+
+function proposalScopeKindQueryValue(
+  value: string | undefined,
+): CanonicalScopeRecordProposalRecord["scopeKind"] | null {
+  const kind = scopeKindQueryValue(value);
+  return kind === "language" ? null : kind;
 }
 
 function proposalReviewStatusQueryValue(value: string | undefined): CanonicalScopeRecordProposalReviewStatus | null {

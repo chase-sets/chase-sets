@@ -246,6 +246,7 @@ export function createCatalogServices(
         },
       }).commandHandler,
     referenceRecordCommandHandler: referenceData.referenceRecordCommandHandler,
+    readTcgdexSetFacts: sourceObservationRuntime.readTcgdexSetFacts,
   });
 
   return {

@@ -136,7 +136,8 @@ export async function createScopesFromProposals(
       }
       const filled = {
         ...item,
-        officialSetCode: item.officialSetCode ?? (proposal?.officialSetCode ? null : (setFacts?.officialSetCode ?? null)),
+        officialSetCode:
+          item.officialSetCode ?? (proposal?.officialSetCode ? null : (setFacts?.officialSetCode ?? null)),
         releaseDate: item.releaseDate ?? (proposal?.releaseDate ? null : (setFacts?.releaseDate ?? null)),
       };
       try {
