@@ -192,7 +192,7 @@ pub fn AgentsPage<'a>(
     html! {
         <header class={(HeadStack {}, Header)}>
             if let Some((href, label)) = &back {
-                <BackLink href={href} label={*label} />
+                <BackLink href={href} label={label} />
             }
             <h1 class={PageTitle {}}>{t.list_connected_agents()}</h1>
         </header>
