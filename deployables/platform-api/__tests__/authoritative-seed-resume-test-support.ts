@@ -5,6 +5,7 @@ import type {
   BcSeedOptions,
 } from "@chase-sets/bounded-context-module";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { settleAggregateSnapshotSaves } from "@chase-sets/event-core-postgres";
 import {
   countEventsWithPrefix,
   createCheckpointKey,
@@ -1497,6 +1498,8 @@ let completedBootContents: ContextDatabaseContents | undefined;
 export async function prepareCompletedBoot(): Promise<void> {
   await expectZeroRelationCaseEntry("completed boot");
   await ordinaryBoot(createHost());
+  // Snapshot saves run after the write that caused them, and one that lands later would change the rows read here.
+  await settleAggregateSnapshotSaves();
   completedBootContents = await contextDatabaseContents();
 }
 

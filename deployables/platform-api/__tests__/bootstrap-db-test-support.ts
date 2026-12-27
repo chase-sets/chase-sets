@@ -7,7 +7,7 @@ import {
   type TestDatabaseSetSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { SCHEMA_BOOTSTRAP_ADVISORY_LOCK_NAMESPACE } from "@chase-sets/bounded-context-runtime";
-import type { PgPoolClient } from "@chase-sets/event-core-postgres";
+import { settleAggregateSnapshotSaves, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import { getApiHostContextNames } from "@chase-sets/platform-runtime/api";
 import type { ListingPhotoStorage } from "@chase-sets/marketplace/server";
 import { closePlatformApiPools, createPlatformApiPools } from "../src/database-pools";
@@ -199,7 +199,9 @@ function createPreparedCaseStateHarness(
   async function closeState(): Promise<void> {
     const open = state;
     state = undefined;
-    if (open) await closePlatformApiPools(open.pools);
+    if (!open) return;
+    await settleAggregateSnapshotSaves();
+    await closePlatformApiPools(open.pools);
   }
 
   beforeAll(async () => {
@@ -213,9 +215,12 @@ function createPreparedCaseStateHarness(
         openState(databaseUrls);
         try {
           await prepareCaseState();
-        } finally {
-          await closeState();
+        } catch (error) {
+          // Why the preparation failed matters more than a failure to close after it.
+          await closeState().catch(() => undefined);
+          throw error;
         }
+        await closeState();
       },
     );
   }, preparedCaseStateTimeoutMs);

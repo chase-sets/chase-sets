@@ -464,11 +464,14 @@ export async function createTestDatabaseSetSnapshot<TContextName extends string>
 
   async function close(): Promise<void> {
     try {
-      await Promise.all(
+      // Closing the admin pool discards the drops still queued on it, so every drop finishes before one may fail.
+      const drops = await Promise.allSettled(
         prepared.flatMap(({ databaseName }) =>
           [copyNameOf(databaseName), databaseName].map((name) => adminPool.query(`DROP DATABASE IF EXISTS "${name}"`)),
         ),
       );
+      const failed = drops.find((drop) => drop.status === "rejected");
+      if (failed) throw failed.reason;
     } finally {
       await closeMultiContextTestPools({ admin: adminPool });
     }
