@@ -174,15 +174,15 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             runtime,
-            "async function loadCatalogProductRow(",
+            "const catalogProductRowSql",
             "",
-            0x3bc7_31d9_f28f_9a7d,
+            0xabc4_d6e8_ab7d_9324,
         ),
         (
             publication,
             "const publicationPayloadBudgetBytes",
             "",
-            0x15c5_722c_88fe_f90d,
+            0x0e4f_e7d9_c250_640c,
         ),
         (
             queries,
