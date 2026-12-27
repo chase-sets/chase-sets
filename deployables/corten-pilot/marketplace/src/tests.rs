@@ -23144,7 +23144,8 @@ async fn a_buyer_whose_payment_awaits_email_verification_is_offered_the_sign_in_
     assert!(!html.contains(r#"data-commit="pay""#), "no Pay now: {html}");
     // Leaving to verify drops what was typed, so the page says so before its first field.
     let first = html.find("data-verify-first").expect("offered first");
-    assert!(first < html.find(r#"autocomplete="email""#).expect("the contact's email"), "{html}");
+    assert!(first < html.find(r#"name="shippingName""#).expect("the first step with fields"), "{html}");
+    assert!(html.contains(r#"name="shippingEmail" value="seller@chasesets.test""#), "their own email, not asked for: {html}");
     assert!(html[first..].contains(&format!(r#"href="{link}">Send me a link</a>"#)), "{html}");
     // Not for an agent, nor for a buyer who may pay.
     for session in ["unverified_agent", "payer"] {
@@ -23876,8 +23877,12 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
     let (_, _, html) = pilot.send(get("/account/payments/pay_paid", Some("payer"))).await;
     let page = text(&html);
     assert!(page.contains("Payment received") && !html.contains("data-payment-confirm"), "{page}");
-    // An order with no email: Stripe needs one, so the step says so and mounts nothing.
+    // An order with no email: Stripe needs one, so the signed-in buyer's own is used.
     let (_, _, html) = pilot.send(get("/account/payments/pay_noemail", Some("payer"))).await;
+    assert!(!text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
+    assert!(html.contains("data-payment-confirm") && html.contains("seller@chasesets.test"), "{html}");
+    // A guest has no account to read one from: the step says so and mounts nothing.
+    let (_, _, html) = pilot.send(as_guest(Method::GET, "/checkout/payments/pay_noemail", "")).await;
     assert!(text(&html).contains("A buyer email address is required to confirm this payment."), "{html}");
     assert!(!html.contains("data-payment-confirm"), "{html}");
 }
