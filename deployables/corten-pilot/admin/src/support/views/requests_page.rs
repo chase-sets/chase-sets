@@ -263,7 +263,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
             </div>
         }
         if screen.catching_up && screen.selected.is_none() {
-            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
         <section class={Part}>
             <h2 class={PartTitle {}}>{t.ops_queue_title()}</h2>
@@ -461,7 +461,7 @@ fn RequestSheet<'a>(
                 <p class={(Callout::SUCCESS, CalloutApart {})} role="status">{words}</p>
             }
             if screen.catching_up {
-                <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
+                <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
             }
             if let Some(refusal) = &screen.refusal {
                 <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>

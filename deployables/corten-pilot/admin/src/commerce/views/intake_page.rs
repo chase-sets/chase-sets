@@ -239,7 +239,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 <p class={Callout::SUCCESS} role="status">{status}</p>
             }
             if screen.catching_up {
-                <p class={Callout::INFO} role="status">{p.error_pending()}</p>
+                <p class={Callout::INFO} role="status">{crate::views::saved_unseen(p)}</p>
             }
             if !open {
                 <section class={Card}>
