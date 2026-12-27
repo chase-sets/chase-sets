@@ -56,6 +56,7 @@ export type {
   MountedContextRuntimeEntry,
   ProjectionBlockedStreamDetails,
   ProjectionStreamRetryResult,
+  SubscriptionBacklog,
   SubscriptionLedgerMetrics,
   SubscriptionReplayState,
 } from "./subscriptions";

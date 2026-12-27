@@ -1,7 +1,6 @@
-//! The item page's sell writes (marketplace's item action, bounded-contexts/discovery/support/
-//! route-support/item-detail/action.ts): save the offer the rail shows to the sell list (Accept
-//! offer, Add offer to Sell List), or the product chosen (Add product to Sell List), then
-//! marketplace's sell list, which reads the write.
+//! The item page's sell writes: save the offer the rail shows to the sell list (Accept offer, Add
+//! offer to Sell List), or the product chosen (Add product to Sell List), then marketplace's sell
+//! list, which reads the write.
 //!
 //! | Button | `intent` | Sends |
 //! |---|---|---|

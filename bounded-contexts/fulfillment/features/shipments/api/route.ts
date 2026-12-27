@@ -578,7 +578,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
         {
           shipmentId: c.req.param("id"),
           sellerAccountId: access.actor.accountId,
-          serviceLevel: String(body.serviceLevel ?? "USPS_GROUND_ADVANTAGE"),
+          serviceLevel: body.serviceLevel ? String(body.serviceLevel) : null,
           sender: hasAddressInput(body, "sender") ? readAddress(body, "sender") : null,
           recipient: hasAddressInput(body, "recipient") ? readAddress(body, "recipient") : null,
           overrideReason: typeof body.overrideReason === "string" ? body.overrideReason : null,

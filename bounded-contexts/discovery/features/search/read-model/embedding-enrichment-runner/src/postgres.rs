@@ -5,7 +5,7 @@ pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, 
 use chase_sets_projection_runner::postgres::{
     Handler,
     job::Schedule,
-    steps::{Steps, run_steps_fenced},
+    steps::{Completion, Steps, run_steps_fenced},
     sweeps::Failed,
 };
 use serde_json::Value;
@@ -163,7 +163,7 @@ async fn enrich(steps: &mut Steps<'_>, voyage: &Voyage) -> Result<Done, Error> {
             }
             Err(Error::Drain) => return Err(Error::Drain),
             Err(error) => {
-                steps.again_in(RETRY);
+                steps.complete_as(Completion::AgainAfter(RETRY));
                 let code = match error {
                     Error::Handler => "record-refused",
                     _ => "record-unavailable",
@@ -280,7 +280,8 @@ async fn ask(
         // A wait longer than any backoff is for the schedule, not for this pass.
         let long = wait > settings.longest_backoff;
         if !error.passing() || attempt >= settings.attempts || long || late {
-            steps.again_in(wait.clamp(RETRY, LONGEST_RETRY));
+            let wait = wait.clamp(RETRY, LONGEST_RETRY);
+            steps.complete_as(Completion::AgainAfter(wait));
             return Ok(Err(error));
         }
         tokio::time::sleep(wait).await;

@@ -14,7 +14,8 @@ export type EconomicsEvidenceSnapshot = Readonly<{
 }>;
 
 export interface EconomicsEvidenceReader {
-  resolve(request: ResolveEconomicsRequest): Promise<EconomicsEvidenceSnapshot>;
+  /** `observedSince` starts the policy's observation window. Purchases dated before it are left out. */
+  resolve(request: ResolveEconomicsRequest, observedSince: string): Promise<EconomicsEvidenceSnapshot>;
 }
 
 /** A safe unavailable result deliberately omits platform fee values. The

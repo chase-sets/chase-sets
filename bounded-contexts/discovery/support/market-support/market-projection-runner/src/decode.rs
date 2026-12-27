@@ -1,21 +1,12 @@
 //! The payload reads that can stop a market member, without a database. Each
-//! handler takes its payload-derived values from these functions, and the
-//! read-only decode census plans stored facts through [`check`], which calls
-//! them in each handler's order. A handler payload read that can stop belongs
-//! here, and in [`check`].
+//! handler takes its payload-derived values from these functions; a handler
+//! payload read that can stop belongs here.
 use crate::listing_json::{listing_json_object, listing_json_object_parameter};
-use crate::{measures, scoring};
 use chase_sets_discovery_projection_slugs::create_marketplace_slug;
 use serde_json::{Map, Value};
 
 pub const ACCOUNT_STREAM_PREFIX: &str = "identity.account-";
 pub const LISTING_STREAM_PREFIX: &str = "marketplace.listing-";
-
-pub const PUBLICATION_PART: &str =
-    "catalog.catalog-item.product-measures-publication-part-recorded";
-pub const PUBLICATION_COMPLETED: &str =
-    "catalog.catalog-item.product-measures-publication-completed";
-pub const MEASURES_RESOLVED: &str = "catalog.catalog-item.product-measures-resolved";
 
 /// Where a payload read stops a member, named by the field it read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,195 +193,15 @@ pub fn graded_card(data: &Value) -> Result<Option<String>, Stop> {
     listing_json_object_parameter(field(data, "gradedCard")?).map_err(|_| Stop::Stall("gradedCard"))
 }
 
-/// How a member's handler meets one stored fact, as far as its payload
-/// decides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Plan {
-    /// Every payload read that can stop passes; the statements run.
-    Writes,
-    /// A NULL key column the target refuses on both runners (quarantining
-    /// the stream) before the later read that would stall.
-    Refused(&'static str),
-    Stops(Stop),
-}
-
-impl From<Stop> for Plan {
-    fn from(stop: Stop) -> Self {
-        Self::Stops(stop)
-    }
-}
-
-impl From<measures::Invalid> for Plan {
-    fn from(_: measures::Invalid) -> Self {
-        Self::Stops(Stop::Poison("publication"))
-    }
-}
-
-/// A key the incumbent reads again after its write. Null or absent, an
-/// insert (`inserts`) is refused by the key's NOT NULL and an update matches
-/// no row; anything else reaches the read. An update stalls only when its
-/// row exists, which this does not know: it is counted as a stall.
-fn read_after_write(
-    key: &'static str,
-    value: Option<&Value>,
-    inserts: bool,
-    read: fn(Option<&Value>) -> Result<&str, Stop>,
-) -> Result<(), Plan> {
-    match value {
-        None | Some(Value::Null) if inserts => Err(Plan::Refused(key)),
-        None | Some(Value::Null) => Ok(()),
-        _ => read(value).map(|_| ()).map_err(Plan::from),
-    }
-}
-
-/// Every payload read the handler for `kind` makes that can stop it, in the
-/// handler's order. Product Measure Publication completions are checked here
-/// only up to their stream identity: their assembly reads the staged parts,
-/// which the census replays through [`measures::assemble`].
-pub fn check(kind: &str, stream: &str, version: i64, data: &Value) -> Plan {
-    match plan(kind, stream, version, data) {
-        Ok(()) => Plan::Writes,
-        Err(plan) => plan,
-    }
-}
-
-fn plan(kind: &str, stream: &str, version: i64, data: &Value) -> Result<(), Plan> {
-    // The payload read every handler makes first, whatever it reads.
-    field(data, "")?;
-    match kind {
-        "identity.account.created" => {
-            account_created(data)?;
-        }
-        "identity.account.profile-updated" => {
-            account_profile(stream, data)?;
-        }
-        "identity.account.suspended"
-        | "identity.account.reactivated"
-        | "identity.account.closed"
-        | "identity.account.badge-assigned"
-        | "identity.account.badge-removed" => {
-            stream_id(stream, ACCOUNT_STREAM_PREFIX)?;
-        }
-        PUBLICATION_PART => {
-            let part = measures::part(data)?;
-            measures::identity(stream, version, part.catalog_item_id)?;
-        }
-        PUBLICATION_COMPLETED => {
-            let completion = measures::completion(data)?;
-            measures::identity(stream, version, completion.catalog_item_id)?;
-        }
-        MEASURES_RESOLVED => {}
-        "inventory.storage-location.created"
-        | "inventory.storage-location.updated"
-        | "inventory.storage-location.archived"
-        | "inventory.item.created"
-        | "inventory.item.adjusted"
-        | "inventory.hold.placed"
-        | "inventory.hold.converted"
-        | "inventory.hold.extended"
-        | "inventory.hold.released"
-        | "inventory.hold.expired" => {}
-        "checkout.sell-list.line-added"
-        | "checkout.sell-list.line-quantity-set"
-        | "checkout.sell-list.line-removed" => {}
-        "checkout.sell-list.checkout-confirmed" => {
-            remaining_line_quantities(data)?;
-        }
-        "marketplace.listing.created" => {
-            listing_created(data)?;
-            graded_card(data)?;
-        }
-        "marketplace.listing.price-updated"
-        | "marketplace.listing.quantity-cap-updated"
-        | "marketplace.listing.published"
-        | "marketplace.listing.paused"
-        | "marketplace.listing.auto-unlisted"
-        | "marketplace.listing.operator-unlisted"
-        | "marketplace.listing.withdrawn" => {
-            stream_id(stream, LISTING_STREAM_PREFIX)?;
-        }
-        "marketplace.listing.purchase-limits-updated" => {
-            stream_id(stream, LISTING_STREAM_PREFIX)?;
-            purchase_limits(data)?;
-        }
-        "marketplace.listing.certification-number-set" => {
-            stream_id(stream, LISTING_STREAM_PREFIX)?;
-            certification_number(data)?;
-        }
-        "marketplace.seller-listing-availability.disabled"
-        | "marketplace.seller-listing-availability.enabled" => {}
-        "marketplace.offer.submitted" => {
-            read_after_write("offerId", field(data, "offerId")?, true, offer_id)?
-        }
-        "marketplace.offer.price-updated"
-        | "marketplace.offer.paused"
-        | "marketplace.offer.resumed"
-        | "marketplace.offer.withdrawn"
-        | "marketplace.offer.accepted" => {
-            read_after_write("offerId", field(data, "offerId")?, false, offer_id)?
-        }
-        "marketplace.review.submitted" => {
-            let subject = field(data, "subjectAccountId")?;
-            read_after_write("subjectAccountId", subject, true, review_subject)?
-        }
-        "marketplace.review.updated"
-        | "marketplace.review.withdrawn"
-        | "marketplace.review.revealed"
-        | "marketplace.review.feedback-redacted"
-        | "marketplace.review.reply-submitted"
-        | "marketplace.review.reply-withdrawn" => {}
-        "marketplace.review-scoring.disposition-projected.v1" => {
-            scoring::fact(data).ok_or(Stop::Poison("disposition"))?;
-        }
-        "marketplace.review-hold.placed"
-        | "marketplace.review-hold.extended"
-        | "marketplace.review-hold.reduced"
-        | "marketplace.review-hold.released"
-        | "marketplace.review-hold.terminal-recorded" => {}
-        "ordering.seller-capacity.reached" | "ordering.seller-capacity.cleared" => {}
-        // An event type outside the subscriptions: every member stalls.
-        _ => return Err(Stop::Stall("eventType").into()),
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        CATALOG_EVENT_TYPES, CHECKOUT_EVENT_TYPES, IDENTITY_EVENT_TYPES, INVENTORY_EVENT_TYPES,
-        MARKETPLACE_EVENT_TYPES, ORDERING_EVENT_TYPES,
-    };
     use serde_json::json;
 
     #[test]
-    fn plans_every_subscribed_type_and_stalls_on_any_other() {
-        let all = IDENTITY_EVENT_TYPES
-            .iter()
-            .chain(CATALOG_EVENT_TYPES.iter())
-            .chain(INVENTORY_EVENT_TYPES.iter())
-            .chain(CHECKOUT_EVENT_TYPES.iter())
-            .chain(MARKETPLACE_EVENT_TYPES.iter())
-            .chain(ORDERING_EVENT_TYPES.iter());
-        for kind in all {
-            assert_ne!(
-                check(kind, "", 1, &json!({})),
-                Plan::Stops(Stop::Stall("eventType")),
-                "{kind}"
-            );
-        }
-        assert_eq!(
-            check("identity.account.renamed", "", 1, &json!({})),
-            Plan::Stops(Stop::Stall("eventType"))
-        );
-    }
-
-    #[test]
-    fn a_null_payload_poisons_before_any_other_read() {
-        assert_eq!(
-            check("ordering.seller-capacity.reached", "", 1, &Value::Null),
-            Plan::Stops(Stop::Poison("payload"))
-        );
+    fn a_null_payload_poisons_any_read() {
+        assert_eq!(field(&Value::Null, "any"), Err(Stop::Poison("payload")));
+        assert_eq!(field(&json!(1), "any"), Ok(None));
     }
 
     #[test]
@@ -405,40 +216,20 @@ mod tests {
         let profile = account_profile("identity.account-a2", &empty).unwrap();
         assert_eq!((profile.id, profile.display_name), ("a2", None));
         assert_eq!(
-            check(
-                "identity.account.badge-removed",
-                "identity.other-a3",
-                1,
-                &json!({})
-            ),
-            Plan::Stops(Stop::Poison("streamId"))
+            stream_id("identity.other-a3", ACCOUNT_STREAM_PREFIX),
+            Err(Stop::Poison("streamId"))
         );
     }
 
     #[test]
-    fn keys_read_after_their_write_refuse_null_inserts_and_stall_otherwise() {
-        let review = "marketplace.review.submitted";
+    fn keys_read_after_their_write_stall_unless_they_are_strings() {
+        assert_eq!(review_subject(Some(&json!("s"))), Ok("s"));
         assert_eq!(
-            check(review, "", 1, &json!({"subjectAccountId": null})),
-            Plan::Refused("subjectAccountId")
+            review_subject(Some(&json!([1]))),
+            Err(Stop::Stall("subjectAccountId"))
         );
-        assert_eq!(
-            check(review, "", 1, &json!({"subjectAccountId": [1]})),
-            Plan::Stops(Stop::Stall("subjectAccountId"))
-        );
-        assert_eq!(
-            check(review, "", 1, &json!({"subjectAccountId": "s"})),
-            Plan::Writes
-        );
-        let resumed = "marketplace.offer.resumed";
-        assert_eq!(
-            check(resumed, "", 2, &json!({"offerId": null})),
-            Plan::Writes
-        );
-        assert_eq!(
-            check(resumed, "", 2, &json!({"offerId": true})),
-            Plan::Stops(Stop::Stall("offerId"))
-        );
+        assert_eq!(offer_id(Some(&json!("o"))), Ok("o"));
+        assert_eq!(offer_id(Some(&json!(true))), Err(Stop::Stall("offerId")));
     }
 
     #[test]

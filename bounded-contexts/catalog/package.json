@@ -22,8 +22,7 @@
     "./context": "./context.json",
     "./client": "./client.ts",
     "./server": "./server.ts",
-    "./test-support": "./features/source-observations/tests/owner-predicate-test-support.ts",
-    "./web": "./web.ts"
+    "./test-support": "./features/source-observations/tests/owner-predicate-test-support.ts"
   },
   "types": "./index.ts",
   "dependencies": {

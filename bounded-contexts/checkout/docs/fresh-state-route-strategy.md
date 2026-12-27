@@ -17,6 +17,8 @@ Milestone #17 uses this route strategy for the Shopify-simple Buy Cart and Sell 
 
 The `checkout/buy/session/:sessionId` and `checkout/sell/session/:sessionId` namespaces avoid the broad `checkout/:sessionId` dynamic segment. Static readiness routes cannot be captured as session IDs, and buy/sell routes cannot collide with each other.
 
+The Corten marketplace serves these routes (`deployables/corten-pilot/marketplace/src/app.rs`), and its tests (`deployables/corten-pilot/marketplace/src/tests.rs`) cover how they behave. Sell readiness has no route there: Sell List review shows what is not ready and starts sell checkout itself.
+
 ## Old Route Disposition
 
 | Old route ID | Old path | Disposition | Replacement |

@@ -295,6 +295,18 @@ fn stored_reasons_are_read_as_the_incumbent_reads_them() {
 
 /// The digests are recorded from `healthDigest`.
 #[test]
+fn work_and_what_failed_are_named_as_the_incumbent_names_them() {
+    assert_eq!(
+        health_digest(&json!(["ebay-credential-reason", "chn_1", 1])),
+        "749a9412d63f11818e434367028aa8c8464ae6db64a2714f66756f72d58aa4bf"
+    );
+    let identity = include_str!("../../../domain/identity.ts");
+    let rule = "return createHash(\"sha256\").update(JSON.stringify(value)).digest(\"hex\");";
+    assert!(identity.contains(rule));
+}
+
+/// The digests are recorded from `healthDigest`.
+#[test]
 fn a_policy_s_revision_is_the_incumbent_s() {
     assert_eq!(
         revision(None, &Policy::LAUNCH),

@@ -43,7 +43,6 @@
 .amount {
   min-width: 0;
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
   text-align: end;
   overflow-wrap: anywhere;
 }

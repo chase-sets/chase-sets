@@ -1,4 +1,3 @@
-import { marketplaceAttemptIdSchema } from "../../features/mutation-recovery/domain/contracts";
 import {
   marketplaceListingCanonicalRequest,
   type MarketplaceListingMutationKind,
@@ -16,9 +15,4 @@ export function listingCommandInput<T extends Record<string, unknown> & { idempo
         ? request.requestHash
         : hashMarketplaceRequest(marketplaceListingCanonicalRequest(kind, request)),
   };
-}
-
-export function listingFormAttempt(formData: FormData, command: string) {
-  const key = marketplaceAttemptIdSchema.parse(formData.get("idempotencyKey"));
-  return { idempotencyKey: marketplaceAttemptIdSchema.parse(`${key}_${command}`) };
 }

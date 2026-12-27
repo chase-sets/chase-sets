@@ -30,6 +30,11 @@ function slabIdentity(row: NormalizedInventoryImportRow) {
   return JSON.stringify([company, certificate]);
 }
 
+/** Whether the row names one physical card, by its grader and certificate number. */
+export function namesOneCard(row: NormalizedInventoryImportRow): boolean {
+  return Boolean(row.values.ebayGrader && row.values.ebayCertificate) && slabIdentity(row) !== null;
+}
+
 function variationKey(values: NormalizedInventoryImportRow["values"]) {
   if (values.ebayVariationId) return "id:" + values.ebayVariationId.toLowerCase();
   if (!values.ebayVariationDetails) return "";

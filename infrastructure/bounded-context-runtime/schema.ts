@@ -1,5 +1,6 @@
 import type { BcApiModule, BcSchemaMigration, BcSchemaMigrationClient } from "@chase-sets/bounded-context-module";
 import {
+  assertPgCommitted,
   eventCorePostgresSchemaSql,
   eventStoreEventsReadIndexStatements,
   createPostgresEventStore,
@@ -665,7 +666,7 @@ async function applySchemaMigration(client: PgPoolClient, migration: BcSchemaMig
   try {
     await dataStep(concurrentlyRefusingMigrationClient(client, migration.migrationId));
     await applyStatementsAndLedgerRow(client, migration);
-    await client.query("COMMIT");
+    assertPgCommitted(await client.query("COMMIT"));
   } catch (error) {
     // The bootstrap client is discarded with this error, which also ends the transaction if ROLLBACK fails.
     await client.query("ROLLBACK").catch(() => undefined);

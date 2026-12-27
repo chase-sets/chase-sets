@@ -9,8 +9,10 @@ Customer Feedback, Discovery, Identity, Marketplace, Ordering, Payments,
 Platform Operations, Public Presence and Settlement; each is a marker type
 whose settings are checked against that context's worker-graph contract.
 Commercial Terms is not one: its policy group also applies agreement and
-schedule facts. This crate has no worker selection, grant, readiness, wake or
-serving change.
+schedule facts, so it has
+[a runner of its own](../../../bounded-contexts/commercial-terms/support/runtime-support/policy-document-runner/README.md)
+that plans and writes its rows with this crate. This crate has no worker
+selection, grant, readiness, wake or serving change.
 
 The shared runner owns the sessions, lease, transaction, application ledger
 and the `platform-policy.document-` stream prefix filter, which it reads the
@@ -65,13 +67,10 @@ managed authority or live cutover.
   missing actors; each one would stall that context's native group.
 - A timestamp without an offset is read in the session time zone on both
   sides. Confirm the native host's roles and the incumbent's resolve the same
-  `TimeZone` in each target database, or census for such timestamps.
+  `TimeZone` in each target database.
 
-The read-only [Platform Policy Decode Census](../../../.github/workflows/platform-policy-decode-census.yml)
-(`pnpm run ops platform:policy-decode-census`) answers the first point for
-every context in `CONTEXTS`: it plans each stored created and revised fact
-with this runner's `plan` in that context's global order, and reports the
-stalls (by field or a missing actor)
-and the writes the target refuses on both runners (a NULL in a `NOT NULL`
-column, or an effective time that is not a `timestamptz`), which quarantine
-the stream and defer its later facts. Only counts leave the run.
+The read-only [Native Group Census](../../../.github/workflows/native-group-census.yml)
+answers the first point for one context at a time, with that context's group
+(`policy-identity`, for example): it rebuilds the group from the environment's
+stored facts into an empty disposable target, and reports a stall and what is
+quarantined.

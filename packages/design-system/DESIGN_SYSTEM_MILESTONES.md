@@ -13,7 +13,6 @@ pnpm run check:no-legacy-forms
 pnpm run check:no-any
 pnpm run test:no-legacy-forms
 pnpm run format:check
-pnpm run test:form-migration-smoke
 pnpm run verify:static
 pnpm run verify:typecheck
 ```

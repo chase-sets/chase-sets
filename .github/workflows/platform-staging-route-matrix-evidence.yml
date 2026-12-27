@@ -181,14 +181,12 @@ jobs:
           PROJECTION_CONVERGENCE_PROJECTION_NAMES: ${{ vars.STAGING_PROJECTION_CONVERGENCE_PROJECTION_NAMES || 'checkout.session-projection' }}
         run: |
           set -euo pipefail
-          gate_out=artifacts/wake-drills/route-matrix-projection-convergence-gate.json
           # Bounded convergence gate (issues #4709/#4721, same mode the deploy
           # probes use): wait for the checkout sample's exact durable dependency
           # to report caught-up after any recent rollout before driving samples.
           # Unrelated degraded projections remain diagnostic and do not delay this
           # route-scoped evidence. Timing gate only; the samples and evidence still
           # fail loudly on steady-state breaches.
-          set +e
           pnpm run guest-buy-now:freshness-probe -- \
             --convergence-gate \
             --environment staging \
@@ -196,23 +194,8 @@ jobs:
             --convergence-budget-ms "${PROJECTION_CONVERGENCE_BUDGET_MS}" \
             --convergence-poll-interval-ms "${PROJECTION_CONVERGENCE_POLL_INTERVAL_MS}" \
             --convergence-projection-names "${PROJECTION_CONVERGENCE_PROJECTION_NAMES}" \
-            --out "$gate_out"
-          gate_exit=$?
-          set -e
-          converged="$(jq -r 'if .gate.converged == null then "unknown" else (.gate.converged | tostring) end' "$gate_out" 2>/dev/null || echo unknown)"
-          converged_after_ms="$(jq -r '.gate.convergedAfterMs // "did not converge"' "$gate_out" 2>/dev/null || echo unknown)"
-          lagging="$(jq -r '(.gate.final.laggingGroups // []) | join(", ")' "$gate_out" 2>/dev/null || echo "")"
-          {
-            echo "## Route-matrix projection convergence gate"
-            echo ""
-            echo "| Converged | Converged after (ms) | Budget (ms) | Lagging groups |"
-            echo "| --- | --- | --- | --- |"
-            echo "| ${converged} | ${converged_after_ms} | ${PROJECTION_CONVERGENCE_BUDGET_MS} | ${lagging:-none} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$gate_exit" -ne 0 ]; then
-            echo "Route-matrix projection convergence gate failed to run (exit ${gate_exit})." >&2
-            exit 1
-          fi
+            --summary-title "Route-matrix projection convergence gate" \
+            --out artifacts/wake-drills/route-matrix-projection-convergence-gate.json
 
       - name: Capture deploy window state
         env:

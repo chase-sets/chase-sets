@@ -16,6 +16,10 @@ A **Channel Pick List** groups the exact products needed for a selection of read
 
 A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
 
+## Unshipped Orders
+
+**Unshipped Orders** are counts of what a seller still has to ship: each channel's orders that the channel shows as not shipped and that were not marked shipped here, and Shipments of Chase Sets orders that have not left. An operator sees them before closing the account. Orders that cannot be counted are never shown as none.
+
 ## Corrected Ship-To Address
 
 A **Corrected Ship-To Address** is where a seller says a channel order really ships, kept beside the marketplace's address and never in place of it. It exists only for an order whose address Chase Sets holds from the seller's own read and whose label is bought here, and only until that label is bought: a label that is bought, being bought or not yet known keeps the address it was reviewed with.
@@ -81,11 +85,12 @@ A **Postage Operation** is Fulfillment's durable provider-command receipt for a 
 
 Notes:
 
-- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later. It asks how an `orphan-label-void` refund stands before it requests one.
-- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all.
+- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later. It asks how the refund of a `void-label` or `orphan-label-void` stands before it requests one, and closes one whose postage account has not been the configured one for 48 hours.
+- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one, and a label the provider sold without the insurance the purchase asked for. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all.
 - `failed-safe` means the operation no longer holds its label target, so a new one may start. A purchase closed this way bought nothing, or its label was voided since.
 - `confirming` is a client read-only state while a keyed owner receipt is absent or unavailable.
 - `effect-applied` means the matching subject fact is authoritative; it is the only provider-operation success state exposed by recovery.
+- The labels support asks for on a Return Shipment have a ledger of their own. A purchase whose answer was lost stays open for 30 minutes after it was started while its label is looked for. One that another postage account started, or that names a label nobody can look up, stays open for 48 hours and then closes as `failed`, and the Return Shipment records `label-purchase-unconfirmed` for support to check. The ledger's `orphan-label-void` gives back a label found for a return that closed without it or already has another one. The purchase stays `succeeded`, because the label was bought. The void is asked about once a day until the provider decides, and a refused refund is recorded on the Return Shipment as `unused-label-refund-refused`. When another postage account is configured and the one that bought the label has not touched the void for 48 hours, the void closes unasked and the Return Shipment records `unused-label-account-changed`. A Return Shipment that has a label of its own, in use or voided, records none of these reasons. The row keeps the reason, and the job also logs one that has to be checked in another account.
 
 ## Package Plan
 

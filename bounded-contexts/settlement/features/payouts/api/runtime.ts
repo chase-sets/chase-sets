@@ -122,7 +122,11 @@ export type PayoutReconciliationJobResult = Readonly<{
   reconciled: number;
   ignored: number;
   skipped: number;
-  errors: readonly Readonly<{ payoutId: string; message: string }>[];
+  /**
+   * Each payout the pass could not reconcile. `message` is the failure's own words and may quote the provider, so it
+   * is for an operator's page; `code` is a fixed name that is safe to log. Results stored before it existed have none.
+   */
+  errors: readonly Readonly<{ payoutId: string; message: string; code?: string }>[];
 }>;
 
 export type PayoutReconciliationJob = DurableJobRecord<
@@ -320,7 +324,7 @@ export type PayoutServices = Readonly<{
     reconciled: number;
     ignored: number;
     skipped: number;
-    errors: readonly Readonly<{ payoutId: string; message: string }>[];
+    errors: PayoutReconciliationJobResult["errors"];
   }>;
   enqueuePayoutReconciliationJob: (
     params: Readonly<{ limit?: number }>,

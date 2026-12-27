@@ -88,7 +88,7 @@
   "source.pricing_repricing": "Repricing",
   "orders_count": "Order issues needing attention: {orderCount}.",
   "orders_overflow": "Order issues needing attention: more than {orderCount}.",
-  "channel_reason.credential": "Credentials",
+  "channel_reason.credential": "eBay access",
   "channel_reason.seller-setup": "Connection setup",
   "channel_reason.subscription": "Subscription",
   "channel_reason.polling": "Channel polling",

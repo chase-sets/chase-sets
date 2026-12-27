@@ -30,7 +30,10 @@
 //! the section at the page's own address with its policy opened; a refused or unconfirmed one answers
 //! with the page again, its inputs kept. A failed read of the policies is the page's read failure.
 //! An offer whose policy is paused or stopped cannot be accepted, so the offer itself says so.
-use std::collections::BTreeMap;
+//!
+//! An accepted offer links to the order it became, which Ordering names. Until it does, or for a
+//! reader who may not open orders, the offer keeps the link to the purchases.
+use std::{collections::BTreeMap, time::Duration};
 
 use corten::{
     LiveResponse,
@@ -43,9 +46,12 @@ use platform::{api::Actor, post_write::Surface, realtime::Tick, receipt::Receipt
 use serde::Deserialize;
 
 use crate::{
-    api::{ApiError, LifecycleOutcome, OfferPolicyCalls as _, SubmittedOffer, SubmittedOfferCalls as _, SubmittedOffers},
-    app::{LISTINGS_VIEW, OFFERS_MANAGE, Shared, read_failed, sign_in},
+    api::{
+        ApiError, LifecycleOutcome, OfferPolicyCalls as _, Orders as _, SubmittedOffer, SubmittedOfferCalls as _, SubmittedOffers,
+    },
+    app::{LISTINGS_VIEW, OFFERS_MANAGE, ORDERS_VIEW, Shared, read_failed, sign_in},
     auth::{OfferBuyer, Viewer},
+    clock::Clock,
     email_verification,
     items::Raw,
     market_following::{self, Following, Problem},
@@ -99,6 +105,8 @@ pub struct OfferScreen {
     pub refusal: Option<&'static str>,
     /// The status of the automatic price it is bound to ([`market_following::managed`]).
     pub managed: Option<String>,
+    /// The order it became, once accepted ([`orders_of`]).
+    pub order: Option<String>,
     /// Automatic prices.
     pub following: Following,
 }
@@ -146,6 +154,8 @@ pub struct OffersScreen {
     pub refusal: Option<&'static str>,
     /// The status of the automatic price each offer is bound to ([`market_following::managed`]).
     pub managed: BTreeMap<String, String>,
+    /// The order each accepted offer became ([`orders_of`]).
+    pub orders: BTreeMap<String, String>,
     /// Automatic prices; none in the live parts, which do not draw them.
     pub following: Option<Following>,
 }
@@ -194,6 +204,27 @@ async fn elsewhere(
         }
         Err(error) => {
             tracing::warn!("the changed offers' items could not be read: {error}");
+            BTreeMap::new()
+        }
+    }
+}
+
+/// The order each accepted offer of `offers` became, for a reader who may open it. One that is not
+/// known, or cannot be read now, is left out.
+async fn orders_of(config: &Shared, headers: &HeaderMap, may_open: bool, offers: &[SubmittedOffer]) -> BTreeMap<String, String> {
+    let accepted: Vec<&str> = offers.iter().filter(|o| o.status == "accepted").map(|o| o.offer_id.as_str()).collect();
+    if !may_open || accepted.is_empty() {
+        return BTreeMap::new();
+    }
+    let caller = config.platform.caller(headers, config.proto, None);
+    match tokio::time::timeout(Duration::from_secs(2), caller.accepted_offer_orders(&accepted)).await {
+        Ok(Ok(orders)) => orders,
+        Ok(Err(error)) => {
+            tracing::warn!("the accepted offers' orders could not be read: {error}");
+            BTreeMap::new()
+        }
+        Err(_) => {
+            tracing::warn!("the accepted offers' orders took too long to read");
             BTreeMap::new()
         }
     }
@@ -280,6 +311,7 @@ async fn render(
     step: Option<&Raw>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let mut offers = match read(config, headers, place.status(), receipt.as_ref()).await {
         Ok(offers) => offers,
         Err(error) => return read_failed(req, Some(viewer), error, None),
@@ -287,7 +319,11 @@ async fn render(
     if let Some(outcomes) = &outcomes {
         overlay(&mut offers, outcomes);
     }
-    let following = match following(config, headers, &offers.items, place.policy.as_deref(), step).await {
+    let (following, orders) = tokio::join!(
+        following(config, headers, &offers.items, place.policy.as_deref(), step),
+        orders_of(config, headers, viewer.actor.can(ORDERS_VIEW), &offers.items),
+    );
+    let following = match following {
         Followed::Section(following) => *following,
         Followed::Opened(policy) => {
             let opened = crate::app::url::SubmittedOffers { place: Place { policy: Some(policy), ..place } };
@@ -302,11 +338,12 @@ async fn render(
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
     let time_away = viewer.actor.can(LISTINGS_VIEW);
     let following = Some(following);
-    let screen = OffersScreen { offers, place, manage, change, time_away, outcomes, elsewhere, refusal, managed, following };
+    let screen =
+        OffersScreen { offers, place, manage, change, time_away, outcomes, elsewhere, refusal, managed, orders, following };
     let p: Pilot = req.t();
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.submitted_offers_route_title()} head={()}>
-            <views::SubmittedOffersPage t={req.t()} p={p} screen={&screen} back={views::to_account(viewer, p)} />
+            <views::SubmittedOffersPage t={req.t()} p={p} clock={clock} screen={&screen} back={views::to_account(viewer, p)} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -425,10 +462,11 @@ pub(crate) async fn live(
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::submitted_offers::SubmittedOffersLive>,
 ) -> LiveResponse {
+    let clock = Clock::of_stream(&req);
     let place = route.place;
     let (t, p): (SubmittedOffersMsg, Pilot) = (req.t(), req.t());
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
-    let time_away = viewer.actor.can(LISTINGS_VIEW);
+    let (time_away, may_open) = (viewer.actor.can(LISTINGS_VIEW), viewer.actor.can(ORDERS_VIEW));
     let topic = format!("account:{}:offers", viewer.actor.account_id);
     let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
     let fragments = changes
@@ -461,6 +499,7 @@ pub(crate) async fn live(
                         }
                     }
                 };
+                let orders = orders_of(&config, &headers, may_open, &offers.items).await;
                 let screen = OffersScreen {
                     offers,
                     place,
@@ -471,9 +510,10 @@ pub(crate) async fn live(
                     elsewhere: BTreeMap::new(),
                     refusal: None,
                     managed: market_following::managed(&policies),
+                    orders,
                     following: None,
                 };
-                let html = views::submitted_offers_live_parts(t, p, &screen).to_html();
+                let html = views::submitted_offers_live_parts(clock, t, p, &screen).to_html();
                 Some(match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
                     None => corten::Fragment::new(html),
@@ -527,6 +567,7 @@ async fn render_offer(
     step: Option<&Raw>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let p: Pilot = req.t();
     let mut offer = match read_offer(config, headers, id, receipt.as_ref()).await {
         Ok(OfferRead::Found(offer)) => *offer,
@@ -559,7 +600,11 @@ async fn render_offer(
         overlay(&mut list, outcomes);
         offer = list.items.remove(0);
     }
-    let following = match following(config, headers, std::slice::from_ref(&offer), opened, step).await {
+    let (following, mut orders) = tokio::join!(
+        following(config, headers, std::slice::from_ref(&offer), opened, step),
+        orders_of(config, headers, viewer.actor.can(ORDERS_VIEW), std::slice::from_ref(&offer)),
+    );
+    let following = match following {
         Followed::Section(following) => *following,
         Followed::Opened(policy) => {
             let place = OfferPlace { after_write: None, policy: Some(policy) };
@@ -572,10 +617,11 @@ async fn render_offer(
     let managed = market_following::managed(&following.policies).remove(&offer.offer_id);
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
     let time_away = viewer.actor.can(LISTINGS_VIEW);
-    let screen = OfferScreen { offer, manage, change, time_away, outcomes, refusal, managed, following };
+    let order = orders.remove(&offer.offer_id);
+    let screen = OfferScreen { offer, manage, change, time_away, outcomes, refusal, managed, order, following };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.submitted_offers_offer_route_title()} head={()}>
-            <views::SubmittedOfferPage p={p} screen={&screen} />
+            <views::SubmittedOfferPage p={p} clock={clock} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }

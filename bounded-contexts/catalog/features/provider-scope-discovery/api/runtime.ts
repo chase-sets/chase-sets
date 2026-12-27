@@ -5,6 +5,7 @@ import type { TcgplayerSetNameObservationRecorder } from "../../operator-session
 import { tcgplayerExtensionSealedProductUnitKeys } from "../../source-observations/api/providers/tcgplayer/adapter";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { isConcurrentChange } from "../../../support/runtime-support/concurrent-change";
 import {
   providerScopeMappingStreamId,
   type ProviderScopeMappingCommand,
@@ -16,6 +17,7 @@ import type {
   ReferenceRecordEvent,
   ReferenceRecordState,
 } from "../../reference-data/domain/domain";
+import { CatalogIntegrationRolloutControlError } from "../../source-observations/api/governance/catalog-integration-rollout-controls";
 import { parseCatalogIntegrationUnitKey } from "../../source-observations/api/integration-unit";
 import {
   catalogProviderIntegrationProfileVersions,
@@ -153,6 +155,8 @@ export type ProviderScopeDiscoveryServices = Readonly<{
 
 const SCHEDULED_ACTOR = "system:scheduled-provider-scope-refresh";
 const MAX_OPTION_PAGES_PER_TARGET = 25;
+const OBSERVATIONS_PER_TRANSACTION = 25;
+const OBSERVATION_WRITE_ATTEMPTS = 3;
 
 export function createProviderScopeDiscoveryRuntime(
   deps: CatalogRuntimeDeps & Readonly<{ extensionObservationPool?: PgTransactionalPool }>,
@@ -161,35 +165,103 @@ export function createProviderScopeDiscoveryRuntime(
 ): ProviderScopeDiscoveryServices {
   const db = deps.db;
 
+  /**
+   * An observation is proposed only when it is new or changed, so it is written in the transaction
+   * that writes its mapping: one kept without the other would never be proposed again.
+   */
+  async function writeObservations(input: {
+    target: ProviderScopeDiscoveryTarget;
+    observations: readonly ProviderScopeObservationInput[];
+    scanId: string;
+    scannedAt: Date;
+    context: EventStoreContext;
+  }) {
+    async function write(transaction: PgQueryable, writePorts: ProviderScopeDiscoveryPorts) {
+      const written = await upsertProviderScopeObservations(transaction, {
+        scanId: input.scanId,
+        scannedAt: input.scannedAt,
+        observations: input.observations,
+      });
+      return {
+        observationCount: written.length,
+        newObservationCount: written.filter((record) => record.newlyObserved).length,
+        mappingsProposed: await proposeMappingsForTarget({
+          db: transaction,
+          ports: writePorts,
+          target: input.target,
+          written,
+          scanId: input.scanId,
+          context: input.context,
+        }),
+      };
+    }
+
+    const handlerInTransaction = ports.providerScopeMappingCommandHandlerInTransaction;
+    if (!deps.extensionObservationPool || !handlerInTransaction) {
+      return write(db, ports);
+    }
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await withPgTransaction(deps.extensionObservationPool, (transaction) =>
+          write(transaction, { ...ports, providerScopeMappingCommandHandler: handlerInTransaction(transaction) }),
+        );
+      } catch (error) {
+        // The database kept nothing of this batch, so it is written again as if for the first time.
+        if (attempt === OBSERVATION_WRITE_ATTEMPTS || !isConcurrentChange(error)) throw error;
+      }
+    }
+  }
+
   async function refreshProvider(input: {
     providerKey: string;
-    targets: readonly ProviderScopeDiscoveryTarget[];
+    profileVersions: readonly CatalogProviderIntegrationProfileVersionRecord[];
     scanId: string;
     context: EventStoreContext;
     triggeredBy: string;
     now: Date;
   }): Promise<ProviderScopeRefreshProviderResult> {
-    if (input.targets.length === 0) {
-      await recordProviderRefreshRun(db, {
-        providerKey: input.providerKey,
-        status: "skipped-no-targets",
-        observationCount: 0,
-        triggeredBy: input.triggeredBy,
-      });
-      return {
-        providerKey: input.providerKey,
-        status: "skipped-no-targets",
-        observationCount: 0,
-        newObservationCount: 0,
-        mappingsProposed: 0,
-        errorMessage: null,
-      };
+    let observationCount = 0;
+    let newObservationCount = 0;
+    let mappingsProposed = 0;
+
+    /** Batches written before a failure stay written, so a failed run counts them too. */
+    async function finish(
+      status: ProviderScopeRefreshProviderResult["status"],
+      errorMessage: string | null = null,
+    ): Promise<ProviderScopeRefreshProviderResult> {
+      const { providerKey, triggeredBy, now: turn } = input;
+      const result = { providerKey, status, observationCount, newObservationCount, mappingsProposed, errorMessage };
+      try {
+        await recordProviderRefreshRun(db, { providerKey, status, observationCount, errorMessage, triggeredBy, turn });
+        return result;
+      } catch (error) {
+        // The other providers' turns are taken too, so their runs still go on.
+        const reason = error instanceof Error ? error.message : "unknown reason";
+        return { ...result, status: "failed", errorMessage: `The refresh could not be recorded: ${reason}` };
+      }
+    }
+
+    // Read one provider at a time, so a profile that cannot be read fails its own provider only.
+    let targets: readonly ProviderScopeDiscoveryTarget[];
+    try {
+      targets = listProviderScopeDiscoveryTargets(
+        input.profileVersions.filter(
+          (version) => version.providerKey.trim().toLowerCase() === input.providerKey.trim().toLowerCase(),
+        ),
+        classifyProviderScopeDiscoveryTarget,
+      );
+    } catch (error) {
+      return finish(
+        "failed",
+        `An active provider profile could not be read: ${error instanceof Error ? error.message : "unknown reason"}`,
+      );
+    }
+
+    if (targets.length === 0) {
+      return finish("skipped-no-targets");
     }
 
     try {
-      let observationCount = 0;
-      let newObservationCount = 0;
-      let mappingsProposed = 0;
       const currentScanObservations = new Map<string, ProviderScopeObservationRecord[]>();
       const pendingTargets: Array<
         Readonly<{
@@ -198,8 +270,12 @@ export function createProviderScopeDiscoveryRuntime(
         }>
       > = [];
       const durableObservationIdentities = new Set<string>();
+      const stoppedUnits = new Map<string, string>();
 
-      for (const target of input.targets) {
+      for (const target of targets) {
+        if (stoppedUnits.has(target.ingestionUnitKey)) {
+          continue;
+        }
         let parentValue: string | null = null;
         if (target.parentRequired) {
           const parentObservations = target.parentScope
@@ -212,7 +288,15 @@ export function createProviderScopeDiscoveryRuntime(
           parentValue = parent.parentValue;
         }
 
-        const options = await collectTargetOptions(ports, target, parentValue);
+        let options: readonly ProviderScopeObservationInput[];
+        try {
+          options = await collectTargetOptions(ports, target, parentValue);
+        } catch (error) {
+          // An operator stopped this unit. The provider's other units are still refreshed.
+          if (!(error instanceof CatalogIntegrationRolloutControlError)) throw error;
+          stoppedUnits.set(target.ingestionUnitKey, error.message);
+          continue;
+        }
         assertUniqueDurableObservationIdentities(options, durableObservationIdentities);
         pendingTargets.push({ target, observations: options });
         const scanKey = currentScanKey(target, target.providerScope);
@@ -223,54 +307,27 @@ export function createProviderScopeDiscoveryRuntime(
       }
 
       for (const pending of pendingTargets) {
-        const written = await upsertProviderScopeObservations(db, {
-          scanId: input.scanId,
-          scannedAt: input.now,
-          observations: pending.observations,
-        });
-        observationCount += written.length;
-        newObservationCount += written.filter((record) => record.newlyObserved).length;
-        mappingsProposed += await proposeMappingsForTarget({
-          db,
-          ports,
-          target: pending.target,
-          written,
-          scanId: input.scanId,
-          context: input.context,
-        });
+        for (const observations of observationBatches(pending.target, pending.observations)) {
+          const written = await writeObservations({
+            target: pending.target,
+            observations,
+            scanId: input.scanId,
+            scannedAt: input.now,
+            context: input.context,
+          });
+          observationCount += written.observationCount;
+          newObservationCount += written.newObservationCount;
+          mappingsProposed += written.mappingsProposed;
+        }
       }
 
-      await recordProviderRefreshRun(db, {
-        providerKey: input.providerKey,
-        status: "succeeded",
-        observationCount,
-        triggeredBy: input.triggeredBy,
-      });
-      return {
-        providerKey: input.providerKey,
-        status: "succeeded",
-        observationCount,
-        newObservationCount,
-        mappingsProposed,
-        errorMessage: null,
-      };
+      if (stoppedUnits.size > 0) {
+        const reasons = [...new Set(stoppedUnits.values())].join(" ");
+        return finish("failed", `${reasons} Not refreshed: ${[...stoppedUnits.keys()].join(", ")}.`);
+      }
+      return finish("succeeded");
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Provider scope refresh failed.";
-      await recordProviderRefreshRun(db, {
-        providerKey: input.providerKey,
-        status: "failed",
-        observationCount: 0,
-        errorMessage,
-        triggeredBy: input.triggeredBy,
-      });
-      return {
-        providerKey: input.providerKey,
-        status: "failed",
-        observationCount: 0,
-        newObservationCount: 0,
-        mappingsProposed: 0,
-        errorMessage,
-      };
+      return finish("failed", error instanceof Error ? error.message : "Provider scope refresh failed.");
     }
   }
 
@@ -397,6 +454,8 @@ export function createProviderScopeDiscoveryRuntime(
       const scanId = createId("job");
 
       await reconcileProviderRefreshSchedules(db, cadenceConfig);
+      // Before any turn is taken: a claimed provider is not due again for its whole interval.
+      const profileVersions = await ports.listProfileVersions();
       const due = await claimDueProviderRefreshes(db, { now });
       if (due.length === 0) {
         return {
@@ -409,13 +468,12 @@ export function createProviderScopeDiscoveryRuntime(
         };
       }
 
-      const targetsByProvider = groupTargetsByProvider(await ports.listProfileVersions());
       const providers: ProviderScopeRefreshProviderResult[] = [];
       for (const schedule of due) {
         providers.push(
           await refreshProvider({
             providerKey: schedule.providerKey,
-            targets: targetsByProvider.get(schedule.providerKey) ?? [],
+            profileVersions,
             scanId,
             context: input.context,
             triggeredBy,
@@ -439,19 +497,10 @@ export function createProviderScopeDiscoveryRuntime(
       const now = new Date();
       const scanId = createId("job");
       await reconcileProviderRefreshSchedules(db, cadenceConfig);
+      const profileVersions = await ports.listProfileVersions();
 
-      const targetsByProvider = groupTargetsByProvider(await ports.listProfileVersions());
-      const result = await refreshProvider({
-        providerKey,
-        targets: targetsByProvider.get(providerKey) ?? [],
-        scanId,
-        context: input.context,
-        triggeredBy: input.triggeredBy ?? "manual",
-        now,
-      });
-
-      // A manual run also settles the next scheduled slot so an operator
-      // kicking a provider does not cause a double pull moments later.
+      // A manual run takes the provider's turn, so an operator kicking a provider
+      // does not cause a double pull while it runs or moments later.
       const cadence = getProviderRefreshCadence(providerKey, cadenceConfig);
       await db.query(
         `UPDATE catalog_provider_refresh_schedule
@@ -462,7 +511,14 @@ export function createProviderScopeDiscoveryRuntime(
         [providerKey, now.toISOString(), cadence.intervalMs],
       );
 
-      return result;
+      return refreshProvider({
+        providerKey,
+        profileVersions,
+        scanId,
+        context: input.context,
+        triggeredBy: input.triggeredBy ?? "manual",
+        now,
+      });
     },
 
     listRefreshSchedules: async () => {
@@ -491,21 +547,6 @@ export function createProviderScopeDiscoveryRuntime(
         input,
       ),
   };
-}
-
-function groupTargetsByProvider(
-  profileVersions: readonly CatalogProviderIntegrationProfileVersionRecord[],
-): ReadonlyMap<string, readonly ProviderScopeDiscoveryTarget[]> {
-  const grouped = new Map<string, ProviderScopeDiscoveryTarget[]>();
-  for (const target of listProviderScopeDiscoveryTargets(profileVersions, classifyProviderScopeDiscoveryTarget)) {
-    const bucket = grouped.get(target.providerKey);
-    if (bucket) {
-      bucket.push(target);
-    } else {
-      grouped.set(target.providerKey, [target]);
-    }
-  }
-  return grouped;
 }
 
 async function collectTargetOptions(
@@ -562,6 +603,21 @@ async function collectTargetOptions(
   }
 
   return observations;
+}
+
+/** Bounded, so one transaction stays short. A product line is matched against its whole list, which stays together. */
+function observationBatches(
+  target: ProviderScopeDiscoveryTarget,
+  observations: readonly ProviderScopeObservationInput[],
+): readonly (readonly ProviderScopeObservationInput[])[] {
+  if (target.providerScope === "product-line/category") {
+    return [observations];
+  }
+  const batches: (readonly ProviderScopeObservationInput[])[] = [];
+  for (let start = 0; start < observations.length; start += OBSERVATIONS_PER_TRANSACTION) {
+    batches.push(observations.slice(start, start + OBSERVATIONS_PER_TRANSACTION));
+  }
+  return batches;
 }
 
 function assertUniqueDurableObservationIdentities(

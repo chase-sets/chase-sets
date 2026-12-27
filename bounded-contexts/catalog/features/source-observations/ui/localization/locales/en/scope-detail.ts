@@ -70,7 +70,7 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stat.pending": "Pending candidates",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.coverage.label": "Coverage",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.coverage.description":
-    "{count} language edition(s) known",
+    "Known language editions: {count}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.sync.label": "Sync",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.sync.description.fresh": "Recently synced",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.sync.description.stale":
@@ -82,7 +82,7 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.clear":
     "No pending candidates",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.pending":
-    "{count} pending candidate(s)",
+    "Pending candidates: {count}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.label": "Promotion",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.live": "Catalog Items live",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.unpublished":

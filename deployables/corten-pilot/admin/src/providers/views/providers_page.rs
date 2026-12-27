@@ -5,11 +5,17 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::ui::empty_state::EmptyState;
 use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    callout::Callout,
+    heading::{HeadStack, PageTitle, PartTitle},
+};
 
 use crate::{
     providers::{Connection, Section, Snapshot},
     text::Ops,
+    views::{small, toned_by_name},
 };
 
 fn capability(o: Ops, value: &str) -> String {
@@ -104,25 +110,24 @@ fn Part<'a>(o: Ops, req: &'a Req, which: &'static str, section: &'a Section) -> 
     html! {
         <section class={Card} aria-labelledby={&id}>
             <div>
-                <h2 class={Heading} id={&id}>{title}</h2>
+                <h2 class={PartTitle {}} id={&id}>{title}</h2>
                 <p class={Muted}>{description}</p>
             </div>
             if section.state == "unavailable" {
-                <div class={Nothing} role="status">
+                <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{o.pc_unavailable()}</p>
                     <p class={Muted}>{o.pc_unavailable_description()}</p>
                 </div>
             } else {
                 if section.state == "partial" {
-                    <p class={Note} role="status">{o.pc_partial()}</p>
+                    <p class={Callout::WARNING} role="status">{o.pc_partial()}</p>
                 }
                 if section.rows.is_empty() {
-                    <div class={Nothing}>
-                        <p class={Strong}>{empty}</p>
-                        <p class={Muted}>{o.pc_empty_description()}</p>
-                    </div>
+                    <EmptyState title={empty}>
+                        <p>{o.pc_empty_description()}</p>
+                    </EmptyState>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -177,18 +182,20 @@ fn Line<'a>(o: Ops, req: &'a Req, row: &'a Connection) -> impl Render {
             </td>
             <td>
                 <CellLabel>{o.pc_credential()}</CellLabel>
-                <span class={Pill} data-tone={tone(&row.credential_readiness)}>{credential(o, &row.credential_readiness)}</span>
+                <span class={toned_by_name(tone(&row.credential_readiness))} data-tone={tone(&row.credential_readiness)}>
+                    {credential(o, &row.credential_readiness)}
+                </span>
             </td>
             <td>
                 <CellLabel>{o.pc_health()}</CellLabel>
-                <span class={Pill} data-tone={tone(&row.health)}>{health(o, &row.health)}</span>
+                <span class={toned_by_name(tone(&row.health))} data-tone={tone(&row.health)}>{health(o, &row.health)}</span>
                 if let Some(value) = &row.status {
                     <p class={Muted}>{status(o, value)}</p>
                 }
             </td>
             <td>
                 <CellLabel>{o.pc_observation()}</CellLabel>
-                <span class={Pill} data-tone={fresh_tone}>{fresh}</span>
+                <span class={toned_by_name(fresh_tone)} data-tone={fresh_tone}>{fresh}</span>
                 if let Some(when) = when {
                     <p class={(Muted, Words)}>{when}</p>
                 }
@@ -200,7 +207,7 @@ fn Line<'a>(o: Ops, req: &'a Req, row: &'a Connection) -> impl Render {
             <td>
                 <CellLabel>{o.pc_action()}</CellLabel>
                 match open {
-                    Some(href) => { <a class={Button} href={href}>{o.pc_open_provider()}</a> }
+                    Some(href) => { <a class={small::outline()} href={href}>{o.pc_open_provider()}</a> }
                     None => { <span class={Muted}>{o.pc_read_only()}</span> }
                 }
             </td>
@@ -212,8 +219,8 @@ fn Line<'a>(o: Ops, req: &'a Req, row: &'a Connection) -> impl Render {
 pub fn ProvidersPage<'a>(o: Ops, req: &'a Req, snapshot: &'a Snapshot) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <h1>{o.pc_title()}</h1>
+            <header class={HeadStack {}}>
+                <h1 class={PageTitle {}}>{o.pc_title()}</h1>
                 <p class={Muted}>{o.pc_description()}</p>
             </header>
             <Part o={o} req={req} which="catalog" section={&snapshot.catalog} />

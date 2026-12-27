@@ -101,6 +101,27 @@ describe("native host sources", () => {
     }
   });
 
+  it("projects another host's closure when its root crate is named", () => {
+    const root = context();
+    crate(
+      root,
+      "deployables/other/native",
+      "other",
+      '[dependencies]\nbuilt = { path = "../../../infrastructure/built" }',
+    );
+    const out = tempDir();
+    expect(projectNativeHostSources(root, out, "deployables/other/native")).toEqual([
+      "deployables/other/native",
+      "infrastructure/built",
+    ]);
+    expect(files(out)).toEqual([
+      "deployables/other/native/Cargo.toml",
+      "deployables/other/native/src/lib.rs",
+      "infrastructure/built/Cargo.toml",
+      "infrastructure/built/src/lib.rs",
+    ]);
+  });
+
   it("refuses a path dependency the build context leaves out", () => {
     const root = context();
     rmSync(path.join(root, "infrastructure", "dev"), { recursive: true });

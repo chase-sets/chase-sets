@@ -3,266 +3,252 @@
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "CHANNELS_CREDENTIAL_KEYRING_JSON",
       "purpose": "application-runtime"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "EBAY_ACCOUNT_DELETION_ENDPOINT",
       "purpose": "application-runtime"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN",
       "purpose": "application-runtime"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "CHASE_SETS_DISCORD_INVITE_URL",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "EASYPOST_API_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "EASYPOST_WEBHOOK_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "FACEBOOK_SOCIAL_LOGIN_CLIENT_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "GOOGLE_SOCIAL_LOGIN_CLIENT_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "PLATFORM_ADMIN_EMAIL",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "PLATFORM_ADMIN_PASSWORD",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "PLATFORM_INTERNAL_AUTH_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "SCRYDEX_API_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "SCRYDEX_TEAM_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "SES_AWS_ACCESS_KEY_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "SES_AWS_SECRET_ACCESS_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "SES_SOURCE_ARN",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "STRIPE_CONNECT_WEBHOOK_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "STRIPE_PUBLISHABLE_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "STRIPE_SECRET_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "STRIPE_WEBHOOK_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "STRIPE_WEBHOOK_SECRET",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "VOYAGE_API_KEY",
       "purpose": "terraform-infra"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Configure preview Kubernetes context#10",
+      "stepAnchor": "name:Configure preview Kubernetes context#9",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Configure preview Kubernetes context#10",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-pr.yml",
-      "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Configure preview Kubernetes context#10",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-pr.yml",
-      "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Smoke check#19",
+      "stepAnchor": "name:Smoke check#18",
       "secretName": "PLATFORM_ADMIN_EMAIL",
       "purpose": "test-credentials"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Smoke check#19",
+      "stepAnchor": "name:Smoke check#18",
       "secretName": "PLATFORM_ADMIN_PASSWORD",
       "purpose": "test-credentials"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#20",
+      "stepAnchor": "name:Stripe money smoke#19",
       "secretName": "PLATFORM_ADMIN_EMAIL",
       "purpose": "test-credentials"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#20",
+      "stepAnchor": "name:Stripe money smoke#19",
       "secretName": "PLATFORM_ADMIN_PASSWORD",
       "purpose": "test-credentials"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#20",
+      "stepAnchor": "name:Stripe money smoke#19",
       "secretName": "STRIPE_CONNECT_WEBHOOK_SECRET",
       "purpose": "marketplace-ops"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#20",
+      "stepAnchor": "name:Stripe money smoke#19",
       "secretName": "STRIPE_PUBLISHABLE_KEY",
       "purpose": "marketplace-ops"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#20",
+      "stepAnchor": "name:Stripe money smoke#19",
       "secretName": "STRIPE_SECRET_KEY",
       "purpose": "marketplace-ops"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#20",
+      "stepAnchor": "name:Stripe money smoke#19",
       "secretName": "STRIPE_WEBHOOK_SECRET",
       "purpose": "marketplace-ops"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Stripe money smoke#20",
+      "stepAnchor": "name:Stripe money smoke#19",
       "secretName": "STRIPE_WEBHOOK_SECRET",
       "purpose": "marketplace-ops"
     },
@@ -423,21 +409,21 @@
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "EBAY_APPLICATION_CLIENT_ID",
       "purpose": "application-runtime"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#13",
+      "stepAnchor": "name:Apply preview Kubernetes runtime secrets#12",
       "secretName": "EBAY_APPLICATION_CLIENT_SECRET",
       "purpose": "application-runtime"
     },
     {
       "file": ".github/workflows/platform-pr.yml",
       "jobId": "preview-deploy-smoke",
-      "stepAnchor": "name:Build and push platform image#9",
+      "stepAnchor": "name:Build and push platform image#8",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     }

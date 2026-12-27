@@ -1,6 +1,5 @@
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { recordRefundEffectFailure } from "../refund-effect-retry";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PaymentId } from "@chase-sets/primitives/typed-ids";
 import { moneyToCents, centsToMoneyAmount } from "@chase-sets/primitives/money";
@@ -8,8 +7,20 @@ import type { RefundId } from "../../../../support/runtime-support/common";
 import type { RefundServices } from "../../api/runtime";
 import { refundIdForCancelledOrder } from "../../domain/causation";
 import {
-  getCapturedPaymentByOrderId,
-  getOrderPaymentInput,
+  awaitOrderInputForRefundEffect,
+  decideOrderRefundEffectsInTurn,
+  readCapturedPaymentForRefundEffect,
+  reserveRefundForEffect,
+} from "../refund-effect-retry";
+import {
+  deliverRefundEffectEvent,
+  type RefundEffectDecider,
+  type RefundEffectDecisionEvent,
+} from "../refund-effect-waits";
+import {
+  listOrderPaymentInputs,
+  orderCancellationIsRead,
+  type OrderPaymentInputRow,
   type PaymentDetailRow,
 } from "../../../payments/read-model/queries";
 
@@ -18,11 +29,7 @@ type CapturedPaymentForCancellationRefund = Pick<
   "payment_id" | "order_ids" | "marketplace_checkout_fee_amount" | "order_refund_caps" | "order_refunded_amounts"
 >;
 
-type PaymentOrderInputForRefund = Readonly<{
-  order_id: string;
-  total_amount: string;
-  status: string;
-}>;
+type PaymentOrderInputForRefund = Pick<OrderPaymentInputRow, "order_id" | "total_amount">;
 
 function orderMoneyAmount(entries: readonly { orderId: string; amount: string }[] | undefined, orderId: string) {
   return entries?.find((entry) => entry.orderId === orderId)?.amount ?? "0.00";
@@ -39,25 +46,20 @@ function remainingRefundableOrderAmount(
   return centsToMoneyAmount(remainingCents < 0n ? 0n : remainingCents);
 }
 
-async function loadOrderInputs(
-  db: PgQueryable,
-  orderIds: readonly string[],
-): Promise<Map<string, PaymentOrderInputForRefund>> {
+/** The orders among these whose cancellation this projection has already decided on once. */
+async function ordersWithCancellationEffect(db: PgQueryable, orderIds: readonly string[]): Promise<Set<string>> {
   if (orderIds.length === 0) {
-    return new Map();
+    return new Set();
   }
 
-  const result = await db.query<PaymentOrderInputForRefund>(
-    `SELECT
-       order_id,
-       total_amount::text AS total_amount,
-       status
-     FROM payments_order_inputs
-     WHERE order_id = ANY($1)`,
+  const result = await db.query<{ order_id: string }>(
+    `SELECT order_id
+     FROM payments_order_cancellation_refund_effects
+     WHERE order_id = ANY($1::text[])`,
     [orderIds],
   );
 
-  return new Map(result.rows.map((row) => [row.order_id, row]));
+  return new Set(result.rows.map((row) => row.order_id));
 }
 
 function orderTotalsFromInputs(orderInputs: ReadonlyMap<string, PaymentOrderInputForRefund>): Map<string, number> {
@@ -127,8 +129,9 @@ async function claimCancellationRefundEffect(
          status = EXCLUDED.status,
          failure_message = EXCLUDED.failure_message,
          updated_at = EXCLUDED.updated_at
-     WHERE payments_order_cancellation_refund_effects.status IN ('skipped', 'failed')
-       AND EXCLUDED.status = 'processing'
+     WHERE (payments_order_cancellation_refund_effects.status IN ('skipped', 'failed')
+            AND EXCLUDED.status = 'processing')
+        OR payments_order_cancellation_refund_effects.status = 'awaiting-source'
      RETURNING order_id, refund_id`,
     [
       params.orderId,
@@ -157,7 +160,7 @@ async function issueCancellationRefund(
     trace: EventStoreContext["trace"];
   }>,
 ) {
-  const orderInputs = await loadOrderInputs(db, params.payment.order_ids);
+  const orderInputs = await listOrderPaymentInputs(db, params.payment.order_ids);
   const orderTotals = orderTotalsFromInputs(orderInputs);
   const checkoutFeeCents = Number(moneyToCents(params.payment.marketplace_checkout_fee_amount));
   const allocatedCheckoutFeeCents = allocateCheckoutFeeCents({
@@ -194,9 +197,11 @@ async function issueCancellationRefund(
     return;
   }
 
-  let result: Awaited<ReturnType<RefundServices["issueRefund"]>>;
-  try {
-    result = await refunds.issueRefund(
+  // A refund that cannot be reserved fails this decision as a whole, so nothing half-recorded is
+  // left behind. A payment that is not ready yet puts the decision off; any other refusal stops
+  // the order's events until an operator has looked at it.
+  const result = await reserveRefundForEffect(() =>
+    refunds.issueRefund(
       {
         refundId: claimed,
         paymentId: params.payment.payment_id as PaymentId,
@@ -210,17 +215,8 @@ async function issueCancellationRefund(
         audit: params.audit,
         trace: params.trace,
       },
-    );
-  } catch (error) {
-    await recordRefundEffectFailure(db, {
-      table: "payments_order_cancellation_refund_effects",
-      keyColumn: "order_id",
-      keyValue: params.orderId,
-      failureMessage: error instanceof Error ? error.message : "Self-service cancellation refund failed.",
-      now: new Date().toISOString(),
-    });
-    return;
-  }
+    ),
+  );
 
   if (result.outcome === "not-refundable") {
     await db.query(
@@ -235,14 +231,34 @@ async function issueCancellationRefund(
     return;
   }
 
-  if (result.outcome === "gateway-failed") {
-    await recordRefundEffectFailure(db, {
-      table: "payments_order_cancellation_refund_effects",
-      keyColumn: "order_id",
-      keyValue: params.orderId,
-      failureMessage: result.failureMessage,
-      now: new Date().toISOString(),
-    });
+  if (result.outcome === "parked") {
+    // The refund waits for an operator to resume it. Later events of the order still go through.
+    await db.query(
+      `UPDATE payments_order_cancellation_refund_effects
+       SET status = 'manual-review',
+           refund_id = $2,
+           requested_amount = $3,
+           failure_message = $4,
+           updated_at = $5
+       WHERE order_id = $1
+         AND status = 'processing'`,
+      [params.orderId, result.refundId, result.amount, result.reason, new Date().toISOString()],
+    );
+    return;
+  }
+
+  if (result.outcome === "reserved") {
+    // The refund is recorded with a fixed amount and is submitted after this event commits. The
+    // effect stays in progress until the processor has it, so a redelivery never reserves again.
+    await db.query(
+      `UPDATE payments_order_cancellation_refund_effects
+       SET refund_id = $2,
+           requested_amount = $3,
+           updated_at = $4
+       WHERE order_id = $1
+         AND status = 'processing'`,
+      [params.orderId, result.refundId, result.amount, new Date().toISOString()],
+    );
     return;
   }
 
@@ -259,74 +275,157 @@ async function issueCancellationRefund(
   );
 }
 
+const CANCELLED = "ordering.order.cancelled";
+const CAPTURED = "payments.payment-captured";
+
+type PaymentCapturedData = Readonly<{
+  paymentId: string;
+  orderIds?: string[];
+  marketplaceCheckoutFeeAmount: string;
+  capturedAt: string;
+  orderRefundCaps?: CapturedPaymentForCancellationRefund["order_refund_caps"];
+}>;
+
+type OrderCancelledData = Readonly<{ orderId: string; cancelledAt: string }>;
+
+// Each event's payload is read in one place, for its delivery and for its decision.
+const orderCancelledData = (event: Readonly<{ data: unknown }>) => event.data as OrderCancelledData;
+const paymentCapturedData = (event: Readonly<{ data: unknown }>) => event.data as PaymentCapturedData;
+
+/**
+ * Decides the refund of a cancelled order from what Payments has read of the order and of its
+ * payment. Both are written by projections that run on their own, so each is waited for instead of
+ * being taken as absent: an order whose cancellation is not read yet, or a capture that is recorded
+ * and not on the payment page yet, puts the decision off.
+ */
+async function decideCancelledOrderRefund(db: PgQueryable, refunds: RefundServices, event: RefundEffectDecisionEvent) {
+  const data = orderCancelledData(event);
+  const orderInput = (await listOrderPaymentInputs(db, [data.orderId])).get(data.orderId);
+  if (!orderInput || !orderCancellationIsRead(orderInput)) {
+    return awaitOrderInputForRefundEffect(data.orderId, "the cancellation");
+  }
+  const payment = await readCapturedPaymentForRefundEffect(db, refunds, {
+    orderId: data.orderId,
+    buyerAccountId: orderInput.buyer_account_id ?? null,
+  });
+  if (!payment) {
+    // No capture is recorded for the order. One recorded later finds the order cancelled and
+    // takes this claim over, so an order that was never paid ends here.
+    await claimCancellationRefundEffect(db, {
+      orderId: data.orderId,
+      paymentId: null,
+      amount: null,
+      status: "skipped",
+      failureMessage: "Captured payment was not found for self-service cancellation.",
+      now: data.cancelledAt,
+    });
+    return;
+  }
+
+  await issueCancellationRefund(db, refunds, {
+    payment,
+    orderId: data.orderId,
+    orderInput,
+    now: data.cancelledAt,
+    tenantId: event.tenantId,
+    audit: event.audit,
+    trace: event.trace,
+  });
+}
+
+/** Decides the refund of one cancelled order of a payment whose capture is delivered. */
+async function decideCapturedPaymentRefund(
+  db: PgQueryable,
+  refunds: RefundServices,
+  event: RefundEffectDecisionEvent,
+  orderId: string,
+) {
+  const data = paymentCapturedData(event);
+  const orderInput = (await listOrderPaymentInputs(db, [orderId])).get(orderId);
+  if (!orderInput) {
+    return awaitOrderInputForRefundEffect(orderId, "the creation");
+  }
+  await issueCancellationRefund(db, refunds, {
+    payment: {
+      payment_id: data.paymentId,
+      order_ids: data.orderIds ?? [],
+      marketplace_checkout_fee_amount: data.marketplaceCheckoutFeeAmount,
+      order_refund_caps: data.orderRefundCaps ?? [],
+      order_refunded_amounts: [],
+    },
+    orderId,
+    orderInput,
+    now: data.capturedAt,
+    tenantId: event.tenantId,
+    audit: event.audit,
+    trace: event.trace,
+  });
+}
+
+/** How cancellation refund effects decide an event for one order, on delivery and when a waiting one is taken up. */
+export function createPaymentsOrderCancellationRefundEffectDecider(
+  db: PgQueryable,
+  refunds: RefundServices,
+  options: Pick<RefundEffectDecider, "retryDelaysMs"> = {},
+): RefundEffectDecider {
+  return {
+    ...options,
+    kind: "cancellation",
+    owner: refunds,
+    async decide(orderId, event) {
+      if (event.type === CANCELLED) return decideCancelledOrderRefund(db, refunds, event);
+      if (event.type === CAPTURED) return decideCapturedPaymentRefund(db, refunds, event, orderId);
+      throw new Error(`Cancellation refund effects do not decide on ${event.type}.`);
+    },
+  };
+}
+
 export function buildPaymentsOrderCancellationRefundEffectHandlers(
   db: PgQueryable,
   refunds: RefundServices,
+  options: Pick<RefundEffectDecider, "retryDelaysMs"> = {},
 ): ProjectorHandlerMap {
+  const decider = createPaymentsOrderCancellationRefundEffectDecider(db, refunds, options);
   return {
-    "ordering.order.cancelled": async (event) => {
-      const data = event.data as {
-        orderId: string;
-        cancelledAt: string;
-      };
-
-      const [payment, orderInput] = await Promise.all([
-        getCapturedPaymentByOrderId(db, data.orderId),
-        getOrderPaymentInput(db, data.orderId),
-      ]);
-      if (!payment || !orderInput) {
-        await claimCancellationRefundEffect(db, {
-          orderId: data.orderId,
-          paymentId: payment?.payment_id ?? null,
-          amount: null,
-          status: "skipped",
-          failureMessage: "Captured payment was not found for self-service cancellation.",
-          now: data.cancelledAt,
-        });
-        return;
-      }
-
-      await issueCancellationRefund(db, refunds, {
-        payment,
-        orderId: data.orderId,
-        orderInput,
-        now: data.cancelledAt,
-        tenantId: event.tenantId,
-        audit: event.audit,
-        trace: event.trace,
-      });
+    [CANCELLED]: async (event) => {
+      const data = orderCancelledData(event);
+      const askAgain = await deliverRefundEffectEvent(
+        db,
+        decider,
+        { kind: "cancellation", key: data.orderId },
+        { ...event, type: CANCELLED },
+      );
+      if (askAgain) throw askAgain;
     },
-    "payments.payment-captured": async (event) => {
-      const data = event.data as {
-        paymentId: string;
-        orderIds: string[];
-        marketplaceCheckoutFeeAmount: string;
-        capturedAt: string;
-      };
-      const orderInputs = await loadOrderInputs(db, data.orderIds ?? []);
-      const cancelledOrderInputs = (data.orderIds ?? [])
-        .map((orderId) => orderInputs.get(orderId))
-        .filter((orderInput): orderInput is PaymentOrderInputForRefund => orderInput?.status === "cancelled");
+    [CAPTURED]: async (event) => {
+      const data = paymentCapturedData(event);
+      const orderIds = data.orderIds ?? [];
+      await decideOrderRefundEffectsInTurn(db, orderIds);
+      const [orderInputs, decidedOrders] = await Promise.all([
+        listOrderPaymentInputs(db, orderIds),
+        ordersWithCancellationEffect(db, orderIds),
+      ]);
+      // An order is known to be cancelled when its cancellation is read, or when this projection has
+      // already decided on that cancellation: the read can be cleared for a while when the order is
+      // read again from its first event. An order whose cancellation is read later is refunded when
+      // the cancellation is delivered, which then finds this capture recorded.
+      const cancelledOrderIds = orderIds.filter((orderId) => {
+        const orderInput = orderInputs.get(orderId);
+        return decidedOrders.has(orderId) || (orderInput !== undefined && orderCancellationIsRead(orderInput));
+      });
 
-      for (const orderInput of cancelledOrderInputs) {
-        await issueCancellationRefund(db, refunds, {
-          payment: {
-            payment_id: data.paymentId,
-            order_ids: data.orderIds ?? [],
-            marketplace_checkout_fee_amount: data.marketplaceCheckoutFeeAmount,
-            order_refund_caps:
-              (data as { orderRefundCaps?: CapturedPaymentForCancellationRefund["order_refund_caps"] })
-                .orderRefundCaps ?? [],
-            order_refunded_amounts: [],
-          },
-          orderId: orderInput.order_id,
-          orderInput,
-          now: data.capturedAt,
-          tenantId: event.tenantId,
-          audit: event.audit,
-          trace: event.trace,
-        });
+      // Each order is decided on its own, so one that has to wait does not hold the others.
+      let askAgain: Error | null = null;
+      for (const orderId of new Set(cancelledOrderIds)) {
+        const again = await deliverRefundEffectEvent(
+          db,
+          decider,
+          { kind: "cancellation", key: orderId },
+          { ...event, type: CAPTURED },
+        );
+        askAgain ??= again;
       }
+      if (askAgain) throw askAgain;
     },
   };
 }

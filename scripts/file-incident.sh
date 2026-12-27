@@ -1,16 +1,39 @@
 #!/usr/bin/env bash
-# Keeps one open incident per title: file-incident.sh file|resolve <title> <body>
-#   file     comment on the open incident, or create it as a native Bug
-#   resolve  close the open incident with the body as its comment
+# Keeps one open incident per title: file-incident.sh file|resolve|resolve-all <title> <body>
+#   file         comment on the open incident, or create it as a native Bug
+#   resolve      close the open incident with the body as its comment
+#   resolve-all  the same for every open incident whose title starts with the title and a space
 # An empty title is refused because its search could match an unrelated open issue.
 set -euo pipefail
 
 action="${1:-}"
 title="${2:-}"
 body="${3:-}"
-if [[ $# -ne 3 || ! "$action" =~ ^(file|resolve)$ || -z "$title" ]]; then
-  echo "Usage: file-incident.sh file|resolve <title> <body>" >&2
+if [[ $# -ne 3 || ! "$action" =~ ^(file|resolve|resolve-all)$ || -z "$title" ]]; then
+  echo "Usage: file-incident.sh file|resolve|resolve-all <title> <body>" >&2
   exit 2
+fi
+
+if [ "$action" = "resolve-all" ]; then
+  # The search also finds titles that only contain these words, so the filter decides.
+  open_issues="$(
+    TITLE="$title" gh issue list \
+      --repo "${GITHUB_REPOSITORY}" \
+      --state open \
+      --search "\"${title}\" in:title" \
+      --limit 200 \
+      --json number,title \
+      --jq '.[] | select(.title | startswith(env.TITLE + " ")) | [.number, .title] | @tsv'
+  )"
+  if [ -z "$open_issues" ]; then
+    echo "No incident is open."
+    exit 0
+  fi
+  while IFS=$'\t' read -r number issue_title; do
+    gh issue close "$number" --repo "${GITHUB_REPOSITORY}" --comment "$body"
+    echo "Closed incident #${number}: ${issue_title}"
+  done <<< "$open_issues"
+  exit 0
 fi
 
 existing_issue="$(

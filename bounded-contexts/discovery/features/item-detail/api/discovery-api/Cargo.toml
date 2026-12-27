@@ -1,0 +1,29 @@
+[package]
+name = "chase-sets-discovery-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-discovery-account-detail = { path = "../../../../support/market-support/account-detail-backend" }
+chase-sets-discovery-category-list = { path = "../../../categories/read-model/category-list-backend" }
+chase-sets-discovery-item-page = { path = "../../read-model/item-page-backend" }
+chase-sets-discovery-listing-detail = { path = "../../../../support/market-support/listing-detail-backend" }
+chase-sets-discovery-sitemap = { path = "../../../../support/market-support/sitemap-backend" }
+chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", features = ["native-postgres"] }
+discovery-seller-overlay = { path = "../seller-overlay-backend" }
+http = "1"
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

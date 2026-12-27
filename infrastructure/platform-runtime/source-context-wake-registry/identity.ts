@@ -24,6 +24,7 @@ export const identityWakeRegistryEntry = registryEntry({
     "auth:auth-identity-invitation-projection",
     "auth:auth-identity-membership-projection",
     "auth:auth-identity-user-projection",
+    "channels:channel-account-closure",
     "channels:channel-seller-market-evidence-erasure",
     "customer-feedback:customer-feedback-csat-outcome-fact-projection",
     "checkout:checkout-seller-accounts-projection",

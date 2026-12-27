@@ -16,7 +16,7 @@ const CURRENCY: &str = "usd";
 /// The incumbent's `queryLiabilitySnapshot`.
 pub(crate) const SNAPSHOT: &str = "SELECT
        COALESCE((
-         SELECT SUM(available_balance_amount + pending_balance_amount)
+         SELECT SUM(available_balance_amount + pending_balance_amount + prepaid_balance_amount)
          FROM settlement_wallet_pages
          WHERE currency_code = $1
        ), 0)::numeric(18, 2)::text AS wallet_liability_amount,

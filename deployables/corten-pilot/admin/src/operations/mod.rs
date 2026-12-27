@@ -23,7 +23,7 @@ pub mod views;
 use crate::{
     app::{Shared, live_rows, read_failed},
     auth::{self, OperationsView, Staff},
-    text::Ops,
+    text::{Ops, Pilot},
 };
 use api::{DeepLink, Queue};
 
@@ -66,7 +66,8 @@ async fn queue(
     };
     let screen = Screen { queue };
     let t: Ops = req.t();
-    let view = html! { <views::AttentionPage t={t} queue={&screen.queue} /> };
+    let p: Pilot = req.t();
+    let view = html! { <views::AttentionPage t={t} p={p} queue={&screen.queue} /> };
     req.screen(
         &screen,
         html! {
@@ -86,10 +87,11 @@ async fn live(
     since: LiveSince,
 ) -> LiveResponse {
     let t: Ops = req.t();
+    let p: Pilot = req.t();
     live_rows(config, headers, since, TOPIC, move |config, headers| async move {
         let caller = config.platform.caller(&headers, config.proto, None);
         let queue = api::read(&caller).await.ok()?;
-        Some(views::queue_body(t, &queue).to_html())
+        Some(views::queue_body(t, p, &queue).to_html())
     })
 }
 

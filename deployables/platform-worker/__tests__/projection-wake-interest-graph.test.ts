@@ -58,6 +58,9 @@ const REMOVAL_CONSUMERS = [
   // The removed listing also comes off the seller's connected channels.
   ["channels", "channel-marketplace-publication-facts", 1],
   ["channels", "channel-listing-desired-state-reaction", 1],
+  // Its price stops counting as a competing price, and the product is priced again.
+  ["pricing", "pricing-market-input-projection", 2],
+  ["pricing", "pricing-repricing-evaluation-reaction", 1],
 ] as const;
 const OFFER_LIFECYCLE_EVENTS = [
   "marketplace.offer.paused",
@@ -687,6 +690,7 @@ describe("platform worker projection wake interest graph", () => {
           "payments.wallet-funding-fraud-warning-recorded",
           "payments.wallet-funding-quoted",
           "payments.wallet-funding-refund-attention-recorded",
+          "payments.wallet-funding-refund-failed",
           "payments.wallet-funding-refund-operation-recorded",
           "payments.wallet-funding-refunded",
           "payments.wallet-funding-submission-claimed",

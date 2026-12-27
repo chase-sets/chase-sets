@@ -137,6 +137,12 @@ pub struct DetailResponse {
     body: Value,
 }
 
+impl DetailResponse {
+    pub fn into_parts(self) -> (u16, Value) {
+        (self.status, self.body)
+    }
+}
+
 pub fn listing_detail_response(row: Option<PublicListing>) -> serde_json::Result<DetailResponse> {
     let (status, body) = if let Some(mut listing) = row {
         if !listing.selected_options.is_array() {

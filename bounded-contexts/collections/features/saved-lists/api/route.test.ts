@@ -49,10 +49,10 @@ const additionRequest = {
     destination: {
       kind: "new",
       listId: typedId("svl", 1),
-      createCommandId: "slc_synthetic",
+      createCommandId: typedId("slc", 1),
       title: "synthetic_private_marker_7137",
     },
-    addCommandId: "slc_synthetic",
+    addCommandId: typedId("slc", 2),
     lineId: typedId("sll", 1),
     product: { catalogItemId: "cit_synthetic", productId: "prd_synthetic", selectedOptions: [] },
     trackedQuantity: 7137,
@@ -106,7 +106,7 @@ describe("Saved List discovery routes", () => {
     const send = (
       index: number,
       destination: "new" | "existing" = "existing",
-      command = `slc_add_${index}`,
+      command = typedId("slc", index),
       product = index,
     ) =>
       app.request("/account/list-additions", {
@@ -118,7 +118,7 @@ describe("Saved List discovery routes", () => {
               ? {
                   kind: "new",
                   listId: typedId("svl", 2),
-                  createCommandId: "slc_create",
+                  createCommandId: typedId("slc", 100),
                   title: "synthetic_private_marker_7137",
                 }
               : { kind: "existing", listId: typedId("svl", 2) },
@@ -186,7 +186,7 @@ describe("Saved List discovery routes", () => {
       );
     }
     const beforeMerge = events.length;
-    expect((await send(7, "existing", "slc_merge", 6)).status).toBe(200);
+    expect((await send(7, "existing", typedId("slc", 101), 6)).status).toBe(200);
     expect(events.slice(beforeMerge).map((item) => item.event)).toEqual(["product_added"]);
     const beforeReplay = events.length;
     const exactReplay = await send(5);
@@ -196,13 +196,13 @@ describe("Saved List discovery routes", () => {
     expect(await exactReplay.json()).toMatchObject({ command: { receipt: { replayed: true } } });
     expect(events).toHaveLength(beforeReplay);
     const beforeCreateReplay = events.length;
-    expect((await send(8, "new", "slc_new_add_after_create_replay")).status).toBe(200);
+    expect((await send(8, "new", typedId("slc", 102))).status).toBe(200);
     expect(events.slice(beforeCreateReplay).map((item) => item.event)).toEqual(["product_added"]);
     expect(events.filter((item) => item.event === "first_five_lines")).toHaveLength(1);
     expect(events.filter((item) => item.event === "list_created")).toHaveLength(1);
     const replayedAdd = await savedLists.applyLineChanges(
       {
-        commandId: "slc_add_6" as never,
+        commandId: typedId("slc", 6) as never,
         listId: typedId("svl", 2) as never,
         ownerAccountId: "acc_synthetic" as never,
         expectedVersion: 6,
@@ -381,7 +381,7 @@ describe("Saved List request boundaries", () => {
     const app = accountApp({ addProduct, claimAnonymousIntent });
     for (const destination of [
       { kind: "existing", listId },
-      { kind: "new", listId, createCommandId: "slc_create", title: "List" },
+      { kind: "new", listId, createCommandId: typedId("slc", 1), title: "List" },
     ]) {
       const addition = await app.request(
         "/account/list-additions",
@@ -408,6 +408,34 @@ describe("Saved List request boundaries", () => {
     );
     expect(response.status).toBe(400);
     expect(addProduct).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "",
+    "slc_",
+    "slc_synthetic",
+    typedId("sll", 1),
+    `slc_${"a".repeat(26)}`,
+    `${typedId("slc", 1)}-x`,
+    ` ${typedId("slc", 1)}`,
+    `slc_${"0".repeat(300)}`,
+    null,
+    7,
+    {},
+  ])("refuses a command id of %j before calling a service", async (commandId) => {
+    const service = vi.fn();
+    const app = accountApp({ addProduct: service, claimAnonymousIntent: service });
+    const destination = { ...(additionBody.destination as object), createCommandId: commandId };
+    for (const [path, body] of [
+      ["/account/list-additions", { ...additionBody, addCommandId: commandId }],
+      ["/account/list-additions", { ...additionBody, destination }],
+      ["/account/saved-list-intents/sli_1/claim", { ...claimBody, destination }],
+    ] as const) {
+      const response = await app.request(path, post(JSON.stringify(body)));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "invalid-request" } });
+    }
+    expect(service).not.toHaveBeenCalled();
   });
 
   it.each(["null", "[]", "7", "{", ""])("answers 400 for a request body of %j", async (body) => {

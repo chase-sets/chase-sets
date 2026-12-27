@@ -30,7 +30,7 @@ const catalogs = {
     "localization.testGreeting": "Hello, {name}.",
   },
   "contracts/seller-attention-queue/localization/locales/en.ts": {
-    "channels.attention.reason.credential": "Credentials",
+    "channels.attention.reason.credential": "eBay access",
     "channels.attention.reason.seller-setup": "Connection setup",
     "channels.attention.reason.subscription": "Subscription",
     "channels.attention.reason.polling": "Channel polling",

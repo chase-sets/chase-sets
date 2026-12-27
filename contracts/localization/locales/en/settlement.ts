@@ -91,7 +91,7 @@ export const settlementEnglishTranslations = {
   "settlement.features.payoutReadiness.ui.payoutReadinessPanel.provider.review.in.progress.description":
     "No action is needed right now. Refresh setup status after the provider finishes review, or contact support if this state does not change.",
   "settlement.features.payoutReadiness.ui.payoutReadinessPanel.requirement.group.count":
-    "{count} detail(s) need attention.",
+    "Details that need attention: {count}.",
   "settlement.features.payoutReadiness.ui.payoutReadinessPanel.requirement.group.needs.attention":
     "{group} needs attention",
   "settlement.features.payoutReadiness.ui.payoutReadinessPanel.review.account.identity.or.business":
@@ -176,7 +176,8 @@ export const settlementEnglishTranslations = {
   "settlement.features.payoutReadiness.ui.payoutSetupPage.ready": "Ready",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.request.payout": "Request payout",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.requirement.count": "{count} provider details available",
-  "settlement.features.payoutReadiness.ui.payoutSetupPage.requirement.group.count": "{count} detail(s) need attention",
+  "settlement.features.payoutReadiness.ui.payoutSetupPage.requirement.group.count":
+    "Details that need attention: {count}",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.retry": "Retry",
   "settlement.features.payoutReadiness.ui.payoutSetupPage.review.or.update.the.details":
     "Review or update payout details in the secure embedded provider form.",
@@ -517,6 +518,10 @@ export const settlementEnglishTranslations = {
   "settlement.features.wallets.api.route.dispute.hold.released": "Dispute hold released",
   "settlement.features.wallets.api.route.dispute.release.failed": "Dispute release failed.",
   "settlement.features.wallets.api.route.forbidden": "Forbidden.",
+  "settlement.features.wallets.api.route.prepaid.funding.candidates.changed":
+    "Your balance changed while this list was loading. Load it again from the start.",
+  "settlement.features.wallets.api.route.prepaid.funding.candidates.invalid": "This page of added funds is not valid.",
+  "settlement.features.wallets.api.route.prepaid.funding.not.found": "These funds are not in your balance yet.",
   "settlement.features.wallets.api.route.refund.debit.failed": "Refund debit failed.",
   "settlement.features.wallets.api.route.seller.refund.adjustment": "Seller refund adjustment",
   "settlement.features.wallets.api.wallet-adjustment-route.account.not-found": "Wallet account not found.",
@@ -1031,5 +1036,5 @@ export const settlementEnglishTranslations = {
   "settlement.features.moneyDashboard.ui.walletAdjustmentSafeTitle": "About this adjustment",
   "settlement.features.moneyDashboard.ui.walletAdjustmentTitle": "Wallet adjustment {reference}",
   "settlement.features.moneyDashboard.ui.walletBalance": "Available wallet balance",
-  "settlement.shell.money.label": "Seller money",
+  "settlement.shell.money.label": "Money",
 } as const;

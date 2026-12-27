@@ -82,10 +82,17 @@ export async function unmarkedChoices(region) {
       (el.matches(hidden) ? [drawn(el), el.nextElementSibling ?? el] : [el])
         .map((part) => {
           const s = getComputedStyle(part);
-          const outline = s.outlineStyle === "none" ? "" : [s.outlineStyle, s.outlineWidth, s.outlineColor].join(" ");
-          // A border that is not drawn still has a color: the text's.
-          const border = Number.parseFloat(s.borderWidth) > 0 ? [s.borderStyle, s.borderWidth, s.borderColor] : [];
-          return [outline, ...border, s.textDecorationLine, fill(part)].join("; ");
+          // An outline and a border of one width and color are the same line to a reader, so the wider
+          // of the two is what shows. One that is not drawn still has a color: the text's.
+          const line = (style, width, color) => (style === "none" ? null : [Number.parseFloat(width), color]);
+          const [edge] = [
+            line(s.outlineStyle, s.outlineWidth, s.outlineColor),
+            line(s.borderTopStyle, s.borderTopWidth, s.borderTopColor),
+            line(s.borderBottomStyle, s.borderBottomWidth, s.borderBottomColor),
+          ]
+            .filter((drawn) => drawn !== null && drawn[0] > 0)
+            .sort(([a], [b]) => b - a);
+          return [...(edge ?? []), s.textDecorationLine, fill(part)].join("; ");
         })
         .join(" | ");
     const beside = (el, all) => {

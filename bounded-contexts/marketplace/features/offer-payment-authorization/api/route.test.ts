@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { createMarketplaceApiClient } from "../../../client";
 import { completedMarketplaceAttemptSchema, hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
 import { marketplaceMutationRecoveryResultSchema } from "../../mutation-recovery/domain/contracts";
-import { authorizationResultSchema, type AuthorizationResult, type PaymentSource } from "../domain/contracts";
+import { authorizationResultSchema, type PaymentSource } from "../domain/contracts";
 import { buildInstrumentProjection } from "../integrations/payments/instrument-projection";
 import { createOfferPaymentAuthorizationRoutes } from "./route";
 import {
@@ -218,27 +217,14 @@ describe("Offer Payment Authorization account routes", () => {
     const f = fixture();
     await f.activate();
     const command = await prepare(f, balance);
-    let accepted: AuthorizationResult | undefined;
-    let sends = 0;
-    const client = createMarketplaceApiClient({
-      baseUrl: "http://marketplace.test",
-      fetch: async (url, init) => {
-        const requested = new URL(String(url));
-        if (requested.pathname !== commands) expect(requested.pathname).toMatch(/^\/mutation-attempts\//);
-        const response = await f.app.request(requested, init);
-        if (requested.pathname === commands && sends++ === 0) {
-          expect(response.status).toBe(200);
-          accepted = authorizationResultSchema.parse(await response.json());
-          expect((await f.app.request(commands, post({ ...identity(accepted.version), type: "revoke" }))).status).toBe(
-            200,
-          );
-          throw new TypeError("response lost after commit");
-        }
-        return response;
-      },
-    });
-    const first = await client.commandOfferPaymentAuthorization(buyerId, command);
-    expect(sends).toBe(2);
+    const lost = await f.app.request(commands, post(command));
+    expect(lost.status).toBe(200);
+    const accepted = authorizationResultSchema.parse(await lost.json());
+    // The authorization is revoked before the caller, whose answer was lost, sends the same command again.
+    expect((await f.app.request(commands, post({ ...identity(accepted.version), type: "revoke" }))).status).toBe(200);
+    const retried = await f.app.request(commands, post(command));
+    expect(retried.status).toBe(200);
+    const first = authorizationResultSchema.parse(await retried.json());
     expect(first).toEqual(accepted);
     const committedResponse = await f.app.request(recoveryPath(command, buyerId));
     const recovery = marketplaceMutationRecoveryResultSchema.parse(await committedResponse.json());

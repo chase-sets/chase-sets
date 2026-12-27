@@ -371,6 +371,7 @@ async function withProbe(
         proc.stdin.on("error", () => proc.kill());
         proc.stdin.end(
           JSON.stringify({
+            job: "voids",
             target,
             control,
             ...(wallets ? { settlement } : {}),
@@ -516,6 +517,20 @@ it.skipIf(!config)(
 
       const at = "2026-06-01T00:00:00.000Z";
       type WalletFact = Readonly<{ eventType: string; payload: Readonly<Record<string, string | null>> }>;
+      /** Money the seller added by card. */
+      const added = (id: string, requestedAmount: string): WalletFact => ({
+        eventType: "settlement.wallet.prepaid-funded.v1",
+        payload: {
+          accountId: "acc_" + id,
+          fundingId: "wfp_" + id,
+          ledgerEntryId: "led_wallet_funding_wfp_" + id,
+          requestedAmount,
+          feeAmount: "0.50",
+          grossAmount: requestedAmount.replace(".00", ".50"),
+          currencyCode: "usd",
+          capturedAt: at,
+        },
+      });
       const entry = (id: string, ledgerEntryId: string, direction: "credit" | "debit", amount: string): WalletFact => ({
         eventType: "settlement.wallet.ledger-entry-posted",
         payload: {
@@ -549,8 +564,8 @@ it.skipIf(!config)(
       const funds = (id: string) => entry(id, "led_funds", "credit", "10.00");
       const charge = (id: string) => entry(id, "led_channel_label_pop_" + id, "debit", "4.63");
       /** A label paid as the seller's own request pays it: its price is held, then charged. */
-      const pays = async (id: string) => {
-        await wallet(id, funds(id));
+      const pays = async (id: string, ...more: WalletFact[]) => {
+        await wallet(id, funds(id), ...more);
         for (const { wallets } of sides) {
           const funding = createSettlementChannelLabelFunding(wallets);
           const purchase = {
@@ -756,6 +771,14 @@ it.skipIf(!config)(
         await age(400, "asked", "still");
         easypost.says({ ...refunded("asked"), ...refunded("still") });
         await again("c-refunded", "production");
+        // A label uses money the seller added by card first, and its refund gives that part back to it.
+        await voids("topped", real);
+        await pays("topped", added("topped", "3.00"));
+        easypost.says(refunded("topped"));
+        await again("c-topped", "production");
+        const prepaidPortions = [{ fundingId: "wfp_topped", amount: "3.00" }];
+        const returned = { ledgerEntryId: "led_channel_label_refund_pop_topped", amount: "4.63", prepaidPortions };
+        expect((await facts(wallets)).map(({ payload }) => payload)).toContainEqual(expect.objectContaining(returned));
         console.info("c: real labels");
 
         // The wallets cannot be read: the label is given up all the same, and its postage follows later.
@@ -874,6 +897,7 @@ const RECEIPTS = [
   "c-real=ran 11 11 9 | 11 0 | GET shp_late, GET shp_still, GET shp_denied, GET shp_real, GET shp_asked, POST shp_asked/refund, GET shp_free, GET shp_walletless, GET shp_returned, GET shp_debt, GET shp_kept, GET shp_lost | pop_asked+failed-safe/label-voided pop_asked_0+failed-safe/label-voided pop_debt+failed-safe/label-voided pop_free+failed-safe/label-voided pop_lost+failed-safe/label-voided pop_lost_0+failed-safe/label-voided pop_real+failed-safe/label-voided pop_returned+failed-safe/label-voided pop_walletless+failed-safe/label-voided vop_asked+provider-succeeded vop_debt+effect-applied vop_denied+failed-safe/provider-refund-rejected vop_free+effect-applied vop_kept+failed-safe/provider-refund-rejected vop_late+effect-applied vop_lost+failed-safe/provider-refund-rejected vop_real+effect-applied vop_returned+effect-applied vop_walletless+effect-applied acc_late+ledger-entry-posted acc_real+ledger-entry-posted acc_debt+ledger-entry-posted acc_debt+negative-balance-recovered",
   "c-none=ran 0 0 0 | 0 0 |  | ",
   "c-refunded=ran 2 2 2 | 2 0 | GET shp_asked, GET shp_still | vop_asked+effect-applied vop_still+effect-applied acc_asked+ledger-entry-posted acc_still+ledger-entry-posted",
+  "c-topped=ran 1 1 1 | 1 0 | GET shp_topped | pop_topped+failed-safe/label-voided vop_topped+effect-applied acc_topped+ledger-entry-posted",
   "d-no-wallets=ran 1 0 0 unpaid:wallet-unavailable | 1 1 | GET shp_unpaid",
   "d-unnamed=ran 1 0 0 unpaid:wallet-unavailable | 1 1 | GET shp_unpaid",
   "d-paid=ran 1 1 1 | 1 0 | GET shp_unpaid | vop_unpaid+effect-applied acc_unpaid+ledger-entry-posted",

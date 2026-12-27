@@ -263,6 +263,10 @@ export function createPricingJobRunners({
                 claimOwnerId: `${input.workerId}:${lane.laneName}`,
                 claimTtlMs: input.leaseTtlMs * 4,
                 marketplaceGatewayForAccount: (accountId) => ({
+                  readListing: async (listingId) => {
+                    const listing = await marketplace.listings!.loadOwnedListing!({ listingId, accountId });
+                    return listing && { ...listing.state, version: listing.version };
+                  },
                   applyBulkListingPriceUpdates: async (body) => ({
                     items: await marketplace.listings!.applyBulkListingPriceUpdates!(
                       {

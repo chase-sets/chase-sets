@@ -180,5 +180,5 @@ export const catalogDimensionsEnglishTranslations = {
   "catalog.features.dimensions.ui.dimensionDetailPage.archived": "archived",
   "catalog.features.dimensions.ui.dimensionDetailPage.deprecated": "deprecated",
   "catalog.features.dimensions.ui.dimensionDetailPage.lifecycle.completed": "Dimension {action}.",
-  "catalog.features.dimensions.ui.dimensionDetailPage.option.count": "{count} option(s)",
+  "catalog.features.dimensions.ui.dimensionDetailPage.option.count": "Options: {count}",
 } as const;

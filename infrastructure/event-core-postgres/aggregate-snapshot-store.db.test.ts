@@ -4,7 +4,7 @@ import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { DomainEvent } from "@chase-sets/event-core/domain";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPostgresAggregateSnapshotStore } from "./aggregate-snapshot-store";
+import { createPostgresAggregateSnapshotStore, settleAggregateSnapshotSaves } from "./aggregate-snapshot-store";
 import { createPostgresEventStore } from "./event-store";
 import { createIsolatedPostgresTestSchema, type IsolatedPostgresTestSchema } from "./postgres-db-test-support";
 
@@ -138,6 +138,8 @@ describeDb("postgres aggregate snapshot store real database integration", () => 
 
     for (let index = 0; index < 37; index += 1) {
       await withSnapshots({ streamId, command: { type: "Increment", by: index + 1 }, context: eventContext() });
+      // A command that is due while a slower save still runs skips its own.
+      await settleAggregateSnapshotSaves();
     }
 
     // A separate, read-only, snapshot-free repository against the SAME
@@ -155,23 +157,15 @@ describeDb("postgres aggregate snapshot store real database integration", () => 
     expect(noSnapshotLoad.state).toBe(referenceSum);
     expect(noSnapshotLoad.version).toBe(37);
 
-    // Write-behind saves are fire-and-forget; give the last one's promise a
-    // turn to settle before asserting on the snapshot table.
-    await vi.waitFor(async () => {
-      await expect(snapshotStore.loadLatest(streamId)).resolves.toMatchObject({
-        schemaVersion: SNAPSHOT_SCHEMA_VERSION,
-      });
-    });
-
     const snapshotAssistedLoad = await snapshotAssistedRepository.load(streamId);
     expect(snapshotAssistedLoad.state).toBe(referenceSum);
     expect(snapshotAssistedLoad.version).toBe(37);
 
-    // Every-10-events threshold over 37 commands crosses at least three
-    // times (10, 20, 30); the stored snapshot should reflect that progress,
-    // not just the very first crossing.
-    const latestSnapshot = await snapshotStore.loadLatest(streamId);
-    expect(latestSnapshot?.streamVersion).toBeGreaterThanOrEqual(30);
+    // Saved at 10, 20 and 30.
+    await expect(snapshotStore.loadLatest(streamId)).resolves.toMatchObject({
+      streamVersion: 30,
+      schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    });
   });
 
   it("saves nothing for an append that replays an event already stored", async () => {

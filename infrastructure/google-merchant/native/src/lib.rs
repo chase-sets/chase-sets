@@ -94,10 +94,47 @@ pub enum Answer {
 pub struct Settings<'a> {
     pub account: &'a str,
     pub data_source: &'a str,
+    pub country: &'a str,
     pub language: &'a str,
     pub feed_label: &'a str,
     /// What the credential is kept under. The incumbent hides this name too.
     pub secret_name: &'a str,
+}
+
+/// Leave to change what shoppers see on Google. Only a reference to a real record gives
+/// it, and nothing is sent without it.
+#[derive(Debug, Clone, Copy)]
+pub struct Approval(());
+
+/// `PLACEHOLDER_PRODUCTION_SYNC_APPROVAL_REFERENCE_PATTERN`.
+const PLACEHOLDERS: [&str; 13] = [
+    "tbd",
+    "todo",
+    "none",
+    "null",
+    "n/a",
+    "na",
+    "placeholder",
+    "example",
+    "sample",
+    "test",
+    "ticket",
+    "record",
+    "launch-000",
+];
+
+impl Approval {
+    /// `isValidProductionSyncApprovalReference`. None for a reference that is empty, too
+    /// short to name a record, or a placeholder for one.
+    pub fn recorded(reference: &str) -> Option<Self> {
+        // What JavaScript trims.
+        let blank = |c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}';
+        let reference = reference.trim_matches(blank);
+        let placeholder = PLACEHOLDERS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(reference));
+        (reference.encode_utf16().count() >= 6 && !placeholder).then_some(Self(()))
+    }
 }
 
 struct Account {
@@ -118,7 +155,8 @@ impl Account {
         };
         let usable = plain(settings.account)
             && plain(settings.data_source)
-            && plain(settings.language)
+            && is_country(settings.country)
+            && is_language(settings.language)
             && plain(settings.feed_label)
             && !settings.secret_name.is_empty();
         usable.then(|| Self {
@@ -168,6 +206,17 @@ impl Account {
     }
 }
 
+/// Two capital letters, as in `US`.
+fn is_country(code: &str) -> bool {
+    code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase())
+}
+
+/// Two small letters, with or without a country: `en` or `en-US`.
+fn is_language(code: &str) -> bool {
+    let (language, country) = code.split_once('-').unwrap_or((code, "US"));
+    language.len() == 2 && language.bytes().all(|b| b.is_ascii_lowercase()) && is_country(country)
+}
+
 /// The Merchant account a host works with, and how far it may go.
 pub struct Merchant {
     /// None while the sync is turned off.
@@ -185,7 +234,8 @@ impl Merchant {
         }
     }
 
-    /// `GOOGLE_MERCHANT_DRY_RUN=true`. None for settings no request can carry.
+    /// `GOOGLE_MERCHANT_DRY_RUN=true`. None for settings the incumbent refuses or no
+    /// request can carry.
     pub fn dry_run(settings: Settings<'_>) -> Option<Self> {
         Some(Self {
             account: Some(Account::new(settings)?),
@@ -193,11 +243,17 @@ impl Merchant {
         })
     }
 
-    /// `credential` is the service account's JSON and `base` a stand-in for Google. None
-    /// for settings or a credential that no request can carry, or a base or a sign-in
-    /// endpoint that is not a plain HTTPS address. Plain HTTP is taken from this machine
-    /// only.
-    pub fn live(settings: Settings<'_>, credential: &str, base: Option<&str>) -> Option<Self> {
+    /// Changes what shoppers see, so it takes the approval to. `credential` is the service
+    /// account's JSON and `base` a stand-in for Google. None for settings the incumbent
+    /// refuses, for settings or a credential that no request can carry, or for a base or a
+    /// sign-in endpoint that is not a plain HTTPS address. Plain HTTP is taken from this
+    /// machine only.
+    pub fn live(
+        settings: Settings<'_>,
+        _approval: Approval,
+        credential: &str,
+        base: Option<&str>,
+    ) -> Option<Self> {
         Some(Self {
             account: Some(Account::new(settings)?),
             google: Some(Google::new(credential, base)?),

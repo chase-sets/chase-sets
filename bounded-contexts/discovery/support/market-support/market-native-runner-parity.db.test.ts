@@ -789,6 +789,18 @@ it.skipIf(!config)(
           quantity: 1,
         });
         await append("inventory.hold-hold_3", "inventory.hold.expired", { holdId: "hold_3", expiredAt: t(1) });
+        // An order's unit ships: it leaves the total and then its hold.
+        await append("inventory.hold-hold_4", "inventory.hold.placed", {
+          holdId: "hold_4",
+          itemId: "inv_1",
+          quantity: 1,
+        });
+        await append("inventory.item-inv_1", "inventory.item.adjusted", {
+          itemId: "inv_1",
+          quantityDelta: -1,
+          reasonCode: "sale-consumed",
+        });
+        await append("inventory.hold-hold_4", "inventory.hold.consumed", { holdId: "hold_4", consumedAt: t(1) });
         await append("checkout.sell-list-acc_s", "checkout.sell-list.line-added", {
           sellerAccountId: "acc_s",
           lineId: "line_2",
@@ -1088,32 +1100,32 @@ it.skipIf(!config)(
         "a-wakes=5",
         "b=applied 29:0:0 29:1:0 29:1:0 29:1:0 29:2:0 29:1:0",
         "b-wakes=2",
-        "b2=applied 74:3:0 74:0:0 74:8:0 74:3:0 74:31:0 74:0:0",
+        "b2=applied 77:3:0 77:0:0 77:11:0 77:3:0 77:31:0 77:0:0",
         "b2-wakes=6",
         "c-incumbent=1",
-        "c-native=applied 76:1:0 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0",
+        "c-native=applied 79:1:0 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0",
         "c-native-wakes=1",
         // A lost marker replays all six members in one step and settles, with the
         // incumbent's wake hints, as its sync does; an operator rebuild does the same.
-        "x-steps=reset,completed 76:9:0 76:5:0 76:14:0 76:6:0 76:40:0 76:2:0",
+        "x-steps=reset,completed 79:9:0 79:5:0 79:17:0 79:6:0 79:40:0 79:2:0",
         "x-incumbent=completed",
         "x-wakes=7",
         'x-generation={"state":"active","rebuilding":false,"projection_revision":2}',
         "x-current=current",
-        "x-after=applied 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0",
+        "x-after=applied 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0",
         "x-after-wakes=0",
-        "y-steps=reset,completed 76:9:0 76:5:0 76:14:0 76:6:0 76:40:0 76:2:0",
-        "y-after=applied 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0 76:0:0",
+        "y-steps=reset,completed 79:9:0 79:5:0 79:17:0 79:6:0 79:40:0 79:2:0",
+        "y-after=applied 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0 79:0:0",
         "y-after-wakes=0",
         // The blocked Catalog order stops every later order.
-        "d=applied 79:0:0 79:2:1",
+        "d=applied 82:0:0 82:2:1",
         "d-wakes=0",
         'd-blocked=[["discovery-market-projection:catalog:v2","catalog.product-measures-cat_c"]]',
         // Identity's refused page rolls back the pass; the incumbent applies the
         // fact and the native pass resumes behind the still-blocked Catalog order.
         "e-native=page refused",
         "e-incumbent=1",
-        "e-resume=applied 80:0:0 80:0:1",
+        "e-resume=applied 83:0:0 83:0:1",
         // Retrying the blocked Catalog stream re-applies its fact, which still fails.
         "r-retry=still blocked",
         "r-retry-none=already resolved",

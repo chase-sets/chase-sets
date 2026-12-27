@@ -343,6 +343,40 @@ describe("browser e2e projection readiness", () => {
     expect(evaluation.activeWakeIntentCount).toBe(0);
   });
 
+  it("holds readiness while a projection group is rebuilt with its checkpoint deleted", async () => {
+    let reads = 0;
+    const observations = [];
+    const evaluation = await waitForProjectionReadiness({
+      readSnapshot: async () => [
+        {
+          contextName: "auth",
+          head: "23",
+          checkpoints: [checkpoint(23)],
+          rebuilding: reads++ < 2 ? ["auth-identity-user-projection"] : [],
+        },
+      ],
+      onObservation: ({ observation }) => observations.push(observation),
+      pollMs: 1,
+    });
+
+    expect(reads).toBe(4);
+    expect(observations.slice(0, 2)).toEqual([
+      "rebuilding auth/auth-identity-user-projection",
+      "rebuilding auth/auth-identity-user-projection",
+    ]);
+    expect(evaluation.ready).toBe(true);
+  });
+
+  it("does not hold browser boot on a rebuild in an unrelated background context", () => {
+    const evaluation = evaluateProjectionReadiness([
+      { contextName: "auth", head: "23", checkpoints: [checkpoint(23)], rebuilding: [] },
+      { contextName: "catalog", head: "6007", checkpoints: [], rebuilding: ["catalog-item-projection"] },
+    ]);
+
+    expect(evaluation.ready).toBe(true);
+    expect(evaluation.rebuilding).toEqual([]);
+  });
+
   it("names stalled worker projections when checkpoint positions stop advancing", async () => {
     let now = 0;
 

@@ -62,6 +62,11 @@ function parseSummaryQuery(query: Record<string, string>) {
     return { ok: false as const };
   }
 
+  // PostgreSQL holds no NUL in a text.
+  if (query.search?.includes("\0")) {
+    return { ok: false as const };
+  }
+
   const lifecycle = query.lifecycle?.trim() || "active";
   if (!lifecycles.has(lifecycle as SavedListLifecycleState | "all")) {
     return { ok: false as const };

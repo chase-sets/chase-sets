@@ -1,7 +1,6 @@
 export { listCategoriesWithAncestors } from "./features/categories/read-model/queries";
 export { readChannelItemSets, readChannelPickProducts } from "./features/product-measures/read-model/pick-products";
 export { listResolvedProductMeasuresByProductIds } from "./features/product-measures/read-model/queries";
-export { createCatalogRequestApiClient } from "./support/request-support/api-client";
 export {
   createCatalogAssetStorage,
   createSourceObservationTelemetry,
@@ -65,13 +64,8 @@ export type { SourceObservationNormalized } from "./features/source-observations
 export type { CatalogItemId, ReferenceRecordId } from "./ids";
 export { createOperatorTransport } from "./features/operator-session/domain/extension/transport";
 export type { CatalogOperatorAuthority, OperatorGrantCreator } from "./features/operator-session/api/grants";
-export type {
-  BulkSourceObservationPromotionResult,
-  BulkSourceObservationReapplyResult,
-  SourceObservationListItem,
-} from "./features/source-observations/ui/contracts";
-export type { CatalogBulkReviewJob } from "./support/shell-support/api/client";
-export type { CatalogItemDetail } from "./features/catalog-items/ui/contracts";
+export type { SourceObservationListItem } from "./features/source-observations/ui/contracts";
+export type { SourceObservationBulkJob } from "./features/source-observations/api/source-observation-runtime-contracts";
 export type { CatalogItemPublicationReasonCode } from "./features/catalog-items/api/runtime";
 export { createCatalogProviderConnectionsReadSource } from "./features/source-observations/api/admin/provider-connections-read-source";
 export { readCatalogProviderReadiness } from "./support/authoring-support/services";

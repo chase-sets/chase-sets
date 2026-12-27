@@ -80,7 +80,7 @@ describe("DOKS preview node pool", () => {
       "one stack per node",
       "three-stack ceiling",
       "hook-phase requests total 1408Mi",
-      "steady-state requests total 2880Mi",
+      "steady-state requests total 2912Mi",
       "recognizes old public-web, marketplace and admin-web pods",
       "Previews run no admin app",
       "`N.live`",

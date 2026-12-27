@@ -54,7 +54,7 @@ Guardrails:
 - Cookie and server-side intent TTL: 30 days.
 - Active cap: 20 Watch intents per anonymous Product Alert cookie.
 - Dedupe: identical active criteria for the same anonymous owner update the existing intent.
-- Registration return URL: `/items/<slug>?market=watch&claimProductAlertIntent=<intentId>`.
+- Registration return URL: `/items/<slug>?market=watch`, the item's option parameters, and `claimProductAlertIntent=<intentId>`.
 - Claim requires the matching anonymous cookie and a signed-in account with account access.
 - Same-account claim replay is idempotent; different-account replay, missing cookies, and expired intents fail to the item-detail Watch rail with recovery copy.
 

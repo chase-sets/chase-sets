@@ -54,6 +54,11 @@ const displayIdentityRunner = {
   lease: "job:catalog.display-identity-recompute",
   intervalMs: 60_000,
 };
+const checkoutHoldExpiryRunner = {
+  name: "inventory.checkout-hold-expiry",
+  lease: "job:inventory.checkout-hold-expiry",
+  intervalMs: 60_000,
+};
 // The one-time repair of Products on legacy rejected import rows finished, so it left the registry.
 const retiredRunners = new Set([
   "inventory.import-product-resolution-maintenance.enqueue",
@@ -106,6 +111,8 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
     }
     const afterScopeRefresh = expected.scheduled.findIndex(({ name }) => name === "catalog.provider-scope-refresh") + 1;
     if (enabled) expected.scheduled.splice(afterScopeRefresh, 0, displayIdentityRunner);
+    const embedding = expected.scheduled.findIndex(({ name }) => name === "discovery.search-embedding-enrichment");
+    expected.scheduled.splice(embedding, 0, checkoutHoldExpiryRunner);
   }
   return expected;
 }
@@ -122,6 +129,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(supportReturnLabelRunner.name);
   expectedIntervals.add(channelLabelPurchaseRunner.name);
   expectedIntervals.add(displayIdentityRunner.name);
+  expectedIntervals.add(checkoutHoldExpiryRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));

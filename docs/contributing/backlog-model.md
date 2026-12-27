@@ -255,6 +255,8 @@ battery can fail when the documentation, issue forms, or labeler drift.
 | `priority:*` | dispatch rank | `priority:p0`, `priority:p1`, `priority:p2`, `priority:p3`. On slices only. |
 | `risk:*` | a named risk to call out | `risk:data-quality`, `risk:policy`, `risk:provider`, `risk:semantic-authority`. |
 | `status:*` | lifecycle exceptions | `status:follow-up-after-first-slice`, `status:needs-operator`, `status:needs-replan`, `status:tracking-only`. |
+| `program:*` | work of one named program | `program:corten-migration`. |
+| `audit:*` | issues changed by one dated roadmap review | `audit:2026-12`. |
 
 **Banned:** per-workstream `phase:*`, `stage:*`, `series:*`, `tier:*` families.
 Every one of these was created for a single workstream and outlived it — 55 of

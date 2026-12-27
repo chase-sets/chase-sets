@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BcApiModule, BcSeedOptions } from "@chase-sets/bounded-context-module";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createPgPool, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, settleAggregateSnapshotSaves, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { Hono } from "hono";
 import { afterEach, vi } from "vitest";
 import {
@@ -301,6 +301,8 @@ export function createMultiContextTestPools<TContextName extends string>(
 }
 
 export async function resetMultiContextTestSchemas(pools: Readonly<Record<string, unknown>>): Promise<void> {
+  // Commands do not wait for their snapshot. One still being saved takes its locks in another order than the reset.
+  await settleAggregateSnapshotSaves();
   const poolsByDatabaseTarget = new Map<unknown, PgTransactionalPool>();
 
   for (const pool of Object.values(pools).filter(isPgTransactionalPool)) {
@@ -332,6 +334,7 @@ function resolvePgPoolDatabaseTarget(pool: PgTransactionalPool): unknown {
 }
 
 export async function closeMultiContextTestPools(pools: Readonly<Record<string, unknown>>): Promise<void> {
+  await settleAggregateSnapshotSaves();
   await Promise.all(
     Object.values(pools)
       .filter(isPgTransactionalPool)
@@ -431,6 +434,91 @@ export async function createTestDatabaseSnapshot(
 async function skipsDiskFlush(pool: PgTransactionalPool): Promise<boolean> {
   const { rows } = await pool.query<{ fsync: string }>("SHOW fsync");
   return rows[0]?.fsync === "off";
+}
+
+export type TestDatabaseSetSnapshot<TContextName extends string> = Readonly<{
+  /** The URLs of the databases that restore() prepares, the same ones every time. */
+  databaseUrls: Readonly<Record<TContextName, string>>;
+  /** Puts every database back as prepared. Nothing may be connected to them. */
+  restore: () => Promise<void>;
+  /** Drops the databases. Nothing may be connected to them. */
+  close: () => Promise<void>;
+}>;
+
+/**
+ * createTestDatabaseSnapshot for a preparation that spans several databases at once, such as a whole-host
+ * boot. The caller opens and closes every pool itself, prepare included, because a host builds its own.
+ * It copies the databases under the same condition, and otherwise resets and prepares them for each test.
+ */
+export async function createTestDatabaseSetSnapshot<TContextName extends string>(
+  adminDatabaseUrl: string,
+  contextNames: readonly TContextName[],
+  scope: string,
+  prepare: (databaseUrls: Readonly<Record<TContextName, string>>) => Promise<unknown>,
+  options: Readonly<{ copy?: boolean }> = {},
+): Promise<TestDatabaseSetSnapshot<TContextName>> {
+  const preparedUrls = createMultiContextTestDatabaseUrls(adminDatabaseUrl, contextNames, scope);
+  const prepared = contextNames.map((contextName) => parseOwnedDatabaseUrl(preparedUrls[contextName]));
+  const adminPool = createPgPool(adminDatabaseUrl);
+  const copyNameOf = (databaseName: string) => `${databaseName}_copy`;
+
+  async function close(): Promise<void> {
+    try {
+      // Closing the admin pool discards the drops still queued on it, so every drop finishes before one may fail.
+      const drops = await Promise.allSettled(
+        prepared.flatMap(({ databaseName }) =>
+          [copyNameOf(databaseName), databaseName].map((name) => adminPool.query(`DROP DATABASE IF EXISTS "${name}"`)),
+        ),
+      );
+      const failed = drops.find((drop) => drop.status === "rejected");
+      if (failed) throw failed.reason;
+    } finally {
+      await closeMultiContextTestPools({ admin: adminPool });
+    }
+  }
+
+  try {
+    await ensureMultiContextTestDatabases(adminDatabaseUrl, preparedUrls);
+    if (!(options.copy ?? (await skipsDiskFlush(adminPool)))) {
+      return {
+        databaseUrls: preparedUrls,
+        async restore() {
+          const resetPools = createMultiContextTestPools(preparedUrls);
+          try {
+            await resetMultiContextTestSchemas(resetPools);
+          } finally {
+            await closeMultiContextTestPools(resetPools);
+          }
+          await prepare(preparedUrls);
+        },
+        close,
+      };
+    }
+    await prepare(preparedUrls);
+  } catch (error) {
+    // The caller gets no snapshot to close, and needs to see why preparing it failed.
+    await close().catch(() => undefined);
+    throw error;
+  }
+
+  return {
+    databaseUrls: Object.fromEntries(
+      contextNames.map((contextName, index) => {
+        const { databaseName, roleName, password } = prepared[index]!;
+        return [contextName, createOwnedDatabaseUrl(adminDatabaseUrl, roleName, copyNameOf(databaseName), password)];
+      }),
+    ) as Record<TContextName, string>,
+    async restore() {
+      await Promise.all(
+        prepared.map(async ({ databaseName, roleName }) => {
+          const copyName = copyNameOf(databaseName);
+          await adminPool.query(`DROP DATABASE IF EXISTS "${copyName}"`);
+          await adminPool.query(`CREATE DATABASE "${copyName}" OWNER "${roleName}" TEMPLATE "${databaseName}"`);
+        }),
+      );
+    },
+    close,
+  };
 }
 
 export type MultiContextTestSnapshots<TContextName extends string> = Readonly<{

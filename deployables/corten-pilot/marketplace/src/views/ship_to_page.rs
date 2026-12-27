@@ -9,7 +9,11 @@ use corten::{
     i18n::{DateStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::button::{Button, ButtonSize, ButtonVariant};
+use platform::{
+    callout::Callout,
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
+    ui::button::{Button, ButtonSize, ButtonVariant},
+};
 
 use super::{
     channels_page::provider_word,
@@ -71,19 +75,21 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
     ];
     html! {
         <section id={ShipToPageId} class={Page}>
-            <div class={Tools}><a href={url::Postage{batch:None}}>{t.postage_address_back()}</a></div>
-            <h1 class={Title}>{t.postage_address_title()}</h1>
-            <p class={Order}>{t.postage_order(&ship_to.external_order_reference)}</p>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::Postage{batch:None}.href()} label={t.postage_address_back()} />
+                <h1 class={PageTitle {}}>{t.postage_address_title()}</h1>
+                <p class={Order}>{t.postage_order(&ship_to.external_order_reference)}</p>
+            </header>
             if let Some(notice) = &screen.notice {
-                <div role="alert" class={Warning} tabindex="-1" autofocus><p>{notice}</p></div>
+                <div role="alert" class={Callout::WARNING} tabindex="-1" autofocus><p>{notice}</p></div>
             } else if screen.saved {
-                <div role="status" class={Saved}>
+                <div role="status" class={Callout::SUCCESS}>
                     <p>{t.postage_address_saved()}</p>
                     <a href={url::Postage{batch:None}}>{t.postage_review()}</a>
                 </div>
             }
             if choose {
-                <div role="alert" class={Warning}><p>{standing}</p></div>
+                <div role="alert" class={Callout::WARNING}><p>{standing}</p></div>
             } else {
                 <p>{standing}</p>
             }
@@ -91,7 +97,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                 // A channel that keeps its buyers' addresses gives none here, and the page says so below.
                 if ship_to.marketplace.is_some() || ship_to.blocked.is_none() {
                     <section class={Panel}>
-                        <h2>{t.postage_address_theirs(channel)}</h2>
+                        <h2 class={PartTitle {}}>{t.postage_address_theirs(channel)}</h2>
                         if let Some(address) = &ship_to.marketplace {
                             <Lines address={address} />
                         } else {
@@ -101,18 +107,18 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                 }
                 if let Some(correction) = correction {
                     <section class={Panel}>
-                        <h2>{t.postage_address_yours()}</h2>
+                        <h2 class={PartTitle {}}>{t.postage_address_yours()}</h2>
                         <Lines address={&correction.ship_to} />
                         <p class={Muted}>{t.postage_address_since(&day(t, &correction.corrected_at))}</p>
                     </section>
                 }
             </div>
             if let Some(blocked) = &ship_to.blocked {
-                <div class={Warning}>
+                <div class={Callout::WARNING}>
                     <p>{recovery(t, &blocked.reason, &blocked.next_action)}</p>
                 </div>
             } else if open && !screen.can_manage {
-                <p class={Warning}>{t.postage_address_ask()}</p>
+                <p class={Callout::WARNING}>{t.postage_address_ask()}</p>
             } else if open {
                 if ship_to.state.undecided() {
                     <div class={Actions}>
@@ -150,7 +156,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                     </div>
                 }
                 <form id={ShipToFormId} class={Panel} method="post" action={here()}>
-                    <h2>{heading}</h2>
+                    <h2 class={PartTitle {}}>{heading}</h2>
                     <p class={Muted}>{t.postage_address_help(channel)}</p>
                     <FormFields>
                         // This is a buyer's address: the browser must not offer the seller's own

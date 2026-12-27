@@ -14,8 +14,8 @@ import type {
 } from "../../ui/contracts";
 import { integrationJobScopeForUnit } from "../../ui/primary-workbench-scope-context";
 import type { ResolvedActor } from "@chase-sets/auth-context";
+import type { ProviderRefreshScheduleRecord } from "../../../provider-scope-discovery/api/refresh-schedule-store";
 import type { ProviderScopeDiscoveryServices } from "../../../provider-scope-discovery/api/runtime";
-import type { ProviderRefreshSchedulePanelItem } from "../../../provider-scope-discovery/ui/provider-refresh-schedule-panel";
 import { operatorSessionProviderKey } from "../../../operator-session/ui/admin-panel/operator-session-admin-types";
 import type {
   CatalogSyncProviderParticipationPreview,
@@ -162,7 +162,7 @@ export type CatalogPrimaryWorkbenchSurfaceRead = Readonly<{
   readModelFailures: readonly CatalogPrimaryWorkbenchReadModelFailure[];
   /** The Catalog sync scope the surface's "Sync scope" action submits, when the selection names one. */
   catalogSyncScope: CatalogSyncScope | null;
-  providerRefreshSchedules: readonly ProviderRefreshSchedulePanelItem[] | null;
+  providerRefreshSchedules: readonly ProviderRefreshScheduleRecord[] | null;
   operatorSession: boolean;
   operatorSessionActorKey: string | null;
 }>;
@@ -236,7 +236,7 @@ export async function readCatalogPrimaryWorkbenchSurface(
 async function readProviderRefreshSchedules(
   sources: CatalogPrimaryWorkbenchSurfaceSources,
   providerKey: string | null,
-): Promise<readonly ProviderRefreshSchedulePanelItem[] | null> {
+): Promise<readonly ProviderRefreshScheduleRecord[] | null> {
   if (!providerKey) return [];
   if (!sources.listRefreshSchedules) return null;
   try {
