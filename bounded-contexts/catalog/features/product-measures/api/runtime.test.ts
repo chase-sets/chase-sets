@@ -1039,7 +1039,7 @@ describe("Catalog Item event measure resolution", () => {
     ]);
   });
 
-  it("publishes again when a Field value a profile matches is set, changed or cleared, and not for another Field", async () => {
+  it("publishes again when a Field value change alters the measures, and appends nothing when it does not", async () => {
     const fixture = await createResolutionFixture("none");
     for (const form of ["booster-pack", "booster-box"])
       await fixture.services.upsertProfile({

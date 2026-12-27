@@ -23,7 +23,8 @@ Catalog publishes one Product Measure Publication per Catalog Item: the Resolved
 - An active item that no profile matches gets one publication with no Products. A Category or Field value change that leaves no match replaces the previous set with an empty one.
 - Equal measures are not published again: a publication is appended only when the resolved set differs from the latest complete one.
 - The reaction retries an event until the Catalog Item projection has applied it, the item's Blueprint is projected and no longer draft, and at least one profile exists. While it waits, the event shows as a `transient` failure and as lag on the `catalog-product-measure-resolution` checkpoint, and later events wait behind it.
-- Its first run starts from the first Catalog event, so it also publishes for the Catalog Items that were published before the reaction existed.
+- Its first run starts from the first Catalog event, so it also publishes for the Catalog Items that were published before the reaction existed. Events it passed before a release taught it to read them are not read again: to apply a Field value that was changed earlier, save the same value again.
+- A Catalog Item whose publications cannot be read holds the reaction at that item's next Category or Field value event until it is repaired.
 
 ## Missing Measures
 
