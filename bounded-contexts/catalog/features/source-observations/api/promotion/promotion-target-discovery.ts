@@ -88,6 +88,8 @@ export type SharedPromotionReference = Readonly<{
   key: PromotionReferenceKey;
   /** The Item that claimed the id before a second card carried it. */
   binding: PromotionTargetBinding | null;
+  /** The Items linked to the id now, whether or not they claimed it. */
+  holders: ReadonlySet<string>;
   /** False once the provider's latest records no longer give the id to different cards. */
   current: boolean;
 }>;
@@ -201,6 +203,10 @@ export function locatedPromotionSourceTargets(
     }
   }
   return targets;
+}
+
+function referencePair({ providerKey, externalKey }: Readonly<{ providerKey: string; externalKey: string }>) {
+  return { providerKey, externalKey };
 }
 
 /** Whether one provider gives this item id to different cards, now or in earlier revisions. */
@@ -357,7 +363,19 @@ export async function discoverPromotionTargets(input: {
         const sharing = promotionReferenceSharing(key, carriers);
         if (sharing) {
           // The carriers' histories stay guarded evidence, but nominate no owner.
-          shared.set(identity, { key, binding, ...sharing });
+          const holders = new Set<string>();
+          for (const located of locatedStreams) {
+            if (!located.startsWith("catalog.item-")) continue;
+            const id = located.slice("catalog.item-".length);
+            const item = foldPromotionTargetItem(id, await readHistory(located));
+            if (
+              item.externalCatalogItemReferences.some(
+                (reference) => promotionTargetKeyIdentity({ level: "item", ...referencePair(reference) }) === identity,
+              )
+            )
+              holders.add(id);
+          }
+          shared.set(identity, { key, binding, holders, ...sharing });
           keys.delete(identity);
           // An older binding is under the spelling its carrier recorded.
           for (const { revisions } of carriers)

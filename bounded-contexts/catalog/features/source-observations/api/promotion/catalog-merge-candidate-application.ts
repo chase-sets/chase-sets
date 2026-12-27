@@ -1548,6 +1548,11 @@ async function acquireCandidateTarget(
     validateAuthority: input.validateAuthority,
     selectTarget: async (evidence) => {
       const owners = completeTargetOwners(evidence, input.reuseCandidates, input.boundTargetId);
+      const refuseMovedReference = (target: string) => {
+        const holders = movedReferenceHolders(evidence, input.snapshot).filter((holder) => holder !== target);
+        if (holders.length > 0) throw blocked("ambiguous-target", [...new Set([target, ...holders])].sort().join(", "));
+        return target;
+      };
       if (input.boundTargetId) {
         const elsewhere = [...owners].filter((owner) => owner !== input.boundTargetId);
         if (elsewhere.length > 0) throw refused("bound-elsewhere", elsewhere.join(", "));
@@ -1558,7 +1563,7 @@ async function acquireCandidateTarget(
       if (!owner) {
         // The allocated stream is only ever written after its plan is bound.
         if (evidence.items.get(allocated)?.id) throw refused("unplanned-target-history", allocated);
-        return allocated;
+        return refuseMovedReference(allocated);
       }
       const item = evidence.items.get(owner)!;
       if (item.status !== "draft" && item.status !== "active") throw blocked("inactive-target", owner);
@@ -1570,8 +1575,22 @@ async function acquireCandidateTarget(
           "incompatible-target",
           incompatibleTargetDetail(evidence, owner, item, input.snapshot, input.blueprintId),
         );
-      return owner;
+      return refuseMovedReference(owner);
     },
+  });
+}
+
+/**
+ * Items still linked to a proposed id that only this candidate's card carries now. The provider moved
+ * the id, so an operator has to take it off the old Item before the plan may link it here.
+ */
+function movedReferenceHolders(
+  evidence: PromotionTargetDiscovery,
+  snapshot: CatalogMergeCandidateReviewSnapshot,
+): readonly string[] {
+  return snapshot.proposedExternalCatalogItemReferences.flatMap((reference) => {
+    const shared = evidence.shared.get(promotionTargetKeyIdentity({ level: "item", ...referenceKey(reference) }));
+    return shared && !shared.current ? [...shared.holders] : [];
   });
 }
 

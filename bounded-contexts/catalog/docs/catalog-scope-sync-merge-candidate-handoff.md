@@ -238,8 +238,13 @@ planner and the shared executor:
    no target, and the plan does not link it while the provider's latest records
    still share it. The matcher leaves such an id off the candidate with a
    `shared-external-catalog-item-reference` warning; the exclusion port also
-   catches one shared across scopes. Two providers disagreeing about an id still
-   block. Only when no owner exists is `cat_candidate_<sha256(candidateId)>` allocated.
+   catches one shared across scopes. An Item that already holds the id keeps it until
+   an operator detaches it. When the provider later leaves the id on one card only,
+   that card is blocked (`ambiguous-target`) while another Item still holds it. The
+   single-observation promotion links every id its record carries, so it refuses a
+   shared one (`promotion-target-shared-reference`); promote such a card through its
+   candidate. Two providers disagreeing about an id still block. Only when no owner
+   exists is `cat_candidate_<sha256(candidateId)>` allocated.
 3. Approve at the checked version (ready candidates), then append
    `catalog.merge-candidate.promotion-planned` at the checked version before any
    item command. It binds the approval version, initiating job/unit, target,
