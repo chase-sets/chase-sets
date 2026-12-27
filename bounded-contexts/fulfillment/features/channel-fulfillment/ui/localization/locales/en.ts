@@ -201,7 +201,7 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.anotherMessageBox":
     "The buyer gets at most one shipping message, for the first box you mark shipped.",
   "fulfillment.features.channelFulfillment.postage.anotherSameAddress":
-    "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+    "It goes to the order's address. To change that address, void the order's label first, then buy a new one.",
   "fulfillment.features.channelFulfillment.postage.anotherBoxContents":
     "We don't know which cards go in this box, so its label has no insurance and its packing slip lists no cards.",
   "fulfillment.features.channelFulfillment.postage.anotherBoxWeight":

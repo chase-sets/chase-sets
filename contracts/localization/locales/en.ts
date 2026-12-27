@@ -6899,7 +6899,7 @@ export const englishTranslations = {
   "fulfillment.features.channelFulfillment.postage.anotherNewSeveral": "This is a new purchase. Order {order} already has {count} labels, and they stay bought.",
   "fulfillment.features.channelFulfillment.postage.anotherNone": "Order {order} has no label yet.",
   "fulfillment.features.channelFulfillment.postage.anotherNoneAction": "Buy its first label from your orders ready to ship.",
-  "fulfillment.features.channelFulfillment.postage.anotherSameAddress": "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+  "fulfillment.features.channelFulfillment.postage.anotherSameAddress": "It goes to the order's address. To change that address, void the order's label first, then buy a new one.",
   "fulfillment.features.channelFulfillment.postage.anotherSeveral": "Order {order} has more than one label, so a new one can't replace just one of them.",
   "fulfillment.features.channelFulfillment.postage.anotherSeveralAction": "Void the label you don't need, or buy this one as a label for another box.",
   "fulfillment.features.channelFulfillment.postage.anotherSeveralVoidAction": "Void the label you don't need, then try again.",

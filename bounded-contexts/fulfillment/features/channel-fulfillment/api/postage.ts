@@ -802,7 +802,7 @@ function anotherNotes(
     labelCount > 1 && !replacement
       ? t(key("anotherNewSeveral"), { ...said, count: labelCount })
       : t(key(replacement ? "anotherNewReplacement" : "anotherNewBox"), said),
-    // The address cannot be changed while a label stands, so another label never goes elsewhere.
+    // The seller cannot correct the address while a label stands, so the review says how to.
     t(key("anotherSameAddress"), said),
     // Nobody has said which cards are in a box more: it is bought and listed as holding none.
     ...(replacement ? [] : [t(key("anotherBoxContents"), said), t(key("anotherBoxWeight"), said)]),

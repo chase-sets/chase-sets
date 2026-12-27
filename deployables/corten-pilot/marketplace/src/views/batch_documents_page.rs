@@ -15,7 +15,7 @@
 //! `Void label`; the package then says how that stands and where to buy a new one.
 //! One more label for the same order is asked for there too, folded under `Buy another label`: the
 //! seller says why, to replace this label or to send a second box, and is taken to its review, which
-//! shows the price and is confirmed on its own. It says that the new label goes to the same address.
+//! shows the price and is confirmed on its own. It says that the new label goes to the order's address.
 //! An eBay order is not offered a second box, and the action says why where that choice would be.
 //! A label that a newer one replaced, or that a purchase not yet settled is replacing, says so, links
 //! to that purchase and is not offered to mark shipped. The slip of a label for a second box lists

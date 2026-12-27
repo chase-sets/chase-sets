@@ -224,7 +224,7 @@ function postageApi({ loseFirstAnswer = false, stopFirstAnother = false } = {}) 
           "This is a new purchase. The label order " +
             reference +
             (replaces ? " already has stays bought until you void it." : " already has stays bought."),
-          "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+          "It goes to the order's address. To change that address, void the order's label first, then buy a new one.",
           ...(replaces
             ? []
             : [
@@ -633,7 +633,7 @@ async function askForAnotherLabel(page: Page, why: string) {
   // It goes where this label goes, and says what to do about a wrong address.
   await expect(
     row.getByText(
-      "The new label goes to the same address as this one. To change the address, void this label first, then buy a new one.",
+      "The new label goes to the order's address. To change that address, void this label first, then buy a new one.",
     ),
   ).toBeVisible();
   const see = row.getByRole("button", { name: "See the price" });
@@ -668,7 +668,7 @@ async function exerciseAnotherLabelWithoutScript(page: Page) {
     ).toBeVisible();
     await expect(
       page.getByText(
-        "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+        "It goes to the order's address. To change that address, void the order's label first, then buy a new one.",
       ),
     ).toBeVisible();
     await expect(page.getByText("The buyer gets at most one shipping message.")).toBeVisible();

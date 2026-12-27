@@ -37195,7 +37195,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                 "combinedPackageCount":0,"combinedOrderCount":0,"separate":[],
                 "another":{"reason":reason,"labelCount":1,"notes":[
                     "This is a new purchase. The label order SHOP-52 already has stays bought until you void it.",
-                    "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+                    "It goes to the order's address. To change that address, void the order's label first, then buy a new one.",
                     "TCGplayer gets only the new label's tracking number, when you mark it shipped.",
                     "The buyer gets at most one shipping message."
                 ]}
@@ -38513,7 +38513,7 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     // A replacement goes where this label goes, and the action says what to do about a wrong address.
     assert!(
         said.contains(
-            "The new label goes to the same address as this one. To change the address, void this label first, then buy a new one."
+            "The new label goes to the order's address. To change that address, void this label first, then buy a new one."
         ),
         "{said}"
     );
@@ -38608,7 +38608,7 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     let shown = text(&review);
     assert!(shown.contains("Another label for order SHOP-52: $4.99"), "{shown}");
     assert!(shown.contains("It replaces a label that was lost or damaged."), "{shown}");
-    assert!(shown.contains("It goes to the same address as the label the order has."), "{shown}");
+    assert!(shown.contains("It goes to the order's address."), "{shown}");
     assert!(
         shown.contains("This is a new purchase. The label order SHOP-52 already has stays bought until you void it."),
         "{shown}"

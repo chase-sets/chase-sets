@@ -5467,7 +5467,7 @@ describe("another label for an order that already has one", () => {
     });
     expect(preview.another!.notes).toEqual([
       "This is a new purchase. The label order order-1 already has stays bought.",
-      "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+      "It goes to the order's address. To change that address, void the order's label first, then buy a new one.",
       "We don't know which cards go in this box, so its label has no insurance and its packing slip lists no cards.",
       "The price is for the weight of the whole order. Enter this box's weight to see its own price.",
       "We add each box's tracking number to the order on TCGplayer when you mark that box shipped. If TCGplayer doesn't show a number, that box says so.",
@@ -5761,7 +5761,7 @@ describe("another label for an order that already has one", () => {
     const second = await buyAnother(test, id, "replacement");
     expect(second.preview.another!.notes).toEqual([
       "This is a new purchase. The label order order-1 already has stays bought until you void it.",
-      "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+      "It goes to the order's address. To change that address, void the order's label first, then buy a new one.",
       "TCGplayer gets only the new label's tracking number, when you mark it shipped.",
       "The buyer gets at most one shipping message.",
     ]);
@@ -6431,7 +6431,7 @@ describe("another label for an order that already has one", () => {
     const second = await buyAnother(test, id, "replacement");
     expect(second.preview.another!.notes).toEqual([
       "This is a new purchase. The label order order-1 already has stays bought until you void it.",
-      "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+      "It goes to the order's address. To change that address, void the order's label first, then buy a new one.",
       "eBay gets only the new label's tracking number, when you mark it shipped.",
     ]);
     expect(second.batch).toMatchObject({ boughtCount: 1 });

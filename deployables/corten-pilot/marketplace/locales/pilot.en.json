@@ -2398,7 +2398,7 @@
     "docs_another_is_replacement": "Replacement label",
     "docs_another_is_box": "Label for a second box",
     "docs_another_no_box": "A second box can’t be bought here for an eBay order. A second tracking number sent to eBay would replace the first.",
-    "docs_another_address": "The new label goes to the same address as this one. To change the address, void this label first, then buy a new one.",
+    "docs_another_address": "The new label goes to the order's address. To change that address, void this label first, then buy a new one.",
     "docs_replaced": "A newer label replaced this one, so it can’t be marked shipped. Void it if you won’t use it.",
     "docs_replacing": "A replacement for this label was started and isn’t finished, so this one can’t be marked shipped yet.",
     "docs_replacement_unstarted": "You confirmed a replacement for this label, but it wasn’t bought. Open it to buy it or drop it. Until then, this label can’t be marked shipped.",
