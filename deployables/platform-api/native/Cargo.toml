@@ -9,6 +9,7 @@ publish = false
 chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support/auth-support/request-actor" }
 chase-sets-catalog-api = { path = "../../../bounded-contexts/catalog/support/authoring-support/catalog-api" }
+chase-sets-checkout-api = { path = "../../../bounded-contexts/checkout/features/sessions/api/checkout-api" }
 chase-sets-collections-api = { path = "../../../bounded-contexts/collections/features/saved-lists/api/collections-api" }
 chase-sets-discovery-api = { path = "../../../bounded-contexts/discovery/features/item-detail/api/discovery-api" }
 chase-sets-event-store = { path = "../../../infrastructure/event-core-postgres/native-event-store" }

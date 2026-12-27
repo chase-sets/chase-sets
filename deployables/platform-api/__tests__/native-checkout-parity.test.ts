@@ -1,0 +1,21 @@
+import { describeParity } from "./native-parity/spec";
+
+const reads = () => import("./native-parity/checkout-reads");
+const changes = () => import("./native-parity/checkout-changes");
+
+describeParity(
+  "the native host answers for Checkout",
+  async () => (await import("./native-parity/checkout-subject")).checkout,
+  {
+    "a Sell List": async () => (await reads()).lists,
+    "what a seller needs to confirm it": async () => (await reads()).sellers,
+    "an Offer beside the seller's Listing": async () => (await reads()).matches,
+    "what a payment came to": async () => (await reads()).payments,
+    "what became of a command": async () => (await reads()).attempts,
+    "every caller on every route": async () => (await reads()).callers,
+    "rows nobody can read": async () => (await changes()).unread,
+    "reads after a write": async () => (await changes()).readAfterWrite,
+    "relayed requests": async () => (await changes()).relayed,
+    "everything stored": async () => (await changes()).stored,
+  },
+);

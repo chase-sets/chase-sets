@@ -35,11 +35,13 @@ export function composeTypeScriptApi(urls: ContextUrls) {
     contextDatabaseUrls: urls,
     port: 6182,
   });
+  const processorGateway = createFakePaymentProcessorGateway();
   const runtime = createPlatformApiHost({
     pools,
     hostPorts: {
       capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
-      processorGateway: createFakePaymentProcessorGateway(),
+      processorGateway,
+      paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
       moneyMovementGateway: createFakeMoneyMovementGateway(),
       listingPhotoDelivery: { baseUrl: photos, allowLocal: false },
     },
