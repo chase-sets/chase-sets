@@ -1,3 +1,4 @@
+import type { ProductSelectionOption } from "@chase-sets/product-selection";
 import {
   catalogCardVariantPrintingKeys,
   normalizeTcgplayerOptionName,
@@ -215,7 +216,7 @@ const exclusionFor: Readonly<Record<FactDimension, ChannelSkuExclusion>> = {
  */
 function ruledOut(
   schema: InventoryProductSchema | null,
-  option: InventoryProductOption,
+  option: Pick<ProductSelectionOption, "appliesWhen">,
   selections: Readonly<Record<string, string>>,
 ): boolean {
   return (option.appliesWhen ?? []).some(({ dimensionId, optionIds }) => {

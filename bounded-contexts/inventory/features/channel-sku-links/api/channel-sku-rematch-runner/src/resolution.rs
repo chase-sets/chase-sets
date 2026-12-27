@@ -289,10 +289,12 @@ pub fn resolve(
     // facts leave it in play.
     for choice in target.exact.iter().flatten() {
         let in_play = schema.is_some_and(|schema| {
-            schema.dimension(&choice.dimension).is_some_and(|dimension| {
-                let mut possible = schema.possible(dimension, &selected);
-                dimension.active(&selected) && possible.any(|option| option.id == choice.option)
-            })
+            schema
+                .dimension(&choice.dimension)
+                .is_some_and(|dimension| {
+                    let mut possible = schema.possible(dimension, &selected);
+                    dimension.active(&selected) && possible.any(|option| option.id == choice.option)
+                })
         });
         if in_play && chosen(&selected, &choice.dimension).is_none() {
             selected.push(choice.clone());
