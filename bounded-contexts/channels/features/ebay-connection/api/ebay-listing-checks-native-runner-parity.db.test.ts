@@ -1545,7 +1545,12 @@ it.skipIf(!config)(
         await scans("e-many", "e-many");
         const expired = {
           data: {
-            sellerListingSearch: { activeListings: { __typename: "SellerListingSearchInvalidPageCursorError" } },
+            sellerListingSearch: {
+              activeListings: {
+                __typename: "SellerListingSearchInvalidInput",
+                validationErrors: [{ __typename: "SellerListingSearchInvalidPageCursorError" }],
+              },
+            },
           },
         };
         ebay.refuses("search e-many", 200, expired, after("after-4"));

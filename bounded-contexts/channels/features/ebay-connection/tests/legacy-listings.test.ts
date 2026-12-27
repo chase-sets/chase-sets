@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   activeListingsQuery,
   discoverLegacyListings,
@@ -70,6 +70,24 @@ const page = (listings: unknown[], total: number, nextCursor: string | null) => 
     },
   },
 });
+// What eBay refused in a search, as its schema has it: by type name, inside one result.
+const refused = (...names: string[]) => ({
+  status: 200,
+  body: {
+    data: {
+      sellerListingSearch: {
+        activeListings: {
+          __typename: "SellerListingSearchInvalidInput",
+          validationErrors: names.map((name) => ({ __typename: name })),
+        },
+      },
+    },
+  },
+});
+const cursorRefused = "SellerListingSearchInvalidPageCursorError";
+const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+beforeEach(() => void warn.mockClear());
+
 function poster(pages: { status: number; body: unknown }[]) {
   return vi.fn<EbayPost>(async () => {
     const next = pages.shift();
@@ -174,24 +192,18 @@ describe("listing census of listings made outside the Inventory API", () => {
 
   it("starts over after an expired cursor instead of skipping ahead", async () => {
     const saved: LegacyProgress[] = [];
-    const expired = {
-      status: 200,
-      body: {
-        data: {
-          sellerListingSearch: {
-            activeListings: { __typename: "SellerListingSearchInvalidPageCursorError" },
-          },
-        },
-      },
-    };
     const resume: LegacyProgress = { cursor: "c1", page: 1, total: 2, done: false, listings: [] };
+    const save = async (p: LegacyProgress) => void saved.push(p);
     await expect(
-      discoverLegacyListings(poster([expired]), grant("t"), signal(), {
-        resume,
-        save: async (p) => void saved.push(p),
-      }),
+      discoverLegacyListings(poster([refused(cursorRefused)]), grant("t"), signal(), { resume, save }),
     ).rejects.toThrow("incomplete");
     expect(saved).toEqual([{ cursor: null, page: 0, total: null, done: false, listings: [] }]);
+    // Any other refusal is a request Chase Sets got wrong, on a later page too.
+    for (const names of [[], ["PaginationPageSizeExceedError"], [cursorRefused, "PaginationPageSizeExceedError"]])
+      await expect(
+        discoverLegacyListings(poster([refused(...names)]), grant("t"), signal(), { resume, save }),
+      ).rejects.toThrow("legacy-unreadable");
+    expect(saved).toHaveLength(1);
   });
 
   it("reads graded slabs, auctions, variations and listings without a custom label", async () => {
@@ -306,8 +318,10 @@ describe("listing census of listings made outside the Inventory API", () => {
       { status: 200, body: { data: { sellerListingSearch: { activeListings: null } } } },
       { status: 200, body: { ...page([], 0, null).body, unexpected: true } },
       result({ __typename: "SellerListingSearchInvalidInput" }),
+      result({ __typename: "SellerListingSearchInvalidInput", validationErrors: null }),
       // A cursor refusal on the first page is a request Chase Sets got wrong.
-      result({ __typename: "SellerListingSearchInvalidPageCursorError" }),
+      refused(cursorRefused),
+      result({ __typename: cursorRefused }),
       result({ __typename: "SellerListingsV2", listings: [], pagination: null }),
       result({ __typename: "SellerListings", listings: [graphListing("1")] }),
       result({ __typename: "SellerListings", listings: [graphListing("1")], pagination: { nextCursor: null } }),
@@ -367,9 +381,70 @@ describe("listing census of listings made outside the Inventory API", () => {
     }
   });
 
-  it("selects only fields eBay documents for each refusal type", () => {
-    expect(activeListingsQuery).not.toContain("errorCode");
-    expect(activeListingsQuery).not.toMatch(/\.\.\. on SellerListingSearchInvalid/u);
+  // eBay answers a query its schema does not allow with nothing but errors.
+  it("asks with the argument eBay's schema names and for its refusals by type only", () => {
+    expect(activeListingsQuery).toContain("activeListings(searchInput: $input)");
+    expect(activeListingsQuery).toMatch(
+      /\.\.\. on SellerListingSearchInvalidInput \{\s+validationErrors \{ __typename \}\s+\}/u,
+    );
+    expect(activeListingsQuery).not.toMatch(/errorCode|errorDescription|displayableErrorMessage/u);
+  });
+
+  it("says which part of an answer it could not read, and none of the seller's values", async () => {
+    const listing = graphListing("1").listing;
+    const denied = {
+      message: "Unknown argument 'input' for Charizard 1",
+      locations: [{ line: 3, column: 20 }],
+      path: ["sellerListingSearch", "activeListings", 0],
+      extensions: { classification: "ValidationError", code: "not a code: Charizard 1" },
+    };
+    const cases: [{ status: number; body: unknown }, string, string, string][] = [
+      [
+        { status: 200, body: { errors: [denied], data: null } },
+        "legacy-unreadable",
+        "errors",
+        "unnamed ValidationError sellerListingSearch.activeListings.0 line 3",
+      ],
+      [
+        { status: 403, body: { errors: [{ errorId: 1100, message: "Charizard 1" }] } },
+        "legacy-unreadable",
+        "status",
+        "403: 1100",
+      ],
+      [{ status: 400, body: null }, "legacy-unreadable", "status", "400: no errors named"],
+      [
+        refused("PaginationPageSizeExceedError"),
+        "legacy-unreadable",
+        "validationErrors",
+        "PaginationPageSizeExceedError",
+      ],
+      [
+        page([graphListing("1", { sellerProduct: { title: 7, itemCondition: null } })], 1, null),
+        "legacy-unreadable",
+        "title",
+        "number",
+      ],
+      [
+        page([{ listingId: "1", listing: { ...listing, "Charizard 1": 1, marketplace: undefined } }], 1, null),
+        "legacy-unreadable",
+        "listing",
+        "without [], with [unnamed]",
+      ],
+      [page([{ listingId: "1", listing: null }], 1, null), "legacy-unreadable", "listing", "null"],
+      [page([graphListing("1")], 2, null), "incomplete", "listings", "1 of 2, the last page"],
+      [{ status: 503, body: {} }, "incomplete", "status", "503"],
+    ];
+    for (const [answer, code, part, found] of cases) {
+      warn.mockClear();
+      await expect(discoverLegacyListings(poster([answer]), grant("t"), signal())).rejects.toThrow(code);
+      expect(warn.mock.calls).toEqual([
+        ["[channels] a seller's eBay listings could not be read", { code, page: 0, part, found }],
+      ]);
+    }
+    warn.mockClear();
+    const later = poster([page([graphListing("1")], 2, "c1"), { status: 429, body: {} }]);
+    await expect(discoverLegacyListings(later, grant("t"), signal())).rejects.toThrow("incomplete");
+    expect(warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ page: 1, found: "429" }));
   });
 
   it("reads documented nullable fields, numeric amounts and a title with control characters", async () => {
