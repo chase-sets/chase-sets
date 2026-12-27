@@ -1335,49 +1335,7 @@ jobs:
 
       - name: Boot smoke runtime image
         if: github.event_name == 'merge_group'
-        env:
-          DIGITALOCEAN_REGISTRY_TOKEN: ${{ secrets.DIGITALOCEAN_REGISTRY_TOKEN || secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          SMOKE_IMAGE: chase-sets-platform:pr-validation
-        run: |
-          set -euo pipefail
-
-          # Keep this aligned with Build Release Image boot smoke in
-          # platform-production.yml.
-          # Build-time success does not prove runtime success (issue #1417).
-          # The image carries no web app (the Corten apps serve the public site,
-          # the marketplace and admin from their own images), and platform-api
-          # and platform-worker refuse to start without a database. So start
-          # each with its deployed command and no database: the whole bundle
-          # must load (observability starts) and the process must stop at its
-          # database configuration refusal, not at a missing module or native
-          # binding.
-          entry_smoke() {
-            component="$1"
-            workspace="$2"
-            refusal="$3"
-
-            set +e
-            output="$(timeout 120 docker run --rm -e NODE_ENV=production "$SMOKE_IMAGE" \
-              pnpm --filter "$workspace" run start:production 2>&1)"
-            status=$?
-            set -e
-
-            if [ "$status" -ne 0 ] && [ "$status" -ne 124 ] \
-              && grep -qF '"type":"observability.started"' <<<"$output" \
-              && grep -qF "$refusal" <<<"$output"; then
-              echo "Entry smoke passed for ${component}: it loaded and refused to start without a database."
-              return 0
-            fi
-
-            echo "Entry smoke failed for ${component} (exit ${status})." >&2
-            printf '%s\n' "$output" >&2
-            return 1
-          }
-
-          entry_smoke platform-api "@chase-sets/app-platform-api" \
-            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required for platform control-plane coordination."
-          entry_smoke platform-worker "@chase-sets/app-platform-worker" \
-            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required."
+        run: node ./scripts/platform-image-boot-smoke.mjs chase-sets-platform:pr-validation
 
       - name: Push boot-smoked merge-group image
         id: push

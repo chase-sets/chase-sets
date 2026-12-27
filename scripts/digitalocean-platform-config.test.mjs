@@ -5834,44 +5834,6 @@ cat "$GITHUB_OUTPUT"`,
     expect(coverageSummaryStep).toContain('node ./scripts/coverage-summary.mjs "${statuses[@]}"');
   });
 
-  it("gates the release image push behind a runtime boot smoke", () => {
-    // build-release-image.test.mjs covers which image the build step chooses, and that a new one is only loaded.
-    // The smoke starts the image's services with their deployed commands so an
-    // image that builds but will not load fails the parallel build job instead
-    // of crashing the deploy lane (issue #1417). The image builds no web app, and
-    // platform-api and platform-worker need a database to start, so each must
-    // load its whole bundle and stop at its database configuration refusal.
-    const smokeStep = workflowStep(platformProductionWorkflow, "Boot smoke release image");
-    expect(smokeStep).toContain("if: steps.release_image.outputs.built == 'true'");
-    for (const retired of ["app-marketplace-web", "app-public-web", "app-admin-web"]) {
-      expect(smokeStep).not.toContain(retired);
-    }
-    expect(smokeStep).toContain("SMOKE_IMAGE: ${{ steps.release_image.outputs.image }}");
-    expect(smokeStep).toContain(
-      'entry_smoke platform-api "@chase-sets/app-platform-api" \\\n            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required for platform control-plane coordination."',
-    );
-    expect(smokeStep).toContain(
-      'entry_smoke platform-worker "@chase-sets/app-platform-worker" \\\n            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required."',
-    );
-    expect(smokeStep).toContain(`grep -qF '"type":"observability.started"' <<<"$output"`);
-    // The PR merge-group smoke runs the same function on its image.
-    const prSmokeStep = workflowStep(
-      readFileSync(resolve(".github/workflows/platform-pr.yml"), "utf8"),
-      "Boot smoke runtime image",
-    );
-    const entrySmoke = (step) => step.slice(step.indexOf("entry_smoke() {"));
-    expect(entrySmoke(prSmokeStep)).toBe(entrySmoke(smokeStep));
-
-    const pushStep = workflowStep(platformProductionWorkflow, "Push release image");
-    expect(pushStep).toContain('docker push "$RELEASE_IMAGE"');
-
-    const buildIndex = platformProductionWorkflow.indexOf("- name: Build release image");
-    const smokeIndex = platformProductionWorkflow.indexOf("- name: Boot smoke release image");
-    const pushIndex = platformProductionWorkflow.indexOf("- name: Push release image");
-    expect(buildIndex).toBeLessThan(smokeIndex);
-    expect(smokeIndex).toBeLessThan(pushIndex);
-  });
-
   it("keeps the release image dependency layer cacheable without pnpm fetch", () => {
     const dockerfile = readFileSync(resolve("Dockerfile"), "utf8");
 

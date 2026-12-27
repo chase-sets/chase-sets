@@ -775,6 +775,8 @@ const reviewedDoksApplyConfirmationRemovals = new Set([143, 144, 145, 146]);
 const reviewedResetBuilderRemovals = new Set([1558, 1559, 1560, 1561, 1562, 1563]);
 // The reset handoff no longer dispatches a release or reads infrastructure credentials.
 const reviewedResetDispatchRemovals = new Set([1423, 1424, 1425]);
+// The merge-group image boot smoke never logged in to a registry; it no longer receives the registry credentials.
+const reviewedImageBootSmokeRemovals = new Set([359, 360]);
 // #9268 reviewed step insertions: positional `#N` anchors at or after each inserted step's final 1-based position
 // shift by one, applied in order. Reviewed record identity (file, job, step name, secret, purpose) never changes.
 // An inserted `uses` step also shifts that action's occurrence anchors at or after its occurrence; no suffix is #1.
@@ -1942,6 +1944,7 @@ describe("managed Postgres authority source generator", () => {
       ...reviewedDoksApplyConfirmationRemovals,
       ...reviewedResetBuilderRemovals,
       ...reviewedResetDispatchRemovals,
+      ...reviewedImageBootSmokeRemovals,
     ]);
     for (const index of reviewedRemovals) expect(original.grants[index]).toBeDefined();
     const retainedOriginalGrants = original.grants.filter((_, index) => !reviewedRemovals.has(index));
