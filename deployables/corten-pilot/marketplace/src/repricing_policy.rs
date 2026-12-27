@@ -51,7 +51,7 @@ use crate::{
     clock::Clock,
     repricing::{self, DryRunView, Editor, EditorInput, RunEditor, Unsettled, ended, messages},
     repricing_body::{self, Op, Posted, RuleFields, Source, Tier},
-    text::RepricingMsg,
+    text::{Pilot, RepricingMsg},
     views::{self, Layout},
 };
 
@@ -294,6 +294,11 @@ impl Revise {
     /// floor's amount; a body's controls are always complete.
     pub(crate) fn complete(&self) -> bool {
         self.preset.as_ref().is_none_or(Editor::complete)
+    }
+
+    /// What the preset still needs ([`Editor::missing`]).
+    pub(crate) fn missing(&self, p: Pilot) -> Vec<String> {
+        self.preset.as_ref().map(|preset| preset.missing(p)).unwrap_or_default()
     }
 
     /// Open up this preset, Open advanced editor, Return to simple controls (`openAdvanced`, and the
@@ -789,13 +794,13 @@ async fn editor(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     // Open up a preset only once it has what a preview needs, as marketplace's button is off until
     // then (`promptComplete`); without the script the post is how the pilot finds out.
     if matches!(form.intent.as_str(), "open-up" | "open-advanced") && !revise.complete() {
-        revise.errors = vec![t.editor_validation_failed().to_owned()];
+        revise.errors = revise.missing(req.t());
         return again(revise, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
     revise.change(&form.intent, form.op.as_deref().and_then(Op::read), &facts);
     match form.intent.as_str() {
         "preview" | "revise-policy" if !revise.complete() => {
-            revise.errors = vec![t.editor_validation_failed().to_owned()];
+            revise.errors = revise.missing(req.t());
             again(revise, StatusCode::UNPROCESSABLE_ENTITY).await
         }
         "preview" => {
@@ -860,7 +865,7 @@ async fn answer(
         Ok(part) => part,
         Err(_) => return sign_in(req),
     };
-    let (t, p): (RepricingMsg, crate::text::Pilot) = (req.t(), req.t());
+    let (t, p): (RepricingMsg, Pilot) = (req.t(), req.t());
     script.patch_with_status(status, html! { <views::ReviseSection t={t} p={p} clock={clock} id={id} editor={&part} /> })
 }
 
