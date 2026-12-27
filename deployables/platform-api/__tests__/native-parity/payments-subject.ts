@@ -16,6 +16,7 @@ export const payments: Subject = {
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,
     ],
     "commercial-terms": ["SELECT ON platform_policy_documents"],
+    settlement: ["SELECT ON settlement_wallet_pages, settlement_wallet_spend_holds, event_store_events"],
   },
   seed: seedPayments,
 };

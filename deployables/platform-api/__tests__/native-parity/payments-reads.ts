@@ -1,6 +1,7 @@
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, refusal, type CallerName } from "./callers";
 import type { Answer, Answers, Ask } from "./compare";
+import { preview, recovery, status } from "./payments-checkout";
 import {
   broken,
   fundings,
@@ -301,6 +302,9 @@ export async function callers(bench: Bench) {
       ["GET", usableMethods, 200],
       ["GET", start(9_999), 200],
       ["GET", feePolicy, 200],
+      ["GET", status, 400],
+      ["GET", preview, 200],
+      ["GET", recovery, 400],
       ["GET", "/account/payments/nothing", 404],
       ["GET", "/account/payments/nothing/timeline", 404],
     ],

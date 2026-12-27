@@ -364,7 +364,20 @@ const recordedFirst = (n: number, protocol: string | null) => ({
 });
 
 /** Orders to pay, by what is special about each. */
-export const inputs = { pictured: 1, plain: 2, odd: 3, ofGuest: 4, ofStranger: 5, unread: 6 } as const;
+export const inputs = {
+  pictured: 1,
+  plain: 2,
+  odd: 3,
+  ofGuest: 4,
+  ofStranger: 5,
+  unread: 6,
+  waiting: 7,
+  paid: 8,
+  free: 9,
+  negative: 10,
+  largest: 11,
+  largestToo: 12,
+} as const;
 const input = (n: number, change: Row = {}) => ({
   order_id: orderId(n),
   buyer_account_id: accounts.owner,
@@ -407,6 +420,50 @@ const inputRows: readonly Row[] = [
   input(inputs.ofGuest, { buyer_account_id: guest }),
   input(inputs.ofStranger, { buyer_account_id: accounts.stranger }),
   input(inputs.unread, { listing_evidence_snapshots: [{ listingEvidenceSnapshot: { evidence: 1 } }] }),
+  input(inputs.waiting, { status: "pending-reservation" }),
+  input(inputs.paid, { status: "paid" }),
+  input(inputs.free, { total_amount: "0" }),
+  input(inputs.negative, { total_amount: "-1" }),
+  input(inputs.largest, { total_amount: "9999999999.99" }),
+  input(inputs.largestToo, { total_amount: "9999999999.99" }),
+];
+
+/** Payments that a checkout was tried again with, by the orders and the method they were for. */
+export const retried = { failed: 61, cancelled: 62, open: 63, failedAlone: 64, begun: 65, unknown: 66 } as const;
+export const retriedByStranger = 67;
+/** What names a retry before any has failed. */
+export const retryOf = (orders: readonly number[], method = "card", credit = "0.00") =>
+  [accounts.owner, orders.map(orderId).sort().join(), "usd", credit, method].join(":");
+const again = (n: number, reference: string) => ({
+  source_context: "checkout-recovery",
+  source_reference_id: reference,
+  payment_id: payment(n),
+});
+const cancelled: Event = ["payments.payment-cancelled", { cancelledAt: "2026-12-01T10:05:00.000Z" }];
+const retries: readonly (readonly [n: number, events: readonly Event[]])[] = [
+  [retried.failed, [created(retried.failed), failed]],
+  [retried.cancelled, [created(retried.cancelled), cancelled]],
+  [retried.open, [recorded(retried.open), attached(retried.open)]],
+  [retried.failedAlone, [created(retried.failedAlone), failed]],
+  [retried.begun, [recorded(retried.begun)]],
+  [retriedByStranger, [created(retriedByStranger, { buyerAccountId: accounts.stranger })]],
+];
+const firstRetry = retryOf([inputs.pictured]);
+const retryPages: readonly Row[] = [
+  page(retried.failed, again(retried.failed, firstRetry)),
+  page(retried.cancelled, again(retried.cancelled, `${firstRetry}:after:${payment(retried.failed)}`)),
+  page(retried.failedAlone, again(retried.failedAlone, retryOf([inputs.plain]))),
+  // Its events are missing.
+  page(retried.unknown, again(retried.unknown, retryOf([inputs.plain], "bank-account"))),
+];
+const retryReservations: readonly Row[] = [
+  reservation(retried.open, again(retried.open, `${firstRetry}:after:${payment(retried.cancelled)}`)),
+  reservation(retried.begun, again(retried.begun, retryOf([inputs.plain, inputs.pictured]))),
+  reservation(retriedByStranger, {
+    ...again(retriedByStranger, retryOf([inputs.plain], "platform-credit")),
+    buyer_account_id: accounts.stranger,
+  }),
+  reservation(broken.noRoot, again(broken.noRoot, retryOf([inputs.plain], "card", "7.00"))),
 ];
 
 const method = (n: number, change: Row = {}) => ({
@@ -524,10 +581,10 @@ const contextOf = {
 
 async function seedTables(db: PgTransactionalPool) {
   const tables: readonly (readonly [string, readonly Row[]])[] = [
-    ["payments_payment_pages", pageRows],
+    ["payments_payment_pages", [...pageRows, ...retryPages]],
     ["payments_provider_idempotency_keys", operations],
     ["payments_provider_webhook_events", providerEvents],
-    ["payments_payment_creation_reservations", reservations],
+    ["payments_payment_creation_reservations", [...reservations, ...retryReservations]],
     [
       "payments_provider_operations",
       [
@@ -551,7 +608,7 @@ export async function seedPayments(urls: ContextUrls): Promise<Fixture> {
     for (const source of Object.keys(noted) as (keyof typeof noted)[])
       await noteEvents(api.pools[source], source, noted[source]);
     const store = createPostgresEventStore({ pool: api.pools.payments });
-    for (const [n, events] of histories)
+    for (const [n, events] of [...histories, ...retries])
       await store.appendToStream({
         streamId: `payments.payment-${payment(n)}`,
         expectedVersion: "no_stream",

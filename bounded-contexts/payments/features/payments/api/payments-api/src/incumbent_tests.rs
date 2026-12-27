@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, fees, fold, orders, payments, routes};
+use crate::{CONTEXT, checkout, fees, fold, orders, payments, routes};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
@@ -24,6 +24,17 @@ const FUNDING_REFUNDS: &str = include_str!("../../../../wallet-funding/domain/re
 const FUNDING_QUERIES: &str = include_str!("../../../../wallet-funding/read-model/queries.ts");
 const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const TERMS: &str = include_str!("../../../../../../commercial-terms/server.ts");
+const MONEY: &str = include_str!("../../../../../../../contracts/primitives/money.ts");
+const CREDIT: &str =
+    include_str!("../../../../../../settlement/features/wallets/api/balance-credit-resolver.ts");
+const WALLETS: &str =
+    include_str!("../../../../../../settlement/features/wallets/read-model/queries.ts");
+const CONSENTS: &str =
+    include_str!("../../../../../../identity/features/consents/domain/consent-bundle.ts");
+const TERMS_OF_SERVICE: &str = include_str!(
+    "../../../../../../../contracts/public-docs/generated/terms-of-service-publication.ts"
+);
+const REASONS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/payments.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
@@ -303,6 +314,126 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xa2b8_9dd0_276c_a7ea,
         ),
+        (
+            ROUTES,
+            ".get(\"/checkout/status\"",
+            "\n    .get(",
+            0x8ee9_ec66_35c4_5f97,
+        ),
+        (
+            ROUTES,
+            ".get(\"/checkout/preview-status\"",
+            "\n    .get(",
+            0x0bd2_bc02_f03a_59e6,
+        ),
+        (
+            ROUTES,
+            ".get(\"/checkout/recovery\"",
+            "\n    .get(",
+            0x0af1_fdfc_1770_b8f4,
+        ),
+        (
+            RUNTIME,
+            "function checkoutRecoveryReference(",
+            "\n}\n",
+            0x8913_fad3_0896_ba08,
+        ),
+        (
+            RUNTIME,
+            "function sumOrderAmounts(",
+            "\n}\n",
+            0xa11f_62c5_19f7_1f26,
+        ),
+        (
+            RUNTIME,
+            "async function buildCheckoutStatusFromAmount(",
+            "\n}\n",
+            0x08f5_5885_f671_0857,
+        ),
+        (
+            RUNTIME,
+            "async function loadAccountOrders(",
+            "\n}\n",
+            0x8a78_78da_0c41_06d8,
+        ),
+        (
+            RUNTIME,
+            "async function findCheckoutRecovery(",
+            "\n  }\n",
+            0xf15a_553f_21f4_09db,
+        ),
+        (
+            RUNTIME,
+            "async getCheckoutStatus(params) {",
+            "\n    },\n",
+            0x08e2_071c_f0a2_f569,
+        ),
+        (
+            RUNTIME,
+            "async previewCheckoutStatus(params) {",
+            "\n    },\n",
+            0x49a1_7d20_a4c8_a884,
+        ),
+        (
+            RUNTIME,
+            "async getCheckoutRecoveryOptions(params) {",
+            "\n    },\n",
+            0x59cf_409b_7678_4592,
+        ),
+        (
+            FEES,
+            "export function normalizeMarketplaceCheckoutFeePaymentMethodCategory(",
+            "\n}\n",
+            0xc62c_a179_84cc_e1b9,
+        ),
+        (
+            FEES,
+            "export function quoteMarketplaceCheckoutFee(",
+            "\n}\n",
+            0xacd7_f51b_a811_2a2c,
+        ),
+        (
+            COMMON,
+            "export function normalizeMoneyAmount(",
+            "\n}\n",
+            0x0055_b007_5830_dff0,
+        ),
+        (
+            COMMON,
+            "export function normalizeCurrencyCode(",
+            "\n}\n",
+            0x8feb_b750_919c_6b6a,
+        ),
+        (
+            MONEY,
+            "function parseMoneyCents(",
+            "\n}\n",
+            0xddbe_4904_70d7_d78f,
+        ),
+        (
+            MONEY,
+            "export function sumMoneyAmounts(",
+            "\n}\n",
+            0x387d_1755_1adf_67a5,
+        ),
+        (
+            MONEY,
+            "export function grossUpMoneyAmountByBasisPoints(",
+            "\n}\n",
+            0xe625_c13d_8166_5861,
+        ),
+        (
+            CREDIT,
+            "async resolveBalanceCredit(input) {",
+            "\n    },\n",
+            0xf844_022c_4453_36c3,
+        ),
+        (
+            WALLETS,
+            "export async function getAccountActiveSpendHoldAmount(",
+            "\n}\n",
+            0xbc8f_aaad_c2c5_c090,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -389,14 +520,45 @@ fn a_fee_is_what_the_typescript_publishes_without_a_policy() {
     assert_eq!(methods, fees::METHODS);
 }
 
+/// `checkout.rs` never pays a part from the balance, because nobody can have agreed to the Terms of
+/// Service that are published. Once they can be agreed to, read whether the buyer did, as
+/// `resolveTermsAcceptanceStatus` does, or leave the three reads of `checkout.rs` to the TypeScript.
+#[test]
+fn nobody_can_have_agreed_to_the_terms_of_service() {
+    assert_eq!(
+        TERMS_OF_SERVICE
+            .matches("consentActivatable: false")
+            .count(),
+        1
+    );
+    let corpus = "\"terms-of-service\": publicPolicyPublicationRecords[\"terms-of-service\"]";
+    assert_eq!(CONSENTS.matches(corpus).count(), 1);
+    let asked = part(CONSENTS, "async function resolveMember(", "\n}\n");
+    let (before, _) = asked.split_once("authority.read(").unwrap();
+    assert!(before.contains(
+        "if (!isConsentActivatablePublication(publication)) {\n    return issueResolvedMember({ kind: \"publication-ineligible\""
+    ));
+}
+
+#[test]
+fn a_checkout_is_refused_in_the_same_words() {
+    for (code, message) in [checkout::NOTHING_TO_PAY, checkout::TERMS_NOT_ACCEPTED] {
+        let line = format!("  \"{code}\": \"{message}\",\n");
+        assert_eq!(
+            REASONS.replace('\r', "").matches(&line).count(),
+            1,
+            "{code}"
+        );
+    }
+    assert!(COMMON.contains(&format!("\"{}\"", checkout::NOT_DOLLARS)));
+    let source = format!("const checkoutRecoverySource = \"{}\"", checkout::RECOVERY);
+    assert_eq!(RUNTIME.matches(&source).count(), 1);
+}
+
 const BASE: &str = "/api/marketplace";
 
-/// These still answer from the TypeScript: they need the account's balance and what it agreed to, or
-/// read one funding from its own events.
-const NOT_HERE: [&str; 5] = [
-    "/api/marketplace/account/checkout/preview-status",
-    "/api/marketplace/account/checkout/recovery",
-    "/api/marketplace/account/checkout/status",
+/// These still answer from the TypeScript, which reads one funding from its own events.
+const NOT_HERE: [&str; 2] = [
     "/api/marketplace/account/wallet-fundings/availability",
     "/api/marketplace/account/wallet-fundings/{fundingId}",
 ];
@@ -513,8 +675,8 @@ fn takes(route: &str, path: &str) -> bool {
             .all(|(wanted, given)| wanted.starts_with(':') || wanted == given)
 }
 
-/// A read waits for the projection `context.json` names for its path by a table, and for all of them
-/// where it names none.
+/// A read waits for the projections of Payments that `context.json` names for its path by a table, and
+/// for all of them where it names none.
 #[test]
 fn a_read_waits_for_what_the_context_names() {
     let context = json(CONTEXT_JSON);
@@ -526,7 +688,8 @@ fn a_read_waits_for_what_the_context_names() {
         let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
         group.unwrap()["projectionName"].as_str().unwrap()
     };
-    let mut named = 0;
+    let is_own = |one: &&Value| one["targetContextName"].is_null();
+    let (mut named, mut elsewhere) = (0, Vec::new());
     for rule in CONTEXT.mount.rules {
         let path = rule.path.strip_prefix(BASE).unwrap();
         let mut routes = routes.iter();
@@ -539,11 +702,19 @@ fn a_read_waits_for_what_the_context_names() {
         let Waits::On(on) = rule.waits else {
             panic!("{path}");
         };
-        let expected = list(&route["dependencies"]).iter();
-        let expected: Vec<&str> = expected.map(|one| owner(&one["readModelTable"])).collect();
-        assert_eq!(on, expected, "{path}");
+        let (own, others): (Vec<_>, Vec<_>) = list(&route["dependencies"]).iter().partition(is_own);
+        let own = own.iter().map(|one| owner(&one["readModelTable"]));
+        assert_eq!(on, own.collect::<Vec<_>>(), "{path}");
+        elsewhere.extend(
+            others
+                .iter()
+                .map(|one| (path, one["readModelTable"].clone())),
+        );
     }
-    assert_eq!(named, 1);
+    assert_eq!(named, 2);
+    // What buyers agreed to, which `nobody_can_have_agreed_to_the_terms_of_service` is about.
+    let consents = "identity_consent_current_states".into();
+    assert_eq!(elsewhere, [("/account/checkout/status", consents)]);
 }
 
 #[test]

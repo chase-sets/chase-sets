@@ -2,7 +2,9 @@
 //! the two features it mounts for an account.
 
 use crate::{
-    NAME, fees, funding,
+    NAME,
+    checkout::Checkout,
+    fees, funding,
     methods::{self, View},
     orders, payments,
 };
@@ -17,6 +19,9 @@ use std::sync::Arc;
 
 const ORDER_INPUTS: &str = "/api/marketplace/account/order-inputs";
 const USABLE_METHODS: &str = "/api/marketplace/account/checkout/saved-instruments";
+const STATUS: &str = "/api/marketplace/account/checkout/status";
+const PREVIEW: &str = "/api/marketplace/account/checkout/preview-status";
+const RECOVERY: &str = "/api/marketplace/account/checkout/recovery";
 const START: &str = "/api/marketplace/account/checkout/payment-start/{sessionId}";
 const FEES: &str = "/api/marketplace/account/marketplace-checkout-fee-policy";
 const METHODS: &str = "/api/marketplace/account/payment-methods";
@@ -29,6 +34,7 @@ pub(crate) const ASKS_PROVIDER: (&str, &str) = ("readProcessorStatus", "1");
 
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 const TERMS: &str = "commercial-terms";
+const SETTLEMENT: &str = "settlement";
 
 const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
     Rule {
@@ -66,6 +72,15 @@ pub static CONTEXT: Context = Context {
         rules: &[
             read(ORDER_INPUTS, BUYER_OR_GUEST, Waits::All),
             read(USABLE_METHODS, BUYER_OR_GUEST, Waits::All),
+            // The TypeScript API waits for what buyers agreed to as well, which `checkout.rs` does not
+            // read.
+            read(
+                STATUS,
+                BUYER_OR_GUEST,
+                Waits::On(&["payments-order-input-projection"]),
+            ),
+            read(PREVIEW, BUYER_OR_GUEST, Waits::All),
+            read(RECOVERY, BUYER_OR_GUEST, Waits::All),
             read(START, BUYER_OR_GUEST, Waits::All),
             read(FEES, BUYER_OR_GUEST, Waits::All),
             read(METHODS, BUYER, Waits::All),
@@ -109,7 +124,7 @@ pub static CONTEXT: Context = Context {
             "payments-support-refund-effect": "fulfillment" "v1", "platform-operations" "v1";
         },
     },
-    reads: &[TERMS],
+    reads: &[TERMS, SETTLEMENT],
     settings: &[
         Setting {
             name: PUBLISHABLE_KEY,
@@ -134,6 +149,7 @@ pub static CONTEXT: Context = Context {
 struct Routes {
     payments: Pool,
     terms: Pool,
+    settlement: Pool,
     photos: Option<Base>,
     publishable_key: Option<String>,
 }
@@ -143,6 +159,7 @@ impl Routes {
         Self {
             payments: hosted.database(NAME),
             terms: hosted.database(TERMS),
+            settlement: hosted.database(SETTLEMENT),
             photos: Base::configured(|name| hosted.setting(name)),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
         }
@@ -160,9 +177,18 @@ impl Routes {
         let db = &self.payments;
         let account = &call.signed_in()?.account_id;
         let id = call.params.get("id");
+        let checkout = Checkout {
+            payments: db,
+            settlement: &self.settlement,
+            terms: &self.terms,
+            account,
+        };
         match rule.path {
             ORDER_INPUTS => orders::inputs(db, self.photos.as_ref(), account, &call.query).await,
             USABLE_METHODS => methods::list(db, account, View::Checkout).await,
+            STATUS => checkout.status(&call.query).await,
+            PREVIEW => checkout.preview(&call.query).await,
+            RECOVERY => checkout.recovery(&call.query).await,
             START => payments::start(db, account, call.params.get("sessionId")).await,
             FEES => fees::policy(&self.terms).await,
             METHODS => methods::list(db, account, View::Management).await,
@@ -195,7 +221,7 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone()), (TERMS, pool.clone())]),
+            HashMap::from([NAME, TERMS, SETTLEMENT].map(|name| (name, pool.clone()))),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );

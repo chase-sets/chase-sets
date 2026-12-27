@@ -1,7 +1,8 @@
-//! The reads of what an account pays: its payments, the orders it is about to pay, its saved payment
-//! methods and what it added to its balance, for the platform API's native host. README.md lists them
-//! and the database access they need.
+//! The reads of what an account pays: its payments, the orders it is about to pay and what that
+//! costs, its saved payment methods and what it added to its balance, for the platform API's native
+//! host. README.md lists them and the database access they need.
 
+mod checkout;
 mod fees;
 mod fold;
 mod funding;

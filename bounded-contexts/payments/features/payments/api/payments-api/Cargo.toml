@@ -10,6 +10,7 @@ chase-sets-commercial-terms-public-fee-windows = { path = "../../../../../commer
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-marketplace-public-gallery = { path = "../../../../../marketplace/features/listings/domain/native-public-gallery" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-settlement-fulfillment-source-runner = { path = "../../../../../settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner" }
 http = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 

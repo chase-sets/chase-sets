@@ -1,17 +1,23 @@
 {
   "dir": "bounded-contexts/payments/features/payments/api/payments-api",
-  "holds": "The native Payments routes read payments, checkout starts, order inputs, saved methods, wallet fundings and the checkout fee policy.",
-  "manifest": "f176b32a6208d69f33388dc0850594446a3f6a1defb9af453e7a78d95e2c6ed3",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "holds": "The native Payments routes read payments, checkout starts, order inputs, saved methods, wallet fundings, the checkout fee policy and what a checkout costs, for which they read Settlement wallets.",
+  "manifest": "51a689f792aa9cc4d0ca275e9680e4281b00fceb082f97887c8962f688c77340",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner",
+    "chase-sets-settlement-fulfillment-source-runner"
+  ],
   "consumers": {
-    "src/fees.rs": "83f6c3871904b7ef681cca112fb8045cd6b04ef5849f2104b86a9c1c763ed5e8",
+    "src/checkout.rs": "7c0a784796eaff1f38095ba6c90a6ac8d4cf0c03d4c840fa576a68b7ee7070fc",
+    "src/fees.rs": "e8b68e7ae005f587ca9410bfb74f589c0644322794492cd7fa2b71641987c06d",
     "src/fold.rs": "1a809c6882189b4160fe861c51bffb12c3a438ca216560653d4d80cdc452748d",
     "src/funding.rs": "08aa2593fb0a01b46282e0daf686446b0e2fe93d3419ad4dad3d5942313c043e",
-    "src/incumbent_tests.rs": "3b85192fc45291dc8f1003af977905678d7951ea6895c974ff38a286dd26f047",
-    "src/lib.rs": "bd7a69e18a89e013c453ce7afc66d5aa3ab5432f3af542a76cdf71b79945be8a",
+    "src/incumbent_tests.rs": "3cd30b0c32398075281fbd1487e8ea925898647e82e8a9dd0af6905739aafd3a",
+    "src/lib.rs": "1e5bfa20310d8b4af99a45c195d10a7194cb05a2ec04b628d80626628120220d",
     "src/methods.rs": "4a4499ebd1a7226a9869d6cb2a5097f9a52d15a3063ae798ddaa6337812e00ec",
-    "src/orders.rs": "eea3c42dd42ae8c26e0c33a95fc4e4911e71ea1aaa15047192af3ef4231d63f3",
-    "src/payments.rs": "4512ec609b32e66b25748d8e1608d03b9e1028a60d33def2b4324c0e3627e709",
-    "src/routes.rs": "ce743dd3f209799f3dfb836e10a5169b23352c81b7b52e570e0355247cdc4fd2"
+    "src/orders.rs": "9c0f4aabf34c77fbd1955160a1c88e0bda3a76e6dda307022e59155c0361d47c",
+    "src/payments.rs": "20f163a25627c4ddfd2fd4ad2640646f6748b34eae3dce8041c173c1c0b7d617",
+    "src/routes.rs": "0f9c027ab2059df80321eb8ca8979f70d78f6135f93d4d11d70a31fdb0e4bc18"
   }
 }

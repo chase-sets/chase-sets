@@ -5,6 +5,7 @@ import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 import type { Seen, Subscribed } from "./freshness";
+import { feesOf, preview, recovery, status } from "./payments-checkout";
 import { inputs, noted, orderId, pages, payment, streams } from "./payments-fixtures";
 import * as reads from "./payments-reads";
 import {
@@ -33,6 +34,8 @@ export async function unread(bench: Bench) {
   const { compare, at } = bench;
   const order = at(ordersOf(orderId(inputs.unread)), "owner");
   await compare.same("an order whose photos cannot be read", 500, order);
+  // What it costs does not depend on them.
+  await compare.same("the cost of that order", 200, at(`${status}?orderId=${orderId(inputs.unread)}`, "owner"));
 
   const until = (time: string) =>
     everywhere(bench, "UPDATE payments_payment_pages SET created_at = $1 WHERE payment_id = $2", [
@@ -99,27 +102,30 @@ export async function feePolicies(bench: Bench) {
       });
   };
   type Policy = Readonly<{ base: Readonly<{ percentage_bps: number }> }>;
-  const costs = async (name: string, bps: number) => {
+  const quoted = at(`${preview}?amount=17.97`, "owner");
+  const costs = async (name: string, bps: number, fees: readonly string[]) => {
     const { native } = await compare.same(name, 200, ask);
     expected(bench, name, native, () => native.json<Policy>().base.percentage_bps, bps);
+    const quotes = await compare.same(`a checkout under ${name}`, 200, quoted);
+    expected(bench, `a checkout under ${name}`, quotes.native, () => feesOf(quotes.native), fees);
   };
   const of = (percentageBps: number) => ({ ...terms, base: { percentageBps, fixedAmount: "0.30" } });
 
   await policies("DELETE FROM platform_policy_documents WHERE policy_key = 'commercial-terms.checkout-processing-fee'");
-  await costs("the launch policy", 290);
+  await costs("the launch policy", 290, ["0.85", "0.10", "0.00"]);
   await policy("expired", of(1), { effective_until: ago(hour) });
   await policy("future", of(2), { effective_from: ago(-hour) });
   await policy("retired", of(3), { status: "superseded" });
   await policy("other", of(4), { policy_key: "commercial-terms.marketplace-sales-fee" });
-  await costs("policies that are not in force", 290);
+  await costs("policies that are not in force", 290, ["0.85", "0.10", "0.00"]);
   await policy("current", terms, { effective_until: ago(-hour) });
-  await costs("a policy in force", 310);
+  await costs("a policy in force", 310, ["1.05", "0.99", "0.00"]);
   await policy("later", of(320), { effective_from: ago(hour) });
-  await costs("a policy that came later", 320);
+  await costs("a policy that came later", 320, ["0.97", "0.91", "0.00"]);
   await policy("updated", of(330), { effective_from: ago(hour), updated_at: ago(minute) });
-  await costs("a policy that was written later", 330);
+  await costs("a policy that was written later", 330, ["0.99", "0.93", "0.00"]);
   await policy("without adjustments", { ...of(340), methodAdjustments: [] }, { effective_from: ago(minute) });
-  await costs("a policy that is the same for every method", 340);
+  await costs("a policy that is the same for every method", 340, ["0.95", "0.95", "0.95"]);
   for (const [name, value] of [
     ["a text", "none"],
     ["without a base", { ...terms, base: null }],
@@ -128,6 +134,7 @@ export async function feePolicies(bench: Bench) {
   ] as const) {
     await policy(name, value, { effective_from: ago(0), updated_at: ago(0) });
     await reads.unread(bench, `a policy that is ${name}`, ask);
+    await reads.unread(bench, `a checkout under a policy that is ${name}`, quoted);
     await policies("DELETE FROM platform_policy_documents WHERE document_id = $1", [name]);
   }
 }
@@ -180,9 +187,13 @@ export async function readAfterWrite(bench: Bench) {
     methods,
     timeline(pages.cancelled),
     walletFundings,
+    preview,
+    `${recovery}?orderId=${orderId(inputs.plain)}`,
   ];
+  const cost = `${status}?orderId=${orderId(inputs.plain)}`;
 
   const stored = { payments: noted.payments };
+  await compare.same("what orders cost does not wait for payments", 200, after(cost, stored));
   for (const path of [one, ...all]) await compare.same(`${path} before it began`, 503, after(path, stored));
   await applied("payments", noted.payments - 1, [pagesProjection]);
   await compare.same("one event behind", 503, after(one, stored));
@@ -203,7 +214,19 @@ export async function readAfterWrite(bench: Bench) {
     await applied(source, noted[source], rest[source]);
     if (source === "ordering") {
       await compare.same("orders wait for their own projection", 503, after(all[0]!, named));
+      type Late = Readonly<{ error: Readonly<{ dependencies: readonly Readonly<{ targetContextName: string }>[] }> }>;
+      const late = await compare.ask(after(cost, named));
+      const own = ({ error }: Late) => ({
+        ...error,
+        dependencies: error.dependencies.filter((one) => one.targetContextName !== "identity"),
+      });
+      const [left, right] = sides.map((side) => `${late[side].status} ${JSON.stringify(own(late[side].json<Late>()))}`);
+      compare.note(
+        "what orders cost waits for the orders",
+        left === right && left?.startsWith("503") ? null : `${left} is ${right}`,
+      );
       await applied(source, noted[source], [inputsProjection]);
+      await compare.same("what orders cost with the change", 200, after(cost, named));
     }
     for (const path of all) await compare.same(`${path} with the change in ${source}`, 200, after(path, named));
   }
@@ -215,6 +238,11 @@ export async function readAfterWrite(bench: Bench) {
         path === orders ? 404 : 200,
         after(path, { [source]: 99 }),
       );
+
+  // What buyers agreed to has no part in the native answer yet.
+  const agreed = after(cost, { identity: 99 });
+  await compare.alone("what orders cost after an agreement", "typescript", agreed, "front", 503);
+  await compare.alone("what orders cost after an agreement", "native", agreed, "front", 200);
 
   // The TypeScript API waits for whichever context is named, and the native host for the one it reads.
   const another = after(methods, { payments: noted.payments }, "ordering");
@@ -228,9 +256,6 @@ export async function relayed(bench: Bench) {
   const post = { method: "POST", body: {} };
   const checked = (n: number) => `${single(n)}?readProcessorStatus=1`;
   for (const [name, status, ask] of [
-    ["what checkout stands at", 401, at("/account/checkout/status", "nobody")],
-    ["what checkout would cost", 401, at("/account/checkout/preview-status", "nobody")],
-    ["what can be recovered", 401, at("/account/checkout/recovery", "nobody")],
     ["a payment that is begun", 401, at("/account/payments", "nobody", post)],
     ["methods that are reconciled", 401, at("/account/payment-methods/reconcile", "nobody", post)],
     ["a funding that is begun", 401, at(walletFundings, "nobody", post)],

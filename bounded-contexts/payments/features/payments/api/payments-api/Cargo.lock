@@ -183,6 +183,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
  "http",
  "serde_json",
  "tokio",
@@ -210,6 +211,15 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-settlement-fulfillment-source-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
