@@ -194,7 +194,7 @@ test("tablet operator navigates to import review and uses the bulk action bar @c
       has: page.getByRole("checkbox", changedOptions),
     });
   await expect(changedRow.getByText("Changed", { exact: true })).toBeVisible();
-  const selected = review.getByText("1 observation(s) selected", { exact: true });
+  const selected = review.getByText("Observations selected: 1", { exact: true });
   await expect(async () => {
     await changed.check();
     await expect(selected).toBeVisible({ timeout: 1_000 });
@@ -478,9 +478,9 @@ test.describe.serial("catalog admin integrations", () => {
     // #1975/#5116: selection is durable, sessionStorage-backed page state now, not
     // a URL detour (see primary-workbench-selection-store.ts) -- checking a row
     // never grows the URL, no matter how large the selection gets. The bar's own
-    // "N observation(s) selected" label (BulkActionBar's formatSelectedLabel) is
+    // "Observations selected: N" label (BulkActionBar's formatSelectedLabel) is
     // the externally-observable proof that the check landed in the working set.
-    await expect(page.getByText("1 observation(s) selected")).toBeVisible();
+    await expect(page.getByText("Observations selected: 1")).toBeVisible();
     // Reject is reason-required, so it lives behind a panel trigger rather than inline.
     const rejectPanelTrigger = bulkSecondaryActions.getByRole("button", { name: "Reject…" });
     await expect(rejectPanelTrigger).toBeVisible();
@@ -492,7 +492,7 @@ test.describe.serial("catalog admin integrations", () => {
     await expect(bulkPrimaryActions).toHaveCount(0);
     // Clearing drops the durable sessionStorage-backed working set too (no
     // orphaned selection survives): the bar, its selected-count label, and the row's check are gone.
-    await expect(page.getByText(/\d+ observation\(s\) selected/)).toHaveCount(0);
+    await expect(page.getByText(/Observations selected: \d+/)).toHaveCount(0);
     await expect(changedReviewRowCheckbox).not.toBeChecked();
 
     // #2600: the review stage is candidate-first. Open a merged candidate's evidence
@@ -686,7 +686,7 @@ test.describe.serial("catalog admin integrations", () => {
       // suite owns. The full submit -> promoted-candidate path is covered by the
       // vitest merge-candidate-promotion-planner and primary-workbench-admin-contracts
       // suites.
-      await expect(page.getByText(/\d+ observation\(s\) selected/)).toBeVisible();
+      await expect(page.getByText(/Observations selected: \d+/)).toBeVisible();
       const previewPromotionButton = page.getByRole("button", { name: /Preview promotion/i }).first();
       await expect(previewPromotionButton).toBeVisible();
       const previewPromotionEnabled = await previewPromotionButton.isEnabled();
