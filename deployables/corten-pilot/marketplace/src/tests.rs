@@ -29457,6 +29457,19 @@ async fn an_offer_line_that_moved_on_is_added_again_in_one_press() {
         let link = html.split("data-sell-list-recovery").next().and_then(|before| before.rsplit("<a ").next()).unwrap();
         let id = link.split(r##"href="#"##).nth(1).and_then(|rest| rest.split('"').next()).expect("a link on this page");
         assert_eq!(html.matches(&format!(r#"id="{id}""#)).count(), 1, "{id}: {html}");
+
+        // Pressed, it sends the offer again with the listing and the terms it has now.
+        let adds = |calls: Vec<String>| calls.into_iter().filter(|c| c.starts_with("POST")).collect::<Vec<_>>();
+        let before = adds(list_calls(&pilot, "/api/marketplace/account/sell-list")).len();
+        let (status, headers, html) =
+            pilot.send(post(SELL_LIST_PAGE, session, "intent=add-selected-offer&offerId=off_ready", false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{session}: {html}");
+        assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/sell-list?afterWrite="), "{headers:?}");
+        let sent = adds(list_calls(&pilot, "/api/marketplace/account/sell-list")).split_off(before);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let line: Value = serde_json::from_str(sent[0].splitn(3, ' ').nth(2).unwrap()).unwrap();
+        assert_eq!((line["offerId"].as_str(), line["listingId"].as_str()), (Some("off_ready"), Some("lst_pika")));
+        assert_eq!((line["offerStreamVersion"].as_u64(), line["listingStreamVersion"].as_u64()), (Some(3), Some(7)));
     }
     let (_, _, html) = pilot.send(get(SELL_LIST_PAGE, Some("trader"))).await;
     assert!(!html.contains("add-selected-offer"), "a ready line needs nothing: {html}");

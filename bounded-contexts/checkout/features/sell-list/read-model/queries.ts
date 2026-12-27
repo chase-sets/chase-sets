@@ -622,6 +622,7 @@ function selectedOfferMatchesLine(offer: ReturnType<typeof mapSellOfferRow>, lin
 function selectedOfferUnavailableMessage(
   offer: ReturnType<typeof mapSellOfferRow> | null | undefined,
   error: unknown,
+  match: CheckoutSellOfferMatch | null,
   otherListing: boolean,
 ) {
   if (offer === null) {
@@ -638,6 +639,9 @@ function selectedOfferUnavailableMessage(
 
   const message = error instanceof Error ? error.message : "";
   if (message === "Offer not found.") {
+    if (match && !match.can_fulfill) {
+      return "Your lowest-priced listing for this item doesn't have enough available for this offer. Add stock to it, then accept the offer.";
+    }
     return otherListing
       ? "The listing you added this offer with can't be used right now. You have another one on sale for this item."
       : "None of your listings on sale fits this offer. Put yours back on sale, or create one, then accept the offer.";
@@ -1146,7 +1150,9 @@ export async function loadCheckoutSellListRawReview(
         };
       } catch (error) {
         const standardPreview = await standardPreviewPromise;
-        const otherListing = match !== null && match.listing_id !== line.listing_id;
+        // The match is picked by price, so it can be a Listing without the stock this Offer needs.
+        const usable = match?.can_fulfill ? match : null;
+        const otherListing = usable !== null && usable.listing_id !== line.listing_id;
         const changed = offer !== null && !selectedOfferMatchesLine(offer, line);
         return {
           lineId: line.line_id,
@@ -1155,9 +1161,9 @@ export async function loadCheckoutSellListRawReview(
           comparison: params.includeStandardComparison
             ? { status: "final-unavailable", standardPreview, changedFields: [] }
             : null,
-          message: selectedOfferUnavailableMessage(offer, error, otherListing),
+          message: selectedOfferUnavailableMessage(offer, error, match, otherListing),
           evidence,
-          currentListingId: match && (otherListing || changed) ? match.listing_id : null,
+          currentListingId: usable && (otherListing || changed) ? usable.listing_id : null,
         };
       }
     }),

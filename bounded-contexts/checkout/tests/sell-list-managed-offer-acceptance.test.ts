@@ -392,6 +392,29 @@ describe("Sell List acceptance of a managed Offer", () => {
     });
   });
 
+  it("offers no other Listing when the one it finds has too little stock for the Offer", async () => {
+    const short = {
+      ...offerMatchRow("off_managed", "cat_mewtwo::raw", "lst_best_match"),
+      listing_visible_quantity: 0,
+      seller_available_quantity: 0,
+    };
+    for (const changed of [{}, { offer_stream_version: 1 }]) {
+      const marketplace = createManagedMarketplace();
+      marketplace.previewOfferAcceptanceTerms.mockRejectedValueOnce(new Error("Offer not found."));
+
+      const review = await reviewSellList(marketplace, undefined, [short], changed);
+
+      expect(review.offerReviews[0]).toMatchObject({
+        status: "unavailable",
+        message:
+          "offer_stream_version" in changed
+            ? "This offer changed after you added it."
+            : "Your lowest-priced listing for this item doesn't have enough available for this offer. Add stock to it, then accept the offer.",
+        currentListingId: null,
+      });
+    }
+  });
+
   it("says a selected Offer changed, and which Listing takes its new terms", async () => {
     const marketplace = createManagedMarketplace();
 
