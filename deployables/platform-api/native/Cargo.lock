@@ -159,6 +159,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "http",
+ "icu_collator",
+ "icu_locale_core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-catalog-product-selection"
 version = "0.1.0"
 dependencies = [
@@ -362,6 +376,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-auth-request-actor",
+ "chase-sets-catalog-api",
  "chase-sets-collections-api",
  "chase-sets-discovery-api",
  "chase-sets-event-store",
