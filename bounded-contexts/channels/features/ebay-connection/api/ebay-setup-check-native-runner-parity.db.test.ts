@@ -799,6 +799,11 @@ it.skipIf(!config)(
         await begin("dot", ["."]);
         ebay.has(stocked());
         await both("b-dot", "dot");
+        // For a seller without locations eBay sends an empty list and no count.
+        await begin("none", ["warehouse-1"]);
+        ebay.has(stocked());
+        ebay.says({ locations: [{ gives: { locations: [] } }] });
+        await both("b-none", "none");
         // One location more than can be listed with the requests that a check may make, and as many as can.
         await begin("vast");
         const others = Array.from({ length: 4701 }, (_, n) => "other-" + n);
@@ -1128,6 +1133,7 @@ const RECEIPTS: readonly string[] = [
   "b-unsaid=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.2 unknown again after 300 s",
   "b-unanswered=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | processed 1 | fulfillment, payment, return, locations from 0, location/b%20c%2Fd%3Fe%26f%3D%C3%A9'()*!~%25 | 1.2.3 unknown again after 1800 s",
   "b-dot=ran 1 1 0 | interval completed | fulfillment, payment, return, locations from 0 | processed 1 | fulfillment, payment, return, locations from 0 | 1.1.1 unknown again after 60 s",
+  "b-none=ran 1 1 1 | interval completed | fulfillment, payment, return, locations from 0, location/warehouse-1 | processed 1 | fulfillment, payment, return, locations from 0, location/warehouse-1 | 1.2.0 attention-required again after 86400 s",
   "b-vast=ran 1 1 0 | interval completed | 50 requests | processed 1 | 50 requests | 1.1.1 unknown again after 60 s",
   "b-full=ran 1 1 0 | interval completed | 50 requests | processed 1 | 50 requests | 1.1.2 unknown again after 300 s",
   "c-failing=ran 1 1 0 | interval completed | fulfillment | processed 1 | fulfillment, payment, return, locations from 0 | 1.1.1 unknown again after 60 s",
