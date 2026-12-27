@@ -117,10 +117,8 @@ export function createEbayAccountDeletionRoutes({
     tokenMint = verification.tokenMint;
     keyFetch = verification.keyFetch;
     if (verification.status === "unavailable") return respond(503, "ebay_account_deletion_key_authority_unavailable");
-    if (verification.status === "invalid") {
-      signatureRefusal = verification.refusal;
-      return respond(412, "ebay_account_deletion_signature_invalid");
-    }
+    if (verification.status === "invalid") signatureRefusal = verification.refusal;
+    if (verification.status !== "verified") return respond(412, "ebay_account_deletion_signature_invalid");
     let notice;
     try {
       notice = parseEbayAccountDeletionPayload(payload);

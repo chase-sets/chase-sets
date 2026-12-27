@@ -420,8 +420,8 @@ When a notice is refused with 412, read the API's
 `signature_refusal` says why: `header-missing`, `header-invalid`,
 `digest-unsupported`, `digest-mismatch` or `signature-mismatch`.
 `authority_grant` and `authority_lookup` say how far the call for eBay's public
-key got; both are `not-attempted` when the header was refused or the key was
-cached. eBay signs with ECDSA over SHA1, and only the digest that eBay's key names
+key got; both are `not-attempted` when the header was refused, the key was
+cached, or another notice was already fetching it. eBay signs with ECDSA over SHA1, and only the digest that eBay's key names
 is accepted. Never accept a notice without a valid signature. eBay calls the
 endpoint down after 24 hours without an acknowledged notice.
 
