@@ -10,6 +10,9 @@ lane `catalog.authoring-bulk-jobs`, on the shared runner's `postgres::lane`:
   filter instead of its records.
 - Jobs in units publish draft Catalog Items, or remove them. Each item is one work unit.
 
+[The API](../catalog-api/README.md) publishes an item and previews an edit, a removal or a
+publication of many with the rules here.
+
 This crate selects nothing. A host runs the lane by naming it. It takes the incumbent's
 lease, `job:job:catalog.authoring-bulk-jobs.lane-1`, so the two never work at once.
 

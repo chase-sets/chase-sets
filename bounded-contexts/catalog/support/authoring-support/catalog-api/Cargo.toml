@@ -6,7 +6,8 @@ publish = false
 
 [dependencies]
 chase-sets-api-mounts = { path = "../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
-chase-sets-catalog-authoring-jobs-runner = { path = "../bulk-authoring-jobs-runner" }
+chase-sets-catalog-admin-item-runner = { path = "../../../features/catalog-items/read-model/admin-catalog-item-runner" }
+chase-sets-catalog-authoring-jobs-runner = { path = "../bulk-authoring-jobs-runner", features = ["native-postgres"] }
 chase-sets-catalog-product-contents-runner = { path = "../../../features/product-contents/read-model/product-contents-runner" }
 chase-sets-catalog-product-selection = { path = "../../request-support/product-selection" }
 chase-sets-event-store = { path = "../../../../../infrastructure/event-core-postgres/native-event-store" }

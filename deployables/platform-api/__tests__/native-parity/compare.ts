@@ -230,7 +230,8 @@ export class Comparison {
   /**
    * Both sides answer `status`, the same headers and the same body. An answer the native host only
    * relayed has no header of its own, which `relayed` asks for. `hashOf` works out the hash an
-   * answer must hold, where it is of something each side said on its own, such as a time.
+   * answer must hold, where it is of something each side said on its own, such as a time. `told` is
+   * the body to compare, for a list whose order the API leaves open.
    */
   async same(
     name: string,
@@ -240,7 +241,13 @@ export class Comparison {
       door = "front",
       relayed = door === "back",
       hashOf,
-    }: Readonly<{ door?: Door; relayed?: boolean; hashOf?: (answer: Answer) => string | null }> = {},
+      told = ({ text }) => readable(text),
+    }: Readonly<{
+      door?: Door;
+      relayed?: boolean;
+      hashOf?: (answer: Answer) => string | null;
+      told?: (answer: Answer) => string;
+    }> = {},
   ): Promise<Answers> {
     this.#asked += 1;
     const answers = await this.ask(ask, door);
@@ -252,7 +259,7 @@ export class Comparison {
       );
     const hashes = [hashOf?.(typescript), hashOf?.(native)] as const;
     if (hashes[0] && hashes[1]) this.twins.pair(hashes[0], hashes[1]);
-    this.note(name, this.twins.difference(readable(typescript.text), readable(native.text)));
+    this.note(name, this.twins.difference(told(typescript), told(native)));
     const own = relayed ? {} : nativeHeaders;
     for (const header of new Set([
       ...Object.keys(typescript.headers),

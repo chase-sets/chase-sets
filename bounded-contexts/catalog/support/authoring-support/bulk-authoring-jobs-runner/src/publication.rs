@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub const PUBLISHED: &str = "catalog.catalog-item.published";
-pub(crate) const PUBLISH_NONE: &str = "Choose at least one draft Catalog Item to publish.";
+pub const PUBLISH_NONE: &str = "Choose at least one draft Catalog Item to publish.";
 pub(crate) const NOT_DRAFT: &str = "Only draft Catalog Items can be bulk published.";
 pub(crate) const NO_BLUEPRINT: &str = "Catalog Item requires a blueprint before publish.";
 pub(crate) const INACTIVE: &str = "Catalog Item blueprint must be active before publish.";
@@ -32,7 +32,8 @@ pub(crate) const BAD_LOCALE: &str = "Locale codes must be valid BCP 47 language 
 pub(crate) const NOT_ENGLISH: &str =
     "Localized text maps currently require English as the default locale.";
 pub(crate) const NO_ENGLISH: &str = "Localized text maps require an English value.";
-const PRECONDITION: &str = "publication-precondition";
+/// The code of a refusal by a blueprint's rules.
+pub const PRECONDITION: &str = "publication-precondition";
 
 /// `CatalogItemPublicationReadiness`: what the stored display identity is worth.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +55,8 @@ impl Readiness {
         }
     }
 
-    fn missing(&self) -> &[String] {
+    /// The tokens no template could fill.
+    pub fn missing(&self) -> &[String] {
         match self {
             Self::Degraded(missing) => missing,
             _ => &[],
@@ -62,7 +64,7 @@ impl Readiness {
     }
 
     /// `publicationReadinessMessage`, and the code beside it.
-    fn refusal(&self) -> Option<(String, String)> {
+    pub fn refusal(&self) -> Option<(String, String)> {
         let words = match self {
             Self::Current => return None,
             Self::Degraded(missing) if missing.is_empty() => {
@@ -91,12 +93,32 @@ impl Readiness {
 pub enum Refused {
     /// Its display identity, which a later try may find in order.
     Identity(Readiness),
+    /// What its blueprint asks of it.
+    Unmet(Unmet),
     Rule(Refusal),
+    /// Something its events store cannot be read.
+    Unread,
+}
+
+/// A precondition of `publicationPreconditionForRow`, and the fields it misses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unmet {
+    pub words: String,
+    pub missing: Vec<String>,
+}
+
+impl From<&str> for Unmet {
+    fn from(words: &str) -> Self {
+        Self {
+            words: words.to_owned(),
+            missing: Vec::new(),
+        }
+    }
 }
 
 impl From<Unread> for Refused {
     fn from(_: Unread) -> Self {
-        Self::Rule(FAILED.into())
+        Self::Unread
     }
 }
 
@@ -117,7 +139,10 @@ impl Refused {
     /// said of the display identity, as the incumbent leaves it.
     pub fn tell(&self, candidate: &mut Candidate) {
         match self {
-            Self::Rule(Refusal(words)) => candidate.fail(words),
+            Self::Unmet(Unmet { words, .. }) | Self::Rule(Refusal(words)) => {
+                candidate.fail(words);
+            }
+            Self::Unread => candidate.fail(FAILED),
             Self::Identity(readiness) => {
                 let (words, code) = readiness.refusal().unwrap_or_default();
                 candidate.fail(&words);
@@ -153,20 +178,39 @@ impl Rules {
         status: &str,
         blueprint: Option<&str>,
         populated: &HashSet<&str>,
-    ) -> Option<String> {
+    ) -> Option<Unmet> {
         if status != "draft" {
-            return Some(NOT_DRAFT.to_owned());
+            return Some(NOT_DRAFT.into());
         }
         if blueprint.is_none_or(str::is_empty) {
-            return Some(NO_BLUEPRINT.to_owned());
+            return Some(NO_BLUEPRINT.into());
         }
         if self.status.as_deref() != Some("active") {
-            return Some(INACTIVE.to_owned());
+            return Some(INACTIVE.into());
         }
         let mut missing = self.required();
         missing.retain(|field| !populated.contains(field));
-        (!missing.is_empty())
-            .then(|| format!("Missing required field values: {}.", missing.join(", ")))
+        (!missing.is_empty()).then(|| Unmet {
+            words: format!("Missing required field values: {}.", missing.join(", ")),
+            missing: missing.into_iter().map(str::to_owned).collect(),
+        })
+    }
+}
+
+/// Whether `PublishCatalogItem` may look at the display identity of an item its stream
+/// leaves so. `rules` are those of the blueprint its stream names.
+pub fn allowed(state: &State, rules: &Rules) -> Result<(), Refused> {
+    if !state.created() {
+        return Err(UNCREATED.into());
+    }
+    if state.status != "draft" {
+        return Err(NO_DRAFT.into());
+    }
+    let populated = state.fields.iter().map(|held| held.field.as_str());
+    let blueprint = state.blueprint.as_deref();
+    match rules.unmet(state.status, blueprint, &populated.collect()) {
+        Some(unmet) => Err(Refused::Unmet(unmet)),
+        None => Ok(()),
     }
 }
 
@@ -346,26 +390,14 @@ impl Row {
             && texts(Some(&self.categories)).map(sorted) == Some(sorted(state.categories.clone())))
     }
 
-    /// `PublishCatalogItem`, up to the display identity the item is published with.
-    /// `rules` are those of the blueprint its stream names.
-    pub fn command(
+    /// Whether this row shows the item as its stream leaves it. `item` is what the row
+    /// reads as.
+    pub fn shows(
         &self,
         item: Option<&Item>,
         state: &State,
-        rules: &Rules,
         collation: Collation,
     ) -> Result<(), Refused> {
-        if !state.created() {
-            return Err(UNCREATED.into());
-        }
-        if state.status != "draft" {
-            return Err(NO_DRAFT.into());
-        }
-        let populated = state.fields.iter().map(|held| held.field.as_str());
-        let blueprint = state.blueprint.as_deref();
-        if let Some(words) = rules.unmet(state.status, blueprint, &populated.collect()) {
-            return Err(Refusal(words).into());
-        }
         let item = item.ok_or(Refused::Identity(Readiness::Unavailable))?;
         if !self.matches(item, state, collation)? {
             return Err(Refused::Identity(Readiness::Outdated));
@@ -389,7 +421,7 @@ pub fn candidate(id: &str, row: Option<(&Row, &Readiness)>) -> Candidate {
         let missing = json!({
             "catalog_item_id": id, "title": id, "subtitle": null, "status": "missing",
             "blueprint_id": null, "blueprint_name": null, "source_providers": [],
-            "reason_code": PRECONDITION, "retryable": false,
+            "outcome": null, "reason": null, "reason_code": PRECONDITION, "retryable": false,
             "display_identity_readiness": Readiness::Unavailable.name(),
             "missing_tokens": [], "required_field_ids": [],
         });
@@ -401,7 +433,10 @@ pub fn candidate(id: &str, row: Option<(&Row, &Readiness)>) -> Candidate {
         .rules
         .unmet(&row.status, row.blueprint.as_deref(), &populated.collect());
     let (outcome, refusal) = match unmet {
-        Some(words) => (Outcome::Skipped, Some((words, PRECONDITION.to_owned()))),
+        Some(unmet) => (
+            Outcome::Skipped,
+            Some((unmet.words, PRECONDITION.to_owned())),
+        ),
         None => (Outcome::Ready, readiness.refusal()),
     };
     let (reason, code) = refusal.unzip();
@@ -409,7 +444,7 @@ pub fn candidate(id: &str, row: Option<(&Row, &Readiness)>) -> Candidate {
         "catalog_item_id": id, "title": row.title, "subtitle": row.subtitle,
         "status": row.status, "blueprint_id": row.blueprint,
         "blueprint_name": row.blueprint_name, "source_providers": row.providers,
-        "reason_code": code, "retryable": reason.is_some() && row.status == "draft",
+        "outcome": null, "reason": null, "reason_code": code, "retryable": reason.is_some() && row.status == "draft",
         "display_identity_readiness": readiness.name(),
         "missing_tokens": readiness.missing(), "required_field_ids": row.rules.required(),
     });

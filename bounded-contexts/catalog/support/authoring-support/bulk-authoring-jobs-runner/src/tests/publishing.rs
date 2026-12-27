@@ -2,7 +2,7 @@ use super::{ITEMS, created, items, named};
 use crate::{
     edit::{self, Operation},
     item::{self, State},
-    publication::{self, Readiness, Refused, Row, Rules, Stored},
+    publication::{self, Readiness, Refused, Row, Rules, Stored, Unmet},
 };
 use chase_sets_catalog_admin_item_runner::{Collation, identity::Identity};
 use serde_json::{Value, json};
@@ -214,7 +214,8 @@ fn drafted() -> Vec<(&'static str, Value)> {
 
 fn command(row: &Row, changes: &[(&str, Value)], rules: &Rules) -> Result<(), Refused> {
     let state = State::read(&items(changes)).unwrap();
-    row.command(row.item("item_1").as_ref(), &state, rules, collation())
+    publication::allowed(&state, rules)?;
+    row.shows(row.item("item_1").as_ref(), &state, collation())
 }
 
 #[test]
@@ -365,6 +366,10 @@ fn previews_what_stands_in_the_way_of_publishing() {
     assert_eq!(refused.text("outcome"), "failed");
     assert_eq!(refused.text("reason"), publication::NO_DRAFT);
     assert_eq!(refused.text("reason_code"), "display-identity-degraded");
+    Refused::Unmet(publication::INACTIVE.into()).tell(&mut refused);
+    assert_eq!(refused.text("reason"), publication::INACTIVE);
+    Refused::Unread.tell(&mut refused);
+    assert_eq!(refused.text("reason"), publication::FAILED);
     Refused::Identity(Readiness::Outdated).tell(&mut refused);
     assert_eq!(refused.text("reason_code"), "display-identity-outdated");
     assert_eq!(refused.0["missing_tokens"], json!([]));
@@ -376,6 +381,7 @@ fn publishes_only_what_its_page_shows() {
     let refusal = |row: &Row, changes: &[(&str, Value)]| command(row, changes, &rules).unwrap_err();
     assert_eq!(command(&row(), &drafted(), &rules), Ok(()));
     let rule = |words: &str| Refused::Rule(words.into());
+    let unmet = |words: &str| Refused::Unmet(words.into());
     assert_eq!(refusal(&row(), &[]), rule(item::UNCREATED));
     let with = |change: &'static str, payload: Value| {
         let mut changes = drafted();
@@ -387,15 +393,18 @@ fn publishes_only_what_its_page_shows() {
     let cleared = with("field-value-cleared", json!({ "fieldId": "f_number" }));
     assert_eq!(
         refusal(&row(), &cleared),
-        rule("Missing required field values: f_number.")
+        Refused::Unmet(Unmet {
+            words: "Missing required field values: f_number.".into(),
+            missing: vec!["f_number".into()],
+        })
     );
     assert_eq!(
         refusal(&row(), &[created()]),
-        rule(publication::NO_BLUEPRINT)
+        unmet(publication::NO_BLUEPRINT)
     );
     assert_eq!(
         command(&row(), &drafted(), &Rules::default()),
-        Err(rule(publication::INACTIVE))
+        Err(unmet(publication::INACTIVE))
     );
 
     let outdated = Refused::Identity(Readiness::Outdated);
@@ -491,7 +500,7 @@ fn refuses_a_title_that_cannot_be_normalized() {
         assert_eq!(refusal(title, &row), rule(words));
     }
     // A text where a map belongs has no reason of its own.
-    assert_eq!(refusal(json!("Pikachu"), &row()), rule(publication::FAILED));
+    assert_eq!(refusal(json!("Pikachu"), &row()), Refused::Unread);
     // The row keeps a map as its event has it, and only a normal one is published.
     let loose = map("en", json!({ "en": "P", "JA": "x" }));
     let outdated = Refused::Identity(Readiness::Outdated);
