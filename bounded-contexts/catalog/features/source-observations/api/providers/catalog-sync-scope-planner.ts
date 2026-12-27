@@ -518,10 +518,12 @@ async function planProviderUnit(input: {
   required: boolean;
   explicitlySelected: boolean;
 }): Promise<CatalogSyncProviderParticipationUnit> {
-  const sealed = requestsSetProducts(input.unitKey, input.scope.reference.kind);
-  const productLineId = sealed ? null : catalogSetNamesProductLineId(input.unitKey);
-  const cards = sealed && cardRequestProductLine(input.unitKey) !== null;
   const coordinates = input.mapping?.sealedCoordinates;
+  // Without the set's own marketplace id its cards cannot be asked for, so the unit refreshes the set names that hold it.
+  const cards =
+    Boolean(coordinates) && namesSetScope(input.scope.reference.kind) && cardRequestProductLine(input.unitKey) !== null;
+  const sealed = cards || sealedRequestProductLine(input.unitKey) !== null;
+  const productLineId = sealed ? null : catalogSetNamesProductLineId(input.unitKey);
   const blockers = catalogSyncProfileEligibilityBlockers(
     input.version,
     input.unitKey,
@@ -642,11 +644,7 @@ async function planProviderUnit(input: {
         : null;
   const eligibility = catalogSyncProviderEligibility(blockers);
   // A card request only names marketplace products for Items another provider supplies.
-  const role = cards
-    ? "supplemental-marketplace-reference"
-    : productLineId === null
-      ? providerParticipationRole(input.version)
-      : "reference-data";
+  const participationRole = cards ? "supplemental-marketplace-reference" : providerParticipationRole(input.version);
 
   return {
     providerKey: input.version.providerKey,
@@ -657,7 +655,7 @@ async function planProviderUnit(input: {
       productLineId === null
         ? input.version.profile.displayName
         : t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.setNamesDisplayName"),
-    role,
+    role: productLineId === null ? participationRole : "reference-data",
     requirement: noEquivalent ? "optional" : input.required ? "required" : "optional",
     eligibility,
     defaultSelected: noEquivalent ? false : eligibility === "eligible",
@@ -681,7 +679,7 @@ async function planProviderUnit(input: {
       ? t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerScopeMappingNoEquivalent", {
           reason: input.mapping?.dispositionReason ?? "No equivalent scope exists.",
         })
-      : unitExplanation(input.version, role, input.required, eligibility, blockers),
+      : unitExplanation(input.version, participationRole, input.required, eligibility, blockers),
   };
 }
 

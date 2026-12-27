@@ -3,6 +3,7 @@ import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec"
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { CatalogDomainError } from "../../../support/runtime-support/common";
 import {
   decideCatalogItem,
   evolveCatalogItem,
@@ -11,7 +12,11 @@ import {
 } from "../../catalog-items/domain/domain";
 import type { TcgplayerSealedProductObservationResult } from "../../operator-session/api/sealed-product-observations";
 import type { TcgplayerCardProductObservationPost } from "../../operator-session/domain/extension/card-products/contract";
-import { matchCardProducts, type CatalogCardPrinting } from "./providers/tcgplayer/card-product-matching";
+import {
+  matchCardProducts,
+  type CardProductMatches,
+  type CatalogCardPrinting,
+} from "./providers/tcgplayer/card-product-matching";
 
 const providerKey = "tcgplayer";
 const externalKeyOf = (productId: number) => `product:${productId}`;
@@ -80,24 +85,31 @@ export async function linkTcgplayerCardProducts(
     decide: decideCatalogItem,
   });
   let recorded = 0;
+  const refused: CardProductMatches["exclusions"][number][] = [];
   for (const { product, printing } of matches) {
-    const { newEvents } = await commandHandler({
-      streamId: `catalog.item-${printing.catalogItemId}`,
-      command: {
-        type: "LinkExternalCatalogItemReference",
-        providerKey,
-        externalKey: externalKeyOf(product.productId),
-      },
-      context: input.context,
-    });
-    if (newEvents.length > 0) recorded++;
+    try {
+      const { newEvents } = await commandHandler({
+        streamId: `catalog.item-${printing.catalogItemId}`,
+        command: {
+          type: "LinkExternalCatalogItemReference",
+          providerKey,
+          externalKey: externalKeyOf(product.productId),
+        },
+        context: input.context,
+      });
+      if (newEvents.length > 0) recorded++;
+    } catch (error) {
+      // An Item archived since the read model was written takes no link. The set's other cards still do.
+      if (!(error instanceof CatalogDomainError)) throw error;
+      refused.push({ product, code: "catalog-item-refused" });
+    }
   }
   return {
     recorded,
     changed: 0,
-    unchanged: matches.length - recorded,
+    unchanged: matches.length - refused.length - recorded,
     candidateCount: 0,
-    exclusions: exclusions.map(({ product, code }) => ({
+    exclusions: [...exclusions, ...refused].map(({ product, code }) => ({
       productId: product.productId,
       code,
       label: [product.number, product.productName, product.rarityName].filter(Boolean).join(" / "),

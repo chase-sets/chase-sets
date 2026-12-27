@@ -146,5 +146,14 @@ describe("matching a set's TCGplayer cards to Catalog Items", () => {
     expect(match("yugioh", [plain], [sangan, { ...sangan, catalogItemId: "twin" }]).exclusions).toEqual([
       [1, "catalog-item-ambiguous"],
     ]);
+    // Two printings promoted into one Item.
+    const parallel = card(2, "Sangan", "MRD-069", "Ultra Rare");
+    expect(match("yugioh", [plain, parallel], [sangan, { ...sangan, variantKey: "ultra-rare" }])).toEqual({
+      matches: [],
+      exclusions: [
+        [1, "marketplace-product-ambiguous"],
+        [2, "marketplace-product-ambiguous"],
+      ],
+    });
   });
 });

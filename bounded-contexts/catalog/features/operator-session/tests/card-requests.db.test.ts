@@ -110,6 +110,13 @@ describeDb("a set's TCGplayer card request", () => {
     await promoted("itm_zoro", "Roronoa Zoro", "OP01-025", null);
     await promoted("itm_zoro_alt", "Roronoa Zoro", "OP01-025", "altArt", "draft");
     await promoted("itm_yamato", "Yamato", "OP01-121", null, "archived");
+    // Archived on its stream, which the read model has not reached yet.
+    await promoted("itm_nami", "Nami", "OP01-016", null);
+    await services.items.commandHandler({
+      streamId: "catalog.item-itm_nami",
+      command: { type: "RemoveDraftCatalogItem" },
+      context: testContext,
+    });
 
     const linked = async () =>
       (
@@ -126,8 +133,10 @@ describeDb("a set's TCGplayer card request", () => {
       };
       const plan = await services.scopeSyncBatches.preview(batchInput);
       expect(plan).toMatchObject({ status: "ready", providerUnitTotals: { tcgplayer: 1 } });
-      await services.scopeSyncBatches.confirm({ ...batchInput, planFingerprint: plan.planFingerprint });
-      // An earlier batch settles before the next one starts, once its own claim has expired.
+      const { batchId } = await services.scopeSyncBatches.confirm({
+        ...batchInput,
+        planFingerprint: plan.planFingerprint,
+      });
       let request: { requestId: string } | null = null;
       await expect
         .poll(
@@ -171,15 +180,32 @@ describeDb("a set's TCGplayer card request", () => {
         }),
       );
       expect(answer.status).toBe(200);
+      // The next sync of an unchanged set meets a completed batch, which must not answer for it.
+      await expect
+        .poll(
+          async () => {
+            await services.sourceObservations.processNextIntegrationJob({
+              claimOwnerId: "synthetic-card-worker",
+              claimTtlMs: 1_000,
+            });
+            return (await services.scopeSyncBatches.get({ batchId, context: testContext }))?.status;
+          },
+          { interval: 250, timeout: 15_000 },
+        )
+        .toBe("completed");
       return answer.json();
     }
 
     const zoro = { productId: 453505, productName: "Roronoa Zoro (025)", number: "OP01-025" };
     const alt = { productId: 453506, productName: "Roronoa Zoro (025) (Parallel)", number: "OP01-025" };
     const yamato = { productId: 453601, productName: "Yamato (121)", number: "OP01-121" };
-    const first = await ask(cards(zoro, alt, yamato));
+    const nami = { productId: 453701, productName: "Nami (016)", number: "OP01-016" };
+    const first = await ask(cards(zoro, alt, yamato, nami));
     expect(first).toMatchObject({ kind: "complete", recorded: 2, unchanged: 0, candidateCount: 0 });
-    const unlinked = [{ productId: 453601, code: "catalog-item-missing", label: "OP01-121 / Yamato (121)" }];
+    const unlinked = [
+      { productId: 453601, code: "catalog-item-missing", label: "OP01-121 / Yamato (121)" },
+      { productId: 453701, code: "catalog-item-refused", label: "OP01-016 / Nami (016)" },
+    ];
     expect(first.exclusions).toEqual(unlinked);
     const links = [
       { stream_id: "catalog.item-itm_zoro", key: "product:453505" },
@@ -190,7 +216,7 @@ describeDb("a set's TCGplayer card request", () => {
       "SELECT status, result->'outcomes' AS outcomes FROM catalog_source_observation_integration_durable_jobs WHERE job_kind = 'extension-sealed-products'",
     );
     expect(results).toEqual([
-      { status: "completed", outcomes: [expect.objectContaining({ observed: 3, unlinkedProducts: unlinked })] },
+      { status: "completed", outcomes: [expect.objectContaining({ observed: 4, unlinkedProducts: unlinked })] },
     ]);
     // It adds an id to Items that exist: no observation, candidate or Item comes from it.
     const { rows: others } = await pool.query(

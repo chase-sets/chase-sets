@@ -411,10 +411,10 @@ describe("server-unplannable provider units", () => {
           },
         ],
       });
-      // A set TCGplayer does not list yet holds up nothing else in the sync.
+      // A set whose marketplace id is not known yet refreshes the set names that hold it.
       expect(await plan("set", false)).toMatchObject({
-        startAllowed: true,
-        units: [{ childExecutionScope: null, blockers: [{ code: "sealed-request-coordinates-unavailable" }] }],
+        status: "ready",
+        units: [{ role: "reference-data", childExecutionScope: { execution: "extension-set-names" }, blockers: [] }],
       });
       expect(await plan("product-line", false)).toMatchObject({
         units: [{ role: "reference-data", childExecutionScope: { execution: "extension-set-names" } }],

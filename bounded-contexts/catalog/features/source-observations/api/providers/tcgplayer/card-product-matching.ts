@@ -16,7 +16,8 @@ export type CardProductExclusionCode =
   | "catalog-item-ambiguous"
   | "marketplace-product-ambiguous"
   | "catalog-item-has-another-product"
-  | "marketplace-product-on-another-item";
+  | "marketplace-product-on-another-item"
+  | "catalog-item-refused";
 
 export type CardProductMatches = Readonly<{
   matches: readonly Readonly<{ product: TcgplayerCardProduct; printing: CatalogCardPrinting }>[];
@@ -161,5 +162,10 @@ export function matchCardProducts(
       exclude([chosen], "catalog-item-has-another-product");
     else matches.push({ product: chosen.product, printing });
   }
-  return { matches, exclusions };
+  // Two printings can be one Item. It takes one product, and nothing here says which.
+  const byItem = groupBy(matches, ({ printing }) => printing.catalogItemId);
+  const sole = ({ printing }: (typeof matches)[number]) => byItem.get(printing.catalogItemId)!.length === 1;
+  for (const match of matches)
+    if (!sole(match)) exclusions.push({ product: match.product, code: "marketplace-product-ambiguous" });
+  return { matches: matches.filter(sole), exclusions };
 }
