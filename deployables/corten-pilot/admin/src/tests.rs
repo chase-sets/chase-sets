@@ -10151,6 +10151,15 @@ async fn promo_bar_writes_send_admin_webs_bodies_and_a_refusal_keeps_what_was_ty
         .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(html.contains("Title must be shorter.") && html.contains(r#"value="refuse""#), "{html}");
+    // A refused edit keeps its sheet, which says why itself: it covers the page.
+    let edit = "intent=update&id=pbm_live&title=refuse&tone=info&displayOrder=10";
+    let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", edit, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let (page, sheet) = page_body(&html).split_once("<dialog").expect("the edit sheet");
+    assert!(!page.contains(r#"role="alert""#), "{page}");
+    let sheet = sheet.split_once("</dialog>").unwrap().0;
+    assert!(sheet.contains(r#"role="alert" tabindex="-1" autofocus"#) && sheet.contains("Title must be shorter."), "{sheet}");
+    assert!(sheet.contains(r#"value="refuse""#), "{sheet}");
     let (status, _, html) = pilot.send(post_as("growth-viewer", "/growth/promo-bar", "intent=update", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.contains("No promo bar change was applied."), "{html}");
