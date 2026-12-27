@@ -480,6 +480,8 @@ groups! {
         streams: &[];
     "listing-catalog" => chase_sets_marketplace_catalog_item_runner,
         streams: &[];
+    "listing-picture" => chase_sets_marketplace_catalog_picture_runner,
+        streams: &[];
     "policy-channels" => chase_sets_platform_policy_projection_runner,
         context: Channels,
         streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
