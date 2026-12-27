@@ -130,6 +130,7 @@ describe("nullable MCP input schema vocabulary", () => {
       "ordering.revise-postage-policy.input.signatureRequiredDeclaredValueAmount",
       "settlement.list-payouts.output.availability.paused_until",
       "settlement.list-payouts.output.next_payout",
+      "settlement.list-prepaid-attention.output.kept_funding_fact_actions[].by",
     ]);
   });
 });

@@ -8,6 +8,7 @@ publish = false
 chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-settlement-fulfillment-source-runner = { path = "../../../wallets/integrations/fulfillment-source/fulfillment-source-runner" }
 chase-sets-settlement-payout-policy-windows = { path = "../../read-model/native-payout-policy-windows" }
 http = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }

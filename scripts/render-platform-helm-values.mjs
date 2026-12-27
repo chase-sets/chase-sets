@@ -495,6 +495,27 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
   };
 }
 
+// The API's native host (deployables/platform-api/native) in front of the TypeScript API, in the same
+// pod. It is named no context here, so it relays every request and opens no database session. Taking
+// this away hands the port back to the TypeScript API.
+//
+// On a rollout the host stops taking requests after 5 s, once the Service has let go of the pod, and
+// the TypeScript API begins its own drain of up to 30 s 5 s later. Its command is `start:production`
+// with node in place of the container shell, as the worker's is: a shell or pnpm as the first process
+// never forwards SIGTERM, so the API would go on until it is killed.
+export const nativeApiHost = {
+  command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js",
+  nativeHost: {
+    enabled: true,
+    command: "/usr/local/bin/chase-sets-platform-api",
+    upstreamPort: 8081,
+    drainDelaySeconds: 5,
+    upstreamDrainDelaySeconds: 10,
+    resources: { requests: { cpu: "25m", memory: "32Mi" }, limits: { cpu: "1", memory: "128Mi" } },
+  },
+  terminationGracePeriodSeconds: 60,
+};
+
 export const doksStagingApiOverrides = {
   // The cutover-evidence battery fans authenticated setup across many
   // clients. Keep one API available while another is briefly busy or rolling,
@@ -530,6 +551,7 @@ export const doksStagingApiOverrides = {
     },
   },
   rollout: rolloutValues(true, true, "/health/ready"),
+  ...nativeApiHost,
 };
 
 // Staging workers had no request, so KEDA's extra pods landed on the small node
@@ -994,7 +1016,11 @@ export function buildPlatformHelmPreviewValues(options = {}) {
         .filter((name) => name !== "previewPostgres")
         .map((name) => [
           name,
-          { resources: previewResources(name), ...(name === "platform-worker" ? previewWorker : {}) },
+          {
+            resources: previewResources(name),
+            ...(name === "platform-api" ? nativeApiHost : {}),
+            ...(name === "platform-worker" ? previewWorker : {}),
+          },
         ]),
     ),
     previewPostgres: {
