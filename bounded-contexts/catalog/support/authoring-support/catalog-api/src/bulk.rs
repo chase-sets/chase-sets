@@ -1,0 +1,151 @@
+//! What a change of many records at once would do, before anyone confirms it. `bulk-lifecycle.ts`.
+//! The change itself is a job, which the TypeScript API queues.
+
+use crate::{
+    Refused, Stop, must, sent,
+    table::{Row, Table},
+};
+use chase_sets_api_mounts::{coerce, rows};
+use chase_sets_event_store::Pool;
+use chase_sets_projection_runner::js;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+/// Each action, the status it starts from, and what a record then is.
+const ACTIONS: [(&str, &str, &str); 3] = [
+    ("activate", "draft", "activated"),
+    ("deprecate", "active", "deprecated"),
+    ("archive", "deprecated", "archived"),
+];
+
+/// The records a caller means: those they name, or all that a list holds.
+enum Selection<'a> {
+    Named(Vec<String>),
+    Listed(Option<&'a Value>),
+}
+
+impl<'a> Selection<'a> {
+    fn of(sent: &'a Value) -> Self {
+        let selection = sent::given(sent, "selection");
+        let member = |name| selection.and_then(|selection| selection.get(name));
+        if member("mode").and_then(Value::as_str) == Some("filter") {
+            return Self::Listed(member("query"));
+        }
+        let named = member("ids")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten();
+        Self::Named(named.filter_map(Value::as_str).map(str::to_owned).collect())
+    }
+
+    fn mode(&self) -> &'static str {
+        match self {
+            Self::Named(_) => "ids",
+            Self::Listed(_) => "filter",
+        }
+    }
+}
+
+pub async fn preview(db: &Pool, table: &Table, sent: &Value) -> Result<Value, Stop> {
+    let selection = Selection::of(sent);
+    let action = coerce::text(sent.get("action")).unwrap_or_default();
+    let known = ACTIONS.iter().find(|(name, ..)| *name == action);
+    let &(_, from, done) =
+        known.ok_or_else(|| Refused(format!("Unknown bulk action: {action}.")))?;
+    let mode = selection.mode();
+    let ids = match selection {
+        Selection::Named(ids) => ids,
+        Selection::Listed(query) => {
+            let asked = |name: &str| {
+                let text = query.and_then(|query| query.get(name)?.as_str());
+                text.map(|text| js::trim(text).to_owned())
+            };
+            table.ids(db, asked).await?
+        }
+    };
+    let ids = distinct(&ids);
+    must(!ids.is_empty(), "Choose at least one record.")?;
+    let rows = table.rows(db, &ids).await?;
+    let text = |row: &'_ Row, column: &str| row.get(column)?.as_str().map(str::to_owned);
+    let found: Option<HashMap<_, _>> = rows
+        .iter()
+        .map(|row| {
+            let label = text(row, "name").filter(|name| !name.is_empty());
+            let label = label.or_else(|| text(row, "key"))?;
+            Some((text(row, table.id)?, (label, text(row, "status")?)))
+        })
+        .collect();
+    let found = found.ok_or_else(rows::unread)?;
+    let mut ready = 0;
+    let candidates: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            let missing = (*id, "missing", Some("Record was not found.".to_owned()));
+            let (label, status, reason) = match found.get(*id) {
+                None => missing,
+                Some((label, status)) => {
+                    let blocked = || {
+                        let many = table.plural;
+                        format!("Only {from} {many} can be {done}. Current status: {status}.")
+                    };
+                    (
+                        label.as_str(),
+                        status.as_str(),
+                        (status != from).then(blocked),
+                    )
+                }
+            };
+            ready += usize::from(reason.is_none());
+            json!({
+                "id": id,
+                "label": label,
+                "status": status,
+                "outcome": if reason.is_none() { "ready" } else { "blocked" },
+                "reason": reason,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "mode": mode,
+        "action": action,
+        "ids": ids,
+        "total": ids.len(),
+        "ready_count": ready,
+        "blocked_count": ids.len() - ready,
+        "candidates": candidates,
+    }))
+}
+
+/// `normalizeBulkIds`: each id once, where it was first named.
+fn distinct(ids: &[String]) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    let ids = ids.iter().map(|id| js::trim(id));
+    ids.filter(|id| !id.is_empty() && seen.insert(*id))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_selection_is_the_records_named_or_a_list() {
+        let named = |sent: Value| match Selection::of(&sent) {
+            Selection::Named(ids) => ids,
+            Selection::Listed(_) => panic!("{sent}"),
+        };
+        let ids = json!({ "selection": { "mode": "ids", "ids": [" a ", 7, null, "", "a", "b"] } });
+        assert_eq!(distinct(&named(ids)), ["a", "b"]);
+        for none in [
+            json!({}),
+            json!(null),
+            json!({ "selection": null }),
+            json!({ "selection": "filter" }),
+            json!({ "selection": { "mode": "all", "ids": "a" } }),
+        ] {
+            assert!(named(none).is_empty());
+        }
+        let listed = json!({ "selection": { "mode": "filter", "ids": ["a"], "query": { "status": "draft" } } });
+        assert_eq!(Selection::of(&listed).mode(), "filter");
+    }
+}

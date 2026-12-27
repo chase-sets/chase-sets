@@ -1,0 +1,18 @@
+import type { Subject } from "./bench";
+import { seedCatalog } from "./catalog-fixtures";
+
+export const catalog: Subject = {
+  context: "catalog",
+  others: [],
+  grants: {
+    catalog: [
+      "SELECT ON catalog_dimensions, catalog_dimension_options, catalog_fields",
+      `SELECT ON event_projection_blocked_streams, event_projection_poison_events,
+        event_projection_recovery_markers, event_subscription_checkpoints`,
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "SELECT, INSERT ON event_store_events",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
+    ],
+  },
+  seed: seedCatalog,
+};
