@@ -1187,6 +1187,10 @@ mod tests {
         assert!(!fresh.complete(), "a floor's amount is still missing");
         let two = Editor::read(&EditorInput::default(), &facts(&["USD", "CAD"], false), en());
         assert_eq!((two.currency.as_str(), &two.floor), ("", &Floor::Absolute { amount: String::new() }));
+        let (currency, minimum) =
+            ("Enter the currency your listings are priced in, such as USD.", "Enter a minimum price under Price floor.");
+        assert_eq!(two.missing(Pilot::default()), [currency, minimum]);
+        assert_eq!(fresh.missing(Pilot::default()), [minimum]);
 
         let chosen = Editor::read(
             &input(&[("name", "Mine"), ("preset", "premium"), ("from", "track-market"), ("knob", "-20")]),

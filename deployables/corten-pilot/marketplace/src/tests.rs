@@ -22519,13 +22519,6 @@ async fn a_refused_preview_is_the_editor_again_with_pricings_details() {
     assert!(html.contains(NEEDS_MINIMUM) && !html.contains("Enter the currency"), "{html}");
     let sent = pricing_calls(&pilot);
     assert!(!sent[before..].iter().any(|(m, p, _)| *m == Method::POST && p.ends_with("/dry-runs")));
-    // Without a currency either, both are said.
-    let body = body.replace("currency=USD", "currency=");
-    let (_, _, html) = pilot.send(post(REPRICING_SCREEN, "pricer", &body, false)).await;
-    assert!(
-        html.contains(NEEDS_MINIMUM) && html.contains("Enter the currency your listings are priced in, such as USD."),
-        "{html}"
-    );
 }
 
 #[tokio::test]
