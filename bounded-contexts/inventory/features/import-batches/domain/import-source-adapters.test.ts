@@ -349,6 +349,7 @@ describe("inventory import source adapters", () => {
     it.each(csvSources)("uses the upload's default in %s only when the row names no location", (sourceKey) => {
       expect(place(sourceKey, { Quantity: "1" })).toEqual(["loc_default", undefined]);
       expect(place(sourceKey, { "Storage Location": " " })[0]).toBe("loc_default");
+      expect(place(sourceKey, { storageLocation: " " })[0]).toBe("loc_default");
       expect(place(sourceKey, { "Storage Location": "Back Room" })).toEqual(["", "Back Room"]);
       expect(place(sourceKey, { "Storage Location ID": "loc_own", "Storage Location": "Back Room" })).toEqual([
         "loc_own",
@@ -361,6 +362,14 @@ describe("inventory import source adapters", () => {
         expect(place(sourceKey, { Location: "Back Room" })).toEqual(["", "Back Room"]);
       }
       expect(place("ebay-csv", { Location: "Austin, Texas" })).toEqual(["loc_default", undefined]);
+    });
+
+    it("prefers the seller's Storage Location column to the marketplace's own Location, whichever comes first", () => {
+      expect(place("shopify-csv", { Location: "123 Main St", "Storage Location": "Back Room" })).toEqual([
+        "",
+        "Back Room",
+      ]);
+      expect(place("shopify-csv", { Location: "123 Main St", "Storage Location": "" })).toEqual(["", "123 Main St"]);
     });
 
     it.each([

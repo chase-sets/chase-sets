@@ -3926,7 +3926,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "If a row has both, the id wins. A row that names a location you don't have is not imported, even when you chose a default. The review shows it, so you can pick the right location.",
+              "If a row has both a location id and a location name, the id wins. A row that names a location you don't have is not imported, even when you chose a default. The review says which name it was and which of your locations you can use. Correct the name in your file and import that row again.",
           },
         ],
       },
@@ -5118,7 +5118,16 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " column with the exact name of a location for each row. The location you choose at upload is only for rows that leave it blank, and a row that names a location you don't have is not imported. For an export that represents the exact current stock, choose ",
+              " column with the exact name of a location for each row. The location you choose at upload is only for rows that leave it blank, and a row that names a location you don't have is not imported. A file from Shopify already has a ",
+          },
+          {
+            type: "code",
+            value: "Location",
+          },
+          {
+            type: "text",
+            value:
+              " column, and Chase Sets reads it the same way unless you add your own. For an export that represents the exact current stock, choose ",
           },
           {
             type: "strong",
