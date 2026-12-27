@@ -119,6 +119,34 @@ describe("inventory import batch routes", () => {
     expect(JSON.stringify(error)).not.toContain("00123456");
   });
 
+  it.each([
+    ["Title,Quantity\nPikachu,1\nMew,1,$1,200", "Row 3 doesn't have the same number of columns as the first row."],
+    ["\nTitle,Quantity\n\nPikachu", "Row 4 doesn't have the same number of columns as the first row."],
+    ["Title,Title\nPikachu,1", "The column names in row 1 need fixing."],
+    ["Title,\nPikachu,1", "The column names in row 1 need fixing."],
+    ['Title,Quantity\nPikachu 5" tin,1', "The quotes in row 2 don't match up."],
+    ['Title,Quantity\nPikachu,1\n"Mew,1', "The quotes in row 3 don't match up."],
+    ["Title,Quantity\n\uFFFD,1", "Save it again as CSV UTF-8"],
+    ["Title,Quantity\n", "There are no items in this file."],
+    ["", "There are no items in this file."],
+  ])("says what is wrong with a file it could not read, and where: %j", async (csvText, message) => {
+    const app = privateApp({
+      async enqueueCreateBatchJob(params) {
+        prepareInventoryImportSnapshot(params);
+        throw new Error("unexpected acceptance");
+      },
+    });
+    const response = await app.request("/", {
+      method: "POST",
+      headers: { "Inventory-Mutation-Attempt": "a7b08aac-e3b5-45d6-93c2-13a9139e92b6" },
+      body: JSON.stringify({ sourceKey: "native-csv", csvText }),
+    });
+    expect(response.status).toBe(400);
+    const { error } = await response.json();
+    expect(error).toEqual({ code: "validation_failed", message: expect.stringContaining(message) });
+    expect(error.message).not.toMatch(/Pikachu|Mew/);
+  });
+
   it("rejects malformed UTF-8 before calling the create owner", async () => {
     const enqueueCreateBatchJob = vi.fn();
     const form = new FormData();

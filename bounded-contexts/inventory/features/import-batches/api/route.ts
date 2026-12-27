@@ -7,7 +7,7 @@ import {
   type InventoryImportBatchServices,
   type InventoryImportBatchJob,
 } from "./runtime";
-import type { ImportCsvRow } from "../domain/csv";
+import { ImportCsvError, parseImportCsv, type ImportCsvRow } from "../domain/csv";
 import { EbayImportConflict, type EbayRowConflict } from "../domain/ebay-import-conflicts";
 import { listInventoryImportSourceProfiles, type InventoryImportSourceKey } from "../domain/import-source-profiles";
 import type { InventoryImportQuantityMode } from "../domain/import-source-adapters";
@@ -40,6 +40,27 @@ function ebayProblem(conflict: EbayRowConflict) {
         second: conflict.second,
       });
   }
+}
+
+/** What to tell the seller when none of an upload was taken: what is wrong with it, and where. */
+function unreadImport(error: unknown, csvText: string | undefined) {
+  if (error instanceof ImportCsvError) {
+    const row = error.row ?? 1;
+    switch (error.reason) {
+      case "encoding":
+        return t("inventory.features.importBatches.api.route.csv.encoding");
+      case "headers":
+        return t("inventory.features.importBatches.api.route.csv.headers", { row });
+      case "columns":
+        return t("inventory.features.importBatches.api.route.csv.columns", { row });
+      case "quotes":
+        return t("inventory.features.importBatches.api.route.csv.quotes", { row });
+    }
+  }
+  if (csvText !== undefined && error instanceof InventoryDomainError && parseImportCsv(csvText).length === 0) {
+    return t("inventory.features.importBatches.api.route.csv.empty");
+  }
+  return t("inventory.features.importBatches.api.route.import.source.not.accepted");
 }
 
 function errorMessage(error: unknown) {
@@ -236,8 +257,10 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
 
   app.post("/", async (c) => {
     const actor = c.get("actor");
+    let csvText: string | undefined;
     try {
       const body = await parseCreateBatchRequest(c);
+      csvText = body.csvText;
       if (c.req.raw.signal.aborted) throw new Error("Import request was aborted before acceptance.");
       const job = await services.enqueueCreateBatchJob(
         {
@@ -276,7 +299,7 @@ export function inventoryImportBatchRoutes(services: InventoryImportBatchService
         {
           error: {
             code: "validation_failed",
-            message: t("inventory.features.importBatches.api.route.import.source.not.accepted"),
+            message: unreadImport(error, csvText),
           },
         },
         400,

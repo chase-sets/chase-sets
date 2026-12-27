@@ -31066,13 +31066,15 @@ async fn a_refused_import_shows_the_form_as_it_was_sent() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let attempt = new_attempt();
     let fields = [("attempt", attempt.as_str())];
-    let (status, _, _) =
+    let (status, _, html) =
         pilot.send(post_multipart(IMPORTS_SCREEN, "seller", &fields, &[("file", "x.csv", "text/csv", b"\xff\xfe")])).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&html).contains("Save it again as CSV UTF-8"), "{html}");
     let big = vec![b'a'; 8 * 1024 * 1024 + 1];
     let (status, _, html) =
         pilot.send(post_multipart(IMPORTS_SCREEN, "seller", &fields, &[("file", "big.csv", "text/csv", &big)])).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("Each file can be up to 8 MB"), "{html}");
     let writes = import_calls(&pilot).into_iter().skip(before).filter(|c| c.method == Method::POST).count();
     assert_eq!(writes, 0, "nothing sent");
 
