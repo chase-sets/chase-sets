@@ -732,6 +732,12 @@ fn registered_groups_are_well_formed_and_name_their_own_runner() {
             chase_sets_settlement_payout_email_runner::REPLAY.subscription,
             chase_sets_settlement_payout_email_runner::STREAM_PREFIXES,
         ),
+        // The Auth sign-in email group reads its own context.
+        (
+            "magic-link-email",
+            chase_sets_auth_magic_link_email_runner::REPLAY.subscription,
+            chase_sets_auth_magic_link_email_runner::STREAM_PREFIXES,
+        ),
         // The Ordering order email group reads its own context.
         (
             "order-email",
