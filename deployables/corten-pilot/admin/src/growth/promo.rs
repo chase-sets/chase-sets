@@ -278,6 +278,8 @@ async fn draw(
         Err(error) => return read_failed(req, error, false),
     };
     let find = |id: Option<&str>| id.and_then(|id| messages.iter().find(|m| m.id == id)).cloned();
+    // A refused deletion asks again, with why, while its message is still there.
+    let deleting = refused.as_ref().filter(|r| r.form.intent == "delete").map(|r| r.form.id.trim().to_owned());
     let (create, edit, error) = match refused {
         Some(Refused { form, message }) if form.intent == "create" => (form, None, Some(message)),
         Some(Refused { form, message }) if form.intent == "update" => (MessageForm::new(), Some(form), Some(message)),
@@ -285,7 +287,7 @@ async fn draw(
         None => (MessageForm::new(), find(open.edit.as_deref()).map(|m| MessageForm::of(&m, &zone)), None),
     };
     let screen = PromoScreen {
-        delete: if edit.is_none() { find(open.delete.as_deref()) } else { None },
+        delete: if edit.is_none() { find(deleting.as_deref().or(open.delete.as_deref())) } else { None },
         messages,
         create,
         edit,
