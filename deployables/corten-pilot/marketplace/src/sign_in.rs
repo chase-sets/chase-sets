@@ -137,13 +137,26 @@ pub fn destination(req: &Req, path: &str) -> Option<Uri> {
     }
 }
 
+/// The account pages that send a seller to verify their email (`auth::unable_to_sell`), each with the
+/// pages under it.
+const SELLING: [&str; 7] = [
+    "/account/bulk-reprice",
+    "/account/desk/pricing-health",
+    "/account/desk/repricing",
+    "/account/inventory/unlisted",
+    "/account/listings",
+    "/account/offers/matches",
+    "/account/repricing",
+];
+
 /// What the member verifies their email to do on `return_to`: its marker, on the page it is for.
 fn purpose(return_to: &str) -> Option<Purpose> {
     let (path, query) = return_to.split_once('?')?;
     let is = |purpose: Purpose| query.split('&').any(|pair| pair.split_once('=') == Some((RETURN_PARAMETER, purpose.key())));
     let on = |pages: &str| path.strip_prefix(pages).is_some_and(|id| !id.is_empty() && !id.contains('/'));
     let (purchase, checkout) = (on("/account/purchases/"), on("/checkout/buy/session/"));
-    let selling = path.starts_with("/account/") || on("/items/");
+    let under = |page: &str| path.strip_prefix(page).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let selling = on("/items/") || SELLING.into_iter().any(under);
     if purchase && is(Purpose::CancelPurchase) {
         Some(Purpose::CancelPurchase)
     } else if purchase && is(Purpose::PayPurchase) {

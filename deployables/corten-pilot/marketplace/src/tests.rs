@@ -19348,13 +19348,23 @@ async fn a_new_seller_verifies_their_email_before_selling_and_is_not_asked_to_re
         ),
         (get("/account/bulk-reprice", Some("seller_unverified")), "%2Faccount%2Fbulk-reprice%3F"),
         (post("/account/listings/lst_1", "seller_unverified", "", false), "%2Faccount%2Flistings%2Flst_1%3F"),
+        (post("/account/inventory/unlisted", "seller_unverified", "", false), "%2Faccount%2Finventory%2Funlisted%3F"),
         (post("/account/desk/repricing", "seller_unverified", "", false), "%2Faccount%2Fdesk%2Frepricing%3F"),
+        (post("/account/desk/pricing-health", "seller_unverified", "", false), "%2Faccount%2Fdesk%2Fpricing-health%3F"),
+        (post("/account/repricing", "seller_unverified", "", false), "%2Faccount%2Frepricing%3F"),
         (post("/account/offers/matches/off_1", "seller_unverified", "", false), "%2Faccount%2Foffers%2Fmatches%3F"),
     ] {
         let from = request.uri().clone();
         let (status, headers, html) = pilot.send(request).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{from}: {html}");
         assert_eq!(headers[header::LOCATION], verify_to_sell(page), "{from}");
+        let (_, _, html) = pilot.send(get(&verify_to_sell(page), Some("seller_unverified"))).await;
+        assert!(text(&html).contains("Verify your email to start selling"), "{from}: {html}");
+    }
+    // A page that has nothing to do with selling does not say it has.
+    for page in ["%2Faccount%2Fsecurity%3F", "%2Faccount%2Fpurchases%2Ford_1%3F", "%2Faccount%2Flistings-old%3F"] {
+        let (_, _, html) = pilot.send(get(&verify_to_sell(page), Some("seller_unverified"))).await;
+        assert!(!text(&html).contains("Verify your email to start selling"), "{page}: {html}");
     }
     let calls = pilot.stand.calls.lock().unwrap().clone();
     // The Sell tab's fee preview is a read that is posted.
