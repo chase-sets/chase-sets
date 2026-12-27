@@ -3728,6 +3728,9 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
             }
             _ => refusal(StatusCode::UNAUTHORIZED, "authentication_required", "Passkey challenge is invalid or expired."),
         },
+        "/api/auth/magic-link/request" if text("returnTo").contains("ord_limited") => {
+            refusal(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "Slow down.")
+        }
         "/api/auth/magic-link/request" => Json(json!({ "tokenId": "ml_1", "expiresAt": later })).into_response(),
         "/api/auth/magic-link/consume" => match text("token").as_str() {
             "good" => started("tok_magic"),
@@ -11594,6 +11597,68 @@ async fn the_sign_in_says_it_verifies_the_email_to_pay_for_a_purchase() {
     assert!(shown.contains("brings you back to your purchase"), "{shown}");
     let (_, _, html) = pilot.send(get("/sign-in?returnTo=%2Faccount%2Fpurchases%3FverifyEmail%3Dpay-purchase", None)).await;
     assert!(!text(&html).contains("Verify your email to pay"), "the purchases: {html}");
+}
+
+#[tokio::test]
+async fn someone_signed_in_verifies_their_email_without_typing_it() {
+    let pilot = Pilot::new().await;
+    let place = |back: &str| format!("/sign-in?returnTo={back}&signInMethod=magic-link");
+    let pay = place("%2Faccount%2Fpurchases%2Ford_open%3FverifyEmail%3Dpay-purchase");
+    let (status, headers, html) = pilot.send(get(&pay, Some("unverified"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let cache = headers[header::CACHE_CONTROL].to_str().unwrap();
+    assert!(cache.contains("private") || cache.contains("no-store"), "the page has the member's email: {cache}");
+    let shown = text(&html);
+    assert!(shown.contains("Verify your email to pay for this purchase"), "{shown}");
+    assert!(shown.contains("send a link to seller@chasesets.test, the email on your account."), "{shown}");
+    assert!(html.contains(r#"name="email" value="seller@chasesets.test""#) && shown.contains("Send the link"), "{html}");
+    assert!(html.contains(r#"href="/account/purchases/ord_open?verifyEmail=pay-purchase">Back to your purchase</a>"#), "{html}");
+    // Nothing of signing in: they already are.
+    for gone in ["Use the email or phone on your account", "New to Chase Sets?", "Continue with Google", "Password"] {
+        assert!(!shown.contains(gone), "{gone}: {shown}");
+    }
+    assert!(auth_calls(&pilot, "/api/auth/magic-link/request").is_empty(), "nothing is sent until it is asked for");
+    // The link sent answers on the same page, and comes back to the purchase.
+    let (status, _, html) =
+        pilot.send(post(&pay, "unverified", "intent=magic-link-request&email=seller%40chasesets.test", false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Check your email") && shown.contains("Send another link"), "{shown}");
+    assert!(shown.contains("Verify your email to pay for this purchase") && !shown.contains("New to Chase Sets?"), "{shown}");
+    let sent: Value = serde_json::from_str(&auth_calls(&pilot, "/api/auth/magic-link/request")[0].body).unwrap();
+    assert_eq!(sent["returnTo"], "/account/purchases/ord_open?verifyEmail=pay-purchase");
+    // The other two actions, in their own words.
+    for (back, says, home) in [
+        ("%2Faccount%2Fpurchases%2Ford_open%3FverifyEmail%3Dcancel-purchase", "to cancel this purchase", "Back to your purchase"),
+        ("%2Fcheckout%2Fbuy%2Fsession%2Fchk_1%3FverifyEmail%3Dpay-checkout", "to pay for this checkout", "Back to checkout"),
+    ] {
+        let (_, _, html) = pilot.send(get(&place(back), Some("unverified"))).await;
+        let shown = text(&html);
+        assert!(shown.contains(says) && shown.contains(home) && shown.contains("Send the link"), "{back}: {shown}");
+    }
+    // A link that could not be sent says so where the keyboard is, and can be asked for again.
+    let limited = place("%2Faccount%2Fpurchases%2Ford_limited%3FverifyEmail%3Dpay-purchase");
+    let send = "intent=magic-link-request&email=seller%40chasesets.test";
+    let (status, _, html) = pilot.send(post(&limited, "unverified", send, false)).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{html}");
+    let shown = text(&html);
+    assert!(html.contains(r#"tabindex="-1" autofocus>"#) && shown.contains("Send the link"), "{html}");
+    assert!(!shown.contains("New to Chase Sets?") && !shown.contains("Check your email"), "{shown}");
+    // An email that is not the account's is an ordinary sign-in with it.
+    let someone = "intent=magic-link-request&email=other%40chasesets.test";
+    let (_, _, html) = pilot.send(post(&pay, "unverified", someone, false)).await;
+    assert!(!html.contains("seller@chasesets.test") && text(&html).contains("New to Chase Sets?"), "{html}");
+    // A visitor or a guest is asked who they are, another email is a sign-in with it, and so is any other page.
+    let other = format!("{pay}&signInIdentifier=other%40chasesets.test");
+    for (address, session) in [
+        (pay.as_str(), None),
+        (pay.as_str(), Some("guest_role")),
+        (other.as_str(), Some("unverified")),
+        ("/sign-in?returnTo=%2Faccount%2Fpurchases%2Ford_open", Some("unverified")),
+    ] {
+        let (_, _, html) = pilot.send(get(address, session)).await;
+        assert!(!html.contains("seller@chasesets.test") && text(&html).contains("New to Chase Sets?"), "{address}: {html}");
+    }
 }
 
 #[tokio::test]
