@@ -82,6 +82,22 @@ describe("the phone header's search row", () => {
     expect(row()).toBe("expanded");
   });
 
+  it("counts what the reader scrolled while the page was laid out again", () => {
+    size.height = 3060;
+    scroll(200);
+    expect(row()).toBe("collapsed");
+    size.height = 3000;
+    scroll(110);
+    expect(row()).toBe("expanded");
+  });
+
+  it("counts the scroll after the page grew below the reader", () => {
+    size.height = 5000;
+    observed();
+    scroll(200);
+    expect(row()).toBe("collapsed");
+  });
+
   it("opens near the top however the page got there", () => {
     scroll(200);
     size.height = 900;

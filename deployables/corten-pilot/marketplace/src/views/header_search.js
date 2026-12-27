@@ -21,21 +21,33 @@ const MD = 768;
 const STATE = "data-search-row-state";
 
 /** @typedef {"inert" | "expanded" | "collapsed"} Phase */
-/** @typedef {{ phase: Phase, travel: number, last: number, route: string }} RowState */
+/** @typedef {{ phase: Phase, travel: number, last: number, height: number, route: string }} RowState */
 
 /** @param {number} travel */
 const clamp = (travel) => Math.max(-DELTA, Math.min(DELTA, travel));
 
 /**
+ * How far the reader went back up (down is negative) while the page went from `last` to `scrollY`. A
+ * page laid out again above them (a turned phone, a late font, a part taken out) is moved by the
+ * browser to keep their place, by about as much as it grew or shrank, so that much of a move the same
+ * way is not counted as theirs.
+ * @param {{ last: number, height: number }} state @param {{ scrollY: number, height: number }} now
+ */
+function wentUp(state, now) {
+  const [moved, grew] = [now.scrollY - state.last, now.height - state.height];
+  if (moved > 0 === grew > 0) return -Math.sign(moved) * Math.max(0, Math.abs(moved) - Math.abs(grew));
+  return -moved;
+}
+
+/**
  * One event's next state (`searchRowReducer`): a mount, a route change or an md crossing starts
  * folded and decides again; a focus change clears the travel; a scroll adds to it, starting again
- * when the direction turns; a new layout moves the page without the reader, so it only says where the
- * next scroll starts from. Then, first match wins: no row at md and up, open on /search, open
+ * when the direction turns. Then, first match wins: no row at md and up, open on /search, open
  * with focus in the header, open near the top, open after scrolling up far enough, folded after
  * scrolling down far enough, else as it was.
  * @param {RowState} state
- * @param {"mount" | "scroll" | "layout" | "focus" | "viewport" | "route"} type
- * @param {{ belowMd: boolean, scrollY: number, focused: boolean, route: string }} now
+ * @param {"mount" | "scroll" | "focus" | "viewport" | "route"} type
+ * @param {{ belowMd: boolean, scrollY: number, height: number, focused: boolean, route: string }} now
  * @returns {RowState}
  */
 function next(state, type, now) {
@@ -48,17 +60,17 @@ function next(state, type, now) {
     route = now.route;
   } else if (type === "focus") {
     travel = 0;
-  } else if (type === "scroll") {
-    const step = state.last - now.scrollY;
+  } else {
+    const step = wentUp(state, now);
     if (step !== 0)
       travel = state.travel === 0 || state.travel > 0 === step > 0 ? clamp(state.travel + step) : clamp(step);
   }
-  const last = now.scrollY;
-  if (!now.belowMd) return { phase: "inert", travel: 0, last, route };
-  if (route === "/search" || now.focused || now.scrollY < FLOOR) return { phase: "expanded", travel, last, route };
-  if (travel >= DELTA) return { phase: "expanded", travel: 0, last, route };
-  if (travel <= -DELTA) return { phase: "collapsed", travel: 0, last, route };
-  return { phase: /** @type {Phase} */ (phase), travel, last, route };
+  const at = { last: now.scrollY, height: now.height, route };
+  if (!now.belowMd) return { phase: "inert", travel: 0, ...at };
+  if (route === "/search" || now.focused || now.scrollY < FLOOR) return { phase: "expanded", travel, ...at };
+  if (travel >= DELTA) return { phase: "expanded", travel: 0, ...at };
+  if (travel <= -DELTA) return { phase: "collapsed", travel: 0, ...at };
+  return { phase: /** @type {Phase} */ (phase), travel, ...at };
 }
 
 /**
@@ -70,14 +82,15 @@ function next(state, type, now) {
 export function shell(header, signal) {
   const body = document.body;
   /** @type {RowState} */
-  let state = { phase: "inert", travel: 0, last: 0, route: location.pathname };
+  let state = { phase: "inert", travel: 0, last: 0, height: 0, route: location.pathname };
   let belowMd = innerWidth < MD;
-  /** @param {"mount" | "scroll" | "layout" | "focus" | "viewport" | "route"} type */
+  /** @param {"mount" | "scroll" | "focus" | "viewport" | "route"} type */
   const dispatch = (type) => {
     const active = document.activeElement;
     state = next(state, type, {
       belowMd: innerWidth < MD,
       scrollY: scrollY,
+      height: document.documentElement.scrollHeight,
       focused: !!active && (header.contains(active) || !!active.closest("[data-catalog-mast]")),
       route: location.pathname,
     });
@@ -88,23 +101,13 @@ export function shell(header, signal) {
   const routed = () => {
     if (location.pathname !== state.route) dispatch("route");
   };
-  // When the page is laid out again above the reader (a turned phone, a late font, a part taken out),
-  // the browser moves the scroll position to keep their place. That is a scroll event too, before or
-  // after the new size is observed, and it is not the reader turning back.
-  const page = document.documentElement;
-  let [width, height] = [innerWidth, page.scrollHeight];
-  const laidOut = () => {
-    if (width === innerWidth && height === page.scrollHeight) return false;
-    [width, height] = [innerWidth, page.scrollHeight];
-    return true;
-  };
-  const sized = new ResizeObserver(() => {
-    if (laidOut()) dispatch("layout");
-  });
-  sized.observe(page);
+  // A page that grew under the reader and did not move them is noted at once (`wentUp`), so it does not
+  // excuse the next scroll.
+  const sized = new ResizeObserver(() => dispatch("scroll"));
+  sized.observe(document.documentElement);
   signal.addEventListener("abort", () => sized.disconnect(), { once: true });
   const options = { passive: true, signal };
-  addEventListener("scroll", () => dispatch(laidOut() ? "layout" : "scroll"), options);
+  addEventListener("scroll", () => dispatch("scroll"), options);
   addEventListener(
     "resize",
     () => {
