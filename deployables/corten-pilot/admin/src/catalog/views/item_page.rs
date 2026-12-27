@@ -30,7 +30,9 @@ use super::{
 };
 use crate::{
     catalog::{
-        api::{ContentChoice, ContentLine, Field, ItemDetail, ItemRow, Naming, Readiness, Reference, ReferenceRow, SelectedOption},
+        api::{
+            ContentChoice, ContentLine, Field, ItemDetail, ItemRow, Naming, Readiness, Reference, ReferenceRow, SelectedOption,
+        },
         display_templates::url as templates,
         form::{
             ContentLineInput, FallbackInput, FieldValueInput, IdInput, ListInput, MetadataInput, PublishInput, ReferenceInput,
