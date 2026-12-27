@@ -497,7 +497,7 @@ function rolloutValues(enabled, nginxEnabled, analysisPath) {
 
 // The contexts the API's native host answers, each with the other contexts whose databases it reads
 // (`reads` in the context's crate). Taking one out hands it back to the TypeScript API.
-export const nativeApiContexts = { notifications: [] };
+export const nativeApiContexts = { collections: ["catalog"], discovery: [], notifications: [], settlement: [] };
 
 /** The TypeScript API's settings the native host needs too, by name. */
 function nativeApiSettings(contexts) {
