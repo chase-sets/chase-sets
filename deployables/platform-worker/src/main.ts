@@ -619,6 +619,13 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // served by the same host on its own socket, binding the context it works on.
   // A job that refuses at boot stays on TypeScript.
   ...(nativeJobs.length > 0 ? { jobs: nativeJobs } : {}),
+  // Default off. When native, the same host also reads every context its projections use
+  // once a second, through this worker's own query pools, and caught-up groups rest on it.
+  // A development stack has no pooler; there the host reads over its verified URLs. A check
+  // that refuses at boot leaves every group polled as without it.
+  ...(config.nativeIdleCheck === "native"
+    ? { idle: config.discoveryLocalHost ? config.discoveryCategoryHostUrls : config.contextDatabaseUrls }
+    : {}),
   // The marketplace indexing decision this worker's TypeScript market and feed
   // row projections would apply; the host of each group that reads it is given
   // it and attests it.
@@ -703,6 +710,7 @@ const sharedGroupDispatches = (discoveryCategory.state === "native" ? config.nat
   },
 );
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
+const nativeIdleCheck = discoveryCategory.state === "native" ? discoveryCategory.idleCheck : undefined;
 // Each native dispatcher takes every TypeScript path to its own group.
 const nativeDispatches = [
   discoveryCategoryDispatch,
@@ -866,6 +874,7 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
   return {
     onPass: (step: "completed" | "failed") => recordProjectionPass(runnerName, step),
     onStatus: recordProjectionStatus,
+    idle: nativeIdleCheck,
     recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
@@ -1298,6 +1307,10 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
           : { mode: "off", ...(nativeJobs.some((job) => job.name === name) ? { fallback: true } : {}) },
       ]),
     ),
+    // Selected but refused at boot: caught-up groups are polled as with the check off.
+    nativeIdleCheck: nativeIdleCheck
+      ? { mode: "native" }
+      : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
@@ -1458,6 +1471,7 @@ startGracefulHttpServer({
           }
         }),
       ]);
+      await nativeIdleCheck?.stop();
       if (discoveryCategoryHost) {
         // Covers the host's own drain; the pod's termination grace must cover the whole drain sequence.
         const stopped = await runWithRuntimeLifecycleTimeout(

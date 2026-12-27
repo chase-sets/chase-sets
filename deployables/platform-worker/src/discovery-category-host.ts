@@ -59,6 +59,7 @@ import {
   sharedGroupMemberCascadeBudget,
   isNativeSharedGroupName,
   NATIVE_SHARED_GROUPS,
+  projectionContexts,
   sharedGroupIndexingVariable,
   sharedGroupAppends,
   sharedGroupAppliesInline,
@@ -72,7 +73,7 @@ import {
   type NativeSharedGroupName,
 } from "./native-shared-groups";
 import type { ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isTransactionPooledDatabaseUrl, type PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   createLeaseHeldByOtherProbe,
   createProjectionLeaseProbe,
@@ -84,10 +85,13 @@ import {
   createCategoryProjectionSocket,
   createGroupProjectionDispatch,
   createGroupProjectionSocket,
+  createIdleSocket,
   createJobSocket,
   createProjectionDispatch,
+  createProjectionIdleCheck,
   createProjectionSocket,
   createProjectionGroupRunnerName,
+  idleHostFingerprint,
   jobHostFingerprint,
   ProjectionRequestNotRunError,
   type CategoryHostDatabase,
@@ -95,10 +99,12 @@ import {
   type GroupHostSetting,
   type GroupProjectionPort,
   type HostDatabases,
+  type HostPool,
   type HostProjection,
   type HostSetting,
   type ProjectionBinding,
   type ProjectionDispatch,
+  type ProjectionIdleCheck,
   type ProjectionPort,
   type ProjectionReply,
   type RecoveryRequest,
@@ -358,6 +364,7 @@ const DEPLOYED_BUILD = /^src-[0-9a-f]{40}$/u;
 // What the host's fingerprint admits for a database or role name. A DigitalOcean
 // transaction pool URL names its pool ("catalog-runtime"), never the database.
 const IDENTIFIER = /^(?!pg_)[a-z0-9_]{1,63}$/u;
+const POOL = /^[a-z0-9_-]{1,63}$/u;
 const SCHEMA = "public";
 // The host drains an admitted pass (75 s envelope) before it exits on SIGTERM.
 const STOP_GRACE_MS = 85_000;
@@ -418,8 +425,7 @@ function refused(): never {
 
 type HostTarget = Readonly<{ url: string; database: CategoryHostDatabase }>;
 
-/** The identity the host will verify for one context URL, derived without exposing it. */
-export function categoryHostTarget(url: string | undefined): HostTarget {
+function databaseUrl(url: string | undefined) {
   // The host receives the raw string, so refuse what URL parsing would silently trim.
   if (!url || !/^[\x21-\x7e]+$/u.test(url)) refused();
   let parsed: URL;
@@ -429,6 +435,12 @@ export function categoryHostTarget(url: string | undefined): HostTarget {
     refused();
   }
   if (!["postgres:", "postgresql:"].includes(parsed.protocol) || !parsed.password) refused();
+  return { url, parsed, server: `${parsed.hostname}:${parsed.port || "5432"}` };
+}
+
+/** The identity the host will verify for one context URL, derived without exposing it. */
+export function categoryHostTarget(configured: string | undefined): HostTarget {
+  const { url, parsed, server } = databaseUrl(configured);
   let role: string;
   let database: string;
   try {
@@ -440,7 +452,7 @@ export function categoryHostTarget(url: string | undefined): HostTarget {
   if (!IDENTIFIER.test(role) || !IDENTIFIER.test(database)) refused();
   return {
     url,
-    database: { database, schema: SCHEMA, role, server: `${parsed.hostname}:${parsed.port || "5432"}` },
+    database: { database, schema: SCHEMA, role, server },
   };
 }
 
@@ -534,6 +546,51 @@ export function categoryHostTargets(
   return targets;
 }
 
+/** How the host's idle check reaches each context it reads: the URL, and what the host attests of it. */
+export type HostPools = Readonly<Record<string, Readonly<{ url: string; pool: HostPool }>>>;
+
+/**
+ * The idle check's bindings: every context the host's projections read or write, as
+ * the role of its passes, through its transaction pool. A staging or production worker
+ * is refused a direct URL, whose session would stand outside the connection budget;
+ * elsewhere there may be no pooler. Refused here is whatever the host would stop at.
+ */
+export function categoryHostPools(
+  urls: DiscoveryCategoryHostUrls,
+  targets: HostTargets,
+  picker = false,
+  shared: readonly NativeSharedGroupName[] = [],
+  inherited: Readonly<Record<string, string | undefined>> = {},
+): HostPools {
+  const pooled = ["staging", "production"].includes(inherited.DEPLOYMENT_ENVIRONMENT ?? "");
+  const pools = Object.fromEntries(
+    projectionContexts(picker, sharedGroups(shared)).map((context) => {
+      const { url, parsed, server } = databaseUrl(previewHostUrl(urls[context], inherited));
+      const pool = parsed.pathname.slice(1);
+      if (!POOL.test(pool) || parsed.username !== targets[context]?.database.role) refused();
+      if (pooled && !isTransactionPooledDatabaseUrl(url)) refused();
+      return [context, { url, pool: { server, pool } }];
+    }),
+  );
+  // The host never starts with a line too long to attest, whatever its build id.
+  idleFingerprint("0".repeat(64), pools, targets);
+  return pools;
+}
+
+function idleFingerprint(build: string, pools: HostPools, targets: HostTargets) {
+  return idleHostFingerprint({
+    build,
+    pools: Object.fromEntries(Object.entries(pools).map(([context, { pool }]) => [context, pool])),
+    databases: hostDatabases(targets),
+  });
+}
+
+function hostDatabases(targets: HostTargets) {
+  return Object.freeze(
+    Object.fromEntries(Object.entries(targets).map(([context, bound]) => [context, bound!.database])),
+  ) as HostDatabases;
+}
+
 /**
  * Whether an append to this context's event store notifies the wake relay, as the
  * worker's own event stores decide it. A reaction's or a job's host appends by the same rule.
@@ -552,7 +609,8 @@ export type CommitWakes = (contextName: string) => boolean;
  * go, how one that sends notifications sends email, what the operator set about asking
  * Catalog's providers for the job that does, what allows one to delete evidence files and
  * the bucket they are in, the application at eBay and the keyring of one that works with
- * sellers' eBay accounts, its bindings and the CA selectors, nothing else.
+ * sellers' eBay accounts, the idle check's socket and pooled bindings, its bindings and the
+ * CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -573,6 +631,7 @@ export function categoryHostEnvironment(
   googleMerchant?: NativeGoogleMerchant,
   evidence?: NativeEvidence,
   ebay?: NativeEbay,
+  idle?: Readonly<{ socket: string; pools: HostPools }>,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
   if (search) {
@@ -681,6 +740,11 @@ export function categoryHostEnvironment(
     env[`DISCOVERY_CATEGORY_${name}_DATABASE`] = target.database.database;
     env[`DISCOVERY_CATEGORY_${name}_SCHEMA`] = target.database.schema;
   }
+  if (idle) {
+    env.DISCOVERY_IDLE_SOCKET = idle.socket;
+    for (const [context, { url }] of Object.entries(idle.pools))
+      env[`DISCOVERY_CATEGORY_${contextEnvironmentToken(context)}_POOLED_URL`] = url;
+  }
   return env;
 }
 
@@ -738,6 +802,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   evidence?: NativeEvidence;
   /** The worker's application at eBay and its keyring, as far as it has them; required when a selected job uses them. */
   ebay?: NativeEbay;
+  /** Also serve the idle check, which reads the projections' contexts through these pooled URLs. */
+  idle?: DiscoveryCategoryHostUrls;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
   local?: DiscoveryLocalHost;
   /** The platform a development stack's host runs on; the worker's own unless a test substitutes it. */
@@ -752,6 +818,7 @@ type SocketNames = Readonly<{
   shared: Readonly<Partial<Record<NativeSharedGroupName, string>>>;
   /** Each selected scheduled job's socket, by job. */
   jobs: Readonly<Partial<Record<NativeJobName, string>>>;
+  idleSocket: string;
 }>;
 
 /** Fresh random pipe names: any local user can list pipes, so a name is never reused. */
@@ -763,6 +830,7 @@ function pipeNames(shared: readonly NativeSharedGroupName[], jobs: readonly Nati
     pickerSocket: `\\\\.\\pipe\\chase-sets-picker-${suffix}`,
     shared: Object.fromEntries(shared.map((name) => [name, `\\\\.\\pipe\\chase-sets-group-${name}-${suffix}`])),
     jobs: Object.fromEntries(jobs.map(({ name }, i) => [name, `\\\\.\\pipe\\chase-sets-job-${i}-${suffix}`])),
+    idleSocket: `\\\\.\\pipe\\chase-sets-idle-${suffix}`,
   };
 }
 
@@ -791,6 +859,7 @@ async function hostEndpoints(
     // limited to about 104 bytes. Prefixed, so none takes a dedicated service's name.
     shared: Object.fromEntries(shared.map((name, i) => [name, join(directory, `group-${i}.sock`)])),
     jobs: Object.fromEntries(jobs.map(({ name }, i) => [name, join(directory, `job-${i}.sock`)])),
+    idleSocket: join(directory, "idle.sock"),
   };
   return { directory, names, pipes: false };
 }
@@ -814,7 +883,9 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const picking = options.picker === true;
   const shared = sharedGroups(options.shared);
   const jobs = scheduledJobs(options.jobs);
-  const targets = categoryHostTargets(options.urls, picking, shared, options.environment ?? process.env, jobs);
+  const inherited = options.environment ?? process.env;
+  const targets = categoryHostTargets(options.urls, picking, shared, inherited, jobs);
+  const pools = options.idle && categoryHostPools(options.idle, targets, picking, shared, inherited);
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
@@ -842,6 +913,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
     sharedGroupReadsIndexing(name) ? (indexing ? "indexing=on" : "indexing=off") : undefined;
   const build = options.local ? LOCAL_HOST_BUILD : await readDeployedCategoryHostBuild(options.buildFile);
+  const idleAttests = pools && idleFingerprint(build, pools, targets);
   const binary = options.local?.binary ?? options.binary ?? DISCOVERY_CATEGORY_HOST_BINARY;
   const launch = options.spawnProcess ?? spawn;
   const endpoints = await hostEndpoints(options, shared, jobs);
@@ -871,6 +943,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       googleMerchant,
       evidence,
       ebay,
+      pools ? { socket: names.idleSocket, pools } : undefined,
     );
   // Every socket this host binds, in its bind order.
   const sockets = () => [
@@ -879,6 +952,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     ...(picking ? [names.pickerSocket] : []),
     ...shared.map((name) => names.shared[name]!),
     ...jobs.map(({ name }) => names.jobs[name]!),
+    ...(pools ? [names.idleSocket] : []),
   ];
   // The host binds all of its sockets or none, so it is ready only once every one exists.
   const bound = async () => {
@@ -1055,10 +1129,18 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
         ]),
       ),
     ) as Readonly<Partial<Record<NativeJobName, Readonly<{ socket: string; intervalMs: number }>>>>,
+    /** The idle check's socket and what it attests, when selected. */
+    idle:
+      idleAttests === undefined
+        ? undefined
+        : {
+            get socket() {
+              return names.idleSocket;
+            },
+            fingerprint: idleAttests,
+          },
     /** Every database the host binds, by context. */
-    databases: Object.freeze(
-      Object.fromEntries(Object.entries(targets).map(([context, bound]) => [context, bound!.database])),
-    ) as HostDatabases,
+    databases: hostDatabases(targets),
     /** Resolves once the host has bound its sockets, or false at the deadline. */
     async waitForSocket(timeoutMs: number) {
       const deadline = Date.now() + timeoutMs;
@@ -1470,6 +1552,8 @@ export type DiscoveryCategoryNative =
        * case its TypeScript runner keeps the job.
        */
       jobRunners: Readonly<Partial<Record<NativeJobName, WorkerRunner>>>;
+      /** The host's idle check: absent when not selected, or when it refused at boot. */
+      idleCheck?: ProjectionIdleCheck;
     }>;
 
 /**
@@ -1988,6 +2072,17 @@ async function attestSharedGroup(
   }
 }
 
+/** Logs what the idle check stops or resumes reading. The groups there are polled as without it. */
+function reportIdleCheck(logger: HostLogger, contexts: readonly string[] | undefined) {
+  if (contexts?.length === 0)
+    logger.info("Native idle check reads every context again.", { type: "native-idle-check.read" });
+  else
+    logger.warn("Native idle check left contexts unread; their caught-up groups are polled without it.", {
+      type: "native-idle-check.unread",
+      contexts: contexts ?? "all",
+    });
+}
+
 /**
  * Starts the native host and its dispatcher when selected. When the host cannot
  * start or verify its bindings, or the live projection groups refuse the
@@ -2049,6 +2144,11 @@ export async function startDiscoveryCategoryNative(
     evidence?: NativeEvidence;
     /** This worker's application at eBay and its keyring, as far as it has them, for the host of a job that uses them. */
     ebay?: NativeEbay;
+    /**
+     * Also let caught-up groups rest on the host's idle check, which reads their contexts
+     * through these pooled URLs.
+     */
+    idle?: DiscoveryCategoryHostUrls;
     /** Whether this worker's own order commands accept the zero-tax quote, for a group whose runner knows only that one. */
     zeroTaxOrders?: boolean;
     /** A development stack's own host and CA; absent for every deployed worker. */
@@ -2205,9 +2305,33 @@ export async function startDiscoveryCategoryNative(
     }
     jobs = keptJobs;
   }
+  // Without the idle check every group is polled as it is with the check off. A
+  // development stack that asked for it fails instead (below).
+  let idle = input.idle;
+  const refuseIdle = (reason: "binding" | "contract" | "unanswered") =>
+    input.logger.error("Native idle check refused at boot; caught-up groups are polled without it.", {
+      type: "native-idle-check.boot_refused",
+      reason,
+    });
+  if (idle && !input.local) {
+    const inherited = input.launch?.environment ?? process.env;
+    try {
+      categoryHostPools(
+        idle,
+        categoryHostTargets(input.urls, picker, shared, inherited, jobs),
+        picker,
+        shared,
+        inherited,
+      );
+    } catch {
+      idle = undefined;
+      refuseIdle("binding");
+    }
+  }
   let host: DiscoveryCategoryHost | undefined;
   // Log the stage, never an error message: some can echo a configured URL.
-  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" | NativeSharedGroupName | NativeJobName = "host";
+  let stage: "host" | "dispatcher" | "ready" | "search" | "picker" | "idle" | NativeSharedGroupName | NativeJobName =
+    "host";
   try {
     const launch = {
       ...input.launch,
@@ -2225,6 +2349,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.email ? { email: input.email } : {}),
       ...(input.evidence ? { evidence: input.evidence } : {}),
       ...(input.ebay ? { ebay: input.ebay } : {}),
+      ...(idle ? { idle } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
     host = await startDiscoveryCategoryHost({
@@ -2354,6 +2479,21 @@ export async function startDiscoveryCategoryNative(
       if (input.local) throw new Error("Native job attestation refused.");
       refuseJob(name, "dispatcher", attested === undefined ? "unanswered" : "contract");
     }
+    let idleCheck: ProjectionIdleCheck | undefined;
+    if (host.idle) {
+      stage = "idle";
+      const served = host.idle;
+      const port = createIdleSocket(() => served.socket);
+      const attested = await attestSharedGroup(port, attestDeadline, attestTiming);
+      if (attested === served.fingerprint)
+        idleCheck = createProjectionIdleCheck({
+          port,
+          fingerprint: served.fingerprint,
+          onUnread: (contexts) => reportIdleCheck(input.logger, contexts),
+        });
+      else if (input.local) throw new Error("Native idle check attestation refused.");
+      else refuseIdle(attested === undefined ? "unanswered" : "contract");
+    }
     return {
       state: "native",
       host,
@@ -2362,6 +2502,7 @@ export async function startDiscoveryCategoryNative(
       ...(pickerDispatch ? { pickerDispatch } : {}),
       sharedDispatches: Object.freeze(sharedDispatches),
       jobRunners: Object.freeze(jobRunners),
+      ...(idleCheck ? { idleCheck } : {}),
     };
   } catch {
     const clean = host ? await host.stop() : true;
