@@ -521,22 +521,39 @@ async function expectMarketplaceSurface(label, origin) {
   await expectUcpEndpoints(origin);
 }
 
+// Signs in as the platform admin and returns the started session. The admin user can also belong to other
+// accounts, and sign-in then asks which one to use. Only platform bootstrap assigns the platform-admin role, so
+// that membership names the account to smoke. Naming it in a second sign-in, instead of completing the one-time
+// selection, keeps the request safe to retry.
+async function signInAsPlatformAdmin(label, origin, email, password) {
+  const signIn = async (accountId) => {
+    const response = await expectOk(`${label} password sign-in`, `${origin}/api/auth/password-sign-in`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, accountId }),
+    });
+    return response.json();
+  };
+  let authBody = await signIn();
+  if (authBody.type === "account-selection-required") {
+    const adminMemberships = (authBody.memberships ?? []).filter(({ roleKey }) => roleKey === "platform-admin");
+    if (adminMemberships.length !== 1) {
+      throw new Error(
+        `${label} sign-in asked for an account; ${adminMemberships.length} memberships are platform-admin, expected exactly 1.`,
+      );
+    }
+    authBody = await signIn(adminMemberships[0].accountId);
+  }
+  if (authBody.type !== "session-started" || !authBody.sessionToken) {
+    throw new Error(`${label} sign-in did not return a session token.`);
+  }
+  return authBody;
+}
+
 // Signs in on the marketplace host and opens the account page with that session, so a signed-in marketplace
 // page is smoked on whichever app serves the host.
 async function expectMarketplaceSignedInPage(marketplaceOrigin, email, password) {
-  const authResponse = await expectOk(
-    "marketplace password sign-in",
-    `${marketplaceOrigin}/api/auth/password-sign-in`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    },
-  );
-  const authBody = await authResponse.json();
-  if (authBody.type !== "session-started" || !authBody.sessionToken) {
-    throw new Error("Marketplace sign-in did not return a session token.");
-  }
+  const authBody = await signInAsPlatformAdmin("marketplace", marketplaceOrigin, email, password);
   const response = await expectOk("marketplace signed-in page /account", `${marketplaceOrigin}/account`, {
     headers: { Authorization: `Bearer ${authBody.sessionToken}` },
   });
@@ -752,15 +769,7 @@ async function main() {
   }
 
   if (adminEmail && adminPassword) {
-    const authResponse = await expectOk("admin password sign-in", `${adminUrl}/api/auth/password-sign-in`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
-    });
-    const authBody = await authResponse.json();
-    if (authBody.type !== "session-started" || !authBody.sessionToken) {
-      throw new Error("Admin sign-in did not return a session token.");
-    }
+    const authBody = await signInAsPlatformAdmin("admin", adminUrl, adminEmail, adminPassword);
     const authenticatedMcpAccountId = nativeMcpAccountId || authBody.session?.account_id || null;
     if (requireNativeMcp && authenticatedMcpAccountId) {
       await expectNativeMcpInventoryRead({

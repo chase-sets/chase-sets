@@ -196,6 +196,56 @@ describe("release health summary", () => {
     );
   });
 
+  describe("rollback workload images", () => {
+    const platformDigest = `sha256:${"6".repeat(64)}`;
+    const pilotDigest = `sha256:${"7".repeat(64)}`;
+    const registry = "registry.digitalocean.com/chase-sets";
+    const workload = (component, image) => ({
+      kind: "Deployment",
+      name: `chase-sets-${component}`,
+      component,
+      images: [{ container: component, containerType: "application", image: `${registry}/${image}` }],
+    });
+    const errorsFor = (rollbackWorkloadIdentities) =>
+      buildReleaseHealthRecord({
+        ...minimalReleaseHealthInput(),
+        recoveryMode: "rollback",
+        recoveryReference: "ROLLBACK-1",
+        recoveryTargetCommit: "c".repeat(40),
+        rollbackSourceRevision: 228,
+        rollbackResultingRevision: 231,
+        rollbackObservedTag: "c".repeat(40),
+        rollbackObservedDigest: platformDigest,
+        rollbackWorkloadIdentities,
+      }).errors;
+    const platformApi = workload("platform-api", `chase-sets-platform@${platformDigest}`);
+
+    it("accepts a Corten app that runs its own pinned image", () => {
+      const tag = "c".repeat(40);
+      expect(
+        errorsFor([workload("admin-corten", `chase-sets-corten-admin:${tag}@${pilotDigest}`), platformApi]),
+      ).toEqual([]);
+    });
+
+    it("rejects a platform workload on another platform image", () => {
+      expect(errorsFor([platformApi, workload("platform-worker", `chase-sets-platform:old@${pilotDigest}`)])).toEqual([
+        "rollbackWorkloadIdentities[1].images[0] does not match rollbackObservedDigest.",
+      ]);
+    });
+
+    it("rejects workloads when none runs the observed platform image", () => {
+      expect(errorsFor([workload("platform-api", `chase-sets-platform@${pilotDigest}`)])).toEqual([
+        "rollbackWorkloadIdentities[0].images[0] does not match rollbackObservedDigest.",
+      ]);
+    });
+
+    it("rejects an image that is not pinned by digest", () => {
+      expect(errorsFor([platformApi, workload("admin-corten", "chase-sets-corten-admin:latest")])).toEqual([
+        "rollbackWorkloadIdentities[1].images[0] must be pinned by a sha256 digest.",
+      ]);
+    });
+  });
+
   it("builds a production release health record", () => {
     const result = buildReleaseHealthRecord({
       releaseCommit: "a".repeat(40),
