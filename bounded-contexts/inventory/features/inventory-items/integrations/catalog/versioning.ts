@@ -6,10 +6,11 @@ import {
   normalizeProductSelection,
   productSelectionEntriesToRecord,
   recordToProductSelectionEntries,
+  resolveProductSelection,
   toProductSelectionFields,
   type ProductSelectionField,
 } from "@chase-sets/product-selection";
-import { assert } from "../../../../support/runtime-support/common";
+import { InventoryDomainError } from "../../../../support/runtime-support/common";
 
 export type InventorySelectedOptionEntry = Readonly<{
   dimensionId: string;
@@ -118,70 +119,16 @@ export function createInventoryProductDescriptor(
     selection: readonly InventorySelectedOptionEntry[];
   }>,
 ): InventoryProductDescriptor {
-  const catalogItemId = input.catalogItemId.trim();
-  assert(catalogItemId.length > 0, "Catalog item id is required.");
-
-  const selection = validateSelectedOptions(input.productSchema, input.selection);
-  if (!input.productSchema || input.productSchema.dimensions.length === 0) {
-    return {
-      productId: `${catalogItemId}::` as ProductKey,
-      selection: [],
-    };
+  const product = resolveProductSelection({
+    catalogItemId: input.catalogItemId,
+    schema: input.productSchema,
+    selection: input.selection,
+  });
+  if (product.problem !== null) {
+    throw new InventoryDomainError(product.problem);
   }
 
-  const selections = selectionEntriesToRecord(selection);
-
-  return {
-    productId: `${catalogItemId}::${input.productSchema.canonicalDimensionOrder
-      .map((entry) => `${entry.dimensionId}:${selections[entry.dimensionId] ?? "-"}`)
-      .join("|")}` as ProductKey,
-    selection: recordToSelectionEntries(input.productSchema, selections),
-  };
-}
-
-export function validateSelectedOptions(
-  schema: InventoryProductSchema | null,
-  selection: readonly InventorySelectedOptionEntry[],
-): InventorySelectedOptionEntry[] {
-  if (!schema || schema.dimensions.length === 0) {
-    assert(selection.length === 0, "Selected options are not allowed for this catalog item.");
-    return [];
-  }
-
-  const selections = selectionEntriesToRecord(selection);
-  const seenDimensionIds = new Set<string>();
-
-  for (const entry of selection) {
-    assert(!seenDimensionIds.has(entry.dimensionId), "Selected options may include each dimension at most once.");
-    seenDimensionIds.add(entry.dimensionId);
-  }
-
-  for (const dimension of getOrderedDimensions(schema)) {
-    const active = isDimensionActive(dimension, selections);
-    const selectedOptionId = selections[dimension.dimensionId];
-
-    if (!active) {
-      assert(selectedOptionId === undefined, "Selected options cannot include inactive dimensions.");
-      continue;
-    }
-
-    if (selectedOptionId === undefined) {
-      assert(!dimension.required, `Selected options must include ${dimension.dimensionName}.`);
-      continue;
-    }
-
-    assert(
-      dimension.allowedOptions.some((option) => option.optionId === selectedOptionId),
-      `Selected options must use an allowed option for ${dimension.dimensionName}.`,
-    );
-  }
-
-  assert(
-    selection.every((entry) => schema.dimensions.some((dimension) => dimension.dimensionId === entry.dimensionId)),
-    "Selected options cannot include unknown dimensions.",
-  );
-
-  return recordToSelectionEntries(schema, selections);
+  return { productId: product.productId as ProductKey, selection: product.selection };
 }
 
 export function summarizeSelectedOptions(
