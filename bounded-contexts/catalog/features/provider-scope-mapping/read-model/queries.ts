@@ -201,6 +201,32 @@ export async function listProviderScopeMappingsByScopeRecord(
   return result.rows;
 }
 
+/** Other scopes with a live mapping to the same provider set, so accepting one more would import that set twice. */
+export async function listOtherScopesMappedToProviderSet(
+  db: PgQueryable,
+  input: Readonly<{
+    providerKey: string;
+    unitKey: string;
+    providerSet: string | null;
+    languageCode: string | null;
+    excludingScopeRecordIds: readonly string[];
+  }>,
+): Promise<readonly string[]> {
+  const result = await db.query<{ scope_record_id: string }>(
+    `SELECT DISTINCT scope_record_id
+     FROM catalog_provider_scope_mappings
+     WHERE provider_key = $1
+       AND unit_key = $2
+       AND COALESCE(set_id, set_name, series_id) = $3
+       AND language_coordinates->>'languageCode' IS NOT DISTINCT FROM $4
+       AND review_status IN ('proposed', 'accepted', 'auto-accepted')
+       AND scope_record_id <> ALL($5::text[])
+     ORDER BY scope_record_id ASC`,
+    [input.providerKey, input.unitKey, input.providerSet, input.languageCode, input.excludingScopeRecordIds],
+  );
+  return result.rows.map((row) => row.scope_record_id);
+}
+
 export async function getProviderScopeMapping(
   db: PgQueryable,
   mappingId: string,

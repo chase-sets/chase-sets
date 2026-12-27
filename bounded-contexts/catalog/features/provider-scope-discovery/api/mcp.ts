@@ -2,7 +2,12 @@ import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth"
 import type { McpToolHandler } from "@chase-sets/platform-runtime/mcp";
 import type { ResolvedActor } from "@chase-sets/auth-context";
 import type { ProviderScopeDiscoveryServices } from "./runtime";
-import { scopeObservationListParams, scopeRecordProposalListParams } from "./route";
+import {
+  parseScopeCreationItems,
+  scopeCreationResponse,
+  scopeObservationListParams,
+  scopeRecordProposalListParams,
+} from "./route";
 
 export type ProviderScopeDiscoveryMcpHandlers = Readonly<{ toolHandlers: Readonly<Record<string, McpToolHandler>> }>;
 
@@ -61,6 +66,18 @@ export function createProviderScopeDiscoveryMcpHandlers(
     const items = await services.listCanonicalScopeRecordProposals(scopeRecordProposalListParams(args));
     return { items, total: items.length, count: items.length };
   };
+  const createScopes: McpToolHandler = async ({ actor, arguments: args }) => {
+    const scoped = operator(actor, "catalog.manage");
+    const items = parseScopeCreationItems(args.proposals);
+    if (!items) throw new Error("scope_record_proposal_create_invalid_request");
+    const result = await services.createScopesFromProposals({
+      items,
+      actor: `user:${scoped.userId}`,
+      context: createActorEventStoreContext(scoped),
+    });
+    if (!result.ok) throw new Error(result.refusal.code);
+    return scopeCreationResponse(result.items);
+  };
   return {
     toolHandlers: {
       "catalog.list-provider-refresh-schedules": listRefreshSchedules,
@@ -69,6 +86,7 @@ export function createProviderScopeDiscoveryMcpHandlers(
       "catalog.resume-provider-refresh": setPaused(false),
       "catalog.list-scope-observations": listScopeObservations,
       "catalog.list-scope-record-proposals": listProposals,
+      "catalog.create-scopes-from-proposals": createScopes,
     },
   };
 }

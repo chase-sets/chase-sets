@@ -1,6 +1,7 @@
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { RowLeaseLostError, RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
 import type { TcgplayerSetNameObservationRecorder } from "../../operator-session/api/set-name-observations";
 import { tcgplayerExtensionSealedProductUnitKeys } from "../../source-observations/api/providers/tcgplayer/adapter";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -31,6 +32,12 @@ import {
   type CanonicalScopeRecordProposalAcceptRequest,
   type CanonicalScopeRecordProposalAcceptResult,
 } from "./proposal-acceptance";
+import {
+  createScopesFromProposals,
+  withScopeCreationLease,
+  type ScopeCreationItem,
+  type ScopeCreationOutcome,
+} from "./proposal-bulk-creation";
 import {
   getProviderRefreshCadence,
   PROVIDER_REFRESH_CADENCE_CONFIG,
@@ -151,7 +158,17 @@ export type ProviderScopeDiscoveryServices = Readonly<{
     actor: string;
     context: EventStoreContext;
   }) => Promise<CanonicalScopeRecordProposalAcceptResult>;
+  createScopesFromProposals: (input: {
+    items: readonly ScopeCreationItem[];
+    actor: string;
+    context: EventStoreContext;
+  }) => Promise<Readonly<{ ok: true; items: readonly ScopeCreationOutcome[] }> | typeof scopeCreationBusy>;
 }>;
+
+const scopeCreationBusy = {
+  ok: false,
+  refusal: { status: 409, code: "scope_record_proposal_creation_busy", details: {} },
+} as const satisfies CanonicalScopeRecordProposalAcceptResult;
 
 const SCHEDULED_ACTOR = "system:scheduled-provider-scope-refresh";
 const MAX_OPTION_PAGES_PER_TARGET = 25;
@@ -164,6 +181,19 @@ export function createProviderScopeDiscoveryRuntime(
   cadenceConfig: readonly ProviderRefreshCadenceConfig[] = PROVIDER_REFRESH_CADENCE_CONFIG,
 ): ProviderScopeDiscoveryServices {
   const db = deps.db;
+  const acceptancePorts = {
+    referenceRecordCommandHandler: ports.referenceRecordCommandHandler,
+    providerScopeMappingCommandHandler: ports.providerScopeMappingCommandHandler,
+  };
+
+  async function answerWhenBusy<T>(work: () => Promise<T>): Promise<T | typeof scopeCreationBusy> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof RowLeaseWaitTimeoutError || error instanceof RowLeaseLostError) return scopeCreationBusy;
+      throw error;
+    }
+  }
 
   /**
    * An observation is proposed only when it is new or changed, so it is written in the transaction
@@ -538,14 +568,21 @@ export function createProviderScopeDiscoveryRuntime(
     listScopeObservations: (input = {}) => listProviderScopeObservations(db, input),
     listCanonicalScopeRecordProposals: (input = {}) => listCanonicalScopeRecordProposals(db, input),
     acceptCanonicalScopeRecordProposal: (input) =>
-      acceptCanonicalScopeRecordProposal(
-        deps,
-        {
-          referenceRecordCommandHandler: ports.referenceRecordCommandHandler,
-          providerScopeMappingCommandHandler: ports.providerScopeMappingCommandHandler,
-        },
-        input,
-      ),
+      input.request.mode === "create"
+        ? answerWhenBusy(() =>
+            withScopeCreationLease(db, (lease) =>
+              acceptCanonicalScopeRecordProposal(deps, acceptancePorts, {
+                ...input,
+                confirmCreationLease: lease.confirm,
+              }),
+            ),
+          )
+        : acceptCanonicalScopeRecordProposal(deps, acceptancePorts, input),
+    createScopesFromProposals: (input) =>
+      answerWhenBusy(async () => ({
+        ok: true as const,
+        items: await createScopesFromProposals(deps, acceptancePorts, input),
+      })),
   };
 }
 

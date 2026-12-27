@@ -149,6 +149,7 @@ describe("Provider Scope Mapping MCP handlers", () => {
       runProviderRefreshNow: vi.fn().mockResolvedValue({ status: "succeeded" }),
       listScopeObservations: vi.fn().mockResolvedValue([]),
       listCanonicalScopeRecordProposals: vi.fn().mockResolvedValue([]),
+      createScopesFromProposals: vi.fn(),
     };
     const dh = createProviderScopeDiscoveryMcpHandlers(discovery as never).toolHandlers;
     await expect(
@@ -171,6 +172,28 @@ describe("Provider Scope Mapping MCP handlers", () => {
     await expect(
       dh["catalog.resume-provider-refresh"]!({ actor: operator, arguments: { providerKey: "p" } } as never),
     ).rejects.toThrow("provider_refresh_schedule_not_found");
+    const create = dh["catalog.create-scopes-from-proposals"]!;
+    await expect(create({ actor: operator, arguments: { proposals: [] } } as never)).rejects.toThrow(
+      "scope_record_proposal_create_invalid_request",
+    );
+    const refusal = { code: "scope_record_proposal_not_found", details: { proposalId: "a" } };
+    discovery.createScopesFromProposals.mockResolvedValueOnce({
+      ok: true,
+      items: [{ proposalId: "a", name: null, outcome: "refused", refusal }],
+    });
+    await expect(
+      create({ actor: operator, arguments: { proposals: [{ proposalId: "a" }] } } as never),
+    ).resolves.toMatchObject({
+      items: [{ proposalId: "a", outcome: "refused", error: { ...refusal, message: expect.any(String) } }],
+      counts: { refused: 1, created: 0 },
+    });
+    discovery.createScopesFromProposals.mockResolvedValueOnce({
+      ok: false,
+      refusal: { status: 409, code: "scope_record_proposal_creation_busy", details: {} },
+    });
+    await expect(create({ actor: operator, arguments: { proposals: [{ proposalId: "a" }] } } as never)).rejects.toThrow(
+      "scope_record_proposal_creation_busy",
+    );
     const registry = { listScopeRecords: vi.fn().mockResolvedValue({ items: [], total: 0 }), getScopeRecord: vi.fn() };
     const rh = createScopeRegistryMcpHandlers(registry as never).toolHandlers;
     await expect(rh["catalog.list-scope-records"]!({ actor: operator, arguments: {} } as never)).resolves.toEqual({
