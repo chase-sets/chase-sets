@@ -119,7 +119,7 @@
     "contents_changed": "Product Contents changed since this page was loaded, so nothing was saved. Here they are now: check them and try again.",
     "reference_release": "Unlink and release",
     "reference_released": "Reference unlinked and released",
-    "reference_release_hint": "Unlink takes a reference off this item, but imports still count it as this item's. If it belongs to another item, use Unlink and release, so the next import can give it to that item."
+    "reference_release_hint": "Unlink takes a reference off this item, but imports still count it as this item's. If it belongs to another item, use Unlink and release, so the next import can give it to that item. If you already used Unlink, link it here again first."
   },
   "scope": {
     "refused": "The Catalog API refused the change.",

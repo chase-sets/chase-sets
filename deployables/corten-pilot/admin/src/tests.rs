@@ -4732,6 +4732,13 @@ async fn a_reference_is_unlinked_and_released_in_one_write() {
         assert!(after.contains("Reference unlinked and released"), "{after}");
     }
 
+    // Someone who may only read the catalog releases nothing.
+    for kind in ["catalog-item-references", "product-references"] {
+        let at = format!("{base}/{kind}/release");
+        let (status, _, _) = pilot.send(post_as("catalog-reader", &at, "provider_key=tcgplayer&external_key=p%2F1", true)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{at}");
+    }
+
     // A form that names no reference sends nothing.
     let at = format!("{base}/product-references/release");
     let (status, _, _) = pilot.send(post(&at, "provider_key=tcgplayer&external_key=", true)).await;

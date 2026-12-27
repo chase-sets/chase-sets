@@ -29,7 +29,7 @@ const DETACH_REFUSALS: ReadonlyMap<string, string> = new Map([
   ],
   [
     "promotion-target-detach-execution-incomplete",
-    "An import has not finished writing this Catalog Item, so nothing was released. Let it finish, then try again.",
+    "An import started writing this Catalog Item and did not finish, so nothing was released. Run that import again, then try again.",
   ],
 ]);
 
