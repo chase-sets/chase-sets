@@ -85,11 +85,6 @@
 .facts {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
-  background-image: radial-gradient(
-    ellipse at 95% 0%,
-    color-mix(in srgb, var(--color-primary) 13%, transparent),
-    transparent 65%
-  );
 }
 .facts div:not(.quantity) {
   grid-column: 1 / -1;

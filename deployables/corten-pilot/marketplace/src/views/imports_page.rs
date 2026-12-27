@@ -159,7 +159,6 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     <h1 class={PageTitle {}}>{t.page_inventory_import()}</h1>
                     if detail.is_none() {
                         <p class={Muted}>{t.page_upload_review_and_commit_csv()}</p>
-                        <img class={Sorter} src={req.asset(crate::app::Static::SORTER_SVG)} width="520" height="340" alt="">
                     }
                 </div>
                 <nav class={Actions} aria-label={t.page_inventory_import()}>
@@ -437,7 +436,7 @@ fn UploadForm<'a>(t: ImportsMsg, p: Pilot, screen: &'a ImportsScreen) -> impl Re
     let u = &screen.upload;
     html! {
         <section
-            class={(Section, Surface { elevation: Elevation::Editorial })}
+            class={(Section, UploadPanel, Surface { elevation: Elevation::Elevated })}
             aria-labelledby="import-upload-title"
             data-surface-role="imports-upload"
         >
@@ -805,7 +804,7 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, batch: 
                 }
                 if resolve {
                     <a
-                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Sm }}
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                         href={resolve_href(&batch.batch_id, offset, Some(&row.row_id))}
                         aria-label={fix}
                     >

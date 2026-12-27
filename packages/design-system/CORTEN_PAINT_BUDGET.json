@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button. notices: rules that fill a page's own box with a status color; use platform::callout::Callout. headings: rules that set words in the headings' face at a size of their own; use platform::heading.",
+  "description": "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button. notices: rules that fill a page's own box with a status color; use platform::callout::Callout. headings: rules that set words in the headings' face at a size of their own; use platform::heading. washes: rules that mix a page's own gradient; use platform::surface.",
   "files": {
     "deployables/corten-pilot/platform/src/ui/appearance_sheet.css": 1,
     "deployables/corten-pilot/platform/src/ui/card.css": 1,
@@ -44,11 +44,21 @@
     "deployables/corten-pilot/marketplace/src/views/item_detail.css": 1,
     "deployables/corten-pilot/marketplace/src/views/market_nav.css": 1,
     "deployables/corten-pilot/marketplace/src/views/order_page.css": 1,
-    "deployables/corten-pilot/marketplace/src/views/search_page.css": 3,
+    "deployables/corten-pilot/marketplace/src/views/search_page.css": 1,
     "deployables/corten-pilot/marketplace/src/views/seller_listing_page.css": 1,
     "deployables/corten-pilot/marketplace/src/views/shipment_page.css": 1,
     "deployables/corten-pilot/public/src/views/home_page.css": 9,
     "deployables/corten-pilot/public/src/views/market_page.css": 1,
     "deployables/corten-pilot/public/static/style.css": 1
+  },
+  "washes": {
+    "deployables/corten-pilot/admin/src/operations/views/attention_page.css": 2,
+    "deployables/corten-pilot/admin/static/style.css": 1,
+    "deployables/corten-pilot/marketplace/src/views/bulk_cart_sheet.css": 1,
+    "deployables/corten-pilot/marketplace/src/views/listing_evidence.css": 1,
+    "deployables/corten-pilot/marketplace/src/views/market_nav.css": 1,
+    "deployables/corten-pilot/marketplace/src/views/search_page.css": 1,
+    "deployables/corten-pilot/marketplace/static/style.css": 1,
+    "deployables/corten-pilot/public/src/views/home_page.css": 13
   }
 }

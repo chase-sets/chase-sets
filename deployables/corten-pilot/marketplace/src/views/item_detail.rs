@@ -8,15 +8,16 @@ use corten::prelude::*;
 use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, gesture};
 use platform::{
-    buttons::{ghost, outline, primary},
+    buttons::{outline, primary},
     callout::Callout,
     chart::{self, Chart, TimeSeries},
-    heading::{PageTitle, PartTitle},
+    heading::{PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, StatValue},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
+        chip::Chip,
         missing_picture::MissingPicture,
         segmented::{SegmentedLinks, SegmentedWidth},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -25,6 +26,7 @@ use platform::{
 use serde_json::{Value, json};
 
 use super::{
+    item_tile::{ItemShelf, ItemTile, TileArt, TileBody, TileNote, TileStage, TileTitle},
     on_marketplace,
     product_options::options_text,
     save_dialog::{SaveDialog, SaveToListId},
@@ -564,7 +566,6 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
     let price = price.unwrap_or_else(|| {
         MoneyDisplay::Fallback(nothing_open(screen).unwrap_or_else(|| t.view_market_price_unavailable()).to_owned())
     });
-    let kind = |market: Market| if screen.market == market { primary() } else { ghost() };
     html! {
         <div class={Dock} id="item-dock">
             <nav class={(DockBar, Motion { effect: Effect::Controls })} aria-label={t.page_choose_market_intent()}>
@@ -572,7 +573,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                     <p class={DockPrice}>{&price}</p>
                     <div class={DockActions}>
                         <a
-                            class={kind(Market::Buy)}
+                            class={Chip {}}
                             aria-current={(screen.market == Market::Buy).then_some("page")}
                             href={&to_rail(Market::Buy)}
                             on:click={track(Market::Buy)}
@@ -580,7 +581,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                             {t.page_buy_2()}
                         </a>
                         <a
-                            class={kind(Market::Sell)}
+                            class={Chip {}}
                             aria-current={(screen.market == Market::Sell).then_some("page")}
                             href={&to_rail(Market::Sell)}
                             on:click={track(Market::Sell)}
@@ -588,7 +589,7 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
                             {t.route_sell_2()}
                         </a>
                         <a
-                            class={kind(Market::Watch)}
+                            class={Chip {}}
                             aria-current={(screen.market == Market::Watch).then_some("page")}
                             href={&to_rail(Market::Watch)}
                             on:click={track(Market::Watch)}
@@ -641,65 +642,37 @@ fn Gallery<'a>(shots: &'a [Shot]) -> impl Render {
     }
 }
 
-/// Marketplace's similar items (`ItemDetailSimilarItems`): a card for each, one column, two from
-/// 64rem. Each card is the search result's `ListingCard` without its parts that do nothing here:
-/// its Save button has no action in marketplace, and the card back drawn behind a picture is
-/// decoration. Below the market book, so each picture is `loading="lazy"`.
+/// Items like this one, a shelf of the tiles Browse draws. Below the market book, so each picture is
+/// `loading="lazy"`.
 #[component(css = ItemDetail)]
 fn Similar<'a>(t: ItemMsg, items: &'a [SimilarItem]) -> impl Render {
     html! {
         <section class={SimilarSection} aria-labelledby="similar-items">
             <h2 class={PartTitle {}} id="similar-items">{t.similar_title()}</h2>
-            <ul class={SimilarGrid}>
+            <ul class={ItemShelf {}}>
                 for item in items {
-                    <SimilarCard t={t} item={item} />
+                    <Alike t={t} item={item} />
                 }
             </ul>
         </section>
     }
 }
 
-/// A similar item's card: its picture (`similar_image`), its title and subtitle, and View item,
-/// which names the card it is in.
 #[component(css = ItemDetail)]
-fn SimilarCard<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
+fn Alike<'a>(t: ItemMsg, item: &'a SimilarItem) -> impl Render {
     let slug = if item.slug.is_empty() { item.catalog_item_id.as_str() } else { item.slug.as_str() };
-    let href = url::Item { slug, state: Address::default(), after: Default::default() }.href();
-    let alt = match item.subtitle.as_deref().filter(|s| !s.is_empty()) {
-        Some(subtitle) => t
-            .identity_title_and_subtitle(crate::text::item_msg::IdentityTitleAndSubtitle { title: &item.title, subtitle })
-            .to_string(),
-        None => t.identity_title(&item.title).to_string(),
-    };
-    let title_id = format!("similar-{}", item.catalog_item_id);
+    let href = url::Item { slug, state: Address::default(), after: Default::default() };
     let image = similar_image(item);
     html! {
-        <li class={SimilarCard}>
-            <div class={SimilarMedia}>
-                match &image {
-                    Some(image) => {
-                        <img
-                            src={&image.src}
-                            srcset={image.srcset.as_deref()}
-                            sizes={image.srcset.as_ref().filter(|s| s.ends_with('w')).map(|_| "(min-width: 768px) 164px, 124px")}
-                            width={image.width}
-                            height={image.height}
-                            loading="lazy"
-                            decoding="async"
-                            alt={&alt}
-                        >
-                    }
-                    None => { <MissingPicture caption={None} /> }
-                }
-            </div>
-            <div class={SimilarText}>
-                <h3 class={SimilarTitle} id={&title_id}>{&item.title}</h3>
+        <li class={ItemTile {}}>
+            <a class={TileStage {}} href={&href} tabindex="-1" aria-hidden="true" on:click={analytics::similarItem()}>
+                <TileArt image={image.as_ref()} missing={t.page_image_coming_soon()} priority={false} />
+            </a>
+            <div class={TileBody {}}>
+                <h3 class={(SubTitle {}, TileTitle {})}><a href={&href} on:click={analytics::similarItem()}>{&item.title}</a></h3>
                 if let Some(subtitle) = item.subtitle.as_deref().filter(|s| !s.is_empty()) {
-                    <p class={SimilarSubtitle}>{subtitle}</p>
+                    <p class={TileNote {}}>{subtitle}</p>
                 }
-                <a class={outline()} href={&href} aria-describedby={&title_id} on:click={analytics::similarItem()}>
-                    {t.similar_view_item()}
-                </a>
             </div>
         </li>
     }
@@ -2562,7 +2535,7 @@ fn Row<'a, W: Render>(
             <p class={Cell}>
                 <a
                     id={(ItemChoiceId, "-row-", format!("{}-{}", select_id.0, select_id.1))}
-                    class={(SelectLink, selected.then_some(On))}
+                    class={Chip {}}
                     data-keep-place
                     href={select}
                     aria-current={selected.then_some("true")}

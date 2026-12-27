@@ -52,7 +52,9 @@ fold open when somebody has to act on what is inside, such as a refused form. Do
 that is empty or a single value: say it in plain view. Keep the button that adds to a list outside
 the list's fold.
 
-Aim for one filled primary action on a page. Red is for the button that does what cannot be undone,
+Aim for one filled primary action on a page: the first thing the person should do there. The same
+action on every row of a list is `outline`, a search or filter button beside a list is `outline`, and
+a link that only opens the row is `ghost`. Red is for the button that does what cannot be undone,
 whether it confirms a question or acts at once. A control that only opens that question is not red,
 and neither is one that takes a row off a list it can be put back on. In Corten,
 `check:corten-paint-drift` refuses a red link or summary, and a red button that opens a dialog.
@@ -69,8 +71,10 @@ The `spotlight` role is a dark foil field in both color modes. Its background, c
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute
 page-local hex values for this role. In Corten its element also carries `data-theme="dark"`, so a
 card, field, or banner inside it reads the dark palette; `check:corten-paint-drift` fails without it.
-Work screens (payment, pricing, imports) do not use a spotlight. The step a person acts on there is
-`elevated`, and a running or reviewed operation is `process`.
+Work screens (payment, pricing, imports) use neither a spotlight nor an editorial surface, no artwork
+and no gradient of their own. The step a person acts on there is `elevated`, and a running or reviewed
+operation is `process`. `check:corten-paint-drift` names the few pages that may tell a story, and
+counts the gradients pages still mix themselves.
 
 A role with a border insets its contents: Corten's `editorial`, `spotlight`, and `process` bring their
 own padding, which a screen may replace but not remove. Put a form or a status straight on the surface
@@ -106,6 +110,12 @@ instead of in a second bordered card. A section that only groups its own cards o
 
 - Marketplace product imagery comes from promoted Catalog Product Asset Sets on the configured
   first-party asset origin. Render the source unchanged with `object-fit: contain`.
+- An item offered beside others is one tile everywhere: its picture on a plain stage, its title, what
+  tells it apart, then its price. In Corten that is `ItemTile`, in an `ItemShelf` or an `ItemGrid`.
+  The stage has one color for every item. A tint that changes from tile to tile says something about
+  the item that is not true.
+- The title is a tile's link. A second "View item" under it says nothing new. Search results
+  also carry actions; those are `outline` or `ghost`, since every result has them.
 - Marketing examples may use only approved, credited, same-origin media. Keep publisher credits
   and the independent-marketplace notice with the image; never imply endorsement.
 - Never hard-code provider URLs, copy seller photos into marketing assets, or use a stale face as
