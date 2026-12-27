@@ -34,12 +34,15 @@ import {
 import { buildWalletAdjustmentProjectionHandlers } from "../read-model/wallet-adjustment-projection";
 import {
   getWalletAdjustmentForAccount,
+  listWalletAdjustmentsByLedgerEntry,
   type SettlementWalletAdjustmentAccountDetailRow,
 } from "../read-model/wallet-adjustment-queries";
 import {
+  debitAdjustmentEntriesSince,
   decideWallet,
   evolveWallet,
   initialWalletState,
+  planOutsidePrepaidRefunds,
   prepaidFundingLedgerEntryId,
   walletSpendableBalanceAmount,
   type ChargeSpendHoldCommand,
@@ -48,6 +51,7 @@ import {
   type PrepaidRefundNonExecutionEvidence,
   type CreditPrepaidFundingCommand,
   type CreditSellerCaptureCommand,
+  type OutsidePrepaidRefundRefusalReason,
   type RecordPrepaidDisputeLostCommand,
   type ReleasePrepaidRefundCommand,
   type ReservePrepaidRefundCommand,
@@ -57,6 +61,7 @@ import {
   type WalletEvent,
   type RetireSpendHoldCommand,
   type SetSpendHoldExpiryCommand,
+  type SettleOutsidePrepaidRefundsCommand,
   type WalletSpendHoldPlacedEvent,
   type WalletSpendHoldReleaseReason,
   type WalletState,
@@ -163,6 +168,24 @@ export type WalletPrepaidBalanceDetail = Readonly<{
   disputes: readonly WalletPrepaidDispute[];
   refundExceptions: readonly WalletPrepaidRefundException[];
 }>;
+
+/** A debit an operator posted by hand. `adjustmentId` is null while its page has not caught up. */
+export type OutsidePrepaidRefundAdjustment = Readonly<{
+  adjustmentId: string | null;
+  ledgerEntryId: string;
+  amount: string;
+  postedAt: string;
+}>;
+
+export type OutsidePrepaidRefundSettlementResult =
+  | Readonly<{ outcome: "settled" }>
+  | Readonly<{ outcome: "not-settled" }>
+  | Readonly<{
+      outcome: "refused";
+      reason: OutsidePrepaidRefundRefusalReason;
+      /** With `adjustment-review-required`: the debits to reverse, or to name as being about something else. */
+      adjustments: readonly OutsidePrepaidRefundAdjustment[];
+    }>;
 
 type PrepaidRefundParams = Readonly<{
   accountId: AccountId;
@@ -360,6 +383,24 @@ export type WalletServices = Readonly<{
   ) => Promise<
     Readonly<{ outcome: "credited" }> | Readonly<{ outcome: "exception"; reason: WalletPrepaidRefundExceptionReason }>
   >;
+  /**
+   * Takes refunds made at the processor and not by Payments off their lot, and releases the refused
+   * refund they kept on hold, all in one commit. `settled` also answers a repeat, which changes
+   * nothing. It refuses, changing nothing, when the lot cannot cover them, when the reservation is
+   * no longer held, or when a debit Wallet Adjustment posted since the funding is neither reversed
+   * nor named in `unrelatedAdjustmentIds`: that debit may already stand for the same refund. With
+   * `confirmOnly` it writes nothing and only says whether the wallet already shows the settlement.
+   */
+  settleOutsidePrepaidRefunds: (
+    params: Omit<SettleOutsidePrepaidRefundsCommand, "type" | "settledAt" | "reviewedAdjustmentEntryIds"> &
+      Readonly<{
+        accountId: AccountId;
+        unrelatedAdjustmentIds: readonly string[];
+        confirmOnly: boolean;
+        settledAt?: string;
+      }>,
+    context: EventStoreContext,
+  ) => Promise<OutsidePrepaidRefundSettlementResult>;
   /** Records a lost card dispute once. Its amount and fee are taken back as soon as nothing reserved earlier depends on the lot. */
   recordPrepaidDisputeLost: (
     params: Omit<RecordPrepaidDisputeLostCommand, "type"> & Readonly<{ accountId: AccountId }>,
@@ -589,6 +630,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       | CommitPrepaidRefundCommand
       | ReleasePrepaidRefundCommand
       | CreditPrepaidRefundFailureCommand
+      | SettleOutsidePrepaidRefundsCommand
       | RecordPrepaidDisputeLostCommand,
     context: EventStoreContext,
   ) {
@@ -1015,6 +1057,69 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       if (decision.outcome === "credited") return { outcome: "credited" };
       if (decision.outcome === "exception") return decision;
       throw new SettlementDomainError("Refund failure credit has no durable acknowledgement.");
+    },
+    async settleOutsidePrepaidRefunds(
+      { accountId, unrelatedAdjustmentIds, confirmOnly, settledAt, ...settlement },
+      context,
+    ) {
+      requirePrepaidBalance();
+      const asked: SettleOutsidePrepaidRefundsCommand = {
+        ...settlement,
+        type: "SettleOutsidePrepaidRefunds",
+        settledAt: settledAt ?? new Date().toISOString(),
+        reviewedAdjustmentEntryIds: [],
+      };
+      const { state: before } = await repository.load(`settlement.wallet-${accountId}`);
+      const standing = planOutsidePrepaidRefunds(before, asked);
+      if (standing.outcome === "settled") return standing;
+      if (confirmOnly) return { outcome: "not-settled" };
+      if (standing.outcome === "refused" && standing.reason !== "adjustment-review-required") {
+        return { ...standing, adjustments: [] };
+      }
+      // The wallet stream says which debits there are; the pages only say what each one is. A page
+      // that has not caught up leaves its debit in question.
+      const lot = before.prepaidLots.find((candidate) => candidate.fundingId === settlement.fundingId);
+      const debits = lot ? debitAdjustmentEntriesSince(before, lot.capturedAt) : [];
+      const pages =
+        debits.length > 0
+          ? await listWalletAdjustmentsByLedgerEntry(
+              deps.db,
+              debits.map((entry) => entry.ledgerEntryId),
+            )
+          : [];
+      const reviewed = debits.map((entry) => {
+        const page = pages.find((candidate) => candidate.posted_ledger_entry_id === entry.ledgerEntryId);
+        return {
+          entry,
+          adjustmentId: page?.adjustment_id ?? null,
+          clear:
+            page !== undefined &&
+            (page.status === "reversed" ||
+              page.reversal_of_adjustment_id !== null ||
+              unrelatedAdjustmentIds.includes(page.adjustment_id)),
+        };
+      });
+      const open = reviewed.filter((debit) => !debit.clear);
+      if (open.length > 0) {
+        return {
+          outcome: "refused",
+          reason: "adjustment-review-required",
+          adjustments: open.map(({ entry, adjustmentId }) => ({
+            adjustmentId,
+            ledgerEntryId: entry.ledgerEntryId,
+            amount: entry.amount,
+            postedAt: entry.postedAt,
+          })),
+        };
+      }
+      // A debit posted between that read and this commit is not among the reviewed ones, so the
+      // wallet refuses.
+      const settle = { ...asked, reviewedAdjustmentEntryIds: reviewed.map(({ entry }) => entry.ledgerEntryId) };
+      const { state } = await commitPrepaidChange(accountId, settle, context);
+      const plan = planOutsidePrepaidRefunds(state, settle);
+      if (plan.outcome === "settled") return plan;
+      if (plan.outcome === "refused") return { ...plan, adjustments: [] };
+      throw new SettlementDomainError("Outside refund settlement has no durable acknowledgement.");
     },
     async recordPrepaidDisputeLost({ accountId, ...dispute }, context) {
       requirePrepaidBalance();

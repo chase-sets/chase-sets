@@ -48,6 +48,7 @@ import {
 import {
   parsePrepaidRefundReservation,
   unavailablePrepaidRefundAuthority,
+  type PrepaidOutsideRefundAnswer,
   type PrepaidRefundAuthority,
   type PrepaidRefundNonExecution,
   type PrepaidRefundReservation,
@@ -59,7 +60,9 @@ import {
   isDefiniteRefundRejection,
   refundObservationConflict,
   refundRejectionCode,
+  type WalletFundingOutsideSettlement,
   type WalletFundingRefundObservation,
+  type WalletFundingRefundOperation,
 } from "../domain/refund-operation";
 
 export interface WalletFundingEligibilityResolver {
@@ -451,6 +454,39 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       );
     }
     return (await stateFor(fundingId)).refunds[refundId];
+  }
+  /** Asks Settlement to settle recorded outside refunds, or with `confirmOnly` whether it already did. */
+  async function askOutsideSettlement(
+    operation: WalletFundingRefundOperation,
+    settlement: WalletFundingOutsideSettlement,
+    ask: Readonly<{ unrelatedAdjustmentIds: readonly string[]; confirmOnly: boolean }>,
+  ): Promise<PrepaidOutsideRefundAnswer> {
+    fundingRule(
+      operation.reservationId && operation.rejection?.providerRequestId,
+      "refund_outside_settlement_not_held",
+    );
+    let answer: PrepaidOutsideRefundAnswer | undefined;
+    try {
+      answer = await authority.settleOutside({
+        accountId: operation.accountId,
+        fundingId: operation.fundingId,
+        refundId: operation.refundId,
+        currencyCode: operation.currencyCode,
+        amount: operation.amount,
+        reservationId: operation.reservationId,
+        providerRequestId: operation.rejection.providerRequestId,
+        rejectionCode: refundRejectionCode(operation.rejection),
+        absenceEvidenceId: settlement.evidenceId,
+        outsideRefunds: settlement.refunds,
+        ...ask,
+      });
+    } catch {
+      answer = undefined;
+    }
+    // No answer says nothing about whether the balance changed. The request stays recorded, and
+    // asking again finds out first.
+    fundingRule(answer, "refund_outside_settlement_unconfirmed");
+    return answer;
   }
   /**
    * After a refused creation, asks the processor for every refund of the payment. Only a complete
@@ -1196,6 +1232,99 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         context,
       );
       return settle(input.fundingId, input.refundId, context);
+    },
+    /**
+     * Takes refunds of the payment that Payments did not make off the balance, and so ends the
+     * refused refund they kept on hold. The operator names every such refund. The processor's
+     * complete list is read again first, and the request is refused when the named refunds are not
+     * the whole difference between that list and what this funding knows. Settlement then does both
+     * in one commit, or refuses and changes nothing. Asked again once it is done, it answers with
+     * where the refund stands; asked again after an answer was lost, it first finds out whether the
+     * balance already shows it.
+     */
+    async settleOutsideRefunds(
+      input: Readonly<{
+        fundingId: WalletFundingId;
+        refundId: string;
+        processorRefundReferences: readonly string[];
+        unrelatedAdjustmentIds: readonly string[];
+        reason: string;
+        by: string;
+      }>,
+      context: EventStoreContext,
+    ): Promise<
+      | Readonly<{ outcome: "settled"; refund: WalletFundingRefundOperation }>
+      | Extract<PrepaidOutsideRefundAnswer, { outcome: "refused" }>
+    > {
+      const { fundingId, refundId } = input;
+      const record = async (outcome: "settled" | "refused") => {
+        await command(fundingId, { type: "RecordOutsideRefundSettlement", refundId, outcome, at: now() }, context);
+        return (await stateFor(fundingId)).refunds[refundId]!;
+      };
+      const state = await stateFor(fundingId);
+      const before = state.refunds[refundId];
+      fundingRule(before && state.processorPaymentReference, "refund_not_found");
+      const recorded = before.outsideSettlement;
+      if (recorded) {
+        const done =
+          recorded.settledAt !== null ||
+          (await askOutsideSettlement(before, recorded, { unrelatedAdjustmentIds: [], confirmOnly: true })).outcome ===
+            "settled";
+        if (done) {
+          const refund = await record("settled");
+          fundingRule(
+            input.processorRefundReferences.length === recorded.refunds.length &&
+              recorded.refunds.every((refund) =>
+                input.processorRefundReferences.includes(refund.processorRefundReference),
+              ),
+            "refund_outside_settlement_already_settled",
+          );
+          return { outcome: "settled", refund };
+        }
+      }
+      let lookup: ProcessorRefundLookup | undefined;
+      try {
+        lookup = await deps.processorGateway.retrieveWalletFundingRefund?.({
+          fundingId,
+          refundId,
+          processorPaymentReference: state.processorPaymentReference,
+          processorRefundReference: null,
+        });
+      } catch {
+        lookup = undefined;
+      }
+      // A list that holds the refused refund after all is not one this can settle: a recheck follows it.
+      fundingRule(lookup?.outcome !== "found", "refund_outside_settlement_not_held");
+      fundingRule(
+        lookup?.outcome === "absent" && lookup.evidenceId.trim(),
+        "refund_outside_settlement_list_unavailable",
+      );
+      await command(
+        fundingId,
+        {
+          type: "RequestOutsideRefundSettlement",
+          refundId,
+          processorRefundReferences: input.processorRefundReferences,
+          listedRefunds: lookup.refunds,
+          evidenceId: lookup.evidenceId,
+          by: input.by,
+          reason: input.reason,
+          at: now(),
+        },
+        context,
+      );
+      const requested = (await stateFor(fundingId)).refunds[refundId]!;
+      fundingRule(requested.outsideSettlement, "refund_outside_settlement_unconfirmed");
+      const answer = await askOutsideSettlement(requested, requested.outsideSettlement, {
+        unrelatedAdjustmentIds: input.unrelatedAdjustmentIds,
+        confirmOnly: false,
+      });
+      if (answer.outcome === "refused") {
+        await record("refused");
+        return answer;
+      }
+      fundingRule(answer.outcome === "settled", "refund_outside_settlement_unconfirmed");
+      return { outcome: "settled", refund: await record("settled") };
     },
   };
 }

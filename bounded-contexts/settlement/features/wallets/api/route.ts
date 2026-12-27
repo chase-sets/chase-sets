@@ -71,9 +71,21 @@ function requireWalletAccess(
 
 /** An operator's stated reason, bounded. Empty when the body gives none that can be kept. */
 async function operatorReason(request: { json(): Promise<unknown> }): Promise<string> {
-  const body = (await request.json().catch(() => ({}))) as { reason?: unknown } | null;
-  const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+  return boundedReason(await request.json().catch(() => null));
+}
+
+function boundedReason(body: unknown): string {
+  const stated = body && typeof body === "object" && "reason" in body ? body.reason : null;
+  const reason = typeof stated === "string" ? stated.trim() : "";
   return reason.length <= 500 ? reason : "";
+}
+
+/** A list of distinct ids from an operator's body, bounded. Null when it is not one; absent reads as none. */
+function operatorIds(value: unknown): readonly string[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 50) return null;
+  const ids = value.map((id) => (typeof id === "string" ? id.trim() : ""));
+  return ids.every((id) => id.length > 0 && id.length <= 200) && new Set(ids).size === ids.length ? ids : null;
 }
 
 function foreignRefund(refund: WalletFundingForeignRefundItem) {
@@ -86,14 +98,17 @@ function foreignRefund(refund: WalletFundingForeignRefundItem) {
 }
 
 /** Payments' refusals of an operator's request, as answers. Anything else is thrown on. */
-function fundingRefundRefusal(error: unknown): Readonly<{ body: object; status: 400 | 404 | 409 }> {
+function fundingRefundRefusal(error: unknown): Readonly<{ body: object; status: 400 | 404 | 409 | 503 }> {
   if (error instanceof TypedIdBoundaryDomainError) return { body: error.body, status: 400 };
   const code = error && typeof error === "object" && "code" in error ? error.code : null;
   if (code === "refund_not_found" || code === "refund_attention_not_found")
     return { body: { error: { code } }, status: 404 };
   if (code === "refund_recheck_reason_required" || code === "refund_attention_acknowledgement_invalid")
     return { body: { error: { code } }, status: 400 };
-  // The refund is not one a recheck applies to, or something else moved it on while this ran.
+  // Nobody could say what the payment or the balance holds. The same request can be sent again.
+  if (code === "refund_outside_settlement_list_unavailable" || code === "refund_outside_settlement_unconfirmed")
+    return { body: { error: { code } }, status: 503 };
+  // The refund is not one the action applies to, or something else moved it on while this ran.
   if (typeof code === "string" && code.startsWith("refund_")) return { body: { error: { code } }, status: 409 };
   throw error;
 }
@@ -347,6 +362,74 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
         foreign_refunds: (refund.otherRefunds?.foreignRefunds ?? []).map(foreignRefund),
         live_refund_total: refund.otherRefunds?.liveRefundTotal ?? null,
         recheck: refund.recheck ?? null,
+      });
+    } catch (error) {
+      const refusal = fundingRefundRefusal(error);
+      return c.json(refusal.body, refusal.status);
+    }
+  });
+
+  /**
+   * Takes refunds that were made at the processor and not by Payments off the account's added funds,
+   * and so ends the refused Wallet Funding Refund they kept on hold. The body names every such
+   * refund in `processor_refund_references` and gives a `reason`; `unrelated_adjustment_ids` names
+   * debit Wallet Adjustments since the funding that stand for something else. 409 with a code, and
+   * nothing changed, when the named refunds are not the whole difference the processor's list shows,
+   * when the added funds cannot cover them, or when a debit adjustment is neither reversed nor named;
+   * that answer lists the adjustments. 503 when the processor or the balance could not be read:
+   * the same request can be sent again, and repeating one that was done changes nothing.
+   */
+  app.post("/wallet/prepaid/funding-refunds/:fundingId/:refundId/settle-outside-refund", async (c) => {
+    const access = requireKeptFactOperator(c);
+    if (access.response) {
+      return access.response;
+    }
+    if (!fundingRefunds) return c.json({ error: { code: "wallet_funding_refunds_unavailable" } }, 503);
+    const body = (await c.req.json().catch(() => null)) as Readonly<Record<string, unknown>> | null;
+    const reason = boundedReason(body);
+    const processorRefundReferences = operatorIds(body?.processor_refund_references);
+    const unrelatedAdjustmentIds = operatorIds(body?.unrelated_adjustment_ids);
+    if (!reason || !processorRefundReferences?.length || !unrelatedAdjustmentIds) {
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    }
+    try {
+      const answer = await fundingRefunds.settleOutsideRefunds(
+        {
+          fundingId: parseTypedIdBoundary(c.req.param("fundingId"), "wfp", "fundingId"),
+          refundId: parseTypedIdBoundary(c.req.param("refundId"), "wfr", "refundId"),
+          processorRefundReferences,
+          unrelatedAdjustmentIds,
+          reason,
+          by: access.context.audit.performedByUserId,
+        },
+        access.context,
+      );
+      if (answer.outcome === "refused") {
+        return c.json(
+          {
+            error: { code: `outside_refund_${answer.reason.replaceAll("-", "_")}` },
+            adjustments: answer.adjustments.map((adjustment) => ({
+              adjustment_id: adjustment.adjustmentId,
+              ledger_entry_id: adjustment.ledgerEntryId,
+              amount: adjustment.amount,
+              posted_at: adjustment.postedAt,
+            })),
+          },
+          409,
+        );
+      }
+      const settlement = answer.refund.outsideSettlement;
+      return c.json({
+        refund_id: answer.refund.refundId,
+        status: answer.refund.status,
+        outside_refunds: (settlement?.refunds ?? []).map((refund) => ({
+          processor_refund_reference: refund.processorRefundReference,
+          amount: refund.amount,
+        })),
+        by: settlement?.by ?? null,
+        reason: settlement?.reason ?? null,
+        requested_at: settlement?.requestedAt ?? null,
+        settled_at: settlement?.settledAt ?? null,
       });
     } catch (error) {
       const refusal = fundingRefundRefusal(error);

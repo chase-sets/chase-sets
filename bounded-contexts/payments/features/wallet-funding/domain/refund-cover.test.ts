@@ -75,6 +75,26 @@ describe("what a complete list says of a payment's other refunds beside a refuse
     expect(cover([{ ...own("wfr_own", "1.00"), purpose: "order" }])).toMatchObject({ held: true });
   });
 
+  it("does not hold beside an outside refund that was taken off the balance, but counts it", () => {
+    const beside = (amount: string, listed: readonly WalletFundingListedRefund[]) =>
+      refusedCreationCover({
+        fundingId,
+        requestedAmount: "10.00",
+        currencyCode: "usd",
+        amount,
+        knownRefundIds: new Set(),
+        settledOutsideReferences: new Set(["re_settled"]),
+        listed,
+      });
+    const settled = foreign("re_settled", "4.00");
+    expect(beside("6.00", [settled])).toEqual({ held: false, foreignRefunds: [], liveRefundTotal: "4.00" });
+    expect(beside("6.01", [settled])).toMatchObject({ held: true });
+    expect(beside("1.00", [settled, foreign("re_new", "1.00")])).toMatchObject({
+      held: true,
+      foreignRefunds: [{ processorRefundReference: "re_new" }],
+    });
+  });
+
   it("holds when a live refund has no amount that can be read or is in another currency", () => {
     expect(cover([own("wfr_own", null)])).toEqual({ held: true, foreignRefunds: [], liveRefundTotal: null });
     expect(cover([{ ...own("wfr_own", "1.00"), currencyCode: "eur" }])).toMatchObject({

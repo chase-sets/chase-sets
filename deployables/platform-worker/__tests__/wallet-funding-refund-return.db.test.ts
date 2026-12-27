@@ -199,6 +199,43 @@ describe("wallet-funding-refund-return", () => {
       }
       delivered = events.length;
     }
+    /** Adds funds by card, captured and credited to the Wallet. Answers what the processor was asked for. */
+    async function fund(requestedAmount: string) {
+      const quoted = await payments.walletFunding.create(
+        { fundingId, accountId, requestedAmount, currencyCode: "usd", paymentMethodCategory: "card" },
+        context,
+      );
+      if (quoted.outcome !== "quoted") throw new Error(`expected a quote, got ${quoted.outcome}`);
+      const created = await payments.walletFunding.create(
+        {
+          fundingId,
+          accountId,
+          requestedAmount,
+          currencyCode: "usd",
+          paymentMethodCategory: "card",
+          quoteFingerprint: quoted.quote.quote_fingerprint,
+        },
+        context,
+      );
+      expect(created.outcome).toBe("created");
+      await payments.walletFunding.processWebhook(
+        {
+          eventId: "evt_synthetic_captured",
+          kind: "payment-captured",
+          processorName: "stripe",
+          processorPaymentKind: "payment-intent",
+          processorPaymentReference: paymentReference,
+          internalPaymentId: fundingId,
+          processorStatus: "succeeded",
+          failureCode: null,
+          failureMessage: null,
+          occurredAt: new Date().toISOString(),
+        },
+        context,
+      );
+      await deliver();
+      return quoted;
+    }
     let reports = 0;
     const report = (refundId: string, status: "succeeded" | "failed"): PaymentProcessorWebhookEvent => ({
       eventId: `evt_synthetic_${refundId}_${status}_${(reports += 1)}`,
@@ -254,6 +291,7 @@ describe("wallet-funding-refund-return", () => {
       settlement,
       fundingRefunds,
       deliver,
+      fund,
       reported,
       refund,
       wallet,
@@ -264,39 +302,7 @@ describe("wallet-funding-refund-return", () => {
 
   it("holds, releases and credits a funding refund once across Payments and Settlement", async () => {
     const h = compose();
-    const quoted = await h.payments.walletFunding.create(
-      { fundingId, accountId, requestedAmount: "10.00", currencyCode: "usd", paymentMethodCategory: "card" },
-      context,
-    );
-    if (quoted.outcome !== "quoted") throw new Error(`expected a quote, got ${quoted.outcome}`);
-    const created = await h.payments.walletFunding.create(
-      {
-        fundingId,
-        accountId,
-        requestedAmount: "10.00",
-        currencyCode: "usd",
-        paymentMethodCategory: "card",
-        quoteFingerprint: quoted.quote.quote_fingerprint,
-      },
-      context,
-    );
-    expect(created.outcome).toBe("created");
-    await h.payments.walletFunding.processWebhook(
-      {
-        eventId: "evt_synthetic_captured",
-        kind: "payment-captured",
-        processorName: "stripe",
-        processorPaymentKind: "payment-intent",
-        processorPaymentReference: paymentReference,
-        internalPaymentId: fundingId,
-        processorStatus: "succeeded",
-        failureCode: null,
-        failureMessage: null,
-        occurredAt: new Date().toISOString(),
-      },
-      context,
-    );
-    await h.deliver();
+    const quoted = await h.fund("10.00");
     const untouched = { exceptions: 0, released: 0, committed: 0, credited: 0 };
     expect(await h.wallet()).toEqual({ ...untouched, balance: "10.00", reservedForRefund: "0.00", reservations: {} });
 
@@ -484,5 +490,136 @@ describe("wallet-funding-refund-return", () => {
       failed: 0,
     });
     expect(await h.wallet()).toEqual(final);
+  }, 180_000);
+
+  it("settles a refund made outside Payments and the refused refund it held, once, across both", async () => {
+    const h = compose();
+    await h.fund("100.00");
+    const elsewhere = {
+      processorRefundReference: "re_synthetic_elsewhere",
+      amount: "30.00",
+      currencyCode: "usd",
+      status: "succeeded",
+      refundId: null,
+      paymentId: null,
+      purpose: null,
+    };
+    h.processor.script.refuseNext = true;
+    h.processor.script.foreign = [elsewhere];
+    expect(await h.refund("wfr_synthetic_refused", "80.00")).toMatchObject({
+      status: "unknown",
+      exception: "create-rejected-unknown-live-refund",
+    });
+    await h.deliver();
+    expect(await h.refundable()).toBe("20.00");
+
+    // An operator had already taken part of it off by hand, and something else too.
+    const adjusted = new Date().toISOString();
+    for (const [name, status] of [
+      ["partial", "posted"],
+      ["unrelated", "posted"],
+    ] as const) {
+      await h.settlement.wallets.postEntry(
+        {
+          accountId,
+          ledgerEntryId: `led_synthetic_${name}`,
+          kind: "adjustment",
+          direction: "debit",
+          amount: "10.00",
+          currencyCode: "usd",
+          fundsStatus: "available",
+          postedAt: adjusted,
+          allowNegativeBalance: true,
+        },
+        context,
+      );
+      await pools.settlement.query(
+        `INSERT INTO settlement_wallet_adjustment_pages (
+           adjustment_id, status, target_account_id, direction, amount, currency_code, reason_code,
+           requested_by, requested_at, posted_ledger_entry_id, posted_at, updated_at
+         ) VALUES ($1, $2, $3, 'debit', 10, 'usd', 'operational-correction', 'usr_synthetic', $4, $5, $4, $4)`,
+        [`wad_synthetic_${name}`, status, accountId, adjusted, `led_synthetic_${name}`],
+      );
+    }
+    const settle = (unrelatedAdjustmentIds: readonly string[] = [], references = ["re_synthetic_elsewhere"]) =>
+      h.fundingRefunds.settleOutsideRefunds(
+        {
+          fundingId,
+          refundId: "wfr_synthetic_refused",
+          processorRefundReferences: references,
+          unrelatedAdjustmentIds,
+          reason: "Refunded in the dashboard",
+          by: operator,
+        },
+        context,
+      );
+    const before = await h.wallet();
+    expect(await settle()).toMatchObject({
+      outcome: "refused",
+      reason: "adjustment-review-required",
+      adjustments: [
+        { adjustmentId: "wad_synthetic_partial", amount: "10.00" },
+        { adjustmentId: "wad_synthetic_unrelated", amount: "10.00" },
+      ],
+    });
+    await expect(settle([], ["re_synthetic_other"])).rejects.toMatchObject({
+      code: "refund_outside_settlement_list_differs",
+    });
+    expect(await h.wallet()).toEqual(before);
+
+    // The operator reverses the one posted for this refund and says the other is about something else.
+    await h.settlement.wallets.postEntry(
+      {
+        accountId,
+        ledgerEntryId: "led_synthetic_reversal",
+        kind: "adjustment",
+        direction: "credit",
+        amount: "10.00",
+        currencyCode: "usd",
+        fundsStatus: "available",
+        postedAt: adjusted,
+      },
+      context,
+    );
+    await pools.settlement.query(
+      "UPDATE settlement_wallet_adjustment_pages SET status = 'reversed' WHERE adjustment_id = 'wad_synthetic_partial'",
+    );
+    const settled = {
+      outcome: "settled",
+      refund: {
+        status: "released",
+        outsideSettlement: {
+          refunds: [{ processorRefundReference: "re_synthetic_elsewhere", amount: "30.00" }],
+          by: operator,
+          reason: "Refunded in the dashboard",
+        },
+      },
+    };
+    expect(await settle(["wad_synthetic_unrelated"])).toMatchObject(settled);
+    const after = {
+      balance: "70.00",
+      reservedForRefund: "0.00",
+      reservations: { wfr_synthetic_refused: "released", outside_re_synthetic_elsewhere: "committed" },
+      exceptions: 0,
+      released: 1,
+      committed: 1,
+      credited: 0,
+    };
+    expect(await h.wallet()).toEqual(after);
+
+    // Asked again, delivered again and looked at by a pass: nothing moves a second time.
+    expect(await settle()).toMatchObject(settled);
+    await h.deliver();
+    await h.deliver(true);
+    expect(await h.payments.walletFunding.reconcile(context)).toMatchObject({ checked: 0, operatorAttentionCount: 0 });
+    expect(await h.wallet()).toEqual(after);
+    expect(await h.fundingRefunds.listAttention({ includeAcknowledged: true })).toMatchObject({ total: 0, items: [] });
+
+    // The unrelated debit left 10.00 owed. Added funds cover it, and the rest can go back to the card.
+    expect(await h.refundable()).toBe("60.00");
+    expect(await h.refund("wfr_synthetic_rest", "60.00")).toMatchObject({ status: "committed" });
+    await h.deliver();
+    expect(await h.wallet()).toMatchObject({ balance: "10.00", committed: 2 });
+    expect((await h.settlement.wallets.loadWalletState(accountId)).availableBalanceAmount).toBe("-10.00");
   }, 180_000);
 });

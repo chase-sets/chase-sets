@@ -156,11 +156,12 @@ for a person in Payments: reports on record that contradict a refund's outcome, 
 creations held beside other refunds of the payment, with those refunds' ids, amounts, currencies
 and statuses. Payments owns them and the composition root binds the read; on a host without
 Payments, or when that read fails, the section is null, a status member says why, and Settlement's
-own items are still returned. Two operator actions go through Settlement to Payments: a recheck has
-a held refused creation's list read again, by the same rules as the scheduled pass, and an
-acknowledgement records who took a recorded matter on, when and why. Neither chooses an outcome
-or moves money. This section and these two actions are on the API only: the MCP attention read
-answers with Settlement's own members.
+own items are still returned. Three operator actions go through Settlement to Payments: a recheck
+has a held refused creation's list read again, by the same rules as the scheduled pass; an
+acknowledgement records who took a recorded matter on, when and why; and a settlement takes refunds
+made outside Payments off the lot and ends the refused refund they hold. Only the last moves money.
+This section and these actions are on the API only: the MCP attention read answers with
+Settlement's own members.
 
 Before Settlement credits a failed refund from its fact alone, it asks Payments whether a report
 that the refund was paid stands against the failure. With such a report on record the fact is
@@ -305,15 +306,22 @@ without a wait, and the pass goes on to other accounts.
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
 is on or off. Payments shows it to operators beside any refund creation the processor refuses for
 that payment, and keeps that creation's reservation while the other refund is live, because its
-money went to the card and was never taken off the lot. No command edits a lot. With no creation
-held, the operator posts a debit Wallet Adjustment for the refunded amount. It comes from available
-balance, so the account can show a negative balance, with payouts blocked, until earnings cover it.
-With a creation held, its reservation already keeps its own amount back, so the adjustment covers
-only the part of the outside refund above that amount. The refused creation stays held unless the
-processor fails the other refund, and the account cannot use what is set aside although part of it
-is owed to it. [#14116 Let an operator settle an outside refund that keeps a refused card refund on hold](https://github.com/chase-sets/chase-sets/issues/14116)
-adds the action that settles both. It must be released before the setting is turned on in
-production.
+money went to the card and was never taken off the lot.
+
+With a creation held, an operator settles it ([#14116 Let an operator settle an outside refund that keeps a refused card refund on hold](https://github.com/chase-sets/chase-sets/issues/14116)):
+the operator names every outside refund, Payments checks that they are the whole difference
+between the processor's complete list and its own record, and Settlement releases the refused
+refund's reservation and takes each outside refund off the lot, all in one Wallet write or not at
+all. It writes the events a released and a paid refund already write, so no reader of the Wallet
+stream changes. It refuses when the lot cannot cover the outside refunds, and while a debit Wallet
+Adjustment posted since the funding is neither reversed nor named as being about something else,
+because that debit may already stand for the same refund. Payments records the request before it
+asks, so an answer that was lost is found out instead of asked for twice.
+
+With no creation held there is nothing to end, and the operator posts a debit Wallet Adjustment for
+the refunded amount. It comes from available balance, so the account can show a negative balance,
+with payouts blocked, until earnings cover it. If a creation is refused and held later, the
+settlement asks for that adjustment to be reversed first.
 
 ### Turning it off again
 

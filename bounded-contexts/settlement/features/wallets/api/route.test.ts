@@ -422,6 +422,7 @@ describe("settlement wallet reads for Prepaid Balance", () => {
   const fundingPort = (members: Partial<WalletFundingRefundAttentionPort>): WalletFundingRefundAttentionPort => ({
     listAttention: vi.fn(),
     recheckRejectedRefund: vi.fn(),
+    settleOutsideRefunds: vi.fn(),
     acknowledgeAttention: vi.fn(),
     refundSettlementHold: vi.fn(),
     ...members,
@@ -645,6 +646,140 @@ describe("settlement wallet reads for Prepaid Balance", () => {
     });
   });
 
+  describe("settling the outside refunds that hold a refused Wallet Funding Refund", () => {
+    const fundingId = "wfp_01JZ0000000000000000000001";
+    const refundId = "wfr_01JZ0000000000000000000002";
+    const path = `/wallet/prepaid/funding-refunds/${fundingId}/${refundId}/settle-outside-refund`;
+    const post = (body: unknown) => ({
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    });
+    const port = (settleOutsideRefunds: WalletFundingRefundAttentionPort["settleOutsideRefunds"]) =>
+      fundingPort({ settleOutsideRefunds });
+    const request = { reason: "Refunded in the dashboard", processor_refund_references: ["re_outside"] };
+
+    it("passes on what the operator named and answers what was settled, by whom and why", async () => {
+      const settle = vi.fn(async () => ({
+        outcome: "settled" as const,
+        refund: {
+          refundId,
+          status: "released",
+          outsideSettlement: {
+            refunds: [{ processorRefundReference: "re_outside", amount: "30.00" }],
+            by: "usr_test",
+            reason: "Refunded in the dashboard",
+            requestedAt: "2026-12-03T03:00:00.000Z",
+            settledAt: "2026-12-03T03:00:01.000Z",
+          },
+        },
+      }));
+      const app = createApp({}, ["payouts.reconcile"], port(settle));
+
+      const response = await app.request(
+        path,
+        post({
+          reason: " Refunded in the dashboard ",
+          processor_refund_references: [" re_outside "],
+          unrelated_adjustment_ids: ["adj_1"],
+          by: "usr_other",
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(settle).toHaveBeenCalledWith(
+        {
+          fundingId,
+          refundId,
+          processorRefundReferences: ["re_outside"],
+          unrelatedAdjustmentIds: ["adj_1"],
+          reason: "Refunded in the dashboard",
+          by: "usr_test",
+        },
+        context,
+      );
+      await expect(response.json()).resolves.toEqual({
+        refund_id: refundId,
+        status: "released",
+        outside_refunds: [{ processor_refund_reference: "re_outside", amount: "30.00" }],
+        by: "usr_test",
+        reason: "Refunded in the dashboard",
+        requested_at: "2026-12-03T03:00:00.000Z",
+        settled_at: "2026-12-03T03:00:01.000Z",
+      });
+    });
+
+    it("needs a reason and the refunds by name, each once", async () => {
+      const settle = vi.fn();
+      const app = createApp({}, ["payouts.reconcile"], port(settle));
+      for (const body of [
+        { ...request, reason: " " },
+        { ...request, reason: "r".repeat(501) },
+        { reason: "r" },
+        { ...request, processor_refund_references: [] },
+        { ...request, processor_refund_references: "re_outside" },
+        { ...request, processor_refund_references: ["re_outside", "re_outside"] },
+        { ...request, processor_refund_references: ["re_outside", ""] },
+        { ...request, processor_refund_references: [1] },
+        { ...request, processor_refund_references: Array.from({ length: 51 }, (_, index) => `re_${index}`) },
+        { ...request, unrelated_adjustment_ids: "adj_1" },
+        null,
+        [],
+      ]) {
+        expect((await app.request(path, post(body))).status).toBe(400);
+      }
+      expect(
+        (await app.request("/wallet/prepaid/funding-refunds/usr_x/wfr_x/settle-outside-refund", post(request))).status,
+      ).toBe(400);
+      expect(settle).not.toHaveBeenCalled();
+    });
+
+    it("answers a refusal with its reason and the debits that need a look", async () => {
+      const settle = vi.fn(async () => ({
+        outcome: "refused" as const,
+        reason: "adjustment-review-required",
+        adjustments: [
+          { adjustmentId: "adj_1", ledgerEntryId: "led_1", amount: "5.00", postedAt: "2026-12-02T00:00:00.000Z" },
+        ],
+      }));
+      const response = await createApp({}, ["payouts.reconcile"], port(settle)).request(path, post(request));
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        error: { code: "outside_refund_adjustment_review_required" },
+        adjustments: [
+          { adjustment_id: "adj_1", ledger_entry_id: "led_1", amount: "5.00", posted_at: "2026-12-02T00:00:00.000Z" },
+        ],
+      });
+    });
+
+    it.each([
+      ["refund_not_found", 404],
+      ["refund_outside_settlement_list_differs", 409],
+      ["refund_outside_settlement_not_held", 409],
+      ["refund_outside_settlement_list_unavailable", 503],
+      ["refund_outside_settlement_unconfirmed", 503],
+      ["connection_lost", 500],
+    ])("answers %s with %i", async (code, status) => {
+      const settle = vi.fn(async () => {
+        throw Object.assign(new Error(code), { code });
+      });
+      const response = await createApp({}, ["payouts.reconcile"], port(settle)).request(path, post(request));
+      expect(response.status).toBe(status);
+      if (status !== 500) await expect(response.json()).resolves.toEqual({ error: { code } });
+    });
+
+    it("is kept from accounts, and says so on a host without Payments", async () => {
+      const settle = vi.fn();
+      const body = post(request);
+      expect((await createApp({}, ["payouts.view", "payouts.manage"], port(settle)).request(path, body)).status).toBe(
+        403,
+      );
+      expect((await createApp({}, null, port(settle)).request(path, body)).status).toBe(401);
+      expect((await createApp({}, ["payouts.reconcile"]).request(path, body)).status).toBe(503);
+      expect(settle).not.toHaveBeenCalled();
+    });
+  });
+
   describe("acknowledging a recorded Wallet Funding Refund matter", () => {
     const fundingId = "wfp_01JZ0000000000000000000001";
     const path = `/wallet/prepaid/funding-refund-attention/${fundingId}/2/acknowledge`;
@@ -733,6 +868,7 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       acknowledgement: { by: "usr_test", reason: "r", at: "2026-12-03T03:00:00.000Z" },
     }));
     const refundSettlementHold = vi.fn(async () => "contradicted" as const);
+    const settleOutsideRefunds = vi.fn(async () => ({ outcome: "refused", reason: "unavailable", adjustments: [] }));
     let services: unknown;
     const port = createMountedWalletFundingRefundAttentionPort(() => services);
 
@@ -743,13 +879,22 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       "Payments services are not composed on this host.",
     );
     services = {
-      walletFunding: { listRefundAttention, recheckRejectedRefund, acknowledgeRefundAttention, refundSettlementHold },
+      walletFunding: {
+        listRefundAttention,
+        recheckRejectedRefund,
+        settleOutsideRefunds,
+        acknowledgeRefundAttention,
+        refundSettlementHold,
+      },
     };
     await expect(port.listAttention({ limit: 5 })).resolves.toEqual(page);
     expect(listRefundAttention).toHaveBeenCalledWith({ limit: 5 });
     const input = { fundingId: "wfp_1", refundId: "wfr_1", reason: "r", by: "usr_test" };
     await port.recheckRejectedRefund(input, context);
     expect(recheckRejectedRefund).toHaveBeenCalledWith(input, context);
+    const settle = { ...input, processorRefundReferences: ["re_1"], unrelatedAdjustmentIds: [] };
+    await port.settleOutsideRefunds(settle, context);
+    expect(settleOutsideRefunds).toHaveBeenCalledWith(settle, context);
     const acknowledge = { fundingId: "wfp_1", index: 0, reason: "r", by: "usr_test" };
     await port.acknowledgeAttention(acknowledge, context);
     expect(acknowledgeRefundAttention).toHaveBeenCalledWith(acknowledge, context);

@@ -17,10 +17,12 @@ import {
   prepaidLotRemainingAmount,
   prepaidLotReservedAmount,
   prepaidLotUnreservedAmount,
+  prepaidRefundReservationId,
   prepaidSpendableAmount,
   subtractPrepaidPortions,
   sumPrepaidPortions,
   takePrepaidPortions,
+  type PrepaidRefundRefusalReason,
   type WalletPrepaidDispute,
   type WalletPrepaidLot,
   type WalletPrepaidPortion,
@@ -390,6 +392,33 @@ export type CreditPrepaidRefundFailureCommand = Readonly<{
   creditedAt: string;
 }>;
 
+/**
+ * Settles refunds of one funding that were made at the processor and not by Payments, and with them
+ * ends the reservation of the refused refund they kept on hold: each outside refund comes off the
+ * lot, and the reservation is released. All of it happens or none of it.
+ */
+export type SettleOutsidePrepaidRefundsCommand = Readonly<{
+  type: "SettleOutsidePrepaidRefunds";
+  fundingId: string;
+  currencyCode: CurrencyCode;
+  /** The refused refund's reservation, with the evidence that its creation made no refund. */
+  held: Readonly<{
+    reservationId: string;
+    refundId: string;
+    amount: string;
+    providerRequestId: string;
+    rejectionCode: string;
+    absenceEvidenceId: string;
+  }>;
+  outsideRefunds: readonly Readonly<{ processorRefundReference: string; amount: string }>[];
+  /**
+   * The debit Wallet Adjustments since the funding that are known not to stand for these refunds.
+   * One that is not named here refuses the settlement, so the same refund is never taken off twice.
+   */
+  reviewedAdjustmentEntryIds: readonly string[];
+  settledAt: string;
+}>;
+
 /** Records a card dispute the account lost, with the amounts the processor took back. */
 export type RecordPrepaidDisputeLostCommand = Readonly<{
   type: "RecordPrepaidDisputeLost";
@@ -418,6 +447,7 @@ export type WalletCommand =
   | CommitPrepaidRefundCommand
   | ReleasePrepaidRefundCommand
   | CreditPrepaidRefundFailureCommand
+  | SettleOutsidePrepaidRefundsCommand
   | RecordPrepaidDisputeLostCommand;
 
 export type WalletOpenedEvent = DomainEvent<
@@ -975,6 +1005,132 @@ function negativeBalanceTransitionEvents(
   }
 
   return [];
+}
+
+export type OutsidePrepaidRefundRefusalReason =
+  | PrepaidRefundRefusalReason
+  | "reservation-not-held"
+  | "adjustment-review-required";
+
+export type OutsidePrepaidRefundPlan =
+  | Readonly<{ outcome: "settled" }>
+  | Readonly<{ outcome: "apply"; events: readonly WalletEvent[] }>
+  | Readonly<{ outcome: "refused"; reason: OutsidePrepaidRefundRefusalReason }>;
+
+/** The refund id an outside refund is kept under. It can never be one of Payments' own refund ids. */
+export function outsidePrepaidRefundId(processorRefundReference: string): string {
+  return `outside_${processorRefundReference}`;
+}
+
+/**
+ * The debits an operator posted by hand since `capturedAt`, reversed ones and reversals included. A
+ * chargeback is an adjustment too, but it names its order and payment and no operator posted it.
+ */
+export function debitAdjustmentEntriesSince(state: WalletState, capturedAt: string): readonly WalletLedgerEntry[] {
+  return state.entries.filter(
+    (entry) =>
+      entry.kind === "adjustment" &&
+      entry.direction === "debit" &&
+      entry.orderId === null &&
+      entry.paymentId === null &&
+      Date.parse(entry.postedAt) >= Date.parse(capturedAt),
+  );
+}
+
+/**
+ * Decides an outside-refund settlement against the wallet's own state. `settled` means the wallet
+ * already shows all of it, so a repeat changes nothing. A refusal changes nothing either.
+ */
+export function planOutsidePrepaidRefunds(
+  state: WalletState,
+  command: SettleOutsidePrepaidRefundsCommand,
+): OutsidePrepaidRefundPlan {
+  const { fundingId, held } = command;
+  const refunds = command.outsideRefunds.map((refund) => {
+    const processorRefundReference = normalizeRequiredText(
+      refund.processorRefundReference,
+      "An outside refund must name the processor's refund.",
+    );
+    const refundId = outsidePrepaidRefundId(processorRefundReference);
+    const reservationId = prepaidRefundReservationId(fundingId, refundId);
+    return {
+      processorRefundReference,
+      refundId,
+      reservationId,
+      amount: normalizeMoneyAmount(refund.amount, { fieldName: "Outside refund amount" }),
+      recorded: state.prepaidRefundReservations.find((candidate) => candidate.reservationId === reservationId),
+    };
+  });
+  assert(
+    refunds.length > 0 && new Set(refunds.map((refund) => refund.refundId)).size === refunds.length,
+    "Settling outside refunds must name each of them once.",
+  );
+  const reservation = state.prepaidRefundReservations.find(
+    (candidate) => candidate.reservationId === held.reservationId,
+  );
+  if (
+    !reservation ||
+    reservation.fundingId !== fundingId ||
+    reservation.refundId !== held.refundId ||
+    compareMoney(reservation.amount, held.amount) !== 0
+  ) {
+    return { outcome: "refused", reason: "identity-conflict" };
+  }
+  const settled = refunds.every(
+    ({ recorded, amount, processorRefundReference }) =>
+      recorded &&
+      (recorded.status === "committed" || recorded.status === "credited") &&
+      recorded.processorRefundReference === processorRefundReference &&
+      compareMoney(recorded.amount, amount) === 0,
+  );
+  if (reservation.status === "released" && settled) return { outcome: "settled" };
+  if (reservation.status !== "active") return { outcome: "refused", reason: "reservation-not-held" };
+  if (refunds.some((refund) => refund.recorded)) return { outcome: "refused", reason: "identity-conflict" };
+  const lot = state.prepaidLots.find((candidate) => candidate.fundingId === fundingId);
+  if (!lot) return { outcome: "refused", reason: "unavailable" };
+  if (
+    debitAdjustmentEntriesSince(state, lot.capturedAt).some(
+      (entry) => !command.reviewedAdjustmentEntryIds.includes(entry.ledgerEntryId),
+    )
+  ) {
+    return { outcome: "refused", reason: "adjustment-review-required" };
+  }
+
+  // The reservation goes first: what it set aside is part of what the outside refunds took.
+  let next = state;
+  const events: WalletEvent[] = [];
+  const apply = (step: WalletCommand) => {
+    const decided = decideWalletCommand(next, step);
+    events.push(...decided);
+    next = decided.reduce(evolveWallet, next);
+  };
+  apply({
+    type: "ReleasePrepaidRefund",
+    reservationId: held.reservationId,
+    fundingId,
+    refundId: held.refundId,
+    amount: held.amount,
+    evidence: "create-rejected",
+    providerRequestId: held.providerRequestId,
+    rejectionCode: held.rejectionCode,
+    absenceEvidenceId: held.absenceEvidenceId,
+    releasedAt: command.settledAt,
+  });
+  for (const { refundId, reservationId, amount, processorRefundReference } of refunds) {
+    const identity = { fundingId, refundId, amount, currencyCode: command.currencyCode };
+    const decision = evaluatePrepaidRefundReservation(next, identity);
+    if (decision.outcome === "refused") return decision;
+    apply({ ...identity, type: "ReservePrepaidRefund", reservedAt: command.settledAt });
+    apply({
+      ...identity,
+      type: "CommitPrepaidRefund",
+      reservationId,
+      factId: `payments.wallet-funding-outside-refund:${fundingId}:${processorRefundReference}`,
+      committedAt: command.settledAt,
+      processorRefundReference,
+    });
+  }
+  return { outcome: "apply", events };
 }
 
 /**
@@ -1592,6 +1748,10 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
           },
         },
       ];
+    }
+    case "SettleOutsidePrepaidRefunds": {
+      const plan = planOutsidePrepaidRefunds(state, command);
+      return plan.outcome === "apply" ? plan.events : [];
     }
     case "RecordPrepaidDisputeLost": {
       assert(state.accountId !== null, "Wallet must be opened first.");

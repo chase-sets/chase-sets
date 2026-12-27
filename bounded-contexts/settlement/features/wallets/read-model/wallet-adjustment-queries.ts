@@ -91,6 +91,30 @@ export async function getWalletAdjustment(
   return result.rows[0] ?? null;
 }
 
+/** What the adjustments behind these ledger entries are: which one, where it stands and what it reverses. */
+export async function listWalletAdjustmentsByLedgerEntry(
+  db: PgQueryable,
+  ledgerEntryIds: readonly string[],
+): Promise<
+  readonly Pick<
+    SettlementWalletAdjustmentRow,
+    "adjustment_id" | "status" | "reversal_of_adjustment_id" | "posted_ledger_entry_id"
+  >[]
+> {
+  const result = await db.query<
+    Pick<
+      SettlementWalletAdjustmentRow,
+      "adjustment_id" | "status" | "reversal_of_adjustment_id" | "posted_ledger_entry_id"
+    >
+  >(
+    `SELECT adjustment_id, status, reversal_of_adjustment_id, posted_ledger_entry_id
+     FROM settlement_wallet_adjustment_pages
+     WHERE posted_ledger_entry_id = ANY($1::text[])`,
+    [ledgerEntryIds],
+  );
+  return result.rows;
+}
+
 /**
  * The account-facing Wallet Adjustment detail shape: deliberately narrower
  * than {@link SettlementWalletAdjustmentRow}. It never carries the raw

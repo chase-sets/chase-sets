@@ -41,6 +41,45 @@ export type WalletFundingRefundRecheck = Readonly<{
   by: string;
 }>;
 
+export type WalletFundingOutsideRefundSettlementRequest = Readonly<{
+  fundingId: string;
+  /** The refused refund the outside refunds keep on hold. */
+  refundId: string;
+  /** Every live refund of the payment that Payments did not make, by the processor's reference. */
+  processorRefundReferences: readonly string[];
+  /** Debit Wallet Adjustments since the funding that stand for something else. */
+  unrelatedAdjustmentIds: readonly string[];
+  reason: string;
+  /** The operator who asked. */
+  by: string;
+}>;
+
+export type WalletFundingOutsideRefundSettlementAnswer =
+  | Readonly<{
+      outcome: "settled";
+      refund: Readonly<{
+        refundId: string;
+        status: string;
+        outsideSettlement?: Readonly<{
+          refunds: readonly Readonly<{ processorRefundReference: string; amount: string }>[];
+          by: string;
+          reason: string;
+          requestedAt: string;
+          settledAt: string | null;
+        }> | null;
+      }>;
+    }>
+  | Readonly<{
+      outcome: "refused";
+      reason: string;
+      adjustments: readonly Readonly<{
+        adjustmentId: string | null;
+        ledgerEntryId: string;
+        amount: string;
+        postedAt: string;
+      }>[];
+    }>;
+
 export type WalletFundingRefundAttentionAcknowledgement = Readonly<{
   fundingId: string;
   index: number;
@@ -54,8 +93,8 @@ export type WalletFundingRefundSettlementHold = "contradicted" | "unverified" | 
 
 /**
  * Settlement's operator view of Prepaid Balance also shows the Wallet Funding Refunds that wait for
- * a person in Payments, lets a reconciling operator have a held refused creation looked at again
- * and acknowledge a recorded matter, and asks Payments whether a failed refund may be returned to
+ * a person in Payments, lets a reconciling operator have a held refused creation looked at again,
+ * settle the outside refunds that hold it and acknowledge a recorded matter, and asks Payments whether a failed refund may be returned to
  * the balance. Payments owns all of it; the composition root binds it here. Unbound, the view says
  * so and a failed refund is not returned.
  */
@@ -84,6 +123,10 @@ export type WalletFundingRefundAttentionPort = Readonly<{
       recheck?: WalletFundingRefundAcknowledgement | null;
     }>
   >;
+  settleOutsideRefunds: (
+    input: WalletFundingOutsideRefundSettlementRequest,
+    context: EventStoreContext,
+  ) => Promise<WalletFundingOutsideRefundSettlementAnswer>;
   acknowledgeAttention: (
     input: WalletFundingRefundAttentionAcknowledgement,
     context: EventStoreContext,
@@ -96,6 +139,7 @@ export type WalletFundingRefundAttentionPort = Readonly<{
 type MountedWalletFunding = Readonly<{
   listRefundAttention: WalletFundingRefundAttentionPort["listAttention"];
   recheckRejectedRefund: WalletFundingRefundAttentionPort["recheckRejectedRefund"];
+  settleOutsideRefunds: WalletFundingRefundAttentionPort["settleOutsideRefunds"];
   acknowledgeRefundAttention: WalletFundingRefundAttentionPort["acknowledgeAttention"];
   refundSettlementHold: WalletFundingRefundAttentionPort["refundSettlementHold"];
 }>;
@@ -103,6 +147,7 @@ type MountedWalletFunding = Readonly<{
 const MOUNTED_MEMBERS = [
   "listRefundAttention",
   "recheckRejectedRefund",
+  "settleOutsideRefunds",
   "acknowledgeRefundAttention",
   "refundSettlementHold",
 ] as const;
@@ -129,6 +174,7 @@ export function createMountedWalletFundingRefundAttentionPort(
   return {
     listAttention: async (params) => mounted().listRefundAttention(params),
     recheckRejectedRefund: async (input, context) => mounted().recheckRejectedRefund(input, context),
+    settleOutsideRefunds: async (input, context) => mounted().settleOutsideRefunds(input, context),
     acknowledgeAttention: async (input, context) => mounted().acknowledgeRefundAttention(input, context),
     refundSettlementHold: async (fundingId, refundId) => mounted().refundSettlementHold(fundingId, refundId),
   };

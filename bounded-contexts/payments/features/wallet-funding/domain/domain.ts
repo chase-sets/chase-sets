@@ -9,13 +9,17 @@ import {
 } from "../../../support/runtime-support/common";
 import {
   claimRefundSubmission,
+  completeOutsideSettlement,
+  dropOutsideSettlement,
   observeRefund,
   closeRefundSuccessCheck,
   listedRefundContradictions,
   recordRefundNonExecution,
   refundIntent,
   rejectRefundCreation,
+  requestOutsideSettlement,
   reserveRefund,
+  settledOutsideRefunds,
   settleRefundAuthority,
   normalizeRefundOperation,
   refundAttentionKey,
@@ -172,6 +176,24 @@ export type WalletFundingCommand =
       refundId: string;
       by: string;
       reason: string;
+      at: string;
+    }>
+  | Readonly<{
+      /** An operator asks to take the named outside refunds off the balance and so end this refused creation. */
+      type: "RequestOutsideRefundSettlement";
+      refundId: string;
+      processorRefundReferences: readonly string[];
+      listedRefunds: readonly WalletFundingListedRefund[];
+      evidenceId: string;
+      by: string;
+      reason: string;
+      at: string;
+    }>
+  | Readonly<{
+      /** What Settlement answered to that request: it did it, or it refused and changed nothing. */
+      type: "RecordOutsideRefundSettlement";
+      refundId: string;
+      outcome: "settled" | "refused";
       at: string;
     }>
   | Readonly<{
@@ -442,7 +464,10 @@ export function decideWalletFunding(
     // This is only a processor/principal cap. Settlement must separately reserve unspent money.
     const pending = Object.values(state.refunds)
       .filter((r) => r.status !== "released" && r.status !== "refused" && r.status !== "credited")
-      .reduce((sum, r) => addMoney(sum, r.amount), "0.00");
+      .map((r) => r.amount)
+      // Refunds made outside Payments and settled since went to the card out of the same principal.
+      .concat([...settledOutsideRefunds(state.refunds).values()])
+      .reduce((sum, amount) => addMoney(sum, amount), "0.00");
     fundingRule(
       compareMoney(addMoney(pending, amount), state.quote.requestedAmount) <= 0,
       "funding_refund_exceeds_requested",
@@ -518,6 +543,23 @@ export function decideWalletFunding(
       },
     ];
   }
+  if (command.type === "RequestOutsideRefundSettlement" || command.type === "RecordOutsideRefundSettlement") {
+    const settled =
+      command.type === "RequestOutsideRefundSettlement"
+        ? requestOutsideSettlement(prior, {
+            operations: state.refunds,
+            processorRefundReferences: command.processorRefundReferences,
+            listed: command.listedRefunds,
+            evidenceId: command.evidenceId,
+            by: command.by,
+            reason: command.reason,
+            at: command.at,
+          })
+        : command.outcome === "settled"
+          ? completeOutsideSettlement(prior, command.at)
+          : dropOutsideSettlement(prior);
+    return settled === prior ? [] : [{ type: "payments.wallet-funding-refund-operation-recorded", data: settled }];
+  }
   // A complete list can also show that a refund on record as not made or failed was paid after all.
   const contradictions: readonly WalletFundingEvent[] =
     command.type === "RecordRefundNonExecution"
@@ -541,6 +583,7 @@ export function decideWalletFunding(
       currencyCode: state.quote.currencyCode,
       amount: prior.amount,
       knownRefundIds: new Set(Object.keys(state.refunds)),
+      settledOutsideReferences: new Set(settledOutsideRefunds(state.refunds).keys()),
       listed: command.listedRefunds,
     });
     if (cover.held) {
