@@ -1,0 +1,208 @@
+//! The lists operators look through, and the rows behind them. `buildFilteredQuery`,
+//! `executeListQuery` and `catalogIsoUtcListSql`.
+
+use chase_sets_api_mounts::{
+    Failed, Query, coerce,
+    rows::{self, Bind},
+};
+use chase_sets_event_store::Pool;
+use serde_json::{Map, Value, json};
+
+pub type Row = Map<String, Value>;
+
+/// One kind of record, as its read model keeps it.
+#[derive(Debug)]
+pub struct Table {
+    pub name: &'static str,
+    pub id: &'static str,
+    /// What a caller is told these are.
+    pub plural: &'static str,
+    /// Columns a list can be held to one value of, and what a caller names them.
+    pub equal: &'static [(&'static str, &'static str)],
+    /// The same for columns that are true or false.
+    pub flags: &'static [&'static str],
+}
+
+/// What a list leaves out, with a value for each parameter.
+#[derive(Debug, Default, Eq, PartialEq)]
+struct Filter {
+    conditions: Vec<String>,
+    values: Vec<String>,
+}
+
+impl Filter {
+    fn with(&mut self, value: impl Into<String>, condition: impl FnOnce(usize) -> String) {
+        self.values.push(value.into());
+        self.conditions.push(condition(self.values.len()));
+    }
+
+    fn sql(&self) -> String {
+        if self.conditions.is_empty() {
+            return String::new();
+        }
+        format!(" WHERE {}", self.conditions.join(" AND "))
+    }
+
+    fn binds(&self) -> Vec<Bind<'_>> {
+        self.values.iter().map(|value| Bind::Text(value)).collect()
+    }
+}
+
+/// A page's number: what is no number, 0 or endless is as if nobody had named one.
+fn held(asked: Option<&str>, usual: i64, least: i64, most: i64) -> i64 {
+    let number = asked.map_or(f64::NAN, coerce::number_of);
+    if number == 0.0 || !number.is_finite() {
+        return usual;
+    }
+    (number as i64).clamp(least, most)
+}
+
+impl Table {
+    /// `asked` tells what a caller holds the list to. An empty text is none.
+    fn filter(&self, asked: impl Fn(&str) -> Option<String>) -> Filter {
+        let asked = |name| asked(name).filter(|value: &String| !value.is_empty());
+        let mut filter = Filter::default();
+        for (column, name) in self.equal {
+            if let Some(value) = asked(name) {
+                filter.with(value, |at| format!("{column} = ${at}"));
+            }
+        }
+        for flag in self.flags {
+            if let Some(value) = asked(flag).filter(|value| value == "true" || value == "false") {
+                filter.with(value, |at| format!("{flag} = ${at}::text::boolean"));
+            }
+        }
+        if let Some(status) = asked("status") {
+            filter.with(status, |at| format!("status = ${at}"));
+        }
+        if let Some(search) = asked("search") {
+            filter.with(format!("%{}%", escaped(&search)), |at| {
+                format!(r"(key ILIKE ${at} ESCAPE '\' OR name ILIKE ${at} ESCAPE '\')")
+            });
+        }
+        filter
+    }
+
+    pub async fn page(&self, db: &Pool, query: &Query) -> Result<Value, Failed> {
+        let filter = self.filter(|name| query.decoded(name).map(str::to_owned));
+        let (table, only, mut binds) = (self.name, filter.sql(), filter.binds());
+        let count = format!("SELECT COUNT(*) AS count FROM {table}{only}");
+        let count = rows::all(db, &count, &binds).await?;
+        let total = count.first().and_then(|row| row["count"].as_str());
+        let total: i64 = total
+            .and_then(|total| total.parse().ok())
+            .ok_or_else(rows::unread)?;
+        let at = binds.len();
+        binds.push(Bind::Whole(held(query.decoded("limit"), 50, 1, 500)));
+        binds.push(Bind::Whole(held(query.decoded("offset"), 0, 0, 10_000)));
+        let list = format!(
+            "{}{only} ORDER BY key ASC LIMIT ${} OFFSET ${}",
+            self.select(),
+            at + 1,
+            at + 2
+        );
+        let items = rows::all(db, &list, &binds).await?;
+        Ok(json!({ "items": items, "total": total, "count": items.len() }))
+    }
+
+    /// The id of every record a list is held to, however many pages it has.
+    pub async fn ids(
+        &self,
+        db: &Pool,
+        asked: impl Fn(&str) -> Option<String>,
+    ) -> Result<Vec<String>, Failed> {
+        let filter = self.filter(asked);
+        let sql = format!(
+            "SELECT {} AS id FROM {}{} ORDER BY key ASC",
+            self.id,
+            self.name,
+            filter.sql()
+        );
+        let rows = rows::all(db, &sql, &filter.binds()).await?;
+        let ids = rows.iter().map(|row| row["id"].as_str().map(str::to_owned));
+        ids.collect::<Option<_>>().ok_or_else(rows::unread)
+    }
+
+    pub async fn row(&self, db: &Pool, id: &str) -> Result<Option<Row>, Failed> {
+        let sql = format!("{} WHERE {} = $1", self.select(), self.id);
+        Ok(rows::all(db, &sql, &[Bind::Text(id)]).await?.pop())
+    }
+
+    pub async fn rows(&self, db: &Pool, ids: &[&str]) -> Result<Vec<Row>, Failed> {
+        let sql = format!("{} WHERE {} = ANY($1::text[])", self.select(), self.id);
+        rows::all(db, &sql, &[Bind::Texts(ids)]).await
+    }
+
+    /// The text of `updated_at` takes the place of the column's own.
+    fn select(&self) -> String {
+        format!(
+            r#"SELECT *, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at FROM {}"#,
+            self.name
+        )
+    }
+}
+
+/// `escapeLikePattern`
+fn escaped(search: &str) -> String {
+    let mut out = String::with_capacity(search.len());
+    for letter in search.chars() {
+        if matches!(letter, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(letter);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{dimensions, fields};
+
+    fn filter(table: &Table, query: &str) -> (String, Vec<String>) {
+        let query = Query::parse(Some(query));
+        let filter = table.filter(|name| query.decoded(name).map(str::to_owned));
+        (filter.sql(), filter.values)
+    }
+
+    #[test]
+    fn a_page_s_number_is_held_within_what_a_list_has() {
+        let limit = |asked| held(asked, 50, 1, 500);
+        for usual in [None, Some(""), Some("0"), Some("ten"), Some("Infinity")] {
+            assert_eq!(limit(usual), 50, "{usual:?}");
+        }
+        for (asked, limited) in [
+            ("7.9", 7),
+            ("0.5", 1),
+            ("-3", 1),
+            ("1e3", 500),
+            ("1e300", 500),
+        ] {
+            assert_eq!(limit(Some(asked)), limited, "{asked}");
+        }
+        assert_eq!(held(Some("-1"), 0, 0, 10_000), 0);
+        assert_eq!(held(Some("20000"), 0, 0, 10_000), 10_000);
+    }
+
+    #[test]
+    fn a_list_is_held_to_what_is_asked_and_no_value_is_in_the_statement() {
+        let (sql, values) = filter(
+            &fields::TABLE,
+            "search=a%25_%5C&status=draft&sortable=false&filterable=true&searchable=yes&valueType=x&valueKind=y",
+        );
+        assert_eq!(
+            sql,
+            r" WHERE value_type = $1 AND filterable = $2::text::boolean AND sortable = $3::text::boolean AND status = $4 AND (key ILIKE $5 ESCAPE '\' OR name ILIKE $5 ESCAPE '\')"
+        );
+        assert_eq!(values, ["x", "true", "false", "draft", r"%a\%\_\\%"]);
+        let (sql, values) = filter(&dimensions::TABLE, "valueKind=numeric&status=&search=");
+        assert_eq!(
+            (sql.as_str(), values),
+            (" WHERE value_kind = $1", vec!["numeric".to_owned()])
+        );
+        assert_eq!(
+            filter(&dimensions::TABLE, "valueType=x"),
+            (String::new(), vec![])
+        );
+    }
+}

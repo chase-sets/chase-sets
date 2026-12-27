@@ -5282,82 +5282,6 @@
       "secretReferences": []
     },
     {
-      "file": ".github/workflows/platform-e2e-browser-cache.yml",
-      "name": "Seed Platform E2E Chromium Cache",
-      "triggers": ["push"],
-      "permissions": {
-        "contents": "read"
-      },
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "platform-e2e-browser-cache-main"
-      },
-      "jobs": [
-        {
-          "id": "seed",
-          "name": "Seed Platform E2E Chromium Cache",
-          "needs": [],
-          "if": "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-          "uses": null,
-          "runsOn": "ubuntu-24.04",
-          "timeoutMinutes": 16,
-          "environment": null,
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "e2e-browser-cache",
-              "name": "Resolve Playwright Chromium cache",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": "cache",
-              "name": "Cache Playwright Chromium",
-              "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
-              "run": false,
-              "if": null,
-              "outputReferences": ["steps.e2e-browser-cache.outputs.key", "steps.e2e-browser-cache.outputs.path"],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Install Playwright Chromium",
-              "uses": null,
-              "run": true,
-              "if": "steps.cache.outputs.cache-hit != 'true'",
-              "outputReferences": ["steps.cache.outputs.cache-hit", "steps.e2e-browser-cache.outputs.path"],
-              "artifact": null
-            }
-          ],
-          "secretReferences": []
-        }
-      ],
-      "secretReferences": []
-    },
-    {
       "file": ".github/workflows/platform-emergency-recovery.yml",
       "name": "Platform Emergency Recovery",
       "triggers": ["workflow_dispatch"],
@@ -8465,8 +8389,8 @@
             },
             {
               "id": null,
-              "name": "Cache Playwright Chromium",
-              "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
+              "name": "Restore Playwright Chromium",
+              "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
               "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
@@ -8618,8 +8542,8 @@
             },
             {
               "id": null,
-              "name": "Cache Playwright Chromium",
-              "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
+              "name": "Restore Playwright Chromium",
+              "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
               "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
@@ -8807,8 +8731,8 @@
             },
             {
               "id": null,
-              "name": "Cache Playwright Chromium",
-              "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
+              "name": "Restore Playwright Chromium",
+              "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
               "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
@@ -9221,8 +9145,8 @@
             },
             {
               "id": null,
-              "name": "Cache Playwright Chromium",
-              "uses": "actions/cache@caa296126883cff596d87d8935842f9db880ef25",
+              "name": "Restore Playwright Chromium",
+              "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
               "run": false,
               "if": null,
               "outputReferences": ["steps.e2e-browser-cache.outputs.key", "steps.e2e-browser-cache.outputs.path"],

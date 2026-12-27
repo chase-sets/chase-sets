@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[33]",
+      fieldPath: "reviewManifest.productTruthRefs[35]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1159,7 +1159,11 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // is unchanged.
   // Repinned for #9567: the Stripe payments adapter lines the recipients section cites at 1507-1537 are byte-identical
   // at 1568-1598, after 61 lines were added above them. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "dd36834d07fdf0da538b34b4dc71418f4e4b881eb81b5b13edcc980534fecdf1",
+  // Repinned for #13726: the categories section says a seller's correction of a TCGplayer order's address is kept
+  // beside the original, used for the label and slip, and deleted no later than the original and when the account
+  // closes. Its two new pilot-evidenced refs move the registration ref from productTruthRefs[33] to [35] with its
+  // citation unchanged. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "eb05103a4ebac17e26302fb9cb9a8dabeeb4ab6cda89743a4f66d968c7eabf3e",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.

@@ -261,8 +261,8 @@ pub mod url {
     pub use reviews::{ReceivedReviews, Review, Reviews, WrittenReviews};
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
-        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocumentAction,
-        PostageDocuments, PostageLabels, PostageSettings, SaleShipment, SaleShipments,
+        Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageAddress,
+        PostageDocumentAction, PostageDocuments, PostageLabels, PostageSettings, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, SaleEarnings, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -1868,6 +1868,19 @@ pub mod url {
         #[route("/account/sales/shipments/postage", get = crate::postage::page, post = crate::postage::act)]
         pub struct Postage<'a> {
             pub batch: Option<&'a str>,
+        }
+
+        /// Where one ready sales-channel order ships: the marketplace's address beside the seller's
+        /// correction, and the form that corrects it before the order's label is bought (`order`
+        /// names the order; `saved` says the change before it was kept).
+        #[route(
+            "/account/sales/shipments/postage/address",
+            get = crate::ship_to::page,
+            post = crate::ship_to::save
+        )]
+        pub struct PostageAddress<'a> {
+            pub order: Option<&'a str>,
+            pub saved: Option<&'a str>,
         }
 
         /// How the seller packs and sends every channel order (`saved` once a save returns here).

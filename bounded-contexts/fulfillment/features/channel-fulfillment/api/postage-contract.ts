@@ -89,6 +89,8 @@ export type PostageOrderRef = Readonly<{
   externalOrderReference: string;
   /** In a review: the order ships to the address the seller corrected, not the marketplace's. */
   addressCorrected?: true;
+  /** In a review: the seller can correct where this order ships before its label is bought. */
+  canCorrectAddress?: true;
 }>;
 
 type ShipTo = NonNullable<ChannelFulfillmentRecordSnapshot["shipTo"]>;
@@ -161,6 +163,8 @@ export type PostageExclusion = Readonly<{
     | "channel-label";
   reason: string;
   nextAction: string;
+  /** The seller can open this order's address and correct it, or choose which address to use. */
+  canCorrectAddress?: true;
 }>;
 
 export type PostageFunding = Readonly<{
@@ -268,6 +272,63 @@ export type DocumentAddress = Readonly<{
   state: string;
   postalCode: string;
   country: string;
+}>;
+
+/** Why an order's ship-to address cannot be corrected here now. */
+export type ShipToBlock = "labeled" | "busy" | "on-hold" | "channel-address" | "channel-label";
+
+/**
+ * Where one ready order ships, for the seller to check or correct before its label is bought. The
+ * marketplace's address is never changed: a correction is kept beside it.
+ */
+export type ChannelShipToView = Readonly<{
+  recordId: string;
+  externalOrderReference: string;
+  providerKey: string;
+  /**
+   * `marketplace`: its label is bought to the marketplace's address. `corrected`: to the seller's
+   * correction. `marketplace-changed`: the marketplace's address changed after the seller corrected
+   * it, so no label is bought until the seller chooses one of the two. `correction-expired`: the
+   * seller's correction was deleted when its time ran out, so no label is bought until the seller
+   * enters it again or chooses the marketplace's address.
+   */
+  state: "marketplace" | "corrected" | "marketplace-changed" | "correction-expired";
+  /**
+   * The marketplace's address as it is now, without a phone number. Null when the marketplace says
+   * the order is not ready to ship, or when its channel keeps the address and none is read here.
+   */
+  marketplace: DocumentAddress | null;
+  /** The seller's correction, who made it and when. Left out when the marketplace gives no address now. */
+  correction?: Readonly<{ shipTo: DocumentAddress; correctedAt: string; correctedByUserId: string }>;
+  /** What the next change must name: 0 when the order has no correction on record. */
+  revision: number;
+  /**
+   * Names the marketplace address shown, as a digest and never the address. The next change sends
+   * it back, so a choice is only ever saved against the address the seller was looking at. Null
+   * when no marketplace address is shown.
+   */
+  basis: string | null;
+  canCorrect: boolean;
+  blocked?: Readonly<{ code: ShipToBlock; reason: string; nextAction: string }>;
+}>;
+
+/** A seller's change to where one order ships. `attempt` names it: sent again, it changes nothing more. */
+export type ShipToChange = Readonly<{
+  recordId: string;
+  attempt: string;
+  revision: number;
+  /** The `basis` of the page the seller chose from: the marketplace address they were shown. */
+  basis: string;
+  /** The corrected address, or null to go back to the marketplace's. */
+  shipTo: Readonly<{
+    name: string;
+    line1: string;
+    line2?: string;
+    city: string;
+    state: string;
+    postalCode: string;
+    country: "US";
+  }> | null;
 }>;
 
 /** How marking a shipped order on its channel stands. */
