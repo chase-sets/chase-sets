@@ -51,14 +51,18 @@ INNER JOIN LATERAL (
     option.price_currency_code AS listing_price_currency_code,
     option.listing_stream_version AS listing_stream_version,
     option.listing_quantity_cap,
-    LEAST(
-      option.listing_quantity_cap,
-      GREATEST(
-        COALESCE(option.supply_total_quantity, option.listing_quantity_cap) - COALESCE(option.active_held_quantity, 0),
-        0
-      )
-    )::integer AS listing_visible_quantity
+    stock.visible_quantity AS listing_visible_quantity
   FROM checkout_marketplace_seller_options AS option
+  CROSS JOIN LATERAL (
+    SELECT
+      LEAST(
+        option.listing_quantity_cap,
+        GREATEST(
+          COALESCE(option.supply_total_quantity, option.listing_quantity_cap) - COALESCE(option.active_held_quantity, 0),
+          0
+        )
+      )::integer AS visible_quantity
+  ) AS stock
   WHERE option.seller_account_id = $1
     AND option.status = 'active'
     AND option.product_id = offer.product_id
@@ -66,6 +70,7 @@ INNER JOIN LATERAL (
     AND offer.price_currency_code IS NOT NULL
     AND option.price_currency_code = offer.price_currency_code
   ORDER BY
+    (stock.visible_quantity >= offer.quantity_requested) DESC,
     CASE
       WHEN option.price_amount > 0 THEN offer.price_amount / option.price_amount
       ELSE 0

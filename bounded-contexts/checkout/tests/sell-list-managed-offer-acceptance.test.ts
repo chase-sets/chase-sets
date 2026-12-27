@@ -424,7 +424,7 @@ describe("Sell List acceptance of a managed Offer", () => {
         message:
           "offer_stream_version" in changed
             ? "This offer changed after you added it."
-            : "Your lowest-priced listing for this item doesn't have enough available for this offer. Add stock to it, then accept the offer.",
+            : "None of your listings on sale has enough available for this offer. Add stock to one, then accept the offer.",
         currentListingId: null,
       });
     }

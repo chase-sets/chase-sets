@@ -640,7 +640,7 @@ function selectedOfferUnavailableMessage(
   const message = error instanceof Error ? error.message : "";
   if (message === "Offer not found.") {
     if (match && !match.can_fulfill) {
-      return "Your lowest-priced listing for this item doesn't have enough available for this offer. Add stock to it, then accept the offer.";
+      return "None of your listings on sale has enough available for this offer. Add stock to one, then accept the offer.";
     }
     if (match && !otherListing) {
       // The line's own Listing still matches here, so what Marketplace refused is not known.
@@ -935,6 +935,10 @@ const offerMatchSelectSql = `
   END AS offer_to_listing_price_bps,
   'available' AS seller_listing_availability_status`;
 
+/**
+ * The seller's Listing for an Offer: one with enough stock for it when there is one, the cheapest of
+ * those. Marketplace accepts the Offer with the Listing the line names.
+ */
 function offerMatchListingJoinSql(sellerAccountSql: string) {
   return `
   INNER JOIN LATERAL (
@@ -944,14 +948,18 @@ function offerMatchListingJoinSql(sellerAccountSql: string) {
       option.price_currency_code AS listing_price_currency_code,
       option.listing_stream_version AS listing_stream_version,
       option.listing_quantity_cap,
-      LEAST(
-        option.listing_quantity_cap,
-        GREATEST(
-          COALESCE(option.supply_total_quantity, option.listing_quantity_cap) - COALESCE(option.active_held_quantity, 0),
-          0
-        )
-      )::integer AS listing_visible_quantity
+      stock.visible_quantity AS listing_visible_quantity
     FROM checkout_marketplace_seller_options AS option
+    CROSS JOIN LATERAL (
+      SELECT
+        LEAST(
+          option.listing_quantity_cap,
+          GREATEST(
+            COALESCE(option.supply_total_quantity, option.listing_quantity_cap) - COALESCE(option.active_held_quantity, 0),
+            0
+          )
+        )::integer AS visible_quantity
+    ) AS stock
     WHERE option.seller_account_id = ${sellerAccountSql}
       AND option.status = 'active'
       AND option.product_id = offer.product_id
@@ -959,6 +967,7 @@ function offerMatchListingJoinSql(sellerAccountSql: string) {
       AND offer.price_currency_code IS NOT NULL
       AND option.price_currency_code = offer.price_currency_code
     ORDER BY
+      (stock.visible_quantity >= offer.quantity_requested) DESC,
       CASE
         WHEN option.price_amount > 0 THEN offer.price_amount / option.price_amount
         ELSE 0
