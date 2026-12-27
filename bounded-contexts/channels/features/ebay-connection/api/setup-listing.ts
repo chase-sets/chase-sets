@@ -67,23 +67,30 @@ function rows(page: Record<string, unknown>, key: string): unknown[] {
   if (!Array.isArray(value)) throw new Error("incomplete");
   return value;
 }
-// For a seller without locations eBay sends only {"locations":[]}, with no count.
+// For a seller without locations eBay sends only {"locations":[]}, with no count. Any field beyond
+// the page's own address could mean something else, so it is not taken as none.
 function statesNone(page: Record<string, unknown>): boolean {
   return (
     Array.isArray(page.locations) &&
     page.locations.length === 0 &&
-    page.total === undefined &&
-    page.next === undefined &&
+    Object.keys(page).every((key) => ["locations", "href", "limit", "offset"].includes(key)) &&
+    (page.limit === undefined || page.limit === locationPageSize) &&
     (page.offset === undefined || page.offset === 0)
   );
 }
 // Names the fields of eBay's answer but never their values, which describe the seller.
-function warnUnread(list: PolicyType | "locations", error: unknown, page: Record<string, unknown> | undefined) {
+function warnUnread(list: PolicyType | "locations", reason: string, page?: Record<string, unknown>) {
+  const fields = page && Object.keys(page).sort().slice(0, 20);
   console.warn("[channels] an eBay setup list could not be read", {
     list,
-    reason: page ? "unexpected-answer" : error instanceof EbayConnectionError ? error.code : "request-failed",
-    ...(page ? { fields: Object.keys(page).sort().slice(0, 20) } : {}),
+    reason,
+    ...(fields ? { fields: fields.map((field) => field.slice(0, 40)) } : {}),
   });
+}
+function unreadReason(error: unknown, page: Record<string, unknown> | undefined): string {
+  if (page) return "unexpected-answer";
+  if (error instanceof EbaySetupAuthenticationDenied) return "authentication-denied";
+  return error instanceof EbayConnectionError ? error.code : "request-failed";
 }
 
 export async function readSetupLists(
@@ -97,16 +104,14 @@ export async function readSetupLists(
   async function policy(type: PolicyType): Promise<SetupList> {
     let page: Record<string, unknown> | undefined;
     try {
-      page = record(
-        await read(`${api}/sell/account/v1/${type}_policy?marketplace_id=EBAY_US`, accessToken, signal),
-      );
+      page = record(await read(`${api}/sell/account/v1/${type}_policy?marketplace_id=EBAY_US`, accessToken, signal));
       const values = rows(page, `${type}Policies`);
       if (values.length > 1000 || count(page.total) !== values.length) throw new Error();
       const items = values.map((item) => parsePolicyItem(type, item));
       if (new Set(items.map((item) => item[`${type}PolicyId`])).size !== items.length) throw new Error();
       return { status: "complete", items };
     } catch (error) {
-      warnUnread(type, error, page);
+      warnUnread(type, unreadReason(error, page), page);
       return incomplete;
     }
   }
@@ -145,9 +150,10 @@ export async function readSetupLists(
         if (items.length === total) return { status: "complete", items };
         if (values.length !== locationPageSize) throw new Error();
       }
+      warnUnread("locations", "too-many-pages");
       return incomplete;
     } catch (error) {
-      warnUnread("locations", error, page);
+      warnUnread("locations", unreadReason(error, page), page);
       return incomplete;
     }
   }

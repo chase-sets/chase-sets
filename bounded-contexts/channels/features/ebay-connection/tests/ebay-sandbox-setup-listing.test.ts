@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { readSetupLists, readEbaySetupJson, type SetupRead } from "../api/setup-listing";
+import { EbaySetupAuthenticationDenied, readSetupLists, readEbaySetupJson, type SetupRead } from "../api/setup-listing";
 import { materialFingerprint, parsePolicyItem, parseLocationItem } from "../domain/setup-material";
 import { choice, grant, location, policy, setupRead } from "./setup-fixtures";
 import { ebaySellerSetupSelectedCodec, parseSetupCommand, parseSetupSelection } from "../domain/setup-selection";
@@ -35,17 +35,19 @@ describe("ebay-sandbox-setup-listing", () => {
       ).toBe(true);
   });
   it("takes a bare empty location list as none, and nothing less certain", async () => {
-    const answer = (page: unknown): SetupRead => async (url, token, signal) =>
-      url.includes("/location") ? page : setupRead(url, token, signal);
-    expect((await readSetupLists(grant(), answer({ locations: [] }))).locations).toEqual({
-      status: "complete",
-      items: [],
-    });
+    const answer =
+      (page: unknown): SetupRead =>
+      async (url, token, signal) =>
+        url.includes("/location") ? page : setupRead(url, token, signal);
+    for (const page of [{ locations: [] }, { href: "synthetic", limit: 100, offset: 0, locations: [] }])
+      expect((await readSetupLists(grant(), answer(page))).locations).toEqual({ status: "complete", items: [] });
     for (const page of [
       {},
       { locations: null },
       { locations: [], next: "https://api.sandbox.ebay.com/more" },
       { locations: [], offset: 100 },
+      { locations: [], limit: 25 },
+      { locations: [], warnings: [] },
       { locations: [], total: 1 },
       { locations: [location()] },
     ])
@@ -59,11 +61,13 @@ describe("ebay-sandbox-setup-listing", () => {
     try {
       const read: SetupRead = async (url, token, signal) => {
         if (url.includes("payment_policy")) throw new EbayConnectionError("provider-unavailable");
+        if (url.includes("return_policy")) throw new EbaySetupAuthenticationDenied();
         return url.includes("/location") ? { locations: [location("private-key")] } : setupRead(url, token, signal);
       };
       await readSetupLists(grant("private-token"), read);
       expect(warn.mock.calls.map(([, detail]) => detail)).toEqual([
         { list: "payment", reason: "provider-unavailable" },
+        { list: "return", reason: "authentication-denied" },
         { list: "locations", reason: "unexpected-answer", fields: ["locations"] },
       ]);
       expect(JSON.stringify(warn.mock.calls)).not.toContain("private-");
