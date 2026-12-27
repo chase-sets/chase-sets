@@ -10,7 +10,7 @@
     "src/incumbent_tests.rs": "d38b616adaf748393b07045a2348898edc32f85704f1ca66da1ab087be65d598",
     "src/lib.rs": "9cc28eea0adbc5906d884fa42b79c71a26c4e57e0a08a4ad4a9032a6ed3f0d7b",
     "src/limits.rs": "654724aab9d6b5bc8a878c626581aa6ba52f2bd37fe86f9808ea7b8da29d4ba3",
-    "src/money.rs": "5f390e501515f4cd27757364ae833eaf9178eb75616384f33fafeb646d758b82",
+    "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
     "src/page.rs": "c4f7faf6b7b419a83937f46a6dd99b6e011a268a36b13f2bb76e2fd08d9ae5db",
     "src/query.rs": "aa9df18d81e2b2ef6b09d243255500ebd8bf79946803bdea24d1be17f7a9f2a4",
     "src/reaction.rs": "941a34824736b486cb55fd5bd1e4c1b4eb1b87e0923f66ccb05f47039cbdb799",

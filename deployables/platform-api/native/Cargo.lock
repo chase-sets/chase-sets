@@ -366,6 +366,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-marketplace-public-gallery",
  "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
  "http",
  "serde_json",
 ]
