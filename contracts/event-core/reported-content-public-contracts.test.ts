@@ -165,8 +165,17 @@ describe("reported-content public contracts", () => {
     }
   });
 
+  it("a Marketplace Report sent as an attempt is read without Marketplace's recovery record", () => {
+    const recovery = { mutationKind: "listing.report", attemptKeyFingerprint: "attempt_1" };
+    expect(parseMarketplaceReportSubmittedPayload({ ...marketplaceReport, recovery })).toStrictEqual(marketplaceReport);
+  });
+
   it.each([
     ["unknown field", { ...marketplaceReport, extra: true }],
+    ["unknown field beside a recovery record", { ...marketplaceReport, recovery: {}, extra: true }],
+    ["null recovery", { ...marketplaceReport, recovery: null }],
+    ["array recovery", { ...marketplaceReport, recovery: [] }],
+    ["text recovery", { ...marketplaceReport, recovery: "listing.report" }],
     ["missing field", (({ sourceRoutePath: _path, ...rest }) => rest)(marketplaceReport)],
     ["prototype key", withPrototypeKey(marketplaceReport)],
     ["unknown target", { ...marketplaceReport, targetType: "account-profile" }],

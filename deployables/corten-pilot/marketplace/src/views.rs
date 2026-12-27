@@ -196,7 +196,7 @@ pub use set_page::SetPage;
 pub use ship_to_page::ShipToPage;
 pub use shipment_page::{ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
-pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage};
+pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage, VerifyEmailPage};
 pub use sku_review_page::SkuReviewPage;
 pub use stock_intake_page::{StockIntakePage, StockIntakeReview};
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};

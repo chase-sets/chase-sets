@@ -7,6 +7,7 @@ import type {
   CatalogSyncScope,
 } from "../../source-observations/api/catalog-sync-scope-planner";
 import type { CatalogSyncRun, SourceObservationIntegrationJob } from "../../source-observations/api/runtime";
+import { cardRequestProductLine } from "../../source-observations/api/providers/tcgplayer/sealed-request-coordinates";
 import type { IntegrationJobServices } from "../../source-observations/api/source-observation-runtime-contracts";
 import type { ScopeSyncBatchBudget, ScopeSyncBatchPreview, ScopeSyncBatchSelection } from "../domain/batch";
 import { createScopeSyncBatchStore, type ScopeSyncBatchSnapshot } from "../read-model/store";
@@ -64,7 +65,12 @@ export function createScopeSyncBatchRuntime(deps: {
     const current = await confirmation.resolveConfirmation(input);
     const hasRefresh = current.plans.some((plan) =>
       plan.participationPreview.units.some(
-        (unit) => unit.selected && unit.childExecutionScope?.execution === "extension-set-names",
+        (unit) =>
+          unit.selected &&
+          unit.childExecutionScope !== null &&
+          // Cards are linked to the Items a set has when they are read, so a settled batch does not answer for them.
+          (unit.childExecutionScope.execution === "extension-set-names" ||
+            cardRequestProductLine(unit.unitKey) !== null),
       ),
     );
     const settled = hasRefresh

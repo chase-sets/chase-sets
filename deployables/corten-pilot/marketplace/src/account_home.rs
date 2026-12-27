@@ -163,6 +163,14 @@ async fn check(caller: &crate::api::Caller<'_>, account: &str, attempt: &str) ->
     }
 }
 
+/// The email of who is signed in, for a form that would otherwise ask for it. A failed read leaves
+/// the form to ask.
+pub(crate) async fn own_email(caller: &crate::api::Caller<'_>) -> Option<String> {
+    let actor = caller.actor_display().await;
+    let actor = actor.inspect_err(|error| tracing::warn!("the signed-in identity could not be read: {error}")).ok()?;
+    actor.user.primary_email.map(|email| email.trim().to_owned()).filter(|email| !email.is_empty())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn render(
     req: &Req,

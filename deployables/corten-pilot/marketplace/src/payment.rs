@@ -109,7 +109,7 @@ pub struct Watch {
 }
 
 /// What Stripe's fields start with: the buyer's email, name and address from the first order that
-/// has an email.
+/// has an email, else the signed-in buyer's own email.
 #[derive(Clone, Debug, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct Defaults {
@@ -244,32 +244,35 @@ fn order_deadline<'a>(payment: &AccountPayment, order: &'a OrderDetail) -> Optio
     order.payment_deadline_at.as_deref().filter(|_| this_payments && order.status == "pending-payment")
 }
 
-/// Stripe's starting values, only while the payment waits for the buyer.
-fn defaults(payment: &AccountPayment, orders: &[PaymentOrder]) -> Option<Defaults> {
-    if payment.status != "pending-confirmation" {
-        return None;
-    }
-    orders.iter().find_map(|order| {
-        let destination = order.shipping_destination_snapshot.as_ref();
-        let email = [order.buyer_email.as_deref(), destination.and_then(|d| d.email.as_deref())]
-            .into_iter()
-            .flatten()
-            .map(str::trim)
-            .find(|e| !e.is_empty())?;
-        Some(Defaults {
-            billing_details: Some(BillingDetails {
-                email: email.to_owned(),
-                name: destination.map(|d| d.name.trim().to_owned()).filter(|n| !n.is_empty()),
-                address: destination.map(|d| BillingAddress {
-                    line1: d.line1.clone(),
-                    line2: d.line2.clone().filter(|l| !l.is_empty()),
-                    city: d.city.clone(),
-                    state: d.state.clone(),
-                    postal_code: d.postal_code.clone(),
-                    country: d.country.clone(),
-                }),
+/// The email one of the payment's orders has.
+fn order_email(order: &PaymentOrder) -> Option<&str> {
+    let destination = order.shipping_destination_snapshot.as_ref();
+    [order.buyer_email.as_deref(), destination.and_then(|d| d.email.as_deref())]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|email| !email.is_empty())
+}
+
+/// Stripe's starting values: the first order with an email, else the first order with the buyer's
+/// `own` email.
+fn defaults(orders: &[PaymentOrder], own: Option<&str>) -> Option<Defaults> {
+    let with_email = orders.iter().find_map(|order| Some((order, order_email(order)?)));
+    let (order, email) = with_email.or_else(|| Some((orders.first()?, own?)))?;
+    let destination = order.shipping_destination_snapshot.as_ref();
+    Some(Defaults {
+        billing_details: Some(BillingDetails {
+            email: email.to_owned(),
+            name: destination.map(|d| d.name.trim().to_owned()).filter(|n| !n.is_empty()),
+            address: destination.map(|d| BillingAddress {
+                line1: d.line1.clone(),
+                line2: d.line2.clone().filter(|l| !l.is_empty()),
+                city: d.city.clone(),
+                state: d.state.clone(),
+                postal_code: d.postal_code.clone(),
+                country: d.country.clone(),
             }),
-        })
+        }),
     })
 }
 
@@ -366,13 +369,21 @@ async fn read(
         Err(error) if guest && refused_access(&error) => return Err(Box::new(expired(req, Some(viewer)))),
         Err(error) => return Err(Box::new(read_failed(req, Some(viewer), error, None))),
     };
-    let unsettled = matches!(payment.status.as_str(), "provider-pending" | "pending-confirmation");
+    let waits = payment.status == "pending-confirmation";
+    // An order can have been made without an email. The signed-in buyer's own then stands in, so the
+    // payment is not stuck; a guest has none to read.
+    let own = if waits && !guest && orders.iter().all(|order| order_email(order).is_none()) {
+        crate::account_home::own_email(&caller).await
+    } else {
+        None
+    };
+    let unsettled = waits || payment.status == "provider-pending";
     let watch = (unsettled && now() < until).then(|| {
         let watch = Watch { since: Some(payment.status.clone()), until: Some(until) };
         Watching { id: id.to_owned(), watch, guest }
     });
     Ok(PaymentScreen {
-        defaults: defaults(&payment, &orders),
+        defaults: if waits { defaults(&orders, own.as_deref()) } else { None },
         support_details: support_details(viewer),
         guest,
         retry_error: None,
