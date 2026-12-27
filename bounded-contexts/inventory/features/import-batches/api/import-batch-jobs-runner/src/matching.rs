@@ -6,7 +6,7 @@ use crate::{
     snapshot::{Intent, Reference, SourceRow},
     validation::{
         Import, Resolution, Terms, Validated, ambiguous, candidates, choices, clean, gtin, located,
-        location_name, quantity, references, seller_sku, unknown, unmapped,
+        quantity, references, seller_sku, unknown, unmapped,
     },
 };
 use std::future::Future;
@@ -205,7 +205,7 @@ pub async fn validate<R: Records>(
 
     let mut location = clean(row, "storageLocationId").map(str::to_owned);
     if location.is_none() {
-        let found = match location_name(row) {
+        let found = match clean(row, "storageLocation") {
             Some(name) => located(name, &records.locations().await?),
             None => Err("storageLocationId or defaultStorageLocationId is required.".into()),
         };

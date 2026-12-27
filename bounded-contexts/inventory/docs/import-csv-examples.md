@@ -33,6 +33,14 @@ cat_seed_charizard_base_set,Main shelf,2,Raw,Near Mint,75.00,USD,box-a-001,125.0
 
 Use `storageLocation` for the visible active storage location name. `storageLocationId` is still accepted and is what the current-inventory export uses so reuploads target the exact same storage location.
 
+A row's stock goes to the first of these that it has:
+
+1. its own `storageLocationId`;
+2. the location its name column says: `storageLocation`, `Storage Location`, `Storage Location Name`, `Location` or `Location Name`, in that order when a file has more than one;
+3. the default location chosen for the upload.
+
+The default is only for a row that says nothing. A row that names a location the account does not have is refused, not stocked at the default. This holds for every CSV source, with one exception: in an eBay file `Location` and `Location Name` are ignored, because eBay's `Location` is where an item ships from. Name the column `Storage Location` there. Shopify's inventory export has a `Location` column too, so its names must match the account's storage locations, unless a `Storage Location` column says otherwise. A row refused only for its location is corrected in the file; the review has no location choice for a row whose product is already known.
+
 A location name must match exactly; only case and spaces around the name make no difference. A name with the same words and numbers but other spacing, punctuation or character forms, such as `back-room` for `Back Room`, is refused, and the message suggests the location it could mean. A name that more than one active location has is refused too.
 
 An import counts what earlier imports wrote even when the stock list has not caught up yet, so importing the same Replace file twice in a row sets the same totals. The check before Import still reads the list. It can refuse a row that the import would have accepted, but it never changes stock. An item just added by hand counts once the stock list shows it.

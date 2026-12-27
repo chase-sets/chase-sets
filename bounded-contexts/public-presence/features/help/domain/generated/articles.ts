@@ -3773,7 +3773,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " with the visible name of an active storage location instead.",
+              value:
+                " with the visible name of an active storage location instead. A row with neither goes to the default storage location you choose at upload.",
             },
           ],
           [
@@ -3917,6 +3918,16 @@ export const helpArticles = [
               value: " — a free-text note for your own reference during review.",
             },
           ],
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If a row has both a location id and a location name, the id wins. A row that names a location you don't have is not imported, even when you chose a default. The review says which name it was and what to use instead. Correct the name in your file and import that row again.",
+          },
         ],
       },
       {
@@ -5098,7 +5109,25 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Keep a copy of the source export. Decide which active Chase Sets storage location should receive the rows. For an export that represents the exact current stock, choose ",
+              "Keep a copy of the source export. Decide which active Chase Sets storage location should receive the rows. If your stock is in more than one place, add a ",
+          },
+          {
+            type: "code",
+            value: "Storage Location",
+          },
+          {
+            type: "text",
+            value:
+              " column with the exact name of a location for each row. The location you choose at upload is only for rows that leave it blank, and a row that names a location you don't have is not imported. A file from Shopify already has a ",
+          },
+          {
+            type: "code",
+            value: "Location",
+          },
+          {
+            type: "text",
+            value:
+              " column, and Chase Sets reads it the same way unless you add your own. For an export that represents the exact current stock, choose ",
           },
           {
             type: "strong",
@@ -5627,7 +5656,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ", a row with quantity 0 sets that item's stock to 0 at the storage location you chose, with or without a price. Stock at your other locations stays as it is. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.",
+              ", a row with quantity 0 sets that item's stock to 0 at the row's storage location, with or without a price. Stock at your other locations stays as it is. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.",
           },
         ],
       },

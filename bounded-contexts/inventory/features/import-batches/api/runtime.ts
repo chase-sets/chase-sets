@@ -720,12 +720,6 @@ function optionCandidateValue(dimension: InventoryProductDimension, row: Normali
   return rowValueForKey(row.values, keys) ?? rowValueForKey(row.rawRow, keys);
 }
 
-function storageLocationLabelForRow(row: NormalizedInventoryImportRow): string | null {
-  const keys = ["storageLocation", "Storage Location", "Storage Location Name", "Location", "Location Name"];
-
-  return rowValueForKey(row.values, keys) ?? rowValueForKey(row.rawRow, keys);
-}
-
 /** The same for two spellings of one name: case and spaces around it don't count, everything else does. */
 function storageLocationNameKey(name: string): string {
   return name.trim().normalize("NFC").toLowerCase();
@@ -1249,7 +1243,7 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
     // The seller's reason leads; the generic product messages follow it.
     errors.push(...(channelSkuRefusal ? [channelSkuHeldMessage(channelSkuRefusal)] : []), ...product.errors);
 
-    const storageLocationLabel = storageLocationLabelForRow(row);
+    const storageLocationLabel = clean(values.storageLocation);
     if (!storageLocationId && storageLocationLabel) {
       storageLocationId = await resolveStorageLocationIdByLabel(deps.db, accountId, storageLocationLabel, errors);
     }

@@ -45,6 +45,11 @@ export type InventoryImportSourceProfile = Readonly<{
   kind: "csv" | "api";
   adapterVersion: number;
   nativePassthrough?: boolean;
+  /**
+   * Columns that name the storage location of a row's stock, the one that wins first. The upload's default is
+   * only for a row that fills none of them.
+   */
+  storageLocationNameHeaders?: readonly string[];
   displayNameValueKeys: readonly string[];
   rowNoteValueKeys?: readonly string[];
   values: readonly InventoryImportValueMapping[];
@@ -52,8 +57,11 @@ export type InventoryImportSourceProfile = Readonly<{
   selectedOptionInference: readonly InventoryImportSelectedOptionInferenceRule[];
 }>;
 
-const defaultStorage = {
+const storageLocationNameHeaders = ["storageLocation", "Storage Location Name", "Location", "Location Name"] as const;
+
+const storageLocationId = {
   targetKey: "storageLocationId",
+  headers: ["storageLocationId"],
   defaultFromInput: "defaultStorageLocationId",
 } as const satisfies InventoryImportValueMapping;
 
@@ -80,9 +88,10 @@ export const inventoryImportSourceProfiles = [
     kind: "csv",
     adapterVersion: 2,
     nativePassthrough: true,
+    storageLocationNameHeaders,
     displayNameValueKeys: [],
     values: [
-      defaultStorage,
+      storageLocationId,
       acquisitionOccurredAt,
       { targetKey: "sellerSku", headers: ["sellerSku", "Seller SKU"] },
       { targetKey: "gtin", headers: ["gtin", "GTIN", "Barcode", "UPC", "EAN"] },
@@ -119,9 +128,10 @@ export const inventoryImportSourceProfiles = [
     label: "TCGplayer CSV",
     kind: "csv",
     adapterVersion: 2,
+    storageLocationNameHeaders,
     displayNameValueKeys: ["title", "setName", "condition"],
     values: [
-      defaultStorage,
+      storageLocationId,
       acquisitionOccurredAt,
       { targetKey: "tcgplayerSku", headers: ["SKU", "TCGplayer SKU", "TCGplayerSku", "Product SKU"] },
       {
@@ -178,9 +188,11 @@ export const inventoryImportSourceProfiles = [
     label: "eBay CSV",
     kind: "csv",
     adapterVersion: 2,
+    // eBay's own "Location" is the address an item ships from, not where the seller keeps it.
+    storageLocationNameHeaders: ["storageLocation", "Storage Location Name"],
     displayNameValueKeys: ["title", "condition"],
     values: [
-      defaultStorage,
+      storageLocationId,
       acquisitionOccurredAt,
       { targetKey: "ebayItemId", headers: ["Item ID", "ItemId", "Listing ID", "ListingId", "Item number"] },
       { targetKey: "ebayVariationId", headers: ["Variation ID", "VariationId"] },
@@ -246,9 +258,10 @@ export const inventoryImportSourceProfiles = [
     label: "Shopify CSV",
     kind: "csv",
     adapterVersion: 2,
+    storageLocationNameHeaders,
     displayNameValueKeys: ["title", "variantTitle"],
     values: [
-      defaultStorage,
+      storageLocationId,
       acquisitionOccurredAt,
       { targetKey: "shopifyProductId", headers: ["Product ID", "ProductId", "ID"] },
       { targetKey: "shopifyVariantId", headers: ["Variant ID", "VariantId"] },
@@ -299,9 +312,10 @@ export const inventoryImportSourceProfiles = [
     label: "Whatnot CSV",
     kind: "csv",
     adapterVersion: 2,
+    storageLocationNameHeaders,
     displayNameValueKeys: ["title", "condition"],
     values: [
-      defaultStorage,
+      storageLocationId,
       acquisitionOccurredAt,
       { targetKey: "whatnotProductId", headers: ["Product ID", "ProductId"] },
       { targetKey: "whatnotListingId", headers: ["Listing ID", "ListingId", "Item ID"] },
@@ -348,9 +362,10 @@ export const inventoryImportSourceProfiles = [
     label: "CardTrader CSV",
     kind: "csv",
     adapterVersion: 2,
+    storageLocationNameHeaders,
     displayNameValueKeys: ["title", "expansion", "condition"],
     values: [
-      defaultStorage,
+      storageLocationId,
       acquisitionOccurredAt,
       { targetKey: "cardTraderProductId", headers: ["Product ID", "ProductId", "CardTrader Product ID"] },
       { targetKey: "cardTraderBlueprintId", headers: ["Blueprint ID", "BlueprintId", "CardTrader Blueprint ID"] },
