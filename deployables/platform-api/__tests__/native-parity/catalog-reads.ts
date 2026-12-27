@@ -1,5 +1,5 @@
 import { everyCaller, type Bench } from "./bench";
-import { dimension, field, option } from "./catalog-fixtures";
+import { dimension, field, option, referenceRecord, referenceType, template } from "./catalog-fixtures";
 
 const about = { key: "new", name: "New", valueType: "string", behavior: {} };
 
@@ -8,11 +8,22 @@ export async function callers(bench: Bench) {
   const ofDimension = `/dimensions/${dimension.missing}`;
   const ofOption = `${ofDimension}/options/${option(999)}`;
   const ofField = `/fields/${field.missing}`;
+  const [ofTemplate, ofType, ofRecord] = [
+    `/display-templates/${template.missing}`,
+    `/reference-types/${referenceType.missing}`,
+    `/reference-records/${referenceRecord.missing}`,
+  ] as const;
   await everyCaller(bench, "catalog.view", [
     ["GET", "/dimensions?limit=1", 200],
     ["GET", ofDimension, 404],
     ["GET", "/fields?limit=1", 200],
     ["GET", ofField, 404],
+    ["GET", "/display-templates?limit=1", 200],
+    ["GET", ofTemplate, 404],
+    ["GET", "/reference-types?limit=1", 200],
+    ["GET", ofType, 404],
+    ["GET", "/reference-records?limit=1", 200],
+    ["GET", ofRecord, 404],
   ]);
   const behavior = { filterable: true, searchable: true, sortable: true };
   await everyCaller(bench, "catalog.manage", [
@@ -33,6 +44,17 @@ export async function callers(bench: Bench) {
     ["POST", `${ofField}/activate`, 400],
     ["POST", `${ofField}/deprecate`, 400],
     ["POST", `${ofField}/archive`, 400],
+    ["POST", "/display-templates", 400],
+    ["PUT", ofTemplate, 400, { body: { ...about, target: {}, titleTemplate: "a" } }],
+    ["POST", "/reference-types", 400],
+    ["POST", "/reference-types/bulk-lifecycle/preview", 400],
+    ["PUT", ofType, 400, { body: about }],
+    ["POST", "/reference-records", 400],
+    ["POST", "/reference-records/bulk-lifecycle/preview", 400],
+    ["PUT", ofRecord, 400, { body: { ...about, typeKey: "set" } }],
+    ...[ofTemplate, ofType, ofRecord].flatMap((one) =>
+      ["publish", "deprecate", "archive"].map((step) => ["POST", `${one}/${step}`, 400] as const),
+    ),
   ]);
 }
 
@@ -40,7 +62,7 @@ export async function callers(bench: Bench) {
 export async function lists(bench: Bench) {
   const { compare, at } = bench;
   const listed = async (query: string) => {
-    for (const path of ["/dimensions", "/fields"])
+    for (const path of ["/dimensions", "/fields", "/display-templates", "/reference-types", "/reference-records"])
       await compare.same(`${path}${query}`, 200, at(`${path}${query}`, "platform admin"));
   };
   for (const query of [
@@ -85,6 +107,27 @@ export async function lists(bench: Bench) {
     "?filterable=1&limit=5",
     "?searchable=true&sortable=false",
     "?sortable=true",
+    "?targetKind=global",
+    "?targetKind=blueprint&status=draft",
+    "?targetKind=",
+    "?typeKey=set",
+    "?typeKey=SET",
+    "?attributeKey=code",
+    "?attributeKey=code&attributeValue=bs1",
+    "?attributeKey=code&attributeValue=%25",
+    "?attributeKey=code&attributeValue=%5F&status=draft",
+    "?attributeKey=code&attributeValue=7&typeKey=set",
+    "?attributeKey=deep&attributeValue=list",
+    "?attributeKey=a.b",
+    "?attributeKey=a.b&attributeValue=x",
+    "?attributeKey=%22quoted%22",
+    "?attributeKey=50%25",
+    "?attributeValue=bs1",
+    "?relationshipType=part-of",
+    "?relationshipType=%22quoted%22",
+    `?relatedReferenceId=${referenceRecord.draft}`,
+    `?relationshipType=follows&relatedReferenceId=${referenceRecord.draft}`,
+    "?relatedReferenceId=ref_%C3%A9",
     "?unknown=1&=2&&",
   ])
     await listed(query);
@@ -116,6 +159,9 @@ export async function details({ compare, at }: Bench) {
   for (const [name, ids] of [
     ["dimensions", dimension],
     ["fields", field],
+    ["display-templates", template],
+    ["reference-types", referenceType],
+    ["reference-records", referenceRecord],
   ] as const)
     for (const [which, id] of Object.entries(ids))
       await compare.same(
@@ -130,16 +176,20 @@ export async function details({ compare, at }: Bench) {
 
 /** What would happen to the records named, or to all that a list holds. */
 export async function previews({ compare, at }: Bench) {
-  const kinds = { dimensions: dimension, fields: field } as const;
-  for (const [kind, ids] of Object.entries(kinds)) {
+  for (const [kind, ids, begin, other] of [
+    ["dimensions", dimension, "activate", "publish"],
+    ["fields", field, "activate", "publish"],
+    ["reference-types", referenceType, "publish", "activate"],
+    ["reference-records", referenceRecord, "publish", "activate"],
+  ] as const) {
     const ask = (name: string, status: number, body: unknown) =>
       compare.same(
         `${kind}: ${name}`,
         status,
         at(`/${kind}/bulk-lifecycle/preview`, "platform admin", { method: "POST", body }),
       );
-    const every = Object.values(ids);
-    for (const action of ["activate", "deprecate", "archive"]) {
+    const every = Object.values<string>(ids);
+    for (const action of [begin, "deprecate", "archive"]) {
       await ask(`${action} what is named`, 200, { action, selection: { mode: "ids", ids: every } });
       for (const query of [
         {},
@@ -153,6 +203,10 @@ export async function previews({ compare, at }: Bench) {
         { filterable: "true", valueKind: "ordered" },
         { sortable: "yes", status: 7 },
         { valueType: "string", valueKind: "numeric" },
+        { attributeKey: "code" },
+        { attributeKey: "code", attributeValue: "bs1" },
+        { typeKey: "set", relationshipType: "part-of" },
+        { relatedReferenceId: referenceRecord.draft, attributeKey: 7 },
       ])
         await ask(`${action} what ${JSON.stringify(query)} lists`, 200, {
           action,
@@ -160,32 +214,32 @@ export async function previews({ compare, at }: Bench) {
         });
     }
     await ask("one that is named again", 200, {
-      action: "activate",
+      action: begin,
       selection: { ids: [` ${every[2]} `, every[0], every[2], "", " ", 7, null, "nothing"] },
     });
     for (const [name, body] of [
       ["no action", { selection: { ids: every } }],
       ["an action that is nothing", { action: null, selection: { ids: every } }],
-      ["an unknown action", { action: "publish", selection: { ids: every } }],
-      ["another case", { action: "Activate", selection: { ids: every } }],
+      ["an unknown action", { action: other, selection: { ids: every } }],
+      ["another case", { action: begin.toUpperCase(), selection: { ids: every } }],
       ["a number for an action", { action: 1.5, selection: { ids: every } }],
-      ["a list for an action", { action: ["activate", null, [1]], selection: {} }],
+      ["a list for an action", { action: [begin, null, [1]], selection: {} }],
       ["an object for an action", { action: {}, selection: {} }],
-      ["no selection", { action: "activate" }],
-      ["a selection that is nothing", { action: "activate", selection: null }],
-      ["a text for a selection", { action: "activate", selection: "filter" }],
-      ["a list for a selection", { action: "activate", selection: every }],
-      ["another mode", { action: "activate", selection: { mode: "all", query: {} } }],
-      ["no ids", { action: "activate", selection: { mode: "ids", ids: [] } }],
-      ["a text for ids", { action: "activate", selection: { ids: every[0] } }],
-      ["only blanks", { action: "activate", selection: { ids: [" ", ""] } }],
-      ["a list that holds nothing", { action: "activate", selection: { mode: "filter", query: { status: "none" } } }],
+      ["no selection", { action: begin }],
+      ["a selection that is nothing", { action: begin, selection: null }],
+      ["a text for a selection", { action: begin, selection: "filter" }],
+      ["a list for a selection", { action: begin, selection: every }],
+      ["another mode", { action: begin, selection: { mode: "all", query: {} } }],
+      ["no ids", { action: begin, selection: { mode: "ids", ids: [] } }],
+      ["a text for ids", { action: begin, selection: { ids: every[0] } }],
+      ["only blanks", { action: begin, selection: { ids: [" ", ""] } }],
+      ["a list that holds nothing", { action: begin, selection: { mode: "filter", query: { status: "none" } } }],
       ["a list for a body", []],
       ["a number for a body", 7],
-      ["a body cut short", '{"action":"activate"'],
+      ["a body cut short", `{"action":"${begin}"`],
       ["no body", ""],
     ] as const)
       await ask(name, 400, body);
-    await ask("an action in a list", 200, { action: ["activate"], selection: { ids: every } });
+    await ask("an action in a list", 200, { action: [begin], selection: { ids: every } });
   }
 }

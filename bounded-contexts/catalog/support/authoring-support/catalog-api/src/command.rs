@@ -42,24 +42,48 @@ pub struct Commands<'a> {
     pub commits: &'a Commits,
 }
 
+/// A record as a command found it. None for one that nobody created.
+pub struct Seen<R> {
+    pub now: Option<R>,
+    version: i64,
+}
+
 impl Commands<'_> {
-    /// Answers with the record as the command left it: `commandSnapshotResponse`.
     pub async fn carry_out<R: Record>(
         &self,
         stream: &str,
         id: &str,
         decide: impl FnOnce(Option<&R>) -> Result<Event, Refused>,
     ) -> Result<Value, Stop> {
+        let seen = self.look(stream).await?;
+        let event = decide(seen.now.as_ref())?;
+        self.change(stream, id, seen, event).await
+    }
+
+    pub async fn look<R: Record>(&self, stream: &str) -> Result<Seen<R>, Stop> {
         let mut db = self.db.session().await?;
         let history = read_stream(&mut db, stream, usize::MAX).await?;
-        let now: Option<R> = told(None, &history)?;
-        let (kind, payload) = decide(now.as_ref())?;
-        let version = history.last().map_or(0, |event| event.version);
+        Ok(Seen {
+            now: told(None, &history)?,
+            version: history.last().map_or(0, |event| event.version),
+        })
+    }
+
+    /// Writes what was decided on the record as it was seen, unless someone else changed it since.
+    /// Answers with the record as the command left it: `commandSnapshotResponse`.
+    pub async fn change<R: Record>(
+        &self,
+        stream: &str,
+        id: &str,
+        seen: Seen<R>,
+        (kind, payload): Event,
+    ) -> Result<Value, Stop> {
+        let mut db = self.db.session().await?;
         let stored = append(
             &mut db,
             Append {
                 stream,
-                expected: Expected::Version(version),
+                expected: Expected::Version(seen.version),
                 context: &self.context,
                 events: &[NewEvent {
                     kind,
@@ -74,11 +98,11 @@ impl Commands<'_> {
             error => error.into(),
         })?;
         self.commits.record(NAME, &stored);
-        let record = told(now, &stored)?.ok_or(StoreError::History)?;
+        let record = told(seen.now, &stored)?.ok_or(StoreError::History)?;
         let snapshot = serde_json::to_value(record).map_err(|_| unwritten())?;
         Ok(json!({
             "id": id,
-            "version": version + 1,
+            "version": seen.version + 1,
             "status": snapshot["status"],
             "snapshot": snapshot,
         }))

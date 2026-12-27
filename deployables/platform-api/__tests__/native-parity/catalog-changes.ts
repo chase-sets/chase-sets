@@ -1,6 +1,6 @@
 import { atOnce, type Bench } from "./bench";
 import { id } from "./callers";
-import { dimension, field, option, words } from "./catalog-fixtures";
+import { dimension, field, option, referenceRecord, referenceType, template, words } from "./catalog-fixtures";
 import { readable, type Answer, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
@@ -9,7 +9,7 @@ type Method = "POST" | "PUT";
 type More = Omit<Ask, "path" | "method" | "body"> & Readonly<{ door?: Door }>;
 
 /** Sends a change to both sides. Without a body it sends none. */
-const changing =
+export const changing =
   ({ compare, at }: Bench) =>
   (name: string, status: number, [method, path]: readonly [Method, string], body?: unknown, more: More = {}) => {
     const { door, ...ask } = more;
@@ -19,11 +19,15 @@ type Change = ReturnType<typeof changing>;
 
 const trace = "4bf92f3577b34da6a3ce929d0e0e4736";
 const all = { filterable: true, searchable: true, sortable: true };
-const lifecycle = ["activate", "deprecate", "archive"] as const;
-
 /** Every step of a record's life, and each one that cannot be next. */
-async function lives(change: Change, kind: string, recordId: string) {
-  const step = (action: (typeof lifecycle)[number], status: number, name: string, more?: More) =>
+export async function lives(
+  change: Change,
+  kind: string,
+  recordId: string,
+  begin: "activate" | "publish" = "activate",
+) {
+  const lifecycle = [begin, "deprecate", "archive"] as const;
+  const step = (action: string, status: number, name: string, more?: More) =>
     change(`${kind}: ${action} ${name}`, status, ["POST", `/${kind}/${recordId}/${action}`], undefined, more);
   for (const [n, action] of lifecycle.entries()) {
     for (const other of lifecycle) if (other !== action) await step(other, 400, `before ${action}`);
@@ -386,6 +390,12 @@ export async function readAfterWrite(bench: Bench) {
     `/dimensions/${dimension.condition}`,
     "/fields?limit=1",
     `/fields/${field.active}`,
+    "/display-templates?limit=1",
+    `/display-templates/${template.draft}`,
+    "/reference-types?limit=1",
+    `/reference-types/${referenceType.active}`,
+    "/reference-records?limit=1",
+    `/reference-records/${referenceRecord.active}`,
   ];
   const position = await last(bench);
   for (const path of paths) await compare.same(`${path} before it is there`, 503, read(path, position));
@@ -413,6 +423,14 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["the dimensions that are to change", 400, at("/dimensions/bulk-lifecycle/confirm", admin, post)],
     ["the fields that are to change", 400, at("/fields/bulk-lifecycle/confirm", admin, post)],
+    ["the types that are to change", 400, at("/reference-types/bulk-lifecycle/confirm", admin, post)],
+    ["the records that are to change", 400, at("/reference-records/bulk-lifecycle/confirm", admin, post)],
+    [
+      "the templates that are to change, which nobody offers",
+      404,
+      at("/display-templates/bulk-lifecycle/preview", admin, post),
+    ],
+    ["a template that is activated", 404, at(`/display-templates/${template.draft}/activate`, admin, post)],
     ["components", 200, at("/components", admin)],
     ["blueprints without a session", 401, at("/blueprints", "nobody")],
     ["no such path", 404, at("/nothing", admin)],
@@ -447,6 +465,11 @@ const tables = {
   dimensions: "SELECT to_jsonb(row)::text AS row FROM catalog_dimensions row ORDER BY dimension_id",
   options: "SELECT to_jsonb(row)::text AS row FROM catalog_dimension_options row ORDER BY dimension_id, option_id",
   fields: "SELECT to_jsonb(row)::text AS row FROM catalog_fields row ORDER BY field_id",
+  "display templates":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_display_templates row ORDER BY display_template_id",
+  "reference types": "SELECT to_jsonb(row)::text AS row FROM catalog_reference_types row ORDER BY reference_type_id",
+  "reference records":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_reference_records row ORDER BY reference_record_id",
 } as const;
 
 /** Everything stored on both sides, and nothing a caller wrote in what the native host tells others. */
@@ -457,7 +480,7 @@ export async function stored(bench: Bench) {
     const rows = await compare.rows(name, (side) => databases.on(side, "catalog"), sql);
     compare.note(`${name} at all`, rows > 0 ? null : "none");
   }
-  for (const path of ["/dimensions", "/fields"])
+  for (const path of ["/dimensions", "/fields", "/display-templates", "/reference-types", "/reference-records"])
     await compare.same(`${path} after it all`, 200, at(`${path}?limit=500`, "platform admin"));
   for (const dimensionId of [id("dim", 200), ...Object.values(dimension).filter((one) => one !== dimension.missing)])
     await compare.same(`${dimensionId} after it all`, 200, at(`/dimensions/${dimensionId}`, "platform admin"));

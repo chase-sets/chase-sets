@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, dimensions, fields};
+use crate::{CONTEXT, dimensions, fields, references, templates};
 use http::Method;
 use serde_json::Value;
 
@@ -21,6 +21,23 @@ const FIELD_RUNTIME: &str = include_str!("../../../../features/fields/api/runtim
 const FIELD_QUERIES: &str = include_str!("../../../../features/fields/read-model/queries.ts");
 const FIELD_WORDS: &str =
     include_str!("../../../../features/fields/ui/localization/locales/en/messages.ts");
+const TEMPLATES: &str = include_str!("../../../../features/display-templates/domain/domain.ts");
+const TEMPLATE_CHECK: &str =
+    include_str!("../../../../features/display-templates/api/validation.ts");
+const TEMPLATE_ROUTES: &str = include_str!("../../../../features/display-templates/api/route.ts");
+const TEMPLATE_RUNTIME: &str =
+    include_str!("../../../../features/display-templates/api/runtime.ts");
+const TEMPLATE_QUERIES: &str =
+    include_str!("../../../../features/display-templates/read-model/queries.ts");
+const TEMPLATE_WORDS: &str =
+    include_str!("../../../../features/display-templates/ui/localization/locales/en/messages.ts");
+const REFERENCES: &str = include_str!("../../../../features/reference-data/domain/domain.ts");
+const REFERENCE_ROUTES: &str = include_str!("../../../../features/reference-data/api/route.ts");
+const REFERENCE_RUNTIME: &str = include_str!("../../../../features/reference-data/api/runtime.ts");
+const REFERENCE_QUERIES: &str =
+    include_str!("../../../../features/reference-data/read-model/queries.ts");
+const REFERENCE_WORDS: &str =
+    include_str!("../../../../features/reference-data/ui/localization/locales/en/messages.ts");
 const PERMISSIONS: &str = include_str!("../../../request-support/permission-middleware.ts");
 const COMMON: &str = include_str!("../../../runtime-support/common.ts");
 const BULK: &str = include_str!("../../../runtime-support/bulk-lifecycle.ts");
@@ -99,6 +116,78 @@ fn the_typescript_is_the_one_this_follows() {
             "function fieldListQuery(",
             "",
             0x67bd_3a83_de26_e746,
+        ),
+        (
+            TEMPLATES,
+            "export const initialDisplayTemplateState:",
+            "\n};",
+            0x8435_bdcf_f36d_3a50,
+        ),
+        (
+            TEMPLATES,
+            "export const decideDisplayTemplate:",
+            "",
+            0x2f7c_810e_2502_272e,
+        ),
+        (
+            TEMPLATE_CHECK,
+            "export async function validatePublishedDisplayTemplate(",
+            "",
+            0x1d52_5cfd_d5e3_1f65,
+        ),
+        (
+            TEMPLATE_ROUTES,
+            "export function displayTemplateRoutes(",
+            "",
+            0xbd29_621b_d6cc_bb39,
+        ),
+        (
+            TEMPLATE_RUNTIME,
+            "const commandHandler: DisplayTemplateServices[",
+            "\n  return {",
+            0x6cc7_4364_905a_178b,
+        ),
+        (
+            TEMPLATE_QUERIES,
+            "export async function listDisplayTemplates(",
+            "",
+            0xaa53_e231_dfe8_1662,
+        ),
+        (
+            REFERENCES,
+            "export const initialReferenceTypeState:",
+            "\n};",
+            0x06ef_d9ce_4301_0258,
+        ),
+        (
+            REFERENCES,
+            "export const initialReferenceRecordState:",
+            "\n};",
+            0xa866_c2c9_9241_94e0,
+        ),
+        (
+            REFERENCES,
+            "export const decideReferenceType:",
+            "",
+            0x6f4c_8e0a_2a29_7e7f,
+        ),
+        (
+            REFERENCE_ROUTES,
+            "export function parseReferenceRecordCreateInput(",
+            "",
+            0x8546_8df0_87b2_ee85,
+        ),
+        (
+            REFERENCE_RUNTIME,
+            "const referenceTypeBulkLifecycle = createBulkLifecycleOperations<",
+            "\n  return {",
+            0xeacd_f50d_d55a_8125,
+        ),
+        (
+            REFERENCE_QUERIES,
+            "function referenceTypeListQuery(",
+            "",
+            0xa32d_dff0_c056_acd2,
         ),
         (
             RESPONSE,
@@ -180,11 +269,28 @@ fn the_typescript_is_the_one_this_follows() {
 
 const BASE: &str = "/api/catalog";
 
-/// The features whose routes are here: where they are mounted, the function that registers them, and
-/// the file that has it.
-const FEATURES: [(&str, &str, &str); 2] = [
-    ("/dimensions", "dimensionRoutes", DIMENSION_ROUTES),
-    ("/fields", "fieldRoutes", FIELD_ROUTES),
+/// The features whose routes are here: where they are mounted, the function that registers them, the
+/// file that has it, and what of theirs many records can be changed of at once.
+const FEATURES: [(&str, &str, &str, &[&str]); 4] = [
+    (
+        "/dimensions",
+        "dimensionRoutes",
+        DIMENSION_ROUTES,
+        &["/dimensions"],
+    ),
+    ("/fields", "fieldRoutes", FIELD_ROUTES, &["/fields"]),
+    (
+        "/display-templates",
+        "displayTemplateRoutes",
+        TEMPLATE_ROUTES,
+        &[],
+    ),
+    (
+        "/",
+        "referenceDataRoutes",
+        REFERENCE_ROUTES,
+        &["/reference-types", "/reference-records"],
+    ),
 ];
 
 /// The routes a feature registers, as rules write them.
@@ -204,6 +310,7 @@ fn offered(mount: &str, function: &str, source: &str) -> Vec<(String, String)> {
                     None => segment.to_owned(),
                 });
             let path = segments.collect::<Vec<_>>().join("/");
+            let mount = mount.trim_end_matches('/');
             let path = format!("{BASE}{mount}{}", path.trim_end_matches('/'));
             (method.to_uppercase(), path)
         })
@@ -215,24 +322,25 @@ fn offered(mount: &str, function: &str, source: &str) -> Vec<(String, String)> {
 #[test]
 fn every_route_is_here_but_the_ones_that_queue_a_job() {
     let mut expected = Vec::new();
-    for (mount, function, source) in FEATURES {
+    for (mount, function, source, many) in FEATURES {
         let mut routes = offered(mount, function, source);
-        let job = (
-            "POST".to_owned(),
-            format!("{BASE}{mount}/bulk-lifecycle/confirm"),
-        );
-        let count = routes.len();
-        routes.retain(|route| *route != job);
-        assert_eq!(routes.len(), count - 1, "{mount}");
-        let is_taken = CONTEXT.mount.rules.iter().any(|rule| {
-            let (wanted, given) = (rule.path.split('/'), job.1.split('/'));
-            rule.method == Method::POST
-                && wanted.clone().count() == given.clone().count()
-                && wanted
-                    .zip(given)
-                    .all(|(wanted, given)| wanted.starts_with('{') || wanted == given)
-        });
-        assert!(!is_taken, "{mount}");
+        for many in many {
+            let job = format!("{BASE}{many}/bulk-lifecycle/confirm");
+            let count = routes.len();
+            routes.retain(|(method, path)| method != "POST" || *path != job);
+            assert_eq!(routes.len(), count - 1, "{many}");
+            let is_taken = CONTEXT.mount.rules.iter().any(|rule| {
+                let (wanted, given) = (rule.path.split('/'), job.split('/'));
+                rule.method == Method::POST
+                    && wanted.clone().count() == given.clone().count()
+                    && wanted
+                        .zip(given)
+                        .all(|(wanted, given)| wanted.starts_with('{') || wanted == given)
+            });
+            assert!(!is_taken, "{many}");
+        }
+        let left = routes.iter().filter(|(_, path)| path.ends_with("/confirm"));
+        assert_eq!(left.count(), 0, "{mount}");
         expected.extend(routes);
     }
     let rules = CONTEXT.mount.rules.iter();
@@ -290,8 +398,9 @@ fn the_context_names_nothing_a_read_here_waits_for() {
     let mount = mounts.find(|mount| mount["mountPath"] == BASE).unwrap();
     for route in mount["readFreshnessRoutes"].as_array().unwrap() {
         let path = route["routePath"].as_str().unwrap();
-        for (mount, ..) in FEATURES {
-            assert!(!path.starts_with(mount), "{path}");
+        for rule in CONTEXT.mount.rules {
+            let first = rule.path[BASE.len()..].split('/').nth(1);
+            assert_ne!(path.split('/').nth(1), first, "{path}");
         }
         assert!(!path.starts_with("/:") && !path.starts_with("/*"), "{path}");
     }
@@ -306,6 +415,17 @@ fn a_caller_reads_the_same_words() {
     let told = dimensions::NOT_FOUND;
     said(DIMENSION_WORDS, &missing("dimensions", "dimension", told));
     said(FIELD_WORDS, &missing("fields", "field", fields::NOT_FOUND));
+    let told = templates::NOT_FOUND;
+    said(
+        TEMPLATE_WORDS,
+        &missing("displayTemplates", "display.template", told),
+    );
+    for (one, told) in [
+        ("reference.type", references::types::NOT_FOUND),
+        ("reference.record", references::records::NOT_FOUND),
+    ] {
+        said(REFERENCE_WORDS, &missing("referenceData", one, told));
+    }
     for rule in CONTEXT.mount.rules {
         let refusals = [
             ("authenticationRequiredResponse", rule.refusals.signed_out),

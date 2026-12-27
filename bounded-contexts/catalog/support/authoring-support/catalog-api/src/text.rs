@@ -51,6 +51,13 @@ pub fn with_english(text: Value) -> Result<Value, Refused> {
     Ok(text)
 }
 
+/// `normalizeKey`: a key is written in small letters. `told` is what a caller reads about a blank one.
+pub fn key(written: &str, told: &str) -> Result<String, Refused> {
+    let key = js::trim(written).to_lowercase();
+    must(!key.is_empty(), told)?;
+    Ok(key)
+}
+
 /// Of two locales that are written differently and mean the same, the last one counts.
 fn normalized<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Value, Refused> {
     let mut kept: Vec<(String, &str)> = Vec::new();
@@ -207,6 +214,15 @@ mod tests {
         assert_eq!(
             label(Some(&json!("a"))).unwrap()["values"],
             json!({ "en": "a" })
+        );
+    }
+
+    #[test]
+    fn a_key_is_small_and_not_blank() {
+        assert_eq!(key("\u{feff} Card Set\n", "x").unwrap(), "card set");
+        assert_eq!(
+            key(" ", "Keys are required.").unwrap_err().0,
+            "Keys are required."
         );
     }
 

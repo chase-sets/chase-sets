@@ -10,6 +10,9 @@ use serde_json::{Map, Value, json};
 
 pub type Row = Map<String, Value>;
 
+/// Adds to a filter by what a caller asks, told by name.
+type More = fn(&mut Filter, &dyn Fn(&str) -> Option<String>);
+
 /// One kind of record, as its read model keeps it.
 #[derive(Debug)]
 pub struct Table {
@@ -17,23 +20,37 @@ pub struct Table {
     pub id: &'static str,
     /// What a caller is told these are.
     pub plural: &'static str,
+    /// What takes one out of draft, and what it then is.
+    pub begin: (&'static str, &'static str),
+    pub order: &'static str,
+    /// Columns a search looks in.
+    pub searched: &'static [&'static str],
     /// Columns a list can be held to one value of, and what a caller names them.
     pub equal: &'static [(&'static str, &'static str)],
     /// The same for columns that are true or false.
     pub flags: &'static [&'static str],
+    /// What else a list can be held to.
+    pub more: More,
 }
 
 /// What a list leaves out, with a value for each parameter.
 #[derive(Debug, Default, Eq, PartialEq)]
-struct Filter {
+pub struct Filter {
     conditions: Vec<String>,
     values: Vec<String>,
 }
 
 impl Filter {
-    fn with(&mut self, value: impl Into<String>, condition: impl FnOnce(usize) -> String) {
+    pub fn with(&mut self, value: impl Into<String>, condition: impl FnOnce(usize) -> String) {
         self.values.push(value.into());
         self.conditions.push(condition(self.values.len()));
+    }
+
+    /// Only records whose `column` of JSON has all that `part` has.
+    pub fn holding(&mut self, column: &str, part: &Value) {
+        self.with(part.to_string(), |at| {
+            format!("{column} @> ${at}::text::jsonb")
+        });
     }
 
     fn sql(&self) -> String {
@@ -60,7 +77,7 @@ fn held(asked: Option<&str>, usual: i64, least: i64, most: i64) -> i64 {
 impl Table {
     /// `asked` tells what a caller holds the list to. An empty text is none.
     fn filter(&self, asked: impl Fn(&str) -> Option<String>) -> Filter {
-        let asked = |name| asked(name).filter(|value: &String| !value.is_empty());
+        let asked = |name: &str| asked(name).filter(|value: &String| !value.is_empty());
         let mut filter = Filter::default();
         for (column, name) in self.equal {
             if let Some(value) = asked(name) {
@@ -72,12 +89,15 @@ impl Table {
                 filter.with(value, |at| format!("{flag} = ${at}::text::boolean"));
             }
         }
+        (self.more)(&mut filter, &asked);
         if let Some(status) = asked("status") {
             filter.with(status, |at| format!("status = ${at}"));
         }
         if let Some(search) = asked("search") {
             filter.with(format!("%{}%", escaped(&search)), |at| {
-                format!(r"(key ILIKE ${at} ESCAPE '\' OR name ILIKE ${at} ESCAPE '\')")
+                let columns = self.searched.iter();
+                let columns = columns.map(|column| format!(r"{column} ILIKE ${at} ESCAPE '\'"));
+                format!("({})", columns.collect::<Vec<_>>().join(" OR "))
             });
         }
         filter
@@ -96,8 +116,9 @@ impl Table {
         binds.push(Bind::Whole(held(query.decoded("limit"), 50, 1, 500)));
         binds.push(Bind::Whole(held(query.decoded("offset"), 0, 0, 10_000)));
         let list = format!(
-            "{}{only} ORDER BY key ASC LIMIT ${} OFFSET ${}",
+            "{}{only} ORDER BY {} LIMIT ${} OFFSET ${}",
             self.select(),
+            self.order,
             at + 1,
             at + 2
         );
@@ -113,10 +134,11 @@ impl Table {
     ) -> Result<Vec<String>, Failed> {
         let filter = self.filter(asked);
         let sql = format!(
-            "SELECT {} AS id FROM {}{} ORDER BY key ASC",
+            "SELECT {} AS id FROM {}{} ORDER BY {}",
             self.id,
             self.name,
-            filter.sql()
+            filter.sql(),
+            self.order
         );
         let rows = rows::all(db, &sql, &filter.binds()).await?;
         let ids = rows.iter().map(|row| row["id"].as_str().map(str::to_owned));
@@ -143,7 +165,7 @@ impl Table {
 }
 
 /// `escapeLikePattern`
-fn escaped(search: &str) -> String {
+pub fn escaped(search: &str) -> String {
     let mut out = String::with_capacity(search.len());
     for letter in search.chars() {
         if matches!(letter, '\\' | '%' | '_') {
@@ -157,7 +179,7 @@ fn escaped(search: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{dimensions, fields};
+    use crate::{dimensions, fields, references, templates};
 
     fn filter(table: &Table, query: &str) -> (String, Vec<String>) {
         let query = Query::parse(Some(query));
@@ -204,5 +226,40 @@ mod tests {
             filter(&dimensions::TABLE, "valueType=x"),
             (String::new(), vec![])
         );
+        let (sql, values) = filter(&templates::TABLE, "search=a&targetKind=global");
+        assert_eq!(
+            sql,
+            r" WHERE target_kind = $1 AND (name ILIKE $2 ESCAPE '\' OR key ILIKE $2 ESCAPE '\' OR title_template ILIKE $2 ESCAPE '\' OR subtitle_template ILIKE $2 ESCAPE '\')"
+        );
+        assert_eq!(values, ["global", "%a%"]);
+    }
+
+    #[test]
+    fn a_list_of_reference_data_is_held_to_what_its_json_has() {
+        let (sql, values) = filter(&references::types::TABLE, "attributeKey=a%22&typeKey=x");
+        assert_eq!(sql, " WHERE attribute_keys @> $1::text::jsonb");
+        assert_eq!(values, [r#"["a\""]"#]);
+        let (sql, values) = filter(
+            &references::records::TABLE,
+            "attributeValue=1%25&attributeKey=code&relatedReferenceId=ref_1&relationshipType=part-of&typeKey=set&status=active",
+        );
+        assert_eq!(
+            sql,
+            r" WHERE type_key = $1 AND relationships @> $2::text::jsonb AND relationships @> $3::text::jsonb AND attributes ? $4 AND attributes->>$4 ILIKE $5 ESCAPE '\' AND status = $6"
+        );
+        assert_eq!(
+            values,
+            [
+                "set",
+                r#"[{"relationshipType":"part-of"}]"#,
+                r#"[{"referenceId":"ref_1"}]"#,
+                "code",
+                r"1\%",
+                "active"
+            ]
+        );
+        // A value is looked for only in an attribute that is named.
+        let (sql, _) = filter(&references::records::TABLE, "attributeValue=1");
+        assert_eq!(sql, "");
     }
 }
