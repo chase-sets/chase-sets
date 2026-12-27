@@ -121,23 +121,6 @@
         ],
         "icon": "message",
         "packingPriority": 0
-      },
-      {
-        "key": "account-purchases",
-        "label": "Purchases",
-        "href": "/account/purchases",
-        "order": 205,
-        "visibility": "signed-in",
-        "requiredPermissions": [
-          "orders.view",
-          "accounts.view"
-        ],
-        "requiredPermissionsMatch": "all",
-        "excludedRoleKeys": [
-          "guest-buyer"
-        ],
-        "icon": "bag",
-        "packingPriority": 0
       }
     ]
   },

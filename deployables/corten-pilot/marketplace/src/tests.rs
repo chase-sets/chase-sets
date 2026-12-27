@@ -661,6 +661,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 actor(&["orders.view", "listings.view", "channels.view"])
             }
             "looker" => actor(&["orders.view"]),
+            "trader" => actor(&["accounts.view", "orders.view", "listings.view"]),
+            "shopper_account" => actor(&["accounts.view", "orders.view"]),
             // Buyers who may open the order an accepted offer became, which Ordering names
             // (`offer_buyer`), does not have yet (`offer_buyer_early`) or cannot say (`offer_buyer_dark`).
             "offer_buyer" | "offer_buyer_early" | "offer_buyer_dark" => {
@@ -5935,6 +5937,25 @@ async fn the_nav_draws_the_carts_count_for_a_member_a_guest_cart_or_none() {
     let (_, _, html) = pilot.send(get("/search", None)).await;
     assert_eq!(cart_badges(&html), [(String::new(), true), (String::new(), true)], "{html}");
     assert_eq!(guest_cart_reads(&pilot).len(), reads, "nothing read without a guest cart");
+}
+
+/// The phone's bar holds five entries, and a seller has six: Purchases gives way, and is the first
+/// entry of the Account menu instead. Someone who only buys has it in the bar, once.
+#[tokio::test]
+async fn a_sellers_purchases_are_in_the_phones_account_menu_when_the_bar_has_no_room() {
+    let pilot = Pilot::new().await;
+    for (session, in_menu) in [("trader", true), ("shopper_account", false)] {
+        let (status, _, html) = pilot.send(get("/search", Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{session}: {html}");
+        let phone = html.split_once("</main>").unwrap().1.split_once("</nav>").unwrap().0;
+        assert_eq!(phone.matches(r#"href="/account/purchases""#).count(), 1, "{session}: {phone}");
+        let menu = phone.split("<details").find(|group| group.contains(r#"href="/account""#)).expect("the Account menu");
+        let menu = menu.split_once("</details>").unwrap().0;
+        assert_eq!(menu.contains(r#"href="/account/purchases""#), in_menu, "{session}: {menu}");
+        if in_menu {
+            assert!(menu.find("Purchases") < menu.find(r#"href="/account""#), "it leads the menu: {menu}");
+        }
+    }
 }
 
 /// A cart that cannot be read is no reason to lose the page: the shell draws no count.
