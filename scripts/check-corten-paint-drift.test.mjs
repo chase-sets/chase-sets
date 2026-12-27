@@ -18,6 +18,8 @@ import {
   checkSurfaceRoles,
   checkTouchHover,
   checkWayBack,
+  checkHeadActions,
+  checkButtonKinds,
   checkLocalFields,
   collectLocalButtonCounts,
   collectLocalHeadingCounts,
@@ -223,6 +225,28 @@ describe("Corten paint drift guard", () => {
       `${views}money_page.rs:2: put the way back first in the head with platform::heading::BackLink.`,
     ]);
     expect(checkWayBack({}, { [`${views}agents_page.rs`]: head(passed) })).toHaveLength(1);
+  });
+
+  it("keeps a page's actions beside its title", () => {
+    const file = "deployables/corten-pilot/marketplace/src/views/money_page.rs";
+    const title = "<h1 class={PageTitle {}}>{t.title()}</h1>";
+    const nav = "<nav class={Row}><a class={outline()} href={url::Desk}>{t.desk()}</a></nav>";
+    const beside = `<header class={HeadRow {}}>\n<div class={HeadStack {}}><div>${title}</div></div>\n${nav}\n</header>`;
+    const under = `<header class={(HeadStack {}, Header)}>\n${title}\n${nav}\n</header>`;
+    const button = `<div class={HeadStack {}}><div>${title}</div><button class={primary()}>{t.add()}</button></div>`;
+    expect(checkHeadActions({ [file]: beside })).toEqual([]);
+    expect(checkHeadActions({ [file]: under })).toEqual([
+      `${file}:3: put a page's actions beside its HeadStack, in a HeadRow.`,
+    ]);
+    expect(checkHeadActions({ [file]: button })).toHaveLength(1);
+  });
+
+  it("has one button for what does not lead", () => {
+    const file = "deployables/corten-pilot/marketplace/src/views/money_page.rs";
+    expect(checkButtonKinds({ [file]: "<button class={outline()}>" })).toEqual([]);
+    expect(checkButtonKinds({ [file]: "\n<button class={Button { variant: ButtonVariant::Secondary }}>" })).toEqual([
+      `${file}:2: draw a button that does not lead as outline, not secondary.`,
+    ]);
   });
 
   it("leaves a field's border and fill to the platform", () => {

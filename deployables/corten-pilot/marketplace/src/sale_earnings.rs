@@ -324,7 +324,7 @@ fn StampForm<'a>(t: Pilot, typed: &'a StampCost, errors: &'a Errors, action: url
                 >
             </Field>
             <p>
-                <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                <button class={Button {variant:ButtonVariant::Outline,size:ButtonSize::Md}} type="submit">
                     {t.earnings_stamp_save()}
                 </button>
             </p>

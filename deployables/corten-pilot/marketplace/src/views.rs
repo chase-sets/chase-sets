@@ -844,7 +844,7 @@ pub async fn error_page(failure: Failure, req: Req, session: Option<Caller<Sessi
     let shell = !matches!(failure, Failure::Unidentified { .. });
     let retry = (read && server_error).then(|| p.error_retry());
     // Browse is the second choice beside Try again, and the only one without it.
-    let variant = if retry.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Primary };
+    let variant = if retry.is_some() { ButtonVariant::Outline } else { ButtonVariant::Primary };
     let browse = url::Search { terms: Default::default() };
     req.page(html! {
         <Frame req={&req} viewer={viewer} shell={shell} title={title} head="">

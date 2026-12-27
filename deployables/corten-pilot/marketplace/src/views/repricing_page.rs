@@ -16,7 +16,7 @@ use platform::{
     buttons::{destructive, outline, primary},
     callout::Callout,
     fold::Fold,
-    heading::{BackLink, Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -272,10 +272,12 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a Re
     let health = url::PricingHealth::default();
     let recommendations = url::Recommendations::default().href();
     html! {
-        <header class={(HeadStack {}, Header)}>
-            <p class={Eyebrow {}}>{t.list_eyebrow()}</p>
-            <h1 class={PageTitle {}}>{t.list_caption()}</h1>
-            <p class={Muted}>{t.list_description()}</p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.list_eyebrow()}</p>
+                <h1 class={PageTitle {}}>{t.list_caption()}</h1>
+                <p class={Muted}>{t.list_description()}</p>
+            </div>
             <nav class={Row} aria-label={p.repricing_pages()}>
                 <a class={outline()} href={url::Desk}>{p.repricing_desk()}</a>
                 <a class={outline()} href={&health}>{t.pricing_health()}</a>
@@ -1506,14 +1508,16 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
         (t.detail_field_updated(), updated),
     ];
     html! {
-        <header class={(HeadStack {}, Header)}>
-            <BackLink href={&url::Repricing::default().href()} label={t.detail_back()} />
-            <h1 class={PageTitle {}}>{name}</h1>
-            <p class={Row}>
-                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
-                    {label}
-                </span>
-            </p>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Repricing::default().href()} label={t.detail_back()} />
+                <h1 class={PageTitle {}}>{name}</h1>
+                <p class={Row}>
+                    <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
+                        {label}
+                    </span>
+                </p>
+            </div>
             if screen.manage && deletable {
                 <nav class={Row} aria-label={p.repricing_policy_actions()}>
                     <a class={outline()} href={&edit}>{t.editor_revise()}</a>

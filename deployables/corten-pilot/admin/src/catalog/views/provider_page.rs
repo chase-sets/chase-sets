@@ -1070,7 +1070,7 @@ pub(super) fn JobActions<'a>(t: Cat, p: Pilot, job: &'a ImportJob, action: &'a s
             if job.retry_available {
                 <button
                     type="submit"
-                    class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                     name={name}
                     value="retry"
                 >
@@ -1080,7 +1080,7 @@ pub(super) fn JobActions<'a>(t: Cat, p: Pilot, job: &'a ImportJob, action: &'a s
             if job.resume_available {
                 <button
                     type="submit"
-                    class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                     name={name}
                     value="resume"
                 >

@@ -829,7 +829,7 @@ fn EvidenceForm<'a>(t: Cat, decision: &'a Decision, key: &'a str, context: &'a s
             <div>
                 <button
                     type="submit"
-                    class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }}
+                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
                     disabled={disabled}
                 >
                     {t.wb_validation_activation_decision_evidence_save()}

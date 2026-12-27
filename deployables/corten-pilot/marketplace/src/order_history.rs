@@ -302,7 +302,7 @@ pub fn HistoryPage<'a>(t: Pilot, clock: Clock, page: &'a Summary, notice: &'a Op
                         <p>{t.history_example()}</p>
                         <p>{t.history_statuses()}</p>
                         <input type="file" name={f.file} accept=".csv,text/csv" required aria-label={t.history_file()}>
-                        <button type="submit" class={Button{variant:ButtonVariant::Secondary,size:ButtonSize::Md}}>
+                        <button type="submit" class={Button{variant:ButtonVariant::Outline,size:ButtonSize::Md}}>
                             {t.history_upload()}
                         </button>
                     </form>

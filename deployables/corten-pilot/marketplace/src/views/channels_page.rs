@@ -14,7 +14,7 @@ use corten::{
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{BackLink, Eyebrow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
@@ -106,10 +106,12 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
     let f = ConnectForm::FIELDS;
     html! {
         <div class={Page}>
-            <header class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.connections_eyebrow()}</p>
-                <h1 class={PageTitle {}}>{t.connections_title()}</h1>
-                <p class={Muted}>{t.connections_description()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.connections_eyebrow()}</p>
+                    <h1 class={PageTitle {}}>{t.connections_title()}</h1>
+                    <p class={Muted}>{t.connections_description()}</p>
+                </div>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={url::ChannelPublications}>{t.publication_title()}</a>
                 </nav>
@@ -239,10 +241,12 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
     let f = ConnectionForm::FIELDS;
     html! {
         <div class={Page}>
-            <header class={HeadStack {}}>
-                <BackLink href={&url::Channels::default().href()} label={t.connections_back()} />
-                <h1 class={PageTitle {}}>{provider_word(t, &connection.provider_key)}</h1>
-                <p class={Muted}>{t.connections_connection_description()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <BackLink href={&url::Channels::default().href()} label={t.connections_back()} />
+                    <h1 class={PageTitle {}}>{provider_word(t, &connection.provider_key)}</h1>
+                    <p class={Muted}>{t.connections_connection_description()}</p>
+                </div>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={publication_href(&connection.connection_id)}>
                         {t.publication_manage()}
@@ -2029,10 +2033,12 @@ fn sync_tone(connection: &ChannelPublicationSummary) -> BadgeTone {
 pub fn ChannelPublicationsPage<'a>(t: ChannelsMsg, p: Pilot, connections: &'a [ChannelPublicationSummary]) -> impl Render {
     html! {
         <div class={Page}>
-            <header class={HeadStack {}}>
-                <p class={Eyebrow {}}>{t.publication_eyebrow()}</p>
-                <h1 class={PageTitle {}}>{t.publication_title()}</h1>
-                <p class={Muted}>{t.publication_description()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.publication_eyebrow()}</p>
+                    <h1 class={PageTitle {}}>{t.publication_title()}</h1>
+                    <p class={Muted}>{t.publication_description()}</p>
+                </div>
                 <nav class={Row} aria-label={p.channels_pages()}>
                     <a class={outline()} href={url::Channels::default()}>{p.channels_connections()}</a>
                 </nav>

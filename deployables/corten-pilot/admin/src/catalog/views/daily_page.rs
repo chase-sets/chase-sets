@@ -2410,7 +2410,7 @@ fn ReviewRowView<'a>(t: Cat, p: Pilot, req: &'a Req, row: &'a ReviewRow, actions
                     <span class={Row}>
                         <button
                             type="submit"
-                            class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                             form={EVIDENCE_OPEN}
                             formaction={&evidence}
                             data-catalog-observation-evidence-open={&row.observation_id}
@@ -2559,7 +2559,7 @@ fn CreateModule<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Daily, context: &
                         <span class={Strong}>{state}</span>
                         <button
                             type="submit"
-                            class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                             name={f.phase}
                             value="preview"
                             disabled={!open}

@@ -483,8 +483,8 @@ fn HoldCard<'a>(
     html! {
         <li
             data-active={active.then_some("")}
-            class={(Panel, Surface { elevation: Elevation::Tinted })}
-            data-elevation-role="furniture"
+            class={(Panel, Surface { elevation: Elevation::Outlined })}
+            data-elevation-role="entity"
         >
             <p class={(Row, Lead)}>
                 <span class={Strong}>{own.clone().unwrap_or_else(|| purpose(t, &hold.purpose))}</span>
@@ -512,7 +512,7 @@ fn HoldCard<'a>(
             if let Some(order) = order {
                 <p class={Row}>
                     <a
-                        class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                         href={url::Sale { id: order, after: Default::default() }}
                     >
                         {t.item_view_order(order)}
@@ -552,7 +552,7 @@ pub fn ReleaseForm<'a>(
             enabled={screen.status.writes()}
         >
             <p class={Row}>
-                <button class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} type="submit">
+                <button class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} type="submit">
                     {t.item_release_hold()}
                 </button>
             </p>
@@ -635,7 +635,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -
                             </p>
                             if let Some(order) = source_order(entry.source_ref.as_ref()) {
                                 <a
-                                    class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                                     href={url::Sale { id: order, after: Default::default() }}
                                 >
                                     {t.item_view_order(order)}

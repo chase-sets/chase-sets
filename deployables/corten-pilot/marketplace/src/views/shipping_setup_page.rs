@@ -45,7 +45,7 @@ pub fn ShippingSetupPage<'a>(t: ShippingSetupMsg, screen: &'a Screen) -> impl Re
     let f = Values::FIELDS;
     let e = Within::none(ShippingSetupFormId);
     let v = &screen.values;
-    let secondary = Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md };
+    let secondary = Button { variant: ButtonVariant::Outline, size: ButtonSize::Md };
     let primary = Button { variant: ButtonVariant::Primary, size: ButtonSize::Md };
     let preferences = [(PREPAID, t.label_prepaid()), (LATER, t.label_later())];
     html! {

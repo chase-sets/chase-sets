@@ -317,6 +317,48 @@ export function checkWayBack(styles, views) {
   return violations;
 }
 
+/**
+ * What a page offers stands beside its title in a `HeadRow`. Inside the `HeadStack` it drops under the
+ * title at every width, so the same kind of page looks different from one screen to the next.
+ */
+export function checkHeadActions(views) {
+  const violations = [];
+  for (const [file, source] of Object.entries(views)) {
+    if (file.endsWith("/tests.rs")) continue;
+    for (const stack of source.matchAll(/<(header|div)\b(?=[^>]*HeadStack \{\})/g)) {
+      const rest = source.slice(stack.index);
+      let depth = 0;
+      let end = rest.length;
+      for (const tag of rest.matchAll(new RegExp(`<(/?)${stack[1]}\\b`, "g"))) {
+        depth += tag[1] ? -1 : 1;
+        if (depth === 0) {
+          end = tag.index;
+          break;
+        }
+      }
+      const action = rest
+        .slice(0, end)
+        .match(/<(?:nav|form|button)\b|\{(?:primary|outline|ghost|destructive)\(\)\}|\{Button \{/);
+      if (!action) continue;
+      const line = source.slice(0, stack.index + action.index).split("\n").length;
+      violations.push(`${file}:${line}: put a page's actions beside its HeadStack, in a HeadRow.`);
+    }
+  }
+  return violations;
+}
+
+/** A button that does not lead is outline. The kit's filled gray one would be a second way to say it. */
+export function checkButtonKinds(views) {
+  // The kit's own Button names every kind it has.
+  const pages = Object.entries(views).filter(([file]) => !file.startsWith("deployables/corten-pilot/platform/src/ui/"));
+  return pages.flatMap(([file, source]) =>
+    [...source.matchAll(/ButtonVariant::Secondary/g)].map((use) => {
+      const line = source.slice(0, use.index).split("\n").length;
+      return `${file}:${line}: draw a button that does not lead as outline, not secondary.`;
+    }),
+  );
+}
+
 /** The selectors of a rule: a comma inside `:is(...)` does not end one. */
 function selectorsOf(prelude) {
   const selectors = [""];
@@ -661,6 +703,8 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkLocalChips(styles),
     ...checkLocalEyebrows(styles),
     ...checkWayBack(styles, views),
+    ...checkHeadActions(views),
+    ...checkButtonKinds(views),
     ...checkLocalFields(styles, views),
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),

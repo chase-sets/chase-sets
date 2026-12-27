@@ -56,9 +56,10 @@ Aim for one filled primary action on a page: the first thing the person should d
 action on every row of a list is `outline`, a search or filter button beside a list is `outline`, and
 a link that only opens the row is `ghost`. Red is for the button that does what cannot be undone,
 whether it confirms a question or acts at once. A control that only opens that question is not red,
-and neither is one that takes a row off a list it can be put back on. In Corten,
-`check:corten-paint-drift` refuses a red link or summary, a red button that opens a dialog, and a filled
-button on a filter form. The route pictures and the operator page smoke refuse a page, or an open
+and neither is one that takes a row off a list it can be put back on. Every other button is `outline`:
+the kit's filled gray `secondary` is a second way to say the same thing, and pages do not use it. In
+Corten, `check:corten-paint-drift` refuses `secondary`, a red link or summary, a red button that opens a
+dialog, and a filled button on a filter form. The route pictures and the operator page smoke refuse a page, or an open
 dialog, that shows two different filled buttons at once.
 
 What is chosen never looks like that primary action. The current page, filter, sort, page number, or
@@ -109,8 +110,8 @@ borders; a page may still give one column its own width.
   count of page-sized headings goes down but never reaches zero.
 - A page's head is one part everywhere: an `Eyebrow` that says which area the page belongs to and
   never repeats the title, the title, and one short line on what the page is for, in a `HeadStack`.
-  Its actions sit beside it in a `HeadRow` and drop below it on a phone. A work page's head has no
-  icon, picture or box of its own.
+  Its actions sit beside it in a `HeadRow` and drop below it on a phone; the guard refuses them inside
+  the `HeadStack`. A work page's head has no icon, picture or box of its own.
 - A page opened from another starts its head with the way back: a `BackLink` that names the page above
   it ("Back to listings"), in the eyebrow's place. It is never one of the page's action buttons, and it
   is not repeated at the end of the page. A step inside a flow keeps its own Back button beside the

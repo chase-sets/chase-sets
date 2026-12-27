@@ -1019,7 +1019,7 @@ fn ActionBody<'a>(
     // Voiding and cancelling take something away; the rest record what happened.
     let variant = match action {
         ShipmentAction::VoidLabel | ShipmentAction::CancelShipment => ButtonVariant::Destructive,
-        _ => ButtonVariant::Secondary,
+        _ => ButtonVariant::Outline,
     };
     html! {
         if !words.is_empty() {

@@ -322,7 +322,7 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
     let identified = !matches!(failure, Failure::Unidentified { .. });
     let retry = (read && server_error).then(|| p.error_retry());
     // Home is the second choice beside Try again, and the only one without it.
-    let variant = if retry.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Primary };
+    let variant = if retry.is_some() { ButtonVariant::Outline } else { ButtonVariant::Primary };
     req.page(html! {
         <Layout req={&req} viewer={viewer.as_ref()} title={title} head="">
             <RecoveryState title={title} text={text} brand={brand} retry={retry}>

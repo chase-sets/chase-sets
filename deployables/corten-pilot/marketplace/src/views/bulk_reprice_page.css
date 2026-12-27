@@ -14,9 +14,6 @@
 .strong[data-tone="danger"] {
   color: var(--color-danger);
 }
-.header > nav {
-  margin-block-start: var(--space-2);
-}
 .row {
   display: flex;
   flex-wrap: wrap;
