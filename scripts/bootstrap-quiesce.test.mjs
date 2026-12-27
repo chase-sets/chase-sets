@@ -502,7 +502,8 @@ if (process.platform !== "win32") {
       try {
         const running = spawnShellCommand([`'${process.execPath}'`, `'${childScript}'`], {
           signal: controller.signal,
-          timeoutMs: cause === "timeout" ? 5_000 : 60_000,
+          // No limit on yield: the limit also kills the group, and would hide an abort that does not.
+          timeoutMs: cause === "timeout" ? 5_000 : undefined,
         });
         // Two Node processes start before the first heartbeat, which takes seconds on a busy runner.
         await vi.waitFor(() => expect(readFileSync(heartbeat, "utf8").length).toBeGreaterThan(1), { timeout: 30_000 });
