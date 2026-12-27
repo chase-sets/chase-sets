@@ -619,7 +619,8 @@ type OnePiecePrintDispute = Readonly<{
 
 /**
  * Every candidate that may not be this provider print, and why. A candidate confirmed by its own
- * provider reference, or carrying no print evidence at all, is not disputed. See
+ * provider reference is not disputed, and neither is one carrying no print evidence at all when the
+ * card's ordinary printing is observed. See
  * CatalogProviderOnePiecePrintIdentityGuard.
  */
 async function onePiecePrintIdentityDisputes(
@@ -701,14 +702,18 @@ async function onePiecePrintIdentityDisputes(
       ];
     }
     const artVariant = row.art_variant ?? null;
-    if (itemKeys.length > 0 || linkKeys.length > 0 || artVariant === null) {
+    if (itemKeys.length > 0 || linkKeys.length > 0 || (artVariant === null && !cardVariantKey)) {
       return [];
     }
+    const recorded =
+      artVariant === null
+        ? `does not say which printing it is and`
+        : `records ${input.guard.artVariantFieldKey} ${JSON.stringify(artVariant)} but`;
     return [
       {
         catalogItemId,
         otherPrinting: false,
-        reason: `Catalog Item ${catalogItemId} records ${input.guard.artVariantFieldKey} ${JSON.stringify(artVariant)} but holds no ${observed.providerKey} print reference, so the printed fields cannot show it is ${observed.externalKey}; link its ${observed.providerKey} card reference to reuse it`,
+        reason: `Catalog Item ${catalogItemId} ${recorded} holds no ${observed.providerKey} print reference, so the printed fields cannot show it is ${observed.externalKey}; link its ${observed.providerKey} card reference to reuse it`,
       },
     ];
   });

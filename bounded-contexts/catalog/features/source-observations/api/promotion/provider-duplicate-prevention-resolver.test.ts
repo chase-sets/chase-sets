@@ -1249,6 +1249,24 @@ describe("a Scrydex import of the representative One Piece print reuses the seed
       });
     });
 
+    it("lets only the ordinary printing reuse an Item that says nothing about its printing", async () => {
+      const item = await seededLuffy();
+      const unmarked: SeededItem = {
+        ...withoutScrydexReference(item),
+        catalog_item_id: "cat_unmarked",
+        field_values: item.field_values.filter((entry) => entry.fieldId !== fieldId("card-variant")),
+      };
+
+      expect(await resolve(unmarked, scrydexObservation(item, { id }))).toMatchObject({
+        status: "matched",
+        catalogItemId: "cat_unmarked",
+      });
+      expect(await resolve(unmarked, scrydexObservation(item, { id, printing: "altArt" }))).toMatchObject({
+        status: "blocked",
+        candidateCatalogItemIds: ["cat_unmarked"],
+      });
+    });
+
     it("still blocks an Item that holds another card's key, or two printings of this one", async () => {
       const item = await seededLuffy();
       const anotherCard = holding(item, "cat_other", "card:OP01-0031:altArt");
