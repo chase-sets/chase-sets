@@ -106,12 +106,12 @@ const chargeSourceRoles = [
   },
   {
     role: "saved request",
-    ref: "infrastructure/stripe-payments/index.ts:1516-1545",
+    ref: "infrastructure/stripe-payments/index.ts:1577-1606",
     markers: ['endpoint: "/v1/payment_intents"', 'confirm: "true"', "statement_descriptor_suffix"],
   },
   {
     role: "new session request",
-    ref: "infrastructure/stripe-payments/index.ts:1545-1609",
+    ref: "infrastructure/stripe-payments/index.ts:1606-1670",
     markers: [
       'mode: "payment"',
       '"/v1/checkout/sessions"',
@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:2007-2057",
+    ref: "infrastructure/stripe-payments/index.ts:2068-2118",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -137,7 +137,7 @@ const chargeSourceRoles = [
   },
   {
     role: "session outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1038-1103",
+    ref: "infrastructure/stripe-payments/index.ts:1080-1145",
     markers: [
       'case "checkout.session.completed"',
       'paymentObject.mode === "setup"',
@@ -149,7 +149,7 @@ const chargeSourceRoles = [
   },
   {
     role: "intent outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1165-1192",
+    ref: "infrastructure/stripe-payments/index.ts:1207-1234",
     markers: [
       'case "payment_intent.processing"',
       'case "payment_intent.amount_capturable_updated"',
@@ -171,7 +171,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:447-547",
+    ref: "infrastructure/stripe-payments/index.ts:489-589",
     markers: [
       'processorStatus === "succeeded"',
       'processorStatus === "requires_capture"',
@@ -1157,7 +1157,9 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // listing check, and the TCGplayer buyer names, addresses and imported order history. Its two new pilot-evidenced
   // refs move the registration ref from productTruthRefs[31] to [33] with its citation unchanged. C1-C7 normalization
   // is unchanged.
-  [citationFencePaths.privacyPolicy]: "116a0ab369a2c7eced663437204a747ae828a22742f0939f9612dc3cbafcc6fa",
+  // Repinned for #9567: the Stripe payments adapter lines the recipients section cites at 1507-1537 are byte-identical
+  // at 1568-1598, after 61 lines were added above them. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "dd36834d07fdf0da538b34b4dc71418f4e4b881eb81b5b13edcc980534fecdf1",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
@@ -1561,7 +1563,7 @@ describe("canonical claim consistency guard", () => {
     // Privacy keeps the same settled claim but swaps one canonical citation for
     // an adjacent range that still resolves and still contains a required
     // keyword, so only the provenance-identity rule can catch it.
-    const adjacentRef = "infrastructure/stripe-payments/index.ts:1612-1650";
+    const adjacentRef = "infrastructure/stripe-payments/index.ts:1673-1711";
     expect(canonicalRefs).not.toContain(adjacentRef);
     const drifted = publicPolicyRegistry.map((entry) =>
       entry.artifact.metadata.policyKey === "privacy-policy"

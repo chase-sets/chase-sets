@@ -94,11 +94,13 @@ describe("wallet funding Stripe contract (synthetic responses only)", () => {
       processorRefundReference: null,
     };
     expect(await gateway().retrieveWalletFundingRefund!(input)).toMatchObject({
-      amount: "2.00",
-      status: "succeeded",
-      processorRefundReference: "re_synthetic",
+      outcome: "found",
+      refund: { amount: "2.00", status: "succeeded", processorRefundReference: "re_synthetic" },
     });
-    expect(await gateway().retrieveWalletFundingRefund!({ ...input, fundingId: "wfp_wrong" })).toBeNull();
+    expect(await gateway().retrieveWalletFundingRefund!({ ...input, fundingId: "wfp_wrong" })).toEqual({
+      outcome: "indeterminate",
+      reason: "identity-mismatch",
+    });
   });
 });
 

@@ -912,6 +912,9 @@
       "@chase-sets/stripe-payments": [
         "./infrastructure/stripe-payments/index.ts"
       ],
+      "@chase-sets/stripe-payments/wallet-refund-captures": [
+        "./infrastructure/stripe-payments/wallet-refund-captures.test-support.ts"
+      ],
       "@chase-sets/tcgplayer-market-observations": [
         "./contracts/tcgplayer-market-observations/index.ts"
       ],
