@@ -1,6 +1,7 @@
 import { atOnce, type Bench } from "./bench";
 import { id } from "./callers";
 import {
+  barcodes,
   blueprint,
   category,
   component,
@@ -421,12 +422,22 @@ export async function readAfterWrite(bench: Bench) {
     `/reference-records/${referenceRecord.active}`,
     "/product-contents/content-types",
     `/product-contents/containers/${item.box}/authoring`,
+    `/items/gtin-lookup/${barcodes.kept}`,
   ];
-  const lines = [`/product-contents/containers/${item.box}`, `/product-contents/contained/${item.pack}`];
+  const lines = ["catalog-product-contents-projection"];
+  const some: readonly (readonly [path: string, needed: readonly string[]])[] = [
+    [`/product-contents/containers/${item.box}`, lines],
+    [`/product-contents/contained/${item.pack}`, lines],
+    [
+      "/items?limit=1",
+      ["catalog-admin-catalog-item-projection", "catalog-item-projection", "catalog-blueprint-projection"],
+    ],
+  ];
+  paths.push(...some.map(([path]) => path));
   const position = await last(bench);
-  for (const path of [...paths, ...lines]) await compare.same(`${path} before it is there`, 503, read(path, position));
+  for (const path of paths) await compare.same(`${path} before it is there`, 503, read(path, position));
   await bench.sync();
-  for (const path of [...paths, ...lines]) await compare.same(`${path} when it is there`, 200, read(path, position));
+  for (const path of paths) await compare.same(`${path} when it is there`, 200, read(path, position));
 
   const { rows } = await databases.on("typescript", "catalog").query<{ name: string; version: number }>(
     `SELECT projection_name AS name, subscription_version::int AS version FROM event_subscription_checkpoints
@@ -436,12 +447,8 @@ export async function readAfterWrite(bench: Bench) {
   for (const { name, version } of rows) {
     await fresh.applied(bench, "catalog", "catalog", position - 1, [[name, version]]);
     await compare.same(`a read when ${name} is behind`, 503, read(paths[0]!, position));
-    for (const path of lines)
-      await compare.same(
-        `${path} when ${name} is behind`,
-        name === "catalog-product-contents-projection" ? 503 : 200,
-        read(path, position),
-      );
+    for (const [path, needed] of some)
+      await compare.same(`${path} when ${name} is behind`, needed.includes(name) ? 503 : 200, read(path, position));
     await fresh.applied(bench, "catalog", "catalog", position, [[name, version]]);
   }
   await compare.same("a read when none is behind", 200, read(paths[0]!, position));
@@ -466,8 +473,19 @@ export async function relayed(bench: Bench) {
       at("/display-templates/bulk-lifecycle/preview", admin, post),
     ],
     ["a template that is activated", 404, at(`/display-templates/${template.draft}/activate`, admin, post)],
-    ["items", 200, at("/items?limit=1", admin)],
-    ["items without a session", 401, at("/items", "nobody")],
+    ["the items that are to change", 400, at("/items/bulk-lifecycle/confirm", admin, post)],
+    ["the items that are to be edited", 400, at("/items/bulk-edit/confirm", admin, post)],
+    ["the items that are to be removed", 400, at("/items/bulk-remove-drafts/confirm", admin, post)],
+    ["the items that would be published", 400, at("/items/bulk-publish/preview", admin, post)],
+    ["an item", 200, at(`/items/${item.kept}`, admin)],
+    ["an item without a session", 401, at(`/items/${item.kept}`, "nobody")],
+    ["an item that is published", 400, at(`/items/${item.missing}/publish`, admin, post)],
+    ["an item that gets a Category", 400, at(`/items/${item.missing}/categories/${category.active}`, admin, post)],
+    [
+      "an item that loses a Category",
+      400,
+      at(`/items/${item.missing}/categories/${category.active}`, admin, { method: "DELETE" }),
+    ],
     ["a rule that is read", 404, at(`/components/${component.active}/field-rules/${field.active}`, admin)],
     ["no such path", 404, at("/nothing", admin)],
     ["a path with a slash at its end", 404, at("/dimensions/", admin)],
@@ -513,6 +531,16 @@ const tables = {
   "reference types": "SELECT to_jsonb(row)::text AS row FROM catalog_reference_types row ORDER BY reference_type_id",
   "reference records":
     "SELECT to_jsonb(row)::text AS row FROM catalog_reference_records row ORDER BY reference_record_id",
+  items: "SELECT to_jsonb(row)::text AS row FROM catalog_items row ORDER BY catalog_item_id",
+  "items as they are listed":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_admin_catalog_item_list_pages row ORDER BY catalog_item_id",
+  "items as they are answered":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_admin_catalog_item_detail_pages row ORDER BY catalog_item_id",
+  "references to products":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_external_product_references row ORDER BY provider_key, external_key",
+  "references to items":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_external_catalog_item_references row ORDER BY provider_key, external_key",
+  barcodes: "SELECT to_jsonb(row)::text AS row FROM catalog_item_gtins row ORDER BY gtin",
   "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
 } as const;
 

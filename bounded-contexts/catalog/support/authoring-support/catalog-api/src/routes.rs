@@ -5,7 +5,7 @@ use crate::{
     NAME, Stop, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, fields,
+    components, contents, dimensions, fields, items,
     references::{self, ReferenceRecord, ReferenceType},
     sent,
     table::{Row, Table},
@@ -17,7 +17,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{self as store, Pool};
 use http::{Method, StatusCode};
-use serde_json::json;
+use serde_json::Value;
 use std::sync::Arc;
 
 const REFUSALS: Refusals = Refusals {
@@ -32,6 +32,18 @@ const fn read(path: &'static str) -> Rule {
 /// A read of the lines alone, which waits for nothing but them.
 const fn read_lines(path: &'static str) -> Rule {
     read_after(path, Waits::On(&["catalog-product-contents-projection"]))
+}
+
+/// The list of items, which reads the tables of three projections.
+const fn read_items(path: &'static str) -> Rule {
+    read_after(
+        path,
+        Waits::On(&[
+            "catalog-admin-catalog-item-projection",
+            "catalog-item-projection",
+            "catalog-blueprint-projection",
+        ]),
+    )
 }
 
 const fn read_after(path: &'static str, waits: Waits) -> Rule {
@@ -139,6 +151,28 @@ pub static CONTEXT: Context = Context {
             post(categories::PUBLISH),
             post(categories::DEPRECATE),
             post(categories::ARCHIVE),
+            read_items(items::ALL),
+            post(items::ALL),
+            post(items::PREVIEW),
+            post(items::EDIT_PREVIEW),
+            post(items::REMOVAL_PREVIEW),
+            read(items::BY_GTIN),
+            delete(items::ONE),
+            post(items::BLUEPRINT),
+            put(items::FIELD),
+            delete(items::FIELD),
+            put(items::METADATA),
+            put(items::TAGS),
+            put(items::IMAGE_URLS),
+            put(items::IMAGE_FALLBACK),
+            delete(items::IMAGE_FALLBACK),
+            put(items::PRODUCT_REFERENCE),
+            delete(items::PRODUCT_REFERENCE),
+            put(items::ITEM_REFERENCE),
+            delete(items::ITEM_REFERENCE),
+            put(items::GTIN),
+            delete(items::GTIN),
+            post(items::ARCHIVE),
             read(contents::TYPES),
             read(contents::POLICIES),
             read_lines(contents::CONTAINER),
@@ -248,6 +282,11 @@ impl Routes {
             ("GET", categories::ONE) => {
                 found(categories::TABLE.row(db, id).await?, categories::NOT_FOUND)
             }
+            ("GET", items::ALL) => Answer::ok(items::page(db, &call.query).await?),
+            ("GET", items::BY_GTIN) => {
+                let row = items::by_gtin(db, call.params.get("gtin")).await?;
+                found(row, items::GTIN_NOT_FOUND)
+            }
             ("GET", templates::ALL) => Answer::ok(templates::TABLE.page(db, &call.query).await?),
             ("GET", templates::ONE) => {
                 found(templates::TABLE.row(db, id).await?, templates::NOT_FOUND)
@@ -263,6 +302,16 @@ impl Routes {
             ("POST", components::PREVIEW) => preview(db, &components::TABLE, call.body).await?,
             ("POST", blueprints::PREVIEW) => preview(db, &blueprints::TABLE, call.body).await?,
             ("POST", categories::PREVIEW) => preview(db, &categories::TABLE, call.body).await?,
+            ("POST", items::PREVIEW) => {
+                let sent = said(call.body).await?;
+                Answer::ok(bulk::preview(db, &items::TABLE, &items::ACTIONS, &sent).await?)
+            }
+            ("POST", items::EDIT_PREVIEW) => {
+                Answer::ok(items::edit_preview(db, &said(call.body).await?).await?)
+            }
+            ("POST", items::REMOVAL_PREVIEW) => {
+                Answer::ok(items::removal_preview(db, &said(call.body).await?).await?)
+            }
             _ => return self.command(rule, call).await,
         })
     }
@@ -291,6 +340,8 @@ impl Routes {
             blueprints::command(&commands, rule, params, body).await?
         } else if is_about(categories::ALL) {
             authored::command::<Category>(&commands, rule, params, body).await?
+        } else if is_about(items::ALL) {
+            items::command(&commands, rule, params, body).await?
         } else if is_about(contents::ALL) {
             contents::command(&commands, rule, params, body).await?
         } else if is_about(templates::ALL) {
@@ -315,10 +366,15 @@ fn found(row: Option<Row>, missing: &str) -> Answer {
     }
 }
 
-/// A body that is not JSON is read as one that says nothing.
 async fn preview(db: &Pool, table: &Table, body: Body) -> Result<Answer, Stop> {
-    let sent = sent::any(body).await?.unwrap_or_else(|| json!({}));
-    Ok(Answer::ok(bulk::preview(db, table, &sent).await?))
+    let sent = said(body).await?;
+    let told = bulk::preview(db, table, &bulk::actions(table), &sent).await?;
+    Ok(Answer::ok(told))
+}
+
+/// A body that is not JSON is read as one that says nothing.
+async fn said(body: Body) -> Result<Value, Stop> {
+    Ok(sent::any(body).await?.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -326,6 +382,7 @@ mod tests {
     use super::*;
     use chase_sets_api_mounts::{Caller, Commits, Hosted, Limits, Query};
     use http::HeaderMap;
+    use serde_json::json;
     use std::{collections::HashMap, time::Duration};
 
     /// What a route answers over a database that never does.
@@ -362,13 +419,14 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 9] = [
+    const KINDS: [(&str, &str, &str); 10] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
         (components::ALL, "cmp_1", "activate"),
         (blueprints::ALL, "bpr_1", "publish"),
         (categories::ALL, "ctg_1", "publish"),
         (contents::ALL, "cat_1", ""),
+        (items::ALL, "cat_1", "archive"),
         (templates::ALL, "dtp_1", "publish"),
         (references::types::ALL, "rft_1", "publish"),
         (references::records::ALL, "ref_1", "publish"),
@@ -385,6 +443,9 @@ mod tests {
             ("{fieldId}", "fld_1"),
             ("{dimensionId}", "dim_1"),
             ("{componentId}", "cmp_1"),
+            ("{providerKey}", "a"),
+            ("{externalKey}", "b"),
+            ("{gtin}", "73513537"),
         ] {
             path = path.replace(name, id);
         }
@@ -401,6 +462,8 @@ mod tests {
         "componentId": "cmp_1", "blueprintId": "bpr_1", "categoryId": "ctg_1",
         "required": true, "allowedOptionIds": [], "fieldRules": [], "dimensionRules": [],
         "canonicalDimensionOrder": [], "expectedVersion": 0,
+        "itemId": "cat_1", "title": "A", "value": 1, "tags": [], "imageUrls": [],
+        "url": "a", "alt": "a", "operation": { "action": "clearTags" },
         "selection": { "ids": ["dim_1"] }
     }"#;
 
@@ -630,6 +693,85 @@ mod tests {
                 "/api/catalog/product-contents/containers/cat_1",
                 r#"{"expectedVersion":0,"containerSelectedOptions":[{"dimensionId":"dim_1","optionId":"chc_1"},{"dimensionId":" dim_1","optionId":"chc_2"}]}"#,
                 "Product Contents selected options must be unique per dimension.",
+            ),
+            (
+                "POST",
+                items::ALL,
+                items::ALL,
+                r#"{"itemId":"bpr_1"}"#,
+                "itemId must start with cat_.",
+            ),
+            (
+                "PUT",
+                items::FIELD,
+                "/api/catalog/items/cat_1/fields/bpr_1",
+                "{}",
+                "fieldId must start with fld_.",
+            ),
+            (
+                "PUT",
+                items::FIELD,
+                "/api/catalog/items/cat_1/fields/fld_1",
+                "{}",
+                "value is required.",
+            ),
+            (
+                "DELETE",
+                items::FIELD,
+                "/api/catalog/items/cat_1/fields/fld_1",
+                r#"{"requiredFieldIds":["cat_1"]}"#,
+                "requiredFieldIds[0] must start with fld_.",
+            ),
+            (
+                "PUT",
+                items::TAGS,
+                "/api/catalog/items/cat_1/tags",
+                r#"{"tags":"a"}"#,
+                "tags must be a list of texts.",
+            ),
+            (
+                "PUT",
+                items::METADATA,
+                "/api/catalog/items/cat_1/metadata",
+                r#"{"title":"a\u0000"}"#,
+                nul,
+            ),
+            (
+                "PUT",
+                items::PRODUCT_REFERENCE,
+                "/api/catalog/items/cat_1/external-product-references/a/b",
+                r#"{"selectedOptions":[{"dimensionId":"dim_1"}]}"#,
+                "Each of selectedOptions must have a dimensionId and an optionId.",
+            ),
+            // An item is published by a job of its own.
+            (
+                "POST",
+                items::PREVIEW,
+                items::PREVIEW,
+                r#"{"action":"publish"}"#,
+                "Unknown bulk action: publish.",
+            ),
+            // What to do comes before with what.
+            (
+                "POST",
+                items::EDIT_PREVIEW,
+                items::EDIT_PREVIEW,
+                "{",
+                "Unknown Catalog Item bulk edit action.",
+            ),
+            (
+                "POST",
+                items::EDIT_PREVIEW,
+                items::EDIT_PREVIEW,
+                r#"{"operation":{"action":"clearTags"}}"#,
+                "Choose at least one Catalog Item to edit.",
+            ),
+            (
+                "POST",
+                items::REMOVAL_PREVIEW,
+                items::REMOVAL_PREVIEW,
+                "",
+                "Choose at least one Catalog Item to remove.",
             ),
             // Reference data is published, and nothing of it is activated.
             (
