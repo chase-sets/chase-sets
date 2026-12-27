@@ -100,7 +100,11 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
   const read = async (corrections: ReturnType<typeof setup>["corrections"], sellerAccountId = seller.sellerAccountId) =>
     (await corrections.read({ sellerAccountId, recordIds: [recordId] })).get(recordId);
   /** A purchase of the order's label in one provider mode, left reserved. */
-  const reserve = async (providerMode: "test" | "production", keyDigest: string) => {
+  const reserve = async (
+    providerMode: "test" | "production",
+    keyDigest: string,
+    targetKey = purchaseTarget(recordId, providerMode),
+  ) => {
     await pool.query(
       `INSERT INTO fulfillment_channel_fulfillment_record_tenant_resolutions
          (channel_fulfillment_record_id, tenant_id, seller_account_id, status, reason_code, resolved_at)
@@ -115,7 +119,7 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
       subjectId: recordId,
       keyDigest,
       requestHash: keyDigest,
-      targetKey: purchaseTarget(recordId, providerMode),
+      targetKey,
       operationKind: "purchase-usps-label",
       request: { batch: "batch_db_1" },
     });
@@ -206,6 +210,15 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
       completedAt: "2026-12-24T12:10:00.000Z",
     });
     expect(await corrections.change(change())).toMatchObject({ outcome: "saved", correction: { revision: 1 } });
+  });
+
+  it("saves nothing while a purchase of another label for the order holds it", async () => {
+    const { corrections } = setup();
+    await reserve("test", "digest_another", `${purchaseTarget(recordId, "test")}:another:${"a".repeat(64)}`);
+    expect(await corrections.change(change())).toEqual({ outcome: "busy", correction: null });
+    // It holds the order in its own provider mode only.
+    const live = change({ targetKey: purchaseTarget(recordId, "production") });
+    expect(await corrections.change(live)).toMatchObject({ outcome: "saved" });
   });
 
   it("is not held by a purchase in the other provider mode", async () => {
