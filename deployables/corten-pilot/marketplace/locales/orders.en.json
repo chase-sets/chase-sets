@@ -87,7 +87,7 @@
   "money.refund.failed": "Refund needs attention",
   "money.refund.failed.support": "Support is on it. We’ll update this timeline when the refund is ready.",
   "money.refund.issued": "Refund issued",
-  "money.refund.issued.eta": "Your refund typically arrives in 5–10 business days.",
+  "money.refund.issued.eta": "Refunds to a card or bank account typically arrive in 5–10 business days. Refunds to your wallet balance usually show within a few minutes.",
   "money.refund.outcome": "Refund outcome",
   "money.refund.requested": "Refund requested",
   "money.refunded": "Refunded",

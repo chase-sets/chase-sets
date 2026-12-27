@@ -285,8 +285,10 @@ A **Refund to Wallet Balance** is the part of a Refund that goes back to the buy
 
 Notes:
 
-- A refund request names its wallet part when it is recorded. A request that names none has no wallet part, and the processor is asked for the whole amount.
-- The processor is asked only for the rest of the request, on the first submission and on every repeat. A wallet part never exceeds the wallet balance the Payment applied.
+- The processor returns what it charged first. Only what it can no longer cover goes back to wallet balance, and never more than the wallet balance the Payment applied.
+- The split is fixed when the refund request is recorded, and the request names its wallet part. A request that names none has no wallet part, and the processor is asked for the whole amount.
+- The processor is asked only for the rest of the request, on the first submission and on every repeat.
+- A Refund with no processor part is complete as soon as it is recorded, with processor status `balance-credit-refunded` and reference `balance-credit-refund:<refund id>`. The processor is never asked, and Settlement credits the wallet from the refund fact.
 - `payments.payment-refunded` carries the whole refund in `amount` and the wallet part in `balanceCreditRefundAmount`, which is present only when it is more than zero. `payments.refund-issued` carries the same part for readers that show a refund.
 - If another refund takes what the processor had left for a request with a wallet part, the processor refuses the request, and the Refund is recorded as failed and parked for an operator.
 

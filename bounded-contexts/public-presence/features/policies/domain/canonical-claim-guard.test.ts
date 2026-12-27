@@ -132,7 +132,7 @@ const chargeSourceRoles = [
   },
   {
     role: "attachment is not capture",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1648-1662",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1684-1698",
     markers: ['state.status === "provider-pending"', 'status: "pending-confirmation"', "providerAttachedAt"],
   },
   {
@@ -199,7 +199,7 @@ const chargeSourceRoles = [
   },
   {
     role: "capture fact",
-    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1116-1153",
+    ref: "bounded-contexts/payments/features/payments/domain/domain.ts:1141-1178",
     markers: ['case "RecordPaymentCapture"', 'type: "payments.payment-captured"', "capturedAt,"],
   },
 ] as const;

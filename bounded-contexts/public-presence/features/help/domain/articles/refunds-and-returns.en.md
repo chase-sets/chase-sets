@@ -4,14 +4,14 @@ title: Refunds and returns
 description: How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.
 audience: buyer
 category: buying
-reviewedAt: "2026-07-14"
+reviewedAt: "2026-12-27"
 citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"]
 relatedFlows: ["return-request", "buyer-cancel-request", "product-not-received", "product-damaged", "wrong-product-received", "missing-products", "refund-status"]
 claimCategories: ["protection", "shipping"]
 promiseTable:
-  - claim: Refunds are issued only through order cancellation, support-flow resolutions, or platform fraud safeguards, always to the original payment and capped at the remaining refundable amount.
+  - claim: Refunds are issued only through order cancellation, support-flow resolutions, or platform fraud safeguards, first to the card or bank account charged and then to the wallet balance used on the order, and capped at the remaining refundable amount.
     issues: ["#3560"]
-    tests: ["bounded-contexts/payments/features/payments/domain/domain.test.ts", "bounded-contexts/payments/features/refunds/api/runtime.test.ts"]
+    tests: ["bounded-contexts/payments/features/payments/domain/domain.test.ts", "bounded-contexts/payments/features/payments/domain/balance-credit-refund.test.ts", "bounded-contexts/payments/features/refunds/api/runtime.test.ts"]
   - claim: A buyer can cancel self-service until packing starts, and a captured payment is refunded including the order's checkout-fee share even when capture lands after cancellation.
     issues: ["#3557"]
     tests: ["bounded-contexts/ordering/features/orders/api/runtime-order-lifecycle.test.ts", "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.test.ts"]
@@ -34,7 +34,7 @@ Marketplace checkout opens at launch. Until then, the public site does not creat
 
 ## Where refunds come from
 
-There is no ad-hoc refund button on either side. A refund is created by one of three things: an order cancellation, the resolution of a support request, or a platform fraud safeguard. Every refund goes back to the original payment, and no combination of refunds can exceed what was actually paid.
+There is no ad-hoc refund button on either side. A refund is created by one of three things: an order cancellation, the resolution of a support request, or a platform fraud safeguard. A refund goes first to the card or bank account you paid with, up to what was charged there. If you also used wallet balance on the order, the rest goes back to that balance. No combination of refunds can exceed what was actually paid.
 
 ## Cancelling an order
 

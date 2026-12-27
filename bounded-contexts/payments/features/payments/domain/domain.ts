@@ -942,6 +942,31 @@ function refundableBalanceCreditCents(state: PaymentState) {
   return moneyToCents(state.balanceCreditAmount ?? "0.00") - moneyToCents(state.balanceCreditRefundedAmount);
 }
 
+/**
+ * What the processor can still return for one refund request, in cents: what it charged, less what
+ * it has returned and what the other open requests plan to take from it. Never below zero.
+ */
+function processorRefundRoomCents(state: PaymentState, refundId: RefundId) {
+  const takenCents = state.refundRequests
+    .filter((request) => request.refundId !== refundId)
+    .reduce(
+      (sum, request) => sum + moneyToCents(request.amount) - moneyToCents(request.balanceCreditRefundAmount),
+      moneyToCents(state.refundedAmount) - moneyToCents(state.balanceCreditRefundedAmount),
+    );
+  const leftCents = moneyToCents(state.processorAmount ?? state.amount ?? "0.00") - takenCents;
+  return leftCents > 0n ? leftCents : 0n;
+}
+
+/**
+ * The part of a new refund request that goes back to the buyer's wallet balance. The processor
+ * returns what it charged first; only what it can no longer cover comes from the wallet balance
+ * applied to the payment. Open requests count as taken, so two refunds never plan the same money.
+ */
+function balanceCreditPartOfRefund(state: PaymentState, amount: string, refundId: RefundId): string {
+  const overCents = moneyToCents(amount) - processorRefundRoomCents(state, refundId);
+  return centsToMoneyAmount(overCents > 0n ? overCents : 0n);
+}
+
 function findIssuedRefund(state: PaymentState, refundId: RefundId | null, processorRefundReference: string | null) {
   return state.issuedRefunds.find(
     (refund) =>
@@ -1240,6 +1265,16 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
         compareMoney(amount, orderRemainingAmount) <= 0,
         "Refund amount cannot exceed the remaining refundable order amount.",
       );
+      const balanceCreditRefundAmount = balanceCreditPartOfRefund(state, amount, command.refundId);
+      const balanceCreditPlannedCents = state.refundRequests.reduce(
+        (sum, request) => sum + moneyToCents(request.balanceCreditRefundAmount),
+        0n,
+      );
+      assert(
+        compareMoney(balanceCreditRefundAmount, "0.00") === 0 ||
+          moneyToCents(balanceCreditRefundAmount) <= refundableBalanceCreditCents(state) - balanceCreditPlannedCents,
+        "Refund would return more wallet balance than the payment has left to return; operator review required.",
+      );
       return [
         {
           type: "payments.payment-refund-requested",
@@ -1248,6 +1283,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
             refundId: command.refundId,
             orderIds,
             amount,
+            ...(compareMoney(balanceCreditRefundAmount, "0.00") > 0 ? { balanceCreditRefundAmount } : {}),
             requestedAt: ensureIsoTimestamp(command.requestedAt, "Payment refund request must include a timestamp."),
           },
         },

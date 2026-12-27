@@ -9625,7 +9625,7 @@ export const englishTranslations = {
   "ordering.features.orders.ui.moneyTimeline.refund.failed": "Refund needs attention",
   "ordering.features.orders.ui.moneyTimeline.refund.failed.support": "Support is on it. We’ll update this timeline when the refund is ready.",
   "ordering.features.orders.ui.moneyTimeline.refund.issued": "Refund issued",
-  "ordering.features.orders.ui.moneyTimeline.refund.issued.eta": "Your refund typically arrives in 5–10 business days.",
+  "ordering.features.orders.ui.moneyTimeline.refund.issued.eta": "Refunds to a card or bank account typically arrive in 5–10 business days. Refunds to your wallet balance usually show within a few minutes.",
   "ordering.features.orders.ui.moneyTimeline.refund.outcome": "Refund outcome",
   "ordering.features.orders.ui.moneyTimeline.refund.requested": "Refund requested",
   "ordering.features.orders.ui.moneyTimeline.refunded": "Refunded",

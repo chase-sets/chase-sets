@@ -20,7 +20,7 @@ import type {
   PaymentProcessorWebhookEvent,
   ProcessorPaymentRefunds,
 } from "@chase-sets/payment-processing";
-import { PaymentsDomainError } from "../../../support/runtime-support/common";
+import { PaymentsDomainError, subtractMoney } from "../../../support/runtime-support/common";
 import { refundFailedAtProcessor } from "../integrations/refund-effect-retry";
 import { createRefundRuntime as createRuntime, refundAggregate, submitRefundEffectOperation } from "./runtime";
 
@@ -199,14 +199,15 @@ function capturedPaymentRowFresh() {
   };
 }
 
-function paymentCreatedPayload(): JsonObject {
+/** The captured 10.00 payment, with the given part of it paid from wallet balance. */
+function paymentCreatedPayload(balanceCreditAmount = "0.00"): JsonObject {
   return {
     paymentId: "pay_1",
     buyerAccountId: "acc_buyer",
     orderIds: ["ord_1"],
     amount: "10.00",
-    balanceCreditAmount: "0.00",
-    processorAmount: "10.00",
+    balanceCreditAmount,
+    processorAmount: subtractMoney("10.00", balanceCreditAmount),
     marketplaceSalesFeeAmount: "0.00",
     authenticityFeeAmount: "0.00",
     marketplaceCheckoutFeeAmount: "0.00",
@@ -269,14 +270,14 @@ function createInMemoryEventStore(seed: readonly StoredEvent[]): EventStore {
   };
 }
 
-function capturedPaymentEvents(): StoredEvent[] {
+function capturedPaymentEvents(balanceCreditAmount?: string): StoredEvent[] {
   return [
     storedEvent({
       streamId: "payments.payment-pay_1",
       streamVersion: 1,
       globalPosition: 1,
       eventType: "payments.payment-created",
-      payload: paymentCreatedPayload(),
+      payload: paymentCreatedPayload(balanceCreditAmount),
     }),
     storedEvent({
       streamId: "payments.payment-pay_1",
@@ -646,7 +647,12 @@ describe("refund runtime money safety", () => {
 });
 
 function durabilityRuntime(
-  options: { effects?: EffectRow[]; defer?: boolean; payment?: () => Record<string, unknown> | null } = {},
+  options: {
+    effects?: EffectRow[];
+    defer?: boolean;
+    payment?: () => Record<string, unknown> | null;
+    balanceCreditAmount?: string;
+  } = {},
 ) {
   const createRefund = vi.fn(
     async (_input: {
@@ -658,7 +664,7 @@ function durabilityRuntime(
     }) => created,
   );
   const retrievePaymentRefunds = vi.fn(async (): Promise<ProcessorPaymentRefunds | null> => null);
-  const eventStore = createInMemoryEventStore(capturedPaymentEvents());
+  const eventStore = createInMemoryEventStore(capturedPaymentEvents(options.balanceCreditAmount));
   const { db, operations, effects, delays, delayReasons, runs } = createRefundDb(options.effects, {
     payment: options.payment,
   });
@@ -1664,7 +1670,7 @@ describe("a refund that returns part of its amount to wallet balance", () => {
     processorStatus: "succeeded",
   });
 
-  /** Records a refund request that names its wallet part, as a later release records it, and reserves it. */
+  /** Records a refund request that names the given wallet part, whatever the Payment would plan, and reserves it. */
   async function reserved(
     harness: ReturnType<typeof durabilityRuntime>,
     refundId: string,
@@ -1735,6 +1741,7 @@ describe("a refund that returns part of its amount to wallet balance", () => {
     const harness = durabilityRuntime({
       effects: [{ ...processingEffect("rfd_parked"), status: "manual-review" }],
       defer: true,
+      balanceCreditAmount: "3.00",
     });
     await harness.eventStore.appendToStream({
       streamId: "payments.payment-pay_1" as never,
@@ -1779,6 +1786,99 @@ describe("a refund that returns part of its amount to wallet balance", () => {
       refunds: [held("rfd_issued", "re_issued", "3.00"), held("rfd_open", "re_open", "2.00")],
     });
     await expect(resume()).resolves.toMatchObject({ outcome: "resumed", amount: "2.00" });
+  });
+
+  const paymentEvents = async (harness: ReturnType<typeof durabilityRuntime>, eventType: string) =>
+    (await harness.eventStore.readStream({ streamId: "payments.payment-pay_1" as never }))
+      .filter((event) => event.eventType === eventType)
+      .map((event) => event.payload);
+
+  it("plans the split when the refund is requested and sends the processor only what it charged", async () => {
+    const harness = durabilityRuntime({ balanceCreditAmount: "3.00" });
+
+    await expect(harness.services.issueRefund(refundParams("rfd_all"), refundContext)).resolves.toMatchObject({
+      outcome: "requested",
+      amount: "10.00",
+    });
+    // The same request again keeps its split and sends nothing more.
+    await expect(harness.services.issueRefund(refundParams("rfd_all"), refundContext)).resolves.toMatchObject({
+      outcome: "requested",
+      amount: "10.00",
+    });
+
+    expect(harness.createRefund.mock.calls.map(([input]) => input.amount)).toEqual(["7.00"]);
+    expect(await paymentEvents(harness, "payments.payment-refund-requested")).toEqual([
+      expect.objectContaining({ refundId: "rfd_all", amount: "10.00", balanceCreditRefundAmount: "3.00" }),
+    ]);
+    // Nothing is refunded until the processor confirms its part.
+    expect(await paymentEvents(harness, "payments.payment-refunded")).toEqual([]);
+    expect(await harness.refundEvents("rfd_all")).toEqual(["payments.refund-requested"]);
+  });
+
+  it("sends the processor the whole refund while it can still return it", async () => {
+    const harness = durabilityRuntime({ balanceCreditAmount: "3.00" });
+
+    await harness.services.issueRefund(refundParams("rfd_part", "7.00"), refundContext);
+
+    expect(harness.createRefund.mock.calls.map(([input]) => input.amount)).toEqual(["7.00"]);
+    const [requested] = await paymentEvents(harness, "payments.payment-refund-requested");
+    expect(requested).not.toHaveProperty("balanceCreditRefundAmount");
+  });
+
+  it("completes a refund of a payment made only from wallet balance without the processor", async () => {
+    const harness = durabilityRuntime({ balanceCreditAmount: "10.00" });
+
+    // A repeated call for a completed refund answers the same way and records nothing more.
+    for (const amount of ["4.00", "4.00"]) {
+      await expect(harness.services.issueRefund(refundParams("rfd_some", amount), refundContext)).resolves.toEqual({
+        outcome: "requested",
+        refundId: "rfd_some",
+        version: 2,
+        amount: "4.00",
+      });
+    }
+    // What is left is less than asked for, so the refund is capped at it.
+    await expect(harness.services.issueRefund(refundParams("rfd_rest"), refundContext)).resolves.toMatchObject({
+      outcome: "requested",
+      amount: "6.00",
+    });
+
+    expect(harness.createRefund).not.toHaveBeenCalled();
+    expect(harness.operations.size).toBe(0);
+    expect(await harness.refundEvents("rfd_rest")).toEqual(["payments.refund-requested", "payments.refund-issued"]);
+    const { state } = await refundAggregate(harness.eventStore).repository.load("payments.refund-rfd_rest");
+    expect(state).toMatchObject({
+      status: "issued",
+      processorRefundReference: "balance-credit-refund:rfd_rest",
+      processorStatus: "balance-credit-refunded",
+    });
+    expect(await paymentEvents(harness, "payments.payment-refunded")).toEqual([
+      expect.objectContaining({ refundId: "rfd_some", amount: "4.00", balanceCreditRefundAmount: "4.00" }),
+      expect.objectContaining({
+        refundId: "rfd_rest",
+        amount: "6.00",
+        balanceCreditRefundAmount: "6.00",
+        refundedAmount: "10.00",
+        processorRefundReference: "balance-credit-refund:rfd_rest",
+      }),
+    ]);
+  });
+
+  it("completes a later refund from wallet balance while an earlier one still holds all the processor charged", async () => {
+    const harness = durabilityRuntime({ balanceCreditAmount: "3.00", defer: true });
+    await harness.services.issueRefund(refundParams("rfd_card", "7.00"), refundContext);
+
+    await expect(harness.services.issueRefund(refundParams("rfd_wallet"), refundContext)).resolves.toMatchObject({
+      outcome: "requested",
+      amount: "3.00",
+    });
+
+    expect([...harness.operations.keys()]).toEqual(["payments:refund:rfd_card"]);
+    expect(await paymentEvents(harness, "payments.payment-refunded")).toEqual([
+      expect.objectContaining({ refundId: "rfd_wallet", amount: "3.00", balanceCreditRefundAmount: "3.00" }),
+    ]);
+    await expect(harness.submit("rfd_card")).resolves.toBeNull();
+    expect(harness.createRefund.mock.calls.map(([input]) => input.amount)).toEqual(["7.00"]);
   });
 });
 

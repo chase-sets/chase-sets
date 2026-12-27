@@ -29,6 +29,7 @@ import { buildPaymentProjectionHandlers } from "../features/payments/read-model/
 import { listParkedRefundEffectOperations, reservePaymentCreation } from "../features/payments/read-model/queries";
 import { refundIdForCancelledOrder, refundIdForSupportRequest } from "../features/refunds/domain/causation";
 import { buildPaymentsSupportRefundEffectHandlers } from "../features/refunds/integrations/support/support-refund-effect-projection";
+import { subtractMoney } from "../support/runtime-support/common";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const contextNames = ["payments", "ordering", "fulfillment", "platform-operations", "settlement"] as const;
@@ -195,14 +196,14 @@ describe("refund reservations survive a processor that fails or does not answer 
       termsResolvedAt: now,
     },
   });
-  const paymentCreated = (orderId: string, total: string): JsonObject => ({
+  const paymentCreated = (orderId: string, total: string, walletPart = "0.00"): JsonObject => ({
     paymentId: paymentIdFor(orderId),
     buyerAccountId: "acc_synthetic_buyer",
     orderIds: [orderId],
     orderRefundCaps: [{ orderId, amount: total }],
     amount: total,
-    balanceCreditAmount: "0.00",
-    processorAmount: total,
+    balanceCreditAmount: walletPart,
+    processorAmount: subtractMoney(total, walletPart),
     marketplaceSalesFeeAmount: "0.00",
     marketplaceCheckoutFeeAmount: "0.00",
     sellerNetAmount: total,
@@ -238,15 +239,15 @@ describe("refund reservations survive a processor that fails or does not answer 
   /**
    * One order with a captured Payment: the Payment's own events, and the read models Payments keeps
    * of both. With `captureRead` off, the capture is in the Payment's events and not yet in its read
-   * model; the returned function applies it.
+   * model; the returned function applies it. `walletPart` is what checkout paid from wallet balance.
    */
-  async function prepareOrder(orderId: string, total: string, captureRead = true) {
+  async function prepareOrder(orderId: string, total: string, captureRead = true, walletPart = "0.00") {
     await buildPaymentsOrderInputProjectionHandlers(pools.payments)["ordering.order.created"]!({
       data: orderCreated(orderId, total),
       timing: { recordedAt: now },
     } as never);
     const paymentId = paymentIdFor(orderId);
-    const created = paymentCreated(orderId, total);
+    const created = paymentCreated(orderId, total, walletPart);
     const captured = paymentCaptured(orderId, total);
     await reservePayment(orderId);
     await append("payments", `payments.payment-${paymentId}`, [
@@ -1260,6 +1261,68 @@ describe("refund reservations survive a processor that fails or does not answer 
         .map((event) => event.amount),
     ).toEqual(["4.00", "6.00"]);
     expect(await errors(supportKey)).toEqual({ poison: [], blocked: [] });
+    expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
+  });
+
+  /** The refunds recorded on the order's payment, with what each returned to wallet balance. */
+  async function recordedRefunds(orderId: string) {
+    const result = await pools.payments.query<{ refund_id: string; amount: string; wallet: string | null }>(
+      `SELECT payload->>'refundId' AS refund_id,
+              payload->>'amount' AS amount,
+              payload->>'balanceCreditRefundAmount' AS wallet
+       FROM event_store_events
+       WHERE stream_id = $1
+         AND event_type = 'payments.payment-refunded'
+       ORDER BY stream_version`,
+      [`payments.payment-${paymentIdFor(orderId)}`],
+    );
+    return result.rows;
+  }
+
+  it("asks the processor only for what it charged when a cancelled order was partly paid from wallet balance", async () => {
+    const orderId = "ord_synthetic_split";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await prepareOrder(orderId, "10.00", true, "4.00");
+    const { runner, services } = mount();
+
+    await cancelOrder(orderId);
+    await drainSubscriptionRunners([runner(cancellationKey)]);
+
+    expect(sends.map((send) => [send.refundId, send.amount])).toEqual([[refundId, "6.00"]]);
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    // The wallet part waits for the processor's own part.
+    expect(await recordedRefunds(orderId)).toEqual([]);
+
+    await expect(deliver(services, processorReport(orderId, refundId, "6.00"))).resolves.toMatchObject({
+      received: true,
+    });
+    expect(await recordedRefunds(orderId)).toEqual([{ refund_id: refundId, amount: "10.00", wallet: "4.00" }]);
+    expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
+  });
+
+  it("completes the refund of a cancelled order paid only from wallet balance without the processor", async () => {
+    const orderId = "ord_synthetic_wallet";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await prepareOrder(orderId, "10.00", true, "10.00");
+    const { runner, services } = mount();
+
+    await cancelOrder(orderId);
+    await drainSubscriptionRunners([runner(cancellationKey)]);
+    await scan(services);
+
+    expect(sends).toEqual([]);
+    expect(await operation(refundId)).toBeUndefined();
+    expect(await eventTypes(`payments.refund-${refundId}`)).toEqual([
+      "payments.refund-requested",
+      "payments.refund-issued",
+    ]);
+    expect(await recordedRefunds(orderId)).toEqual([{ refund_id: refundId, amount: "10.00", wallet: "10.00" }]);
+    expect(await cancellationEffect(orderId)).toMatchObject({
+      refund_id: refundId,
+      status: "refund-requested",
+      requested_amount: "10.00",
+      failure_message: null,
+    });
     expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
   });
 
