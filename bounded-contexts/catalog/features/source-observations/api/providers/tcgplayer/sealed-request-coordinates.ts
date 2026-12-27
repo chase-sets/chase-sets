@@ -14,35 +14,69 @@ export function sealedRequestProductLine(unitKey: string): number | null {
 
 export type SealedRequestCoordinates = Readonly<{ productLineId: number; setNameId: number; searchName: string }>;
 
-export async function resolveSealedRequestCoordinates(
+type SetNameRow = Readonly<{
+  unit_key: string;
+  external_id: string;
+  label: string;
+  product_line_id: string;
+  set_name_id: string;
+}>;
+
+/** The sets TCGplayer lists now that any of these mappings may name, by clean name, full name or id. */
+export async function listNamedSets(
   db: PgQueryable,
-  mapping: CatalogSyncAcceptedScopeMapping,
-): Promise<SealedRequestCoordinates | null> {
-  const { unitKey, productLineId, setName, setId, languageCode } = mapping;
-  const line = sealedRequestProductLine(unitKey);
-  if (
-    line === null ||
-    productLineId !== String(line) ||
-    (languageCode && languageCode !== "en") ||
-    !["accepted", "auto-accepted"].includes(mapping.reviewStatus) ||
-    (!setName && !setId)
-  )
-    return null;
-  const { rows } = await db.query<{ set_name_id: string; label: string }>(
-    `SELECT metadata->>'setNameId' AS set_name_id, label
+  mappings: readonly CatalogSyncAcceptedScopeMapping[],
+  options: Readonly<{ lock: boolean }>,
+): Promise<readonly SetNameRow[]> {
+  const { rows } = await db.query<SetNameRow>(
+    `SELECT unit_key, external_id, label, metadata->>'productLineId' AS product_line_id,
+            metadata->>'setNameId' AS set_name_id
       FROM catalog_provider_scope_observations
-     WHERE provider_key = 'tcgplayer' AND unit_key = $1 AND scope_kind IN ('set', 'expansion')
+     WHERE provider_key = 'tcgplayer' AND unit_key = ANY($1::text[]) AND scope_kind IN ('set', 'expansion')
        AND source_query_kind = 'set-names' AND language_code = 'en'
-       AND parents = jsonb_build_array($2::text) AND metadata->>'productLineId' = $2
+       AND parents = jsonb_build_array(metadata->>'productLineId')
        AND metadata->>'active' = 'true' AND metadata->>'grantId' IS NOT NULL
        AND metadata->>'cleanSetName' = external_id
-       AND ($3::text IS NULL OR external_id = $3 OR label = $3)
-       AND ($4::text IS NULL OR metadata->>'setNameId' = $4)
-     LIMIT 2 FOR SHARE`,
-    [unitKey, productLineId, setName ?? null, setId ?? null],
+       AND (external_id = ANY($2::text[]) OR label = ANY($2::text[]) OR metadata->>'setNameId' = ANY($3::text[]))${
+         options.lock ? " FOR SHARE" : ""
+       }`,
+    [
+      [...new Set(mappings.map((mapping) => mapping.unitKey))],
+      [...new Set(mappings.flatMap((mapping) => mapping.setName || []))],
+      [...new Set(mappings.flatMap((mapping) => mapping.setId || []))],
+    ],
   );
-  if (rows.length !== 1 || !/^[1-9]\d{0,9}$/.test(rows[0]!.set_name_id)) return null;
-  const coordinates = { productLineId: line, setNameId: Number(rows[0]!.set_name_id), searchName: rows[0]!.label };
+  return rows;
+}
+
+export function namesSealedSet(mapping: CatalogSyncAcceptedScopeMapping): boolean {
+  const line = sealedRequestProductLine(mapping.unitKey);
+  return (
+    line !== null &&
+    mapping.productLineId === String(line) &&
+    (!mapping.languageCode || mapping.languageCode === "en") &&
+    ["accepted", "auto-accepted"].includes(mapping.reviewStatus) &&
+    Boolean(mapping.setName || mapping.setId)
+  );
+}
+
+export function sealedCoordinates(
+  mapping: CatalogSyncAcceptedScopeMapping,
+  sets: readonly SetNameRow[],
+): SealedRequestCoordinates | null {
+  const named = sets.filter(
+    (set) =>
+      set.unit_key === mapping.unitKey &&
+      set.product_line_id === mapping.productLineId &&
+      (!mapping.setName || set.external_id === mapping.setName || set.label === mapping.setName) &&
+      (!mapping.setId || set.set_name_id === mapping.setId),
+  );
+  if (named.length !== 1 || !/^[1-9]\d{0,9}$/.test(named[0]!.set_name_id)) return null;
+  const coordinates = {
+    productLineId: Number(mapping.productLineId),
+    setNameId: Number(named[0]!.set_name_id),
+    searchName: named[0]!.label,
+  };
   return isCatalogObservationRequest({
     kind: "sealed-products",
     requestId: "coordinate-check",
@@ -50,5 +84,14 @@ export async function resolveSealedRequestCoordinates(
     ...coordinates,
   })
     ? coordinates
+    : null;
+}
+
+export async function resolveSealedRequestCoordinates(
+  db: PgQueryable,
+  mapping: CatalogSyncAcceptedScopeMapping,
+): Promise<SealedRequestCoordinates | null> {
+  return namesSealedSet(mapping)
+    ? sealedCoordinates(mapping, await listNamedSets(db, [mapping], { lock: true }))
     : null;
 }

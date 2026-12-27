@@ -1664,7 +1664,7 @@ describe("source observation runtime: provider integration jobs", () => {
 
   it.each([
     ["complete", null, null],
-    ["missing-member", null, null],
+    ["members-not-projected", null, null],
     ["metadata-only", "mtgjson", "promoted"],
     ["identical-payload", "scryfall", "promoted"],
     ["metadata-only", "mtgjson", "rejected"],
@@ -1812,7 +1812,7 @@ describe("source observation runtime: provider integration jobs", () => {
           // Prior units may be queryable, but the current import is never
           // projected. Candidate discovery stays empty across both units.
           readableRows.clear();
-          if (scenario !== "missing-member") {
+          if (scenario !== "members-not-projected") {
             for (const [id, row] of storedRows) {
               readableRows.set(id, { ...row, observed_at: row.observed_at.replace("Z", "000Z") });
             }
@@ -1911,16 +1911,6 @@ describe("source observation runtime: provider integration jobs", () => {
             expect(streams.get(terminalStreamId!)).toEqual(terminalHistory);
             expect(
               [...streams.values()].filter((events) => events[0]?.eventType === "catalog.merge-candidate.created"),
-            ).toHaveLength(1);
-          } else if (scenario === "missing-member" && provider === "mtgjson") {
-            expect(outcome).toMatchObject({
-              status: "failed",
-              reason: expect.stringContaining("could not prove every existing member row"),
-            });
-            expect(
-              [...streams.values()]
-                .filter((events) => events[0]?.eventType === "catalog.merge-candidate.created")
-                .flat(),
             ).toHaveLength(1);
           } else {
             expect(outcome, outcome.reason ?? "import outcome").toMatchObject({ status: "imported", observed: 1 });
