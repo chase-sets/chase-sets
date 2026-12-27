@@ -294,6 +294,17 @@
       "secretKey": "CONNECTOR_STAGING_PERSONA_MAGIC_LINK_VERIFIER_SHA256"
     }
   ],
+  "productionEbayEnv": [
+    {
+      "name": "EBAY_OAUTH_RUNAME",
+      "secret": true,
+      "secretKey": "EBAY_PRODUCTION_RUNAME"
+    },
+    {
+      "name": "EBAY_PRODUCTION_CONNECTION_ENABLED",
+      "value": "true"
+    }
+  ],
   "productionEnvOverrides": {
     "CHASE_SETS_CHECKOUT_CLOSED": "true",
     "CATALOG_INTEGRATION_ACTIVATION_MODE": "open",

@@ -291,6 +291,10 @@ describe("platform Kubernetes secret", () => {
           STRIPE_PUBLISHABLE_KEY: "pk_live_synthetic_public",
           STRIPE_WEBHOOK_SECRET: current,
           STRIPE_CONNECT_WEBHOOK_SECRET: "whsec_synthetic_connect",
+          // Production connects real eBay accounts, so its Secret needs these three as well.
+          EBAY_APPLICATION_CLIENT_ID: "synthetic-app",
+          EBAY_APPLICATION_CLIENT_SECRET: "PRD-synthetic",
+          EBAY_PRODUCTION_RUNAME: "synthetic-runame",
           ...(overlap !== undefined ? { [key]: overlap } : {}),
         });
         const manifest = buildPlatformSecretManifest({ ...options, env });
