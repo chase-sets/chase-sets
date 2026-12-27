@@ -1,15 +1,13 @@
 #!/usr/bin/env node
-// Applies the runtime Secret of a staging or production release with that release's own tool. The deploy jobs hold these
-// values under their Terraform variable names, and the tool reads the names the apps use. It imports only Node built-ins
-// because Platform Deploy extracts this one file from the workflow's commit.
+// Applies the runtime Secret of a staging or production release with that release's own tool. The deploy jobs hold the
+// values below under their Terraform variable names, and the tool reads the names the apps use. It imports only Node
+// built-ins because Platform Deploy extracts this one file from the workflow's commit.
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // Each is TF_VAR_ and its own name in lower case, unless another Terraform variable is given.
 const terraformVariables = {
-  CATALOG_ASSET_S3_ACCESS_KEY_ID: "spaces_access_id",
-  CATALOG_ASSET_S3_SECRET_ACCESS_KEY: "spaces_secret_key",
   CHASE_SETS_DISCORD_INVITE_URL: "discord_invite_url",
   OTEL_EXPORTER_OTLP_HEADERS: "observability_otlp_headers",
   ...Object.fromEntries(
