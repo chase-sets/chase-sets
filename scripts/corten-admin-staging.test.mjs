@@ -106,7 +106,7 @@ describe("Corten admin staging deployment", () => {
       // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
       // Then for EasyPost's versioned API address (#13668).
       // Then for more preview database connections, which the API's native host needs.
-      "values.yaml": "6a30840821792f877d6e1ca459a76e6c472cfc81a28ab840a03254dfc5c585a1",
+      "values.yaml": "093fb8336f302ea76410bdd8acf1989817e2c1f13bf6b0a40e86888754ca6811",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.

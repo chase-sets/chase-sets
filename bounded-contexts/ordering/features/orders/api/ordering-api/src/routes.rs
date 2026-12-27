@@ -11,7 +11,9 @@ use chase_sets_api_mounts::{
     Reader, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
-use chase_sets_marketplace_public_gallery::{Base, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE};
+use chase_sets_marketplace_public_gallery::{
+    Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
+};
 use http::Method;
 use std::sync::Arc;
 
@@ -153,7 +155,7 @@ pub static CONTEXT: Context = Context {
     settings: &[
         Setting {
             name: PHOTO_BASE,
-            is_needed: true,
+            is_needed: false,
         },
         Setting {
             name: PHOTO_STORAGE,
@@ -161,6 +163,14 @@ pub static CONTEXT: Context = Context {
         },
         Setting {
             name: ENVIRONMENT,
+            is_needed: false,
+        },
+        Setting {
+            name: CATALOG_BASE,
+            is_needed: false,
+        },
+        Setting {
+            name: PROFILE,
             is_needed: false,
         },
     ],
