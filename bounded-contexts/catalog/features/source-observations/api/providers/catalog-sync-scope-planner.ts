@@ -541,7 +541,7 @@ async function planProviderUnit(input: {
       code: "sealed-request-coordinates-unavailable",
       severity: "error",
       message: t("catalog.features.sourceObservations.api.catalogSyncScopePlanner.sealedCoordinatesUnavailable"),
-      action: "Refresh set names and review the accepted Provider Scope Mapping.",
+      action: "Refresh set names and review the accepted sealed Provider Scope Mapping.",
     });
   }
   if (
