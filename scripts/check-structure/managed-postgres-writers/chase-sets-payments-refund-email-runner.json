@@ -4,8 +4,8 @@
   "manifest": "1be959ccf8baa824f38998a363b3306979ddcf97c0432839d83e10f45d523a9e",
   "consumers": {
     "examples/payments_refund_email_runner_parity.rs": "5826aa736f704c224aad663741ba17fb59f3fd960ec2e3f3920bc2002232e694",
-    "src/lib.rs": "89867c8ac46da2f72dcdf0aab9d9fc2bba5b2c22f3f24d11f974eb5b0ab58955",
+    "src/lib.rs": "40eede7e5a15e584902a395fa6197b5b9471e47057040825dbf92b5377fd29d6",
     "src/postgres.rs": "473abaa83e33feb87238aeaed53180c2e1d018fcb953fe1899d9ddb130f4eab0",
-    "src/tests.rs": "6dab09ea5784a90c55c3a05837472dd9952a0b12a4e0d26331ee006fe3176f65"
+    "src/tests.rs": "e17bf88e40fc26142a97cb77acd9fc8237530ae9200db0d3f39727f6c6ca4445"
   }
 }

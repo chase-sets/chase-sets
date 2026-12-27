@@ -433,6 +433,8 @@ it.skipIf(!config)(
         // email while the same refund's issue is another; an order id with a
         // quote and a backslash binds as node-postgres renders it and finds its
         // own order input; and another type and a fact outside the prefix are passed over.
+        // The first refund names the parts the card and the wallet got back. A wallet part
+        // of nothing is not named, and a failed refund never names one.
         await orderInput("ord_" + ulid, "  buyer@example.test\n", "acc_1");
         await orderInput("ord_2", null);
         await orderInput("ord_3", " \t ");
@@ -442,7 +444,14 @@ it.skipIf(!config)(
         await orderInput('ord_"q\\', "q@x.test");
         await outcome(
           issued,
-          { refundId: "ref_1", paymentId: "pay_1", orderIds: ["ord_" + ulid], amount: "42.50", currencyCode: "USD" },
+          {
+            refundId: "ref_1",
+            paymentId: "pay_1",
+            orderIds: ["ord_" + ulid],
+            amount: "42.50",
+            currencyCode: "USD",
+            balanceCreditRefundAmount: "12.5",
+          },
           stream("ref_1"),
           "trc_1",
         );
@@ -457,8 +466,8 @@ it.skipIf(!config)(
         await refund("ref_b1", []);
         await refund("ref_b2", ["ord_missing"]);
         await refund("ref_b3", "");
-        await refund("ref_2", ["ord_5", "ord_2"], { amount: "11.00" }, failed);
-        await refund("ref_2", ["ord_5", "ord_2"], { amount: "11.00" });
+        await refund("ref_2", ["ord_5", "ord_2"], { amount: "11.00", balanceCreditRefundAmount: "1.00" }, failed);
+        await refund("ref_2", ["ord_5", "ord_2"], { amount: "11.00", balanceCreditRefundAmount: "0.00" });
         await refund("ref_q", ['ord_"q\\']);
         await appendTo(stream("ref_1"), "payments.refund-requested", { refundId: "ref_1" });
         await outcome(issued, { refundId: "ref_x", orderIds: ["ord_5"] }, "paymentsx.refund-ref_x");
@@ -485,6 +494,12 @@ it.skipIf(!config)(
           ["payments:refund_issued:ref_2", "Refund issued for pay_ref_2"],
           ["payments:refund_issued:ref_q", 'Refund issued for ord_"q\\'],
         ]);
+        expect(
+          (await rows(native)).map((r) => {
+            const { templateData } = JSON.parse(String(r.message_json)) as { templateData: Record<string, unknown> };
+            return [templateData.processorRefundAmount, templateData.balanceCreditRefundAmount];
+          }),
+        ).toEqual([["30.00", "12.5"], ...Array.from({ length: 4 }, () => [undefined, undefined])]);
         console.info("a: emails, raw order ids, the first order input, escaping, skips and filters");
 
         // Hand the leased checkpoint to the incumbent on the native target and back.
@@ -560,12 +575,15 @@ it.skipIf(!config)(
         // on the first stream is deferred), each quarantining its stream while
         // another stream keeps moving. The recipient is read before the
         // message, so an object refund id on the same fact quarantines rather
-        // than stalls. The enqueue binds only text the outbox accepts; none of
+        // than stalls. A wallet part that is no money, or more than the refund, has
+        // no card part to name. The enqueue binds only text the outbox accepts; none of
         // these facts reaches a PostgreSQL rejection.
         await outcome(issued, { refundId: "ref_q1" }, stream("ref_q1"));
         await refund("ref_q1", ["ord_6"]);
         await refund("ref_q2", null, {}, failed);
         await outcome(issued, { refundId: { a: 1 }, amount: "1.00" }, stream("ref_q3"));
+        await refund("ref_q4", ["ord_6"], { balanceCreditRefundAmount: "some" });
+        await refund("ref_q5", ["ord_6"], { balanceCreditRefundAmount: "1.01" });
         await refund("ref_7", ["ord_6"]);
         note("d", await probe());
         await ts();
@@ -752,32 +770,32 @@ const RECEIPTS = [
   "f-after=applied 14 0",
   "g-steps=reset,completed",
   "g-after=applied 14 0",
-  // Three order id throws and a moving stream; q1's second outcome is deferred behind its refusal.
-  "d=applied 19 5",
-  'd-blocked=[["payments.refund-ref_q1",1],["payments.refund-ref_q2",0],["payments.refund-ref_q3",0]]',
+  // Three order id throws, two of a wallet part and a moving stream; q1's second outcome is deferred behind its refusal.
+  "d=applied 21 7",
+  'd-blocked=[["payments.refund-ref_q1",1],["payments.refund-ref_q2",0],["payments.refund-ref_q3",0],["payments.refund-ref_q4",0],["payments.refund-ref_q5",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
   // Each stall is a refused page on the native side.
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 20 0",
+  "o-resume=applied 22 0",
   // The incumbent renders the object into the key and keeps it in the template data, in the key order
   // the stored jsonb payload reads back with; several orders name the payment.
   'o-row=["Refund issued for pay_o","payments:refund_issued:[object Object]",{"refundId":{"a":2,"b":1},"paymentId":"pay_o","orderIds":"ord_6, ord_5","amount":"1.00"}]',
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 21 0",
+  "c-resume=applied 23 0",
   // The incumbent joins the array into the subject.
   'c-row=["Refund issued for a,b","payments:refund_issued:ref_c",{"refundId":"ref_c","paymentId":["a","b"],"orderIds":"ord_6, ord_5"}]',
   "n-native=page refused",
   "n-incumbent=1",
-  "n-resume=applied 22 0",
+  "n-resume=applied 24 0",
   // Two order ids name the payment; the message joins the number's text.
   'n-row=["Refund issued for pay_ref_n","payments:refund_issued:ref_n",{"refundId":"ref_n","paymentId":"pay_ref_n","orderIds":"ord_6, 5","amount":"1.00"}]',
   "z-native=page refused",
   "z-incumbent=1",
-  "z-resume=applied 23 0",
+  "z-resume=applied 25 0",
   'z-blocked=["payments.refund-ref_z"]',
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'payments.payments-refund-transactional-email-projection' cannot complete rebuild with blocked streams.",
@@ -786,11 +804,11 @@ const RECEIPTS = [
   'e-z=["resolved","resolved"]',
   // The native replay stops at the first stalled fact again; the incumbent's
   // applies the three stalls and records the quarantined one.
-  'e-ledger=[17,20,"payments.refund-ref_o","transient"]',
+  'e-ledger=[19,22,"payments.refund-ref_o","transient"]',
   // Handing the replay back converges the rows and quarantine; with z blocked
   // again the rebuild stays refused.
   "e-handback=Projection group 'payments.payments-refund-transactional-email-projection' cannot complete rebuild with blocked streams.",
   'e-handback-z=[["blocked",null],["blocked",0]]',
   'e-handback-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
-  'e-handback-ledger=[20,["poison"]]',
+  'e-handback-ledger=[22,["poison"]]',
 ];

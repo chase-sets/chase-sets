@@ -162,7 +162,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // Neither writes a projected row, and neither reads or writes a work claim. The
   // funds release asks where the support hold projection stands. The linkage
   // closer keeps its clusters and its cursor besides.
-  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
+  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
         GRANT SELECT ON event_projection_group_revisions,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_blocked_streams TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE ON settlement_account_linkage_clusters TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON settlement_account_linkage_closer_cursors TO wallet_sweeps_target_writer;
@@ -529,6 +529,20 @@ it.skipIf(!config)(
         await stored(stream(account), "settlement.wallet.spend-hold-placed", placed(account, id, amount, expires));
         await holdRow(account, id, amount, expires);
       };
+      // The payment a hold was placed for, as its projection may have it.
+      const payment = (id: string, status: string) =>
+        insert("settlement_payment_sources", {
+          payment_id: "pay_" + id,
+          buyer_account_id: "acc_buyer",
+          amount: "10.00",
+          currency_code: "usd",
+          processor_name: "stripe",
+          processor_payment_reference: "ref_" + id,
+          processor_status: "requires_action",
+          status,
+          created_at: at(0),
+          updated_at: at(0),
+        });
       type Entry = {
         amount?: string;
         kind?: string;
@@ -639,7 +653,7 @@ it.skipIf(!config)(
       });
       const gone = () =>
         onBoth(
-          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,platform_policy_documents",
+          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,platform_policy_documents",
         );
 
       const ts = async (job: Job, db = inc, c = otherControl) => {
@@ -722,6 +736,7 @@ it.skipIf(!config)(
         // Holds whose expiry has passed, in the order it did, across wallets;
         // not one still open, one that never expires or one whose row is
         // released. A row the stream has moved past, or never knew, changes nothing.
+        // One whose payment is still being confirmed waits fourteen days more.
         await wallet("acc_b1");
         await wallet("acc_b2");
         await hold("acc_b1", "b_third", "3.00", at(4));
@@ -741,6 +756,12 @@ it.skipIf(!config)(
         });
         await holdRow("acc_b1", "b_unknown", "1.00", at(2));
         await holdRow("acc_b1", "b_released", "1.00", at(2), "released");
+        await hold("acc_b1", "b_waiting", "1.50", ago(13));
+        await payment("b_waiting", "pending-confirmation");
+        await hold("acc_b1", "b_lapsed", "2.00", ago(15));
+        await payment("b_lapsed", "pending-confirmation");
+        await hold("acc_b2", "b_paid", "3.25", ago(13));
+        await payment("b_paid", "captured");
         await comeDue();
         await both("b-expired", "holds");
         await comeDue();
@@ -1400,8 +1421,8 @@ const RECEIPTS = [
   "a-first-funds=ran 0 0 0 | processed 0 | ",
   "a-again-funds=not due | processed 0 | ",
   "a-shorter=not due",
-  "b-expired=ran 6 6 4 | processed 4 | b_first expired 1.00; b_second expired 2.50; b_tied expired 7.25; b_third expired 3.00",
-  "b-stale-rows=ran 6 6 0 | processed 0 | ",
+  "b-expired=ran 8 8 6 | processed 6 | b_first expired 1.00; b_second expired 2.50; b_tied expired 7.25; b_third expired 3.00; b_lapsed expired 2.00; b_paid expired 3.25",
+  "b-stale-rows=ran 8 8 0 | processed 0 | ",
   "c-five-hundred=ran 500 500 0 | processed 0 | ",
   "d-refused=item refused | failed | d_first expired 1.00",
   "d-waits=not due | processed 0 | ",

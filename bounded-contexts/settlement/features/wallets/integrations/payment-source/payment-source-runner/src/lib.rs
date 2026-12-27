@@ -373,6 +373,14 @@ pub enum Move<'a> {
         reason: &'static str,
         at: &'a Value,
     },
+    /// Wallet balance the payment applied, which this refund returns.
+    Return {
+        account: &'a str,
+        payment: &'a str,
+        refund: &'a str,
+        cents: i64,
+        at: &'a Value,
+    },
 }
 
 /// A payment fact that moves money.
@@ -442,7 +450,7 @@ impl<'a> Payment<'a> {
             currency => usd(currency),
         };
         // An available entry for the payment itself. It cannot be negative, and a
-        // debit spends what the payment's own hold reserved.
+        // debit spends first what the payment's own hold reserved.
         let entry = |account: String, entry: &str, kind, credit, cents, description| {
             dollars()?;
             if cents < 0 {
@@ -458,7 +466,9 @@ impl<'a> Payment<'a> {
                 order: None,
                 payment: Some(self.id.into()),
                 description: format!("{description} payment {}", self.id),
-                overdraw: false,
+                // The payment is captured, so its debit is recorded whatever is left:
+                // the buyer owes what a hold that lapsed no longer covers.
+                overdraw: !credit,
                 prepaid: if credit {
                     Prepaid::Untouched
                 } else {
@@ -772,6 +782,26 @@ impl<'a> Refund<'a> {
         let mut statement = self.payment.update(sql::REFUNDED, &names)?;
         statement.values.push(Some(status.into()));
         Ok(statement)
+    }
+
+    /// `returnRefundedBalanceCredit`: the part of the refund that goes back to the
+    /// buyer's wallet, when Payments gave it one.
+    pub fn returned(&self) -> Result<Option<Move<'a>>, Stop> {
+        let part = self.of("balanceCreditRefundAmount");
+        let cents = signed(part.filter(|part| truthy(Some(part))))?;
+        if cents <= 0 {
+            return Ok(None);
+        }
+        let refund = self.id.ok_or(Stop::Poison)?;
+        usd(self.of("currencyCode"))?;
+        let buyer = self.of("buyerAccountId").and_then(Value::as_str);
+        Ok(Some(Move::Return {
+            account: buyer.ok_or(Stop::Data)?,
+            payment: self.payment.id,
+            refund,
+            cents,
+            at: self.at()?,
+        }))
     }
 
     /// The order's progress, or `None` when this fact refunds nothing of it.

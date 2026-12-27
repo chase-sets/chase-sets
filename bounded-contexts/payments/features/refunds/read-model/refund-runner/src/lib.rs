@@ -100,6 +100,7 @@ pub const ISSUED_SQL: &str = r#"UPDATE payments_refund_pages
              status = 'issued',
              failure_code = NULL,
              failure_message = NULL,
+             balance_credit_refund_amount = $6,
              issued_at = $4,
              updated_at = $4,
              last_stream_version = $5
@@ -215,6 +216,10 @@ pub fn plan(row: &Fact) -> Result<Option<Statement>, Stop> {
                 bind(get("processorStatus"), "processorStatus")?,
                 bind(get("issuedAt"), "issuedAt")?,
                 version,
+                bind(
+                    get("balanceCreditRefundAmount"),
+                    "balanceCreditRefundAmount",
+                )?,
             ],
         },
         _ => Statement {

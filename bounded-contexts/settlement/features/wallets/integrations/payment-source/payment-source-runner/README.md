@@ -19,21 +19,26 @@ countable reviews. Some facts move money:
   proceeds and their shipping, credits the authenticity fee to the platform, and
   records each order's contribution to the protection reserve. Of the money the buyer
   added by card it spends what the hold set aside, and what it needs past the hold
-  comes from added funds nothing set aside and then from available balance.
+  comes from added funds nothing set aside and then from available balance. The
+  payment is captured, so its debit is recorded whatever is left: what a hold that
+  ended no longer covers is a negative balance of the buyer.
 - A failure or a cancellation releases the buyer's held credit, each lot of added
   funds included.
 - A refund debits its sellers. One with an authorization is paid as it says: the
   sellers' part from their wallets and the platform's from its reservation in the
   protection reserve. One whose evidence disagrees with its authorization moves
   nothing and is kept as `quarantined` with its reason, for an operator.
+- A refund that names a part of it as wallet balance credits that part to the buyer,
+  once for each refund, and gives each lot of added funds back what the capture took.
+  The sellers' part is still worked out from the whole refund.
 - A dispute debits its sellers, and a dispute that is won credits them back.
 
 `src/liability.rs` decides a refund's allocation. The wallet comes from the label
 postage runner and the reserve's settlement from the coverage command runner, so
 each rule has one native copy. That includes how a wallet takes back a lost card
 dispute, which any of these postings can do in its own append. A wallet nobody opened
-is opened by an append of its own before a posting or a capture, and a release does
-not open one.
+is opened by an append of its own before a posting or a capture. A release and the
+return of a refund's wallet part do not open one.
 
 The appends commit with the fact's rows, its ledger row and the checkpoint. Its
 ledger row records no output position, because the incumbent registers a projection
@@ -85,6 +90,9 @@ wrote or appended:
   refused for its currency.
 - an order's contribution that is already recorded with other evidence
 - a release from a wallet nobody opened
+- a refund with a wallet part that has no refund id, that was returned before with
+  another amount, whose payment applied no balance, or that would bring a payment's
+  refunds above the balance it applied
 - a reservation the protection reserve does not know
 - a value a column cannot hold, such as a payment without its buyer
 
@@ -120,6 +128,8 @@ through:
 
 - captures, refunds, disputes, failures and cancellations
 - added funds spent, released and taken back for a lost dispute
+- a capture after its hold ended and its balance was spent, and refunds that return
+  applied balance
 - refunds paid as they were authorized, and each reason one is quarantined
 - handback in both directions with increasing fencing tokens, and the commit wakes
 - a replay with the rows kept and with the rows lost, and an operator's rebuild

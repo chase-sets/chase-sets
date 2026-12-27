@@ -344,9 +344,13 @@ fn the_statements_are_the_incumbent_text() {
     for sql in [postgres::EXPIRED, postgres::MATURED] {
         let sql = sql
             .replace("$1::text::timestamptz", "$1::timestamptz")
+            .replace("$3::text::timestamptz", "$3::timestamptz")
             .replace("$4::text::numeric", "$4::numeric");
         assert_eq!(source.matches(&format!("`{sql}`,\n")).count(), 1, "{sql}");
     }
+    let extension = "\nconst WAITING_PAYMENT_HOLD_EXTENSION_MS = 14 * 24 * 60 * 60 * 1000;\n";
+    assert_eq!(source.matches(extension).count(), 1);
+    assert_eq!(postgres::WAITING_PAYMENT_MS, 14 * 24 * 60 * 60 * 1000);
 }
 
 #[cfg(feature = "native-postgres")]
@@ -396,7 +400,7 @@ fn the_rules_are_the_incumbent_text() {
             QUERIES_TS,
             "export async function listExpiredActiveSpendHolds(",
             "\n}\n",
-            0xb37d_a32a_08d3_6a73,
+            0x935a_62a7_036b_9880,
         ),
         (
             QUERIES_TS,
