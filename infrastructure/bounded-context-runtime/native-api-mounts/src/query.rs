@@ -33,10 +33,15 @@ impl Query {
         written.or_else(decoded).map(|pair| pair.value.as_str())
     }
 
+    /// `c.req.queries(name)`: every value of a name, by the decoded name alone.
+    pub fn all(&self, name: &str) -> impl Iterator<Item = &str> {
+        let named = self.0.iter().filter(move |pair| pair.name == name);
+        named.map(|pair| pair.value.as_str())
+    }
+
     /// As a route sees it that takes the whole query at once: by the decoded name alone.
     pub fn decoded(&self, name: &str) -> Option<&str> {
-        let pair = self.0.iter().find(|pair| pair.name == name);
-        pair.map(|pair| pair.value.as_str())
+        self.all(name).next()
     }
 }
 
@@ -109,5 +114,8 @@ mod tests {
         let both = Query::parse(Some("%61=1&a=2"));
         assert_eq!((both.get("a"), both.decoded("a")), (Some("2"), Some("1")));
         assert_eq!(both.decoded("b"), None);
+        // And `c.req.queries("a")`, which is undefined where nothing is found.
+        assert_eq!(both.all("a").collect::<Vec<_>>(), ["1", "2"]);
+        assert_eq!(both.all("b").count(), 0);
     }
 }

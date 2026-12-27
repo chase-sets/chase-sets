@@ -1,7 +1,7 @@
 //! Which requests this process answers itself. The relay sends every other request to the
 //! TypeScript API, so an unlisted method or path always reaches the server that knows it.
 
-use chase_sets_api_mounts::{Context, Mount, Rule, coerce};
+use chase_sets_api_mounts::{Context, Mount, Query, Rule, coerce};
 use corten::http::Method;
 use std::fmt;
 
@@ -97,7 +97,7 @@ impl Ownership {
     /// The route of a request this process answers. `HEAD` is a `GET` whose body is dropped, as in
     /// the TypeScript API. A path the two could read differently has none: the TypeScript API
     /// decides what it means.
-    pub fn route(&self, method: &Method, path: &str) -> Option<Owned> {
+    pub fn route(&self, method: &Method, path: &str, query: Option<&str>) -> Option<Owned> {
         let segments = path.strip_prefix('/')?;
         if !segments.split('/').all(is_plain) {
             return None;
@@ -111,7 +111,10 @@ impl Ownership {
             .contexts
             .iter()
             .flat_map(|context| context.mount.relayed);
-        if relayed.any(|one| one.method == *method && matches(one.path, path)) {
+        let asks = |(name, value)| Query::parse(query).get(name) == Some(value);
+        if relayed.any(|one| {
+            one.method == *method && matches(one.path, path) && one.asked.is_none_or(asks)
+        }) {
             return None;
         }
         let serves = |route: &&Route| {
@@ -200,14 +203,22 @@ mod tests {
                 Relayed {
                     method: Method::GET,
                     path: "/api/lists/forecast",
+                    asked: None,
+                },
+                Relayed {
+                    method: Method::GET,
+                    path: "/api/lists/{listId}",
+                    asked: Some(("live", "1")),
                 },
                 Relayed {
                     method: Method::POST,
                     path: "/api/lists/recent/lines",
+                    asked: None,
                 },
                 Relayed {
                     method: Method::DELETE,
                     path: "/api/lists/recent/lines/{lineId}",
+                    asked: None,
                 },
             ],
             projections: &[],
@@ -229,7 +240,11 @@ mod tests {
     };
 
     fn path(ownership: &Ownership, method: Method, path: &str) -> Option<&'static str> {
-        ownership.route(&method, path).map(|owned| owned.rule.path)
+        let (path, query) = path
+            .split_once('?')
+            .map_or((path, None), |(path, query)| (path, Some(query)));
+        let owned = ownership.route(&method, path, query);
+        owned.map(|owned| owned.rule.path)
     }
 
     #[test]
@@ -260,7 +275,7 @@ mod tests {
         ] {
             assert_eq!(path(&ownership, method, given), Some(owned));
         }
-        let owned = ownership.route(&Method::GET, "/api/lists").unwrap();
+        let owned = ownership.route(&Method::GET, "/api/lists", None).unwrap();
         assert_eq!(owned.mount.name, "lists");
         for (method, unowned) in [
             (Method::POST, "/api/lists"),
@@ -318,18 +333,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_question_the_context_does_not_answer_is_relayed() {
+        let ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
+        let one = Some("/api/lists/{listId}");
+        for (given, owned) in [
+            ("/api/lists/svl_1?live=1", None),
+            ("/api/lists/svl_1?a=b&live=%31", None),
+            ("/api/lists/svl_1", one),
+            ("/api/lists/svl_1?live", one),
+            ("/api/lists/svl_1?live=0&live=1", one),
+            ("/api/lists/svl_1?alive=1", one),
+            ("/api/lists?live=1", Some("/api/lists")),
+        ] {
+            assert_eq!(path(&ownership, Method::GET, given), owned, "{given}");
+            assert_eq!(path(&ownership, Method::HEAD, given), owned, "{given}");
+        }
+        let line = "/api/lists/svl_1/lines?live=1";
+        assert!(path(&ownership, Method::POST, line).is_some());
+    }
+
     /// An entry that no rule would answer for says nothing, so it is a mistake.
     #[test]
     fn a_known_context_relays_only_what_its_rules_would_take() {
         for context in crate::CONTEXTS {
             let Mount { rules, relayed, .. } = context.mount;
-            for Relayed { method, path } in *relayed {
+            for Relayed {
+                method,
+                path,
+                asked,
+            } in *relayed
+            {
                 let mut same = rules.iter().filter(|rule| rule.method == *method);
                 assert!(
                     same.clone().any(|rule| matches(rule.path, path)),
                     "{method} {path}"
                 );
-                assert!(same.all(|rule| rule.path != *path), "{method} {path}");
+                assert!(
+                    asked.is_some() || same.all(|rule| rule.path != *path),
+                    "{method} {path}"
+                );
             }
         }
     }

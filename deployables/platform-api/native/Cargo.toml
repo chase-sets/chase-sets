@@ -14,6 +14,7 @@ chase-sets-event-store = { path = "../../../infrastructure/event-core-postgres/n
 chase-sets-notifications-api = { path = "../../../bounded-contexts/notifications/features/notification-center/api/notifications-api" }
 chase-sets-observability = { path = "../../../infrastructure/observability/native" }
 chase-sets-ordering-api = { path = "../../../bounded-contexts/ordering/features/orders/api/ordering-api" }
+chase-sets-payments-api = { path = "../../../bounded-contexts/payments/features/payments/api/payments-api" }
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-settlement-api = { path = "../../../bounded-contexts/settlement/features/payouts/api/settlement-api" }
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,

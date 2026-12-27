@@ -12,11 +12,24 @@ use serde_json::Value;
 use std::cmp::Ordering;
 use url::Url;
 
+/// Where the environment says listing photos are served from.
+pub const PHOTO_BASE: &str = "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL";
+pub const PHOTO_STORAGE: &str = "MARKETPLACE_LISTING_PHOTO_STORAGE_KIND";
+pub const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
+
 /// Where listing photos are served from, without a slash at the end.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Base(String);
 
 impl Base {
+    /// What the environment says. Photos kept in files, as they are unless it says otherwise, are
+    /// served from this machine only on a developer's.
+    pub fn configured<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> Option<Self> {
+        let in_files = setting(PHOTO_STORAGE).is_none_or(|kind| kind == "filesystem");
+        let is_developer_s = matches!(setting(ENVIRONMENT), Some("dev" | "local"));
+        Self::of(setting(PHOTO_BASE)?, in_files && is_developer_s)
+    }
+
     /// None for what buyers cannot be sent to: anything but a hosted name over https. This machine
     /// counts only where `allow_local` says so.
     pub fn of(given: &str, allow_local: bool) -> Option<Self> {
@@ -111,9 +124,14 @@ struct Shown {
 #[derive(Debug, Eq, PartialEq)]
 pub struct Malformed;
 
-/// The gallery of the snapshot an order line of `listing` keeps. Empty without a snapshot and
-/// without a base. A photo none of whose pictures may be shown is left out.
-pub fn gallery(base: Option<&Base>, listing: &str, snapshot: Value) -> Result<Value, Malformed> {
+/// The gallery of the snapshot an order line of `listing` keeps. Without one, each picture counts as
+/// one of the listing its key names. Empty without a snapshot and without a base. A photo none of
+/// whose pictures may be shown is left out.
+pub fn gallery(
+    base: Option<&Base>,
+    listing: Option<&str>,
+    snapshot: Value,
+) -> Result<Value, Malformed> {
     let Some(base) = base.filter(|_| !snapshot.is_null()) else {
         return Ok(Value::Array(Vec::new()));
     };
@@ -131,7 +149,7 @@ pub fn gallery(base: Option<&Base>, listing: &str, snapshot: Value) -> Result<Va
     serde_json::to_value(images).map_err(|_| Malformed)
 }
 
-fn image(base: &Base, listing: &str, photo: Photo) -> Image {
+fn image(base: &Base, listing: Option<&str>, photo: Photo) -> Image {
     // The picture as it was uploaded is not for buyers.
     let source = photo.assets.iter().position(|asset| asset.role == "source");
     let source = source.unwrap_or(0);
@@ -167,12 +185,13 @@ fn image(base: &Base, listing: &str, photo: Photo) -> Image {
 }
 
 /// None for a key that is not laid out as today's are. Older ones name the seller's account.
-fn url(base: &Base, listing: &str, photo: &str, role: &str, key: &str) -> Option<String> {
+fn url(base: &Base, listing: Option<&str>, photo: &str, role: &str, key: &str) -> Option<String> {
     let is_id = |text: &str| {
         let is_known = |one: u8| one.is_ascii_alphanumeric() || matches!(one, b'_' | b'-');
         !text.is_empty() && text.bytes().all(is_known)
     };
     let file = key.strip_prefix("marketplace/listings/")?;
+    let listing = listing.or_else(|| Some(file.split_once('/')?.0))?;
     let file = file.strip_prefix(listing)?.strip_prefix('/')?;
     let file = file.strip_prefix(photo)?.strip_prefix('/')?;
     let revision = file.strip_prefix(role)?.strip_prefix('-')?;
@@ -276,7 +295,7 @@ mod tests {
 
     fn shown(evidence: Value) -> Value {
         let snapshot = json!({ "evidence": evidence, "createdAt": "2026-01-01T00:00:00.000Z" });
-        gallery(Some(&base()), "lst_1", snapshot).unwrap()
+        gallery(Some(&base()), Some("lst_1"), snapshot).unwrap()
     }
 
     #[test]
@@ -375,12 +394,74 @@ mod tests {
     }
 
     #[test]
+    fn a_line_without_its_listing_takes_the_one_a_key_names() {
+        let assets = json!([
+            asset("source", ""),
+            asset("thumbnail", &key("pho_1", "thumbnail-1.webp")),
+            asset(
+                "thumbnail",
+                "marketplace/listings/lst_2/pho_1/thumbnail-1.webp"
+            ),
+            asset(
+                "thumbnail",
+                "marketplace/listings/l.2/pho_1/thumbnail-1.webp"
+            ),
+            asset(
+                "thumbnail",
+                "marketplace/listings/acc_1/lst_1/pho_1/thumbnail-1.webp"
+            ),
+        ]);
+        let snapshot = json!({ "evidence": [photo("pho_1", json!(0), assets)] });
+        let told = gallery(Some(&base()), None, snapshot).unwrap();
+        let urls = told[0]["assets"].as_array().unwrap().iter();
+        let urls: Vec<_> = urls.map(|asset| asset["publicUrl"].clone()).collect();
+        let first = "https://photos.example.com/marketplace/listings";
+        assert_eq!(
+            urls,
+            [
+                format!("{first}/lst_1/pho_1/thumbnail-1.webp"),
+                format!("{first}/lst_2/pho_1/thumbnail-1.webp"),
+            ]
+        );
+    }
+
+    #[test]
     fn nothing_is_shown_without_a_base_or_a_snapshot() {
         assert_eq!(
-            gallery(None, "lst_1", json!({ "evidence": [] })),
+            gallery(None, Some("lst_1"), json!({ "evidence": [] })),
             Ok(json!([]))
         );
-        assert_eq!(gallery(Some(&base()), "lst_1", Value::Null), Ok(json!([])));
-        assert_eq!(gallery(Some(&base()), "lst_1", json!({})), Err(Malformed));
+        assert_eq!(
+            gallery(Some(&base()), Some("lst_1"), Value::Null),
+            Ok(json!([]))
+        );
+        assert_eq!(
+            gallery(Some(&base()), Some("lst_1"), json!({})),
+            Err(Malformed)
+        );
+    }
+
+    #[test]
+    fn photos_of_this_machine_are_a_developer_s() {
+        let base = |storage: &'static str, environment: &'static str, base: &'static str| {
+            Base::configured(|name| {
+                let value = match name {
+                    PHOTO_STORAGE => storage,
+                    ENVIRONMENT => environment,
+                    PHOTO_BASE => base,
+                    _ => panic!("{name}"),
+                };
+                Some(value).filter(|value| !value.is_empty())
+            })
+            .is_some()
+        };
+        let (local, hosted) = ("http://localhost:4000", "https://photos.example.com");
+        assert!(base("filesystem", "dev", local));
+        assert!(base("", "local", local));
+        assert!(!base("filesystem", "", local));
+        assert!(!base("filesystem", "production", local));
+        assert!(!base("s3", "dev", local));
+        assert!(base("s3", "production", hosted));
+        assert!(!base("s3", "production", ""));
     }
 }

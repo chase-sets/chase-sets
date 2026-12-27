@@ -7,7 +7,8 @@ context's crate depends on this one and on no web framework, and the host depend
 A rule with a parameter also matches the fixed paths beside it: `/payouts/{id}` takes
 `/payouts/forecast`. `Mount::relayed` names the ones the context does not answer. The host looks
 there before all rules, so an entry wins over the most specific of them. An entry may have
-parameters, and one for `GET` counts for `HEAD` too. A request that no rule matches is relayed
+parameters, and one for `GET` counts for `HEAD` too. One with `asked` counts only where the query
+asks for that, so a rule can answer the rest of the same path. A request that no rule matches is relayed
 without an entry.
 
 When a handler runs, the host has already:
@@ -25,7 +26,7 @@ logs the text and answers 500. It records what it commits in `Call::commits`, af
 the host turns that into the `Chase-Sets-Commit-*` headers.
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
-does, `coerce` holds JavaScript's conversions, and `Limiter` is the policy-backed rate limiter.
+does, `coerce` holds JavaScript's conversions, `money` counts in whole cents, and `Limiter` is the policy-backed rate limiter.
 
 About the wait:
 

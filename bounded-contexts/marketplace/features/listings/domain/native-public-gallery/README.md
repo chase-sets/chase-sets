@@ -7,5 +7,7 @@ either changes.
 1. A snapshot also holds storage keys, hashes and file names. Only the fields of `Image` and `Shown`
    are answered.
 2. A picture's URL is made of its storage key and of where photos are served from now. A key of
-   another listing or photo, or one laid out as they were before, has none.
+   another listing or photo, or one laid out as they were before, has none. Where the caller does not
+   know the listing, it is the one the key names.
 3. `Base::of` refuses an address buyers cannot be sent to, and then every gallery is empty.
+   `Base::configured` reads the address from a host's settings, by the names the TypeScript API uses.

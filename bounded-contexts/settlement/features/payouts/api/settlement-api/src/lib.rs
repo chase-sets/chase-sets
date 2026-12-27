@@ -37,7 +37,6 @@ mod adjustments;
 mod holds;
 #[cfg(test)]
 mod incumbent_tests;
-mod money;
 mod operations;
 mod page;
 mod payouts;

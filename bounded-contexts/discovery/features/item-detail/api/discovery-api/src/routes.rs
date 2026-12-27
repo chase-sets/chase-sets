@@ -63,6 +63,7 @@ const fn relayed(path: &'static str) -> Relayed {
     Relayed {
         method: Method::GET,
         path,
+        asked: None,
     }
 }
 

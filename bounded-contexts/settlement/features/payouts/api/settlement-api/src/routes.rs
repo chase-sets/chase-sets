@@ -130,6 +130,7 @@ pub static CONTEXT: Context = Context {
         relayed: &[Relayed {
             method: Method::GET,
             path: "/api/settlement/payouts/platform-balance-forecast",
+            asked: None,
         }],
         projections: projections! {
             "settlement-wallet-projection": "settlement" "v1";

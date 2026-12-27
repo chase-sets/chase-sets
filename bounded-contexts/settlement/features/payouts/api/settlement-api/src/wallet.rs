@@ -1,8 +1,8 @@
 //! An account's wallet, its ledger and what an adjustment did to it: `wallets/read-model/queries.ts`
 //! and `wallet-adjustment-queries.ts`.
 
-use crate::{Stop, count, list, money, not_found, objects, one};
-use chase_sets_api_mounts::{Failed, Page};
+use crate::{Stop, count, list, not_found, objects, one};
+use chase_sets_api_mounts::{Failed, Page, money};
 use chase_sets_event_store::{DbError, Session, Type, column};
 use chase_sets_projection_runner::js;
 use chase_sets_settlement_fulfillment_source_runner::wallet::{Wallet, stream};
