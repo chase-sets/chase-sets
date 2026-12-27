@@ -10,6 +10,7 @@ import {
   createProjectionDrainMemory,
   drainProjectionGroups,
   getProjectionGroup,
+  listProjectionBlockedStreamDetails,
   refreshProjectionGroupStatuses,
   syncProjectionGroup,
 } from "@chase-sets/bounded-context-runtime";
@@ -1061,10 +1062,11 @@ const NATIVE_HOST_POLL_INTERVAL_MS = 2_000;
 /**
  * Waits for the running native Discovery host to apply everything its sources held when the wait began;
  * this command never applies it. A Catalog import can append faster than any poll could see the group at
- * its live head, and those later facts are not this command's.
+ * its live head, and those later facts are not this command's. A stream blocked by a poison event stays
+ * blocked until an operator repairs it, so that fails at once unless a rebuild is still due to clear it.
  */
 export async function awaitNativeHostProjection(
-  runtime: Parameters<typeof getProjectionGroup>[0],
+  runtime: Parameters<typeof getProjectionGroup>[0] & Parameters<typeof listProjectionBlockedStreamDetails>[0],
   contextName: string,
   projectionName: string,
   options: Readonly<{ timeoutMs?: number; pollIntervalMs?: number }> = {},
@@ -1079,7 +1081,11 @@ export async function awaitNativeHostProjection(
       const targets = new Map<string, GlobalPosition>();
       const caughtUp = async () => {
         const status = (await refreshProjectionGroupStatuses({ projectionGroups: [group] }))[0];
-        if (!status || status.recoveryRequired || status.blockedStreamCount > 0) return false;
+        if (!status || status.recoveryRequired) return false;
+        if (status.blockedStreamCount > 0) {
+          if (!status.revisionStale) await assertNoStreamNeedsRepair(runtime, `${contextName}.${projectionName}`);
+          return false;
+        }
         for (const { checkpointKey, sourceHeadGlobalPosition } of status.subscriptions)
           if (!targets.has(checkpointKey)) targets.set(checkpointKey, sourceHeadGlobalPosition);
         return (
@@ -1106,6 +1112,34 @@ export async function awaitNativeHostProjection(
       signal.throwIfAborted();
     },
     { timeoutMs: options.timeoutMs, awaitCancellation: true },
+  );
+}
+
+const MAX_NAMED_BLOCKED_STREAMS = 5;
+
+/** The release prints this publicly, so it names the streams and leaves the stored error text to Projection Operations. */
+async function assertNoStreamNeedsRepair(
+  runtime: Parameters<typeof listProjectionBlockedStreamDetails>[0],
+  projectionKey: string,
+): Promise<void> {
+  const { blockedStreams, poisonEvents } = await listProjectionBlockedStreamDetails(runtime, projectionKey);
+  // A stream an operator is retrying right now may still clear.
+  const blocked = blockedStreams.filter(({ state }) => state === "blocked");
+  if (blocked.length === 0) return;
+  const named = blocked.slice(0, MAX_NAMED_BLOCKED_STREAMS).map((stream) => {
+    const streamId = stream.streamId
+      .replace(REPRESENTATIVE_EVIDENCE_ACCOUNT_PATTERN, "[account]")
+      .replace(REPRESENTATIVE_EVIDENCE_USER_PATTERN, "[user]")
+      .replace(REPRESENTATIVE_EVIDENCE_EMAIL_PATTERN, "[email]");
+    const eventType = poisonEvents.find(
+      (event) =>
+        event.projectionKey === stream.projectionKey && event.globalPosition === stream.firstBlockedGlobalPosition,
+    )?.eventType;
+    return `${streamId} at ${eventType ?? "event"} ${stream.firstBlockedGlobalPosition}`;
+  });
+  if (blocked.length > named.length) named.push(`and ${blocked.length - named.length} more`);
+  throw new Error(
+    `Projection '${projectionKey}' cannot catch up: ${blocked.length} blocked stream(s) need repair: ${named.join("; ")}. Read the error in Projection Operations, fix its cause and retry the stream.`,
   );
 }
 
