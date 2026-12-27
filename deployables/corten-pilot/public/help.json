@@ -880,7 +880,7 @@
       "description": "What to do about a declined payment, a charge you do not recognize, a wrong or duplicate charge, and how payment issues are handled.",
       "audience": "buyer",
       "category": "buying",
-      "reviewed_at": "2026-12-25",
+      "reviewed_at": "2026-12-27",
       "href": "/help/buying/payment-problems",
       "headings": [
         {
@@ -1061,7 +1061,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Every refund is returned to the original payment method and is capped at what was actually paid; there is no way for refunds to add up to more than your charge. Card holds that never became a completed charge are released by your bank on its own schedule."
+              "value": "A refund goes first to the card or bank account you paid with, up to what was charged there. If you also used wallet balance on the order, the rest goes back to that balance. Refunds can't add up to more than you paid. Card holds that never became a completed charge are released by your bank on its own schedule."
             }
           ]
         },
@@ -1136,7 +1136,7 @@
       "description": "How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.",
       "audience": "buyer",
       "category": "buying",
-      "reviewed_at": "2026-07-14",
+      "reviewed_at": "2026-12-27",
       "href": "/help/buying/refunds-and-returns",
       "headings": [
         {
@@ -1214,7 +1214,7 @@
           "content": [
             {
               "type": "text",
-              "value": "There is no ad-hoc refund button on either side. A refund is created by one of three things: an order cancellation, the resolution of a support request, or a platform fraud safeguard. Every refund goes back to the original payment, and no combination of refunds can exceed what was actually paid."
+              "value": "There is no ad-hoc refund button on either side. A refund is created by one of three things: an order cancellation, the resolution of a support request, or a platform fraud safeguard. A refund goes first to the card or bank account you paid with, up to what was charged there. If you also used wallet balance on the order, the rest goes back to that balance. No combination of refunds can exceed what was actually paid."
             }
           ]
         },

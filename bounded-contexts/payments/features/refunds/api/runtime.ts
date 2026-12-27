@@ -97,15 +97,16 @@ function arraysEqual(left: readonly string[], right: readonly string[]) {
 
 /**
  * Distinguishes the refund outcomes so a caller (e.g. a refund effect
- * projection) can react precisely: a `requested` refund reached the processor
- * and must be marked in-flight; a `reserved` refund is recorded with a fixed
+ * projection) can react precisely: a `requested` refund reached the processor,
+ * or went wholly back to wallet balance without it, and must be marked
+ * in-flight; a `reserved` refund is recorded with a fixed
  * amount and processor idempotency key but the processor has not confirmed it
  * yet, so it stays in progress and Payment reconciliation submits the same
  * request again until the outcome is known; a `parked` refund stopped being
  * submitted and waits, with its amount still reserved, for an operator to
  * resume it; a `not-refundable` refund had no remaining refundable balance on
- * the order and must be skipped rather than issued. The `amount` is the amount
- * reserved for the processor (possibly clamped below the requested amount to
+ * the order and must be skipped rather than issued. The `amount` is the whole
+ * amount reserved for the refund (possibly clamped below the requested amount to
  * the order's cumulative remaining refundable).
  */
 export type IssueRefundOutcome =
@@ -177,6 +178,10 @@ export type RefundServices = Readonly<{
   ) => Promise<ResumeParkedRefundOutcome>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
+
+/** The reference and status a refund is recorded with when all of it goes back to wallet balance. */
+const balanceCreditRefundReference = (refundId: RefundId) => `balance-credit-refund:${refundId}`;
+const BALANCE_CREDIT_REFUND_STATUS = "balance-credit-refunded";
 
 export const refundAggregate = (eventStore: EventStore) =>
   createAggregateCommandHandler({
@@ -298,8 +303,11 @@ export async function prepareRefund(
     }
   }
 
+  // The Payment decides, when the request is first recorded, how much of the refund its processor
+  // returns and how much goes back to the wallet balance applied at checkout.
+  let split: Readonly<{ amount: string; balanceCreditRefundAmount: string }> | undefined;
   try {
-    await paymentCommandHandler({
+    const recorded = await paymentCommandHandler({
       streamId: `payments.payment-${params.paymentId}`,
       command: {
         type: "RequestPaymentRefund",
@@ -310,6 +318,7 @@ export async function prepareRefund(
       },
       context,
     });
+    split = recorded.state.refundRequests.find((request) => request.refundId === refundId);
   } catch (error) {
     // A concurrent refund can consume the order's remaining refundable
     // between the cap read and the reservation append. In capped mode this
@@ -341,6 +350,34 @@ export async function prepareRefund(
     },
     context,
   });
+  if (split && compareMoney(processorRefundPart(split), "0.00") === 0) {
+    // The processor has nothing to return for this refund, so it is complete as soon as it is
+    // recorded and the processor is never asked. Both facts are appended in the caller's
+    // transaction; Settlement returns the wallet balance from the Payment's refund fact.
+    const completed = {
+      processorRefundReference: balanceCreditRefundReference(refundId),
+      processorStatus: BALANCE_CREDIT_REFUND_STATUS,
+      balanceCreditRefundAmount: split.balanceCreditRefundAmount,
+    };
+    const issued = await refundCommandHandler({
+      streamId: refundStreamId,
+      command: { type: "RecordRefundIssued", ...completed, issuedAt: requestedAt },
+      context,
+    });
+    await paymentCommandHandler({
+      streamId: `payments.payment-${params.paymentId}`,
+      command: {
+        type: "RecordPaymentRefund",
+        ...completed,
+        refundId,
+        orderIds: orderIds as OrderId[],
+        amount,
+        refundedAt: requestedAt,
+      },
+      context,
+    });
+    return { outcome: "requested", refundId, version: issued.version, amount } as const;
+  }
   return {
     outcome: "prepared",
     refundId,

@@ -8,7 +8,7 @@ function act(state: PaymentState, command: PaymentCommand) {
 }
 
 /** A captured payment of `amount`, of which `balanceCreditAmount` came from wallet balance. */
-function capturedPayment(amount: string, balanceCreditAmount: string) {
+function capturedPayment(amount: string, balanceCreditAmount: string, processorAmount?: string) {
   const created = act(initialPaymentState, {
     type: "CreatePayment",
     paymentId: "pay_mixed" as never,
@@ -16,7 +16,7 @@ function capturedPayment(amount: string, balanceCreditAmount: string) {
     orderIds: ["ord_1" as never],
     amount,
     balanceCreditAmount,
-    processorAmount: centsToMoneyAmount(moneyToCents(amount) - moneyToCents(balanceCreditAmount)),
+    processorAmount: processorAmount ?? centsToMoneyAmount(moneyToCents(amount) - moneyToCents(balanceCreditAmount)),
     marketplaceSalesFeeAmount: "0.00",
     marketplaceCheckoutFeeAmount: "0.00",
     sellerNetAmount: amount,
@@ -55,10 +55,7 @@ function request(state: PaymentState, refundId: string, amount: string) {
   });
 }
 
-/**
- * A request whose recorded fact names a wallet part, as a later release records it. This release
- * reads the part and never plans one itself.
- */
+/** A request whose recorded fact names the given wallet part, whatever the Payment would plan. */
 function requestWithWalletPart(state: PaymentState, refundId: string, amount: string, walletPartAmount: string) {
   const [requested] = request(state, refundId, amount).events;
   return evolvePayment(state, {
@@ -87,13 +84,70 @@ function walletPart(state: PaymentState, refundId: string) {
 }
 
 describe("refunds of a payment that used wallet balance", () => {
-  it("requests a refund without a wallet part, as before", () => {
-    const requested = request(capturedPayment("50.00", "20.00"), "rfd_1", "45.00");
-    expect(requested.events[0]!.data).not.toHaveProperty("balanceCreditRefundAmount");
-    expect(walletPart(requested.state, "rfd_1")).toBe("0.00");
-    const recorded = record(requested.state, "rfd_1");
-    expect(recorded.events[0]!.data).not.toHaveProperty("balanceCreditRefundAmount");
-    expect(recorded.state.balanceCreditRefundedAmount).toBe("0.00");
+  it("refunds what the processor charged first and the rest to wallet balance", () => {
+    let state = capturedPayment("50.00", "20.00");
+
+    const first = request(state, "rfd_1", "10.00");
+    expect(first.events[0]!.data).not.toHaveProperty("balanceCreditRefundAmount");
+    expect(walletPart(first.state, "rfd_1")).toBe("0.00");
+    const firstRecorded = record(first.state, "rfd_1");
+    expect(firstRecorded.events[0]!.data).not.toHaveProperty("balanceCreditRefundAmount");
+    state = firstRecorded.state;
+
+    const second = request(state, "rfd_2", "25.00");
+    expect(second.events[0]!.data).toMatchObject({ amount: "25.00", balanceCreditRefundAmount: "5.00" });
+    const secondRecorded = record(second.state, "rfd_2");
+    expect(secondRecorded.events[0]!.data).toMatchObject({
+      amount: "25.00",
+      refundedAmount: "35.00",
+      balanceCreditRefundAmount: "5.00",
+    });
+    state = secondRecorded.state;
+    expect(state.balanceCreditRefundedAmount).toBe("5.00");
+
+    const third = request(state, "rfd_3", "15.00");
+    expect(third.events[0]!.data).toMatchObject({ balanceCreditRefundAmount: "15.00" });
+    state = record(third.state, "rfd_3").state;
+    expect(state.status).toBe("refunded");
+    expect(state.refundedAmount).toBe("50.00");
+    expect(state.balanceCreditRefundedAmount).toBe("20.00");
+  });
+
+  it("sends a refund of a payment made only from wallet balance wholly back to it", () => {
+    const requested = request(capturedPayment("12.00", "12.00"), "rfd_1", "12.00");
+    expect(requested.events[0]!.data).toMatchObject({ balanceCreditRefundAmount: "12.00" });
+    expect(record(requested.state, "rfd_1").state.balanceCreditRefundedAmount).toBe("12.00");
+  });
+
+  it("counts open requests so two refunds never plan to take the same processor money", () => {
+    const first = request(capturedPayment("50.00", "20.00"), "rfd_1", "20.00");
+    const second = request(first.state, "rfd_2", "20.00");
+    expect(walletPart(second.state, "rfd_1")).toBe("0.00");
+    expect(walletPart(second.state, "rfd_2")).toBe("10.00");
+    // Completing them in the other order keeps each one's own split.
+    const recorded = record(record(second.state, "rfd_2").state, "rfd_1").state;
+    expect(recorded.refundedAmount).toBe("40.00");
+    expect(recorded.balanceCreditRefundedAmount).toBe("10.00");
+  });
+
+  it("keeps the split a request was first given when the request is repeated", () => {
+    const first = request(capturedPayment("50.00", "20.00"), "rfd_1", "45.00");
+    expect(walletPart(first.state, "rfd_1")).toBe("15.00");
+    const repeated = request(first.state, "rfd_1", "45.00");
+    expect(repeated.events).toEqual([]);
+    expect(walletPart(repeated.state, "rfd_1")).toBe("15.00");
+  });
+
+  it("refuses, with its own message, a request that would return more wallet balance than is left", () => {
+    // A payment whose recorded parts do not add up to its amount: 30.00 charged and 10.00 applied of 50.00.
+    const captured = capturedPayment("50.00", "10.00", "30.00");
+    const message =
+      "Refund would return more wallet balance than the payment has left to return; operator review required.";
+    expect(() => request(captured, "rfd_1", "50.00")).toThrow(message);
+    const all = request(captured, "rfd_1", "40.00").state;
+    expect(walletPart(all, "rfd_1")).toBe("10.00");
+    // What an open request plans to return is no longer left for another.
+    expect(() => request(all, "rfd_2", "5.00")).toThrow(message);
   });
 
   it("reads the wallet part a request names and records it when the refund completes", () => {
@@ -122,7 +176,7 @@ describe("refunds of a payment that used wallet balance", () => {
     expect(recorded.balanceCreditRefundedAmount).toBe("10.00");
   });
 
-  it("gives a request recorded without a wallet part none on replay", () => {
+  it("gives a request recorded without a wallet part none on replay, and plans later requests around it", () => {
     const replayed = evolvePayment(capturedPayment("50.00", "20.00"), {
       type: "payments.payment-refund-requested",
       data: {
@@ -134,6 +188,10 @@ describe("refunds of a payment that used wallet balance", () => {
       },
     });
     expect(walletPart(replayed, "rfd_old")).toBe("0.00");
+    // The old request still plans to take 45.00 from the processor, so a new one takes none of it.
+    const planned = request(replayed, "rfd_new", "5.00").state;
+    expect(walletPart(planned, "rfd_new")).toBe("5.00");
+    expect(walletPart(planned, "rfd_old")).toBe("0.00");
   });
 
   it("treats a refund recorded without a wallet part as returned by the processor", () => {
@@ -141,6 +199,7 @@ describe("refunds of a payment that used wallet balance", () => {
     const refunded = record(request(state, "rfd_1", "30.00").state, "rfd_1").state;
     expect(refunded.balanceCreditRefundedAmount).toBe("0.00");
     expect(refunded.refundedAmount).toBe("30.00");
+    expect(walletPart(request(refunded, "rfd_2", "20.00").state, "rfd_2")).toBe("20.00");
   });
 
   it("records a repeated completion once", () => {
@@ -213,7 +272,7 @@ describe("refunds of a payment that used wallet balance", () => {
     expect(recorded.state.balanceCreditRefundedAmount).toBe("0.00");
   });
 
-  it("conserves money over any sequence of refunds whose requests name wallet parts", () => {
+  it("conserves money over any sequence of refunds it plans", () => {
     let seed = 20260403;
     const next = (bound: number) => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
@@ -236,12 +295,13 @@ describe("refunds of a payment that used wallet balance", () => {
           refunds += 1;
           const refundId = `rfd_${run}_${refunds}`;
           const cents = next(4) === 0 ? left : BigInt(1 + next(Number(left)));
-          // The part a later release names: what the processor has left goes first, the rest is wallet.
+          // What the processor has left goes first, the rest is wallet balance.
           const processorLeft = amountCents - walletCents - processorRefunded - processorPlanned;
           const wallet = cents > processorLeft ? cents - processorLeft : 0n;
           walletPlanned += wallet;
           processorPlanned += cents - wallet;
-          state = requestWithWalletPart(state, refundId, centsToMoneyAmount(cents), centsToMoneyAmount(wallet));
+          state = request(state, refundId, centsToMoneyAmount(cents)).state;
+          expect(walletPart(state, refundId)).toBe(centsToMoneyAmount(wallet));
           open.push(refundId);
           continue;
         }

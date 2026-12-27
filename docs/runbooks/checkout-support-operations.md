@@ -293,7 +293,15 @@ open. Resume the recorded refund instead (step 4).
    text is not recorded.
 3. Payments keeps the recorded amount reserved on the payment while the refund
    is parked, so later refunds for the same order cannot exceed what the buyer
-   paid.
+   paid. When the payment also used wallet balance, the processor is asked only
+   for what it charged and the rest goes back to that balance
+   (`balanceCreditRefundAmount` on `payments.payment-refund-requested`).
+   `requested_amount` shows both parts together, and the processor holds only
+   its own. The wallet part is credited when the processor's part completes, so
+   a parked refund holds both. Do not credit it with a Wallet Adjustment:
+   finishing the refund would credit it a second time. A refund with no
+   processor part has no provider operation, never waits here and is complete
+   as soon as it is recorded.
 4. To finish a parked refund, an operator holding `support.remedies.retry`
    calls `POST /api/marketplace/admin/refunds/<rfd_ id>/resume` with a JSON
    body `{"reason": "<why it is being resumed>"}` of at most 500 characters.
