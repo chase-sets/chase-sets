@@ -316,6 +316,7 @@ describeDb("Production Catalog completion facts from the database (db)", () => {
           attemptedWrites.push(object.key);
           throw new Error("Synthetic asset storage write refused.");
         },
+        getObject: async () => null,
       },
     }).sourceObservations;
     await runtime.commandHandler({

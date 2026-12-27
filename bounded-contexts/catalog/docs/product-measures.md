@@ -17,13 +17,14 @@ The profile produces a `Resolved Product Measure` for each matching Product. Dow
 
 ## Publishing Resolved Product Measures
 
-Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published and when a Category is assigned to or removed from it. Nothing else triggers it: a Blueprint cannot change once it is active, and a profile change does not republish existing Catalog Items. To apply changed profiles to them, raise the reaction's `subscriptionVersion`: the reaction then reads every event again and appends only where the measures differ.
+Catalog publishes one Product Measure Publication per Catalog Item: the Resolved Product Measure of every Product a profile matches. The `catalog-product-measure-resolution` reaction publishes it when a Catalog Item is published, when a Category is assigned to or removed from it, and when one of its Field values is set or cleared. Nothing else triggers it: a Blueprint cannot change once it is active, and a profile change does not republish existing Catalog Items. To apply changed profiles to them, raise the reaction's `subscriptionVersion`: the reaction then reads every event again and appends only where the measures differ.
 
 - Only an active Catalog Item with a Blueprint is resolved. An event for a draft, archived or removed item is handled without a publication.
-- An active item that no profile matches gets one publication with no Products. A Category change that leaves no match replaces the previous set with an empty one.
+- An active item that no profile matches gets one publication with no Products. A Category or Field value change that leaves no match replaces the previous set with an empty one.
 - Equal measures are not published again: a publication is appended only when the resolved set differs from the latest complete one.
 - The reaction retries an event until the Catalog Item projection has applied it, the item's Blueprint is projected and no longer draft, and at least one profile exists. While it waits, the event shows as a `transient` failure and as lag on the `catalog-product-measure-resolution` checkpoint, and later events wait behind it.
-- Its first run starts from the first Catalog event, so it also publishes for the Catalog Items that were published before the reaction existed.
+- Its first run starts from the first Catalog event, so it also publishes for the Catalog Items that were published before the reaction existed. Events it passed before a release taught it to read them are not read again: to apply a Field value that was changed earlier, save the same value again, or set and clear one that was cleared.
+- A Catalog Item the reaction cannot resolve or publish, for example one whose publication history is invalid, has its stream blocked at its next published, Category or Field value event. Its later events are deferred until the cause is repaired and the stream is retried; other items keep publishing. A stored publication that does not hold together is not such a case: the reaction publishes over it.
 
 ## Missing Measures
 

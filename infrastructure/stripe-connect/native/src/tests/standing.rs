@@ -1,19 +1,55 @@
-//! What a payment intent, a Checkout Session and a charge say of a payment.
+//! What a payment intent, a Checkout Session, a charge and a saved method say.
 use super::*;
 
-#[tokio::test]
-async fn a_payment_says_why_it_failed() {
-    let message = "Your card was declined.";
-    let error = json!({ "type": "card_error", "code": "card_declined", "message": message });
-    let refused = json!({ "status": "requires_payment_method", "last_payment_error": error });
-    let ask = async |s: &Stripe| s.standing("pi_1").await;
-    let (payment, _) = asking(&[ok(intent(refused))], ask).await;
-    let payment = payment.unwrap().unwrap();
-    assert_eq!(payment.failure_code.as_deref(), Some("card_declined"));
-    assert_eq!(payment.failure_message.as_deref(), Some(message));
+pub(super) fn hidden(text: &str) -> Option<Hidden> {
+    Some(Hidden(text.to_owned()))
 }
 
-fn session(more: Value) -> Value {
+#[tokio::test]
+async fn a_payment_says_how_its_buyer_goes_on_and_why_it_failed() {
+    let read = async |more: Value| {
+        let ask = async |s: &Stripe| s.standing("pi_1").await;
+        let (payment, _) = asking(&[ok(intent(more))], ask).await;
+        payment.unwrap().unwrap()
+    };
+    let next = |url: &str| {
+        json!({
+            "status": "requires_action",
+            "client_secret": " pi_1_secret ",
+            "next_action": { "redirect_to_url": { "url": url } },
+        })
+    };
+    let secure = read(next("HTTPS://bank.example.test/3ds")).await;
+    assert_eq!(secure.redirect_url, hidden("HTTPS://bank.example.test/3ds"));
+    assert_eq!(secure.client_secret, hidden("pi_1_secret"));
+    let shown = format!("{secure:?}");
+    assert!(!shown.contains("pi_1_secret") && !shown.contains("bank.example.test"));
+    let plain = read(next("http://bank.example.test/3ds")).await;
+    assert_eq!(plain.redirect_url, None);
+
+    let refused = |kind: &str, status: &str| {
+        let message = "Your card was declined.";
+        let error = json!({ "type": kind, "code": "card_declined", "message": message });
+        json!({ "status": status, "last_payment_error": error })
+    };
+    let declined = read(refused("card_error", "requires_payment_method")).await;
+    assert!(declined.declined);
+    assert_eq!(declined.failure_code.as_deref(), Some("card_declined"));
+    let message = declined.failure_message.as_deref();
+    assert_eq!(message, Some("Your card was declined."));
+    for (kind, status) in [
+        ("api_error", "requires_payment_method"),
+        ("card_error", "requires_action"),
+        ("card_error", "succeeded"),
+    ] {
+        assert!(
+            !read(refused(kind, status)).await.declined,
+            "{kind} {status}"
+        );
+    }
+}
+
+pub(super) fn session(more: Value) -> Value {
     let mut session = json!({
         "id": "cs_test_1",
         "object": "checkout.session",
@@ -21,6 +57,9 @@ fn session(more: Value) -> Value {
         "payment_status": "unpaid",
         "amount_total": 2640,
         "currency": "usd",
+        "client_reference_id": "pay_1",
+        "client_secret": "cs_test_1_secret",
+        "url": null,
         "payment_intent": null,
         "metadata": { "payment_id": "pay_1" },
     });
@@ -287,4 +326,75 @@ async fn a_payment_is_ended_without_a_key_or_a_body() {
         let close = async |s: &Stripe| s.close(&over).await;
         assert_eq!(asking(&[], close).await.0, Err(Error::Unreadable));
     }
+}
+
+#[tokio::test]
+async fn a_session_is_found_among_those_of_its_time() {
+    let ask = async |s: &Stripe| s.session_for("pay_1", 1_000, 2_500).await;
+    let page = |sessions: &[Value], more: bool| ok(json!({ "data": sessions, "has_more": more }));
+    let other = |id: &str| {
+        let kept = json!({ "payment_id": "pay_2" });
+        session(json!({ "id": id, "client_reference_id": "pay_2", "metadata": kept }))
+    };
+    let pages = [
+        page(&[other("cs_test_7"), other("cs_test_8")], true),
+        page(&[session(json!({}))], false),
+    ];
+    let (found, requests) = asking(&pages, ask).await;
+    let found = found.unwrap().unwrap();
+    assert_eq!(found.reference, "cs_test_1");
+    assert_eq!(found.outcome, Outcome::Pending);
+    assert_eq!(found.client_secret, hidden("cs_test_1_secret"));
+    let list = "GET /v1/checkout/sessions?created%5Bgte%5D=1000&created%5Blte%5D=2500&limit=100";
+    assert_eq!(parts(&requests[0]), (list, None, ""));
+    let next = format!("{list}&starting_after=cs_test_8");
+    assert_eq!(parts(&requests[1]), (&*next, None, ""));
+
+    let none = [page(&[other("cs_test_7")], false)];
+    assert_eq!(asking(&none, ask).await.0, Ok(None));
+    let again = session(json!({ "id": "cs_test_3", "metadata": {} }));
+    for unclear in [
+        page(&[session(json!({})), again], false),
+        page(&[session(json!({ "id": "4" }))], false),
+        page(&[], true),
+        ok(json!({ "data": [] })),
+    ] {
+        let found = asking(&[unclear], ask).await.0;
+        assert_eq!(found, Err(Error::Unreadable));
+    }
+    let of = async |s: &Stripe| s.intent_of("cs_test_1").await;
+    let known = || Ok(Some("pi_1".to_owned()));
+    for (body, read) in [
+        (json!({}), Ok(None)),
+        (json!({ "payment_intent": "pi_1" }), known()),
+        (json!({ "payment_intent": { "id": "pi_1" } }), known()),
+        (json!({ "id": "cs_test_2" }), Err(Error::Unreadable)),
+    ] {
+        assert_eq!(asking(&[ok(session(body))], of).await.0, read);
+    }
+}
+
+#[tokio::test]
+async fn a_payment_method_is_taken_from_its_customer_as_the_incumbent_does_it() {
+    let method = |customer: Value| ok(json!({ "id": "pm_1", "customer": customer }));
+    let key = "payments:revoked-grant-detach:pm_1";
+    let ask = async |s: &Stripe| s.attached("pm_1").await;
+    let detach = async |s: &Stripe| s.detach("pm_1", key).await;
+    for (customer, attached) in [
+        (json!("cus_1"), true),
+        (json!({ "id": "cus_1" }), true),
+        (json!(null), false),
+        (json!(""), false),
+    ] {
+        let (read, requests) = asking(&[method(customer.clone())], ask).await;
+        assert_eq!(read, Ok(attached));
+        let get = ("GET /v1/payment_methods/pm_1", None, "");
+        assert_eq!(parts(&requests[0]), get);
+        let (left, requests) = asking(&[method(customer)], detach).await;
+        assert_eq!(left, Ok(attached));
+        let post = ("POST /v1/payment_methods/pm_1/detach", Some(key), "");
+        assert_eq!(parts(&requests[0]), post);
+    }
+    let nameless = [ok(json!({ "customer": null }))];
+    assert_eq!(asking(&nameless, ask).await.0, Err(Error::Unreadable));
 }

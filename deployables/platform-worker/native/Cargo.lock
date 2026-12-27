@@ -2639,8 +2639,10 @@ name = "chase-sets-payments-payment-outcome-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-stripe",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
 ]
 
@@ -2951,6 +2953,7 @@ dependencies = [
  "chase-sets-payments-fraud-alert-runner",
  "chase-sets-payments-order-input-runner",
  "chase-sets-payments-payment-email-runner",
+ "chase-sets-payments-payment-outcome-runner",
  "chase-sets-payments-payment-runner",
  "chase-sets-payments-refund-email-runner",
  "chase-sets-payments-refund-runner",

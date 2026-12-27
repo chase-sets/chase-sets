@@ -146,7 +146,8 @@ borders; a page may still give one column its own width.
 ## Imagery And Claims
 
 - Marketplace product imagery comes from promoted Catalog Product Asset Sets on the configured
-  first-party asset origin. Render the source unchanged with `object-fit: contain`.
+  first-party asset origin. Render the source unchanged with `object-fit: contain`. A card's corners,
+  as round as the real card's, are in the picture itself, so no page adds a radius to it.
 - An item offered beside others is one tile everywhere: its picture on a plain stage, its title, what
   tells it apart, then its price. In Corten that is `ItemTile`, in an `ItemShelf` or an `ItemGrid`.
   The stage has one color for every item. A tint that changes from tile to tile says something about

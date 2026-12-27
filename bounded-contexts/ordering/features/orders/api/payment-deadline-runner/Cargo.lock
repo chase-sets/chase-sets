@@ -166,8 +166,10 @@ name = "chase-sets-payments-payment-outcome-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
  "chase-sets-stripe",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 
@@ -193,6 +195,19 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-settlement-fulfillment-source-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-postgres",
+ "url",
 ]
 
 [[package]]

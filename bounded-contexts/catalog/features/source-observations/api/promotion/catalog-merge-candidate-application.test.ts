@@ -812,11 +812,18 @@ describe("Catalog Item authority from each member's own reviewed provider unit (
   });
 });
 
+const onePixel = { create: { width: 1, height: 1, channels: 3, background: "#633399" } } as const;
+
 async function stubCatalogPictureIO() {
-  const putObject = vi.fn<CatalogAssetStorage["putObject"]>(async ({ key }) => ({
-    key,
-    publicUrl: `https://assets.example/${key}`,
-  }));
+  const stored = new Map<string, Uint8Array>();
+  const putObject = vi.fn<CatalogAssetStorage["putObject"]>(async ({ key, body }) => {
+    stored.set(key, body);
+    return { key, publicUrl: `https://assets.example/${key}` };
+  });
+  const getObject = vi.fn<CatalogAssetStorage["getObject"]>(async (key) => {
+    const body = stored.get(key);
+    return body ? { body } : null;
+  });
   const bytes = await sharp({
     create: { width: 12, height: 16, channels: 3, background: "#633399" },
   })
@@ -824,7 +831,7 @@ async function stubCatalogPictureIO() {
     .toBuffer();
   const fetcher = vi.fn(async () => new Response(new Uint8Array(bytes), { headers: { "content-type": "image/png" } }));
   vi.stubGlobal("fetch", fetcher);
-  return { fetcher, putObject };
+  return { fetcher, putObject, getObject };
 }
 
 describe("Lorcana ink color from item-producing members", () => {
@@ -1186,12 +1193,12 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         },
       },
     });
-    const { fetcher, putObject } = await stubCatalogPictureIO();
+    const { fetcher, putObject, getObject } = await stubCatalogPictureIO();
     const listProfileVersions = vi.fn(async (providerKey: string) =>
       [...new Set(members.map(({ version }) => version))].filter((entry) => entry.providerKey === providerKey),
     );
     const ports = {
-      deps: { eventStore, db, promotionTargetExclusion, assetStorage: { putObject } },
+      deps: { eventStore, db, promotionTargetExclusion, assetStorage: { putObject, getObject } },
       referenceData: {},
       profileVersions: { listProfileVersions },
       rolloutControlPolicy: { assertAllowed: vi.fn() },
@@ -1212,6 +1219,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       apply,
       fetcher,
       putObject,
+      getObject,
       readStream,
       guard,
       listProfileVersions,
@@ -1224,6 +1232,16 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
         rewritePlan((plan) => {
           delete plan.catalogMapping.blueprintKey;
         }),
+      /** The plan and Item as promotion wrote them before Catalog cut a card's corners. */
+      forgetCardShape() {
+        const before = <T>(value: T): T =>
+          JSON.parse(JSON.stringify(value).replaceAll("-card-shape-v1-", "-trim-alpha-v1-")) as T;
+        rewritePlan((plan) => Object.assign(plan, before(plan)));
+        const earlier = before(itemEvents);
+        itemEvents = [];
+        item = initialCatalogItemState;
+        recordItem(earlier);
+      },
       /** The plan and Item as promotion wrote them before it recorded a card's variant. */
       forgetCardVariant() {
         rewritePlan((plan) => {
@@ -1874,6 +1892,196 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     });
   });
 
+  describe("a card picture made before Catalog cut a card's corners", () => {
+    const tcgdex = catalogProviderIntegrationProfileVersions.find(({ providerKey }) => providerKey === "tcgdex")!;
+    const cards = {
+      Pokemon() {
+        const card = member("tcgdex", "pokemon-card", "", { imageBaseUrl: "https://assets.tcgdex.net/en/neo/neo3/20" });
+        const profile = { ...card.version.profile, connector: tcgdex.profile.connector };
+        return { ...card, version: { ...card.version, profile } };
+      },
+      Lorcana: () => member("lorcanajson", "lorcana-card-print", "https://images.lorcanajson.org/synthetic.webp"),
+      Magic: () => member("scryfall", "magic-card-print"),
+      "One Piece": () => member("scrydex", "one-piece-card-print"),
+      "Yu-Gi-Oh!"() {
+        const card = registeredYugiohMember("ygoprodeck", "yugioh-card-print-reference-data", ygoprodeckCardPrint);
+        const normalized = { ...card.observation.normalized, imageUrls: [imageUrls.ygoprodeck!] };
+        return { ...card, observation: { ...card.observation, normalized } as CatalogProviderSourceObservationInput };
+      },
+    };
+    async function arrangeUncut(card = cards.Magic()) {
+      const { name, cardNumber } = card.observation.normalized as { name: string; cardNumber: string };
+      const fixture = await arrange([card], null, undefined, {
+        proposedCatalogItemFacts: { name, collectorNumber: cardNumber },
+      });
+      const scan = sharp({ create: { width: 63, height: 88, channels: 3, background: "#f4c700" } });
+      const body = new Uint8Array(await scan.webp().toBuffer());
+      fixture.fetcher.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "image/webp" } }));
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      fixture.forgetCardShape();
+      expect(fixture.item().productAssetSets).toHaveLength(1);
+      fixture.fetcher.mockClear();
+      fixture.putObject.mockClear();
+      return fixture;
+    }
+    const versions = (item: CatalogItemState) => [
+      ...new Set(
+        item.productAssetSets.flatMap(({ variants }) =>
+          variants.map(({ storageKey }) => /-(card-shape|trim-alpha)-v1-/.exec(storageKey)?.[1]),
+        ),
+      ),
+    ];
+    const expectUntouched = async (fixture: Awaited<ReturnType<typeof arrange>>) => {
+      const before = fixture.itemEvents();
+      await expect(fixture.apply("job_synthetic_corners")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.itemEvents()).toEqual(before);
+      expect(fixture.putObject).not.toHaveBeenCalled();
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    };
+
+    it.each([
+      ["Pokemon", false],
+      ["Lorcana", false],
+      ["Magic", true],
+      ["One Piece", true],
+      ["Yu-Gi-Oh!", true],
+    ] as const)("is made again once from the Item's own stored source (%s)", async (game, hasAddress) => {
+      const fixture = await arrangeUncut(cards[game]());
+      const plan = fixture.plan();
+      const [uncut] = fixture.item().productAssetSets;
+      const before = fixture.itemEvents().length;
+      expect(versions(fixture.item())).toEqual(["trim-alpha"]);
+      expect(fixture.item().imageUrls).toHaveLength(hasAddress ? 1 : 0);
+
+      const outcome = await fixture.apply("job_synthetic_corners");
+      expect(outcome).toMatchObject({ status: "promoted", planFingerprint: plan.planFingerprint });
+      expect(outcome).not.toHaveProperty("diagnosticCode");
+      expect(
+        fixture
+          .itemEvents()
+          .slice(before)
+          .map(({ type }) => type),
+      ).toEqual([
+        ...(hasAddress ? ["catalog.catalog-item.image-urls-set"] : []),
+        "catalog.catalog-item.product-asset-sets-set",
+      ]);
+      const [cut] = fixture.item().productAssetSets;
+      expect(versions(fixture.item())).toEqual(["card-shape"]);
+      expect({ ...cut, variants: [] }).toEqual({ ...uncut, variants: [] });
+      expect(fixture.item().imageUrls).toEqual(
+        hasAddress
+          ? [cut!.variants.find(({ role, density }) => role === "catalog-detail" && density === 1)!.publicUrl]
+          : [],
+      );
+      expect(fixture.plan()).toEqual(plan);
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+      expect(fixture.putObject).toHaveBeenCalledTimes(cut!.variants.length);
+
+      fixture.putObject.mockClear();
+      await expectUntouched(fixture);
+    });
+
+    it("stays removed when it was taken down, before or while its sizes were being made", async () => {
+      const removal = (item: CatalogItemState) =>
+        decideCatalogItem(item, { type: "SetCatalogItemProductAssetSets", productAssetSets: [] });
+      const removed = await arrangeUncut();
+      removed.recordItem(removal(removed.item()));
+      await expectUntouched(removed);
+
+      const during = await arrangeUncut();
+      const read = during.getObject.getMockImplementation()!;
+      during.getObject.mockImplementation(async (key) => {
+        during.recordItem(removal(during.item()));
+        return read(key);
+      });
+      await expect(during.apply("job_synthetic_corners")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(during.item().productAssetSets).toEqual([]);
+    });
+
+    it("is left alone when its Item is removed, before or while its sizes were being made", async () => {
+      const remove = (item: CatalogItemState) => decideCatalogItem(item, { type: "RemoveDraftCatalogItem" });
+      const removed = await arrangeUncut();
+      removed.recordItem(remove(removed.item()));
+      await expectUntouched(removed);
+
+      const during = await arrangeUncut();
+      const uncut = during.item().productAssetSets;
+      const read = during.getObject.getMockImplementation()!;
+      during.getObject.mockImplementation(async (key) => {
+        during.recordItem(remove(during.item()));
+        return read(key);
+      });
+      await expect(during.apply("job_synthetic_corners")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(during.item()).toMatchObject({ status: "removed", productAssetSets: uncut });
+    });
+
+    it("is left alone beside another picture, and so is a picture Catalog did not make this way", async () => {
+      const several = await arrangeUncut();
+      const [uncut] = several.item().productAssetSets;
+      several.recordItem(
+        decideCatalogItem(several.item(), {
+          type: "SetCatalogItemProductAssetSets",
+          productAssetSets: [uncut!, { ...uncut!, sourceHash: "synthetic-other" }],
+        }),
+      );
+      await expectUntouched(several);
+
+      const chosen = await arrangeUncut();
+      chosen.recordItem(
+        decideCatalogItem(chosen.item(), {
+          type: "SetCatalogItemProductAssetSets",
+          productAssetSets: [
+            {
+              ...uncut!,
+              variants: uncut!.variants.map((variant) => ({ ...variant, storageKey: `operator/${variant.role}.webp` })),
+            },
+          ],
+        }),
+      );
+      await expectUntouched(chosen);
+    });
+
+    it("keeps an address an operator gave the Item", async () => {
+      const fixture = await arrangeUncut();
+      const chosen = ["https://assets.example/operator.webp"];
+      fixture.recordItem(decideCatalogItem(fixture.item(), { type: "SetCatalogItemImageUrls", imageUrls: chosen }));
+      await expect(fixture.apply("job_synthetic_corners")).resolves.toMatchObject({ status: "promoted" });
+      expect(versions(fixture.item())).toEqual(["card-shape"]);
+      expect(fixture.item().imageUrls).toEqual(chosen);
+    });
+
+    it("does not change a sealed product's picture", async () => {
+      const fixture = await arrangeUncut(member("scrydex", "one-piece-sealed-product"));
+      await expectUntouched(fixture);
+      expect(versions(fixture.item())).toEqual(["trim-alpha"]);
+    });
+
+    it.each([
+      ["is missing", async () => null],
+      ["is not the one it was made from", async () => ({ body: await sharp(onePixel).webp().toBuffer() })],
+      ["cannot be read", () => Promise.reject(new Error("synthetic storage failure"))],
+    ])("is kept and reported when its stored source %s", async (_case, stored) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrangeUncut();
+      const before = fixture.itemEvents();
+      fixture.getObject.mockImplementation(stored);
+      await expect(fixture.apply("job_synthetic_corners")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+        diagnosticCode: "asset-processing-failed",
+      });
+      expect(fixture.itemEvents()).toEqual(before);
+      expect(fixture.putObject).not.toHaveBeenCalled();
+      expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+        {
+          operation: "catalog.promotion-picture.failed",
+          catalogItemId: fixture.item().id,
+          providerKey: "scryfall",
+          errorName: "Error",
+        },
+      ]);
+    });
+  });
+
   // Items promoted before card backs were part of promotion hold a complete plan without one.
   // Such a plan does not record its Blueprint key either.
   async function arrangeAppliedWithoutCardBack(...members: ReturnType<typeof member>[]) {
@@ -2443,8 +2651,8 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
     ]);
     expect(snapshot.membership.map((member) => member.providerKey)).toEqual(["mtgjson", "scryfall"]);
     const target = catalogMergeCandidateTargetId(candidateId);
-    const { fetcher, putObject } = await stubCatalogPictureIO();
-    const applyWithPicture = (jobId?: string) => apply(candidateId, jobId, { putObject });
+    const { fetcher, putObject, getObject } = await stubCatalogPictureIO();
+    const applyWithPicture = (jobId?: string) => apply(candidateId, jobId, { putObject, getObject });
 
     const result = await applyWithPicture();
 

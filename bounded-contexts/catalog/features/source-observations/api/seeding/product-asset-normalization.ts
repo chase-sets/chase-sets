@@ -5,18 +5,39 @@ import {
   ProviderSendStoppedError,
 } from "../providers/provider-send-admission";
 import { createHash } from "node:crypto";
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
 import {
   PRODUCT_ASSET_VARIANT_SPECS,
   type ProductAssetSet,
   type ProductAssetVariant,
 } from "../../../../support/runtime-support/product-assets";
-import type { CatalogAssetStorage } from "./asset-storage";
+import type { CatalogAssetStorage, CatalogAssetWriter } from "./asset-storage";
 import type { SourceObservationNormalized } from "../../domain/domain";
 import { readBoundedHttpObject } from "../providers/bounded-http-object";
 
 const ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
-const DISPLAY_NORMALIZATION_VERSION = "trim-alpha-v1";
+
+/**
+ * How round a real card's corners are, as a share of its width in millimeters. Pokemon, One Piece,
+ * Magic and Lorcana are measured on provider pictures that come with their corners cut. Yu-Gi-Oh!
+ * has none, so its much smaller corner is estimated from scans of real cards, at 1 to 2 mm.
+ */
+const CARD_CORNER_RADII = {
+  "pokemon-card": 3.1 / 63,
+  "one-piece-card-print": 3.1 / 63,
+  "magic-card-print": 2.7 / 63,
+  "lorcana-card-print": 2.7 / 63,
+  "yugioh-card-print": 1.5 / 59,
+} satisfies Partial<Record<SourceObservationNormalized["kind"], number>>;
+
+/** What a picture shows: one card, whose outline is known, or anything else, which keeps the outline it came with. */
+export type ProductAssetShape = keyof typeof CARD_CORNER_RADII | "as-pictured";
+
+const TRIM_VERSION = "trim-alpha-v1";
+const CARD_SHAPE_VERSION = "card-shape-v1";
+/** Short side over long side. Cards are 63 x 88 mm or 59 x 86 mm, and scans differ a little. */
+const CARD_PROPORTIONS = { min: 0.66, max: 0.77 };
+const TRIM_THRESHOLD = 8;
 
 const LORCANA_APPROVED_IMAGE_PROVIDER_PRECEDENCE = ["lorcanajson", "scrydex", "lorcast", "tcgplayer"] as const;
 const PROMOTION_IMAGE_PROVIDERS = {
@@ -73,7 +94,7 @@ export type LorcanaImageEvidenceResult = Readonly<{
 
 export type CatalogImageProcessor = Readonly<{
   metadata(body: Uint8Array): Promise<{ width: number; height: number }>;
-  normalizeDisplaySource(body: Uint8Array): Promise<Uint8Array>;
+  normalizeDisplaySource(body: Uint8Array, shape: ProductAssetShape): Promise<Uint8Array>;
   resizeToWebp(input: {
     body: Uint8Array;
     width: number;
@@ -83,17 +104,19 @@ export type CatalogImageProcessor = Readonly<{
 
 export type NormalizeProductAssetInput = Readonly<{
   sourceBody: Uint8Array;
+  shape: ProductAssetShape;
   sourceContentType: string;
   sourceProviderKey?: string;
   sourceUrl?: string | null;
   storageBaseKey: string;
   generatedAt: string;
-  assetStorage: CatalogAssetStorage;
+  assetStorage: CatalogAssetWriter;
   imageProcessor?: CatalogImageProcessor;
   preparedSource?: PreparedProductAssetSource;
 }>;
 
 export type PreparedProductAssetSource = Readonly<{
+  shape: ProductAssetShape;
   sourceHash: string;
   displayHash: string;
   width: number;
@@ -106,12 +129,13 @@ export type PreparedProductAssetSource = Readonly<{
 }>;
 
 export type NormalizeLorcanaImageAssetInput = Readonly<{
+  shape: ProductAssetShape;
   providerKey: LorcanaImageEvidenceProviderKey | string;
   imageUrls: readonly string[] | null | undefined;
   observedAt: string;
   storageBaseKey: string;
   fetcher: typeof globalThis.fetch;
-  assetStorage: CatalogAssetStorage;
+  assetStorage: CatalogAssetWriter;
   imageProcessor?: CatalogImageProcessor;
 }>;
 
@@ -131,29 +155,38 @@ export async function assertDecodableProductAssetSource(body: Uint8Array): Promi
   }
 }
 
+export function productAssetShape(kind: SourceObservationNormalized["kind"]): ProductAssetShape {
+  return kind in CARD_CORNER_RADII ? (kind as ProductAssetShape) : "as-pictured";
+}
+
 export async function prepareProductAssetSource(
   sourceBody: Uint8Array,
+  shape: ProductAssetShape,
   imageProcessor: CatalogImageProcessor = sharpImageProcessor,
 ): Promise<PreparedProductAssetSource> {
   const sourceHash = hashBytes(sourceBody);
-  const displayBody = await imageProcessor.normalizeDisplaySource(sourceBody);
+  const displayBody = await imageProcessor.normalizeDisplaySource(sourceBody, shape);
   const displayHash = hashBytes(displayBody);
   const metadata = await imageProcessor.metadata(sourceBody);
   const variants: PreparedProductAssetSource["variants"][number][] = [];
   for (const spec of PRODUCT_ASSET_VARIANT_SPECS) {
     variants.push(await imageProcessor.resizeToWebp({ body: displayBody, width: spec.width, quality: spec.quality }));
   }
-  return { sourceHash, displayHash, ...metadata, variants };
+  return { shape, sourceHash, displayHash, ...metadata, variants };
 }
 
 export async function normalizeProductAssetSet(input: NormalizeProductAssetInput): Promise<ProductAssetSet> {
   const imageProcessor = input.imageProcessor ?? sharpImageProcessor;
   const sourceHash = hashBytes(input.sourceBody);
-  const prepared = input.preparedSource ?? (await prepareProductAssetSource(input.sourceBody, imageProcessor));
-  if (prepared.sourceHash !== sourceHash || prepared.variants.length !== PRODUCT_ASSET_VARIANT_SPECS.length) {
+  const prepared =
+    input.preparedSource ?? (await prepareProductAssetSource(input.sourceBody, input.shape, imageProcessor));
+  if (
+    prepared.sourceHash !== sourceHash ||
+    prepared.shape !== input.shape ||
+    prepared.variants.length !== PRODUCT_ASSET_VARIANT_SPECS.length
+  ) {
     throw new Error("Prepared product asset source does not match the source image.");
   }
-  const displayHash = prepared.displayHash;
   const source = await storeVariant({
     assetStorage: input.assetStorage,
     storageKey: `${input.storageBaseKey}/source-${sourceHash.slice(0, 12)}.webp`,
@@ -164,23 +197,7 @@ export async function normalizeProductAssetSet(input: NormalizeProductAssetInput
     density: null,
     generatedAt: input.generatedAt,
   });
-  const variants: ProductAssetVariant[] = [];
-
-  for (const [index, spec] of PRODUCT_ASSET_VARIANT_SPECS.entries()) {
-    const resized = prepared.variants[index];
-    variants.push(
-      await storeVariant({
-        assetStorage: input.assetStorage,
-        storageKey: `${input.storageBaseKey}/${spec.role}-${spec.width}w-${spec.density}x-${sourceHash.slice(0, 12)}-${DISPLAY_NORMALIZATION_VERSION}-${displayHash.slice(0, 12)}.webp`,
-        body: resized.body,
-        width: resized.width,
-        height: resized.height,
-        role: spec.role,
-        density: spec.density,
-        generatedAt: input.generatedAt,
-      }),
-    );
-  }
+  const variants = await storeDisplayVariants(prepared, input);
 
   return {
     kind: "product-image",
@@ -197,6 +214,58 @@ export async function normalizeProductAssetSet(input: NormalizeProductAssetInput
     source,
     variants,
   };
+}
+
+async function storeDisplayVariants(
+  prepared: PreparedProductAssetSource,
+  input: Pick<NormalizeProductAssetInput, "assetStorage" | "storageBaseKey" | "generatedAt">,
+): Promise<ProductAssetVariant[]> {
+  const { shape, sourceHash, displayHash } = prepared;
+  const variants: ProductAssetVariant[] = [];
+  for (const [index, spec] of PRODUCT_ASSET_VARIANT_SPECS.entries()) {
+    const resized = prepared.variants[index];
+    variants.push(
+      await storeVariant({
+        assetStorage: input.assetStorage,
+        storageKey: `${input.storageBaseKey}/${spec.role}-${spec.width}w-${spec.density}x-${sourceHash.slice(0, 12)}-${shape === "as-pictured" ? TRIM_VERSION : CARD_SHAPE_VERSION}-${displayHash.slice(0, 12)}.webp`,
+        body: resized.body,
+        width: resized.width,
+        height: resized.height,
+        role: spec.role,
+        density: spec.density,
+        generatedAt: input.generatedAt,
+      }),
+    );
+  }
+  return variants;
+}
+
+/** True for a card's picture whose sizes Catalog made before it cut a card's corners. */
+export function predatesCardShape({ sourceHash, variants }: ProductAssetSet): boolean {
+  const madeBefore = `-${sourceHash.slice(0, 12)}-${TRIM_VERSION}-`;
+  return variants.length > 0 && variants.every(({ storageKey }) => storageKey.includes(madeBefore));
+}
+
+/** Makes a picture's sizes again from its own stored source, which stays as it is with its provenance. */
+export async function remakeProductAssetVariants(input: {
+  current: ProductAssetSet;
+  shape: ProductAssetShape;
+  generatedAt: string;
+  assetStorage: CatalogAssetStorage;
+}): Promise<ProductAssetSet> {
+  const { storageKey } = input.current.source;
+  const stored = await input.assetStorage.getObject(storageKey);
+  if (!stored) throw new Error("Product asset source image is not in storage.");
+  const prepared = await prepareProductAssetSource(stored.body, input.shape);
+  if (prepared.sourceHash !== input.current.sourceHash) {
+    throw new Error("Stored product asset source does not match its source hash.");
+  }
+  const variants = await storeDisplayVariants(prepared, {
+    assetStorage: input.assetStorage,
+    storageBaseKey: storageKey.slice(0, storageKey.lastIndexOf("/")),
+    generatedAt: input.generatedAt,
+  });
+  return { ...input.current, variants };
 }
 
 export function extractApprovedLorcanaImageEvidence(input: LorcanaImageEvidenceCandidate): LorcanaImageEvidenceResult {
@@ -297,6 +366,7 @@ export async function normalizeLorcanaImageAsset(
     .toBuffer();
   return normalizeProductAssetSet({
     sourceBody: new Uint8Array(sourceBody),
+    shape: input.shape,
     sourceContentType: "image/webp",
     sourceProviderKey: evidence.providerKey,
     sourceUrl,
@@ -413,12 +483,13 @@ function safeImageUrls(providerKey: string, urls: readonly string[]): string[] {
 }
 
 export async function normalizePromotionImageAsset(input: {
+  shape: ProductAssetShape;
   providerKey: string;
   sourceUrl: string;
   observedAt: string;
   storageBaseKey: string;
   fetcher: typeof globalThis.fetch;
-  assetStorage: CatalogAssetStorage;
+  assetStorage: CatalogAssetWriter;
   findExisting: (sourceHash: string) => ProductAssetSet | null | Promise<ProductAssetSet | null>;
 }): Promise<ProductAssetSet> {
   const response = await readBoundedHttpObject({
@@ -438,6 +509,7 @@ export async function normalizePromotionImageAsset(input: {
     existing ??
     normalizeProductAssetSet({
       sourceBody,
+      shape: input.shape,
       sourceContentType: "image/webp",
       sourceProviderKey: input.providerKey,
       sourceUrl: input.sourceUrl,
@@ -449,7 +521,7 @@ export async function normalizePromotionImageAsset(input: {
 }
 
 async function storeVariant(input: {
-  assetStorage: CatalogAssetStorage;
+  assetStorage: CatalogAssetWriter;
   storageKey: string;
   body: Uint8Array;
   width: number;
@@ -490,12 +562,9 @@ export const sharpImageProcessor: CatalogImageProcessor = {
       height: metadata.height,
     };
   },
-  async normalizeDisplaySource(body) {
-    const { data } = await sharp(body)
-      .ensureAlpha()
-      .trim({
-        threshold: 8,
-      })
+  async normalizeDisplaySource(body, shape) {
+    const card = shape === "as-pictured" ? null : await cardPicture(body, CARD_CORNER_RADII[shape]);
+    const { data } = await (card ?? sharp(body).ensureAlpha().trim({ threshold: TRIM_THRESHOLD }))
       // Only an intermediate, never stored, so the encoder does not spend seconds making it smaller.
       .webp({ quality: 100, lossless: true, effort: 0 })
       .toBuffer({ resolveWithObject: true });
@@ -519,6 +588,46 @@ export const sharpImageProcessor: CatalogImageProcessor = {
     };
   },
 };
+
+/**
+ * The card with its corners cut, or null for a picture that is not the shape of a card.
+ *
+ * A border is part of the card, so only transparent padding is trimmed. Padding of a plain color is
+ * trimmed too when the picture is not card-shaped with it, such as a card on a square white ground.
+ */
+async function cardPicture(body: Uint8Array, cornerRadius: number): Promise<Sharp | null> {
+  const transparent = { r: 0, g: 0, b: 0, alpha: 0 };
+  // Decoded first: sharp trims before it adds an alpha channel, and would take a black border for transparency.
+  const decoded = await sharp(body).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: sourceWidth, height: sourceHeight, channels: sourceChannels } = decoded.info;
+  const raw = { width: sourceWidth, height: sourceHeight, channels: sourceChannels };
+  for (const trim of [{ background: transparent, threshold: TRIM_THRESHOLD }, { threshold: TRIM_THRESHOLD }]) {
+    const { data, info } = await sharp(decoded.data, { raw }).trim(trim).raw().toBuffer({ resolveWithObject: true });
+    const { width, height, channels } = info;
+    const proportions = Math.min(width, height) / Math.max(width, height);
+    if (proportions < CARD_PROPORTIONS.min || proportions > CARD_PROPORTIONS.max) continue;
+    cutCorners(data, width, height, channels, cornerRadius * Math.min(width, height));
+    return sharp(data, { raw: { width, height, channels } });
+  }
+  return null;
+}
+
+/** Only ever lowers a pixel's alpha, so corners a picture already has stay as they are. */
+function cutCorners(pixels: Buffer, width: number, height: number, channels: number, radius: number): void {
+  for (let y = 0; y < radius; y++) {
+    for (let x = 0; x < radius; x++) {
+      const distance = Math.hypot(radius - x - 0.5, radius - y - 0.5);
+      const alpha = Math.round(255 * Math.min(1, Math.max(0, radius - distance + 0.5)));
+      if (x + 0.5 > radius || y + 0.5 > radius || alpha === 255) continue;
+      for (const column of [x, width - 1 - x]) {
+        for (const row of [y, height - 1 - y]) {
+          const at = (row * width + column + 1) * channels - 1;
+          pixels[at] = Math.min(pixels[at]!, alpha);
+        }
+      }
+    }
+  }
+}
 
 function hashBytes(body: Uint8Array): string {
   return createHash("sha256").update(body).digest("hex");

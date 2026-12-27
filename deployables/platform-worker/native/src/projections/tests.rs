@@ -3180,6 +3180,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
+    use chase_sets_payments_payment_outcome_runner::postgres as payments;
     use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
@@ -3253,6 +3254,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 payment_deadlines::PaymentDeadlines::SCHEDULE.name,
                 "ordering.payment-deadline-sweep.run"
+            ),
+            (
+                payments::PaymentReconciliation::SCHEDULE.name,
+                "payments.reconciliation.run"
             ),
             (
                 wallet_fundings::WalletFundingReconciliation::SCHEDULE.name,

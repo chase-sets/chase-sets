@@ -2,7 +2,7 @@ use super::{refund::*, *};
 use chase_sets_payments_wallet_funding_runner::{
     QUOTED, REFUND_ATTENTION_RECORDED, REFUND_FAILED, REFUNDED,
 };
-use chase_sets_stripe::refunds::{Listed, Refund, Rejection, Status};
+use chase_sets_stripe::refunds::{Listed, Refund, Refusal, Rejection, Status};
 
 const QUOTED_AT: &str = "2026-12-23T12:00:00.000Z";
 /// A day after it was quoted, to the millisecond.
@@ -135,6 +135,7 @@ fn rejection() -> Rejection {
         message_code: None,
         decline_code: None,
         param: None,
+        refusal: Refusal::Final,
     }
 }
 

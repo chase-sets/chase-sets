@@ -3,11 +3,10 @@
 //! order before it cancels it.
 use super::{
     BUSY, Error, Fault, GARBLED, Handler, Held, Reach, Steps, Stripe, TIME_SPENT, UNAVAILABLE,
-    UNREACHABLE, now, payments::apply,
+    UNREACHABLE, creations::clock, now, payments::apply,
 };
 use crate::{Payment, Reason, Status, ms, reason::reason};
 use chase_sets_stripe::payments::{self, Outcome};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// `listPaymentIdsForOrderDeadline`, without the ended ones.
 pub(crate) const LIST: &str = "SELECT payment_id
@@ -297,8 +296,8 @@ async fn find_out(
             let record =
                 async |handler: &mut Handler<'_>| apply(handler, id, seen, &at).await.map(Ok);
             let recorded = reach.on(record).await;
-            if let Some(left) = doubt.keep(recorded)? {
-                match left {
+            if let Some(applied) = doubt.keep(recorded)? {
+                match applied.left {
                     None if unrecorded => return Ok(Some(BeforeDeadline::Captured)),
                     None => {}
                     Some(reason) => doubt.leave(reason),
@@ -325,9 +324,4 @@ async fn find_out(
         }
     }
     Ok(None)
-}
-
-fn clock() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(i64::MAX, |since| since.as_millis() as i64)
 }

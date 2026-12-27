@@ -1,9 +1,13 @@
-//! What `createStripePaymentProcessorGateway` asks Stripe about a payment, and how it has
-//! Stripe end one. Nothing is asked twice: what came of a request whose answer did not come
-//! is the caller's to look up.
-use super::{Error, Stripe};
+//! What `createStripePaymentProcessorGateway` asks Stripe about a payment and a saved
+//! payment method, and how it has Stripe end one. Nothing is asked twice: what came of a
+//! request whose answer did not come is the caller's to look up.
+use super::{Error, LIMIT, Stripe, creation::is_intent, refunds::request_id, whole};
 use reqwest::{RequestBuilder, Url, header::CONTENT_TYPE};
 use serde_json::Value;
+use std::{fmt, time::Instant};
+
+/// The most pages of a list that are read.
+const PAGES: usize = 10;
 
 /// How a payment stands (`ProcessorPaymentReconciliationResult`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +25,11 @@ pub struct Payment {
     /// Why its last attempt failed.
     pub failure_code: Option<String>,
     pub failure_message: Option<String>,
+    /// Where its buyer goes to complete it.
+    pub redirect_url: Option<Hidden>,
+    pub client_secret: Option<Hidden>,
+    /// Whether it is what `create` calls declined.
+    pub declined: bool,
     /// Asked for by `standing` and `standing_for` only, as is the next.
     pub liability: Option<Liability>,
     /// What of the money it collected is no longer there.
@@ -58,6 +67,16 @@ impl Kind {
             Self::Intent => "payment-intent",
             Self::Session => "checkout-session",
         }
+    }
+}
+
+/// Text that lets whoever holds it go on with a payment. It is never shown.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Hidden(pub String);
+
+impl fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("(hidden)")
     }
 }
 
@@ -153,6 +172,53 @@ impl Stripe {
         self.borne(Some(standing), intent).await
     }
 
+    /// The only Checkout Session created for `payment_id` from one time until another, in
+    /// seconds, both included. Unlike a search, a list shows what was just made. Two of them
+    /// are an error.
+    pub async fn session_for(
+        &self,
+        payment_id: &str,
+        from: i64,
+        until: i64,
+    ) -> Result<Option<Payment>, Error> {
+        let (from, until) = (from.to_string(), until.to_string());
+        let query = [("created[gte]", &*from), ("created[lte]", &*until)];
+        let (sessions, _) = self.list(&["checkout", "sessions"], &query).await?;
+        let own = |session: &&Value| {
+            session["client_reference_id"] == payment_id
+                || session["metadata"]["payment_id"] == payment_id
+        };
+        let mut own = sessions.iter().filter(own);
+        match (own.next(), own.next()) {
+            (None, _) => Ok(None),
+            (Some(session), None) => checkout(session, None)?.map(Some).ok_or(Error::Unreadable),
+            _ => Err(Error::Unreadable),
+        }
+    }
+
+    /// The payment intent of the Checkout Session `reference`, once it has one.
+    pub async fn intent_of(&self, reference: &str) -> Result<Option<String>, Error> {
+        let session = self.read(&["checkout", "sessions", reference]).await?;
+        if session_reference(&session) != Some(reference) {
+            return Err(Error::Unreadable);
+        }
+        Ok(intent_in(&session)?.map(str::to_owned))
+    }
+
+    /// Whether the payment method `reference` still belongs to a customer
+    /// (`retrieveSavedPaymentMethod`).
+    pub async fn attached(&self, reference: &str) -> Result<bool, Error> {
+        attached(&self.read(&["payment_methods", reference]).await?)
+    }
+
+    /// Takes the payment method `reference` from its customer
+    /// (`detachSavedPaymentMethod`). Whether it still belongs to one.
+    pub async fn detach(&self, reference: &str, idempotency_key: &str) -> Result<bool, Error> {
+        let detach = self.writing(&["payment_methods", reference, "detach"])?;
+        let detach = detach.header("Idempotency-Key", idempotency_key);
+        attached(&self.send(detach).await?)
+    }
+
     /// The payment intent `reference`, or the session of that name with its payment intent.
     /// None if Stripe answered with another session or with none.
     async fn both(&self, reference: &str) -> Result<Option<Both>, Error> {
@@ -213,6 +279,47 @@ impl Stripe {
         self.send(self.reading(path, &[])?).await
     }
 
+    /// All that a list has, and Stripe's id of the request for its last page. An error if it
+    /// cannot be read to its end.
+    pub(crate) async fn list(
+        &self,
+        path: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<(Vec<Value>, Option<String>), Error> {
+        let started = Instant::now();
+        let mut all: Vec<Value> = Vec::new();
+        let mut last: Option<String> = None;
+        for _ in 0..PAGES {
+            if started.elapsed() >= LIMIT {
+                return Err(Error::Unreachable);
+            }
+            let mut query = query.to_vec();
+            query.push(("limit", "100"));
+            query.extend(last.as_deref().map(|last| ("starting_after", last)));
+            let reply = self.ask(self.reading(path, &query)?).await?;
+            if !reply.status().is_success() {
+                return Err(Error::Refused(reply.status().as_u16()));
+            }
+            let evidence = request_id(reply.headers());
+            let mut page = whole(reply).await?;
+            let (Some(more), Value::Array(things)) =
+                (page["has_more"].as_bool(), page["data"].take())
+            else {
+                return Err(Error::Unreadable);
+            };
+            all.extend(things);
+            if !more {
+                return Ok((all, evidence));
+            }
+            let next = all.last().and_then(|thing| thing["id"].as_str());
+            if next.is_none() || next == last.as_deref() {
+                return Err(Error::Unreadable);
+            }
+            last = next.map(str::to_owned);
+        }
+        Err(Error::Unreadable)
+    }
+
     pub(crate) fn reading(
         &self,
         path: &[&str],
@@ -244,7 +351,7 @@ impl Stripe {
     }
 }
 
-const FORM: &str = "application/x-www-form-urlencoded";
+pub(crate) const FORM: &str = "application/x-www-form-urlencoded";
 
 /// What Stripe keeps for one payment: its payment intent, its Checkout Session or both.
 struct Both {
@@ -321,6 +428,11 @@ pub(crate) fn payment(intent: &Value) -> Result<Option<Payment>, Error> {
         Outcome::Captured => "amount_received",
         _ => "amount",
     };
+    let secure = |url: &&str| {
+        let scheme = url.get(..8);
+        scheme.is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+    };
+    let next = text(&intent["next_action"]["redirect_to_url"], "url")?.filter(secure);
     Ok(Some(Payment {
         kind: Kind::Intent,
         reference: reference.to_owned(),
@@ -331,6 +443,11 @@ pub(crate) fn payment(intent: &Value) -> Result<Option<Payment>, Error> {
         currency: text(intent, "currency")?.map(str::to_ascii_lowercase),
         failure_code: text(error, "code")?.map(str::to_owned),
         failure_message: text(error, "message")?.map(str::to_owned),
+        redirect_url: hidden(next),
+        client_secret: hidden(text(intent, "client_secret")?),
+        declined: outcome == Outcome::Failed
+            && error["type"] == "card_error"
+            && is_intent(reference),
         liability: None,
         returned: None,
     }))
@@ -338,7 +455,7 @@ pub(crate) fn payment(intent: &Value) -> Result<Option<Payment>, Error> {
 
 /// `mapCheckoutSessionReconciliationResult`, with the session's payment intent if it was
 /// asked for. None for anything but a Checkout Session.
-fn checkout(session: &Value, intent: Option<&Value>) -> Result<Option<Payment>, Error> {
+pub(crate) fn checkout(session: &Value, intent: Option<&Value>) -> Result<Option<Payment>, Error> {
     let Some(reference) = session_reference(session) else {
         return Ok(None);
     };
@@ -379,9 +496,16 @@ fn checkout(session: &Value, intent: Option<&Value>) -> Result<Option<Payment>, 
         currency,
         failure_code: known.and_then(|intent| intent.failure_code.clone()),
         failure_message: known.and_then(|intent| intent.failure_message.clone()),
+        redirect_url: hidden(text(session, "url")?),
+        client_secret: hidden(text(session, "client_secret")?),
+        declined: false,
         liability: None,
         returned: None,
     }))
+}
+
+fn hidden(text: Option<&str>) -> Option<Hidden> {
+    text.map(|text| Hidden(text.to_owned()))
 }
 
 /// `checkoutSessionReference`: `^cs_[A-Za-z0-9_]+$`.
@@ -447,6 +571,16 @@ fn returned(charge: &Value) -> Option<Returned> {
         let part = charge["amount_refunded"].as_i64().is_some_and(|of| of != 0);
         part.then_some(Returned::Some)
     }
+}
+
+/// Whether a payment method belongs to a customer.
+fn attached(method: &Value) -> Result<bool, Error> {
+    text(method, "id")?.ok_or(Error::Unreadable)?;
+    Ok(match &method["customer"] {
+        Value::Null => false,
+        Value::String(customer) => !customer.is_empty(),
+        _ => true,
+    })
 }
 
 /// `normalizeOptionalText`: a field's text without the space around it. None when it is

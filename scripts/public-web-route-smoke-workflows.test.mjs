@@ -710,6 +710,52 @@ describe("admin API retry", () => {
     );
   });
 
+  describe("when the platform admin belongs to more than one account", () => {
+    const signInPath = "/api/auth/password-sign-in";
+    const platformMembership = { accountId: "acc_platform", roleKey: "platform-admin", status: "active" };
+    const sellerMembership = { accountId: "acc_seller", roleKey: "owner", status: "active" };
+    const selectionRequired = (memberships) => ({
+      body: JSON.stringify({ type: "account-selection-required", selectionToken: "synthetic-selection", memberships }),
+    });
+
+    it("signs in to the platform-admin account", async () => {
+      const fixture = await startAdminRetryServer({
+        [signInPath]: (attempt) =>
+          attempt === 1 ? selectionRequired([sellerMembership, platformMembership]) : undefined,
+      });
+      const chosen = [];
+      fixture.server.prependListener("request", (request) => {
+        if (request.url !== signInPath) return;
+        let body = "";
+        request.on("data", (chunk) => (body += chunk));
+        request.on("end", () => chosen.push(JSON.parse(body).accountId));
+      });
+      const result = await runAdminRetrySmoke(fixture);
+      expect(result.code, result.stderr).toBe(0);
+      expect(chosen).toEqual([undefined, "acc_platform"]);
+      expect(fixture.requests.at(-1).authorization).toBe(`Bearer ${syntheticSessionToken}`);
+    });
+
+    it.each([
+      { count: 0, memberships: [sellerMembership] },
+      { count: 2, memberships: [platformMembership, { ...platformMembership, accountId: "acc_other" }] },
+    ])("fails without choosing when $count memberships are platform-admin", async ({ count, memberships }) => {
+      const fixture = await startAdminRetryServer({ [signInPath]: () => selectionRequired(memberships) });
+      const result = await runAdminRetrySmoke(fixture);
+      expectRetryCount(result, fixture, signInPath, 1, false);
+      expect(result.stderr).toContain(`${count} memberships are platform-admin, expected exactly 1.`);
+      expect(result.stderr).not.toContain("synthetic-selection");
+    });
+
+    it("fails when naming the account still starts no session", async () => {
+      const fixture = await startAdminRetryServer({ [signInPath]: () => selectionRequired([platformMembership]) });
+      const result = await runAdminRetrySmoke(fixture);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("admin sign-in did not return a session token.");
+      expect(fixture.requests.filter((request) => request.path === signInPath)).toHaveLength(2);
+    });
+  });
+
   it("asks for no signed-in read where production has no marketplace platform", async () => {
     const fixture = await startAdminRetryServer();
     const result = await runAdminRetrySmoke(fixture, { topologyMode: "production-platform-disabled" });
