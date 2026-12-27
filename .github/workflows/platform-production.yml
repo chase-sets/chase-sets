@@ -3884,6 +3884,8 @@ jobs:
       contents: read
       issues: write
     steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
       - name: Close resolved deploy incidents
         env:
           GH_TOKEN: ${{ github.token }}
@@ -3903,28 +3905,4 @@ jobs:
           EOF
           )"
 
-          open_incidents="$(
-            gh issue list \
-              --repo "${GITHUB_REPOSITORY}" \
-              --state open \
-              --search "\"Incident: Platform Deploy\" in:title" \
-              --limit 200 \
-              --json number,title \
-              --jq '.[] | select(.title | startswith("Incident: Platform Deploy ")) | [.number, .title] | @tsv'
-          )"
-
-          if [ -z "${open_incidents}" ]; then
-            echo "No open production deploy incidents to close."
-            exit 0
-          fi
-
-          while IFS=$'\t' read -r issue_number issue_title; do
-            if [ -z "${issue_number}" ]; then
-              continue
-            fi
-
-            gh issue close "${issue_number}" \
-              --repo "${GITHUB_REPOSITORY}" \
-              --comment "${close_comment}"
-            echo "Closed resolved deploy incident #${issue_number}: ${issue_title}"
-          done <<< "${open_incidents}"
+          bash ./scripts/file-incident.sh resolve-all "Incident: Platform Deploy" "$close_comment"

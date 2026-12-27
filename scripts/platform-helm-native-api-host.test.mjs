@@ -8,6 +8,7 @@ import {
   buildPlatformHelmPreviewValues,
   buildPlatformHelmProductionValues,
   buildPlatformHelmStagingValues,
+  nativeApiContexts,
   nativeApiHost,
 } from "./render-platform-helm-values.mjs";
 
@@ -58,6 +59,11 @@ const withApi = (values, change) => ({
   components: { ...values.components, "platform-api": { ...values.components["platform-api"], ...change } },
 });
 
+const crates = {
+  notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
+};
+const settings = (container) => Object.fromEntries(container.env.map(({ name, ...from }) => [name, from]));
+
 describe("the platform API's native host in its pod", () => {
   it.each([
     ["staging", buildPlatformHelmStagingValues],
@@ -75,8 +81,7 @@ describe("the platform API's native host in its pod", () => {
     expect(native.ports).toEqual([{ name: "http", containerPort: 8080, protocol: "TCP" }]);
     expect(native.image).toBe(api.image);
     expect(native.command).toEqual(["/usr/local/bin/chase-sets-platform-api"]);
-    // It names no context and no database, so it only relays.
-    expect(native.env).toEqual([
+    expect(native.env.slice(0, 3)).toEqual([
       { name: "HOST", value: "0.0.0.0" },
       { name: "PORT", value: "8080" },
       { name: "PLATFORM_API_UPSTREAM", value: "http://127.0.0.1:8081" },
@@ -101,6 +106,97 @@ describe("the platform API's native host in its pod", () => {
     expect(delay(native)).toBeGreaterThan(0);
     expect(delay(api)).toBeGreaterThan(delay(native));
     expect(terminationGracePeriodSeconds).toBeGreaterThanOrEqual(delay(api) + 30);
+  });
+
+  it.each([
+    ["staging", buildPlatformHelmStagingValues, "managed-postgres"],
+    ["preview", buildPlatformHelmPreviewValues, "preview-postgres"],
+  ])("answers its contexts in %s with the TypeScript API's own settings", (environment, build, authority) => {
+    const values = build();
+    const hosts = [
+      { host: "api.example.test", paths: [{ path: "/", service: "platform-api" }] },
+      {
+        host: "shop.example.test",
+        paths: [
+          { path: "/api", service: "platform-api" },
+          { path: "/mcp", service: "platform-api" },
+        ],
+      },
+    ];
+    // Another service's host is not one of the API's names. A preview has no other service.
+    const others = values.components["public-corten"]
+      ? [{ host: "elsewhere.example.test", paths: [{ path: "/", service: "public-corten" }] }]
+      : [];
+    expect(others).toHaveLength(environment === "staging" ? 1 : 0);
+    const all = documents(
+      render({
+        ...values,
+        global: {
+          ...values.global,
+          managedPostgresCaSha256: environment === "staging" ? "b".repeat(64) : "",
+          envOverrides: { ...values.global?.envOverrides, DEPLOYMENT_ENVIRONMENT: environment },
+        },
+        previewPostgres: { ...values.previewPostgres, enabled: environment === "preview" },
+        doksIngress: { ...values.doksIngress, hosts: [...hosts, ...others] },
+      }),
+    );
+    const { containers, volumes } = workload(all).spec.template.spec;
+    const [api, native] = containers.map(settings);
+    expect(native.PLATFORM_API_NATIVE_CONTEXTS).toEqual({ value: Object.keys(nativeApiContexts).join(",") });
+    const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
+    expect(native.HOSTS).toEqual({ value: `${service.metadata.name},api.example.test,shop.example.test` });
+    expect(native.DEPLOYMENT_ENVIRONMENT).toEqual({ value: environment });
+
+    // A value and a secret have one source: every other setting is the TypeScript API's.
+    const own = ["HOST", "PORT", "PLATFORM_API_UPSTREAM", "PLATFORM_API_NATIVE_CONTEXTS", "HOSTS"];
+    const shared = Object.entries(native).filter(([name]) => !own.includes(name));
+    expect(Object.fromEntries(shared)).toEqual(Object.fromEntries(shared.map(([name]) => [name, api[name]])));
+    expect(native.DATABASE_URL_NOTIFICATIONS.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_NOTIFICATIONS");
+
+    // It connects verified only, so it needs the authority of the server it reaches.
+    const mount = { name: `${authority}-ca`, mountPath: `/var/run/secrets/chase-sets/${authority}`, readOnly: true };
+    expect(containers[1].volumeMounts).toEqual([mount]);
+    expect(volumes.map(({ name }) => name)).toEqual([mount.name]);
+  });
+
+  it("is given the database of every context it reads", () => {
+    for (const [context, reads] of Object.entries(nativeApiContexts)) {
+      const source = readFileSync(`${crates[context]}/src/routes.rs`, "utf8");
+      const [, listed] = /^ {4}reads: &\[([^\]]*)\],$/mu.exec(source);
+      expect([...listed.matchAll(/"([^"]+)"/gu)].map(([, name]) => name)).toEqual(reads);
+    }
+    const databases = nativeApiHost.nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
+    const contexts = ["auth", "identity", "platform-operations", ...Object.entries(nativeApiContexts).flat(2)];
+    expect(databases.map((name) => name.slice(13).toLowerCase().replaceAll("_", "-"))).toEqual(
+      [...new Set(contexts)].sort(),
+    );
+  });
+
+  it("is given every setting it reads that the TypeScript API has", () => {
+    const sources = [
+      "deployables/platform-api/native/src/config.rs",
+      "deployables/platform-api/native/src/wakes.rs",
+      "infrastructure/observability/native/src/lib.rs",
+    ].map((file) => readFileSync(file, "utf8").split("#[cfg(test)]\nmod tests")[0]);
+    const read = new Set(
+      sources.flatMap((source) => [...source.matchAll(/"([A-Z][A-Z0-9_]+)"/gu)].map(([, name]) => name)),
+    );
+    // What the TypeScript API does not set has the same default in both.
+    expect([...read]).toEqual(expect.arrayContaining(["DATABASE_POOL_MAX", "READ_CONSISTENCY_TIMEOUT_MS", "NODE_ENV"]));
+    for (const build of [buildPlatformHelmStagingValues, buildPlatformHelmPreviewValues]) {
+      const { containers } = workload(documents(render(build()))).spec.template.spec;
+      const [api, native] = containers.map((container) => Object.keys(settings(container)));
+      const shared = api.filter((name) => read.has(name));
+      expect(shared).toContain("PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS");
+      expect(native).toEqual(expect.arrayContaining(shared));
+    }
+  });
+
+  it("refuses a setting its component does not have", () => {
+    const nativeHost = { ...nativeApiHost.nativeHost, componentEnv: ["DATABASE_URL_NOWHERE"] };
+    const refused = render(withApi(buildPlatformHelmStagingValues(), { nativeHost }));
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("nativeHost.componentEnv names DATABASE_URL_NOWHERE, which platform-api does not");
   });
 
   it("leaves every path under /health to the TypeScript API, which the ingress and a canary's analysis ask", () => {
