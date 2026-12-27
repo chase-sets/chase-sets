@@ -302,7 +302,7 @@ opt-level = 3
 opt-level = 3
 
 # The host mostly waits for Postgres. Level 1 compiles in half the time of level 3, which every release that
-# changes a native crate waits for, and rebuilds every group with the same CPU time.
+# changes a native crate waits for, and rebuilds every group just as fast.
 [profile.release]
 opt-level = 1
 
