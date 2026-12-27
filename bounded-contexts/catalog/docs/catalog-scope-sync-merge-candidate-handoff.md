@@ -232,8 +232,14 @@ planner and the shared executor:
 2. Acquire the target through the exclusion port. A retained member target counts
    only with its member's recorded completion, a reference owner or bound target
    is reused (a create intent becomes `refresh`), and a partial, ambiguous or
-   unknown target refuses rather than counting as no match. Only when no owner
-   exists is `cat_candidate_<sha256(candidateId)>` allocated.
+   unknown target refuses rather than counting as no match. An item id that one
+   provider gives to different cards (records that both state a collector number,
+   language or variant, and differ in it) identifies neither: it finds and claims
+   no target, and the plan does not link it while the provider's latest records
+   still share it. The matcher leaves such an id off the candidate with a
+   `shared-external-catalog-item-reference` warning; the exclusion port also
+   catches one shared across scopes. Two providers disagreeing about an id still
+   block. Only when no owner exists is `cat_candidate_<sha256(candidateId)>` allocated.
 3. Approve at the checked version (ready candidates), then append
    `catalog.merge-candidate.promotion-planned` at the checked version before any
    item command. It binds the approval version, initiating job/unit, target,

@@ -1127,6 +1127,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       detach: async () => {
         throw new Error("Synthetic promotion target exclusion does not detach references");
       },
+      sharedReferences: async () => new Set(),
       async acquire({ selectTarget }) {
         const evidence: PromotionTargetDiscovery = {
           items: new Map([[targetId, item]]),
@@ -1134,6 +1135,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
           bindings: new Map(),
           sources: new Map(),
           keys: new Map(),
+          shared: new Map(),
         };
         return {
           targetId: await selectTarget(evidence, vi.fn()),
@@ -2733,6 +2735,33 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
       expect.anything(),
     );
     expect(putObject).toHaveBeenCalledTimes(writes);
+  });
+
+  it("gives a card another set's candidate cannot see its own Item when the provider reuses an id", async () => {
+    const itemReferences = async (itemId: string) =>
+      (await readCompleteStream(store, { streamId: `catalog.item-${itemId}` }))
+        .map(createPassthroughDomainEventCodec<CatalogItemEvent>().decode)
+        .reduce(evolveCatalogItem, initialCatalogItemState).externalCatalogItemReferences;
+    const shared = expect.objectContaining({ providerKey: "tcgplayer" });
+    // Each candidate is matched alone, so both still propose the id when they are applied.
+    const first = await candidateFrom([magicObservation("scryfall-card-print")]);
+    await apply(first.candidateId);
+    await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
+    const second = await candidateFrom([magicObservation("scryfall-card-print", { collectorNumber: "158" })]);
+    expect(second.snapshot.proposedExternalCatalogItemReferences).toEqual(
+      first.snapshot.proposedExternalCatalogItemReferences,
+    );
+    expect(second.snapshot.proposedExternalCatalogItemReferences).toContainEqual(shared);
+
+    await expect(apply(second.candidateId)).resolves.toMatchObject({
+      status: "promoted",
+      appliedMode: "create",
+      appliedCatalogItemId: catalogMergeCandidateTargetId(second.candidateId),
+    });
+
+    expect(await itemCreations()).toBe(2);
+    expect(await itemReferences(catalogMergeCandidateTargetId(first.candidateId))).toContainEqual(shared);
+    expect(await itemReferences(catalogMergeCandidateTargetId(second.candidateId))).not.toContainEqual(shared);
   });
 
   it("AC3: an optional rarity carried only by MTGJSON is omitted before the display-identity gate", async () => {

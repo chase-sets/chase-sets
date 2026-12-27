@@ -758,13 +758,14 @@ async function prepareApplicationPlan(
 
   // Projected duplicate evidence only nominates reuse candidates; discovery folds their streams.
   const reuseCandidates = new Set<string>(snapshot.matches.catalogItemId ? [snapshot.matches.catalogItemId] : []);
+  const sharedReferences = await sharedMemberReferences(deps, resolved);
   for (const member of resolved) {
     const duplicate = await resolveCatalogProviderDuplicatePrevention({
       db: deps.db,
       profile: member.version.profile,
       providerKey: member.revision.providerKey,
       externalKey: member.revision.externalKey,
-      normalized: member.normalized,
+      normalized: withoutReferences(member.normalized, sharedReferences),
       catalog: primary.mapping,
       // The same record the plan writes, not one rebuilt from a display name.
       ...(referenceField
@@ -824,6 +825,12 @@ async function prepareApplicationPlan(
       status: "promoted",
       snapshot: {
         ...effectiveSnapshot,
+        // A candidate matched on its own set cannot see another set's card with the same id.
+        proposedExternalCatalogItemReferences: effectiveSnapshot.proposedExternalCatalogItemReferences.filter(
+          (reference) =>
+            !session.evidence.shared.get(promotionTargetKeyIdentity({ level: "item", ...referenceKey(reference) }))
+              ?.current,
+        ),
         promotionIntent:
           mode === "create"
             ? "create-catalog-item"
@@ -876,6 +883,33 @@ async function prepareApplicationPlan(
     planFingerprint: planned.plan.planFingerprint,
   };
   return { plan, session };
+}
+
+/** The members' item ids that one provider gives to different cards. */
+async function sharedMemberReferences(
+  { promotionTargetExclusion }: CatalogRuntimeDeps,
+  members: readonly ItemAuthor[],
+): Promise<ReadonlySet<string>> {
+  if (!promotionTargetExclusion) throw new Error("promotion-target-exclusion-required");
+  return promotionTargetExclusion.sharedReferences(
+    members.flatMap(({ normalized }) =>
+      (normalized.externalCatalogItemReferences ?? []).map((reference) => ({
+        level: "item" as const,
+        ...referenceKey(reference),
+      })),
+    ),
+  );
+}
+
+function withoutReferences<T extends ItemAuthor["normalized"]>(normalized: T, dropped: ReadonlySet<string>): T {
+  return dropped.size === 0
+    ? normalized
+    : {
+        ...normalized,
+        externalCatalogItemReferences: (normalized.externalCatalogItemReferences ?? []).filter(
+          (reference) => !dropped.has(promotionTargetKeyIdentity({ level: "item", ...referenceKey(reference) })),
+        ),
+      };
 }
 
 /**
