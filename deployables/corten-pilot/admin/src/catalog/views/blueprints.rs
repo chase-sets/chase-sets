@@ -206,6 +206,8 @@ pub fn blueprint_page<'a>(
     let BlueprintForms { edit, lifecycle, attach, set, removal } = forms;
     let id = blueprint.blueprint_id.as_str();
     let (editable, draft) = (blueprint.status != "archived", blueprint.status == "draft");
+    // One in use still takes more options of its dimensions.
+    let takes_options = draft || blueprint.status == "active";
     let (edit_open, attach_open) = (edit.is_some(), attach.is_some());
     let edit = edit.unwrap_or_else(|| Draft::new(BlueprintInput::of(blueprint)));
     let attach = attach.unwrap_or_else(|| Draft::new(AttachInput::default()));
@@ -264,7 +266,7 @@ pub fn blueprint_page<'a>(
                 }
             </Part>
             <Part title={t.blueprint_dimension_rules()} description="">
-                if draft {
+                if takes_options {
                     <Opener action={&dimensions_at} after_write={after_write} label={t.blueprint_set_dimension_rules()} />
                 }
                 if blueprint.dimension_rules.is_empty() {
@@ -303,15 +305,17 @@ pub fn blueprint_page<'a>(
             >
                 <AttachForm t={t} id={ids::ATTACH} action={&attach_action} form={&attach} />
             </CatalogDialog>
-            {set_dialogs(t, p, id, set)}
+        }
+        if takes_options {
+            {set_dialogs(t, p, id, draft, set)}
         }
         <Toasts p={p} notice={notice.as_ref()} />
     }
 }
 
-/// The three Set dialogs: the one opened, drawn open, and an empty one for each of the others
-/// for the server's dialog to replace.
-fn set_dialogs<'a>(t: Cat, p: Pilot, id: &'a str, set: Option<SetRules>) -> impl Render + 'a {
+/// The three Set dialogs, or only the dimension rules' one unless it is a draft: the one opened,
+/// drawn open, and an empty one for each of the others for the server's dialog to replace.
+fn set_dialogs<'a>(t: Cat, p: Pilot, id: &'a str, draft: bool, set: Option<SetRules>) -> impl Render + 'a {
     let (fields, dimensions, order) = match set {
         Some(SetRules::Fields(draft)) => (Some(draft), None, None),
         Some(SetRules::Dimensions(draft)) => (None, Some(draft), None),
@@ -319,20 +323,22 @@ fn set_dialogs<'a>(t: Cat, p: Pilot, id: &'a str, set: Option<SetRules>) -> impl
         None => (None, None, None),
     };
     html! {
-        if let Some(form) = fields.as_ref() {
-            <FieldRulesDialog t={t} p={p} id={id} form={form} />
-        } else {
-            <dialog id={ids::SET_FIELDS_DIALOG}></dialog>
-        }
         if let Some(form) = dimensions.as_ref() {
             <DimensionRulesDialog t={t} p={p} id={id} form={form} />
         } else {
             <dialog id={ids::SET_DIMENSIONS_DIALOG}></dialog>
         }
-        if let Some(form) = order.as_ref() {
-            <OrderDialog t={t} p={p} id={id} form={form} />
-        } else {
-            <dialog id={ids::SET_ORDER_DIALOG}></dialog>
+        if draft {
+            if let Some(form) = fields.as_ref() {
+                <FieldRulesDialog t={t} p={p} id={id} form={form} />
+            } else {
+                <dialog id={ids::SET_FIELDS_DIALOG}></dialog>
+            }
+            if let Some(form) = order.as_ref() {
+                <OrderDialog t={t} p={p} id={id} form={form} />
+            } else {
+                <dialog id={ids::SET_ORDER_DIALOG}></dialog>
+            }
         }
     }
 }

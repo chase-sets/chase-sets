@@ -1410,7 +1410,7 @@ pub(crate) async fn live(
         })
         .filter_map(std::future::ready)
         .map(move |(cursor, sync, parts)| redraw.fragment(cursor, sync, parts));
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// The page for `item` at `address`, with what a buy or sell write came to, and what the Sell tab

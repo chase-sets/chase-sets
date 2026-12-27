@@ -268,7 +268,7 @@ const rule = (dimensionId: string, options: readonly number[], change: JsonObjec
   appliesWhen: [],
   ...change,
 });
-const inGoodCondition = [{ dimensionId: dimension.condition, optionIds: [option(1), option(2)] }];
+export const inGoodCondition = [{ dimensionId: dimension.condition, optionIds: [option(1), option(2)] }];
 
 function componentEvents(): Readonly<Record<string, readonly Event[]>> {
   const created = (componentId: string, key: string, change: JsonObject = {}): Event => [

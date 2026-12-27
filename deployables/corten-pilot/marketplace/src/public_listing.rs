@@ -144,7 +144,7 @@ pub(crate) async fn live(
         .flat_map(|(part, ends)| futures_util::stream::iter(std::iter::once(Some(part)).chain(ends.then_some(None))))
         .take_while(|part| std::future::ready(part.is_some()))
         .filter_map(std::future::ready);
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// The page, with what happened to a form it was sent from.

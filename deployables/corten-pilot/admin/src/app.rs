@@ -311,7 +311,7 @@ where
             }
         })
         .filter_map(std::future::ready);
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// The screen's view model: what the page shows and what a data client gets.
