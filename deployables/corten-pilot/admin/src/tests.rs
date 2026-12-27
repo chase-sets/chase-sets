@@ -13755,8 +13755,12 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
     ] {
         assert!(html.contains(text), "{text}: {html}");
     }
-    for amount in ["-$4.50", "$10.00", "$300.00", "$304.50", "$25.00", "$125.00", "$50.00"] {
+    for amount in ["$25.00", "$125.00", "$50.00"] {
         assert!(html.contains(&format!(r#"<span class="numeric-value__amount">{amount}</span>"#)), "{html}");
+    }
+    // The balance's four are the kit's figures, whose place already has the numeric face.
+    for amount in ["-$4.50", "$10.00", "$300.00", "$304.50"] {
+        assert!(html.contains(&format!(r#"<dd class="stats__value">{amount}</dd>"#)), "{amount}: {html}");
     }
     assert!(!html.contains("<span class=\"numeric-value__amount\">\u{2014}</span>"), "{html}");
     // A requested adjustment that needs an elevated approver asks for one in its Approve dialog;
