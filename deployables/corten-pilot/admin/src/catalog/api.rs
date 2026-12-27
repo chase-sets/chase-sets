@@ -1014,23 +1014,31 @@ pub enum Naming {
 }
 
 impl Readiness {
-    /// The API's sentinel for an item no template is for (`NO_TEMPLATE_MATCHED_TOKEN`).
+    /// What the API sends, and only this, for an item no template is for (`NO_TEMPLATE_MATCHED_TOKEN`).
     const NO_TEMPLATE: &str = "template";
 
     pub fn naming(&self) -> Naming {
         match self.status.as_str() {
             "current-resolved" => Naming::Ready,
-            "degraded" if self.missing_tokens.iter().any(|token| token == Self::NO_TEMPLATE) => Naming::NoTemplate,
+            "degraded" if self.missing_tokens == [Self::NO_TEMPLATE] => Naming::NoTemplate,
             "degraded" if !self.missing_tokens.is_empty() => Naming::Missing,
             "outdated" => Naming::Outdated,
             _ => Naming::Unknown,
         }
     }
 
-    /// The values the template needs, by the names the item's page has for its fields.
+    /// The values the template needs, without the words of its syntax: `field.card-number` is
+    /// `card-number` and `reference.expansion.attributes.code` is `expansion code`.
     pub fn missing_values(&self) -> String {
-        let names: Vec<&str> = self.missing_tokens.iter().map(|token| token.strip_prefix("field.").unwrap_or(token)).collect();
-        names.join(", ")
+        let plain = |token: &String| match token.split_once('.') {
+            Some(("field" | "item", name)) => name.to_owned(),
+            Some(("reference", path)) => {
+                let words = path.split('.').filter(|word| !matches!(*word, "attributes" | "relationship"));
+                words.collect::<Vec<_>>().join(" ")
+            }
+            _ => token.clone(),
+        };
+        self.missing_tokens.iter().map(plain).collect::<Vec<_>>().join(", ")
     }
 
     /// What the page says when the API has none (admin-web's fallback).

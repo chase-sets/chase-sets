@@ -195,9 +195,9 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.outdated": "Being rebuilt",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.unknown": "Not checked",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.missing.tokens":
-    "The display template needs these values: {tokens}. Fill them in on this item, then check again.",
+    "The display template needs these values: {tokens}. Fill them in on this item or the reference it uses, then check again.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.no.template":
-    "No display template matches this item, so there is no name to show buyers. Publish one for its blueprint or category, then check again.",
+    "No published display template covers this item, so there is no name to show buyers. Publish one that does, such as one for its category or blueprint, then check again.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.open.templates": "Open display templates",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.outdated.about":
     "This item changed, and the name buyers see is being rebuilt. Check again in a minute.",

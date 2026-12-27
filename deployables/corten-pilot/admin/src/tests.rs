@@ -2539,6 +2539,7 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             let (status, missing) = match &path["/cat_named_".len()..] {
                 "untemplated" => ("degraded", json!(["template"])),
                 "short" => ("degraded", json!(["field.card-number", "set-name"])),
+                "referring" => ("degraded", json!(["item.subtitle", "reference.expansion.attributes.code", "template"])),
                 "ready" => ("current-resolved", json!([])),
                 "outdated" => ("outdated", json!([])),
                 _ => ("unavailable", json!([])),
@@ -4688,8 +4689,9 @@ async fn publishing_an_item_says_why_its_name_is_not_ready_and_what_to_do() {
     let pilot = Pilot::new().await;
     let templates = r#"href="/catalog/display-templates">Open display templates</a>"#;
     for (id, status, about) in [
-        ("untemplated", "Not ready", "No display template matches this item"),
+        ("untemplated", "Not ready", "No published display template covers this item"),
         ("short", "Not ready", "The display template needs these values: card-number, set-name."),
+        ("referring", "Not ready", "The display template needs these values: subtitle, expansion code, template."),
         ("outdated", "Being rebuilt", "Check again in a minute."),
         ("silent", "Not checked", "check the name buyers see. Check again in a minute."),
     ] {
