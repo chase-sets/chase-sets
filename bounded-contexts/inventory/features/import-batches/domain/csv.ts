@@ -102,6 +102,21 @@ export function buildNativeInventoryExportCsv(rows: readonly NativeInventoryExpo
   return [headers, ...csvRows].map((row) => row.map(csvCell).join(",")).join("\n");
 }
 
+/**
+ * Why a whole file could not be read, and the spreadsheet row it stopped at. The message is for the
+ * log; the route words the reason for the seller.
+ */
+export class ImportCsvError extends Error {
+  constructor(
+    readonly reason: "encoding" | "headers" | "columns" | "quotes",
+    readonly row: number | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ImportCsvError";
+  }
+}
+
 export function parseImportCsv(text: string, sourceRowNumbers?: number[]): ImportCsvRow[] {
   return parseImportCsvWithHeaders(text, sourceRowNumbers).rows;
 }
@@ -111,15 +126,17 @@ export function parseImportCsvWithHeaders(
   sourceRowNumbers?: number[],
 ): { headers: string[]; rows: ImportCsvRow[] } {
   if (/[\u0000\uFFFD]/u.test(text)) {
-    throw new Error("Import CSV contains invalid text encoding.");
+    throw new ImportCsvError("encoding", null, "Import CSV contains invalid text encoding.");
   }
   // Stored row identities count nonempty records. Diagnostics can also point
   // back to the original spreadsheet rows, including gaps before the header.
+  const spreadsheetRows: number[] = [];
   const records = parseRecords(text).filter((record, index) => {
     if (!record.some((value) => value.trim().length > 0)) return false;
-    sourceRowNumbers?.push(index + 1);
+    spreadsheetRows.push(index + 1);
     return true;
   });
+  for (const row of spreadsheetRows) sourceRowNumbers?.push(row);
   if (records.length === 0) {
     return { headers: [], rows: [] };
   }
@@ -127,11 +144,15 @@ export function parseImportCsvWithHeaders(
   const headers = records[0]?.map((header) => header.trim()) ?? [];
   const normalizedHeaders = headers.map((header) => header.toLowerCase().replace(/[^a-z0-9:]+/g, ""));
   if (headers.some((header) => !header) || new Set(normalizedHeaders).size !== headers.length) {
-    throw new Error("Import CSV headers must be nonempty and unique.");
+    throw new ImportCsvError("headers", spreadsheetRows[0] ?? 1, "Import CSV headers must be nonempty and unique.");
   }
   const rows = records.slice(1).map((record, index) => {
     if (record.length !== headers.length) {
-      throw new Error("Import CSV row does not match its headers.");
+      throw new ImportCsvError(
+        "columns",
+        spreadsheetRows[index + 1] ?? index + 2,
+        "Import CSV row does not match its headers.",
+      );
     }
 
     const values: Record<string, string> = {};
@@ -189,7 +210,7 @@ function parseRecords(text: string): string[][] {
         continue;
       }
       if (!inQuotes && (currentValue.length > 0 || closedQuote)) {
-        throw new Error("Import CSV has a quote outside a quoted cell.");
+        throw new ImportCsvError("quotes", records.length + 1, "Import CSV has a quote outside a quoted cell.");
       }
       closedQuote = inQuotes;
       inQuotes = !inQuotes;
@@ -216,13 +237,13 @@ function parseRecords(text: string): string[][] {
     }
 
     if (closedQuote) {
-      throw new Error("Import CSV has text after a closed quoted cell.");
+      throw new ImportCsvError("quotes", records.length + 1, "Import CSV has text after a closed quoted cell.");
     }
     currentValue += char;
   }
 
   if (inQuotes) {
-    throw new Error("Import CSV has an unclosed quoted cell.");
+    throw new ImportCsvError("quotes", records.length + 1, "Import CSV has an unclosed quoted cell.");
   }
   currentRecord.push(currentValue);
   records.push(currentRecord);

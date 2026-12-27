@@ -52,6 +52,16 @@ export const inventoryEnglishTranslations = {
   "inventory.features.inventoryItems.api.route.request.failed": "Request failed.",
   "inventory.features.importBatches.api.route.import.source.not.accepted":
     "We couldn't read this import. Check the file and where it is from, then try again.",
+  "inventory.features.importBatches.api.route.csv.encoding":
+    "We couldn't read some of the characters in this file. Save it again as CSV UTF-8, then upload it.",
+  "inventory.features.importBatches.api.route.csv.headers":
+    "The column names in row {row} need fixing. Give every column a name, and use each name only once.",
+  "inventory.features.importBatches.api.route.csv.columns":
+    "Row {row} doesn't have the same number of columns as the first row. Put quotes around any value with a comma in it, then try again.",
+  "inventory.features.importBatches.api.route.csv.quotes":
+    "The quotes in row {row} don't match up. Put quotes around the whole value and double any quote inside it, then try again.",
+  "inventory.features.importBatches.api.route.csv.empty":
+    "There are no items in this file. It needs a row of column names, then one row for each item.",
   "inventory.features.importBatches.api.route.ebay.slab":
     "Rows {first} and {second} have the same grader and certificate number. Keep one row for this card.",
   "inventory.features.importBatches.api.route.ebay.listing":
