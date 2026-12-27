@@ -294,14 +294,17 @@ provider semantic profile:
 - `scrydex:one-piece:sealed-product:source-observation-import`
 
 Scrydex returns a One Piece card once, with its printings as variants. The
-adapter records one observation for each variant printed in the card's own set,
-and each becomes its own Catalog Item. The ordinary printing (nonfoil, else
+adapter records one observation for each variant that came out in the card's own
+set, and each becomes its own Catalog Item. The ordinary printing (nonfoil, else
 foil, else the first one listed) keeps the card's plain key, such as `card:OP01-001`. Any other printing
 adds its Scrydex variant name, as in `card:OP01-001:altArt`. The label a buyer
 sees ("Nonfoil", "Foil", "Alternate Art") goes to the Item's Card Variant field.
 A printing without its own picture has none; it never borrows the ordinary
-printing's. Variants printed only in another set, such as promos and reprints,
-are not imported with the card.
+printing's. A variant came out in the first set Scrydex lists for it. That order
+is what the imported cards show; the importer cannot check it. Variants that
+came out in another set, such as promos, reprints and a later set's special
+cards under an old number, are not imported with the card. A card with no
+variant of its own set still gets one record, without a label.
 
 No active Scrydex One Piece price-history profile version is seeded for this
 milestone. Price-history evidence stays source-authority-gated because Scrydex
