@@ -1027,7 +1027,7 @@ describe("producer dispatch-loss reconciliation", () => {
     const repository = "chase-sets/chase-sets";
     const dispatched = (id, title) => ({ id, run_attempt: 1, display_title: `Merge Qualification producer ${title}` });
     const others = Array.from({ length: 120 }, (_, index) => dispatched(8000 + index, `${5000 + index}-1`));
-    const find = async (runs, { onPage = () => {}, run = producer() } = {}) => {
+    const find = async (runs, { onPage = () => {}, run = producer(), total = () => runs.length } = {}) => {
       const calls = [];
       const result = await findMergeQualificationProducerAdvisoryRun({
         repository,
@@ -1035,7 +1035,7 @@ describe("producer dispatch-loss reconciliation", () => {
         requestJson: async (endpoint) => {
           calls.push(endpoint);
           const page = Number(new URL(endpoint, "https://api.invalid").searchParams.get("page"));
-          const payload = { total_count: runs.length, workflow_runs: runs.slice((page - 1) * 100, page * 100) };
+          const payload = { total_count: total(), workflow_runs: runs.slice((page - 1) * 100, page * 100) };
           onPage(calls.length);
           return payload;
         },
@@ -1062,6 +1062,21 @@ describe("producer dispatch-loss reconciliation", () => {
       const late = dispatched(9001, "4000-1");
       const result = await find(runs, { onPage: (call) => call === 1 && runs.unshift(late) });
       expect(result).toMatchObject({ run: late, errors: [] });
+      expect(result.calls).toHaveLength(4);
+    });
+
+    it("does not lose the run when the pages shift before the total follows", async () => {
+      const match = dispatched(9001, "4000-1");
+      const runs = [...others, match];
+      let stale = runs.length;
+      const result = await find(runs, {
+        total: () => stale,
+        onPage: (call) => {
+          if (call === 1) runs.unshift(dispatched(9002, "7000-1"));
+          if (call === 2) stale = runs.length;
+        },
+      });
+      expect(result).toMatchObject({ run: match, errors: [] });
       expect(result.calls).toHaveLength(4);
     });
 
@@ -1173,11 +1188,13 @@ describe("producer dispatch-loss reconciliation", () => {
   });
 
   it("refuses producer page drift, the search ceiling, and matrix overflow", async () => {
+    const producerReads = [];
     const drift = await inventoryMergeQualificationProducerAttempts({
       repository: "chase-sets/chase-sets",
       now: () => now,
       requestJson: async (endpoint) => {
         const page = Number(new URL(endpoint, "https://api.invalid").searchParams.get("page"));
+        if (endpoint.includes("platform-pr.yml")) producerReads.push(page);
         return endpoint.includes("platform-pr.yml")
           ? page === 1
             ? {
@@ -1189,6 +1206,8 @@ describe("producer dispatch-loss reconciliation", () => {
       },
     });
     expect(drift.errors).toEqual(["producer_inventory_incomplete"]);
+    // This listing ends a tick ago, so it is not read again.
+    expect(producerReads).toEqual([1, 2]);
     const ceiling = await inventoryMergeQualificationProducerAttempts({
       repository: "chase-sets/chase-sets",
       now: () => now,

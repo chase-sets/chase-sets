@@ -1217,11 +1217,13 @@ export function resolveMergeQualificationTerminalReplay({ decision, records } = 
 }
 
 // One complete, created-filtered listing of workflow runs, or null. A run that
-// starts while the pages are read changes the total, so an inconsistent listing
-// is read again from its first page, up to `reads` times.
+// starts while the pages are read changes the total, or repeats a run from an
+// earlier page while the total still lags. Such a listing is read again from its
+// first page, up to `reads` times.
 async function readWorkflowRunListing({ repository, workflow, query, requestJson, reads = 1 }) {
   for (let read = 1; read <= reads; read += 1) {
     const runs = [];
+    const earlier = new Set();
     let total;
     for (let page = 1; page <= RUN_SEARCH_RESULT_CEILING / 100; page += 1) {
       const payload = await requestJson(
@@ -1236,6 +1238,9 @@ async function readWorkflowRunListing({ repository, workflow, query, requestJson
       )
         return null;
       total ??= payload.total_count;
+      const identities = payload.workflow_runs.map(producerIdentity);
+      if (identities.some((identity) => earlier.has(identity))) break;
+      for (const identity of identities) earlier.add(identity);
       runs.push(...payload.workflow_runs);
       if (total !== payload.total_count || runs.length > total) break;
       if (runs.length === total) return runs;
