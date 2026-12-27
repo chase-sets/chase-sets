@@ -30,6 +30,7 @@ export {
 } from "./features/wallets/api/balance-credit-hold-port";
 export { createSettlementChannelLabelFunding } from "./features/wallets/api/channel-label-funding";
 export { createSettlementPrepaidRefundAuthority } from "./features/wallets/api/prepaid-refund-authority";
+export { createSettlementPrepaidBalanceSwitch } from "./features/wallets/api/prepaid-balance-switch";
 export { applyKeptSettlementWalletFundingFacts } from "./features/wallets/api/prepaid-balance-start";
 export type { SettlementPrepaidRefundAuthority } from "./features/wallets/api/prepaid-refund-authority";
 export { createMountedSettlementPayoutReviewHoldPort } from "./features/wallets/api/payout-review-hold-port";

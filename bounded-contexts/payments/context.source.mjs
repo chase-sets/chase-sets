@@ -226,6 +226,12 @@ export const contextManifest = {
       purpose: "Resolve account standing and active Payments Terms acceptance before wallet funding.",
     },
     {
+      portName: "prepaidBalanceSwitch",
+      providedBy: "settlement",
+      purpose:
+        "Say whether Settlement holds added funds now; absent or off refuses every wallet funding quote and charge.",
+    },
+    {
       portName: "prepaidRefundAuthority",
       providedBy: "settlement",
       purpose: "Reserve, commit and release exact prepaid refunds; absent authority refuses all reservations.",
@@ -359,6 +365,7 @@ export const contextManifest = {
       strategy: "snapshot-return",
       surfaces: [
         "api-route:bounded-contexts/payments/features/wallet-funding/api/route.ts:POST /wallet-fundings",
+        "api-route:bounded-contexts/payments/features/wallet-funding/api/route.ts:POST /wallet-fundings/:fundingId/check",
         "api-route:bounded-contexts/payments/features/wallet-funding/api/route.ts:POST /wallet-fundings/:fundingId/refunds",
       ],
       visibleDestination: {

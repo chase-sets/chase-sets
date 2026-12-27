@@ -43,6 +43,7 @@ function stripe() {
   };
   window.Stripe = () => ({
     elements: () => ({ create: element }),
+    confirmPayment: async () => ({}),
     initCheckoutElementsSdk: () => ({
       createPaymentElement: element,
       loadActions: async () => ({ type: "success", actions: {} }),

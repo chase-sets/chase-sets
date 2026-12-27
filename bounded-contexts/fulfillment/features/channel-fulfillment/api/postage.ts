@@ -346,6 +346,8 @@ const maxConfirmationParts = 16;
 /** The rates a review got, kept so its next request and its confirmation do not quote them again. */
 const reviewPrefix = "fulfillment.channel-postage-review-";
 const quotedType = "fulfillment.channel-postage-review.quoted";
+/** What a review the wallet could not cover was made of, so the seller finds it after adding funds. */
+const keptType = "fulfillment.channel-postage-review.selection-kept";
 /** How many rates one quoted event keeps: each is about ninety bytes. */
 const quotesPerEvent = 400;
 /**
@@ -356,6 +358,17 @@ const quoteFreshMs = 15 * 60_000;
 
 /** One package's rate as a review keeps it, by its shipment inputs; null when none could be had. */
 type StoredQuote = Readonly<{ key: string; amountCents: number | null }>;
+
+/**
+ * A kept selection. Orders shipped on their own, weights and chosen services name an order by its
+ * position, so the most orders a review takes fit in one event.
+ */
+type KeptSelection = Readonly<{
+  recordIds: readonly string[];
+  separate: readonly number[];
+  weights: readonly (readonly [number, number])[];
+  services: readonly (readonly [number, ChannelPostageService])[];
+}>;
 
 /** A confirmation as its first event records it: the batch and its first part. */
 type StoredConfirmation = LegacyFrozenBatch & Readonly<{ parts?: number }>;
@@ -1143,6 +1156,56 @@ export function createChannelPostage(deps: Deps) {
       });
     for (const stored of got) known.set(stored.key, stored.amountCents);
     return known;
+  }
+
+  /** The selection last kept on this account's review, or null. */
+  async function keptSelection(batch: string, access: PickAccess, context: EventStoreContext) {
+    let kept: KeptSelection | null = null;
+    for (const event of await readCompleteStream(store, { streamId: reviewPrefix + batch }))
+      if (
+        event.eventType === keptType &&
+        event.forAccountId === access.accountId &&
+        event.tenantId === context.tenantId
+      )
+        kept = event.payload as KeptSelection;
+    return kept;
+  }
+
+  /** Keeps what a review was made of, unless it is already the last one kept. */
+  async function keepSelection(
+    batch: string,
+    access: PickAccess,
+    context: EventStoreContext,
+    preview: PostagePreview,
+    weights: Readonly<Record<string, number>>,
+    services: Readonly<Record<string, ChannelPostageService>>,
+  ) {
+    const position = new Map(preview.recordIds.map((id, index) => [id, index]));
+    const payload: KeptSelection = {
+      recordIds: preview.recordIds,
+      separate: preview.separate.map((id) => position.get(id)!),
+      weights: preview.recordIds.flatMap((id, index) => {
+        const ounces = weights[id];
+        return ounces === undefined ? [] : [[index, ounces] as const];
+      }),
+      services: preview.recordIds.flatMap((id, index) => {
+        const service = services[id];
+        return service === undefined ? [] : [[index, service] as const];
+      }),
+    };
+    const last = await keptSelection(batch, access, context);
+    const same =
+      last &&
+      JSON.stringify([last.recordIds, last.separate, last.weights, last.services]) ===
+        JSON.stringify([payload.recordIds, payload.separate, payload.weights, payload.services]);
+    if (same) return;
+    await store.appendToStream({
+      streamId: reviewPrefix + batch,
+      expectedVersion: "any",
+      wakeSourceContextName: "fulfillment",
+      context,
+      events: [{ eventType: keptType, payload }],
+    });
   }
 
   /**
@@ -2341,7 +2404,8 @@ export function createChannelPostage(deps: Deps) {
     /**
      * Reviews the selected orders. Sending the same review again with its `attempt` continues one
      * still getting rates, and reuses the rates it already has for packages that did not change. An
-     * attempt already confirmed is never reused: the review starts a new one.
+     * attempt already confirmed is never reused: the review starts a new one. A review the wallet
+     * cannot cover in full keeps its selection, so `resume` finds it once funds were added.
      */
     async preview(
       access: PickAccess,
@@ -2366,7 +2430,33 @@ export function createChannelPostage(deps: Deps) {
         attempt && !confirmed ? attempt : randomUUID(),
         services,
       );
-      return "error" in result ? result : result.preview;
+      if ("error" in result) return result;
+      const { preview } = result;
+      if (preview.funding.shortfallCents !== undefined)
+        await keepSelection(
+          postageBatchId(access.accountId, preview.attempt),
+          access,
+          context,
+          preview,
+          weights,
+          services,
+        );
+      return preview;
+    },
+
+    /** Reviews again, as things stand now, what a review the wallet could not cover was made of. */
+    async resume(access: PickAccess, context: EventStoreContext, attempt: string) {
+      const kept = await keptSelection(postageBatchId(access.accountId, attempt), access, context);
+      if (!kept) return null;
+      return this.preview(
+        access,
+        context,
+        kept.recordIds,
+        kept.separate.map((index) => kept.recordIds[index]!),
+        Object.fromEntries(kept.weights.map(([index, ounces]) => [kept.recordIds[index]!, ounces])),
+        attempt,
+        Object.fromEntries(kept.services.map(([index, service]) => [kept.recordIds[index]!, service])),
+      );
     },
 
     /**

@@ -374,7 +374,7 @@ const FEATURES: [(&str, &str); 8] = [
 ];
 
 /// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 11] = [
+const LEFT: [&str; 13] = [
     "/clearance-policy",
     "/clearance-policy/{id}",
     "/money-health",
@@ -383,6 +383,8 @@ const LEFT: [&str; 11] = [
     "/payouts/platform-balance-forecast",
     "/payouts/reconciliation/jobs/{jobId}/events",
     "/provider-health",
+    "/wallet/prepaid-funding-candidates",
+    "/wallet/prepaid-funding-candidates/{fundingId}",
     "/wallet/prepaid/accounts/{accountId}",
     "/wallet/prepaid/attention",
     "/wallet/staging-proof-credits/{accountId}",

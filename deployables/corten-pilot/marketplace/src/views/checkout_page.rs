@@ -262,7 +262,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                 </section>
             } else {
                 <PhoneSummary title={t.page_order_summary()} note={Some(items.as_str())} amount={&shown_total(t, screen)}>
-                    <Summary t={t} screen={screen} in_disclosure={true} />
+                    <Summary t={t} p={p} screen={screen} in_disclosure={true} />
                 </PhoneSummary>
                 <div class={Flow}>
                     <section class={(Main, Surface { elevation: Elevation::Flush })} data-surface-role="checkout-workflow">
@@ -313,7 +313,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                         data-surface-role="checkout-summary"
                         aria-label={t.page_checkout_summary()}
                     >
-                        <Summary t={t} screen={screen} in_disclosure={false} />
+                        <Summary t={t} p={p} screen={screen} in_disclosure={false} />
                     </aside>
                 </div>
                 if !screen.expired && screen.session.payment_id.is_none() {
@@ -1315,7 +1315,7 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Confirmatio
 /// The order summary (`CheckoutOrderSummarySection`): each line, the totals, the payable total and
 /// the order's protections.
 #[component(css = CheckoutPage)]
-fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl Render {
+fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_disclosure: bool) -> impl Render {
     let preview = screen.preview.as_ref();
     let totals = preview.map(|p| &p.totals);
     let payment = screen.payment.as_ref();
@@ -1410,6 +1410,11 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                     </div>
                 }
             </dl>
+            if let Some(place) = &screen.add_funds {
+                <a class={platform::buttons::outline()} href={url::AddFunds { place: place.clone() }}>
+                    {p.add_funds_checkout_link()}
+                </a>
+            }
             if !started && !intent {
                 <p class={StepDescription}>
                     {if screen.needs_quote && screen.settled {

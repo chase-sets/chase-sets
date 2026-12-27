@@ -169,6 +169,7 @@ describe("what an account holder is shown of a Wallet Funding", () => {
         {
           ...quoteView,
           status: "captured",
+          paymentStarted: true,
           refundedAmount: "0.00",
           capturedAt: at,
           refundAttention: attentionView,
