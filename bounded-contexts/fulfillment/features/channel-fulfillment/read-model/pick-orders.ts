@@ -30,6 +30,8 @@ export type ChannelRecordEntry = Readonly<{
   tenantId: string;
   version: number;
   labeled: boolean;
+  /** The order is marked shipped: one of its packages left. */
+  dispatched?: boolean;
 }>;
 
 async function readRecordEntry(
@@ -74,6 +76,7 @@ async function readRecordEntry(
         "fulfillment.channel-fulfillment-record.dispatched",
       ].includes(event.eventType),
     ),
+    dispatched: history.some((event) => event.eventType === "fulfillment.channel-fulfillment-record.dispatched"),
   };
   // No split plan carries per-line allocations today. Never guess a package or return a partial order.
   const identities = new Set<string>();
@@ -136,6 +139,11 @@ export async function visibleChannelRecords(
  * A seller's real channel labels bought in the last two weeks for packages not yet marked shipped. A
  * package whose order was cancelled or changed since is left out, and an older one is taken to have
  * been shipped some other way.
+ *
+ * An order can have more than one label. Its first ships as the package the order names and each
+ * further one as a package of its own (`packageId` on its purchase), so a label counts until its
+ * own package leaves: the order being marked shipped by another of its packages does not end it. A
+ * label that a later, still standing label replaced is not one to ship, and is left out.
  */
 const unshippedLabels = (account: "$1" | "$2") => `fulfillment_postage_label_operations o
         WHERE o.seller_account_id=${account} AND o.subject_kind='channel-fulfillment-record'
@@ -144,14 +152,23 @@ const unshippedLabels = (account: "$1" | "$2") => `fulfillment_postage_label_ope
           AND o.request_json->>'combinedInto' IS NULL
           AND NOT EXISTS (
             SELECT 1 FROM event_store_events e
-             WHERE e.stream_id='fulfillment.channel-package-' || o.subject_id
+             WHERE e.stream_id='fulfillment.channel-package-' || COALESCE(o.request_json->>'packageId', o.subject_id)
                AND e.event_type='fulfillment.channel-package.dispatched')
+          AND NOT EXISTS (
+            SELECT 1 FROM fulfillment_postage_label_operations r
+             WHERE r.tenant_id=o.tenant_id AND r.seller_account_id=o.seller_account_id
+               AND r.subject_kind=o.subject_kind AND r.subject_id=o.subject_id
+               AND r.operation_kind='purchase-usps-label' AND r.status='effect-applied'
+               AND r.request_json->>'replaces'=o.operation_id)
           AND NOT EXISTS (
             SELECT 1 FROM event_store_events e
              WHERE e.stream_id='fulfillment.channel-fulfillment-record-' || o.subject_id
                AND e.event_type NOT IN ('fulfillment.channel-fulfillment-record.created',
                                         'fulfillment.channel-fulfillment-record.snapshot-part',
-                                        'fulfillment.channel-fulfillment-record.label-attached'))`;
+                                        'fulfillment.channel-fulfillment-record.label-attached')
+               AND NOT (e.event_type='fulfillment.channel-fulfillment-record.dispatched'
+                        AND e.payload->>'packageId' IS DISTINCT FROM
+                            COALESCE(o.request_json->>'packageId', o.subject_id)))`;
 
 /** How many of a seller's channel packages have a real label and are not marked shipped yet. */
 export async function countUnshippedChannelPackages(db: PgQueryable, accountId: string): Promise<number> {

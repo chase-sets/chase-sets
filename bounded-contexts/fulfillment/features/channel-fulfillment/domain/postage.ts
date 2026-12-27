@@ -402,6 +402,15 @@ export function purchaseTarget(recordId: string, mode: string) {
   return mode === "production" ? `purchase:${recordId}:initial` : `purchase:${recordId}:test`;
 }
 
+/**
+ * Whether a purchase's target is one of an order's label targets in this mode: its first label's,
+ * or that of another label bought beside it (`<first label's target>:another:<the labels it had>`).
+ */
+export function holdsLabelTarget(targetKey: string, recordId: string, mode: string) {
+  const first = purchaseTarget(recordId, mode);
+  return targetKey === first || targetKey.startsWith(`${first}:another:`);
+}
+
 /** The command key of one package's purchase within one confirmed batch. */
 export function packageKeyDigest(batch: string, recordId: string) {
   return createHash("sha256").update(`channel-postage-package/v1\n${batch}\n${recordId}`).digest("hex");
