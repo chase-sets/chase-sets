@@ -96,7 +96,7 @@
   "blueprint.add.rule": "Add Rule",
   "blueprint.add.rule.2": "Add Rule",
   "blueprint.all": "All",
-  "blueprint.allowed.option.ids.comma.separated.leave": "Allowed Option IDs (comma-separated, leave empty for all)",
+  "blueprint.allowed.option.ids.comma.separated.leave": "Allowed Option IDs (comma-separated, at least one to publish)",
   "blueprint.allowed.options": "Allowed Options",
   "blueprint.always": "Always",
   "blueprint.applies.when": "Applies When",

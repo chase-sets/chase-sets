@@ -1079,12 +1079,13 @@ it.skipIf(!config)(
           }
           await make(kind, kind + "_unnamed");
         }
-        // A blueprint is published once its order names each of its dimensions.
-        const ordered = async (id: string, dimensions: string[], order?: string[], later?: string[]) => {
+        // A blueprint is published once its order names each of its dimensions and each allows an option.
+        const allowed = { ...rule, allowedOptionIds: ["chc_a"] };
+        const ordered = async (id: string, dimensions: string[], order?: string[], later?: string[], own = allowed) => {
           const stream = streamOf("blueprints", id);
           const ask = (ids: string[]) =>
             fact(stream, "blueprint.dimensions-set", {
-              dimensionRules: ids.map((dimensionId) => ({ dimensionId, ...rule })),
+              dimensionRules: ids.map((dimensionId) => ({ dimensionId, ...own })),
             });
           await make("blueprints", id);
           await ask(dimensions);
@@ -1099,6 +1100,7 @@ it.skipIf(!config)(
           await ordered("bp_twice", ["dim_a"], ["dim_a", "dim_a"]),
           await ordered("bp_fewer", ["dim_a", "dim_b"], ["dim_b", "dim_a"], ["dim_a"]),
           await ordered("bp_more", ["dim_a"], ["dim_a"], ["dim_a", "dim_b"]),
+          await ordered("bp_closed", ["dim_a"], ["dim_a"], undefined, rule),
         ];
         const sold = ["itm_draft", "itm_active", "itm_active_since", "itm_archived"];
         for (const id of sold) await item(id, { status: id.split("_")[1] as Given["status"], blueprint: "bp_ordered" });
@@ -2090,7 +2092,7 @@ const RECEIPTS: readonly string[] = [
   "a-interval=ran 0 0 0 0 | not due | not due",
   "a-due-again=ran 0 0 0 0 | processed 0 | ",
   "b-changed=blueprint.archived 1, blueprint.deprecated 1, blueprint.published 4, catalog-item.archived 1, category.archived 1, category.deprecated 1, category.published 2, component.activated 2, component.archived 1, component.deprecated 1, dimension.activated 2, dimension.archived 1, dimension.deprecated 1, field.activated 2, field.archived 1, field.deprecated 1, reference-record.archived 1, reference-record.deprecated 1, reference-record.published 2, reference-type.archived 1, reference-type.deprecated 1, reference-type.published 2",
-  "b-changed-says=blueprints_draft succeeded; blueprints_draft_since failed Only draft blueprints can be published.; blueprints_active skipped Only draft Blueprints can be published. Current status: active.; blueprints_active_since skipped Only draft Blueprints can be published. Current status: active.; blueprints_deprecated skipped Only draft Blueprints can be published. Current status: deprecated.; blueprints_deprecated_since skipped Only draft Blueprints can be published. Current status: deprecated.; blueprints_archived skipped Only draft Blueprints can be published. Current status: archived.; blueprints_archived_since skipped Only draft Blueprints can be published. Current status: archived.; blueprints_unnamed succeeded; blueprints_streamless failed Blueprint must be created first.; blueprints_unknown skipped Record was not found.; bp_unordered failed Published blueprints require a canonical order for every dimension.; bp_ordered succeeded; bp_partial failed Published blueprints require a canonical order for every dimension.; bp_twice failed Published blueprints require a canonical order for every dimension.; bp_fewer succeeded; bp_more failed Published blueprints require a canonical order for every dimension.",
+  "b-changed-says=blueprints_draft succeeded; blueprints_draft_since failed Only draft blueprints can be published.; blueprints_active skipped Only draft Blueprints can be published. Current status: active.; blueprints_active_since skipped Only draft Blueprints can be published. Current status: active.; blueprints_deprecated skipped Only draft Blueprints can be published. Current status: deprecated.; blueprints_deprecated_since skipped Only draft Blueprints can be published. Current status: deprecated.; blueprints_archived skipped Only draft Blueprints can be published. Current status: archived.; blueprints_archived_since skipped Only draft Blueprints can be published. Current status: archived.; blueprints_unnamed succeeded; blueprints_streamless failed Blueprint must be created first.; blueprints_unknown skipped Record was not found.; bp_unordered failed Published blueprints require a canonical order for every dimension.; bp_ordered succeeded; bp_partial failed Published blueprints require a canonical order for every dimension.; bp_twice failed Published blueprints require a canonical order for every dimension.; bp_fewer succeeded; bp_more failed Published blueprints require a canonical order for every dimension.; bp_closed failed Published blueprints require at least one allowed option for every dimension.",
   "b-changed-says=itm_draft skipped Only active Catalog Items can be archived. Current status: draft.; itm_active succeeded; itm_active_since failed Only active items can be archived.; itm_archived skipped Only active Catalog Items can be archived. Current status: archived.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Record was not found.",
   "b-changed-again=",
   "b-changed-again-says=dimensions_draft failed Only draft dimensions can be activated.; dimensions_draft_since failed Only draft dimensions can be activated.; dimensions_active skipped Only draft Dimensions can be activated. Current status: active.; dimensions_active_since skipped Only draft Dimensions can be activated. Current status: active.; dimensions_deprecated skipped Only draft Dimensions can be activated. Current status: deprecated.; dimensions_deprecated_since skipped Only draft Dimensions can be activated. Current status: deprecated.; dimensions_archived skipped Only draft Dimensions can be activated. Current status: archived.; dimensions_archived_since skipped Only draft Dimensions can be activated. Current status: archived.; dimensions_unnamed failed Only draft dimensions can be activated.; dimensions_streamless failed Dimension must be created first.; dimensions_unknown skipped Record was not found.",
