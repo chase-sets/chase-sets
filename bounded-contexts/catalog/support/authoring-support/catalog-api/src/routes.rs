@@ -2,9 +2,10 @@
 //! route files of the features it mounts.
 
 use crate::{
-    NAME, Stop, authored, bulk,
+    NAME, Stop, authored, blueprints, bulk,
+    categories::{self, Category},
     command::Commands,
-    dimensions, fields,
+    components, dimensions, fields,
     references::{self, ReferenceRecord, ReferenceType},
     sent,
     table::{Row, Table},
@@ -53,6 +54,10 @@ const fn put(path: &'static str) -> Rule {
     manage(Method::PUT, path)
 }
 
+const fn delete(path: &'static str) -> Rule {
+    manage(Method::DELETE, path)
+}
+
 /// Every one applies the context's own events. Each checkpoint carries its version.
 macro_rules! projections {
     ($($name:literal $version:literal)+) => {
@@ -92,6 +97,39 @@ pub static CONTEXT: Context = Context {
             post(fields::ACTIVATE),
             post(fields::DEPRECATE),
             post(fields::ARCHIVE),
+            read(components::ALL),
+            post(components::ALL),
+            post(components::PREVIEW),
+            read(components::ONE),
+            put(components::ONE),
+            post(components::FIELD_RULES),
+            delete(components::FIELD_RULE),
+            post(components::DIMENSION_RULES),
+            delete(components::DIMENSION_RULE),
+            post(components::ACTIVATE),
+            post(components::DEPRECATE),
+            post(components::ARCHIVE),
+            read(blueprints::ALL),
+            post(blueprints::ALL),
+            post(blueprints::PREVIEW),
+            read(blueprints::ONE),
+            put(blueprints::ONE),
+            post(blueprints::COMPONENT),
+            delete(blueprints::COMPONENT),
+            put(blueprints::FIELDS),
+            put(blueprints::DIMENSIONS),
+            put(blueprints::ORDER),
+            post(blueprints::PUBLISH),
+            post(blueprints::DEPRECATE),
+            post(blueprints::ARCHIVE),
+            read(categories::ALL),
+            post(categories::ALL),
+            post(categories::PREVIEW),
+            read(categories::ONE),
+            put(categories::ONE),
+            post(categories::PUBLISH),
+            post(categories::DEPRECATE),
+            post(categories::ARCHIVE),
             read(templates::ALL),
             post(templates::ALL),
             read(templates::ONE),
@@ -177,6 +215,18 @@ impl Routes {
             }
             ("GET", fields::ALL) => Answer::ok(fields::TABLE.page(db, &call.query).await?),
             ("GET", fields::ONE) => found(fields::TABLE.row(db, id).await?, fields::NOT_FOUND),
+            ("GET", components::ALL) => Answer::ok(components::TABLE.page(db, &call.query).await?),
+            ("GET", components::ONE) => {
+                found(components::TABLE.row(db, id).await?, components::NOT_FOUND)
+            }
+            ("GET", blueprints::ALL) => Answer::ok(blueprints::TABLE.page(db, &call.query).await?),
+            ("GET", blueprints::ONE) => {
+                found(blueprints::TABLE.row(db, id).await?, blueprints::NOT_FOUND)
+            }
+            ("GET", categories::ALL) => Answer::ok(categories::TABLE.page(db, &call.query).await?),
+            ("GET", categories::ONE) => {
+                found(categories::TABLE.row(db, id).await?, categories::NOT_FOUND)
+            }
             ("GET", templates::ALL) => Answer::ok(templates::TABLE.page(db, &call.query).await?),
             ("GET", templates::ONE) => {
                 found(templates::TABLE.row(db, id).await?, templates::NOT_FOUND)
@@ -189,6 +239,9 @@ impl Routes {
             ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,
             ("POST", dimensions::PREVIEW) => preview(db, &dimensions::TABLE, call.body).await?,
             ("POST", fields::PREVIEW) => preview(db, &fields::TABLE, call.body).await?,
+            ("POST", components::PREVIEW) => preview(db, &components::TABLE, call.body).await?,
+            ("POST", blueprints::PREVIEW) => preview(db, &blueprints::TABLE, call.body).await?,
+            ("POST", categories::PREVIEW) => preview(db, &categories::TABLE, call.body).await?,
             _ => return self.command(rule, call).await,
         })
     }
@@ -211,6 +264,12 @@ impl Routes {
             dimensions::command(&commands, rule, params, body).await?
         } else if is_about(fields::ALL) {
             fields::command(&commands, rule, params, body).await?
+        } else if is_about(components::ALL) {
+            components::command(&commands, rule, params, body).await?
+        } else if is_about(blueprints::ALL) {
+            blueprints::command(&commands, rule, params, body).await?
+        } else if is_about(categories::ALL) {
+            authored::command::<Category>(&commands, rule, params, body).await?
         } else if is_about(templates::ALL) {
             authored::command::<Template>(&commands, rule, params, body).await?
         } else if is_about(references::types::ALL) {
@@ -280,9 +339,12 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 5] = [
+    const KINDS: [(&str, &str, &str); 8] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
+        (components::ALL, "cmp_1", "activate"),
+        (blueprints::ALL, "bpr_1", "publish"),
+        (categories::ALL, "ctg_1", "publish"),
         (templates::ALL, "dtp_1", "publish"),
         (references::types::ALL, "rft_1", "publish"),
         (references::records::ALL, "ref_1", "publish"),
@@ -293,7 +355,15 @@ mod tests {
         let mut kinds = KINDS.iter();
         let kind = kinds.find(|(all, ..)| rule.path.starts_with(all));
         let (_, id, begin) = kind.unwrap();
-        let path = rule.path.replace("{id}", id).replace("{optionId}", "chc_1");
+        let mut path = rule.path.replace("{id}", id);
+        for (name, id) in [
+            ("{optionId}", "chc_1"),
+            ("{fieldId}", "fld_1"),
+            ("{dimensionId}", "dim_1"),
+            ("{componentId}", "cmp_1"),
+        ] {
+            path = path.replace(name, id);
+        }
         (path, BODY.replace("begin", begin))
     }
 
@@ -304,6 +374,9 @@ mod tests {
         "behavior": { "filterable": true, "searchable": true, "sortable": true },
         "displayTemplateId": "dtp_1", "target": {}, "titleTemplate": "{item.title}",
         "referenceTypeId": "rft_1", "referenceRecordId": "ref_1", "typeKey": "a",
+        "componentId": "cmp_1", "blueprintId": "bpr_1", "categoryId": "ctg_1",
+        "required": true, "allowedOptionIds": [], "fieldRules": [], "dimensionRules": [],
+        "canonicalDimensionOrder": [],
         "selection": { "ids": ["dim_1"] }
     }"#;
 
@@ -456,6 +529,63 @@ mod tests {
                 "/api/catalog/reference-records/ref_1",
                 r#"{"relationships":[{"relationshipType":"a"}]}"#,
                 "A relationship needs a relationshipType and a referenceId.",
+            ),
+            // Of two ids in a path, the first is looked at first.
+            (
+                "DELETE",
+                components::FIELD_RULE,
+                "/api/catalog/components/fld_1/field-rules/cmp_1",
+                "",
+                "componentId must start with cmp_.",
+            ),
+            (
+                "DELETE",
+                components::DIMENSION_RULE,
+                "/api/catalog/components/cmp_1/dimension-rules/fld_1",
+                "",
+                "dimensionId must start with dim_.",
+            ),
+            (
+                "POST",
+                components::FIELD_RULES,
+                "/api/catalog/components/cmp_1/field-rules",
+                r#"{"fieldId":"fld_1"}"#,
+                "required must be true or false.",
+            ),
+            (
+                "POST",
+                blueprints::COMPONENT,
+                "/api/catalog/blueprints/bpr_1/components/bpr_1",
+                "",
+                "componentId must start with cmp_.",
+            ),
+            (
+                "PUT",
+                blueprints::DIMENSIONS,
+                "/api/catalog/blueprints/bpr_1/dimensions",
+                r#"{"dimensionRules":[{"dimensionId":"dim_1","required":true}]}"#,
+                "dimensionRules[0].allowedOptionIds must start with chc_.",
+            ),
+            (
+                "PUT",
+                blueprints::ORDER,
+                "/api/catalog/blueprints/bpr_1/product-resolution-rules",
+                "{}",
+                "canonicalDimensionOrder must be a list of texts.",
+            ),
+            (
+                "POST",
+                categories::ALL,
+                categories::ALL,
+                r#"{"categoryId":"ctg_1","parentCategoryId":"ref_1"}"#,
+                "parentCategoryId must start with ctg_.",
+            ),
+            (
+                "POST",
+                categories::PREVIEW,
+                categories::PREVIEW,
+                r#"{"action":"activate"}"#,
+                "Unknown bulk action: activate.",
             ),
             // Reference data is published, and nothing of it is activated.
             (
