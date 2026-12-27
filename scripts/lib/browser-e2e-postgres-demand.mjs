@@ -12,6 +12,7 @@ import {
   doksWorkerCategoryHostEnv,
   doksWorkerSearchHostEnv,
   isDatabaseSecretKey,
+  nativeApiHost,
   platformHelmPreviewPostgresName,
   runtimeValuesRelativePath,
 } from "../render-platform-helm-values.mjs";
@@ -20,6 +21,7 @@ const apiPoolsPath = "deployables/platform-api/src/database-pools.ts";
 const workerPoolsPath = "deployables/platform-worker/src/database-pools.ts";
 const contextPoolsPath = "infrastructure/platform-runtime/context-pools.ts";
 const runtimeLifecyclePath = "infrastructure/platform-runtime/runtime-lifecycle.ts";
+const nativeApiPoolsPath = "deployables/platform-api/native/src/native.rs";
 const nativeHostSessionsPath = "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs";
 const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
 const constructorRoots = [
@@ -645,6 +647,13 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
       );
       if (pendingRegistrationLocks) {
         Object.assign(pendingRegistrationLocks, { source: lockPoolAt, reason: "Pending Registration lock pool" });
+      }
+      // The native host beside it keeps a pool of the same size for each database it opens.
+      for (const setting of nativeApiHost.nativeHost.componentEnv.filter((key) => key.startsWith("DATABASE_URL_"))) {
+        if (!env[setting]) throw new Error(`Preview native API host has no ${setting}.`);
+        hold(`${name}-native`, "runtime", nativeApiPoolsPath, "native API host pools", () =>
+          createPgPool(env[setting], { max: Number(env.DATABASE_POOL_MAX) }),
+        );
       }
     } else if (kind === "worker") {
       const config = configFor(env, workerContexts);

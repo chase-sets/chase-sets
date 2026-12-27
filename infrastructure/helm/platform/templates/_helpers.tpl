@@ -169,6 +169,47 @@ app.kubernetes.io/managed-by: {{ .root.Release.Service }}
 {{- end }}
 {{- end -}}
 
+{{- /*
+  What a native host gets besides its port and its upstream. nativeHost.componentEnv names settings
+  of its component, so a value or a secret has one source; nativeHost.env holds the host's own. HOSTS
+  is every name the component is called by: its Service, and each ingress host with a path to it.
+*/ -}}
+{{- define "chase-sets-platform.nativeHostEnv" -}}
+{{- $root := .root -}}
+{{- $name := .name -}}
+{{- $component := .component -}}
+{{- $hosts := list (include "chase-sets-platform.componentName" .) -}}
+{{- range $root.Values.doksIngress.hosts -}}
+{{- $host := .host -}}
+{{- range .paths -}}
+{{- if eq .service $name -}}
+{{- $hosts = append $hosts $host -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+- name: "HOSTS"
+  value: {{ $hosts | uniq | join "," | quote }}
+{{- range $setting, $value := $component.nativeHost.env }}
+- name: {{ $setting | quote }}
+  value: {{ $value | quote }}
+{{- end }}
+{{- $env := list -}}
+{{- range $setting := $component.nativeHost.componentEnv -}}
+{{- $found := false -}}
+{{- range $component.env -}}
+{{- if eq .name $setting -}}
+{{- $env = append $env . -}}
+{{- $found = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $found -}}
+{{- fail (printf "nativeHost.componentEnv names %s, which %s does not set" $setting $name) -}}
+{{- end -}}
+{{- end -}}
+{{- $shared := dict "kind" $component.kind "env" $env "envOverrides" $component.envOverrides -}}
+{{- include "chase-sets-platform.env" (dict "root" $root "name" $name "component" $shared) -}}
+{{- end -}}
+
 {{- define "chase-sets-platform.quiesceDeployments" -}}
 {{- $root := .root -}}
 {{- $names := list -}}
@@ -247,7 +288,7 @@ affinity:
 {{- /*
   A preview release's worker runs the native Discovery host, which connects only
   verified: it trusts the CA preview-postgres.yaml issues for this release, for
-  this release's preview Postgres host only.
+  this release's preview Postgres host only. So does a service's native host that opens databases.
 */ -}}
 {{- $previewPostgresCa := and $root.Values.previewPostgres.enabled (eq .name "platform-worker") -}}
 {{- $isQuiesceJob := and (eq $component.kind "job") $component.job.quiesce.enabled -}}
@@ -269,6 +310,7 @@ affinity:
 {{- fail "nativeHost.upstreamDrainDelaySeconds must be longer than nativeHost.drainDelaySeconds" -}}
 {{- end -}}
 {{- end -}}
+{{- $nativeHostPreviewCa := and $nativeHost.enabled $nativeHost.componentEnv $root.Values.previewPostgres.enabled -}}
 {{- $portName := ternary "upstream" "http" (default false $nativeHost.enabled) -}}
 {{- if and (hasKey $component "useImageDefaultCommand") (not (kindIs "bool" $component.useImageDefaultCommand)) -}}
 {{- fail "useImageDefaultCommand must be a boolean" -}}
@@ -424,6 +466,22 @@ containers:
         value: {{ int $component.port | quote }}
       - name: "PLATFORM_API_UPSTREAM"
         value: {{ printf "http://127.0.0.1:%d" (int $nativeHost.upstreamPort) | quote }}
+{{- if $nativeHost.componentEnv }}
+{{ include "chase-sets-platform.nativeHostEnv" . | trim | indent 6 }}
+    {{- if or $managedPostgresCa $nativeHostPreviewCa }}
+    volumeMounts:
+      {{- if $managedPostgresCa }}
+      - name: "managed-postgres-ca"
+        mountPath: "/var/run/secrets/chase-sets/managed-postgres"
+        readOnly: true
+      {{- end }}
+      {{- if $nativeHostPreviewCa }}
+      - name: "preview-postgres-ca"
+        mountPath: "/var/run/secrets/chase-sets/preview-postgres"
+        readOnly: true
+      {{- end }}
+    {{- end }}
+{{- end }}
     readinessProbe:
       httpGet:
         path: "/native-host/ready"
@@ -443,7 +501,7 @@ containers:
     resources:
 {{ toYaml (required "nativeHost.resources is required" $nativeHost.resources) | nindent 6 }}
 {{- end }}
-{{- if or $managedPostgresCa $previewPostgresCa }}
+{{- if or $managedPostgresCa $previewPostgresCa $nativeHostPreviewCa }}
 volumes:
   {{- if $managedPostgresCa }}
   - name: "managed-postgres-ca"
@@ -453,7 +511,7 @@ volumes:
         - key: "managed-postgres-ca.crt"
           path: "ca.crt"
   {{- end }}
-  {{- if $previewPostgresCa }}
+  {{- if or $previewPostgresCa $nativeHostPreviewCa }}
   - name: "preview-postgres-ca"
     secret:
       secretName: {{ include "chase-sets-platform.previewPostgresTlsName" $root | quote }}

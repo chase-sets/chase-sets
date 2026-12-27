@@ -4,7 +4,8 @@ The Rust host for `deployables/platform-api`. It answers the bounded contexts it
 relays every other request to the TypeScript API, unchanged apart from per-connection headers. The
 platform image holds it as `/usr/local/bin/chase-sets-platform-api`. In staging and previews the
 [chart](../../../infrastructure/helm/platform/README.md) runs it beside the TypeScript API in the same
-pod, and names no context there, so it only relays. Production does not run it.
+pod, and names the contexts it answers there: `nativeApiContexts` in
+`scripts/render-platform-helm-values.mjs`. Production does not run it.
 
 ## What a request passes
 
@@ -69,7 +70,9 @@ Per context:
    None of them calls Collections. Nothing changes yet.
 2. The host is deployed as a relay only: `nativeHost` in the chart's values gives it the port the
    callers already use. This happens once, and undoing it is `nativeHost.enabled: false`.
-3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging first. Both servers read and append
+3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging and previews first: add it to
+   `nativeApiContexts` with the contexts it reads, then render the values. A setting only this context
+   needs also goes in `nativeApiSettings` there. Both servers read and append
    to the same tables under the same locks, so requests may be split between them during a rollout.
 4. When nothing has been handed back for long enough, the TypeScript routes are removed.
 
@@ -84,7 +87,9 @@ misspelled hand-back cannot pass for one.
 2. `PLATFORM_API_NATIVE_CONTEXTS` and `PLATFORM_API_NATIVE_EXCEPT`: comma-separated. Empty by default.
 3. `HOSTS`: every name the API is called by, the internal service name too. Required with a context.
 4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
-   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits).
+   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits). Every
+   connection is verified. Where `DEPLOYMENT_ENVIRONMENT` is `preview`, an address the TypeScript API
+   uses in plaintext is reached over TLS, with the authority the chart mounts for that release.
 5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
    value that is not a positive number stops the start.
 6. `PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED` and `PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS`:
