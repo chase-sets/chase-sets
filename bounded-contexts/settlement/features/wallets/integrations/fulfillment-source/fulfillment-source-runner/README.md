@@ -49,6 +49,9 @@ moves a wallet:
 - A refund to the card takes its money from its lot once it is paid. One that fails
   after that puts the money back.
 
+`src/wallet/refund.rs` has what Payments' wallet funding job asks of a wallet for such a refund:
+to set its money aside, take it, free it or give it back, each once however often it is asked.
+
 `SETTLEMENT_PREPAID_BALANCE_ENABLED` decides whether such money can be added, refunded
 or disputed. Neither side reads it for the rules above.
 

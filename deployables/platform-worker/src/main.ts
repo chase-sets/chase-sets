@@ -661,6 +661,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // This worker's application at eBay and the keys of sellers' credentials, or that it has none;
   // the host is told only with a job that works with sellers' eBay accounts.
   ebay: { application: config.ebayOAuthConfiguration, keyring: config.channelCredentialKeyring },
+  // Whether this worker's own Settlement holds added funds as Prepaid Balance; the host is told
+  // only with the job that settles wallet fundings.
+  prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,

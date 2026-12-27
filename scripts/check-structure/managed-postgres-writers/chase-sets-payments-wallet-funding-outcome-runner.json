@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/payments/features/wallet-funding/api/wallet-funding-reconciliation-runner",
+  "holds": "The wallet funding reconciliation runner holds the statements that list the fundings nobody has settled, note when one was looked at, release its amount against the account's limit and count the refunds that need a person. It appends what Stripe says became of a funding's payment and refunds, appends to Settlement's wallet stream what a refund does to it, and binds the job to the shared runner.",
+  "manifest": "0c58872d444adcc6f5e4c1aa4780e368eda2c9f2b848e7e516ac3ed77faaeafe",
+  "consumers": {
+    "examples/payments_wallet_funding_reconciliation_runner_parity.rs": "4382292cdd42bb3b3dde107cc27c6f8ee9a25c820d739b2afbbe154de9669e3e",
+    "src/lib.rs": "f5a53a5b61b0f84c60188ef8ced4dd850206da764219b5ddf7b8ac0b938b37f2",
+    "src/postgres.rs": "f09d690da0f0a25680201389798624bc9673b00a79520445f709792af43d5225",
+    "src/refund.rs": "778e5257ee6c6fefcb5adaad79a3f268eaa36706b814b5c9d0b4cad797754aa1",
+    "src/tests.rs": "fce5785389b84c8310eb58126e343a054b0ffb6d80876529f87888828c5f1896"
+  }
+}
