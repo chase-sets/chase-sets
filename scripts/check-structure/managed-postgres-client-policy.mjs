@@ -354,7 +354,7 @@ const categoryHost = {
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "9f2f5b5403b6b85c1603ea96175bc6901f892944ca75a4bbb458efc195c69461",
-    "src/bin/discovery-projections.rs": "7a056e0d2f9327d621e09048308a229a35ebb6726994a9848a3ea71975e49985",
+    "src/bin/discovery-projections.rs": "1c9f0e7b660d72ba3251e1aa799491172b1e3a01186c710722847428517149d9",
     "src/projections/config.rs": "2b413009aa5196a2d8cdafc5f9863eeabe7c116cd11a4102acb0347d6271788a",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "7fe2f1b4f9cced2ae30879ef212a41ba5d35279d37b994c568a8b1bcec526eeb",
@@ -377,7 +377,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "03cea0de45dd2eb7715260b45748e663e7164fa9f76e343bd14ad06decd864f4",
+    "src/projections/tests.rs": "e4d4c933d6a2d623865366d059a5498da9e4e25ee63a35c6cdfa514971db17f9",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "8f212a5f36a30175a4731c0b043cd0cf5a66bb53b61a6e805c31d25f94a5dc1d",
   },
