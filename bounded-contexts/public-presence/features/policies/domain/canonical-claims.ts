@@ -74,7 +74,7 @@ export const canonicalClaimRegistry: Readonly<Record<CanonicalClaimId, Canonical
       "bounded-contexts/payments/features/payments/domain/domain.ts:1608-1622",
       "infrastructure/stripe-payments/index.ts:1080-1145",
       "infrastructure/stripe-payments/index.ts:1207-1234",
-      "bounded-contexts/payments/features/payments/api/runtime.ts:3707-3760",
+      "bounded-contexts/payments/features/payments/api/runtime.ts:3710-3763",
       "infrastructure/stripe-payments/index.ts:489-589",
       "bounded-contexts/payments/features/payments/api/runtime.ts:376-409",
       "bounded-contexts/payments/features/payments/api/runtime.ts:1836-1881",

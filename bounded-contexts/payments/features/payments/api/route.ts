@@ -179,6 +179,12 @@ function errorCode(error: unknown) {
     : "validation_failed";
 }
 
+/** The refusal a read states on purpose. Any other failure is thrown on, so its own text never reaches the caller. */
+function statedRefusal(error: unknown) {
+  if (!(error instanceof PaymentsDomainError)) throw error;
+  return error;
+}
+
 /**
  * Reads a saved payment method command body. The form carries the loader's `accountId`; a
  * mismatch with the acting account is `account_changed` before any read or write.
@@ -552,7 +558,8 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
 
         return c.json(status);
       } catch (error) {
-        return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+        const { code, message } = statedRefusal(error);
+        return c.json({ error: { code, message } }, 400);
       }
     })
     .get("/order-inputs", async (c) => {
@@ -578,7 +585,8 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
 
         return c.json({ orders: orders.map(accountOrderInputSnapshot) });
       } catch (error) {
-        return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 404);
+        const { code, message } = statedRefusal(error);
+        return c.json({ error: { code, message } }, 404);
       }
     })
     .get("/checkout/preview-status", async (c) => {
@@ -600,7 +608,8 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
 
         return c.json(status);
       } catch (error) {
-        return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+        const { code, message } = statedRefusal(error);
+        return c.json({ error: { code, message } }, 400);
       }
     })
     .get("/checkout/saved-instruments", async (c) => {
@@ -906,7 +915,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
 
         return c.json(recovery);
       } catch (error) {
-        return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+        return c.json({ error: { code: "validation_failed", message: statedRefusal(error).message } }, 400);
       }
     })
     .get("/checkout/payment-start/:sessionId", async (c) => {
