@@ -1013,6 +1013,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "identity-user-projection",
     sourceContextName: "identity",
   }),
+  "magic-link-email": Object.freeze({
+    targetContextName: "auth",
+    projectionName: "auth-session-transactional-email-projection",
+    sourceContextName: "auth",
+  }),
   "auth-session": Object.freeze({
     targetContextName: "auth",
     projectionName: "auth-session-projection",

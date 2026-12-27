@@ -425,6 +425,7 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
                 action={&source.page_path}
                 aria-label={(!hero).then_some(t.waitlist_form_title())}
                 data-section={panel.section()}
+                data-repeat="waitlist"
                 on:formdata={handlers::fill(event, target)}
             >
                 <input type="hidden" name="panel" value={panel.as_str()}>
