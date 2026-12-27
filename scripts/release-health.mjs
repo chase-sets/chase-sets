@@ -811,6 +811,7 @@ function validateRollbackIdentity(input, recoveryMode, errors) {
     return;
   }
   const keys = new Set();
+  const primaryImages = [];
   for (const [index, workload] of input.rollbackWorkloadIdentities.entries()) {
     if (
       !isNonEmptyString(workload?.kind) ||
@@ -843,17 +844,25 @@ function validateRollbackIdentity(input, recoveryMode, errors) {
       }
       if (image.containerType === "application" && image.container.trim() === workload.component.trim()) {
         matchingPrimaryImages += 1;
-        if (!image.image.trim().endsWith(`@${input.rollbackObservedDigest}`)) {
-          errors.push(
-            `rollbackWorkloadIdentities[${index}].images[${imageIndex}] does not match rollbackObservedDigest.`,
-          );
-        }
+        const pinned = /^(.+?)(?::[^/:@]+)?@(sha256:[0-9a-f]{64})$/i.exec(image.image.trim());
+        const label = `rollbackWorkloadIdentities[${index}].images[${imageIndex}]`;
+        if (pinned) primaryImages.push({ label, repository: pinned[1], digest: pinned[2] });
+        else errors.push(`${label} must be pinned by a sha256 digest.`);
       }
     }
     if (matchingPrimaryImages !== 1) {
       errors.push(
         `rollbackWorkloadIdentities[${index}] must contain exactly one canonical component application image.`,
       );
+    }
+  }
+  // The observed digest identifies the platform image. The Corten apps are built as their own images, so only
+  // images from the platform image's repository have to match it.
+  const platformRepository = primaryImages.find(({ digest }) => digest === input.rollbackObservedDigest)?.repository;
+  for (const { label, repository, digest } of primaryImages) {
+    if (digest === input.rollbackObservedDigest) continue;
+    if (platformRepository === undefined || repository === platformRepository) {
+      errors.push(`${label} does not match rollbackObservedDigest.`);
     }
   }
 }
