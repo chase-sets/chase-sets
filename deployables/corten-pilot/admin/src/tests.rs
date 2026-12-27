@@ -3148,6 +3148,16 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
         (Method::GET, "/blueprints/bpr_seed" | "/blueprints/bpr_other") => {
             Json(catalog_blueprint(rest.trim_start_matches("/blueprints/"))).into_response()
         }
+        (Method::GET, "/blueprints/bpr_active") => {
+            let mut active = catalog_blueprint("bpr_active");
+            active["status"] = json!("active");
+            let clauses = active["dimension_rules"][0]["appliesWhen"].as_array_mut().unwrap();
+            clauses.push(json!({ "dimensionId": "dim_c", "dimensionName": "Size", "optionIds": [], "options": [] }));
+            Json(active).into_response()
+        }
+        (Method::PUT, "/blueprints/bpr_active/dimensions") if !body.contains("chc_a") => {
+            refusal(StatusCode::BAD_REQUEST, "validation_failed", "An active blueprint can only allow more options.")
+        }
         (Method::DELETE, "/blueprints/bpr_seed/components/cmp_gone") => {
             refusal(StatusCode::CONFLICT, "invalid_transition", "The component is not attached to this blueprint.")
         }
@@ -3999,7 +4009,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
         ("/catalog/blueprints/bpr_seed/field-rules", "field_id=fld_seed&required=0&field_id=+fld_x+&field_id="),
         (
             "/catalog/blueprints/bpr_seed/dimension-rules",
-            "dimension_id=dim_x&required=0&allowed_option_ids=chc_1%2C+chc_2&applies_when=dim_b%3Dchc_x%7Cchc_y%2C+bad",
+            "dimension_id=dim_x&required=0&allowed_option_ids=chc_1%2C+chc_2&applies_when=dim_b%3Dchc_x%7Cchc_y%2C+bad%2C+dim_c%3D",
         ),
         ("/catalog/blueprints/bpr_seed/product-resolution-rules", "canonical_dimension_order=dim_b%2C+dim_seed%2C"),
         ("/catalog/blueprints/bpr_seed/components", "component_id=+cmp_x+"),
@@ -4037,6 +4047,39 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
         (&Method::DELETE, "/api/catalog/blueprints/bpr_seed/components/cmp_seed")
     );
     assert_eq!(sent.len(), 7);
+}
+
+#[tokio::test]
+async fn a_blueprint_in_use_only_offers_its_dimension_rules() {
+    let pilot = Pilot::new().await;
+    let at = "/catalog/blueprints/bpr_active";
+    let (_, _, html) = pilot.send(get(at, Some("staff"))).await;
+    assert!(html.contains(&format!(r#"action="{at}/dimension-rules" data-patch"#)), "{html}");
+    for closed in ["field-rules", "product-resolution-rules", "components/cmp_seed/detach"] {
+        assert!(!html.contains(&format!(r#"action="{at}/{closed}""#)), "{closed}: {html}");
+    }
+    let (_, headers, html) = pilot.send(opened(&format!("{at}/dimension-rules"))).await;
+    assert!(headers.contains_key("corten-patch") && html.contains(r#"value="chc_a""#), "{html}");
+    // A clause that never holds stays, or the change would be more than one Option. A new one does not.
+    assert!(html.contains(r#"value="dim_b=chc_x, dim_c=""#), "{html}");
+    let one_more =
+        "dimension_id=dim_seed&required=0&allowed_option_ids=chc_a%2C+chc_new&applies_when=dim_b%3Dchc_x%2C+dim_c%3D%2C+dim_d%3D";
+    let (status, _, _) = pilot.send(post(&format!("{at}/dimension-rules"), one_more, true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let sent = pilot.catalog_writes();
+    assert_eq!((sent.len(), sent[0].path.as_str()), (1, "/api/catalog/blueprints/bpr_active/dimensions"));
+    let sent: Value = serde_json::from_str(&sent[0].body).unwrap();
+    assert_eq!(sent["dimensionRules"][0]["allowedOptionIds"], json!(["chc_a", "chc_new"]));
+    let clauses = json!([{ "dimensionId": "dim_b", "optionIds": ["chc_x"] }, { "dimensionId": "dim_c", "optionIds": [] }]);
+    assert_eq!(sent["dimensionRules"][0]["appliesWhen"], clauses);
+    // What the API refuses stays in the open dialog, with JavaScript and without.
+    for patch in [true, false] {
+        let swap = "dimension_id=dim_seed&required=0&allowed_option_ids=chc_new";
+        let (status, _, html) = pilot.send(post(&format!("{at}/dimension-rules"), swap, patch)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains("An active blueprint can only allow more options."), "{html}");
+        assert!(html.contains(r#"value="chc_new""#), "{html}");
+    }
 }
 
 #[tokio::test]

@@ -604,8 +604,9 @@ fn split_ids(text: &str) -> Vec<&str> {
 }
 
 /// `dimensionId=optionId|optionId` clauses separated by commas, without a clause that names no
-/// dimension or no option (`parseApplicabilityClauses`).
-fn applies_clauses(text: &str) -> Vec<Value> {
+/// dimension or no option (`parseApplicabilityClauses`). One that names no option never holds: it
+/// stays for the dimensions in `never`, whose stored clause is such a one.
+fn applies_clauses(text: &str, never: &[&str]) -> Vec<Value> {
     text.split(',')
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
@@ -613,7 +614,8 @@ fn applies_clauses(text: &str) -> Vec<Value> {
             let mut parts = entry.split('=');
             let dimension = parts.next().unwrap_or("").trim();
             let options: Vec<&str> = parts.next().unwrap_or("").split('|').map(str::trim).filter(|s| !s.is_empty()).collect();
-            (!dimension.is_empty() && !options.is_empty()).then(|| json!({ "dimensionId": dimension, "optionIds": options }))
+            let is_one = !options.is_empty() || never.contains(&dimension);
+            (!dimension.is_empty() && is_one).then(|| json!({ "dimensionId": dimension, "optionIds": options }))
         })
         .collect()
 }
@@ -761,8 +763,14 @@ impl DimensionRulesInput {
         Some(Self::from_rows(rows))
     }
 
-    /// `setBlueprintDimensions`'s body: the rows with a dimension id.
-    pub fn body(&self) -> Value {
+    /// `setBlueprintDimensions`'s body: the rows with a dimension id. `stored` is the rules it has,
+    /// whose clauses that never hold are kept.
+    pub fn body(&self, stored: &[DimensionRuleIds]) -> Value {
+        let never = |id: &str| -> Vec<&str> {
+            let rule = stored.iter().filter(|rule| rule.dimension_id == id);
+            let clauses = rule.flat_map(|rule| &rule.applies_when);
+            clauses.filter(|c| c.option_ids.is_empty()).map(|c| c.dimension_id.as_str()).collect()
+        };
         let rules: Vec<Value> = self
             .rows()
             .iter()
@@ -772,7 +780,7 @@ impl DimensionRulesInput {
                     "dimensionId": r.dimension_id.trim(),
                     "required": r.required,
                     "allowedOptionIds": split_ids(&r.allowed_option_ids),
-                    "appliesWhen": applies_clauses(&r.applies_when),
+                    "appliesWhen": applies_clauses(&r.applies_when, &never(r.dimension_id.trim())),
                 })
             })
             .collect();
@@ -810,7 +818,7 @@ impl DimensionRuleInput {
     /// a dimension or an option is dropped (`parseApplicabilityClauses`).
     pub fn body(&self) -> Value {
         let allowed = split_ids(&self.allowed_option_ids);
-        let applies = applies_clauses(&self.applies_when);
+        let applies = applies_clauses(&self.applies_when, &[]);
         let mut body = json!({ "dimensionId": self.dimension_id.trim(), "required": self.required, "appliesWhen": applies });
         if !allowed.is_empty() {
             body["allowedOptionIds"] = json!(allowed);
