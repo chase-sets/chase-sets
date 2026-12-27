@@ -2575,7 +2575,7 @@ test.describe("catalog staging provider sync UAT helpers", () => {
   test("recognizes a no-promotable settled operator state", () => {
     expect(
       promotionPreviewHasNoPromotableBlocker(
-        "Resolve before continuing 1 blocker(s). No promotable observations. Pull provider data or review rows.",
+        "Resolve before continuing. Blockers across this provider context and the promotion command plan: 1. No promotable observations. Pull provider data or review rows.",
       ),
     ).toBe(true);
   });
