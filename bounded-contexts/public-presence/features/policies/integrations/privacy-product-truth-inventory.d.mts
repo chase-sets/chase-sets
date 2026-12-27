@@ -80,7 +80,7 @@ export type PrivacyProductTruthDerivationInput = Readonly<{
   externalPackageClassifications?: Readonly<Record<string, PrivacyProductTruthExternalPackageClassification>>;
   consumerDeployables?: readonly string[];
   metadataOnlyDeployables?: readonly string[];
-  /** Context manifest text by tracked path, read in place of the working tree. */
+  /** Context or package manifest text by tracked path, read in place of the working tree. */
   manifestSources?: Readonly<Record<string, string>>;
 }>;
 

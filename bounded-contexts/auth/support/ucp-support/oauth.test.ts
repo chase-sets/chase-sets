@@ -2541,9 +2541,9 @@ async function managementFixture(configured = true) {
     excludeRevokedGrant: vi.fn(async () => true),
     enqueueDelivery: vi.fn(async () => {}),
     claimPendingDeliveries: vi.fn(async () => []),
-    renewClaim: vi.fn(async () => true),
-    markDelivered: vi.fn(async () => {}),
-    markFailed: vi.fn(async () => {}),
+    beginAttempt: vi.fn(async () => 1),
+    markDelivered: vi.fn(async () => true),
+    markFailed: vi.fn(async () => true),
     listForClient: vi.fn(async () => []),
     listDeadLettered: vi.fn(async () => []),
   } satisfies NonNullable<Parameters<typeof createUcpOAuthRoutes>[0]["agentWebhookOutbox"]>;

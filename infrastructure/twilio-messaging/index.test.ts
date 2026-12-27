@@ -153,6 +153,29 @@ describe("twilio messaging adapter", () => {
     });
   });
 
+  it("verifies the signature of Twilio's own published example", () => {
+    const form = {
+      CallSid: "CA1234567890ABCDE",
+      Caller: "+12349013030",
+      Digits: "1234",
+      From: "+12349013030",
+      To: "+18005551212",
+    };
+    const verify = (rawBody: string) =>
+      parseTwilioMessagingWebhook({
+        rawBody,
+        url: "https://mycompany.com/myapp.php?foo=1&bar=2",
+        signatureHeader: "0/KCTR6DLpKmkAf8muzZqo1nDgQ=",
+        authToken: "12345",
+      });
+
+    // The example is a call, so a verified one carries no message to record.
+    expect(verify(new URLSearchParams(form).toString())).toBeNull();
+    expect(() => verify(new URLSearchParams({ ...form, Digits: "1235" }).toString())).toThrow(
+      "Twilio webhook signature verification failed.",
+    );
+  });
+
   it("rejects callbacks with invalid signatures", () => {
     expect(() =>
       parseTwilioMessagingWebhook({
@@ -168,7 +191,7 @@ describe("twilio messaging adapter", () => {
 function signTwilio(url: string, rawBody: string, authToken: string) {
   const params = new URLSearchParams(rawBody);
   const payload = `${url}${[...params.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([key, value]) => `${key}${value}`)
     .join("")}`;
 

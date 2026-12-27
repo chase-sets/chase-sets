@@ -36,6 +36,7 @@ export class ChannelCredentialError extends Error {
       | "invalid-envelope"
       | "invalid-keyring"
       | "unavailable"
+      | "damaged"
       | "conflict"
       | "forbidden"
       | "counter-overflow"
@@ -45,3 +46,7 @@ export class ChannelCredentialError extends Error {
     this.name = "ChannelCredentialError";
   }
 }
+
+/** Only a new grant cures it: the seller has to give access again. */
+export const isDamagedCredential = (error: unknown): boolean =>
+  error instanceof ChannelCredentialError && error.code === "damaged";

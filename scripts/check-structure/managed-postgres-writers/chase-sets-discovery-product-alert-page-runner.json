@@ -3,7 +3,6 @@
   "holds": "The plan holds the product-alert page statements and reads the shared Fact.",
   "manifest": "4788e9dfab3f99410191deee1df3cc6d43a168dc4046b3c81338382392cd07c5",
   "consumers": {
-    "examples/alert_page_decode_census.rs": "fc1efd182edfcdd0066b1be58d24892588db072d68e4f3f112a280609c7126c1",
     "examples/alert_page_runner_parity.rs": "511fdd2b843b5dee089962b4232d7877d4d1cfdc9bf24fc88f888965372c79c9",
     "src/lib.rs": "866ebec169280c4ff7bd0ba68bbc6922493028c8dfab814d564ba53495665a70",
     "src/plan.rs": "014645f057e667980e934f559b0faa0323f4487aeea1b45932f4dd122af747c0",

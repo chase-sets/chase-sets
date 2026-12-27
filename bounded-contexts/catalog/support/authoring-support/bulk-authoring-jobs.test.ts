@@ -114,7 +114,20 @@ const claimOutcome = {
   jobMaxActiveClaims: 1,
 };
 
-function workerHarness() {
+const emptySummary = {
+  workflowName: "catalog.authoring-bulk",
+  jobId: "job_removal",
+  total: 0,
+  queued: 0,
+  running: 0,
+  completed: 0,
+  failed: 0,
+  skipped: 0,
+  activeClaims: 0,
+  expiredClaims: 0,
+};
+
+function workerHarness(db: PgQueryable = { query: async () => ({ rows: [] }) }) {
   const parentStore = {
     enqueue: vi.fn(
       async (input: {
@@ -127,13 +140,22 @@ function workerHarness() {
       .fn<DurableJobStore<CatalogAuthoringBulkJobPayload, CatalogAuthoringBulkJobProgress, unknown>["claimNext"]>()
       .mockResolvedValue(null),
     get: vi.fn(async () => job()),
+    updateProgress: vi.fn(async (_input: { progress: CatalogAuthoringBulkJobProgress }) => true),
+    complete: vi.fn(async (_input: { progress: CatalogAuthoringBulkJobProgress; result: unknown }) => true),
+    fail: vi.fn(async (_input: { progress: CatalogAuthoringBulkJobProgress; errorMessage: string }) => true),
     listEvents: vi.fn(async () => []),
+    listActive: vi.fn(async (_input?: { jobKinds?: readonly string[] }): Promise<Job[]> => []),
+    cancel: vi.fn(async (_input: { jobId: string; progress: CatalogAuthoringBulkJobProgress; errorMessage: string }) =>
+      job({ status: "failed" }),
+    ),
   };
   const unitStore = {
     enqueue: vi.fn<Units["enqueue"]>().mockResolvedValue(0),
     claimNext: vi.fn<Units["claimNext"]>().mockResolvedValue({ claim: null, outcome: claimOutcome }),
     recordTerminal: vi.fn<Units["recordTerminal"]>().mockResolvedValue("recorded"),
     releaseClaim: vi.fn<Units["releaseClaim"]>().mockResolvedValue(true),
+    summarize: vi.fn<Units["summarize"]>().mockResolvedValue(emptySummary),
+    reconcileTerminalParent: vi.fn<Units["reconcileTerminalParent"]>().mockResolvedValue(true),
   };
   vi.mocked(createPostgresDurableJobStore).mockReturnValue(parentStore as never);
   vi.mocked(createPostgresDurableJobWorkUnitStore).mockReturnValue(unitStore as never);
@@ -141,7 +163,7 @@ function workerHarness() {
     .fn<CatalogServices["items"]["removeDraftsBulk"]>()
     .mockResolvedValue(itemResult("succeeded"));
   const services = { items: { removeDraftsBulk } } as unknown as CatalogServices;
-  const jobs = createCatalogAuthoringBulkJobServices({ query: async () => ({ rows: [] }) });
+  const jobs = createCatalogAuthoringBulkJobServices(db);
   return {
     jobs,
     services,
@@ -301,6 +323,218 @@ describe("bulk draft removal jobs", () => {
     expect(await h.jobs.get(retained.jobId, foreign)).toBeNull();
     expect(await h.jobs.listEvents(retained.jobId, 0, foreign)).toEqual([]);
     expect(h.parentStore.listEvents).not.toHaveBeenCalled();
+  });
+
+  it("J7: writes a job and its units in one transaction, or neither", async () => {
+    const statements: string[] = [];
+    const client = {
+      query: vi.fn(async (sql: string) => {
+        statements.push(sql);
+        return { rows: [] };
+      }),
+      release: vi.fn(),
+    };
+    const pool = { query: vi.fn(async () => ({ rows: [] })), connect: vi.fn(async () => client) };
+    const h = workerHarness(pool as never);
+    const ask = () => h.jobs.enqueue({ kind, action: "remove-drafts", itemIds: ["cat_1"], context: removalContext });
+
+    h.unitStore.enqueue.mockImplementationOnce(async () => {
+      expect(h.parentStore.enqueue).toHaveBeenCalledTimes(1);
+      expect(statements).toEqual(["BEGIN"]);
+      return 1;
+    });
+    await ask();
+    expect(statements).toEqual(["BEGIN", "COMMIT"]);
+
+    statements.length = 0;
+    h.unitStore.enqueue.mockRejectedValueOnce(new Error("synthetic unit failure"));
+    await expect(ask()).rejects.toThrow("synthetic unit failure");
+    expect(statements).toEqual(["BEGIN", "ROLLBACK"]);
+    // The stores of the transaction must not take its client for a pool.
+    for (const create of [createPostgresDurableJobStore, createPostgresDurableJobWorkUnitStore]) {
+      expect(vi.mocked(create).mock.calls.at(-1)![0]).not.toHaveProperty("connect");
+    }
+  });
+
+  describe("a job without an open unit", () => {
+    const endedRow = {
+      unit_id: "cat_1",
+      unit_kind: kind,
+      state: "completed",
+      payload: { itemId: "cat_1" },
+      result: { itemId: "cat_1", result: itemResult("succeeded") },
+      error_message: null,
+      claim_owner_id: null,
+      claim_token: null,
+      claimed_until: null,
+      attempt_count: 1,
+      created_at: timestamp,
+      updated_at: timestamp,
+      completed_at: timestamp,
+    };
+    const db = (rows: readonly unknown[]): PgQueryable => ({ query: async <T>() => ({ rows: rows as T[] }) });
+    const twoAsked = {
+      payload: { kind, action: "remove-drafts", itemIds: ["cat_1", "cat_2"] },
+      progress: { phase: "queued", completed: 0, total: 2, currentName: null, status: null },
+    } as const;
+
+    it("J8: completes once every unit ended", async () => {
+      const h = workerHarness(db([endedRow]));
+      h.parentStore.listActive.mockResolvedValueOnce([job({ status: "running" })]);
+
+      expect(await h.process()).toBe(true);
+
+      expect(h.parentStore.listActive).toHaveBeenCalledWith({
+        jobKinds: ["catalog.authoring.items.publish", "catalog.authoring.items.remove-drafts"],
+      });
+      const reconciled = h.unitStore.reconcileTerminalParent.mock.calls[0]![0];
+      expect(reconciled).toMatchObject({
+        jobId: "job_removal",
+        completeJob: true,
+        parentProgress: { phase: "completed", completed: 1, total: 1 },
+        parentResult: { total: 1, succeeded_count: 1 },
+      });
+      expect(h.parentStore.cancel).not.toHaveBeenCalled();
+    });
+
+    it("J9: is left alone while its units may still be on their way", async () => {
+      const h = workerHarness();
+      h.parentStore.listActive.mockResolvedValueOnce([job({ createdAt: new Date().toISOString() })]);
+
+      expect(await h.process()).toBe(false);
+
+      expect(h.unitStore.reconcileTerminalParent).not.toHaveBeenCalled();
+      expect(h.parentStore.cancel).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["none", [], 0],
+      ["some", [endedRow], 1],
+    ] as const)("J10: fails when %s of its units were ever written", async (_name, rows, completed) => {
+      const h = workerHarness(db(rows));
+      h.parentStore.listActive.mockResolvedValueOnce([job(twoAsked as never)]);
+
+      expect(await h.process()).toBe(true);
+
+      expect(h.parentStore.cancel).toHaveBeenCalledWith({
+        jobId: "job_removal",
+        progress: { phase: "failed", completed, total: 2, currentName: null, status: "failed" },
+        errorMessage: "Catalog authoring bulk job is missing enumerated work units.",
+      });
+      expect(h.unitStore.reconcileTerminalParent).not.toHaveBeenCalled();
+    });
+
+    it.each([{ queued: 1 }, { running: 1 }, { running: 1, expiredClaims: 1 }])(
+      "J11: is not ended while a unit is open: %j",
+      async (open) => {
+        const h = workerHarness(db([endedRow]));
+        h.parentStore.listActive.mockResolvedValueOnce([job()]);
+        h.unitStore.summarize.mockResolvedValueOnce({ ...emptySummary, total: 2, completed: 1, ...open });
+
+        expect(await h.process()).toBe(false);
+
+        expect(h.unitStore.reconcileTerminalParent).not.toHaveBeenCalled();
+        expect(h.parentStore.cancel).not.toHaveBeenCalled();
+      },
+    );
+  });
+});
+
+describe("bulk lifecycle jobs", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const lifecycle = "catalog.authoring.fields.lifecycle" as const;
+  const running = (completed: number, total: number) =>
+    ({ phase: "running", completed, total, currentName: null, status: "running" }) as const;
+
+  function claimedLifecycleJob(overrides: Partial<Job>) {
+    const h = workerHarness();
+    const execute = vi.fn<CatalogServices["fields"]["bulkLifecycle"]["execute"]>();
+    const services = { fields: { bulkLifecycle: { execute } } } as unknown as CatalogServices;
+    h.parentStore.claimNext.mockResolvedValueOnce(job({ jobKind: lifecycle, status: "running", ...overrides }));
+    return { ...h, execute, process: () => h.jobs.processNext({ claimOwnerId: "worker", services }) };
+  }
+
+  it("L1: is queued with the records it will change and their number", async () => {
+    const h = workerHarness();
+    const ask = (ids: readonly string[]) =>
+      h.jobs.enqueue({ kind: lifecycle, action: "publish", selection: { mode: "ids", ids }, context: removalContext });
+
+    await ask(["fld_1", " fld_2 ", "fld_1"]);
+
+    expect(h.parentStore.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({ selection: { mode: "ids", ids: ["fld_1", "fld_2"] } }),
+        progress: expect.objectContaining({ phase: "queued", completed: 0, total: 2 }),
+      }),
+    );
+    await expect(ask([" "])).rejects.toThrow("Choose at least one record.");
+    expect(h.parentStore.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("L2: keeps its records and their number when another worker goes on with it", async () => {
+    const selection = { mode: "ids", ids: ["fld_1", "fld_2", "fld_3"] } as const;
+    const h = claimedLifecycleJob({
+      payload: { kind: lifecycle, action: "publish", selection },
+      progress: running(2, 3),
+      attemptCount: 2,
+    });
+    const result = { action: "publish", ids: selection.ids, total: 3, succeeded_count: 1, skipped_count: 2 };
+    h.execute.mockResolvedValueOnce({ ...result, failed_count: 0, candidates: [] });
+
+    expect(await h.process()).toBe(true);
+
+    expect(h.execute).toHaveBeenCalledExactlyOnceWith(selection, "publish", removalContext, expect.anything());
+    expect(h.parentStore.updateProgress).toHaveBeenCalledWith(
+      expect.objectContaining({ progress: expect.objectContaining({ phase: "running", total: 3 }) }),
+    );
+    expect(h.parentStore.complete).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        progress: expect.objectContaining({ phase: "completed", completed: 3, total: 3 }),
+        result: expect.objectContaining({ total: 3, succeeded_count: 1, skipped_count: 2 }),
+      }),
+    );
+  });
+
+  it("L3: still runs a job that was queued with a filter", async () => {
+    const selection = { mode: "filter", query: { status: "draft" } } as const;
+    const h = claimedLifecycleJob({ payload: { kind: lifecycle, action: "publish", selection } });
+    h.execute.mockResolvedValueOnce({
+      action: "publish",
+      ids: ["fld_1"],
+      total: 1,
+      succeeded_count: 1,
+      skipped_count: 0,
+      failed_count: 0,
+      candidates: [],
+    });
+
+    expect(await h.process()).toBe(true);
+
+    expect(h.execute).toHaveBeenCalledExactlyOnceWith(selection, "publish", removalContext, expect.anything());
+    expect(h.parentStore.complete).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ progress: expect.objectContaining({ phase: "completed", completed: 1, total: 1 }) }),
+    );
+  });
+
+  it("L4: says how far it got when it cannot go on", async () => {
+    const h = claimedLifecycleJob({
+      payload: { kind: lifecycle, action: "publish", selection: { mode: "ids", ids: ["fld_1", "fld_2"] } },
+      progress: { phase: "queued", completed: 0, total: 2, currentName: null, status: "queued" },
+    });
+    h.execute.mockImplementationOnce(async (_selection, _action, _context, options) => {
+      await options?.onProgress?.({ completed: 1, total: 2, currentName: "One", status: "succeeded" });
+      throw new Error("synthetic read failure");
+    });
+
+    expect(await h.process()).toBe(true);
+
+    expect(h.parentStore.fail).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        progress: expect.objectContaining({ phase: "failed", completed: 1, total: 2 }),
+        errorMessage: "synthetic read failure",
+      }),
+    );
   });
 });
 

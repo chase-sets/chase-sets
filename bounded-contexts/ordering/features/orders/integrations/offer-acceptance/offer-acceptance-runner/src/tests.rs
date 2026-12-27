@@ -282,7 +282,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "function quotePlan",
             "\nasync function buildDemandOptions",
-            0xeddd_23eb_da7e_9bad,
+            0xcf91_a149_f1ba_4688,
         ),
         (
             runtime,
@@ -294,7 +294,7 @@ fn the_rules_are_the_incumbent_text() {
             policies,
             "",
             "const orderPaymentDeadlines",
-            0xb72f_1ba4_1cb6_6125,
+            0x1018_f659_7eba_80ac,
         ),
         (
             policies,

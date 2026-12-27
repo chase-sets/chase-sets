@@ -12,6 +12,7 @@ use tokio::{
 const SETTINGS: Settings<'static> = Settings {
     account: "123456",
     data_source: "7890",
+    country: "US",
     language: "en",
     feed_label: "US",
     secret_name: "fixture-credential",
@@ -706,6 +707,32 @@ fn a_token_goes_only_to_an_https_address_or_this_machine() {
 }
 
 #[test]
+fn only_a_reference_to_a_record_approves_a_live_sync() {
+    for right in [
+        "GOOGLE-SHOPPING-SYNC-APPROVAL-2026-06-04",
+        " OPS-41\n",
+        "LAUNCH-001",
+        "tickets",
+        "\u{1f600}\u{1f600}\u{1f600}",
+        "\u{85}ticket",
+    ] {
+        assert!(Approval::recorded(right).is_some(), "{right:?}");
+    }
+    for wrong in ["", " ", "OPS-4", " OPS-4 ", "\u{feff}ticket\u{feff}"] {
+        assert!(Approval::recorded(wrong).is_none(), "{wrong:?}");
+    }
+    for placeholder in PLACEHOLDERS {
+        for wrong in [
+            placeholder.to_owned(),
+            placeholder.to_uppercase(),
+            format!("\t{placeholder}  "),
+        ] {
+            assert!(Approval::recorded(&wrong).is_none(), "{wrong:?}");
+        }
+    }
+}
+
+#[test]
 fn settings_and_credentials_no_request_can_carry_are_refused() {
     let usable = |change: fn(&mut Settings<'static>)| {
         let mut settings = SETTINGS;
@@ -714,12 +741,22 @@ fn settings_and_credentials_no_request_can_carry_are_refused() {
     };
     assert!(usable(|_| {}));
     assert!(usable(|s| s.language = "en-US"));
-    let wrong: [fn(&mut Settings<'static>); 7] = [
+    assert!(usable(|s| s.country = "CA"));
+    let wrong: [fn(&mut Settings<'static>); 16] = [
         |s| s.account = "",
         |s| s.account = "12/34",
         |s| s.account = "[account]",
+        |s| s.data_source = "",
         |s| s.data_source = "a b",
+        |s| s.country = "",
+        |s| s.country = "us",
+        |s| s.country = "USA",
+        |s| s.language = "",
         |s| s.language = "en~US",
+        |s| s.language = "EN",
+        |s| s.language = "en-us",
+        |s| s.language = "en-",
+        |s| s.feed_label = "",
         |s| s.feed_label = "\u{dc}S",
         |s| s.secret_name = "",
     ];
@@ -733,6 +770,7 @@ fn settings_and_credentials_no_request_can_carry_are_refused() {
     }
     assert_eq!(pkcs8("AQIDBA=="), None);
     let credential = |key: &str| json!({ "client_email": "a@b.test", "private_key": key });
+    let approval = Approval::recorded("OPS-41").unwrap();
     for credential in [
         String::new(),
         "[]".to_owned(),
@@ -741,7 +779,7 @@ fn settings_and_credentials_no_request_can_carry_are_refused() {
         credential(&pem("\nAQIDBA==\n")).to_string(),
     ] {
         assert!(
-            Merchant::live(SETTINGS, &credential, None).is_none(),
+            Merchant::live(SETTINGS, approval, &credential, None).is_none(),
             "{credential}"
         );
     }
@@ -794,5 +832,18 @@ fn the_incumbent_still_asks_this_way() {
   };",
     ] {
         assert!(sign_in.contains(kept), "{kept}");
+    }
+    let config = include_str!("../../config.ts");
+    let placeholders = PLACEHOLDERS.join("|").replace('/', "\\/");
+    for kept in [
+        &format!("  /^(?:{placeholders})$/i;"),
+        "  const normalized = value.trim();
+  return normalized.length >= 6 && !PLACEHOLDER_PRODUCTION_SYNC_APPROVAL_REFERENCE_PATTERN.test(normalized);",
+        "if (!/^[A-Z]{2}$/.test(input.targetCountry)) {",
+        "if (!/^[a-z]{2}(-[A-Z]{2})?$/.test(input.contentLanguage)) {",
+        "if (productionSyncApprovalReference && !isValidProductionSyncApprovalReference(productionSyncApprovalReference)) {",
+        "if (!input.dryRun && !productionSyncApprovalReference) {",
+    ] {
+        assert!(config.contains(kept), "{kept}");
     }
 }

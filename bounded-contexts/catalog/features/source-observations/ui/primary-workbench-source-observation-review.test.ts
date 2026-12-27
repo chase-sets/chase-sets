@@ -932,7 +932,7 @@ describe("Catalog primary workbench review payload split (#1971)", () => {
     expect(detail.productContentsEvidence).toMatchObject({
       state: "reviewable",
       lineCount: 1,
-      summary: "1 Product Contents line(s) are resolved and reviewable for promotion.",
+      summary: "Product Contents lines resolved and ready to review for promotion: 1.",
       rows: [
         expect.objectContaining({
           state: "reviewable",
@@ -976,7 +976,7 @@ describe("Catalog primary workbench review payload split (#1971)", () => {
 
     expect(detail.productContentsEvidence).toMatchObject({
       state: "rejected",
-      summary: "1 Product Contents line(s) were rejected with this Source Observation.",
+      summary: "Product Contents lines rejected with this Source Observation: 1.",
       rows: [expect.objectContaining({ state: "rejected" })],
     });
     expect(detail.promotionReadiness).toMatchObject({ state: "rejected" });
@@ -1033,7 +1033,7 @@ describe("Catalog primary workbench review payload split (#1971)", () => {
 
     expect(detail.productContentsEvidence).toMatchObject({
       state: "promoted",
-      summary: "1 Product Contents line(s) were promoted through Catalog commands.",
+      summary: "Product Contents lines promoted through Catalog commands: 1.",
       rows: [expect.objectContaining({ state: "promoted" })],
     });
     expect(detail.promotionReadiness).toMatchObject({ state: "already-promoted" });

@@ -244,7 +244,7 @@ fn desired(intent: &'static str, name: &str, content: Value) -> Composed {
 }
 
 /// `applyChannelPriceIncrease`: to the nearest cent, a half up.
-fn increased(cents: i64, percent: Option<i32>) -> i64 {
+pub fn increased(cents: i64, percent: Option<i32>) -> i64 {
     percent.map_or(cents, |percent| {
         (cents * (100 + i64::from(percent)) + 50) / 100
     })
@@ -460,7 +460,7 @@ fn is_graded(value: &Value) -> bool {
 
 /// `moneyToCents`: `^\d+(\.\d{1,2})?$` within the largest amount. The text is
 /// at most 32 characters.
-fn cents(amount: &str) -> Option<i64> {
+pub fn cents(amount: &str) -> Option<i64> {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     let amount = js::trim(amount);
     let (whole, part) = amount.split_once('.').unwrap_or((amount, "0"));

@@ -7,6 +7,7 @@ export interface HiddenInputProps extends Omit<
   type?: "hidden";
 }
 
+/** Form value the person does not see or edit. */
 export const HiddenInput = forwardRef<HTMLInputElement, HiddenInputProps>(function HiddenInput(
   { type = "hidden", readOnly = true, ...rest },
   ref,

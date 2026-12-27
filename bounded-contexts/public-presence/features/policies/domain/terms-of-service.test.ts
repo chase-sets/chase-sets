@@ -321,7 +321,7 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const section = termsSection("marketplace-role-and-limited-payments-agent");
     expect(sellerProceedsErrors(section.draftText)).toEqual([]);
     expect(section.draftText).not.toContain("and the Marketplace Checkout Fee");
-    const checkoutFeeRef = "bounded-contexts/payments/GLOSSARY.md:111-113";
+    const checkoutFeeRef = "bounded-contexts/payments/GLOSSARY.md:119-121";
     const [checkoutFee] = citedRanges(checkoutFeeRef);
     expect(section.reviewManifest.productTruthRefs).toContain(checkoutFeeRef);
     expect(checkoutFee!.text).toContain("buyer-side payment-level marketplace fee");

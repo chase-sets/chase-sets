@@ -550,15 +550,19 @@ it.skipIf(!config)(
         expect(await quarantineDetail(native)).toEqual(await quarantineDetail(inc));
         expect(await counts(native)).toEqual(await counts(inc));
       }
-      // Each wallet's facts from an index on: the seller, the kind, and the
-      // entry's direction and amount or the balance.
+      // Each wallet's facts from an index on: the seller, the kind, the entry's
+      // direction and amount or the balance, and what came out of each lot.
       const facts = async (after = 0) =>
         (await events(native)).slice(after).map((event) => {
           const data = JSON.parse(event.payload) as Record<string, unknown>;
+          const portions = (data.prepaidPortions ?? []) as { fundingId: string; amount: string }[];
           return [
             event.stream_id.slice(wallet("").length),
             event.event_type.split(".")[2],
-            ...[data.direction, data.amount ?? data.balanceAmount].filter((said) => said !== undefined),
+            ...[data.direction, data.amount ?? data.balanceAmount ?? data.availableAmount].filter(
+              (said) => said !== undefined,
+            ),
+            ...portions.map(({ fundingId, amount }) => fundingId + ":" + amount),
           ].join(" ");
         });
       const size = async () => (await events(native)).length;
@@ -859,6 +863,129 @@ it.skipIf(!config)(
         await parity();
         console.info("j: a label, its wallet and its ledger row commit together");
 
+        // A label uses the money its seller added by card before earnings, oldest
+        // lot first and never what a hold has set aside, and a refund gives each
+        // lot back what the label took from it.
+        const lot = (fundingId: string, requestedAmount: string, day: string) =>
+          stored("p", "prepaid-funded.v1", {
+            fundingId,
+            ledgerEntryId: "led_wallet_funding_" + fundingId,
+            requestedAmount,
+            feeAmount: "0.50",
+            grossAmount: requestedAmount.replace(".00", ".50"),
+            currencyCode: "usd",
+            capturedAt: `2026-11-${day}T10:00:00.000Z`,
+          });
+        await opened("p");
+        await stored("p", "ledger-entry-posted", entry({ ledgerEntryId: "led_p", amount: "20.00" }));
+        await lot("wfp_1", "3.00", "03");
+        await lot("wfp_2", "10.00", "04");
+        const spendHold = { holdId: "hold_p", paymentId: "pay_p", amount: "1.00" };
+        await stored("p", "spend-hold-placed", {
+          ...spendHold,
+          currencyCode: "usd",
+          placedAt: "2026-11-05T10:00:00.000Z",
+          expiresAt: null,
+          prepaidPortions: [{ fundingId: "wfp_1", amount: "1.00" }],
+        });
+        let spending = await size();
+        await labelled("p1", "p", 725);
+        await labelled("p2", "p", 900);
+        await refund("p2");
+        note("p", await probe());
+        await ts();
+        await parity();
+        expect(await facts(spending)).toEqual([
+          "p ledger-entry-posted debit 7.25 wfp_1:2.00 wfp_2:5.25",
+          "p ledger-entry-posted debit 9.00 wfp_2:4.75",
+          "p ledger-entry-posted credit 9.00 wfp_2:4.75",
+        ]);
+        // Two lost card disputes close their lots to new spending. Opening the
+        // wallet for the next label takes one back, below zero with its fee;
+        // the other waits for the hold on its lot, until the label after that.
+        const lost = (disputeId: string, fundingId: string, disputeAmount: string, disputeFeeAmount: string) =>
+          stored("p", "prepaid-dispute-lost-recorded.v1", {
+            disputeId,
+            fundingId,
+            disputeAmount,
+            disputeFeeAmount,
+            currencyCode: "usd",
+            recordedAt: "2026-11-06T10:00:00.000Z",
+          });
+        await lost("dp_2", "wfp_2", "6.00", "20.00");
+        await lost("dp_1", "wfp_1", "3.00", "15.00");
+        spending = await size();
+        await labelled("p3", "p", 100);
+        await refund("p1");
+        note("p-disputed", await probe());
+        await ts();
+        await parity();
+        expect(await facts(spending)).toEqual([
+          "p prepaid-clawed-back 1.25 wfp_2:4.75",
+          "p ledger-entry-posted debit 1.25",
+          "p ledger-entry-posted debit 20.00",
+          "p negative-balance-entered -1.25",
+          "p ledger-entry-posted debit 1.00",
+          "p ledger-entry-posted credit 7.25 wfp_1:2.00 wfp_2:5.25",
+        ]);
+        await stored("p", "spend-hold-released", {
+          ...spendHold,
+          reason: "payment-cancelled",
+          releasedAt: "2026-11-07T10:00:00.000Z",
+        });
+        spending = await size();
+        await labelled("p4", "p", 100);
+        note("p-freed", await probe());
+        await ts();
+        await parity();
+        expect(await facts(spending)).toEqual([
+          "p prepaid-clawed-back 0.00 wfp_1:3.00",
+          "p ledger-entry-posted debit 15.00",
+          "p ledger-entry-posted debit 1.00 wfp_2:1.00",
+        ]);
+        // A refund to the card that was refused, and one that failed after it was
+        // paid, leave their money in the lot for the next label.
+        const cardRefund = (kind: string, refundId: string, amount: string, said: Record<string, unknown>) =>
+          stored("p", `prepaid-refund-${kind}.v1`, {
+            reservationId: "prr_wfp_2_" + refundId,
+            fundingId: "wfp_2",
+            refundId,
+            amount,
+            ...said,
+          });
+        await cardRefund("reserved", "wfr_1", "1.00", { currencyCode: "usd", reservedAt: "2026-11-08T10:00:00.000Z" });
+        await cardRefund("released", "wfr_1", "1.00", {
+          evidence: "create-rejected",
+          providerRequestId: "req_1",
+          rejectionCode: "charge_disputed",
+          absenceEvidenceId: "req_2",
+          releasedAt: "2026-11-08T10:01:00.000Z",
+        });
+        await cardRefund("reserved", "wfr_2", "4.00", { currencyCode: "usd", reservedAt: "2026-11-08T10:02:00.000Z" });
+        await cardRefund("committed", "wfr_2", "4.00", {
+          ledgerEntryId: "led_wallet_funding_refund_wfp_2_wfr_2",
+          currencyCode: "usd",
+          factId: "fact_paid",
+          committedAt: "2026-11-08T10:03:00.000Z",
+          processorRefundReference: "re_2",
+        });
+        await cardRefund("failure-credited", "wfr_2", "4.00", {
+          ledgerEntryId: "led_wallet_funding_refund_failure_wfp_2_wfr_2",
+          currencyCode: "usd",
+          processorRefundReference: "re_2",
+          failureReason: "declined",
+          failureBalanceTransactionReference: null,
+          factId: "fact_failed",
+          creditedAt: "2026-11-08T10:04:00.000Z",
+        });
+        spending = await size();
+        await labelled("p5", "p", 500);
+        note("p-refunded", await probe());
+        await ts();
+        await parity();
+        expect(await facts(spending)).toEqual(["p ledger-entry-posted debit 5.00 wfp_2:4.25"]);
+        console.info("p: added funds spent, returned, refunded and taken back for a lost dispute");
+
         // A time the port cannot say JavaScript reads, a payload that is no
         // object and a missing activation stall the group before the fact until
         // they are mended. The incumbent stalls on the second, and does not
@@ -1020,12 +1147,16 @@ it.skipIf(!config)(
         "i-again=applied 51 0",
         "j-refused=page refused",
         "j-again=applied 53 2",
+        "p=applied 58 5",
+        "p-disputed=applied 61 3",
+        "p-freed=applied 63 2",
+        "p-refunded=applied 65 2",
         "s-time=page refused",
         "s-data=source refused",
         "s-data-incumbent=stalled",
         "s-inactive=page refused",
-        "s-mended=applied 56 2",
-        "d=applied 89 33",
+        "s-mended=applied 68 2",
+        "d=applied 101 33",
         'd-blocked=[["q1",1],["q10",0],["q11",0],["q12",0],["q13",0],["q2",1],["q3",0],["q4",0],["q5",0],["q6",0],["q7",0],["q8",0],["q9",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",

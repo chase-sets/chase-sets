@@ -202,14 +202,19 @@ fn the_fold_is_the_incumbent_text() {
   compareMoney,
   normalizeMoneyAmount,
   PaymentsDomainError,
+  subtractMoney,
 } from "../../../support/runtime-support/common";
 "##,
                 r##"  normalizeRefundOperation,
   refundAttentionKey,
+  refundAttentionRefundId,
   refundObservationConflict,
+  refusedCreationCover,
+  type WalletFundingListedRefund,
   type WalletFundingRefundAttention,
   type WalletFundingRefundOperation,
   type WalletFundingRefundObservation,
+  type WalletFundingRefundRejection,
 } from "./refund-operation";
 "##,
                 r##"export const initialWalletFundingState: WalletFundingState = {
@@ -256,12 +261,26 @@ fn the_fold_is_the_incumbent_text() {
       return { ...state, status: "cancelled" };
     case "payments.wallet-funding-refund-operation-recorded":
       return { ...state, refunds: { ...state.refunds, [event.data.refundId]: normalizeRefundOperation(event.data) } };
-    case "payments.wallet-funding-refund-attention-recorded":
-      return (state.refundAttention ?? []).some((entry) => refundAttentionKey(entry) === refundAttentionKey(event.data))
-        ? state
-        : { ...state, refundAttention: [...(state.refundAttention ?? []), event.data] };
+    case "payments.wallet-funding-refund-attention-recorded": {
+      const entries = state.refundAttention ?? [];
+      const at = entries.findIndex((entry) => refundAttentionKey(entry) === refundAttentionKey(event.data));
+      if (at < 0) return { ...state, refundAttention: [...entries, event.data] };
+      // The same matter again is not news. An operator's acknowledgement of it is kept, once, in place.
+      const acknowledgement = event.data.acknowledgement;
+      return acknowledgement && !entries[at]!.acknowledgement
+        ? {
+            ...state,
+            refundAttention: entries.map((entry, index) => (index === at ? { ...entry, acknowledgement } : entry)),
+          }
+        : state;
+    }
     case "payments.wallet-funding-refunded": {
       const next = { ...state, refundedAmount: addMoney(state.refundedAmount, event.data.refundAmount) };
+      return { ...next, status: state.status === "disputed" ? "disputed" : capturedStatus(next) };
+    }
+    case "payments.wallet-funding-refund-failed": {
+      // The refund did not reach the card, so it no longer counts as refunded.
+      const next = { ...state, refundedAmount: subtractMoney(state.refundedAmount, event.data.refundAmount) };
       return { ...next, status: state.status === "disputed" ? "disputed" : capturedStatus(next) };
     }
     case "payments.wallet-funding-dispute-recorded": {
@@ -311,6 +330,10 @@ fn the_fold_is_the_incumbent_text() {
             &[
                 r##"export function addMoney(left: string, right: string) {
   return addMoneyAmounts(left, right);
+}
+"##,
+                r##"export function subtractMoney(left: string, right: string) {
+  return subtractMoneyAmounts(left, right);
 }
 "##,
                 r##"  addMoneyAmounts,
@@ -374,6 +397,32 @@ fn the_fold_is_the_incumbent_text() {
 "##,
                 r##"export function addMoneyAmounts(left: string, right: string): MoneyAmount {
   return centsToMoneyAmount(moneyToCents(left) + moneyToCents(right));
+}
+"##,
+                r##"const SIGNED_MONEY_DECIMAL_PATTERN = /^-?\d+(?:\.\d{1,2})?$/;
+"##,
+                r##"export function trySignedMoneyToCents(value: string): bigint | null {
+  return parseMoneyCents(value, { allowNegative: true });
+}
+"##,
+                r##"export function signedMoneyToCents(value: string): bigint {
+  const cents = trySignedMoneyToCents(value);
+  if (cents === null) {
+    throw new Error(`Money amount must be a signed decimal at or below ${MONEY_AMOUNT_MAX}.`);
+  }
+  return cents;
+}
+"##,
+                r##"export function centsToSignedMoneyAmount(cents: number | bigint): SignedMoneyAmount {
+  const value = toIntegerBigInt(cents, "Money cents");
+  if (value < -MONEY_AMOUNT_MAX_CENTS || value > MONEY_AMOUNT_MAX_CENTS) {
+    throw new Error(`Money cents must be between -${MONEY_AMOUNT_MAX_CENTS} and ${MONEY_AMOUNT_MAX_CENTS}.`);
+  }
+  return formatCents(value) as SignedMoneyAmount;
+}
+"##,
+                r##"export function subtractMoneyAmounts(left: string, right: string): SignedMoneyAmount {
+  return centsToSignedMoneyAmount(signedMoneyToCents(left) - signedMoneyToCents(right));
 }
 "##,
                 r##"function formatCents(cents: bigint): string {
@@ -716,6 +765,90 @@ fn refunds_and_disputes_set_the_captured_status() {
         json!({ "1": "won", "undefined": "won", "null": "won" })
     );
     assert_eq!(keyed["status"], json!("captured"));
+}
+
+/// A refund that failed after it was paid is taken off again.
+#[test]
+fn a_failed_refund_no_longer_counts() {
+    let refund = |amount: &str| json!({ "refundAmount": amount });
+    let captured = fold(&[(QUOTED, quote()), (CAPTURED, json!({ "occurredAt": AT }))]).unwrap();
+    let full = after(captured.clone(), REFUNDED, refund("20.00")).unwrap();
+    for (failed, left, status) in [
+        (" 5.5 ", "14.50", "partially-refunded"),
+        ("20", "0.00", "captured"),
+        // The difference is signed, as the incumbent's is.
+        ("20.01", "-0.01", "partially-refunded"),
+        ("-1.00", "21.00", "partially-refunded"),
+    ] {
+        let state = after(full.clone(), REFUND_FAILED, refund(failed)).unwrap();
+        assert_eq!(state["refundedAmount"], json!(left));
+        assert_eq!(state["status"], json!(status));
+    }
+    // A disputed funding stays disputed.
+    let lost = json!({ "disputeId": "dp_1", "lifecycle": "lost" });
+    let disputed = after(full.clone(), DISPUTE_RECORDED, lost).unwrap();
+    let state = after(disputed, REFUND_FAILED, refund("20.00")).unwrap();
+    assert_eq!(state["refundedAmount"], json!("0.00"));
+    assert_eq!(state["status"], json!("disputed"));
+    // Nothing is added to an amount below zero.
+    let below = after(captured.clone(), REFUND_FAILED, refund("1.00")).unwrap();
+    assert_eq!(below["refundedAmount"], json!("-1.00"));
+    assert_eq!(after(below, REFUNDED, refund("1.00")), Err(Stop::Poison));
+    let least = with(captured, json!({ "refundedAmount": "-9999999999.99" }));
+    let same = after(least.clone(), REFUND_FAILED, refund("-0")).unwrap();
+    assert_eq!(same["refundedAmount"], json!("-9999999999.99"));
+    for (state, amount) in [
+        (least, json!("0.01")),
+        (full.clone(), json!("--1.00")),
+        (full.clone(), json!("- 1.00")),
+        (full.clone(), json!("5.")),
+        (full.clone(), json!(5)),
+        (full, json!(null)),
+    ] {
+        let failed = json!({ "refundAmount": amount });
+        assert_eq!(after(state, REFUND_FAILED, failed), Err(Stop::Poison));
+    }
+}
+
+/// An operator's acknowledgement joins the matter it is about, once.
+#[test]
+fn an_acknowledgement_is_kept_once_in_place() {
+    let matter = |refund: &str| json!({ "reason": "refund_terminal_outcome_conflict", "observation": { "refundId": refund, "status": "succeeded" }, "at": AT });
+    let said = |acknowledgement: Value| {
+        let mut said = matter("wfr_1");
+        said["at"] = json!("later");
+        said["acknowledgement"] = acknowledgement;
+        said
+    };
+    let first = json!({ "by": "usr_1", "reason": "Checked", "at": AT });
+    let mut state = quoted();
+    for data in [matter("wfr_1"), matter("wfr_2")] {
+        state = after(state, REFUND_ATTENTION_RECORDED, data).unwrap();
+    }
+    let unread = state.clone();
+    // One that says nothing changes nothing.
+    for nothing in [json!(null), json!(""), json!(false), json!(0)] {
+        state = after(state, REFUND_ATTENTION_RECORDED, said(nothing)).unwrap();
+        assert_eq!(state, unread);
+    }
+    let mut kept = matter("wfr_1");
+    kept["acknowledgement"] = first.clone();
+    for data in [
+        said(first),
+        said(json!({ "by": "usr_2", "reason": "Again", "at": AT })),
+        matter("wfr_1"),
+    ] {
+        state = after(state, REFUND_ATTENTION_RECORDED, data).unwrap();
+        assert_eq!(state["refundAttention"], json!([kept, matter("wfr_2")]));
+    }
+    // A stored null is no acknowledgement, and a new matter may bring its own.
+    let mut open = matter("wfr_1");
+    open["acknowledgement"] = Value::Null;
+    let open = with(quoted(), json!({ "refundAttention": [open] }));
+    for state in [open, quoted()] {
+        let state = after(state, REFUND_ATTENTION_RECORDED, kept.clone()).unwrap();
+        assert_eq!(state["refundAttention"], json!([kept]));
+    }
 }
 
 #[test]

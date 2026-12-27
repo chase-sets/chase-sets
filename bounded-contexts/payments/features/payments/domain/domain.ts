@@ -291,7 +291,9 @@ type AttachPaymentProviderSessionCommand = Pick<PaymentCreatedEvent["data"], Pro
   Readonly<{
     type: "AttachPaymentProviderSession";
     attachedAt: string;
-    outcome: "pending" | "authorized" | "captured";
+    outcome: "pending" | "authorized" | "captured" | "failed" | "cancelled";
+    failureCode: string | null;
+    failureMessage: string | null;
   }>;
 
 type RejectPaymentProviderCreationCommand = Readonly<{
@@ -1028,29 +1030,33 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
         recipe,
         ...facts
       } = state.creation;
-      const { type, outcome, attachedAt, ...provider } = command;
+      const { type, outcome, attachedAt, failureCode, failureMessage, ...provider } = command;
       const attached: PaymentProviderSessionAttachedEvent = {
         type: "payments.payment.provider-session-attached.v1",
         data: { ...provider, paymentId: facts.paymentId, attachedAt },
       };
       const created: PaymentCreatedEvent = { type: "payments.payment-created", data: { ...facts, ...provider } };
       const next = evolvePayment(state, attached);
-      return [
-        attached,
-        created,
-        ...(outcome === "pending"
-          ? []
-          : decidePayment(
-              next,
-              outcome === "captured"
-                ? { type: "RecordPaymentCapture", processorStatus: provider.processorStatus, capturedAt: attachedAt }
-                : {
-                    type: "RecordPaymentAuthorization",
-                    processorStatus: provider.processorStatus,
-                    authorizedAt: attachedAt,
-                  },
-            )),
-      ];
+      const { processorStatus } = provider;
+      const attachedWith = (result: PaymentCommand) => [attached, created, ...decidePayment(next, result)];
+      switch (outcome) {
+        case "pending":
+          return [attached, created];
+        case "authorized":
+          return attachedWith({ type: "RecordPaymentAuthorization", processorStatus, authorizedAt: attachedAt });
+        case "captured":
+          return attachedWith({ type: "RecordPaymentCapture", processorStatus, capturedAt: attachedAt });
+        case "failed":
+          return attachedWith({
+            type: "RecordPaymentFailure",
+            processorStatus,
+            failureCode,
+            failureMessage,
+            failedAt: attachedAt,
+          });
+        case "cancelled":
+          return attachedWith({ type: "CancelPayment", cancelledAt: attachedAt });
+      }
     }
     case "RejectPaymentProviderCreation":
       assert(state.status === "provider-pending" && state.paymentId, "Payment creation is not pending.");
@@ -1095,7 +1101,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
         return [];
       }
       assert(state.status !== "cancelled", "Cancelled payments cannot be captured.");
-      assert(state.status !== "failed", "Failed payments cannot be captured.");
+      if (state.status === "failed") assertCapturableAfterFailure(state);
       assert(state.status !== "partially-refunded", "Refunded payments cannot be captured.");
       assert(state.status !== "refunded", "Refunded payments cannot be captured.");
       assert(state.status !== "disputed", "Disputed payments cannot be captured.");
@@ -1135,7 +1141,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
       if (state.status === "failed") {
         return [];
       }
-      assert(state.status !== "captured", "Captured payments cannot fail.");
+      assert(state.capturedAt === null, "Captured payments cannot fail.");
       assert(state.status !== "cancelled", "Cancelled payments cannot fail.");
       return [
         {
@@ -1366,7 +1372,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
         command.providerDisputeId,
         "Dispute evidence submission must include a dispute id.",
       );
-      if (state.disputeEvidenceRecords.some((record) => record.providerDisputeId === providerDisputeId)) {
+      if (state.disputeEvidenceRecords.some((old) => old.submittedAt && old.providerDisputeId === providerDisputeId)) {
         return [];
       }
       return [
@@ -1816,3 +1822,14 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
       return assertNever(event);
   }
 };
+
+/** The processor can still take the money after it reported a failure, as when a declined buyer tries another card. */
+function assertCapturableAfterFailure(state: PaymentState) {
+  assert(state.capturedAt === null, "This payment was already captured.");
+  assert(state.failureCode !== "payment_creation_rejected", "The processor never accepted this payment.");
+  // The buyer's account balance went back to them when the payment failed, so it no longer covers its part.
+  assert(
+    compareMoney(state.balanceCreditAmount, "0.00") === 0,
+    "This payment was captured after it failed and its account balance was returned to the buyer.",
+  );
+}

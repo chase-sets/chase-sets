@@ -63,20 +63,23 @@ export function createChannelCredentialRuntime(
     if (!key || activeKeyId === undefined) throw new ChannelCredentialError("unavailable");
     return { key, keyId: activeKeyId };
   }
+  /** "damaged" is what no key can cure. Whatever a missing or wrong key could explain stays "unavailable". */
   function decrypt(row: Stored): Buffer {
+    if (row.ciphertext.length < 1 || row.ciphertext.length > 32768) throw new ChannelCredentialError("damaged");
+    let bytes: Buffer;
     try {
       const key = keys.get(row.keyId);
-      if (!key || row.ciphertext.length < 1 || row.ciphertext.length > 32768) throw new Error();
-      const bytes = openSecretEnvelope(key, encodeEnvelopeAad(metadata(row)), row);
-      try {
-        decodeTokenSet(bytes);
-        return bytes;
-      } catch {
-        bytes.fill(0);
-        throw new Error();
-      }
+      if (!key) throw new Error();
+      bytes = openSecretEnvelope(key, encodeEnvelopeAad(metadata(row)), row);
     } catch {
       throw new ChannelCredentialError("unavailable");
+    }
+    try {
+      decodeTokenSet(bytes);
+      return bytes;
+    } catch {
+      bytes.fill(0);
+      throw new ChannelCredentialError("damaged");
     }
   }
   async function read(db: PgQueryable, reference: string) {

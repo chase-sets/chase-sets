@@ -10,9 +10,9 @@
 //! and currency. The pilot reads the item again and takes the product's options from the page the
 //! form was drawn as, not the form; the API checks the item and product against the catalog and
 //! takes the alert's summary from it. An account's alert is created and the page comes back on its
-//! Watch tab, saying so, as marketplace's does. A guest's alert is saved
-//! as an intent, its owner in marketplace's own cookie, and the guest goes to marketplace's
-//! registration, whose return claims it on marketplace's item page.
+//! Watch tab, saying so, as marketplace's does. A guest's alert is saved as an intent, its owner in
+//! a cookie, and the guest goes to registration. They come back to the product's Watch tab with the
+//! intent in its address (`CLAIM`), where the page creates the alert (`claim`).
 //!
 //! An account's create is one attempt (the form's `SubmitKey`, sent as `attemptId`): the API
 //! answers the same attempt with the same request as the alert the first send created, so a form
@@ -27,7 +27,7 @@ use corten::{
 use serde::Serialize;
 
 use crate::{
-    api::{ApiError, Discovery as _, Item, ProductAlerts as _, Selected, segment},
+    api::{ApiError, Caller, Discovery as _, Item, ProductAlerts as _, Selected, segment},
     app::{Shared, sign_in_at, url},
     auth::Session,
     buying::BuyNotice,
@@ -43,6 +43,8 @@ pub const ANONYMOUS_PRODUCT_ALERT_COOKIE: &str = "chase_sets_anonymous_product_a
 const GUEST_ALERT_SECONDS: i64 = 30 * 24 * 60 * 60;
 /// The item page's parameter after Set alert: the write's receipt.
 pub const WATCHED: &str = "watched";
+/// The item page's parameter when a guest who set an alert comes back with an account: their intent.
+pub const CLAIM: &str = "claimProductAlertIntent";
 /// The permission an account's alert needs (`requireActorFromAuthApi`, `accounts.view`).
 const ACCOUNTS_VIEW: &str = "accounts.view";
 
@@ -150,22 +152,53 @@ pub fn alerts_href(receipt: &str) -> String {
     url::Notifications { place }.at(views::ProductAlertsId).href()
 }
 
-/// Marketplace's registration, back to the item's Watch tab with the intent to claim
-/// (`buildRegisterToClaimProductAlertHref`). Marketplace's: the claim is its item page's, which
-/// the pilot's does not make.
-fn register_href(slug: &str, intent: &str) -> String {
-    let back = format!("/items/{}?market=watch&claimProductAlertIntent={}", segment(slug), segment(intent));
-    let path = format!("/register?returnTo={}", segment(&back));
-    views::marketplace(&path).map(|u| u.to_string()).unwrap_or(path)
+/// Registration, back to `watch`, the product's Watch tab, with the intent the page there claims.
+fn register_href(watch: &str, intent: &str) -> String {
+    crate::register::href(&format!("{watch}&{CLAIM}={}", segment(intent)))
+}
+
+/// The guest alert owner the browser keeps.
+fn kept_owner(headers: &HeaderMap) -> Option<&str> {
+    cookie::get(headers, ANONYMOUS_PRODUCT_ALERT_COOKIE).filter(|id| id.starts_with("anon_"))
 }
 
 /// The guest alert owner a request writes as, by the id the browser keeps or a new one
 /// (`ensureAnonymousProductAlertOwnerId`).
 fn guest_owner(headers: &HeaderMap) -> String {
-    cookie::get(headers, ANONYMOUS_PRODUCT_ALERT_COOKIE)
-        .filter(|id| id.starts_with("anon_"))
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("anon_cmd_{}", uuid::Uuid::new_v4().simple()))
+    kept_owner(headers).map(str::to_owned).unwrap_or_else(|| format!("anon_cmd_{}", uuid::Uuid::new_v4().simple()))
+}
+
+/// Creates the alert a guest set before they had an account, for the account now signed in: the
+/// write's receipt, or why there is no alert (`unclaimed`).
+pub(crate) async fn claim(
+    t: ItemMsg,
+    session: Option<&Session>,
+    caller: &Caller<'_>,
+    headers: &HeaderMap,
+    intent: &str,
+) -> Result<String, String> {
+    match session {
+        None => return Err(t.route_sign_in_to_finish_product_alert().to_owned()),
+        Some(Session::Account(viewer)) if !viewer.actor.can(ACCOUNTS_VIEW) => {
+            return Err(t.route_account_cannot_create_product_alerts().to_owned());
+        }
+        Some(Session::Unavailable) => return Err(t.route_product_alert_claim_failed().to_owned()),
+        Some(Session::Account(_)) => {}
+    }
+    let Some(owner) = kept_owner(headers) else { return Err(t.route_product_alert_claim_failed().to_owned()) };
+    match caller.claim_product_alert(owner, intent).await {
+        Ok(receipt) => Ok(receipt.map(|r| r.param()).unwrap_or_default()),
+        Err(error) => {
+            tracing::warn!("a guest's Watch alert was not claimed: {error}");
+            Err(t.route_product_alert_claim_failed().to_owned())
+        }
+    }
+}
+
+/// What the Watch tab says of an alert that was not claimed, its form empty.
+pub(crate) fn unclaimed(message: String) -> BuyNotice {
+    let input = WatchInput { side: Side::Listing, threshold: String::new(), currency: String::new() };
+    BuyNotice::WatchRefused { message, input }
 }
 
 /// The page again on its Watch tab, saying in the form that sent it why nothing was saved.
@@ -238,7 +271,9 @@ pub(crate) async fn watch(
             }
         },
     };
-    let back = format!("/items/{}?market=watch", item.slug.as_deref().unwrap_or(&item.catalog_item_id));
+    // The Watch tab of the product chosen, so a guest comes back to the one their alert is for.
+    let shown = item.slug.as_deref().unwrap_or(&item.catalog_item_id);
+    let back = url::Item { slug: shown, state: address.clone(), after: Default::default() }.href();
     let mut alert = AlertRequest {
         market_side: input.side.as_str(),
         catalog_item_id: item.catalog_item_id.clone(),
@@ -251,16 +286,16 @@ pub(crate) async fn watch(
         source_path: None,
     };
     let Some(viewer) = viewer else {
-        // No one signed in: the intent, then marketplace's registration, which claims it on the
-        // way back. (A guest checkout's session is an account without accounts.view, refused below
-        // as marketplace refuses it.)
-        alert.source_path = Some(back);
+        // No one signed in: the intent, then registration, and back to the page that claims it. (A
+        // guest checkout's session is an account without accounts.view, refused below as marketplace
+        // refuses it.)
+        alert.source_path = Some(back.clone());
         let owner = guest_owner(&headers);
         let intent = match caller.product_alert_intent(&owner, &alert).await {
             Ok(intent) => intent,
             Err(error) => return refusal(&req, session, item, &address, input, error),
         };
-        let to: Uri = register_href(&slug, &intent.intent_id).parse().map_err(corten::Error::new)?;
+        let to: Uri = register_href(&back, &intent.intent_id).parse().map_err(corten::Error::new)?;
         let mut res = req.redirect(&to)?;
         let keep = cookie::SetCookie::new(ANONYMOUS_PRODUCT_ALERT_COOKIE, &owner).max_age(GUEST_ALERT_SECONDS);
         let keep = if config.proto == "https" { keep } else { keep.insecure() };

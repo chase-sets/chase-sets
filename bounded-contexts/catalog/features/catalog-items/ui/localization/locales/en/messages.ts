@@ -302,7 +302,7 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemListPage.japanese": "Japanese",
   "catalog.features.catalogItems.ui.catalogItemListPage.language": "Language",
   "catalog.features.catalogItems.ui.catalogItemListPage.language.code": "Language code",
-  "catalog.features.catalogItems.ui.catalogItemListPage.matching.items": "{count} matching Catalog Items",
+  "catalog.features.catalogItems.ui.catalogItemListPage.matching.items": "Matching Catalog Items: {count}",
   "catalog.features.catalogItems.ui.catalogItemListPage.new.catalog.item": "New Catalog Item",
   "catalog.features.catalogItems.ui.catalogItemListPage.no.items.to.publish": "No Catalog Items to publish",
   "catalog.features.catalogItems.ui.catalogItemListPage.operation": "Operation",

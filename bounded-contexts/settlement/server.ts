@@ -1,4 +1,3 @@
-export { createSettlementRequestApiClient } from "./support/request-support/api-client";
 export {
   createMoneyMovementGateway,
   createSettlementOperationsRecorder,
@@ -12,7 +11,6 @@ export {
   type SellerCheckoutRiskReader,
   type SellerCheckoutRiskResult,
 } from "./features/seller-checkout-risk/api/public";
-export type { SettlementPayoutReadinessRow } from "./support/request-support/api-client";
 /**
  * The wallet route builder, exposed for composition-root and runtime
  * authorization tests that mount the real operator wallet-mutation routes
@@ -31,7 +29,13 @@ export {
   createSettlementWalletSpendHoldPort,
 } from "./features/wallets/api/balance-credit-hold-port";
 export { createSettlementChannelLabelFunding } from "./features/wallets/api/channel-label-funding";
+export { createSettlementPrepaidRefundAuthority } from "./features/wallets/api/prepaid-refund-authority";
+export { createSettlementPrepaidBalanceSwitch } from "./features/wallets/api/prepaid-balance-switch";
+export { applyKeptSettlementWalletFundingFacts } from "./features/wallets/api/prepaid-balance-start";
+export type { SettlementPrepaidRefundAuthority } from "./features/wallets/api/prepaid-refund-authority";
 export { createMountedSettlementPayoutReviewHoldPort } from "./features/wallets/api/payout-review-hold-port";
+export { createMountedWalletFundingRefundAttentionPort } from "./features/wallets/api/funding-refund-attention-port";
+export type { WalletFundingRefundAttentionPort } from "./features/wallets/api/funding-refund-attention-port";
 export {
   activateMarketplaceLabelPostage,
   MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION,
@@ -81,6 +85,8 @@ export {
   getProtectionReserveSummary,
   type ProtectionReserveSummary,
 } from "./features/wallets/read-model/protection-reserve-summary";
+/** What orders took from their seller's wallet, for the sale earnings `platform-api` assembles for Channels. */
+export { readSaleCharges, type SaleCharges } from "./features/wallets/read-model/sale-charges";
 
 export {
   createSettlementAccountLinkageCloserRunners,

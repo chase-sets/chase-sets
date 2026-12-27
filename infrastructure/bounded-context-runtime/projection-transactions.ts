@@ -6,6 +6,7 @@ import {
 } from "@chase-sets/event-core/projector";
 import { recordEventStoreAppendAdvisoryLockHold } from "@chase-sets/observability";
 import {
+  assertPgCommitted,
   EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
   isPgConnectionLevelError,
   type PgPoolClient,
@@ -33,6 +34,7 @@ export const MAX_PROJECTION_BACKEND_RELEASE_RETRIES = 64;
 const DEFAULT_PROJECTION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS = 15_000;
 const DEFAULT_PROJECTION_TRANSACTION_TIMEOUT_MS = 30_000;
 const MAX_STATEMENT_TIMEOUT_MS = 2_147_483_647;
+const IN_FAILED_SQL_TRANSACTION = "25P02";
 let nestedProjectionTransactionSequence = 0;
 
 export type ProjectionTransactionTelemetry = Readonly<{
@@ -156,6 +158,7 @@ async function runProjectionTransaction<T>(
   const originalQuery = client.query.bind(client);
   const mutableClient = client as PgPoolClient & { query: PgQueryFunction };
   const afterCommit = new Map<string, () => Promise<void>>();
+  let ended = false;
   let committed = false;
   let releaseError: unknown;
   let released = false;
@@ -235,9 +238,9 @@ async function runProjectionTransaction<T>(
     timeoutGuard();
     mutableClient.query = originalQuery;
     const commit = await abortGate.run(() => originalQuery("COMMIT"));
+    ended = true;
+    assertPgCommitted(commit);
     committed = true;
-    // PostgreSQL answers COMMIT with ROLLBACK, not an error, when a swallowed failure had already ended the transaction.
-    if ((commit as Readonly<{ command?: string }> | undefined)?.command === "ROLLBACK") afterCommit.clear();
     recordAppendAdvisoryLockHold("committed");
     return result;
   } catch (error) {
@@ -247,7 +250,9 @@ async function runProjectionTransaction<T>(
       releaseError = abortError;
       throw abortError;
     }
-    if (!committed) {
+    if (ended && !committed) {
+      recordAppendAdvisoryLockHold("rolled_back");
+    } else if (!ended) {
       try {
         await abortGate.run(() => originalQuery("ROLLBACK"));
         recordAppendAdvisoryLockHold("rolled_back");
@@ -397,28 +402,41 @@ function isRollback(text: string): boolean {
 
 function createNestedProjectionClient(scopedDb: PgQueryable): PgPoolClient {
   const savepoints: string[] = [];
+  const rollBack = async () => {
+    const savepoint = savepoints.pop();
+    if (!savepoint) return;
+    await scopedDb.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+    await scopedDb.query(`RELEASE SAVEPOINT ${savepoint}`);
+  };
 
   return {
     query: async <Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) => {
       const transactionCommand = normalizeTransactionCommand(text);
       if (transactionCommand === "BEGIN") {
         const savepoint = nextNestedProjectionTransactionSavepoint();
-        savepoints.push(savepoint);
         await scopedDb.query(`SAVEPOINT ${savepoint}`);
-        return { rows: [] as Row[], rowCount: 0 };
+        savepoints.push(savepoint);
+        return { rows: [] as Row[], rowCount: 0, command: "BEGIN" };
       }
 
-      if (transactionCommand === "COMMIT" && savepoints.length > 0) {
-        const savepoint = savepoints.pop()!;
-        await scopedDb.query(`RELEASE SAVEPOINT ${savepoint}`);
-        return { rows: [] as Row[], rowCount: 0 };
+      if (transactionCommand === "COMMIT") {
+        const savepoint = savepoints.at(-1);
+        if (!savepoint) throw new Error("A nested projection client has no transaction to commit.");
+        try {
+          await scopedDb.query(`RELEASE SAVEPOINT ${savepoint}`);
+        } catch (error) {
+          if ((error as Readonly<{ code?: unknown }> | null)?.code !== IN_FAILED_SQL_TRANSACTION) throw error;
+          await rollBack();
+          return { rows: [] as Row[], rowCount: 0, command: "ROLLBACK" };
+        }
+        savepoints.pop();
+        return { rows: [] as Row[], rowCount: 0, command: "COMMIT" };
       }
 
-      if (transactionCommand === "ROLLBACK" && savepoints.length > 0) {
-        const savepoint = savepoints.pop()!;
-        await scopedDb.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-        await scopedDb.query(`RELEASE SAVEPOINT ${savepoint}`);
-        return { rows: [] as Row[], rowCount: 0 };
+      if (transactionCommand === "ROLLBACK") {
+        // One ROLLBACK more than was begun must never reach the enclosing transaction.
+        await rollBack();
+        return { rows: [] as Row[], rowCount: 0, command: "ROLLBACK" };
       }
 
       return scopedDb.query<Row>(text, values);

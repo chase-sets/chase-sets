@@ -580,10 +580,12 @@ it.skipIf(!config)(
         shippingAllowancePercentageBps: 400,
       });
       const window = ["2026-01-01T00:00:00Z", "2099-01-01T00:00:00Z"] as const;
+      /** A window that opened a minute ago and closes within the hour, mostly on one day. */
+      const today = [-1, 59].map((minutes) => new Date(Date.now() + minutes * 60_000).toISOString());
       await account("acc_seller");
       await account("acc_agreed");
       await account("acc_founder", "active", window);
-      await account("acc_unready", "active", window);
+      await account("acc_unready", "active", [today[0]!, today[1]!]);
       await account("acc_closed", "suspended");
       await policy("cts_ended", "marketplace-sales-fee-schedule", schedule("9.99"), "2025-01-01T00:00:00Z", at);
       await policy("cts_now", "marketplace-sales-fee-schedule", schedule("0.30"), at);

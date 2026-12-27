@@ -1,0 +1,686 @@
+use super::*;
+use crate::draft::{
+    CREATED, Described, Found, attempt, created, faithful, graded, seller, untouched,
+};
+use crate::receipt::{Source, Stored, build, replay};
+use chase_sets_projection_runner::js;
+use serde_json::{Value, json};
+
+/// Every hash and canonical text below is what the incumbent makes of this
+/// message.
+const INTENT: &str = "a464f4f5d2f27b5c774cb13d55a1839e04a4c4466851c11a774b339d216aa144";
+const ATTEMPT: &str = "b9c134f987206d39dd6a1b4ea0697be4d8408210b8758057cf9f01de5cb3eed8";
+const REQUEST: &str = "0e7857025af352c6a45e00c05a1b0378f470139f1cfb980d72cdd2a70865049a";
+const ADDRESS: &str = r#"{"city":"Testville","company":null,"country":"US","email":null,"line1":"1 Test Way","line2":null,"name":"Fixture Shop","phone":null,"postalCode":"55001","state":"MN","verification":{"checkedAt":"2026-12-24T09:00:00.000Z","source":"fixture","status":"corrected","suggestedAddress":{"city":"Testville","company":null,"country":"US","email":null,"line1":"1 Test Way","line2":null,"name":"Fixture Shop","phone":null,"postalCode":"55001-0001","state":"MN"}}}"#;
+const AT: &str = "2026-12-24T10:00:00.000Z";
+/// `AT` in milliseconds.
+const MS: i64 = 1_798_106_400_000;
+
+fn given() -> Value {
+    json!({
+        "schemaVersion": "inventory-draft-listing/v1",
+        "messageId": "imr_ROW-1",
+        "authority": { "tenantId": "tnt_1", "accountId": "acc_1", "performedByUserId": "usr_1" },
+        "snapshot": {
+            "importBatchId": "imb_1",
+            "importRowId": "imr_ROW-1",
+            "committedAt": "2026-12-24T10:00:00.1239+02:00",
+            "inventoryItemId": "itm_1",
+            "catalogItemId": "cat_1",
+            "productId": " cat_1::finish:foil ",
+            "selectedOptions": [
+                { "dimensionId": "finish", "optionId": " foil " },
+                { "dimensionId": "Condition", "optionId": "nm" },
+            ],
+            "storageLocationId": "loc_1",
+            "storageLocationName": "\u{a0}Shelf A\u{feff}",
+            "shipFromCode": "US-MN",
+            "shipFromAddress": {
+                "name": " Fixture Shop ", "line1": "1 Test Way", "line2": null,
+                "city": "Testville", "state": "MN", "postalCode": "55001", "country": "US",
+                "verification": {
+                    "status": "corrected",
+                    "source": " fixture ",
+                    "checkedAt": "2026-12-24T09:00:00Z",
+                    "buyerDecision": null,
+                    "suggestedAddress": {
+                        "name": "Fixture Shop", "line1": "1 Test Way", "city": "Testville",
+                        "state": "MN", "postalCode": "55001-0001", "country": "US",
+                    },
+                    "messages": [],
+                },
+            },
+            "totalQuantity": 4.0,
+            "acquisitionCostAmount": "007.5",
+            "priceAmount": "0012.5",
+            "priceCurrencyCode": " usd ",
+            "quantityCap": 3,
+        },
+    })
+}
+
+fn owner() -> Authority {
+    Authority {
+        tenant_id: "tnt_1".into(),
+        account_id: "acc_1".into(),
+        performed_by_user_id: "usr_1".into(),
+    }
+}
+
+fn message() -> Message {
+    Message::read(&given(), &owner()).unwrap()
+}
+
+/// The message with the member at `path` set.
+fn edited(path: &str, value: Value) -> Value {
+    let mut message = given();
+    let (parents, last) = path.rsplit_once('.').unwrap_or(("", path));
+    let parent = parents.split('.').filter(|name| !name.is_empty());
+    parent.fold(&mut message, |at, name| &mut at[name])[last] = value;
+    message
+}
+
+/// Whether the contract takes the edited message, for whichever authority it
+/// then names.
+fn accepted(path: &str, value: Value) -> bool {
+    let message = edited(path, value);
+    let named = |name: &str| message["authority"][name].as_str().unwrap_or("").to_owned();
+    let owner = Authority {
+        tenant_id: named("tenantId"),
+        account_id: named("accountId"),
+        performed_by_user_id: named("performedByUserId"),
+    };
+    Message::read(&message, &owner).is_some()
+}
+
+#[test]
+fn a_message_is_read_as_the_contract_parses_it() {
+    let message = message();
+    assert_eq!(message.intent, INTENT);
+    assert_eq!(message.id(), "imr_ROW-1");
+    assert_eq!(message.listing, "lst_ROW-1");
+    assert_eq!(
+        *message.options(),
+        json!([
+            { "dimensionId": "Condition", "optionId": "nm" },
+            { "dimensionId": "finish", "optionId": "foil" },
+        ])
+    );
+    let snapshot = &message.snapshot;
+    assert_eq!(snapshot.storage_location_name, "Shelf A");
+    assert_eq!(snapshot.acquisition_cost_amount.as_deref(), Some("7.50"));
+    assert_eq!(snapshot.price_amount, "12.50");
+    assert_eq!((snapshot.total_quantity, snapshot.quantity_cap), (4, 3));
+}
+
+#[test]
+fn the_contracts_verdicts_are_the_incumbents() {
+    let long = |prefix: &str, count: usize| format!("{prefix}{}", "a".repeat(count));
+    let option =
+        |dimension: &str, option: &str| json!({ "dimensionId": dimension, "optionId": option });
+    let many: Vec<Value> = (0..65).map(|n| option(&format!("d{n}"), "o")).collect();
+    let account = "authority.accountId";
+    let committed = "snapshot.committedAt";
+    let place = "snapshot.storageLocationName";
+    let price = "snapshot.priceAmount";
+    let total = "snapshot.totalQuantity";
+    for (path, value) in [
+        (account, json!("acc_1_2")),
+        (account, json!(long("acc_", 180))),
+        (total, json!(2_147_483_647)),
+        (price, json!("9999999999.99")),
+        ("snapshot.acquisitionCostAmount", Value::Null),
+        ("snapshot.acquisitionCostAmount", json!("0")),
+        ("snapshot.priceCurrencyCode", json!("\u{df}d")),
+        (place, json!(format!(" {} ", "\u{1f600}".repeat(128)))),
+        ("snapshot.selectedOptions", json!([])),
+        ("snapshot.shipFromAddress.verification", Value::Null),
+    ] {
+        assert!(accepted(path, value.clone()), "{path} {value}");
+    }
+    for (path, value) in [
+        (account, json!("acc")),
+        (account, json!("Acc_1")),
+        (account, json!("acc_1\n")),
+        (account, json!(long("acc_", 181))),
+        ("snapshot.importRowId", json!("row_ROW-1")),
+        ("snapshot.importRowId", json!("imr_ROW-2")),
+        (committed, json!("2026-12-24T10:00:00")),
+        (committed, json!("2026-12-24 10:00:00Z")),
+        (committed, json!("2026-12-24T10:00:00z")),
+        (committed, json!("2026-12-24t10:00:00Z")),
+        (committed, json!("2026-12-24T10:00:00+02")),
+        (committed, json!("2026-02-30T10:00:00Z")),
+        (committed, json!("2026-12-24T10:00Z")),
+        ("snapshot.quantityCap", json!(0)),
+        ("snapshot.quantityCap", json!(1.5)),
+        ("snapshot.quantityCap", json!("1")),
+        ("snapshot.quantityCap", json!(5)),
+        (total, json!(2_147_483_648_i64)),
+        (price, json!("0.00")),
+        (price, json!("1.234")),
+        (price, json!(".5")),
+        (price, json!("5.")),
+        (price, json!("10000000000")),
+        ("snapshot.priceCurrencyCode", json!("us")),
+        (place, json!(" \u{a0}")),
+        (place, json!(long("", 257))),
+        (
+            "snapshot.selectedOptions",
+            json!([option("finish", "a"), option(" finish", "b")]),
+        ),
+        (
+            "snapshot.selectedOptions",
+            json!([{ "dimensionId": "a", "optionId": "b", "extra": 1 }]),
+        ),
+        ("snapshot.selectedOptions", json!(many)),
+        ("snapshot.shipFromAddress.country", json!("us")),
+        ("snapshot.shipFromAddress.country", json!("US ")),
+        ("snapshot.shipFromAddress.company", json!("")),
+        (
+            "snapshot.shipFromAddress.verification.messages",
+            Value::Null,
+        ),
+        (
+            "snapshot.shipFromAddress.verification.messages",
+            json!([" "]),
+        ),
+        (
+            "snapshot.shipFromAddress.verification.status",
+            json!("unknown"),
+        ),
+        (
+            "snapshot.shipFromAddress.verification.suggestedAddress.verification",
+            Value::Null,
+        ),
+        ("snapshot.extra", json!(1)),
+        ("schemaVersion", json!("inventory-draft-listing/v2")),
+    ] {
+        assert!(!accepted(path, value.clone()), "{path} {value}");
+    }
+}
+
+/// The incumbent takes both of these.
+#[test]
+fn a_time_outside_the_shared_parser_is_refused() {
+    let committed = "snapshot.committedAt";
+    assert!(accepted(committed, json!("2026-12-24T10:00:00.123456789Z")));
+    assert!(!accepted(
+        committed,
+        json!("2026-12-24T10:00:00.1234567890Z")
+    ));
+    assert!(!accepted(committed, json!("0999-12-24T10:00:00Z")));
+}
+
+#[test]
+fn a_message_belongs_to_the_authority_it_is_delivered_for() {
+    for other in [
+        Authority {
+            tenant_id: "tnt_2".into(),
+            ..owner()
+        },
+        Authority {
+            account_id: "acc_2".into(),
+            ..owner()
+        },
+        Authority {
+            performed_by_user_id: "usr_2".into(),
+            ..owner()
+        },
+    ] {
+        assert!(Message::read(&given(), &other).is_none());
+    }
+    for nothing in [Value::Null, json!([]), json!("imr_ROW-1"), json!({})] {
+        assert!(Message::read(&nothing, &owner()).is_none());
+    }
+}
+
+#[test]
+fn the_attempt_is_the_incumbents() {
+    let (prefix, metadata) = attempt(&message());
+    assert_eq!(prefix, format!("mla_{ATTEMPT}"));
+    assert_eq!(
+        metadata,
+        json!({ "marketplaceAttempt": {
+            "schemaVersion": 1,
+            "mutationKind": "listing.create",
+            "attemptKeyFingerprint": ATTEMPT,
+            "requestHash": REQUEST,
+        } })
+    );
+}
+
+fn lock() -> Value {
+    json!({
+        "unitCount": 3,
+        "marketplaceSalesFeeUnitAmount": "1.10",
+        "sellerNetUnitAmount": "11.40",
+        "feeQuoteFingerprint": "fee_1",
+        "terms": {
+            "termsScheduleId": "sch_1",
+            "termsAgreementId": null,
+            "termsResolvedAt": AT,
+            "shippingAllowancePercentageBps": 500,
+        },
+    })
+}
+
+fn draft() -> Value {
+    let described = Described {
+        language: Some(" ".into()),
+        title: Some(" Fixture card ".into()),
+        subtitle: None,
+        summary: Some("Finish: Foil".into()),
+        measure: json!({ "productId": "cat_1::finish:foil" }),
+    };
+    let asked = json!({ "rules": [] });
+    created(&message(), &described, Value::Null, &lock(), &asked)
+}
+
+#[test]
+fn a_draft_says_what_its_message_its_item_and_its_fees_do() {
+    let draft = draft();
+    assert_eq!(js::identity(&draft["shipFromAddress"]), ADDRESS);
+    let expected = [
+        ("listingId", json!("lst_ROW-1")),
+        ("accountId", json!("acc_1")),
+        ("inventoryItemId", json!("itm_1")),
+        ("catalogItemId", json!("cat_1")),
+        ("productId", json!("cat_1::finish:foil")),
+        ("selectedOptions", message().options().clone()),
+        ("gradedCard", Value::Null),
+        ("itemLanguageCode", Value::Null),
+        ("itemTitle", json!("Fixture card")),
+        ("itemSubtitle", Value::Null),
+        ("productSummary", json!("Finish: Foil")),
+        (
+            "productMeasureSnapshot",
+            json!({ "productId": "cat_1::finish:foil" }),
+        ),
+        ("storageLocationName", json!("Shelf A")),
+        ("shipFromCode", json!("US-MN")),
+        ("priceAmount", json!("12.50")),
+        ("priceCurrencyCode", json!("USD")),
+        ("quantityCap", json!(3)),
+        (
+            "purchaseLimits",
+            json!({
+                "maxUnitsPerOrder": null,
+                "maxUnitsPerDay": null,
+                "maxUnitsPerCustomerAccount": null,
+            }),
+        ),
+        ("marketplaceSalesFeeUnitAmount", json!("1.10")),
+        ("sellerNetUnitAmount", json!("11.40")),
+        ("shippingAllowancePercentageBps", json!(500)),
+        ("termsScheduleId", json!("sch_1")),
+        ("termsAgreementId", Value::Null),
+        ("termsResolvedAt", json!(AT)),
+        ("feeQuoteFingerprint", json!("fee_1")),
+        ("feeLocks", json!([lock()])),
+        ("evidenceRequirements", json!({ "rules": [] })),
+        ("evidence", json!([])),
+    ];
+    // The address above is the one other member.
+    assert_eq!(draft.as_object().unwrap().len(), expected.len() + 1);
+    for (name, value) in expected {
+        assert_eq!(draft[name], value, "{name}");
+    }
+}
+
+fn found(payload: Value) -> Found {
+    Found {
+        kind: CREATED.into(),
+        authority: owner(),
+        version: 1,
+        payload,
+    }
+}
+
+fn altered(name: &str, value: Value) -> Found {
+    let mut payload = draft();
+    payload[name] = value;
+    found(payload)
+}
+
+#[test]
+fn only_an_untouched_draft_gets_its_first_receipt() {
+    let message = message();
+    let fingerprint = |found: &Found| untouched(&message, found);
+    assert_eq!(fingerprint(&found(draft())).as_deref(), Some("fee_1"));
+    // What the message does not decide may differ, and so may the options' order.
+    let titled = altered("itemTitle", json!("Another title"));
+    assert_eq!(fingerprint(&titled).as_deref(), Some("fee_1"));
+    let mut options = message.options().as_array().unwrap().clone();
+    options.reverse();
+    let reversed = altered("selectedOptions", json!(options));
+    assert_eq!(fingerprint(&reversed).as_deref(), Some("fee_1"));
+
+    let twice = [options[0].clone(), options[0].clone()];
+    let mut wide = options.clone();
+    wide[0]["label"] = json!("Foil");
+    for changed in [
+        altered("priceAmount", json!("12.5")),
+        altered("quantityCap", json!(2)),
+        altered("gradedCard", json!({})),
+        altered(
+            "shipFromAddress",
+            message.snapshot.ship_from_address.clone(),
+        ),
+        altered("selectedOptions", Value::Null),
+        altered("selectedOptions", json!(twice)),
+        altered("selectedOptions", json!(wide)),
+        altered("selectedOptions", json!([{ "dimensionId": "finish" }])),
+        altered(
+            "selectedOptions",
+            json!([{ "dimensionId": "finish", "optionId": " " }]),
+        ),
+        altered("feeQuoteFingerprint", json!("")),
+        altered("feeQuoteFingerprint", Value::Null),
+        Found {
+            version: 2,
+            ..found(draft())
+        },
+        Found {
+            kind: "marketplace.listing.published".into(),
+            ..found(draft())
+        },
+        Found {
+            authority: Authority {
+                performed_by_user_id: "usr_2".into(),
+                ..owner()
+            },
+            ..found(draft())
+        },
+    ] {
+        assert_eq!(fingerprint(&changed), None, "{changed:?}");
+    }
+    // JavaScript tells a member that is not there from one that is null.
+    let mut absent = draft();
+    absent.as_object_mut().unwrap().remove("gradedCard");
+    assert_eq!(fingerprint(&found(absent)), None);
+}
+
+fn stored(receipt: &Value) -> Stored {
+    Stored {
+        authority: owner(),
+        listing: "lst_ROW-1".into(),
+        intent: INTENT.into(),
+        receipt: receipt.clone(),
+        accepted: Some(MS),
+    }
+}
+
+#[test]
+fn a_receipt_answers_its_own_message_only() {
+    let message = message();
+    let receipt = build(&message, "fee_1", AT, Source::Message).unwrap();
+    assert_eq!(
+        receipt,
+        json!({
+            "schemaVersion": "inventory-draft-listing-receipt/v1",
+            "messageVersion": "inventory-draft-listing/v1",
+            "messageId": "imr_ROW-1",
+            "tenantId": "tnt_1",
+            "accountId": "acc_1",
+            "performedByUserId": "usr_1",
+            "importBatchId": "imb_1",
+            "importRowId": "imr_ROW-1",
+            "intentHash": INTENT,
+            "listingId": "lst_ROW-1",
+            "listingVersion": 1,
+            "feeQuoteFingerprint": "fee_1",
+            "acceptedAt": AT,
+            "source": "message",
+        })
+    );
+    assert_eq!(build(&message, " ", AT, Source::Message), None);
+    assert_eq!(replay(&message, &stored(&receipt)), Some(receipt.clone()));
+    let legacy = build(&message, "fee_1", AT, Source::LegacyDraft).unwrap();
+    assert_eq!(legacy["source"], "legacy-draft");
+    assert_eq!(replay(&message, &stored(&legacy)), Some(legacy));
+
+    // The contract reads the stored receipt too: it trims the one and rewrites
+    // the other.
+    let mut loose = receipt.clone();
+    loose["feeQuoteFingerprint"] = json!(" fee_1 ");
+    loose["acceptedAt"] = json!("2026-12-24T12:00:00+02:00");
+    assert_eq!(replay(&message, &stored(&loose)), Some(receipt.clone()));
+
+    let sound = stored(&receipt);
+    for row in [
+        Stored {
+            authority: Authority {
+                account_id: "acc_2".into(),
+                ..owner()
+            },
+            ..sound.clone()
+        },
+        Stored {
+            listing: "lst_ROW-2".into(),
+            ..sound.clone()
+        },
+        Stored {
+            intent: INTENT.replace('a', "b"),
+            ..sound.clone()
+        },
+        Stored {
+            accepted: Some(MS + 1),
+            ..sound.clone()
+        },
+        Stored {
+            accepted: None,
+            ..sound.clone()
+        },
+    ] {
+        assert_eq!(replay(&message, &row), None, "{row:?}");
+    }
+    for (name, value) in [
+        ("importBatchId", json!("imb_2")),
+        ("intentHash", json!(INTENT.replace('a', "b"))),
+        ("listingVersion", json!(2)),
+        ("feeQuoteFingerprint", json!("")),
+        ("acceptedAt", json!("2026-12-24T10:00:00.001Z")),
+        ("source", json!("other")),
+        ("extra", Value::Null),
+    ] {
+        let mut changed = receipt.clone();
+        changed[name] = value;
+        assert_eq!(replay(&message, &stored(&changed)), None, "{name}");
+    }
+    let mut short = receipt;
+    short.as_object_mut().unwrap().remove("tenantId");
+    assert_eq!(replay(&message, &stored(&short)), None);
+}
+
+fn card() -> Value {
+    json!({
+        "gradingCompany": "PSA",
+        "grade": "10",
+        "certificationNumber": "0001",
+        "population": {
+            "populationAtGrade": 4, "populationHigher": null, "source": " fixture ", "asOf": " ",
+        },
+        "conditionDescriptors": [" Clean ", "", "Clean", "Sharp"],
+    })
+}
+
+#[test]
+fn a_drafts_card_has_no_certification_number() {
+    assert_eq!(
+        graded(&card()),
+        Ok(json!({
+            "gradingCompany": "PSA",
+            "grade": "10",
+            "certificationNumber": null,
+            "population": {
+                "populationAtGrade": 4, "populationHigher": null, "source": "fixture", "asOf": null,
+            },
+            "conditionDescriptors": ["Clean", "Sharp"],
+        }))
+    );
+    // The item's row gives anything but an object or a list back as no card.
+    for none in [Value::Null, json!("PSA 10"), json!(10), json!(true)] {
+        assert_eq!(graded(&none), Ok(Value::Null));
+    }
+    let with = |name: &str, value: Value| {
+        let mut card = card();
+        card[name] = value;
+        graded(&card)
+    };
+    let population =
+        |value: Value| with("population", value).map(|card| card["population"].clone());
+    for none in [Value::Null, json!(0), json!("")] {
+        assert_eq!(population(none), Ok(Value::Null));
+    }
+    for (counted, refused) in [
+        (
+            json!({ "populationAtGrade": -1, "populationHigher": 0 }),
+            Refused::Rejected,
+        ),
+        (
+            json!({ "populationAtGrade": 1.5, "populationHigher": 0 }),
+            Refused::Rejected,
+        ),
+        (
+            json!({ "populationAtGrade": "1", "populationHigher": 0 }),
+            Refused::Rejected,
+        ),
+        (json!({ "populationAtGrade": 1 }), Refused::Rejected),
+        (json!("many"), Refused::Rejected),
+        // Its texts are read before its counts are checked.
+        (
+            json!({ "populationAtGrade": -1, "source": 1 }),
+            Refused::Failed,
+        ),
+    ] {
+        assert_eq!(population(counted), Err(refused));
+    }
+    assert_eq!(graded(&json!([])), Err(Refused::Failed));
+    for descriptors in [Value::Null, json!("Clean"), json!([1])] {
+        assert_eq!(
+            with("conditionDescriptors", descriptors),
+            Err(Refused::Failed)
+        );
+    }
+}
+
+#[test]
+fn a_card_the_draft_changes_is_not_the_recorded_one() {
+    let clean = json!({
+        "gradingCompany": "PSA",
+        "grade": "10",
+        "certificationNumber": "0001",
+        "population": null,
+        "conditionDescriptors": ["Clean"],
+    });
+    let same = |recorded: &Value| faithful(recorded, &graded(recorded).unwrap());
+    assert!(same(&clean));
+    // Trimmed texts, a repeat, a member the draft drops and one it adds.
+    assert!(!same(&card()));
+    let mut extra = clean.clone();
+    extra["label"] = json!("Fixture");
+    assert!(!same(&extra));
+    let mut short = clean;
+    short.as_object_mut().unwrap().remove("population");
+    assert!(!same(&short));
+    for none in [Value::Null, json!(0), json!(""), json!(false)] {
+        assert!(same(&none));
+    }
+    // A card that is a text is recorded, and the draft has none.
+    assert!(!same(&json!("PSA 10")));
+}
+
+fn history(events: &[(&str, Value)]) -> Vec<(String, Value)> {
+    let named = |(kind, data): &(&str, Value)| (format!("identity.account.{kind}"), data.clone());
+    events.iter().map(named).collect()
+}
+
+#[test]
+fn identity_knows_a_seller_commercial_terms_does_not() {
+    let account = |data: Value| ("created", data);
+    let first =
+        account(json!({ "accountId": "acc_1", "name": "Fixture", "accountType": "business" }));
+    let window =
+        json!({ "betaAccessStartedAt": AT, "foundersWindowEndsAt": "2027-02-22T10:00:00.000Z" });
+    let known = seller(&history(&[
+        first.clone(),
+        ("founders-window-opened", window),
+    ]));
+    let known = known.unwrap().unwrap();
+    assert_eq!(known.kind.as_deref(), Some("business"));
+    assert_eq!(known.status.as_deref(), Some("active"));
+    assert_eq!(known.founders.0.as_deref(), Some(AT));
+    assert_eq!(
+        known.founders.1.as_deref(),
+        Some("2027-02-22T10:00:00.000Z")
+    );
+
+    let suspended = seller(&history(&[first.clone(), ("suspended", json!({}))]));
+    assert_eq!(
+        suspended.unwrap().unwrap().status.as_deref(),
+        Some("suspended")
+    );
+    for unknown in [
+        vec![],
+        vec![account(
+            json!({ "name": "Fixture", "accountType": "business" }),
+        )],
+        vec![account(json!({ "accountId": "acc_1", "accountType": "" }))],
+    ] {
+        assert!(seller(&history(&unknown)).unwrap().is_none());
+    }
+    let strange = history(&[first, ("renamed", json!({}))]);
+    assert_eq!(seller(&strange).unwrap_err(), Refused::Failed);
+}
+
+#[test]
+fn only_a_conflict_is_permanent() {
+    let codes = [
+        (
+            Refused::Conflict,
+            "inventory-draft-conflict:unexpected-failure",
+            true,
+        ),
+        (
+            Refused::Rejected,
+            "inventory-draft-unavailable:listing-rejected",
+            false,
+        ),
+        (
+            Refused::NotReady,
+            "inventory-draft-unavailable:receipt-ledger-not-ready",
+            false,
+        ),
+        (
+            Refused::Failed,
+            "inventory-draft-unavailable:unexpected-failure",
+            false,
+        ),
+    ];
+    for (refused, code, permanent) in codes {
+        assert_eq!((refused.code(), refused.permanent()), (code, permanent));
+    }
+}
+
+/// Whitespace aside, each statement is one the incumbent runs.
+#[cfg(feature = "native-postgres")]
+#[test]
+fn each_statement_is_the_incumbents() {
+    use crate::postgres::{DESCRIBED, ITEM, KEEP, LOCATION, MESSAGE_LOCK, MIGRATION, READY};
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let consumer = flat(include_str!("../../inventory-draft-consumer.ts"));
+    for sql in [READY, MESSAGE_LOCK, KEEP] {
+        assert!(consumer.contains(&flat(sql)), "{sql}");
+    }
+    let services = flat(include_str!("../../runtime.ts"));
+    for sql in [LOCATION, ITEM] {
+        assert!(services.contains(&flat(sql)), "{sql}");
+    }
+    let queries = flat(include_str!("../../../read-model/queries.ts"));
+    let columns = queries.split("const supplyProductColumnsSql = `").nth(1);
+    let columns = columns.and_then(|rest| rest.split('`').next()).unwrap();
+    assert!(flat(DESCRIBED).contains(columns));
+    let schema = include_str!("../../../read-model/inventory-draft-receipt-schema.ts");
+    assert!(schema.contains(&format!("\"{MIGRATION}\"")));
+}

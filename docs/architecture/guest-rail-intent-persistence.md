@@ -131,7 +131,7 @@ Implemented Watch guardrails:
 - The `chase_sets_anonymous_product_alerts` cookie and the server-side anonymous Product Alert intent expire after 30 days.
 - Each anonymous Product Alert cookie can hold up to 20 active Watch intents.
 - Active intents dedupe by anonymous owner, market side, catalog item, product id, normalized selected options, and threshold amount. Saving the same criteria updates source path, product summary, expiry, and updated timestamp instead of creating another record.
-- The registration return URL carries only `/items/<slug>?market=watch&claimProductAlertIntent=<intentId>`.
+- The registration return URL is the product's own Watch tab with the intent: `/items/<slug>?market=watch`, the item's option parameters, and `claimProductAlertIntent=<intentId>`. It never carries the threshold.
 - A signed-in claim must present the matching anonymous Product Alert cookie. Missing, expired, claimed-by-another-account, or stale intents return the user to the Watch rail with recovery copy instead of creating a Product Alert.
 - Same-account claim replay is idempotent. Different-account replay fails closed.
 
@@ -208,12 +208,12 @@ The rail should create the anonymous intent first, then redirect to registration
 Decoded return targets:
 
 - Listing draft: `/account/listings?claimListingIntent=<intentId>`
-- Watch alert: `/items/<slug>?market=watch&claimProductAlertIntent=<intentId>`
+- Watch alert: `/items/<slug>?market=watch&dimension.<dimensionId>=<optionId>&claimProductAlertIntent=<intentId>`
 
 Encoded registration URLs:
 
 - Listing draft: `/register?returnTo=%2Faccount%2Flistings%3FclaimListingIntent%3D<intentId>`
-- Watch alert: `/register?returnTo=%2Fitems%2F<slug>%3Fmarket%3Dwatch%26claimProductAlertIntent%3D<intentId>`
+- Watch alert: `/register?returnTo=%2Fitems%2F<slug>%3Fmarket%3Dwatch%26dimension.<dimensionId>%3D<optionId>%26claimProductAlertIntent%3D<intentId>`
 
 The concrete routes can continue to evolve, but the payload rule cannot: only opaque intent ids and UI route state belong in `returnTo`.
 

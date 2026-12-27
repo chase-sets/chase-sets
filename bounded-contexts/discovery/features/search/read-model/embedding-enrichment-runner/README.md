@@ -9,10 +9,10 @@ This crate selects nothing. A host runs the job by naming it, and names the Voya
 account with `chase_sets_discovery_voyage::keep` before the first pass. The worker's
 native host does both when `WORKER_NATIVE_JOBS` lists the job, which is empty by default.
 
-The worker hands the job over only where it would schedule the incumbent: with a Voyage
-key, and while `DISCOVERY_SEARCH_EMBEDDINGS` does not switch the enrichment off (`disabled`,
-`off`, `false`, `0` or `kill`). Otherwise the job is refused with the reason `voyage`, and
-the host is never given the key.
+The worker hands the job over only where it schedules the incumbent: with a Voyage key, and
+while `DISCOVERY_SEARCH_EMBEDDINGS` does not switch the enrichment off (`disabled`, `off`,
+`false`, `0` or `kill`). Otherwise neither runtime runs it, the worker logs
+`native-job-host.not_composed`, and the host is never given the key.
 
 The key and the texts go to the configured address only: a redirect is refused. So is a
 reply far larger than the vectors asked for.
@@ -83,4 +83,4 @@ its grants again after each one.
 
 Before the cutover, confirm that the worker's pods reach Voyage directly, since the host
 uses no proxy, and that `VOYAGE_EMBEDDING_TIMEOUT_MS` is 45 seconds or less: the account
-is refused otherwise.
+is refused otherwise, with the reason `voyage`, and the job stays with the incumbent.

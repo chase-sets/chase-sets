@@ -43,8 +43,8 @@ export type ChannelLabelFunding = Readonly<{
 }>;
 
 /**
- * A test-mode provider's labels cost nothing, so they never draw on a seller's wallet. A live
- * provider is refused before any hold or purchase, so no money is spent.
+ * A test-mode provider's labels cost nothing, so they never draw on a seller's wallet. Without a
+ * wallet a live provider is refused before any hold or purchase, so no money is spent.
  */
 export function createTestModeLabelFunding(
   provider: Pick<PostageLabelProvider, "providerMode"> | undefined,

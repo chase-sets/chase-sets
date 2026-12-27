@@ -3,35 +3,21 @@
     {
       "file": ".github/workflows/platform-staging-wake-drills.yml",
       "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#9",
+      "stepAnchor": "name:Configure staging Kubernetes context#4",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "digitalocean-ops"
     },
     {
       "file": ".github/workflows/platform-staging-wake-drills.yml",
       "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#9",
+      "stepAnchor": "name:Resolve staging drill domains#9",
       "secretName": "SPACES_ACCESS_ID",
       "purpose": "spaces-evidence"
     },
     {
       "file": ".github/workflows/platform-staging-wake-drills.yml",
       "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#9",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Resolve staging drill domains#8",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Resolve staging drill domains#8",
+      "stepAnchor": "name:Resolve staging drill domains#9",
       "secretName": "SPACES_SECRET_KEY",
       "purpose": "spaces-evidence"
     },

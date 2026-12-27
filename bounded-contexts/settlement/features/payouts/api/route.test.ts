@@ -94,6 +94,50 @@ describe("settlement payout routes", () => {
     expect(listPayouts).toHaveBeenCalledWith({ accountId: "acc_seller", limit: 2, offset: 1 });
   });
 
+  it("tells a seller why a payout failed without the provider's code or words", async () => {
+    const failed = {
+      payout_id: "pyo_test",
+      status: "failed",
+      provider_failure_code: "account_closed",
+      provider_failure_message: "Provider words for acct_123.",
+      failure_reason: "Provider words for acct_123.",
+      retry_reason: "Provider words for acct_123.",
+    };
+    const shown = {
+      payout_id: "pyo_test",
+      status: "failed",
+      provider_failure_code: null,
+      provider_failure_message: null,
+      failure_reason: "The bank account is closed.",
+      retry_reason: null,
+    };
+    const app = createAuthenticatedApp(
+      {
+        listPayouts: vi.fn(async () => ({ items: [failed], total: 1 })),
+        getPayoutSummary: vi.fn(async () => ({ blocked_payouts: [] })),
+        getPayout: vi.fn(async () => failed),
+      },
+      ["payouts.view"],
+    );
+
+    await expect((await app.request("/payouts")).json()).resolves.toMatchObject({ items: [shown] });
+    await expect((await app.request("/payouts/pyo_test")).json()).resolves.toEqual(shown);
+  });
+
+  it("keeps the provider's code and words for the people who reconcile payouts", async () => {
+    const failed = {
+      payout_id: "pyo_test",
+      status: "failed",
+      provider_failure_code: "account_closed",
+      provider_failure_message: "Provider words for acct_123.",
+    };
+    const app = createAuthenticatedApp({ listPayoutsNeedingReconciliation: vi.fn(async () => [failed]) }, [
+      "payouts.platform.view",
+    ]);
+
+    await expect((await app.request("/payouts/reconciliation")).json()).resolves.toMatchObject({ items: [failed] });
+  });
+
   it.each([
     { permissions: null, status: 401 },
     { permissions: ["payouts.request"] as const, status: 403 },

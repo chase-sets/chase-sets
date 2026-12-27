@@ -463,17 +463,19 @@ type FakeShipment = {
 };
 
 /**
- * A test-mode provider that behaves like EasyPost: a shipment is created without buying, and a
- * shipment is bought at most once. Buying a bought shipment answers with its label; buying one
- * whose purchase is still running is refused. Every label it ever makes is a charge.
+ * A provider that behaves like EasyPost: a shipment is created without buying, and a shipment is
+ * bought at most once. Buying a bought shipment answers with its label; buying one whose purchase is
+ * still running is refused. Every label it ever makes is a charge. A live one sells only where live
+ * labels are turned on.
  */
-function fakeProvider(mode: PostageProviderMode = "test") {
+function fakeProvider(mode: PostageProviderMode = "test", liveShipments = false) {
   const rates: Record<string, number> = { First: 73, GroundAdvantage: 499, Priority: 1045 };
   const shipments = new Map<string, FakeShipment>();
   const charges: string[] = [];
   const buys: string[] = [];
   const finishing: (() => void)[] = [];
   let shipmentMode: PostageProviderMode = mode;
+  let sellsLive = liveShipments;
   let behavior: (subjectId: string) => Outcome = () => "buy";
   let retrieveDown = false;
   let documentsDown = false;
@@ -482,7 +484,10 @@ function fakeProvider(mode: PostageProviderMode = "test") {
   /** How the carrier says a bought label's refund stands when the shipment is read; none by default. */
   let standing: UspsShipmentRefund["status"] | undefined;
   const refundAsks: string[] = [];
-  const charge = (shipment: FakeShipment, tracking = true) => {
+  /** A label's whole price: its rate, and 1% of what it insures. */
+  const price = (serviceLevel: string, insuranceAmount?: string | null) =>
+    rates[serviceLevel]! + Number(insuranceAmount ?? 0);
+  const charge = (shipment: FakeShipment, insuranceAmount?: string | null, tracking = true) => {
     charges.push(shipment.subjectId);
     shipment.label = {
       providerName: "sandbox-usps",
@@ -493,7 +498,7 @@ function fakeProvider(mode: PostageProviderMode = "test") {
       serviceLevel: shipment.serviceLevel,
       labelDocumentUrl: `https://sandbox.chasesets.test/labels/${shipment.id}.pdf`,
       trackingIdentifier: tracking ? `9400${String(charges.length).padStart(18, "0")}` : null,
-      postageAmountCents: rates[shipment.serviceLevel]!,
+      postageAmountCents: price(shipment.serviceLevel, insuranceAmount),
       postageCurrency: "USD",
       purchasedAt: "2026-12-14T12:00:00.000Z",
     };
@@ -502,16 +507,17 @@ function fakeProvider(mode: PostageProviderMode = "test") {
   const provider: PostageLabelProvider = {
     providerName: "sandbox-usps",
     providerMode: mode,
+    liveShipments,
     quoteUspsLabel: vi.fn(async (request) => ({
       providerName: "sandbox-usps",
       providerMode: mode,
       carrierName: "USPS",
       serviceLevel: request.serviceLevel,
-      postageAmountCents: rates[request.serviceLevel]!,
+      postageAmountCents: price(request.serviceLevel, request.insuranceAmount),
       postageCurrency: "USD",
     })),
     createUspsShipment: vi.fn(async (request) => {
-      if (mode !== "test") throw new PostageLiveModeError({ message: "Live key." });
+      if (mode !== "test" && !sellsLive) throw new PostageLiveModeError({ message: "Live key." });
       const id = `shp_${shipments.size + 1}`;
       shipments.set(id, {
         id,
@@ -527,25 +533,29 @@ function fakeProvider(mode: PostageProviderMode = "test") {
       buys.push(request.providerShipmentId);
       const shipment = shipments.get(request.providerShipmentId);
       if (!shipment) throw new PostageLabelProviderError({ kind: "provider", message: "Not found" });
-      if (shipment.mode !== "test") throw new PostageLiveModeError({ message: "Live shipment." });
+      if (shipment.mode !== mode) throw new PostageLiveModeError({ message: "A shipment in another mode." });
       if (shipment.label) return shipment.label;
+      if (mode !== "test" && !sellsLive) throw new PostageLiveModeError({ message: "Live key." });
       if (shipment.buying)
         throw new PostageLabelProviderError({ kind: "provider", message: "SHIPMENT.PURCHASE.IN_PROGRESS" });
       const outcome = behavior(shipment.subjectId);
-      if (outcome === "refuse-rate" || rates[shipment.serviceLevel]! > request.maxPostage.amountCents)
+      if (
+        outcome === "refuse-rate" ||
+        price(shipment.serviceLevel, request.insuranceAmount) > request.maxPostage.amountCents
+      )
         throw new PostageRateChangedError({
           message: "Rate went up.",
           quotedAmountCents: request.maxPostage.amountCents,
           currentAmountCents: request.maxPostage.amountCents + 50,
         });
-      if (outcome === "buy") return charge(shipment);
+      if (outcome === "buy") return charge(shipment, request.insuranceAmount);
       if (outcome === "dropped") throw new Error("connect ECONNREFUSED");
       if (outcome === "lost") {
-        charge(shipment);
+        charge(shipment, request.insuranceAmount);
         throw new Error("socket hang up");
       }
       if (outcome === "lost-tracking") {
-        charge(shipment, false);
+        charge(shipment, request.insuranceAmount, false);
         throw new Error("socket hang up");
       }
       shipment.buying = true;
@@ -553,13 +563,13 @@ function fakeProvider(mode: PostageProviderMode = "test") {
         // The request gives up; the provider finishes the purchase later.
         finishing.push(() => {
           shipment.buying = false;
-          charge(shipment);
+          charge(shipment, request.insuranceAmount);
         });
         throw new Error("request timed out");
       }
       await outcome;
       shipment.buying = false;
-      return charge(shipment);
+      return charge(shipment, request.insuranceAmount);
     }),
     retrieveUspsShipment: vi.fn(async ({ providerShipmentId }) => {
       const shipment = shipments.get(providerShipmentId);
@@ -603,6 +613,7 @@ function fakeProvider(mode: PostageProviderMode = "test") {
     setDocumentsDown: (down: boolean) => void (documentsDown = down),
     documentReads,
     setShipmentMode: (next: PostageProviderMode) => void (shipmentMode = next),
+    setSellsLive: (next: boolean) => void (sellsLive = next),
     finishSlow: () => finishing.splice(0).forEach((finish) => finish()),
   };
 }
@@ -652,6 +663,8 @@ function wallet(availableCents: number) {
 function setup(
   options: {
     mode?: PostageProviderMode;
+    /** Turns on real labels, for a provider in production mode. */
+    liveShipments?: boolean;
     funding?: ChannelLabelFunding;
     budgetMs?: number;
     quoteBudgetMs?: number;
@@ -855,7 +868,7 @@ function setup(
       nextCursor: start + 50 < left.length ? String(start + 50) : null,
     };
   };
-  const provider = fakeProvider(options.mode);
+  const provider = fakeProvider(options.mode, options.liveShipments);
   const ledger = memoryOperations(clock, async (packageId) =>
     (await store.readAll()).some(
       (event) =>
@@ -1060,12 +1073,12 @@ describe("seller batch postage", () => {
     const preview = (await postage.preview(actor, context, [letter, parcel])) as PostagePreview;
     expect(preview.packages.map((pkg) => [pkg.mailpiece, pkg.service, pkg.amountCents])).toEqual([
       ["letter", "First", 73],
-      ["parcel", "GroundAdvantage", 499],
+      ["parcel", "GroundAdvantage", 499 + 500],
     ]);
-    expect(preview.totalCents).toBe(572);
+    expect(preview.totalCents).toBe(1_072);
     expect(preview.packages[1]!.notes).toContain("Order order-2 is worth too much for a letter, so it ships tracked.");
     const { batch } = await buyAll([letter, parcel]);
-    expect(batch).toMatchObject({ boughtCount: 2, paidCents: 572, done: true });
+    expect(batch).toMatchObject({ boughtCount: 2, paidCents: 1_072, done: true });
     expect(batch.packages[1]!.trackingIdentifier).toMatch(/^9400/);
   });
 
@@ -1519,6 +1532,66 @@ describe("seller batch postage", () => {
     expect(provider.charges).toHaveLength(0);
   });
 
+  it("keeps a review the wallet cannot cover, so it is found again after funds were added", async () => {
+    const money = wallet(73);
+    const { accept, postage, provider } = setup({ funding: money.funding, combine: true });
+    const [a, b] = [await accept(), await accept()];
+    const short = (await postage.preview(actor, context, [a, b], [a], { [b]: 2.5 })) as PostagePreview;
+    expect(short.funding).toMatchObject({ coversCount: 1 });
+    money.add(500);
+    const again = (await postage.resume(actor, context, short.attempt)) as PostagePreview;
+    expect(again).toMatchObject({ attempt: short.attempt, recordIds: [a, b], separate: [a, b], packageCount: 2 });
+    expect(again.packages[1]).toMatchObject({ recordId: b, weighed: true, weightOunces: 2.5 });
+    expect(again.funding).not.toHaveProperty("shortfallCents");
+    expect(
+      await postage.buy(actor, context, {
+        recordIds: again.recordIds,
+        attempt: again.attempt,
+        digest: again.digest,
+        separate: again.separate,
+        weights: { [b]: 2.5 },
+      }),
+    ).toMatchObject({ boughtCount: 2, done: true });
+    expect(provider.charges).toHaveLength(2);
+    // Another account cannot name it, and a review the wallet covered was never kept.
+    expect(await postage.resume({ ...actor, accountId: "acc_other" as never }, context, short.attempt)).toBeNull();
+    const covered = (await postage.preview(actor, context, [await accept()])) as PostagePreview;
+    expect(await postage.resume(actor, context, covered.attempt)).toBeNull();
+  });
+
+  it("keeps the services chosen in a review the wallet cannot cover, each for its own order", async () => {
+    const money = wallet(73);
+    const { accept, postage, provider } = setup({ funding: money.funding, combine: true });
+    const [a, b] = [await accept(), await accept("letter", { shipTo: { ...fixture.shipTo, line1: "9 Main St" } })];
+    const services = { [b]: "Priority" as const };
+    const short = (await postage.preview(actor, context, [a, b], [], {}, undefined, services)) as PostagePreview;
+    expect(short.funding).toHaveProperty("shortfallCents");
+    money.add(5000);
+    const again = (await postage.resume(actor, context, short.attempt)) as PostagePreview;
+    expect(again.packages).toMatchObject([
+      { recordId: a, service: "First" },
+      { recordId: b, service: "Priority", chosen: true },
+    ]);
+    expect(again.packages[0]).not.toHaveProperty("chosen");
+    const input = { recordIds: again.recordIds, attempt: again.attempt, digest: again.digest };
+    expect(await postage.buy(actor, context, { ...input, services })).toMatchObject({ boughtCount: 2, done: true });
+    expect([...provider.shipments.values()].map(({ serviceLevel }) => serviceLevel).sort()).toEqual([
+      "First",
+      "Priority",
+    ]);
+  });
+
+  it("keeps the most orders a review takes in one event", () => {
+    const recordIds = Array.from({ length: 500 }, (_, index) => `cfr_${index.toString(16).padStart(64, "0")}`);
+    const largest = {
+      recordIds,
+      separate: recordIds.map((_, index) => index),
+      weights: recordIds.map((_, index) => [index, 1119.9]),
+      services: recordIds.map((_, index) => [index, "GroundAdvantage"]),
+    };
+    expect(Buffer.byteLength(JSON.stringify(largest))).toBeLessThan(60 * 1024);
+  });
+
   it("refuses an order cancelled before confirmation and skips one cancelled after it", async () => {
     const { accept, postage, provider, unavailable, confirm } = setup({ concurrency: 1 });
     const ids = [await accept(), await accept()];
@@ -1896,6 +1969,106 @@ describe("seller batch postage", () => {
     expect(batch.packages[0]).toMatchObject({ state: "not-bought", reason: "test-only" });
     expect(test.provider.charges).toEqual([]);
     expect(money.released.size).toBe(1);
+  });
+
+  it("buys real labels from the seller's wallet where they are turned on, each once at its reviewed price", async () => {
+    const money = wallet(2_000);
+    const { accept, postage, packages, provider, confirm } = setup({
+      mode: "production",
+      liveShipments: true,
+      funding: money.funding,
+    });
+    const ids = [await accept("letter"), await accept("parcel")];
+    const { preview, input } = await confirm(ids);
+    expect(preview).toMatchObject({
+      canBuy: true,
+      totalCents: 1_072,
+      funding: { kind: "wallet", availableCents: 2_000, balanceAfterCents: 2_000 - 1_072 },
+    });
+    // A review spends and holds nothing.
+    expect(money.available()).toBe(2_000);
+    expect(provider.charges).toEqual([]);
+
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch).toMatchObject({ boughtCount: 2, paidCents: 1_072, done: true, notices: [] });
+    await postage.buy(actor, context, input);
+    expect(provider.charges).toHaveLength(2);
+    expect([...money.settled.values()].sort((a, b) => a - b)).toEqual([73, 999]);
+    expect(money.available()).toBe(2_000 - 1_072);
+    // Unlike a test label, each one ships its package.
+    expect(await packages.ship(actor, context, { attempt: preview.attempt, packageIds: ids })).toMatchObject({
+      shipped: 2,
+    });
+  });
+
+  it("charges an insured real label its insurance too, once, also when the answer was lost", async () => {
+    const money = wallet(5_000);
+    const { accept, provider, buyAll, check } = setup({
+      mode: "production",
+      liveShipments: true,
+      funding: money.funding,
+    });
+    const id = await accept("parcel", { productAmount: "600.00" });
+    provider.setBehavior(() => "lost");
+    const { preview, batch } = await buyAll([id]);
+    const insured = 499 + 600;
+    expect(preview).toMatchObject({ canBuy: true, totalCents: insured });
+    expect(batch.packages[0]).toMatchObject({ state: "checking" });
+    expect([...money.holds.values()]).toMatchObject([{ amountCents: insured }]);
+    expect(money.settled.size).toBe(0);
+
+    expect((await check(preview.attempt, id)).packages[0]).toMatchObject({ state: "bought" });
+    await check(preview.attempt, id);
+    expect(provider.charges).toEqual([id]);
+    expect([...money.settled.values()]).toEqual([insured]);
+    expect(money.available()).toBe(5_000 - insured);
+  });
+
+  it("buys nothing for a review made before real labels were turned off, and gives the money back", async () => {
+    const money = wallet(1_000);
+    const { accept, postage, provider, confirm } = setup({
+      mode: "production",
+      liveShipments: true,
+      funding: money.funding,
+    });
+    const { preview, input } = await confirm([await accept()]);
+    expect(preview.canBuy).toBe(true);
+    provider.setSellsLive(false);
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages[0]).toMatchObject({ state: "not-bought", reason: "test-only" });
+    expect(provider.charges).toEqual([]);
+    expect(money.settled.size).toBe(0);
+    expect(money.available()).toBe(1_000);
+  });
+
+  it("neither quotes nor buys a real label without a wallet to pay from", async () => {
+    const { accept, postage, provider, confirm } = setup({ mode: "production", liveShipments: true });
+    const { preview, input } = await confirm([await accept()]);
+    expect(preview).toMatchObject({ canBuy: false, blocker: { code: "funding-unavailable" }, packageCount: 0 });
+    expect(await postage.buy(actor, context, input)).toMatchObject({ error: "cannot_buy" });
+    expect(provider.provider.quoteUspsLabel).not.toHaveBeenCalled();
+    expect(provider.shipments.size).toBe(0);
+  });
+
+  it("buys no real label the wallet cannot pay for, and gives back the money of one that is refused", async () => {
+    const money = wallet(50);
+    const { accept, postage, provider, confirm, buyAll } = setup({
+      mode: "production",
+      liveShipments: true,
+      funding: money.funding,
+    });
+    const id = await accept();
+    const short = await confirm([id]);
+    expect(short.preview).toMatchObject({ canBuy: false, funding: { shortfallCents: 23, coversCount: 0 } });
+    expect(await postage.buy(actor, context, short.input)).toMatchObject({ error: "cannot_buy" });
+
+    money.add(50);
+    provider.setBehavior(() => "refuse-rate");
+    const { batch } = await buyAll([id]);
+    expect(batch.packages[0]).toMatchObject({ state: "not-bought" });
+    expect(provider.charges).toEqual([]);
+    expect(money.settled.size).toBe(0);
+    expect(money.available()).toBe(100);
   });
 
   it("shows a batch, its labels and its checks only to a caller who may still see every order", async () => {
@@ -2794,6 +2967,8 @@ describe("combined packages and batch documents", () => {
         body: JSON.stringify(body),
       });
     expect((await post("/preview", { recordIds: [a, b], separate: ["nope"] })).status).toBe(400);
+    expect((await post("/preview", { attempt: "nope" })).status).toBe(400);
+    expect((await post("/preview", { attempt: randomUUID() })).status).toBe(404);
     const apart = (await (await post("/preview", { recordIds: [a, b], separate: [b, a] })).json()) as PostagePreview;
     expect(apart).toMatchObject({ packageCount: 2, separate: [a, b] });
     const bought = await post("/buy", {
@@ -3772,7 +3947,7 @@ describe("label purchases no request of the seller's finished", () => {
     expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
     expect(ledger.at(id)).toMatchObject([{ status: "effect-applied" }]);
     expect(ledger.at(id)[0]!.provider_result_json).not.toHaveProperty("refund");
-    expect(money.charges).toMatchObject([{ recordId: id, amountCents: 499 }]);
+    expect(money.charges).toMatchObject([{ recordId: id, amountCents: 999 }]);
     expect(provider.buys).toEqual(["shp_1"]);
   });
 
@@ -3827,7 +4002,7 @@ describe("label purchases no request of the seller's finished", () => {
     expect(ledger.at(id)).toMatchObject([
       { status: "effect-applied", provider_shipment_id: "shp_1", tracking_identifier: expect.stringMatching(/^9400/) },
     ]);
-    expect(money.charges).toMatchObject([{ recordId: id, amountCents: 499, context }]);
+    expect(money.charges).toMatchObject([{ recordId: id, amountCents: 999, context }]);
     expect(provider.buys).toEqual(["shp_1"]);
     expect(provider.charges).toEqual([id]);
   });

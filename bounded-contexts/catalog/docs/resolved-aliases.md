@@ -46,7 +46,9 @@ Catalog persists resolved aliases in dedicated read-model tables, keyed by targe
 - `catalog_item_resolved_aliases`
 - `catalog_reference_record_resolved_aliases`
 
-Each row holds the resolved alias list as JSON plus `resolved_alias_hash`, `resolver_version`, and `resolved_at`. Keeping resolved facts separate from the per-alias `catalog_item_aliases` / `catalog_reference_record_aliases` rows lets publication compare old and new resolved hashes without treating every individual alias review event as a fact change, and gives backfill, replay, and repair a direct source-of-truth table.
+Each row holds the resolved alias list as JSON plus `resolved_alias_hash`, `resolver_version`, and `resolved_at`. Keeping resolved facts separate from the per-alias `catalog_item_aliases` / `catalog_reference_record_aliases` rows shows operators what was computed last without treating every individual alias review event as a fact change.
+
+These rows hold the last computed facts, not the last published ones. A publish can fail after its row was written, so what was published is read from the target's own stream. The rows can be deleted: the next recompute writes them again and publishes nothing that is already in the stream.
 
 ## Resolver Inputs
 
@@ -65,15 +67,19 @@ Any change to the publishable alias set for a target enqueues bounded, idempoten
 - an alias is accepted, rejected, or revoked (`catalog.alias.accepted` / `.rejected` / `.revoked`)
 - promotion / reapply writes or retracts accepted aliases (#1909), which routes through the alias lifecycle events above
 
-Recompute work lives in `catalog_item_alias_recompute_work` and `catalog_reference_record_alias_recompute_work`, one row per target id, drained by a bounded worker. Recompute is resumable and never refreshes all targets synchronously inside a projector handler.
+Recompute work lives in `catalog_item_alias_recompute_work` and `catalog_reference_record_alias_recompute_work`, one row per target id. The platform worker job `catalog.display-identity-recompute` drains both, after the display identity queue and behind the same setting. It is off by default; while it is off, work is queued and nothing is published. The [Catalog Display Identity Propagation Runbook](../../../docs/runbooks/catalog-display-identity-propagation.md) covers its passes, retries, and health. Recompute is resumable and never refreshes all targets synchronously inside a projector handler.
 
 ## Publication Strategy
 
-Catalog publishes a resolved alias fact when, and only when, the `resolved_alias_hash` for a (target, language) changes. The worker resolves the publishable set, persists the resolved fact, and emits `aliases-resolved` only on a hash change. Re-running recompute on unchanged evidence publishes nothing.
+Catalog publishes a resolved alias fact when, and only when, its hash differs from the last `aliases-resolved` fact for that language in the target's stream. The worker reads the stream, resolves the publishable set, persists the computed facts, and appends each one that differs. Re-running recompute on unchanged evidence publishes nothing.
+
+Because the stream decides, a publish that fails stays due: the next attempt finds the same difference and publishes it once. Each append names the stream version it was resolved for. If the stream has moved on, the event store refuses it and the target is tried again a minute later.
+
+A target that was never created, or whose draft was removed, has no stream to publish to. Its work is closed without a fact.
 
 ### Removal
 
-Removal is explicit. When the last publishable alias for a (target, language) is revoked or rejected, the resolver produces a resolved fact with an empty alias list. That empty fact has a different hash than the prior non-empty fact, so publication emits it as a retraction. Downstream search (#1911) and display (#1914) drop the aliases for that target instead of an alias silently disappearing. Catalog never hard-deletes the resolved row; the empty fact is durable and re-publishable on rebuild.
+Removal is explicit. When the last publishable alias for a published (target, language) is revoked or rejected, the resolver produces a resolved fact with an empty alias list. That empty fact has a different hash than the prior non-empty fact, so publication emits it as a retraction. Downstream search (#1911) and display (#1914) drop the aliases for that target instead of an alias silently disappearing. A language that was never published has nothing to retract: no fact is published for it, and a row computed for it earlier is deleted.
 
 ## Subscription Versioning And Deploy Skew
 
@@ -91,15 +97,16 @@ Operators rebuild resolved alias facts for existing promoted TCGdex records with
 - `enqueueAllCatalogItemAliasRecomputeWork` enqueues every Catalog Item that already carries a published alias.
 - `enqueueAllReferenceRecordAliasRecomputeWork` enqueues every Reference Record that already carries a published alias.
 
-Backfill resolves and publishes only changed facts, so re-running it is idempotent. Health (`getCatalogItemAliasRecomputeHealth` / `getReferenceRecordAliasRecomputeHealth`) and retention purge (`purgeCompletedCatalogItemAliasRecomputeWork` / `purgeCompletedReferenceRecordAliasRecomputeWork`) mirror the Resolved Display Identity recompute operations.
+Both only queue work, and the job has to be on to process it. Backfill resolves and publishes only changed facts, so re-running it is idempotent. Health (`getCatalogItemAliasRecomputeHealth` / `getReferenceRecordAliasRecomputeHealth`) and retention purge (`purgeCompletedCatalogItemAliasRecomputeWork` / `purgeCompletedReferenceRecordAliasRecomputeWork`) mirror the Resolved Display Identity recompute operations.
 
 ## Observability
 
 Recompute health answers, with bounded labels only (never target ids, alias text, or provider-specific high-cardinality values):
 
 - whether an alias change queued recompute work
-- how many targets were considered, changed, skipped, and failed
-- oldest pending work and the latest failure message
+- how many targets were considered, changed, unchanged, missing, postponed, and failed
+- how many targets are waiting to retry a failure
+- the unfinished target that has been left alone longest, and the latest failure message
 
 ## Reusable Derived-Fact Pattern
 

@@ -4,7 +4,7 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
-import { createWalletRuntime } from "./runtime";
+import { createWalletRuntime, type WalletServices } from "./runtime";
 import {
   createSettlementBalanceCreditResolver,
   type SettlementBalanceCreditResolver,
@@ -16,10 +16,36 @@ export function createSettlementCheckoutBalanceCreditResolver(
   pool: PgTransactionalPool,
   termsAcceptanceResolver: TermsAcceptanceResolver | undefined,
 ): SettlementBalanceCreditResolver {
+  const wallets = createSettlementWalletWriter(pool);
   return createSettlementBalanceCreditResolver(pool, {
     termsAcceptanceResolver,
-    walletSpendHolds: createSettlementWalletSpendHoldPort(pool),
+    walletSpendHolds: spendHoldPortOf(wallets),
+    loadWalletState: wallets.loadWalletState,
   });
+}
+
+/**
+ * A wallet runtime over Settlement's own wallet event store, for a cross-context port that must
+ * decide money against the wallet stream. The event store is wired with Settlement's
+ * wake-notification config so its events wake Settlement's projections like any other wallet write.
+ * No projectors are run from this instance.
+ */
+export function createSettlementWalletWriter(pool: PgTransactionalPool): WalletServices {
+  const eventStore = createPostgresEventStore({
+    pool,
+    wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "settlement" }),
+  });
+  const checkpointStore = createPostgresProjectionStore({ db: pool });
+  return createWalletRuntime({ eventStore, checkpointStore, db: pool });
+}
+
+function spendHoldPortOf(wallets: WalletServices): WalletSpendHoldPort {
+  return {
+    placeSpendHold: wallets.placeSpendHold,
+    releaseSpendHold: wallets.releaseSpendHold,
+    retireSpendHold: wallets.retireSpendHold,
+    setSpendHoldExpiry: wallets.setSpendHoldExpiry,
+  };
 }
 
 /**
@@ -36,16 +62,5 @@ export function createSettlementCheckoutBalanceCreditResolver(
  * spend-hold commands.
  */
 export function createSettlementWalletSpendHoldPort(pool: PgTransactionalPool): WalletSpendHoldPort {
-  const eventStore = createPostgresEventStore({
-    pool,
-    wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "settlement" }),
-  });
-  const checkpointStore = createPostgresProjectionStore({ db: pool });
-  const wallets = createWalletRuntime({ eventStore, checkpointStore, db: pool });
-  return {
-    placeSpendHold: wallets.placeSpendHold,
-    releaseSpendHold: wallets.releaseSpendHold,
-    retireSpendHold: wallets.retireSpendHold,
-    setSpendHoldExpiry: wallets.setSpendHoldExpiry,
-  };
+  return spendHoldPortOf(createSettlementWalletWriter(pool));
 }

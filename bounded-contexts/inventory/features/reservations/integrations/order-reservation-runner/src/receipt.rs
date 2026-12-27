@@ -44,6 +44,17 @@ impl Attempt {
             ..self.clone()
         }
     }
+
+    /// `withInventoryMutationChildAttempt` for a command of another family, made
+    /// as a step of this one.
+    pub fn step(&self, name: &str, family: &'static str, target: &str, intent: &Value) -> Self {
+        Self {
+            family,
+            target: target.to_owned(),
+            intent: fingerprint(intent),
+            ..self.child(name)
+        }
+    }
 }
 /// `normalizeInventoryMutationIntent` of the hold an order's request places or
 /// converts. The source reference is the one part it does not trim.
@@ -72,12 +83,15 @@ pub fn releasing(seller: &str, hold: &str, reason: &str) -> Value {
 
 /// `inventoryMutationFingerprint`.
 pub fn fingerprint(value: &Value) -> String {
-    hex(&format!("inventory-intent/v1\n{}", canonical(value)))
+    hex(&format!("{INTENT}{}", canonical(value)))
 }
+
+/// What a fingerprint's text starts with.
+pub const INTENT: &str = "inventory-intent/v1\n";
 
 /// Members in the order of their UTF-16 code units, whichever map serde_json
 /// was built with.
-fn canonical(value: &Value) -> String {
+pub fn canonical(value: &Value) -> String {
     match value {
         Value::Array(entries) => {
             let entries: Vec<String> = entries.iter().map(canonical).collect();

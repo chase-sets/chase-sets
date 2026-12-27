@@ -112,9 +112,10 @@ describeDb("the fixture goal reaches the Forecast Ledger projection", () => {
     const eventStore = createPostgresEventStore({ pool });
     const engine = createRepricingEngineRuntime({ db: pool, eventStore, economics: economicsNeverResolved });
     const gateway: RepricingMarketplaceGateway = {
+      readListing: async () => null,
       applyBulkListingPriceUpdates: vi.fn<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>(
         async ({ updates }) => ({
-          items: updates.map((item) => ({ listingId: item.listingId, outcome: "applied" as const })),
+          items: updates.map((item) => ({ listingId: item.listingId, outcome: "applied" as const, version: 3 })),
         }),
       ),
       pauseListing: vi.fn(async () => undefined),

@@ -145,6 +145,7 @@ const valuationAnchor = z.strictObject({
       unprofitable: z.boolean(),
     })
     .optional(),
+  sales: z.array(z.strictObject({ amount: cents, soldAt: timestamp })).optional(),
 });
 const evaluation = z.strictObject({
   listingId: id,

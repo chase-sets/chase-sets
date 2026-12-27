@@ -192,7 +192,7 @@ export async function listStalePostageOperationLocators(
      FROM fulfillment_postage_label_operations AS operation
      WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')
          OR (operation.status = 'ambiguous'
-             AND operation.operation_kind IN ('purchase-usps-label', 'orphan-label-void')))
+             AND operation.operation_kind IN ('purchase-usps-label', 'void-label', 'orphan-label-void')))
        AND operation.subject_kind = 'shipment'
        AND ${resolvedSubjectAuthoritySql("operation")}
        AND operation.updated_at <= $1::timestamptz
@@ -554,17 +554,24 @@ export type UnusedLabelVoidRequest = Readonly<{
   purchaseOperationId: string;
   providerShipmentId: string;
   providerLabelId: string;
-  trackingIdentifier: string;
+  trackingIdentifier: string | null;
 }>;
 
 /**
  * Closes a purchase whose shipment does not take its label and, in the same statement, opens the one
  * void that label can have. Null when the claim lapsed first and nothing changed. It is not a
- * `void-label`, which reports to the shipment: the shipment never had this label.
+ * `void-label`, which reports to the shipment: the shipment never had this label. The purchase is
+ * `provider-succeeded` unless `from` says where else its label was found.
  */
 export async function voidUnusedPurchasedLabel(
   db: PgQueryable,
-  input: Readonly<{ claim: ClaimedPostageOperation; request: UnusedLabelVoidRequest; now?: string }>,
+  input: Readonly<{
+    claim: ClaimedPostageOperation;
+    request: UnusedLabelVoidRequest;
+    from?: "provider-succeeded" | "invoking" | "ambiguous";
+    closedReason?: string;
+    now?: string;
+  }>,
 ) {
   const { claim, request } = input;
   const now = input.now ?? new Date().toISOString();
@@ -574,10 +581,10 @@ export async function voidUnusedPurchasedLabel(
   const result = await db.query<PostageOperationAuthority>(
     `WITH closed AS (
        UPDATE fulfillment_postage_label_operations
-       SET status = 'failed-safe', closed_reason = 'label-voided', completed_at = $5, updated_at = $5
+       SET status = 'failed-safe', closed_reason = $16, completed_at = $5, updated_at = $5
        WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
          AND lifecycle_generation = $4 AND claim_expires_at > $5
-         AND operation_kind = 'purchase-usps-label' AND status = 'provider-succeeded'
+         AND operation_kind = 'purchase-usps-label' AND status = $15
        RETURNING subject_kind, subject_id, tenant_id, seller_account_id, provider_name, provider_mode
      )
      INSERT INTO fulfillment_postage_label_operations (
@@ -605,6 +612,8 @@ export async function voidUnusedPurchasedLabel(
       request.providerLabelId,
       request.trackingIdentifier,
       JSON.stringify(request),
+      input.from ?? "provider-succeeded",
+      input.closedReason ?? "label-voided",
     ],
   );
   return result.rows[0] ?? null;

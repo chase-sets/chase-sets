@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { ChannelCredentialError } from "../../credentials/domain/contracts";
 import { grant } from "../../ebay-connection/tests/setup-fixtures";
 import { earningsPeriods } from "../../sale-earnings/api/runtime";
 import { readChangedEbayOrders, readEbayOrders, readOpenEbayOrders } from "../api/provider";
@@ -500,7 +501,7 @@ describe("where an eBay order ships", () => {
     expect(read(ebayOrder("11-1", changes))).toEqual({ orderId: "11-1", shipTo: null });
   });
 
-  const services = (transport: typeof fetch) =>
+  const services = (transport: typeof fetch, refused?: Error) =>
     createEbayOrderRuntime({
       db: {} as never,
       eventStore: {} as never,
@@ -508,9 +509,10 @@ describe("where an eBay order ships", () => {
       transport,
       ebayConnection: {
         environment: "sandbox",
-        withSellerSetupCredential: vi.fn(async (target: { connectionId: string }, use) =>
-          use({} as never, { environment: "sandbox" } as never, { accessToken: target.connectionId } as never),
-        ) as never,
+        withSellerSetupCredential: vi.fn(async (target: { connectionId: string }, use) => {
+          if (refused) throw refused;
+          return use({} as never, { environment: "sandbox" } as never, { accessToken: target.connectionId } as never);
+        }) as never,
       },
     });
   const asked = (orderIds: string[], connectionId = "con_1") =>
@@ -546,6 +548,12 @@ describe("where an eBay order ships", () => {
     await expect(
       services(async () => new Response(null, { status: 500 })).shippingAddresses("acc_1", asked(["11-1"])),
     ).rejects.toMatchObject({ problem: "unavailable" });
+  });
+  it("leaves a damaged credential to connection health, and reports one that a missing key could explain", async () => {
+    const ask = (code: "damaged" | "unavailable") =>
+      services(vi.fn(), new ChannelCredentialError(code)).shippingAddresses("acc_1", asked(["11-1"]));
+    await expect(ask("damaged")).rejects.toMatchObject({ problem: "unavailable" });
+    await expect(ask("unavailable")).rejects.toMatchObject({ name: "ChannelCredentialError", code: "unavailable" });
   });
   it("asks eBay for everything not fully shipped", async () => {
     const transport = vi.fn<typeof fetch>(async () => Response.json({ total: 1, orders: [ebayOrder("11-1")] }));

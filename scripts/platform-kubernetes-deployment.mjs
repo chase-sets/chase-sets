@@ -1140,24 +1140,10 @@ export function selectStableStalePendingUpgrade(history, options = {}) {
 const activeActionsRunStatuses = ["requested", "pending", "queued", "in_progress", "waiting"];
 const releaseLaneConcurrency = { group: "platform-registry-mutation", "cancel-in-progress": false };
 const serializedProductionWriterWorkflows = new Map([
-  [
-    "Platform Deploy",
-    {
-      path: ".github/workflows/platform-production.yml",
-      group:
-        "${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}",
-      groupInputs: ["decommission_plan_only"],
-      isolatedJobs: ["decommission-live-plan"],
-    },
-  ],
+  ["Platform Deploy", { path: ".github/workflows/platform-production.yml" }],
   [
     "Platform Production Stale Helm Recovery",
-    {
-      path: ".github/workflows/platform-production-stale-helm-recovery.yml",
-      group: "platform-registry-mutation",
-      groupInputs: [],
-      isolatedJobs: [],
-    },
+    { path: ".github/workflows/platform-production-stale-helm-recovery.yml" },
   ],
 ]);
 // The workflow-name guard in platform-kubernetes-deployment.test.mjs reserves these names at these paths.
@@ -1165,51 +1151,11 @@ const productionWriterWorkflowFiles = [...serializedProductionWriterWorkflows.va
   path.split("/").at(-1),
 );
 
-const isMapping = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const isNonEmptyMapping = (value) => isMapping(value) && Object.keys(value).length > 0;
-const ownMember = (container, key) =>
-  isMapping(container) && Object.hasOwn(container, key) ? container[key] : undefined;
-// Optional members are tagged so legitimate absence is compared, never omitted.
-const taggedPresence = (container, key) =>
-  Object.hasOwn(container, key) ? { present: true, value: container[key] } : { present: false };
-
-// Canonical JSON of what decides whether a run waits behind the contract group and
-// what may run when it does not: name, concurrency, the inputs the group reads,
-// inherited workflow env/defaults, every job's if/needs, and isolated jobs verbatim.
-// Steps, env, outputs and other inputs of non-isolated jobs may drift. Missing
-// required structure is null, which never matches.
-function workflowSerializationProjection(workflow, contract) {
-  if (!isMapping(workflow) || typeof workflow.name !== "string" || !workflow.name) return null;
-  const { concurrency, jobs } = workflow;
-  if (!isMapping(concurrency) || concurrency.group !== contract.group || concurrency["cancel-in-progress"] !== false)
-    return null;
-  if (!isNonEmptyMapping(jobs) || !Object.values(jobs).every(isMapping)) return null;
-  const inputs = ownMember(ownMember(workflow.on, "workflow_dispatch"), "inputs");
-  const groupInputs = contract.groupInputs.map((name) => [name, ownMember(inputs, name)]);
-  const isolatedJobs = contract.isolatedJobs.map((id) => [id, ownMember(jobs, id)]);
-  if (![...groupInputs, ...isolatedJobs].every(([, member]) => isNonEmptyMapping(member))) return null;
-  return canonicalJson({
-    name: workflow.name,
-    concurrency,
-    groupInputs: Object.fromEntries(groupInputs),
-    env: taggedPresence(workflow, "env"),
-    defaults: taggedPresence(workflow, "defaults"),
-    jobs: Object.fromEntries(
-      Object.entries(jobs).map(([id, job]) => [
-        id,
-        contract.isolatedJobs.includes(id)
-          ? { isolated: job }
-          : { if: taggedPresence(job, "if"), needs: taggedPresence(job, "needs") },
-      ]),
-    ),
-  });
-}
-
 // GitHub evaluates workflow-level concurrency before it creates any job. A definition
 // that names the release group literally therefore waits whatever its jobs, conditions
 // or env say. Any other spelling, or an extra key, proves nothing here.
 const holdsReleaseLane = (workflow, name) =>
-  isMapping(workflow) && workflow.name === name && isDeepStrictEqual(workflow.concurrency, releaseLaneConcurrency);
+  workflow?.name === name && isDeepStrictEqual(workflow.concurrency, releaseLaneConcurrency);
 
 // Splits the other active runs into those proven to wait behind the current run and
 // those that conflict. Reasons are fixed text: they never quote a run or its definition.
@@ -1248,14 +1194,9 @@ async function classifyOtherWriters(runs, currentRunId, readApi) {
     return classified();
   };
 
-  const source = readFileSync(new URL(`../${contract.path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
-  const workflow = parseYaml(source);
-  const projection = workflowSerializationProjection(workflow, contract);
-  if (projection === null || workflow.name !== current.name) return refuseUnprovenCurrent();
-
-  const sources = new Map();
-  async function readWorkflowSource(run) {
-    if (!sources.has(run.headSha)) {
+  const definitions = new Map();
+  async function readWorkflowDefinition(run) {
+    if (!definitions.has(run.headSha)) {
       const body = await readApi(`contents/${contract.path}?ref=${run.headSha}`, "workflow source");
       if (body?.type !== "file" || body.encoding !== "base64" || typeof body.content !== "string") {
         throw censusRefusal(
@@ -1263,24 +1204,18 @@ async function classifyOtherWriters(runs, currentRunId, readApi) {
           "GitHub Actions workflow source census returned an invalid response.",
         );
       }
-      sources.set(run.headSha, Buffer.from(body.content, "base64").toString("utf8").replaceAll("\r\n", "\n"));
+      definitions.set(run.headSha, parseYaml(Buffer.from(body.content, "base64").toString("utf8")));
     }
-    return sources.get(run.headSha);
+    return definitions.get(run.headSha);
   }
-  // The current run holds the whole-workflow group only while its immutable
-  // definition is the checked contract byte for byte. A successor waits behind that
-  // non-cancelling group when its own definition names the group literally. One that
-  // still computes the group must project equally, because the alternate decommission
-  // group admits only its isolated read-only job. No clock or run_started_at
-  // inference can prove this. Any other definition conflicts.
-  if ((await readWorkflowSource(current)) !== source) return refuseUnprovenCurrent();
+  // GitHub runs a dispatch from the definition at its head commit, not from the release
+  // commit this job checked out, so each run is proven from its own head. When both name
+  // the group literally and neither cancels, the successor cannot start before this run
+  // ends. No clock or run_started_at inference can prove this. Any other definition conflicts.
+  if (!holdsReleaseLane(await readWorkflowDefinition(current), current.name)) return refuseUnprovenCurrent();
   for (const run of candidates) {
-    const definition = parseYaml(await readWorkflowSource(run));
-    if (
-      !holdsReleaseLane(definition, current.name) &&
-      workflowSerializationProjection(definition, contract) !== projection
-    ) {
-      conflict(run, "its workflow definition neither uses the constant release group nor matches this run's");
+    if (!holdsReleaseLane(await readWorkflowDefinition(run), current.name)) {
+      conflict(run, "its workflow definition does not name the constant release group");
       continue;
     }
     const body = await readApi(
@@ -1905,6 +1840,9 @@ export async function captureKubernetesRollbackTarget(options = {}) {
   let failedRollbackRecovery;
   if (!initialHistory.some((entry) => entry.status === "deployed")) {
     const recovery = await healFailedRollbackTail(options, initialHistory, expectedIdentity);
+    if (recovery?.repairPending) {
+      return recovery;
+    }
     if (recovery) {
       ({ history: initialHistory, failedRollbackRecovery } = recovery);
     }
@@ -1991,6 +1929,10 @@ async function healFailedRollbackTail(options, initialHistory, expectedIdentity)
   assertNoActiveHelmOperation(await readHelmOperationCensus(options));
   const stableHistory = await readHelmHistory(options);
   assertHelmHistoryUnchanged(initialHistory, stableHistory, "failed-rollback recovery admission");
+  // A check must not write. The capture directly before the release makes this repair.
+  if (options.checkOnly) {
+    return { repairPending: { targetRevision } };
+  }
 
   const rollback = await rollbackPlatformOnKubernetes({
     ...options,
@@ -4550,7 +4492,7 @@ export function parseArgs(argv, env = process.env) {
     ].includes(command)
   ) {
     throw new Error(
-      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
+      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--check-only] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
     );
   }
 
@@ -4603,6 +4545,7 @@ export function parseArgs(argv, env = process.env) {
     attemptsOutPath: readOption(rest, "--attempts-out"),
     admissionRetryRollbackTargetPath: readOption(rest, "--admission-retry-rollback-target"),
     deployAttemptsPath: readOption(rest, "--deploy-attempts"),
+    checkOnly: rest.includes("--check-only"),
     jobName: readOption(rest, "--job-name", env.PLATFORM_KUBERNETES_SCENARIO_SEED_JOB_NAME),
     githubOutputPath: readOption(rest, "--github-output", env.GITHUB_OUTPUT),
     githubSummaryPath: readOption(rest, "--github-summary"),
@@ -4775,6 +4718,10 @@ async function main(argv, env = process.env, overrides = {}) {
 
   if (options.command === "capture-rollback-target") {
     const target = await captureKubernetesRollbackTarget(options);
+    if (options.checkOnly) {
+      console.log(JSON.stringify(target, null, 2));
+      return 0;
+    }
     if (options.outPath) {
       const { writeJsonRecord } = await import("./lib/output-file.mjs");
       await writeJsonRecord(options.outPath, target);

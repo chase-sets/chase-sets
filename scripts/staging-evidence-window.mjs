@@ -1029,8 +1029,11 @@ export function apiPodTargets(podList) {
   return (podList?.items ?? [])
     .filter((pod) => !pod?.metadata?.deletionTimestamp)
     .map((pod) => {
-      const container = (pod.spec?.containers ?? []).find((entry) => entry.name === API_COMPONENT);
-      const port = (container?.ports ?? []).find((entry) => entry.name === API_PORT_NAME)?.containerPort;
+      const containers = pod.spec?.containers ?? [];
+      // The native host, where it runs, holds the serving port and relays to the API container.
+      const port = containers.some((entry) => entry.name === API_COMPONENT)
+        ? containers.flatMap((entry) => entry.ports ?? []).find((entry) => entry.name === API_PORT_NAME)?.containerPort
+        : undefined;
       return { name: pod.metadata?.name, port };
     })
     .filter((pod) => typeof pod.name === "string" && Number.isInteger(pod.port))

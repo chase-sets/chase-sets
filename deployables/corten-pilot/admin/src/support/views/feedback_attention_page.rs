@@ -5,24 +5,31 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    button::{Button, ButtonSize, ButtonVariant},
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, StatValue},
+    ui::{
+        badge::BadgeTone,
+        button::{Button, ButtonSize, ButtonVariant},
+        empty_state::EmptyState,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use crate::{
     support::attention::{AttentionScreen, Item, duration, url},
     text::Sup,
+    views::toned,
 };
 
-#[component(css = FeedbackAttentionPage)]
+#[component]
 fn Priority<'a>(value: &'a str) -> impl Render {
     html! {
         match value {
-            "urgent" => <span class={(Pill, Danger)}>{value}</span>,
-            "high" => <span class={(Pill, Warning)}>{value}</span>,
-            _ => <span class={(Pill, Neutral)}>{value}</span>,
+            "urgent" => <span class={toned(BadgeTone::Destructive)}>{value}</span>,
+            "high" => <span class={toned(BadgeTone::Warning)}>{value}</span>,
+            _ => <span class={toned(BadgeTone::Neutral)}>{value}</span>,
         }
     }
 }
@@ -54,9 +61,9 @@ fn Row<'a>(t: Sup, item: &'a Item) -> impl Render {
             <td>
                 <CellLabel>{t.cfa_sla()}</CellLabel>
                 if item.sla.overdue {
-                    <span class={(Pill, Danger)}>{t.cfa_sla_breached()}</span>
+                    <span class={toned(BadgeTone::Destructive)}>{t.cfa_sla_breached()}</span>
                 } else {
-                    <span class={(Pill, Neutral)}>{&due}</span>
+                    <span class={toned(BadgeTone::Neutral)}>{&due}</span>
                 }
             </td>
             <td>
@@ -74,14 +81,17 @@ fn Row<'a>(t: Sup, item: &'a Item) -> impl Render {
 #[component(css)]
 pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Render {
     let m = &screen.metrics;
+    let triage = duration(t, m.median_time_to_triage_ms);
+    let triage =
+        if m.median_time_to_triage_ms.is_some() { MoneyDisplay::Formatted(triage) } else { MoneyDisplay::Fallback(triage) };
     let empty = match &screen.case_id {
         Some(case_id) => t.cfa_case_empty(case_id).to_string(),
         None => t.cfa_empty().to_owned(),
     };
     html! {
-        <header class={Header}>
-            <p class={Eyebrow}>{t.cfa_title()}</p>
-            <h1>{t.cfa_title()}</h1>
+        <header class={(HeadStack {}, Header)}>
+            <p class={Eyebrow {}}>{t.fb_eyebrow()}</p>
+            <h1 class={PageTitle {}}>{t.cfa_title()}</h1>
             <p class={Muted}>{t.cfa_description()}</p>
         </header>
         <dl class={(KitStats { surface: StatsSurface::Cards }, Counts)}>
@@ -89,14 +99,14 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
             <Stat label={t.cfa_metrics_overdue()} value={m.overdue_count} note="" tone={StatTone::Neutral} />
             <Stat
                 label={t.cfa_metrics_time_to_triage()}
-                value={duration(t, m.median_time_to_triage_ms)}
+                value={html! { <StatValue value={&triage} /> }}
                 note=""
                 tone={StatTone::Neutral}
             />
             <Stat label={t.cfa_metrics_delivery_failures()} value={m.delivery_failures} note="" tone={StatTone::Neutral} />
         </dl>
         <section class={Part}>
-            <h2 class={Heading}>{t.cfa_queue()}</h2>
+            <h2 class={PartTitle {}}>{t.cfa_queue()}</h2>
             if let Some(case_id) = &screen.case_id {
                 <p class={Focus}>
                     <span>{t.cfa_case_focus(case_id)}</span>
@@ -106,12 +116,11 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
                 </p>
             }
             if screen.items.is_empty() {
-                <div class={Empty}>
-                    <p class={EmptyTitle}>{empty}</p>
-                    <p class={Muted}>{t.cfa_description()}</p>
-                </div>
+                <EmptyState title={&empty}>
+                    <p>{t.cfa_description()}</p>
+                </EmptyState>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.cfa_queue()}>
                             <thead>

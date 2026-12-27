@@ -14,6 +14,11 @@ import {
 } from "../domain/tracking-writeback-codec";
 import { payloadDigest } from "./payload-digest";
 
+/** How a write-back ended: what the connector reported, or that its connection ended before it was handed out. */
+export type TrackingWriteBackEnding =
+  | ClaimedWriteBackOutcome["outcome"]
+  | Readonly<{ kind: "rejected"; reason: "not-connected" }>;
+
 export type TrackingWriteBackOperationRecord = Readonly<{
   operationId: string;
   connectionId: string;
@@ -33,7 +38,7 @@ export type TrackingWriteBackOperationRecord = Readonly<{
   claimOwnerId: string | null;
   reservationId: string | null;
   claimedUntil: string | null;
-  outcome: ClaimedWriteBackOutcome["outcome"] | null;
+  outcome: TrackingWriteBackEnding | null;
   enqueuedAt: string;
 }>;
 
@@ -247,6 +252,24 @@ export async function recoverExpiredTrackingWriteBacks(db: PgQueryable, at: stri
   return result.rows.map(mapTrackingRow);
 }
 
+/** Nothing was sent for these, and their connection is gone, so the seller marks the orders shipped by hand. */
+export async function endPendingTrackingWriteBacks(db: PgQueryable, at: string) {
+  const result = await db.query<TrackingRow>(
+    `UPDATE channel_tracking_writeback_operations AS operation
+       SET status='failed',revision=operation.revision+1,
+           outcome='{"kind":"rejected","reason":"not-connected"}'::jsonb,terminal_at=$1
+     FROM (SELECT waiting.operation_id FROM channel_tracking_writeback_operations waiting
+            JOIN channel_connections connection ON connection.connection_id=waiting.connection_id
+              AND connection.status='disconnected'
+            WHERE waiting.status='pending'
+            ORDER BY waiting.enqueued_at,waiting.operation_id LIMIT 100 FOR UPDATE OF waiting SKIP LOCKED) ended
+     WHERE operation.operation_id=ended.operation_id
+     RETURNING ${qualifiedColumns("operation")}`,
+    [at],
+  );
+  return result.rows.map(mapTrackingRow);
+}
+
 type TrackingRow = Readonly<{
   operation_id: string;
   connection_id: string;
@@ -282,7 +305,7 @@ function mapTrackingRow(row: TrackingRow): TrackingWriteBackOperationRecord {
     row.payload.externalOrderReference !== row.external_order_reference
   )
     throw new OutboundSyncError("stale-fence");
-  const outcome = row.outcome === null ? null : (row.outcome as ClaimedWriteBackOutcome["outcome"]);
+  const outcome = row.outcome === null ? null : (row.outcome as TrackingWriteBackEnding);
   return {
     operationId: row.operation_id,
     connectionId: row.connection_id,

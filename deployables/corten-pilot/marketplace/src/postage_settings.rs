@@ -7,13 +7,17 @@ use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
-use platform::ui::{
-    alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
-    button::{Button, ButtonSize, ButtonVariant},
-    field::Field,
-    input::Input,
-    input_group::{Adornment, InputGroup},
-    select::Select,
+use platform::{
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant, FormAlert},
+        button::{Button, ButtonSize, ButtonVariant},
+        field::Field,
+        input::Input,
+        input_group::Adornment,
+        select::Select,
+    },
+    unit_box::UnitBox,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -274,9 +278,11 @@ pub fn PostageSettingsPage<'a>(
     }
     html! {
         <section class={Page}>
-            <p class={Muted}><a href={url::Postage{batch:None}}>{t.postage_settings_back()}</a></p>
-            <h1 class={Title}>{t.postage_settings_title()}</h1>
-            <p class={Muted}>{t.postage_settings_intro()}</p>
+            <header class={HeadStack {}}>
+                <BackLink href={&url::Postage{batch:None}.href()} label={t.postage_settings_back()} />
+                <h1 class={PageTitle {}}>{t.postage_settings_title()}</h1>
+                <p class={Muted}>{t.postage_settings_intro()}</p>
+            </header>
             if saved {
                 <Alert variant={AlertVariant::Success} emphasis={AlertEmphasis::Soft}><p>{t.postage_settings_saved()}</p></Alert>
             }
@@ -300,7 +306,7 @@ pub fn PostageSettingsPage<'a>(
                     </Field>
                     for (name, label, value, hint, range) in &weights {
                         <Field id={e.id(*name)} label={label} hint={hint} error={e.message(*name)}>
-                            <span class={InputGroup {}}>
+                            <span class={UnitBox {}}>
                                 <input
                                     class={Input {}}
                                     type="number"
@@ -350,7 +356,7 @@ pub fn PostageSettingsPage<'a>(
                 </dl>
                 <p>{t.postage_settings_ask_owner()}</p>
             }
-            <h2 class={Subtitle}>{t.postage_settings_fixed()}</h2>
+            <h2 class={PartTitle {}}>{t.postage_settings_fixed()}</h2>
             <ul class={Rules}>
                 for rule in &fixed { <li>{rule}</li> }
             </ul>

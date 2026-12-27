@@ -1,5 +1,4 @@
-//! Signing in: marketplace's `sign-in`, `sign-in/magic`, `account/select` and `sign-out` routes, and
-//! its auth host's actions (bounded-contexts/auth/support/route-support/auth-host.ts).
+//! Signing in: marketplace's `sign-in`, `sign-in/magic`, `account/select` and `sign-out` routes.
 //!
 //! The page asks for an email or phone first, as marketplace's does. Marketplace's identifier form
 //! is a GET to the same page without JavaScript (`signInIdentifier`, and `signInMethod=password`);
@@ -137,7 +136,7 @@ pub fn destination(req: &Req, path: &str) -> Option<Uri> {
     }
 }
 
-/// The account gate's message for where the sign-in returns to (`marketplaceAccountGateContextMessage`).
+/// What the sign-in says about where it returns to: work already saved, or an email to verify.
 pub fn context(p: Pilot, return_to: &str) -> Option<(&'static str, &'static str)> {
     let (path, query) = return_to.split_once('?').unwrap_or((return_to, ""));
     let query: Vec<(&str, &str)> = query.split('&').filter_map(|pair| pair.split_once('=').or(Some((pair, "")))).collect();
@@ -148,6 +147,12 @@ pub fn context(p: Pilot, return_to: &str) -> Option<(&'static str, &'static str)
     }
     if path == "/account/listings/new" && has("claimListingIntent") {
         return Some((p.sign_in_context_listing(), p.sign_in_context_listing_about()));
+    }
+    if path.starts_with("/items/") && has(crate::watching::CLAIM) {
+        return Some((p.sign_in_context_alert(), p.sign_in_context_alert_about()));
+    }
+    if has(crate::saving::CLAIM) {
+        return Some((p.sign_in_context_product(), p.sign_in_context_product_about()));
     }
     let purchase = path.strip_prefix("/account/purchases/").is_some_and(|id| !id.is_empty() && !id.contains('/'));
     if purchase && is(RETURN_PARAMETER, Purpose::CancelPurchase.key()) {
@@ -254,7 +259,7 @@ impl SignInScreen {
     }
 }
 
-/// A sign-in's refusal in the page's words (`authApiActionError`), and the status the page has.
+/// A sign-in's refusal in the page's words, and the status the page has.
 pub(crate) fn refusal(p: Pilot, intent: &str, error: &ApiError) -> (StatusCode, String) {
     let refused = Refusal::of(intent, error);
     let message = match refused {
@@ -276,8 +281,8 @@ fn secure(config: &Config, cookie: SetCookie) -> SetCookie {
     if config.proto == "https" { cookie } else { cookie.insecure() }
 }
 
-/// The browser signed in (`completeBrowserAuthentication`): the session's cookie and back to
-/// `return_to`, or the selection's cookie and the choice of account, which then goes there.
+/// The browser signed in: the session's cookie and back to `return_to`, or the selection's cookie
+/// and the choice of account, which then goes there.
 pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     // A token the API wrote that a cookie cannot carry is the API's mistake: 502, not a panic.
     let keep = result.cookie().ok_or_else(|| corten::Error::status(StatusCode::BAD_GATEWAY))?;
@@ -295,7 +300,7 @@ pub(crate) fn complete(req: &Req, config: &Config, return_to: &str, result: Auth
 }
 
 /// A guest who saved its checkout to an account signed in: the same, with the guest checkout's
-/// cookie cleared (`clearGuestCheckoutCookie`), since Auth ended the guest's access.
+/// cookie cleared, since Auth ended the guest's access.
 pub(crate) fn complete_claim(req: &Req, config: &Config, return_to: &str, result: Authenticated) -> HtmlResult {
     let res = complete(req, config, return_to, result)?;
     Ok(res.with_cookie(secure(config, SetCookie::remove(GUEST_CHECKOUT_COOKIE))))

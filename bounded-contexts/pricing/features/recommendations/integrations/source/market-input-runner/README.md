@@ -18,8 +18,10 @@ template text:
 - A listing created upserts a draft listing input from the payload's listing,
   with `data.gradedCard ? "graded" : "raw"` under JavaScript truthiness and
   the fact's recorded time as its creation and update time.
-- Price, quantity cap, published, paused and withdrawn update the stream's
-  listing. A pause binds `data.reason ?? "seller"`; publishing clears it.
+- Price, quantity cap, published, paused, removed after reports, removed by an
+  operator and withdrawn update the stream's listing. A pause binds
+  `data.reason ?? "seller"`; publishing clears it. A removed listing is paused
+  too, with no pause reason, whatever reason its fact carries.
 - An offer submitted or accepted upserts the payload's offer; an offer
   repriced updates the stream's offer; paused, resumed and withdrawn set the
   payload's offer to paused, submitted or withdrawn.
@@ -58,7 +60,8 @@ against the incumbent on separate schemas of one disposable database over the
 same stored Marketplace facts. It compares every column of both tables
 (amounts and times as the server renders them), the checkpoint, the ledger and
 quarantine through listing repricing with a number amount, a text cap,
-publishing, pauses with and without a reason, a graded listing withdrawn, an
+publishing, pauses with and without a reason, listings removed after reports and
+by an operator, a graded listing withdrawn, an
 update before creation, an amount the column rounds, an older creation on
 another stream, an offer repriced, paused, resumed and accepted, an offer
 accepted without a submission, a status for a missing offer and one naming

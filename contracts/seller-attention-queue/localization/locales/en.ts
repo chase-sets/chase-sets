@@ -1,5 +1,5 @@
 export const sellerAttentionQueueEnglishTranslations = {
-  "channels.attention.reason.credential": "Credentials",
+  "channels.attention.reason.credential": "eBay access",
   "channels.attention.reason.seller-setup": "Connection setup",
   "channels.attention.reason.subscription": "Subscription",
   "channels.attention.reason.polling": "Channel polling",

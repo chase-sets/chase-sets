@@ -217,6 +217,28 @@ describe("checkout inventory supply/holds projection", () => {
     expect(db.sellerOptions.get("lst_1")).toMatchObject({ supply_total_quantity: 8, active_held_quantity: 0 });
   });
 
+  it("counts shipped units once when their hold is consumed, also on replay", async () => {
+    const db = seededDb();
+    const handlers = buildCheckoutInventorySupplyProjectionHandlers(db);
+    await handlers["inventory.item.created"]!(
+      event("inventory.item.created", 1, { itemId: "inv_1", totalQuantity: 8 }),
+    );
+    await handlers["inventory.hold.placed"]!(
+      event("inventory.hold.placed", 1, { holdId: "hld_1", itemId: "inv_1", quantity: 3 }),
+    );
+
+    for (let pass = 0; pass < 2; pass++) {
+      await handlers["inventory.item.adjusted"]!(
+        event("inventory.item.adjusted", 2, { itemId: "inv_1", quantityDelta: -3, reasonCode: "sale-consumed" }),
+      );
+      await handlers["inventory.hold.consumed"]!(
+        event("inventory.hold.consumed", 2, { holdId: "hld_1", consumedAt: "2026-06-17T01:00:00.000Z" }),
+      );
+      expect(db.sellerOptions.get("lst_1")).toMatchObject({ supply_total_quantity: 5, active_held_quantity: 0 });
+    }
+    expect(db.supplyHolds.get("hld_1")).toMatchObject({ status: "consumed" });
+  });
+
   it("sums multiple active holds and is idempotent under replay (last_stream_version guard)", async () => {
     const db = seededDb();
     const handlers = buildCheckoutInventorySupplyProjectionHandlers(db);

@@ -4,7 +4,8 @@
 //! reliability, the filters as a GET form with the applied ones as chips, the listings (each with
 //! a box for Pause selected and Withdraw selected), a page at a time as links, and the fee lock
 //! report in a disclosure. Above them, what came of the change the address names
-//! (ListingRecoveryNotice); while that change is recorded or not confirmed, the writes are off.
+//! (ListingRecoveryNotice); while that change is not confirmed, or did not apply to every listing,
+//! the writes are off.
 //!
 //! Every action is a form and works without JavaScript; a day form is drawn where the seller is
 //! (`seller_listings::seller_zone`), names that zone, and sends it back for the server to read the
@@ -12,39 +13,51 @@
 //! listing's facts beside it from 64rem.
 use corten::{
     SubmitKey,
-    i18n::{Currency, DateStyle, Day, Decimal, TimeStyle, parse_timestamp},
+    form::Within,
+    i18n::{Currency, Day, Decimal},
     prelude::*,
 };
 use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
     glyphs,
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     ink_foil::{Density, FoilPanel},
+    numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     theme::gap_3,
     ui::stack::{Gap, Stack as KitStack},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        chip::{Chip, ChipRemove, Chips},
         icon::Icon,
+        missing_picture::MissingPicture,
         motion::{Effect, Motion},
+        radio_group::{Radio, RadioGroup},
     },
 };
 
-use super::product_options::options;
+use super::{product_options::options, product_picture, srcset_on_marketplace};
 use crate::{
-    api::{FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
+    api::{Availability, AwayScope, FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
-    seller_listings::{Filters, ListingsForm, ListingsScreen, Place, REASONS, STATUSES},
+    clock::Clock,
+    seller_listings::{Filters, ListingsForm, ListingsScreen, Place, REASONS},
     text::{ListingRecoveryMsg, Pilot, SellerListingsMsg},
-    views::ListingRecoveryNotice,
+    views::{Fold, ListingRecoveryNotice},
 };
 
 corten::script::script!(pub mod handlers = "seller_listings_page.js");
 
-/// Turn listings off (or update the away settings).
+/// Start time away, or change it.
 #[derive(Id, Clone, Copy)]
 pub struct DisableFormId;
-/// Schedule an away window.
+/// Schedule time away.
 #[derive(Id, Clone, Copy)]
 pub struct AwayFormId;
+/// What a blank return day does while the form's own side has one.
+#[derive(Id, Clone, Copy)]
+struct AwayKeepDateId;
 /// The order capacity.
 #[derive(Id, Clone, Copy)]
 pub struct CapacityFormId;
@@ -63,41 +76,22 @@ struct SellerListingRowId<'a>(&'a str);
 pub struct FeeReportId;
 
 /// An amount in its currency, or "Not set" (`formatMoney`).
-fn money(t: SellerListingsMsg, amount: Option<&str>, currency: Option<&str>) -> String {
+fn money(t: SellerListingsMsg, amount: Option<&str>, currency: Option<&str>) -> MoneyDisplay {
     match (amount.and_then(platform::money::decimal), currency.and_then(|c| Currency::parse(c.trim()))) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
-        _ => t.list_not_set().to_owned(),
+        (Some(amount), Some(currency)) => MoneyDisplay::Formatted(t.money(amount, currency).to_string()),
+        _ => MoneyDisplay::Fallback(t.list_not_set().to_owned()),
     }
 }
 
-/// A time the API sent, in UTC as marketplace's `formatDateTime` writes it, or "Not set".
-fn when(t: SellerListingsMsg, at: Option<&str>) -> String {
-    match at {
-        Some(at) => parse_timestamp(at)
-            .map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string()),
-        None => t.list_not_set().to_owned(),
+/// What one sale pays, in a few words: the list says once, above its rows, what that figure leaves
+/// out, and the listing's own page has the fee and what the seller puts toward shipping.
+fn pay_line(t: SellerListingsMsg, p: Pilot, row: &ListingRow) -> String {
+    let net = row.seller_net_unit_amount.as_deref().and_then(platform::money::decimal);
+    let currency = row.price_currency_code.as_deref().and_then(|c| Currency::parse(c.trim()));
+    match (net, currency) {
+        (Some(net), Some(currency)) => p.seller_listings_net_each(&t.money(net, currency).to_string()).to_string(),
+        _ => t.list_fee_quote_unavailable().to_owned(),
     }
-}
-
-/// What a sale pays after its fee, and how much of the price the seller puts toward the buyer's
-/// shipping and order protection, each on its own line.
-fn fee_lines(t: SellerListingsMsg, p: Pilot, row: &ListingRow) -> Vec<String> {
-    if row.marketplace_sales_fee_unit_amount.is_none() && row.seller_net_unit_amount.is_none() {
-        return vec![t.list_fee_quote_unavailable().to_owned()];
-    }
-    let currency = row.price_currency_code.as_deref();
-    let bps = row.shipping_allowance_percentage_bps.unwrap_or_default();
-    let mut lines = vec![
-        p.seller_listings_net_after_fee(crate::text::pilot::SellerListingsNetAfterFee {
-            net: &money(t, row.seller_net_unit_amount.as_deref(), currency),
-            fee: &money(t, row.marketplace_sales_fee_unit_amount.as_deref(), currency),
-        })
-        .to_string(),
-    ];
-    if bps > 0 {
-        lines.push(t.list_buyer_shipping_credit_summary(&t.percent(Decimal::new(i128::from(bps), 4), 2).to_string()).to_string());
-    }
-    lines
 }
 
 /// Which terms priced the listing (`termsSource`).
@@ -195,14 +189,14 @@ fn sent_day(screen: &ListingsScreen, intent: &str, field: impl Fn(&ListingsForm)
 pub fn SellerListingsPage<'a>(
     t: SellerListingsMsg,
     p: Pilot,
+    clock: Clock,
     r: ListingRecoveryMsg,
     screen: &'a ListingsScreen,
     returning_to_settings: bool,
 ) -> impl Render {
     let filters = &screen.filters;
-    let available = screen.availability.available();
     let show_controls = returning_to_settings
-        || !available
+        || screen.availability.away().is_some()
         || screen.availability.away_window_starts_at.is_some()
         || !screen.sent.intent.is_empty()
         || screen.open_orders.is_none()
@@ -214,55 +208,52 @@ pub fn SellerListingsPage<'a>(
     html! {
         <div class={Motion {effect: Effect::Controls}}>
             if let Some(recovery) = &screen.recovery {
-                <ListingRecoveryNotice t={r} recovery={recovery} names={&names} here={&here} clear={&clear} />
+                <ListingRecoveryNotice
+                    t={r}
+                    recovery={recovery}
+                    names={&names}
+                    here={&here}
+                    clear={(!screen.saved()).then_some(clear.as_str())}
+                />
             }
             if screen.unsent {
-                <div class={Banner} data-tone="warning" role="status">
+                <div class={(Callout::WARNING, Apart)} role="status">
                     <p class={Strong}>{p.listing_page_unsent_title()}</p>
                     <p>{p.listing_page_unsent()}</p>
                 </div>
             }
-            <header class={Header}>
-                <div class={Heading}>
-                    <p class={Eyebrow}>
-                        <Icon glyph={glyphs::STORE} />
-                        {t.list_seller()}
-                    </p>
-                    <h1 class={Title}>{t.list_listings()}</h1>
+            <header class={(HeadRow {}, Header)}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.list_seller()}</p>
+                    <h1 class={PageTitle {}}>{t.list_listings()}</h1>
                     <p class={Muted}>{t.list_create_publish_and_manage_seller_listings()}</p>
                 </div>
                 <p class={Actions}>
-                    <a class={Button} href={url::NewListing}>{t.list_create_listing()}</a>
-                    <a class={(Button, Secondary)} href={url::Imports::default()}>{t.list_advanced_import()}</a>
+                    <a class={primary()} href={url::NewListing}>{t.list_create_listing()}</a>
+                    <a class={outline()} href={url::Imports::default()}>{t.list_advanced_import()}</a>
                 </p>
             </header>
             <div class={Notes} role="status" aria-live="polite">
-                if let Some(message) = screen.errors.form() {
-                    <div class={Banner} data-tone="danger" tabindex="-1">
+                if let Some(message) = screen.errors.form().or_else(|| not_scheduled(p, screen)) {
+                    <div class={Callout::DANGER} tabindex="-1">
                         <p class={Strong}>{t.list_listings()}</p>
                         <p>{message}</p>
                     </div>
                 }
             </div>
-            <details class={Controls} open={show_controls}>
-                <summary>
-                    <Icon glyph={glyphs::SETTINGS} />
-                    <span id="time-away-title">{t.list_time_away_and_order_capacity()}</span>
-                    <span
-                        class={Badge { tone: if available { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
-                    >
-                        {if available {t.list_listings_available()} else {t.list_listings_unavailable()}}
-                    </span>
-                    <Icon glyph={glyphs::CHEVRON_DOWN} />
-                </summary>
-                <div class={(Card, Tinted)}>
-                    <AvailabilityPart t={t} screen={screen} />
-                    <AwayWindowPart t={t} screen={screen} />
+            <div class={Controls} data-time-away>
+                <Fold
+                    title={t.list_time_away_and_order_capacity()}
+                    note={Some(away_note(p, &screen.availability))}
+                    open={show_controls}
+                >
+                    <AvailabilityPart t={t} p={p} clock={clock} screen={screen} />
+                    <AwayWindowPart t={t} p={p} clock={clock} screen={screen} />
                     <CapacityPart t={t} screen={screen} />
-                </div>
-            </details>
+                </Fold>
+            </div>
             if screen.metrics.is_none() {
-                <div class={Banner} data-tone="warning">
+                <div class={(Callout::WARNING, Apart)}>
                     <p class={Strong}>{t.list_seller_reliability()}</p>
                     <p>{t.list_seller_reliability_unavailable()}</p>
                 </div>
@@ -273,8 +264,8 @@ pub fn SellerListingsPage<'a>(
                 data-surface-role="seller-listings"
                 aria-labelledby="current-title"
             >
-                <h2 id="current-title" class={PartTitle}>{t.list_current_listings()}</h2>
-                <FilterForm t={t} filters={filters} />
+                <h2 id="current-title" class={PartTitle {}}>{t.list_current_listings()}</h2>
+                <FilterForm t={t} p={p} filters={filters} />
                 <BulkForm t={t} p={p} screen={screen} />
             </section>
             if let Some(metrics) = &screen.metrics {
@@ -285,17 +276,18 @@ pub fn SellerListingsPage<'a>(
                 data-surface-role="seller-fee-report"
                 aria-label={t.list_fee_lock_report()}
             >
-                <FeeReport t={t} p={p} fees={&screen.fees} />
+                <FeeReport t={t} p={p} clock={clock} fees={&screen.fees} />
             </section>
             // The counts, the rows and the report again on each change to the account's listings
             // (`seller_listings::live`).
-            <corten-live src={&live.href()}></corten-live>
+            <corten-live src={&clock.keep(live.href())}></corten-live>
         </div>
     }
 }
 
 /// The parts of the page `<corten-live>` draws again on a change to the account's listings.
 pub fn seller_listings_live_parts<'a>(
+    clock: Clock,
     t: SellerListingsMsg,
     p: Pilot,
     page: &'a ListingPage,
@@ -305,68 +297,169 @@ pub fn seller_listings_live_parts<'a>(
     html! {
         <Health t={t} counts={&page.status_counts} filters={filters} />
         <Rows t={t} p={p} page={page} filters={filters} />
-        <FeeReport t={t} p={p} fees={fees} />
+        <FeeReport t={t} p={p} clock={clock} fees={fees} />
     }
 }
 
-/// Whether listings are on, and the form that turns them off (or updates the away settings) or
-/// on (`AvailabilitySection`).
-#[component(css = SellerListingsPage)]
-fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Render {
+/// What the fold says before it is opened: what is hidden now, or that time away is scheduled.
+fn away_note(p: Pilot, availability: &Availability) -> &'static str {
+    match availability.away() {
+        Some(AwayScope::Both) => p.seller_listings_away_note_both(),
+        Some(AwayScope::Listings) => p.seller_listings_away_note_listings(),
+        Some(AwayScope::Offers) => p.seller_listings_away_note_offers(),
+        None if availability.away_window_starts_at.is_some() => p.seller_listings_away_note_scheduled(),
+        None => p.seller_listings_away_note_none(),
+    }
+}
+
+fn covers_label(p: Pilot, scope: AwayScope) -> &'static str {
+    match scope {
+        AwayScope::Both => p.seller_listings_away_covers_both(),
+        AwayScope::Listings => p.seller_listings_away_covers_listings(),
+        AwayScope::Offers => p.seller_listings_away_covers_offers(),
+    }
+}
+
+/// What a form's time away covers: as a refused form was sent, else `otherwise`.
+fn covers(screen: &ListingsScreen, intent: &str, otherwise: AwayScope) -> Option<AwayScope> {
+    if screen.sent.intent == intent { AwayScope::named(screen.sent.scope.trim()) } else { Some(otherwise) }
+}
+
+/// The messages of the form that sends `intent`. Both time away forms have a `scope`, so one refused
+/// for it says nothing by the other's.
+fn refused<'a, I: Id>(screen: &'a ListingsScreen, intent: &str, form: I) -> Within<'a, I> {
+    if screen.sent.intent == intent { screen.errors.within(form) } else { Within::none(form) }
+}
+
+/// Why time away sent from a page drawn earlier was not scheduled, when the page now has no schedule
+/// form to say it by (`AwayWindowPart`): it is already scheduled, or has begun.
+fn not_scheduled(p: Pilot, screen: &ListingsScreen) -> Option<&'static str> {
+    if screen.sent.intent != "schedule-away-window" || screen.errors.is_empty() {
+        return None;
+    }
     let a = &screen.availability;
-    let available = a.available();
-    let f = ListingsForm::FIELDS;
-    let e = screen.errors.within(DisableFormId);
-    let intent = "disable-listing-availability";
-    let reason = sent(screen, intent, |s| &s.reason_category, a.disabled_reason_category.as_deref().unwrap_or_default());
-    let on = sent_day(screen, intent, |s| &s.available_again_on, a.available_again_on.as_deref().unwrap_or_default());
+    if a.away_window_starts_at.is_some() {
+        Some(p.seller_listings_away_busy_scheduled())
+    } else {
+        a.away().map(|_| p.seller_listings_away_busy())
+    }
+}
+
+/// One side of time away: whether it is visible or hidden, what that means, why, and until when.
+#[component(css = SellerListingsPage)]
+fn AwaySide<'a>(away: bool, state: &'a str, about: &'a str, reason: Option<&'a str>, until: Option<&'a str>) -> impl Render {
     html! {
-        <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
+        <li class={Tight}>
             <p class={Badges}>
                 <span
-                    class={Badge { tone: if available { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                    class={Badge { tone: if away { BadgeTone::Warning } else { BadgeTone::Success }, emphasis: BadgeEmphasis::Soft }}
                 >
-                    if available {
-                        {t.list_listings_available()}
-                    } else {
-                        {t.list_listings_unavailable()}
-                    }
+                    {state}
                 </span>
-                <span class={Strong}>{t.list_account_wide_listing_control()}</span>
             </p>
-            <p class={Muted}>
-                if available {
-                    {t.list_availability_available_description()}
+            <p class={Muted}>{about}</p>
+            if let Some(until) = until {
+                <p>{until}</p>
+            }
+            if let Some(reason) = reason {
+                <p class={Hint}>{reason}</p>
+            }
+        </li>
+    }
+}
+
+/// Whether the account's listings and its offers are visible, the button that ends time away, and
+/// the form that starts it or changes it (`AvailabilitySection`).
+#[component(css = SellerListingsPage)]
+fn AvailabilityPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
+    let a = &screen.availability;
+    let away = a.away();
+    let (listings_away, offers_away) = (away.is_some_and(AwayScope::listings), away.is_some_and(AwayScope::offers));
+    let f = ListingsForm::FIELDS;
+    let intent = "disable-listing-availability";
+    let e = refused(screen, intent, DisableFormId);
+    // The form starts as things are: what is away now, its reason and its return.
+    let covers = covers(screen, intent, away.unwrap_or(AwayScope::Both));
+    let offers_only = away == Some(AwayScope::Offers);
+    let reason = if offers_only { &a.offers_reason_category } else { &a.disabled_reason_category };
+    let reason = sent(screen, intent, |s| &s.reason_category, reason.as_deref().unwrap_or_default());
+    // The day is read from the moment: `available_again_on` is that moment's day in UTC, the day before
+    // for a seller east of it, and the form would send it back.
+    let back = |at: &Option<String>| at.as_deref().and_then(|at| clock.field_day(at));
+    let on = if offers_only {
+        back(&a.offers_available_again_at)
+    } else {
+        back(&a.available_again_at).or_else(|| a.available_again_on.clone())
+    };
+    let on = sent_day(screen, intent, |s| &s.available_again_on, &on.unwrap_or_default());
+    let keeps_day = offers_away && !on.is_empty();
+    let why = |reason: &Option<String>| {
+        reason.as_deref().map(|reason| p.seller_listings_away_reason(reason_label(t, Some(reason))).to_string())
+    };
+    let listings_until = match (&a.available_again_at, &a.available_again_on) {
+        (Some(at), _) => p.seller_listings_away_listings_back(&clock.moment(at)).to_string(),
+        (None, Some(on)) => p.seller_listings_away_planned(&clock.calendar_day(on)).to_string(),
+        (None, None) => p.seller_listings_away_open().to_owned(),
+    };
+    let offers_until = match &a.offers_available_again_at {
+        Some(at) => p.seller_listings_away_offers_back(&clock.moment(at)).to_string(),
+        None => p.seller_listings_away_open().to_owned(),
+    };
+    let (listings_why, offers_why) = (why(&a.disabled_reason_category), why(&a.offers_reason_category));
+    html! {
+        <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
+            <h3 class={Strong}>{p.seller_listings_away_title()}</h3>
+            <ul class={Sides}>
+                if listings_away {
+                    <AwaySide
+                        away={true}
+                        state={p.seller_listings_away_listings_off()}
+                        about={p.seller_listings_away_listings_off_about()}
+                        reason={listings_why.as_deref()}
+                        until={Some(listings_until.as_str())}
+                    />
                 } else {
-                    {t.list_availability_unavailable_description(crate::text::seller_listings_msg::ListAvailabilityUnavailableDescription { reason: reason_label(t, a.disabled_reason_category.as_deref()), date: a.available_again_on.as_deref().unwrap_or(t.list_no_return_date()) })}
+                    <AwaySide
+                        away={false}
+                        state={p.seller_listings_away_listings_on()}
+                        about={p.seller_listings_away_listings_on_about()}
+                        reason={None}
+                        until={None}
+                    />
                 }
-            </p>
-            if !available && a.available_again_at.is_some() {
-                <div class={Banner}>
-                    <p class={Strong}>{t.list_scheduled_restore_title()}</p>
-                    <p>{t.list_scheduled_restore_notice(&when(t, a.available_again_at.as_deref()))}</p>
-                </div>
+                if offers_away {
+                    <AwaySide
+                        away={true}
+                        state={p.seller_listings_away_offers_off()}
+                        about={p.seller_listings_away_offers_off_about()}
+                        reason={offers_why.as_deref()}
+                        until={Some(offers_until.as_str())}
+                    />
+                } else {
+                    <AwaySide
+                        away={false}
+                        state={p.seller_listings_away_offers_on()}
+                        about={p.seller_listings_away_offers_on_about()}
+                        reason={None}
+                        until={None}
+                    />
+                }
+            </ul>
+            if away.is_some() {
+                <form method="post" action={screen.action.clone()}>
+                    {SubmitKey::field(f.attempt)}
+                    <button
+                        class={primary()}
+                        type="submit"
+                        name={f.intent}
+                        value="enable-listing-availability"
+                        disabled={screen.blocked()}
+                    >
+                        {p.seller_listings_away_end()}
+                    </button>
+                </form>
             }
             <div class={Grid}>
-                if available {
-                    <div class={Banner}>
-                        <p class={Strong}>{t.list_impact_preview_title()}</p>
-                        <p>{t.list_impact_preview_description(screen.page.status_counts.active)}</p>
-                    </div>
-                } else {
-                    <form method="post" action={screen.action.clone()}>
-                        {SubmitKey::field(f.attempt)}
-                        <button
-                            class={Button}
-                            type="submit"
-                            name={f.intent}
-                            value="enable-listing-availability"
-                            disabled={screen.blocked()}
-                        >
-                            {t.list_turn_on_listings()}
-                        </button>
-                    </form>
-                }
                 <form
                     id={DisableFormId}
                     class={Form}
@@ -375,41 +468,69 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> imp
                 >
                     {SubmitKey::field(f.attempt)}
                     {screen.zone.field(f.zone)}
+                    <RadioGroup legend={p.seller_listings_away_covers()}>
+                        for scope in AwayScope::ALL {
+                            <Radio label={covers_label(p, scope)}>
+                                <input
+                                    type="radio"
+                                    name={f.scope}
+                                    value={scope.as_str()}
+                                    checked={covers == Some(scope)}
+                                    required
+                                    {..e.aria(f.scope)}
+                                >
+                            </Radio>
+                        }
+                        {e.message(f.scope)}
+                    </RadioGroup>
                     <div class={Grid}>
                         <label class={Field}>
                             <span class={Label}>{t.list_reason()}</span>
                             <ReasonSelect t={t} name={f.reason_category} chosen={&reason} />
                         </label>
                         <div class={Field}>
-                            <label class={Label} for="available-again-on">{t.list_available_again_on()}</label>
+                            <label class={Label} for="available-again-on">{p.seller_listings_away_back_on()}</label>
                             <input
                                 id="available-again-on"
                                 type="date"
                                 name={f.available_again_on}
                                 value={&on}
-                                {..e.aria(f.available_again_on)}
+                                {..if keeps_day { e.aria(f.available_again_on).hint(&AwayKeepDateId) } else { e.aria(f.available_again_on) }}
                             >
                             <small class={Muted}>{screen.zone.name()}</small>
                             {e.message(f.available_again_on)}
                         </div>
                     </div>
                     {e.message(f.reason_category)}
+                    if keeps_day {
+                        <p id={AwayKeepDateId} class={Hint}>{p.seller_listings_away_keep_date()}</p>
+                    }
                     <p class={Row}>
                         <button
-                            class={(Button, Secondary)}
+                            class={outline()}
                             type="submit"
                             name={f.intent}
                             value={intent}
                             disabled={screen.blocked()}
                         >
-                            if available {
-                                {t.list_turn_off_listings()}
+                            if away.is_some() {
+                                {p.seller_listings_away_save()}
                             } else {
-                                {t.list_update_away_settings()}
+                                {p.seller_listings_away_start()}
                             }
                         </button>
                     </p>
                 </form>
+                if away.is_none() {
+                    <div class={(Callout::INFO, Effects)}>
+                        <p class={Strong}>{p.seller_listings_away_effect()}</p>
+                        <ul>
+                            <li>{p.seller_listings_away_effect_listings()}</li>
+                            <li>{p.seller_listings_away_effect_offers()}</li>
+                            <li>{p.seller_listings_away_effect_orders()}</li>
+                        </ul>
+                    </div>
+                }
             </div>
         </div>
     }
@@ -428,46 +549,51 @@ fn ReasonSelect<'a>(t: SellerListingsMsg, name: FieldName<String>, chosen: &'a s
     }
 }
 
-/// The scheduled away window and Cancel, or the form that schedules one (`AwayWindowSection`).
+/// The time away that is scheduled and Cancel, or the form that schedules it (`AwayWindowSection`).
 #[component(css = SellerListingsPage)]
-fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Render {
+fn AwayWindowPart<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
     let a = &screen.availability;
     let f = ListingsForm::FIELDS;
-    let e = screen.errors.within(AwayFormId);
     let intent = "schedule-away-window";
+    let e = refused(screen, intent, AwayFormId);
+    let covers = covers(screen, intent, AwayScope::Both);
     let reason = sent(screen, intent, |s| &s.away_window_reason_category, "");
     let starts = sent_day(screen, intent, |s| &s.away_window_starts_on, "");
     let ends = sent_day(screen, intent, |s| &s.away_window_ends_on, "");
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
-            <h3 class={Strong}>{t.list_away_window()}</h3>
+            <h3 class={Strong}>{p.seller_listings_away_schedule_title()}</h3>
             if let Some(starts_at) = &a.away_window_starts_at {
-                <p class={Muted}>
-                    {t.list_away_window_scheduled_description(crate::text::seller_listings_msg::ListAwayWindowScheduledDescription { reason: reason_label(t, a.away_window_reason_category.as_deref()), start_date: &when(t, Some(starts_at)), end_date: &a.away_window_ends_at.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |at| when(t, Some(at))) })}
-                </p>
-                <div class={Banner}>
-                    <p class={Strong}>{t.list_scheduled_restore_title()}</p>
+                <div class={Callout::INFO}>
+                    <p class={Strong}>{covers_label(p, a.away_window_scope)}</p>
                     <p>
                         if let Some(ends_at) = &a.away_window_ends_at {
-                            {t.list_scheduled_restore_notice_window(crate::text::seller_listings_msg::ListScheduledRestoreNoticeWindow { start_date: &when(t, Some(starts_at)), end_date: &when(t, Some(ends_at)) })}
+                            {p.seller_listings_away_from_until(crate::text::pilot::SellerListingsAwayFromUntil { start: &clock.moment(starts_at), end: &clock.moment(ends_at) })}
                         } else {
-                            {t.list_scheduled_restore_notice_window_indefinite(&when(t, Some(starts_at)))}
+                            {p.seller_listings_away_from(&clock.moment(starts_at))}
+                        }
+                    </p>
+                    <p>
+                        {p.seller_listings_away_reason(reason_label(t, a.away_window_reason_category.as_deref()))}
+                        if a.away_window_scope.listings() && a.away_window_ends_at.is_some() {
+                            {" "}
+                            {p.seller_listings_away_notify()}
                         }
                     </p>
                 </div>
                 <form method="post" action={screen.action.clone()}>
                     {SubmitKey::field(f.attempt)}
                     <button
-                        class={(Button, Secondary)}
+                        class={outline()}
                         type="submit"
                         name={f.intent}
                         value="cancel-away-window"
                         disabled={screen.blocked()}
                     >
-                        {t.list_cancel_away_window()}
+                        {p.seller_listings_away_cancel()}
                     </button>
                 </form>
-            } else if a.available() {
+            } else if a.away().is_none() {
                 <form
                     id={AwayFormId}
                     class={Form}
@@ -476,7 +602,22 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl 
                 >
                     {SubmitKey::field(f.attempt)}
                     {screen.zone.field(f.zone)}
-                    <p class={Muted}>{t.list_away_window_description()}</p>
+                    <p class={Muted}>{p.seller_listings_away_schedule_about()}</p>
+                    <RadioGroup legend={p.seller_listings_away_covers()}>
+                        for scope in AwayScope::ALL {
+                            <Radio label={covers_label(p, scope)}>
+                                <input
+                                    type="radio"
+                                    name={f.scope}
+                                    value={scope.as_str()}
+                                    checked={covers == Some(scope)}
+                                    required
+                                    {..e.aria(f.scope)}
+                                >
+                            </Radio>
+                        }
+                        {e.message(f.scope)}
+                    </RadioGroup>
                     <div class={Grid3}>
                         <div class={Field}>
                             <label class={Label} for="away-reason">{t.list_reason()}</label>
@@ -507,7 +648,7 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl 
                             {e.message(f.away_window_starts_on)}
                         </div>
                         <div class={Field}>
-                            <label class={Label} for="away-ends">{t.list_away_window_ends_on()}</label>
+                            <label class={Label} for="away-ends">{p.seller_listings_away_back_on()}</label>
                             <input
                                 id="away-ends"
                                 type="date"
@@ -521,23 +662,22 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl 
                     </div>
                     <p class={Row}>
                         <button
-                            class={(Button, Secondary)}
+                            class={outline()}
                             type="submit"
                             name={f.intent}
                             value={intent}
                             disabled={screen.blocked()}
                         >
-                            {t.list_schedule_away_window()}
+                            {p.seller_listings_away_schedule()}
                         </button>
                     </p>
                 </form>
             } else {
-                <p class={Muted}>{t.list_away_window_unavailable_while_away()}</p>
+                <p class={Muted}>{p.seller_listings_away_busy()}</p>
             }
         </div>
     }
 }
-
 /// The order capacity, Ordering's count against it, and its form (`OrderCapacitySection`).
 #[component(css = SellerListingsPage)]
 fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Render {
@@ -588,7 +728,7 @@ fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Re
                 </div>
                 <p class={Row}>
                     <button
-                        class={(Button, Secondary)}
+                        class={outline()}
                         type="submit"
                         name={f.intent}
                         value="set-order-capacity"
@@ -598,7 +738,7 @@ fn CapacityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Re
                     </button>
                     if cap.is_some() {
                         <button
-                            class={(Button, Secondary)}
+                            class={outline()}
                             type="submit"
                             name={f.intent}
                             value="clear-order-capacity"
@@ -620,15 +760,16 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
     html! {
         <section id={ListingHealthId} class={(Panel, FoilPanel { density: Density::Work })} aria-labelledby="health-title">
             <div class={Tight}>
-                <h2 id="health-title" class={PartTitle}>{t.list_listing_health()}</h2>
+                <h2 id="health-title" class={PartTitle {}}>{t.list_listing_health()}</h2>
                 <p class={Muted}>{t.list_track_active_supply_drafts_and_sellable()}</p>
             </div>
             <dl class={(Metrics, StatusRail)}>
-                for (status, label, count, hint) in [
-                    ("active", t.list_active_listings(), counts.active, t.list_visible_to_buyers()),
-                    ("draft", t.list_draft_listings(), counts.draft, t.list_not_visible_yet()),
-                    ("paused", t.list_paused_listings(), counts.paused, t.list_paused_listings_detail()),
-                    ("withdrawn", t.list_withdrawn_listings(), counts.withdrawn, t.list_withdrawn_listings_detail()),
+                // The heading says these are listings; each tile says only which.
+                for (status, count, hint) in [
+                    ("active", counts.active, t.list_visible_to_buyers()),
+                    ("draft", counts.draft, t.list_not_visible_yet()),
+                    ("paused", counts.paused, t.list_paused_listings_detail()),
+                    ("withdrawn", counts.withdrawn, t.list_withdrawn_listings_detail()),
                 ] {
                     <div>
                         <dt>
@@ -637,7 +778,7 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
                                 aria-current={(filters.status == Some(status)).then_some("page")}
                                 aria-describedby={format!("listing-status-{status}")}
                             >
-                                {label}
+                                {filter_label(t, Some(status))}
                                 <Icon glyph={glyphs::CHEVRON_RIGHT} />
                             </a>
                         </dt>
@@ -656,7 +797,7 @@ fn Reliability<'a>(t: SellerListingsMsg, metrics: &'a SellerMetrics) -> impl Ren
     html! {
         <section class={(Panel, FoilPanel { density: Density::Work })} aria-labelledby="reliability-title">
             <div class={Tight}>
-                <h2 id="reliability-title" class={PartTitle}>{t.list_seller_reliability()}</h2>
+                <h2 id="reliability-title" class={PartTitle {}}>{t.list_seller_reliability()}</h2>
                 <p class={Muted}>{t.list_seller_reliability_description(metrics.window_days)}</p>
             </div>
             <dl class={Metrics}>
@@ -683,9 +824,10 @@ fn Reliability<'a>(t: SellerListingsMsg, metrics: &'a SellerMetrics) -> impl Ren
     }
 }
 
-/// The filters (a GET form) and the applied ones as chips, each a link without it.
+/// The search (a GET form, which keeps the status the tiles above it chose) and the applied filters
+/// as chips, each a link without it.
 #[component(css = SellerListingsPage)]
-fn FilterForm<'a>(t: SellerListingsMsg, filters: &'a Filters) -> impl Render {
+fn FilterForm<'a>(t: SellerListingsMsg, p: Pilot, filters: &'a Filters) -> impl Render {
     let f = Place::FIELDS;
     let all = url::SellerListings { place: Place::default() };
     let applied = filters.status.is_some() || !filters.search.is_empty();
@@ -698,41 +840,38 @@ fn FilterForm<'a>(t: SellerListingsMsg, filters: &'a Filters) -> impl Render {
             aria-label={t.list_filters()}
             data-listings-search
         >
-            <div class={Grid}>
-                <label class={Field}>
-                    <span class={Label}>{t.list_search_by_title()}</span>
-                    <input
-                        type="search"
-                        name={f.search}
-                        value={&filters.search}
-                        placeholder={t.list_search_by_title_placeholder()}
-                    >
-                </label>
-                <label class={Field}>
-                    <span class={Label}>{t.list_status()}</span>
-                    <select name={f.status}>
-                        <option value="all" selected={filters.status.is_none()}>{t.list_status_filter_all()}</option>
-                        for status in STATUSES {
-                            <option value={status} selected={filters.status == Some(status)}>
-                                {filter_label(t, Some(status))}
-                            </option>
-                        }
-                    </select>
-                </label>
-            </div>
+            if let Some(status) = filters.status {
+                <input type="hidden" name={f.status} value={status}>
+            }
+            <label class={Field}>
+                <span class={Label}>{t.list_search_by_title()}</span>
+                <input type="search" name={f.search} value={&filters.search} placeholder={t.list_search_by_title_placeholder()}>
+            </label>
             <p class={Row}>
-                <button class={Button} type="submit">{t.list_apply_filters()}</button>
-                <a class={(Button, Secondary)} href={all}>{t.list_clear_filters()}</a>
+                <button class={outline()} type="submit">{p.seller_listings_search()}</button>
+                <a class={outline()} href={all}>{t.list_clear_filters()}</a>
             </p>
         </form>
         if applied {
-            <p class={Chips}>
+            <p class={Chips {}}>
                 if !filters.search.is_empty() {
-                    <a class={Chip} href={filters.without_search()}>{t.list_search_filter_chip(&filters.search)}</a>
+                    <a
+                        class={Chip {}}
+                        href={filters.without_search()}
+                        aria-label={p.seller_listings_remove_filter(&t.list_search_filter_chip(&filters.search).to_string()).to_string()}
+                    >
+                        {t.list_search_filter_chip(&filters.search)}
+                        <ChipRemove />
+                    </a>
                 }
                 if filters.status.is_some() {
-                    <a class={Chip} href={filters.without_status()}>
+                    <a
+                        class={Chip {}}
+                        href={filters.without_status()}
+                        aria-label={p.seller_listings_remove_filter(&t.list_status_filter_chip(filter_label(t, filters.status)).to_string()).to_string()}
+                    >
                         {t.list_status_filter_chip(filter_label(t, filters.status))}
+                        <ChipRemove />
                     </a>
                 }
             </p>
@@ -741,11 +880,15 @@ fn FilterForm<'a>(t: SellerListingsMsg, filters: &'a Filters) -> impl Render {
 }
 
 /// The listings in the bulk form, and its bar: how many are checked (with the script), Pause
-/// selected, Withdraw selected and Clear selection (the form's reset).
+/// selected, Withdraw selected and Clear selection (the form's reset). Above the rows, what the
+/// boxes are for and what the pay figure leaves out, and Select all on this page. That box is the
+/// script's: it is outside the rows a live change draws again, checks the boxes that are in the page
+/// when it is pressed, and is not drawn at all until the script has counted once (`data-picked`),
+/// so without a script there is no box that does nothing.
 #[component(css = SellerListingsPage)]
 fn BulkForm<'a>(t: SellerListingsMsg, p: Pilot, screen: &'a ListingsScreen) -> impl Render {
     let f = ListingsForm::FIELDS;
-    let (form, count) = refs();
+    let (form, count, all) = refs();
     html! {
         <form
             ref={form}
@@ -753,20 +896,34 @@ fn BulkForm<'a>(t: SellerListingsMsg, p: Pilot, screen: &'a ListingsScreen) -> i
             class={Bulk}
             method="post"
             action={screen.action.clone()}
-            on:change={handlers::picked(form, count, t.js().list_bulk_selected())}
-            on:reset={handlers::cleared(form, count, t.js().list_bulk_selected())}
-            on:connect={handlers::picked(form, count, t.js().list_bulk_selected())}
+            on:change={handlers::picked(event, form, count, all, t.js().list_bulk_selected())}
+            on:reset={handlers::cleared(form, count, all, t.js().list_bulk_selected())}
+            on:connect={handlers::counted(form, count, all, t.js().list_bulk_selected())}
         >
             {SubmitKey::field(f.attempt)}
+            <div class={Above}>
+                <label class={All}>
+                    <input ref={all} type="checkbox">
+                    <span>{p.seller_listings_select_all()}</span>
+                </label>
+                <p class={Hint}>{p.seller_listings_bulk_hint()}</p>
+                <p class={Hint}>{p.seller_listings_net_note()}</p>
+            </div>
             <Rows t={t} p={p} page={&screen.page} filters={&screen.filters} />
             <div class={Bar}>
                 <output ref={count} class={Strong}></output>
                 <p class={Row}>
-                    <button class={Button} type="submit" name={f.intent} value="bulk-pause-listings" disabled={screen.blocked()}>
+                    <button
+                        class={primary()}
+                        type="submit"
+                        name={f.intent}
+                        value="bulk-pause-listings"
+                        disabled={screen.blocked()}
+                    >
                         {t.list_pause_selected()}
                     </button>
                     <button
-                        class={(Button, Secondary)}
+                        class={outline()}
                         type="submit"
                         name={f.intent}
                         value="bulk-withdraw-listings"
@@ -774,7 +931,7 @@ fn BulkForm<'a>(t: SellerListingsMsg, p: Pilot, screen: &'a ListingsScreen) -> i
                     >
                         {t.list_withdraw_selected()}
                     </button>
-                    <button class={(Button, Secondary)} type="reset">{t.list_clear_selection()}</button>
+                    <button class={outline()} type="reset">{t.list_clear_selection()}</button>
                 </p>
             </div>
         </form>
@@ -800,7 +957,7 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
                 <div class={Card}>
                     if filters.offset > 0 && page.total > 0 {
                         <p class={Strong}>{t.list_empty_page()}</p>
-                        <a class={(Button, Secondary)} href={filters.at(0)}>{t.list_first_page()}</a>
+                        <a class={outline()} href={filters.at(0)}>{t.list_first_page()}</a>
                     } else if filters.status.is_some() || !filters.search.is_empty() {
                         <p class={Strong}>{t.list_no_filter_matches()}</p>
                         <p class={Muted}>{t.list_filter_help()}</p>
@@ -829,13 +986,13 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
             if paged {
                 <nav class={Pages} aria-label={p.seller_listings_pages()}>
                     if filters.offset > 0 {
-                        <a class={(Button, Secondary)} href={filters.at(filters.offset.saturating_sub(limit))} rel="prev">
+                        <a class={outline()} href={filters.at(filters.offset.saturating_sub(limit))} rel="prev">
                             {p.seller_listings_previous()}
                         </a>
                     }
                     <span>{p.seller_listings_page_of(crate::text::pilot::SellerListingsPageOf { page: current, pages })}</span>
                     if next < page.total {
-                        <a class={(Button, Secondary)} href={filters.at(next)} rel="next">{p.seller_listings_next()}</a>
+                        <a class={outline()} href={filters.at(next)} rel="next">{p.seller_listings_next()}</a>
                     }
                 </nav>
             }
@@ -843,41 +1000,91 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
     }
 }
 
-/// A listing's title, badges and facts, and Open.
+/// The seller's first photo of the listing, else the catalog's picture, which says it is not one, else
+/// a space for one.
+#[component(css = SellerListingsPage)]
+fn ListingPicture<'a>(p: Pilot, row: &'a ListingRow, title: &'a str) -> impl Render {
+    let photos = row.active_photos();
+    let photo = photos.iter().find_map(|photo| Some((*photo, photo.asset_set.as_ref()?.public_thumbnail()?)));
+    let catalog = row.catalog_picture.as_ref().filter(|_| photo.is_none());
+    let catalog = catalog.and_then(|picture| Some((picture, product_picture(Some(&picture.url))?)));
+    html! {
+        <div class={Media}>
+            <div class={Thumb}>
+                if let Some((photo, src)) = photo {
+                    <img
+                        src={src}
+                        alt={photo.alt_text.clone().filter(|text| !text.trim().is_empty()).unwrap_or_else(|| p.seller_listings_photo_alt(title).to_string())}
+                        loading="lazy"
+                        decoding="async"
+                    >
+                } else if let Some((picture, src)) = &catalog {
+                    <img
+                        src={src}
+                        srcset={picture.srcset.as_deref().map(srcset_on_marketplace)}
+                        sizes="4rem"
+                        width={picture.width}
+                        height={picture.height}
+                        alt={p.seller_listings_catalog_picture_alt(title)}
+                        loading="lazy"
+                        decoding="async"
+                    >
+                } else {
+                    <MissingPicture caption={None} />
+                }
+            </div>
+            if catalog.is_some() {
+                // The picture's own text says this and more.
+                <span class={Caption} aria-hidden="true">{p.seller_listings_catalog_picture()}</span>
+            }
+        </div>
+    }
+}
+
+/// A listing's picture, title, badges and facts, and Open.
 #[component(css = SellerListingsPage)]
 fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl Render {
     let title = row.item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
     let open = url::SellerListing { id: &row.listing_id, place: crate::seller_listing::Place::default() };
-    let photos = row.evidence.iter().filter(|p| p.status == "active").count();
+    let photos = row.active_photos().len();
     html! {
-        <div class={Main}>
-            <p class={Strong}>{title}</p>
-            <p class={Badges}>
-                <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>{status(p, &row.status)}</span>
-                if let Some(code) = &row.item_language_code {
-                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
-                }
-                if row.product_measure_snapshot.is_none() {
-                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
-                        {t.list_shipping_measure_missing()}
+        <div class={Pictured}>
+            <ListingPicture p={p} row={row} title={title} />
+            <div class={Main}>
+                <p class={Strong}>{title}</p>
+                <p class={Badges}>
+                    <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
+                        {status(p, &row.status)}
                     </span>
-                }
-            </p>
-            if let Some(subtitle) = &row.item_subtitle {
-                <p class={Hint}>{subtitle}</p>
-            }
-            if row.product_summary.is_some() {
-                <p class={Tags}>
-                    for option in options(row.product_summary.as_deref()) {
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
+                    if let Some(code) = &row.item_language_code {
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {language(t, code)}
+                        </span>
+                    }
+                    if row.product_measure_snapshot.is_none() {
+                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                            {t.list_shipping_measure_missing()}
+                        </span>
                     }
                 </p>
-            }
-            if photos == 1 {
-                <p class={Hint}>{p.seller_listings_one_photo()}</p>
-            } else if photos > 1 {
-                <p class={Hint}>{t.list_photo_count(photos)}</p>
-            }
+                if let Some(subtitle) = &row.item_subtitle {
+                    <p class={Hint}>{subtitle}</p>
+                }
+                if row.product_summary.is_some() {
+                    <p class={Tags}>
+                        for option in options(row.product_summary.as_deref()) {
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {option}
+                            </span>
+                        }
+                    </p>
+                }
+                if photos == 1 {
+                    <p class={Hint}>{p.seller_listings_one_photo()}</p>
+                } else if photos > 1 {
+                    <p class={Hint}>{t.list_photo_count(photos)}</p>
+                }
+            </div>
         </div>
         <dl class={Lines}>
             <div>
@@ -890,9 +1097,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                             {t.list_price_incomplete()}
                         }
                     </span>
-                    for line in fee_lines(t, p, row) {
-                        <span class={Hint}>{&line}</span>
-                    }
+                    <span class={Hint}>{pay_line(t, p, row)}</span>
                 </dd>
             </div>
             <div>
@@ -916,82 +1121,83 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                 <dd>{row.storage_location_name.as_deref().unwrap_or(t.list_location_unavailable())}</dd>
             </div>
         </dl>
-        <a class={(Button, Secondary, Open)} href={open}>{t.list_open()}</a>
+        <a class={(outline(), Open)} href={open}>{t.list_open()}</a>
     }
 }
 
 /// The fee lock report, folded (`ProgressiveDisclosure`).
 #[component(css = SellerListingsPage)]
-fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl Patch {
+fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, fees: &'a [FeeLockRow]) -> impl Patch {
+    let count = if fees.len() == 1 {
+        p.seller_listings_one_fee_lock().to_owned()
+    } else {
+        t.list_fee_lock_records_summary(fees.len()).to_string()
+    };
     html! {
-        <details id={FeeReportId} class={Disclosure} data-tone={if fees.is_empty() { "neutral" } else { "info" }}>
-            <summary>
-                <h2 class={PartTitle}>{t.list_fee_lock_report()}</h2>
-                <span class={Hint}>
-                    if fees.len() == 1 {
-                        {p.seller_listings_one_fee_lock()}
-                    } else {
-                        {t.list_fee_lock_records_summary(fees.len())}
-                    }
-                </span>
-            </summary>
-            if fees.is_empty() {
-                <p class={Strong}>{t.list_no_fee_locks()}</p>
-                <p class={Muted}>{t.list_fee_lock_report_empty()}</p>
-            } else {
-                <ul class={Listings}>
-                    for row in fees {
-                        <li class={Card}>
-                            <p class={Strong}>{row.item_title.as_deref().unwrap_or(&row.inventory_item_id)}</p>
-                            if row.product_summary.is_some() {
-                                <p class={Tags}>
-                                    for option in options(row.product_summary.as_deref()) {
-                                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
-                                            {option}
-                                        </span>
-                                    }
-                                </p>
-                            }
-                            <dl class={Lines}>
-                                <div>
-                                    <dt>{t.list_locked_fee()}</dt>
-                                    <dd>
-                                        <span>
-                                            {money(t, row.marketplace_sales_fee_unit_amount.as_deref(), row.price_currency_code.as_deref())}
-                                        </span>
-                                        <span class={Hint}>
-                                            {t.list_seller_net_report(&money(t, row.seller_net_unit_amount.as_deref(), row.price_currency_code.as_deref()))}
-                                        </span>
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_terms_source()}</dt>
-                                    <dd>
-                                        <span>{terms_source(t, p, row)}</span>
-                                        <span class={Hint}>{when(t, row.terms_resolved_at.as_deref())}</span>
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_status()}</dt>
-                                    <dd>
-                                        <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
-                                            {status(p, &row.status)}
-                                        </span>
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_cap()}</dt>
-                                    <dd>{p.seller_listings_up_to(row.quantity_cap)}</dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_updated()}</dt>
-                                    <dd>{when(t, row.updated_at.as_deref())}</dd>
-                                </div>
-                            </dl>
-                        </li>
-                    }
-                </ul>
-            }
-        </details>
+        <div id={FeeReportId}>
+            <Fold title={t.list_fee_lock_report()} note={Some(count.as_str())} open={false}>
+                if fees.is_empty() {
+                    <p class={Strong}>{t.list_no_fee_locks()}</p>
+                    <p class={Muted}>{t.list_fee_lock_report_empty()}</p>
+                } else {
+                    <ul class={Listings}>
+                        for row in fees {
+                            <li class={Card}>
+                                <p class={Strong}>{row.item_title.as_deref().unwrap_or(&row.inventory_item_id)}</p>
+                                if row.product_summary.is_some() {
+                                    <p class={Tags}>
+                                        for option in options(row.product_summary.as_deref()) {
+                                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                                {option}
+                                            </span>
+                                        }
+                                    </p>
+                                }
+                                <dl class={Lines}>
+                                    <div>
+                                        <dt>{t.list_locked_fee()}</dt>
+                                        <dd>
+                                            <span>
+                                                {money(t, row.marketplace_sales_fee_unit_amount.as_deref(), row.price_currency_code.as_deref())}
+                                            </span>
+                                            <span class={Hint}>
+                                                {t.list_seller_net_report(money(t, row.seller_net_unit_amount.as_deref(), row.price_currency_code.as_deref()).text())}
+                                            </span>
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt>{t.list_terms_source()}</dt>
+                                        <dd>
+                                            <span>{terms_source(t, p, row)}</span>
+                                            <span class={Hint}>
+                                                {row.terms_resolved_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}
+                                            </span>
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt>{t.list_status()}</dt>
+                                        <dd>
+                                            <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
+                                                {status(p, &row.status)}
+                                            </span>
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt>{t.list_cap()}</dt>
+                                        <dd>{p.seller_listings_up_to(row.quantity_cap)}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>{t.list_updated()}</dt>
+                                        <dd>
+                                            {row.updated_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}
+                                        </dd>
+                                    </div>
+                                </dl>
+                            </li>
+                        }
+                    </ul>
+                }
+            </Fold>
+        </div>
     }
 }

@@ -1,0 +1,21 @@
+import type { Subject } from "./bench";
+import { seedPayments } from "./payments-fixtures";
+
+export const payments: Subject = {
+  context: "payments",
+  prefix: "marketplace",
+  // What it follows, and where the checkout fee is set.
+  others: ["ordering", "fulfillment", "settlement", "commercial-terms"],
+  grants: {
+    payments: [
+      `SELECT ON payments_payment_pages, payments_payment_creation_reservations, payments_provider_operations,
+        payments_provider_idempotency_keys, payments_provider_webhook_events`,
+      "SELECT ON payments_order_inputs, payments_saved_checkout_instruments, payments_wallet_funding_pages",
+      `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
+        event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
+        event_store_events, event_subscription_applications, event_subscription_checkpoints`,
+    ],
+    "commercial-terms": ["SELECT ON platform_policy_documents"],
+  },
+  seed: seedPayments,
+};

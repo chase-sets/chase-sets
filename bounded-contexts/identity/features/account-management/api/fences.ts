@@ -4,6 +4,7 @@ import { createEventStoreError, type EventStore } from "@chase-sets/event-core/e
 import type { AppendToStreamInput, StoredEvent } from "@chase-sets/event-core/storage";
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import {
+  assertPgCommitted,
   readGapSafeEventStoreHead,
   withPgTransaction,
   type PgPoolClient,
@@ -224,7 +225,7 @@ export function createIdentityMutationPersistence(
           return health.rows[0].authority;
         },
       });
-      await client.query("COMMIT");
+      assertPgCommitted(await client.query("COMMIT"));
       return result;
     } catch (error) {
       if (error instanceof IdentityClosureRequired) {
@@ -233,7 +234,7 @@ export function createIdentityMutationPersistence(
           await client.query("ROLLBACK TO SAVEPOINT identity_owner_work");
           const epochs = await ownerEpochs.source(client);
           for (const key of error.keys) await epochs.beginClosureInTransaction(client, key);
-          await client.query("COMMIT");
+          assertPgCommitted(await client.query("COMMIT"));
         } catch (failure) {
           await client.query("ROLLBACK");
           throw failure;

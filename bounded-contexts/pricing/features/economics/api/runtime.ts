@@ -8,7 +8,7 @@ import type {
 import { economicsScopeKey, parseResolveEconomicsRequest, requireRfc3339Instant } from "../domain/contracts";
 import { deriveCostBasisFacts, deriveCycleFacts, deriveUnavailableCycleFacts } from "../domain/derivation";
 import { buildEconomics } from "../domain/economics";
-import { observeCapitalCycle } from "../domain/observations";
+import { observationWindowStart, observeCapitalCycle } from "../domain/observations";
 import { applyEconomicsOverrideToFact, economicsOverrideRevisionMaterial } from "../domain/overrides";
 import { quoteSellerOverhead } from "../domain/overhead";
 import {
@@ -44,7 +44,7 @@ export function createEconomicsRuntime(deps: EconomicsRuntimeDependencies): Econ
       assertEconomicsPolicyEffectiveAt(policy, request.effectiveAt);
       if (source.kind === "resolved") assertProviderPolicyBinding(source, policy.policyRevision);
 
-      const evidence = await deps.evidenceReader.resolve(request);
+      const evidence = await deps.evidenceReader.resolve(request, observationWindowStart(request.effectiveAt, policy));
       assertWatermark(evidence.inventoryWatermark, "inventoryWatermark");
       assertWatermark(evidence.pricingWatermark, "pricingWatermark");
       assertObservedAt(evidence.inventoryObservedAt, request.effectiveAt, "inventoryObservedAt");

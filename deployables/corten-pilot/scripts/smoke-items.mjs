@@ -41,7 +41,7 @@ const filters = (page) => page.locator("details", { has: page.locator("summary",
 const browser = await chromium.launch();
 
 async function context(javaScriptEnabled, viewport = { width: 1280, height: 900 }) {
-  const ctx = await browser.newContext({ storageState: stateFile, javaScriptEnabled, viewport });
+  const ctx = await browser.newContext({ storageState: stateFile, javaScriptEnabled, viewport, timezoneId: "UTC" });
   const page = await ctx.newPage();
   page.setDefaultTimeout(20_000);
   const problems = [];
@@ -100,7 +100,7 @@ const ids = [];
       return cell.textContent?.trim();
     });
   check(language === "English", `its language is named (${language})`);
-  check((await row.locator(".status-pill__pill").textContent()) === "draft", "it is a draft");
+  check((await row.locator(".badge__badge").textContent()) === "draft", "it is a draft");
 
   // The changes bar: an item created in another tab is counted, not drawn.
   const changes = page.locator("#catalog-changes");
@@ -109,9 +109,9 @@ const ids = [];
   const other = await ctx.newPage();
   const second = await create(other, `Smoke ${stamp} b`);
   ids.push(second);
-  await changes.getByText(/Catalog Items changed/).waitFor({ timeout: 30_000 });
+  await changes.getByText(/Changed Catalog Items/).waitFor({ timeout: 30_000 });
   check(
-    /^\d+ Catalog Items changed$/.test((await changes.locator("span").textContent()) ?? ""),
+    /^Changed Catalog Items: \d+$/.test((await changes.locator("span").textContent()) ?? ""),
     "the bar counts the change",
   );
   check((await page.locator("#catalog-rows tbody tr").count()) === 1, "the rows did not move under the user");
@@ -126,7 +126,7 @@ const ids = [];
     "a checked box keeps its mark through Reload",
   );
   check(
-    (await page.locator("#catalog-bulk output").textContent()) === "1 Catalog Items selected",
+    (await page.locator("#catalog-bulk output").textContent()) === "Selected Catalog Items: 1",
     "the count follows the box",
   );
 

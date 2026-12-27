@@ -26,6 +26,25 @@ contacts a channel: the outbound worker claims the operations.
 Both registered composition profiles (eBay and TCGplayer) keep the channel's own
 title, description, category, condition and attributes, so no mapping is read.
 
+Six functions work on a calling job's own transaction. The first two append with the
+event context it gives them:
+
+- `postgres::link_existing` is `linkExistingChannelListing`: a listing here
+  starts or stops managing the one the seller already had, and its link says what
+  that one should show from then on.
+- `postgres::record_outcome` is `recordChannelListingPublicationOutcome`: what
+  came of an outbound operation, once for each operation. False means that the
+  link now wants something else.
+- `postgres::wanted` is `readExpectedReconciliationListings` for one listing: the
+  change its channel should still get, with the event that asked for it.
+- `postgres::enqueue_repair` is `enqueueReconciliationRepair`: that change joins the
+  listing's outbound lane once more, under an id made from the reason it is given, so
+  one reason sends it once.
+- `postgres::wanted_after` is `readExpectedReconciliationListings` for a page of a
+  connection's listings.
+- `postgres::enqueue_repush` is `enqueueRepush`: the same change once more because
+  the seller chose so, under the id of that choice.
+
 ## Grants
 
 - Marketplace, Catalog, Inventory and Channels sources: SELECT on the event store
@@ -47,6 +66,9 @@ title, description, category, condition and attributes, so no mapping is read.
     this group does not read.
   - SELECT, INSERT and UPDATE on `channels_inventory_allocation_facts`,
     `channel_outbound_lanes` and `channel_outbound_operations`.
+  - For `record_outcome` alone, SELECT and INSERT on
+    `channels_channel_publication_operations`.
+  - For `wanted` alone, SELECT on `channel_connections`.
   - The event store's append grants, and the group's lease, checkpoint, ledger,
     quarantine, generation and marker tables.
 
@@ -72,6 +94,13 @@ title, description, category, condition and attributes, so no mapping is read.
 - A payload that is not an object stalls the member without writing, as the
   incumbent's page read refuses it itself.
 - Recovery is the incumbent's `replay-only` rebuild over all four subscriptions.
+- `link_existing` holds the link's stream while it decides, so another writer of
+  it waits. A stream created meanwhile fails the caller's transaction, which is to
+  be tried again.
+- `record_outcome` compares outcomes as JSON values, whatever the order of their
+  members.
+- `wanted` reads the desired state as this group's codec does, so one with a member
+  the codec does not know is refused. The incumbent reads only the members it uses.
 
 ## Replay
 
@@ -103,7 +132,9 @@ quarantine and the counts of every other table through:
   each source with its retry, and a reset with a blocked stream that leaves both
   rebuilds unfinished
 
-Commit wakes are proven by the shared runner's own tests, not by this spec.
+The functions a calling job uses are proven by that job's own parity spec:
+`live-export-snapshots-native-runner-parity.db.test.ts` for all four. Commit wakes are
+proven by the shared runner's own tests, not by this spec.
 Cutover still needs the runbook's readiness fingerprint, a census of stored facts
 and a handback rehearsal, a check that no stream is blocked, and a timed pass over
 the largest seller's hundred listings while the outbound worker records outcomes

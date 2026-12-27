@@ -18,7 +18,7 @@ export const contextManifest = {
   streamPrefix: "fulfillment.",
   apiBasePath: "/api/marketplace",
   slices: ["channel-fulfillment", "shipments", "return-shipments", "seller-checkout-readiness"],
-  allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
+  allowedSupportDirectories: ["runtime-support", "seed-support"],
   publicExports: [".", "./context", "./seed-support/*", "./server", "./integration/link-intents"],
   allowedContextDependencies: [],
   seedRequirements: ["identity", "payments", "ordering"],
@@ -66,7 +66,6 @@ export const contextManifest = {
     ...sellerCheckoutReadiness.mutationConsistencyInventory,
     ...shipments.mutationConsistencyInventory,
     ...returnShipments.mutationConsistencyInventory,
-    shipments.commandCenterActions,
   ],
   agentCoverage: returnShipments.agentCoverage,
   deployableContributions: [
@@ -83,12 +82,6 @@ export const contextManifest = {
     "return-shipments": returnShipments.directoryIntent,
     "seller-checkout-readiness": sellerCheckoutReadiness.directoryIntent,
     ...{
-      "request-support": {
-        classification: "support",
-        purpose: "Provide reusable request-support assets shared by fulfillment-owned features and composition seams.",
-        expectedConsumers: ["return-shipments", "seller-checkout-readiness", "shipments"],
-        crossCuttingRuntimeComposition: true,
-      },
       "runtime-support": {
         classification: "support",
         purpose: "Provide reusable runtime-support assets shared by fulfillment-owned features and composition seams.",

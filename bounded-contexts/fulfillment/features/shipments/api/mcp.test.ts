@@ -272,6 +272,20 @@ describe("fulfillment shipment MCP handlers", () => {
     );
   });
 
+  it("leaves the USPS service to the package when the agent names none", async () => {
+    const fakeServices = services();
+    vi.mocked(fakeServices.getSellerShipment).mockResolvedValueOnce(
+      shipmentRow({ status: "awaiting-label", label_status: "not-purchased" }) as never,
+    );
+    const handlers = createFulfillmentShipmentMcpHandlers(fakeServices);
+
+    await handlers.toolHandlers["fulfillment.purchase-label"]?.(
+      mcpRequest({ accountId: "acc_seller", shipmentId: "shp_1" }),
+    );
+
+    expect(vi.mocked(fakeServices.purchaseUspsLabel).mock.calls[0]?.[0].serviceLevel ?? null).toBeNull();
+  });
+
   it("voids labels through Fulfillment and rejects dry-run writes", async () => {
     const fakeServices = services();
     const handlers = createFulfillmentShipmentMcpHandlers(fakeServices);
