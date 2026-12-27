@@ -1,5 +1,6 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import type { Fixture } from "./bench";
 import { accounts, id, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
@@ -37,7 +38,7 @@ export const fillers = 60;
 /** What a caller wrote about a record. No log holds it. */
 export const words = "parity-words-of-an-operator";
 
-type Event = readonly [type: string, payload?: Readonly<Record<string, unknown>>];
+type Event = readonly [type: string, payload?: JsonObject];
 
 const text = (en: string, others: Readonly<Record<string, string>> = {}) => ({
   defaultLocale: "en",
@@ -45,7 +46,7 @@ const text = (en: string, others: Readonly<Record<string, string>> = {}) => ({
 });
 const all = { filterable: true, searchable: true, sortable: true };
 
-const choice = (n: number, displayOrder: number, change: Readonly<Record<string, unknown>> = {}): Event => [
+const choice = (n: number, displayOrder: number, change: JsonObject = {}): Event => [
   "catalog.dimension.option-added",
   {
     optionId: option(n),
@@ -60,7 +61,7 @@ const choice = (n: number, displayOrder: number, change: Readonly<Record<string,
 ];
 
 function dimensionEvents(): Readonly<Record<string, readonly Event[]>> {
-  const created = (dimensionId: string, key: string, change: Readonly<Record<string, unknown>> = {}): Event => [
+  const created = (dimensionId: string, key: string, change: JsonObject = {}): Event => [
     "catalog.dimension.created",
     {
       dimensionId,
@@ -114,7 +115,7 @@ function dimensionEvents(): Readonly<Record<string, readonly Event[]>> {
 }
 
 function fieldEvents(): Readonly<Record<string, readonly Event[]>> {
-  const created = (fieldId: string, key: string, change: Readonly<Record<string, unknown>> = {}): Event => [
+  const created = (fieldId: string, key: string, change: JsonObject = {}): Event => [
     "catalog.field.created",
     {
       fieldId,
