@@ -229,6 +229,8 @@ describe("Corten paint drift guard", () => {
       `${views}money_page.rs:2: put the way back first in the head with platform::heading::BackLink.`,
     ]);
     expect(checkWayBack({}, { [`${views}agents_page.rs`]: head(passed) })).toHaveLength(1);
+    const named = "<a class={Button { variant: ButtonVariant::Outline }} href={back}>\n    {t.wb_return()}\n  </a>";
+    expect(checkWayBack({}, { [`${views}desk_page.rs`]: head(named) })).toHaveLength(1);
     const last = "<p class={Row}><a href={url::Connection { id }}>{p.ebay_new_back()}</a></p>";
     expect(checkWayBack({}, { [`${views}channels_page.rs`]: `${head("")}\n${last}` })).toEqual([
       `${views}channels_page.rs:5: put the way back first in the head with platform::heading::BackLink.`,
@@ -492,13 +494,34 @@ describe("Corten paint drift guard", () => {
           '<header class={CardHeader {}}><h2 id="mh-runs">',
           '<Alert variant={variant}>\n  <h2 id="listing-status">',
           "/// `<h2>` in a comment",
+          "if count < 3 {\n  <Alert variant={variant}><h4 id={id}>{title}</h4></Alert>",
+          "<h3 class={VisuallyHidden {}}>{title}</h3> // a <p> of its own",
+          "<header class={CardHeader {}}><h4 id={id}>{title}</h4></header>",
         ].join("\n"),
         [`${page.replace("integrations_page.rs", "tests.rs")}`]: "<h2>",
         "deployables/corten-pilot/platform/src/ui/recovery_state.rs": "<div><h1>{title}</h1>",
-      }),
+      }, {}),
     ).toEqual([]);
+    // A page's own class counts when its component's stylesheet gives that class itself a size.
+    const own = '#[component(css = IntegrationsPage)]\nfn Block() -> impl Render {\n  <h2 class={Words}>{title}</h2>';
+    const sheet = page.replace(".rs", ".css");
+    expect(checkBareHeadings({ [page]: own }, { [sheet]: ".words {\n  font-size: 1rem;\n}" })).toEqual([]);
+    for (const styles of [
+      { [sheet]: ".words {\n  overflow-wrap: anywhere;\n}\n.words small,\n.words-2 {\n  font-size: 1rem;\n}" },
+      { [sheet.replace("integrations_page", "daily_page")]: ".words {\n  font-size: 1rem;\n}" },
+    ]) {
+      expect(checkBareHeadings({ [page]: own }, styles)).toHaveLength(1);
+    }
+    // What a box sizes: straight inside it, and the levels it names.
+    for (const outside of [
+      "<Alert variant={variant}><p>{text}</p></Alert>\n<h2 id={id}>{title}</h2>",
+      "<div class={Callout::INFO}><h4 id={id}>{title}</h4>",
+      "<div class={DialogHeader {}}><h1 id={id}>{title}</h1>",
+    ]) {
+      expect(checkBareHeadings({ [page]: outside }, {})).toHaveLength(1);
+    }
     const bare = "<header class={(CardHeader {}, ModuleHead)}>\n  <div>\n    <h2 id={id}>{title}</h2>";
-    expect(checkBareHeadings({ [page]: bare })).toEqual([
+    expect(checkBareHeadings({ [page]: bare }, {})).toEqual([
       `${page}:3: size the heading with platform::heading, or put it in the kit's header.`,
     ]);
   });

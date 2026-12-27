@@ -136,9 +136,6 @@
   padding: 0;
   border: 0;
 }
-.plain > legend {
-  margin-block-end: var(--space-1);
-}
 .choice {
   display: flex;
   gap: var(--space-3);

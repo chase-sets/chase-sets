@@ -36,7 +36,7 @@ use crate::{
 use platform::{
     buttons::{outline, primary},
     callout::Callout,
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -748,7 +748,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             // After Pay now, never the form's first submit: Verify email in its place is only a link.
             if screen.holds_stock() && screen.can_confirm && screen.verify_email.is_none() {
                 <section class={Policies} aria-labelledby="checkout-cancel">
-                    <h2 class={Strong} id="checkout-cancel">{t.page_cancel_checkout_title()}</h2>
+                    <h2 class={SubTitle {}} id="checkout-cancel">{t.page_cancel_checkout_title()}</h2>
                     <p class={Muted}>{t.page_cancel_checkout_description()}</p>
                     <p>
                         <button type="submit" class={outline()} name={f.intent} value="cancel-checkout" formnovalidate>

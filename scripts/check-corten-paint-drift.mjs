@@ -284,18 +284,51 @@ export function checkLocalEyebrows(sources) {
   return violations;
 }
 
-/** What sizes a heading that has no class of its own. */
-const headingHolders = /\b(?:CardHeader|DialogHeader|SheetHeader|Callout|Alert)\b/;
+/** The kit's own sizes: the tags that size a heading straight inside them, and the levels each one sizes. */
+const headingHolders = [
+  [/\bCardHeader\b|^<Alert\b/, /^<h[2-6]/],
+  [/\b(?:DialogHeader|SheetHeader|Callout)\b/, /^<h[23]/],
+];
+const sharedHeading = /\b(?:(?:Page|Lead|Part|Sub|Reading)Title|Eyebrow|VisuallyHidden|Badge) \{/;
 
-/** A heading takes one of the shared sizes, or sits where the kit gives it one. A bare one is as big as the browser likes. */
-export function checkBareHeadings(views) {
+/** Whether a rule for `name` itself, not for something inside it, sets a text size. */
+function sizesText(css, name) {
+  const rules = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const own = new RegExp(String.raw`[.]${name}(?![\w-])[^\s>+~,]*\s*(?:,|$)`);
+  return [...rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)].some(
+    ([, selector, body]) => own.test(selector) && /(?:^|[;\s])font(?:-size)?\s*:/.test(body),
+  );
+}
+
+/** The stylesheet a component draws its own classes from: the one it names, or its own. */
+function stylesheetOf(before) {
+  const [, args, name] = [...before.matchAll(/#\[component\(([^\]]*)\)\]\s*(?:pub(?:\([^)]*\))? )?fn (\w+)/g)].pop() ?? [];
+  const owner = args?.match(/css = (?:\w+::)*(\w+)/)?.[1] ?? name ?? "";
+  return kebab(owner).replaceAll("-", "_");
+}
+const kebab = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+
+/**
+ * A heading takes one of the shared sizes, a class of its page that sets one, or sits where the kit gives it
+ * one. Any other is as big as the browser likes.
+ */
+export function checkBareHeadings(views, styles) {
   const violations = [];
+  const tag = new RegExp(String.raw`<h[1-6]\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
   for (const [file, source] of Object.entries(views)) {
     if (file.startsWith("deployables/corten-pilot/platform/") || file.endsWith("/tests.rs")) continue;
-    const markup = source.replace(/^\s*\/\/.*$/gm, (comment) => " ".repeat(comment.length));
-    for (const heading of markup.matchAll(new RegExp(String.raw`<h[1-6]\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g"))) {
+    const markup = source.replace(/(?<![:"\w])\/\/.*$/gm, (comment) => " ".repeat(comment.length));
+    for (const heading of markup.matchAll(tag)) {
       const before = markup.slice(0, heading.index);
-      if (/\bclass=/.test(heading[0]) || headingHolders.test(before.slice(before.lastIndexOf("<")))) continue;
+      const [holder = ""] = before.match(/<\/?[A-Za-z](?:(?!<\/?[A-Za-z])[\s\S])*$/) ?? [];
+      if (headingHolders.some(([box, level]) => box.test(holder) && level.test(heading[0]))) continue;
+      if (sharedHeading.test(heading[0])) continue;
+      const sheet = `/${stylesheetOf(before)}.css`;
+      const own = [...heading[0].matchAll(/\b[A-Z]\w*\b/g)].map(([name]) => kebab(name));
+      const sized = Object.entries(styles).some(
+        ([path, css]) => path.endsWith(sheet) && own.some((name) => sizesText(css, name)),
+      );
+      if (sized) continue;
       const line = before.split("\n").length;
       violations.push(`${file}:${line}: size the heading with platform::heading, or put it in the kit's header.`);
     }
@@ -326,7 +359,7 @@ export function checkWayBack(styles, views) {
     if (ownWayBack.has(file)) continue;
     for (const head of source.matchAll(/<header\b[\s\S]*?<\/header>/g)) {
       for (const link of head[0].matchAll(
-        /<a\b(?![^>]*primary\(\))[^>]*>\s*\{(?:[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b|\*?label\})/g,
+        /<a\b(?![^>]*primary\(\))(?:[^>]*\shref=\{&?back\}|[^>]*>\s*\{(?:[\w.]*(?:_back|\.back|\bback)(?:_to_\w+)?\b|\*?label\}))/g,
       )) {
         const line = source.slice(0, head.index + link.index).split("\n").length;
         violations.push(`${file}:${line}: put the way back first in the head with platform::heading::BackLink.`);
@@ -670,7 +703,8 @@ export function checkFolds(views) {
     if (file.startsWith("deployables/corten-pilot/platform/") || file.endsWith("/tests.rs")) continue;
     for (const fold of source.matchAll(foldTag)) {
       const [tag] = fold;
-      const oneOfMany = /Accordion \{\}/.test(tag) && /\sname=/.test(tag);
+      const [box] = tag.split(/<summary\b/);
+      const oneOfMany = /Accordion \{\}/.test(box) && /\sname=/.test(box);
       if (oneOfMany || /\b(?:primary|outline|ghost)\(\)/.test(tag) || ownFolds.get(file)?.test(tag)) continue;
       const line = source.slice(0, fold.index).split("\n").length;
       violations.push(`${file}:${line}: fold it with platform::fold::Fold, or FoldLine inside a part.`);
@@ -851,7 +885,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkLocalEyebrows(styles),
     ...checkWayBack(styles, views),
     ...checkHeadActions(views),
-    ...checkBareHeadings(views),
+    ...checkBareHeadings(views, styles),
     ...checkButtonKinds(views),
     ...checkLocalFields({ ...styles, ...readAppStyles(rootDir) }, views),
     ...checkFolds(views),

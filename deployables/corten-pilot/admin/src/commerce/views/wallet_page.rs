@@ -11,7 +11,7 @@ use corten::{
 use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
-    heading::PartTitle,
+    heading::{PartTitle, SubTitle},
     numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
@@ -387,7 +387,7 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
                 let elevation: Vec<&str> = preview.elevation_reasons.iter().map(|r| elevation_label(t, r)).collect();
                 let confirm = t.wa_flow_confirm_description(crate::text::com::WaFlowConfirmDescription { direction: &direction, amount: &amount, account: label, after: after.text() }).to_string();
                 <div class={(Card, Raised)}>
-                    <h3 class={Strong}>{t.wa_flow_preview_title()}</h3>
+                    <h3 class={SubTitle {}}>{t.wa_flow_preview_title()}</h3>
                     <dl class={Pairs}>
                         <dt>{t.wa_flow_target_account()}</dt>
                         <dd class={Words}>{label}</dd>

@@ -12540,6 +12540,16 @@ async fn imported_order_history_is_read_only_and_counts_observed_orders() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     let form = form(&refused);
     assert!(form.split('>').next().unwrap().contains(" open") && form.contains("Check the CSV headings"), "{form}");
+    // The page puts the focus on why. A patch puts it on the field that is wrong, which says why.
+    assert!(form.contains(r#"role="alert" tabindex="-1" autofocus"#), "{form}");
+    let mut empty =
+        post_multipart(uri, "history_seller", &[("attempt", &new_attempt())], &[("file", "orders.csv", "text/csv", b"")]);
+    empty.headers_mut().insert("corten", "action".parse().unwrap());
+    let (_, _, patched) = pilot.send(empty).await;
+    let field = &patched[patched.find(r#"type="file""#).expect("the file field")..];
+    let field = field.split('>').next().unwrap();
+    assert!(field.contains(r#"aria-invalid="true""#) && field.contains("aria-describedby="), "{patched}");
+    assert!(!page.contains("aria-invalid"), "{page}");
     assert_eq!(pilot.send(get(uri, Some("looker"))).await.0, StatusCode::FORBIDDEN);
 }
 

@@ -6,6 +6,7 @@
 //! refusal is the page's notice, patched in place with JavaScript.
 use corten::prelude::*;
 use platform::{
+    numeric_value::MoneyDisplay,
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -738,22 +739,22 @@ fn DecisionModule<'a>(
             <dl class={Metrics}>
                 <Metric
                     label={t.wb_validation_activation_decision_metric_references()}
-                    value={d.affected_references.reference_count.to_string()}
+                    value={d.affected_references.reference_count.to_string().into()}
                     trend={migration.to_owned()}
                 />
                 <Metric
                     label={t.wb_validation_activation_decision_metric_import_eligibility()}
-                    value={status_label(&d.import_eligibility)}
+                    value={MoneyDisplay::Fallback(status_label(&d.import_eligibility))}
                     trend={status_label(&v.activation_readiness.status)}
                 />
                 <Metric
                     label={t.wb_validation_activation_decision_metric_evidence()}
-                    value={status_label(&e.state)}
+                    value={MoneyDisplay::Fallback(status_label(&e.state))}
                     trend={evidence_when.clone()}
                 />
                 <Metric
                     label={t.wb_validation_activation_decision_metric_action()}
-                    value={status_label(&d.action_state)}
+                    value={MoneyDisplay::Fallback(status_label(&d.action_state))}
                     trend={or(d.lifecycle.as_ref(), not_selected)}
                 />
             </dl>

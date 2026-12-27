@@ -8,7 +8,7 @@ use corten::{SubmitKey, prelude::*};
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
 };
 
@@ -103,7 +103,7 @@ fn BulkPart<'a>(t: RepricingMsg, p: Pilot, screen: &'a BulkScreen) -> impl Rende
                     <h2 id="bulk-job-title" class={PartTitle {}}>{t.bulk_job_status()}</h2>
                     <div class={Card}>
                         <div class={Tight}>
-                            <h3 class={Strong}>{t.bulk_progress()}</h3>
+                            <h3 class={SubTitle {}}>{t.bulk_progress()}</h3>
                             <p class={Muted} role="status">{job.progress.message.as_deref().unwrap_or(&job.status)}</p>
                         </div>
                         <dl class={KitStats { surface: StatsSurface::Plain }}>

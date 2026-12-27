@@ -90,9 +90,6 @@
   padding: 0;
   border: 0;
 }
-.plain > legend {
-  margin-block-end: var(--space-1);
-}
 .field {
   display: grid;
   gap: var(--space-1);

@@ -4323,7 +4323,7 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
     );
     assert!(
         html.contains(
-            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count""#
+            r#"connect:bulk_rows.drawn({form:@form,count:@count,preview:@preview,clear:@clear},{matching:"Matching Dimensions: 120",entity:"Dimensions",selected:%["Selected ","entityName",": ","count"]})"#
         ),
         "the count's text is the catalog's message, sent unfilled: {html}"
     );
@@ -9266,8 +9266,8 @@ async fn commercial_terms_lists_the_published_schedule_and_the_active_and_schedu
         "Existing fee locks stay fixed",
         "Published policy",
         "Standard seller terms",
-        "5% + $0.00",
-        "$25.00",
+        r#"<span class="numeric-value__amount">5% + $0.00</span>"#,
+        r#"<span class="numeric-value__amount">$25.00</span>"#,
         "Jul 3, 2026, 12:00 AM UTC",
         "Effective Jan 1, 2099, 12:00 AM UTC",
         "Override expires Jun 1, 2099, 12:00 AM UTC",

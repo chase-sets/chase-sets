@@ -13,7 +13,7 @@ use corten_ui::CopyButton;
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     callout::Callout,
-    heading::{BackLink, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle, SubTitle},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -216,7 +216,7 @@ pub fn AgentsPage<'a>(
                     <div class={Assistants}>
                         for (name, steps) in &assistants {
                             <div>
-                                <h3 class={Name}>{*name}</h3>
+                                <h3 class={SubTitle {}}>{*name}</h3>
                                 <ol class={Steps}>
                                     for step in steps {
                                         <li>{step}</li>
@@ -274,7 +274,7 @@ fn Scopes<'a>(scopes: &'a [String], none: &'a str) -> impl Render {
             <div class={Families}>
                 for (family, scopes) in &families {
                     <div>
-                        <h3 class={Name}>{&family.label}</h3>
+                        <h3 class={SubTitle {}}>{&family.label}</h3>
                         <ul class={Steps}>
                             for scope in scopes {
                                 <li>{&format!("{} - {}", scope.label, scope.description)}</li>

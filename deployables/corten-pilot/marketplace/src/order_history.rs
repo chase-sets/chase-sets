@@ -301,7 +301,9 @@ pub fn HistoryPage<'a>(
             if can_upload {
                 <Fold title={t.history_file()} note={None} open={refused}>
                     if refused {
-                        <p id={HistoryRefusedId} class={Callout::DANGER} tabindex="-1" autofocus>{t.history_invalid()}</p>
+                        <p id={HistoryRefusedId} class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
+                            {t.history_invalid()}
+                        </p>
                     }
                     <form
                         method="post"
@@ -315,7 +317,15 @@ pub fn HistoryPage<'a>(
                         <code>{t.history_columns()}</code>
                         <p>{t.history_example()}</p>
                         <p>{t.history_statuses()}</p>
-                        <input type="file" name={f.file} accept=".csv,text/csv" required aria-label={t.history_file()}>
+                        <input
+                            type="file"
+                            name={f.file}
+                            accept=".csv,text/csv"
+                            required
+                            aria-label={t.history_file()}
+                            aria-invalid={refused.then_some("true")}
+                            aria-describedby={refused.then_some(HistoryRefusedId)}
+                        >
                         <button type="submit" class={Button{variant:ButtonVariant::Outline,size:ButtonSize::Md}}>
                             {t.history_upload()}
                         </button>

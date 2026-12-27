@@ -58,7 +58,8 @@ A list or a form that most visits do not need goes behind its title, in Corten w
 `Fold`: a box of its own, for a part of the page. A few more facts inside a part, which already has a
 box, go behind one line of text, `FoldLine`. A list of parts that open one at a time is the kit's
 `Accordion`, and a question a button asks may open under that button. `check:corten-paint-drift`
-refuses a page's own fold. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
+refuses any other fold, except the few it names whose closed line carries more than a title: a state, a
+count or a price. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
 fold open when somebody has to act on what is inside, such as a refused form. Do not fold a part
 that is empty or a single value: say it in plain view. Keep the button that adds to a list outside
 the list's fold.

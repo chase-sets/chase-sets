@@ -8,12 +8,6 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.sub-title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
 .muted {
   color: var(--color-text-secondary);
 }

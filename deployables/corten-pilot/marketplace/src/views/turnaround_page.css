@@ -24,11 +24,6 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.currency-title {
-  margin: 0;
-  font-size: 1rem;
-  line-height: 1.4;
-}
 .facts {
   display: grid;
   gap: var(--space-2);

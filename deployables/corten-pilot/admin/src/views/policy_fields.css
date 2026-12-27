@@ -34,7 +34,7 @@
   border-radius: var(--radius-lg);
 }
 .group legend {
-  padding-inline: var(--space-1);
+  padding: 0 var(--space-1);
   font: 600 1rem/1.4 var(--font-display);
 }
 .choices {

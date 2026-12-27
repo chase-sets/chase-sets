@@ -804,7 +804,7 @@ fn Preview<'a>(t: Sup, preview: &'a RemedyPreview) -> impl Render {
     ];
     html! {
         <section class={Card} role="status">
-            <h4 class={Strong}>{t.ops_remedy_preview_title()}</h4>
+            <h4 class={SubTitle {}}>{t.ops_remedy_preview_title()}</h4>
             <dl class={Facts}>
                 for (label, value) in &rows {
                     <div>

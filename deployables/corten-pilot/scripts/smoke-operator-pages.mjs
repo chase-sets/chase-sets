@@ -201,7 +201,8 @@ function measure({ phone, scope }) {
   if (main) {
     const [box, style] = [main.getBoundingClientRect(), getComputedStyle(main)];
     const [start, end] = [box.left + parseFloat(style.paddingLeft), box.right - parseFloat(style.paddingRight)];
-    for (const el of [...main.querySelectorAll(":scope section, :scope form, :scope header, :scope table")].filter(visible)) {
+    const parts = "section, form, fieldset, header, article, details, div, dl, ul, ol, table";
+    for (const el of [...main.querySelectorAll(parts)].filter(visible)) {
       let held = el.parentElement;
       while (held !== main && getComputedStyle(held).overflowX === "visible") held = held.parentElement;
       if (held !== main || el.closest("dialog, [popover]")) continue;

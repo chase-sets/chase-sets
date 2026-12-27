@@ -64,10 +64,9 @@
   }
 }
 /* A group's name lines up with its fields and stands clear of the first: a legend takes no part in its
-   fieldset's gaps. */
+   fieldset's gaps. The space is padding, so a class that only takes a text's margins away keeps it. */
 :where(.canvas) :where(legend) {
-  margin-block-end: var(--space-2);
-  padding: 0;
+  padding: 0 0 var(--space-2);
 }
 :where(.canvas) :is(input, textarea)::placeholder {
   color: var(--color-text-secondary);

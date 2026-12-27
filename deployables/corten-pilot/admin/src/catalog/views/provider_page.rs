@@ -8,7 +8,7 @@
 //! row a block of labelled lines.
 use corten::prelude::*;
 use platform::{
-    heading::{Eyebrow, HeadStack, PageTitle, SubTitle},
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
     theme::gap_4,
     ui::{
         accordion::Accordion,
@@ -313,7 +313,7 @@ fn Head<'a>(t: Cat, p: Pilot, model: &'a Model, key: &'a str) -> impl Render {
         <section class={Card { size: CardSize::Md, surface: CardSurface::Raised }} aria-labelledby="pd-head">
             <div class={(CardContent {}, Stack)} data-catalog-provider-health={key}>
                 <div class={CardHead}>
-                    <h2 id="pd-head" class={Words}>{row.map_or(key, |r| r.provider_key.as_str())}</h2>
+                    <h2 id="pd-head" class={PartTitle {}}>{row.map_or(key, |r| r.provider_key.as_str())}</h2>
                     <span class={Badges}>
                         <Pill text={&label} tone={status_tone(status)} />
                         <Pill text={&credential} tone={credential_tone} />
@@ -616,13 +616,17 @@ fn History<'a>(t: Cat, p: Pilot, req: &'a Req, model: &'a Model, key: &'a str, c
             <dl class={Metrics}>
                 <Metric
                     label={t.recovery_metric_affected_references()}
-                    value={s.affected_references.to_string()}
+                    value={s.affected_references.to_string().into()}
                     trend={p.provider_downstream(s.downstream_profile_references).to_string()}
                 />
-                <Metric label={t.recovery_metric_active_jobs()} value={s.active_jobs.to_string()} trend={r.freshness.clone()} />
+                <Metric
+                    label={t.recovery_metric_active_jobs()}
+                    value={s.active_jobs.to_string().into()}
+                    trend={r.freshness.clone()}
+                />
                 <Metric
                     label={t.recovery_metric_impacted_catalog_items()}
-                    value={s.impacted_catalog_items.to_string()}
+                    value={s.impacted_catalog_items.to_string().into()}
                     trend={p.provider_blocker_count(s.blockers).to_string()}
                 />
             </dl>
@@ -754,12 +758,12 @@ fn OperationPanel<'a>(t: Cat, p: Pilot, op: &'a Operation, key: &'a str, action:
             <dl class={Metrics}>
                 <Metric
                     label={t.recovery_operation_metric_referenced_observations()}
-                    value={impact.referenced_observation_count.to_string()}
+                    value={impact.referenced_observation_count.to_string().into()}
                     trend={p.provider_samples(impact.sample_observation_ids.len()).to_string()}
                 />
                 <Metric
                     label={t.recovery_operation_metric_catalog_items()}
-                    value={impact.impacted_catalog_item_count.to_string()}
+                    value={impact.impacted_catalog_item_count.to_string().into()}
                     trend={p.provider_external_refs(impact.external_reference_count).to_string()}
                 />
             </dl>

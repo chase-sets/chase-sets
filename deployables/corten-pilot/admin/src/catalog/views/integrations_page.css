@@ -1,5 +1,5 @@
 /* The integrations workbench's surfaces, around the UI kit's cards, tables, badges, alerts and
-   accordion (platform::ui): the header's action wraps, the metrics fill the row, and each table
+   accordion (platform::ui): the metrics fill the row, and each table
    stacks on a phone, a row a block of labelled lines. */
 .page {
   display: grid;
@@ -48,11 +48,6 @@
 .control-id {
   font-size: 0.8125rem;
   color: var(--color-text-secondary);
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
 }
 .module-head {
   display: flex;

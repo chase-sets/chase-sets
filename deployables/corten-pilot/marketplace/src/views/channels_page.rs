@@ -14,7 +14,7 @@ use corten::{
 use platform::{
     buttons::{ghost, outline, primary},
     callout::Callout,
-    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle, SubTitle},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         chip::{Chip, Chips},
@@ -1202,7 +1202,7 @@ fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a Ebay
     let to_check = &panel.sales.to_check;
     let shown = to_check.orders.len() as u64;
     html! {
-        <h3 class={Strong}>{t.ebay_sales_to_check(to_check.count)}</h3>
+        <h3 class={SubTitle {}}>{t.ebay_sales_to_check(to_check.count)}</h3>
         if shown < to_check.count { <p class={Muted}>{t.ebay_sales_shown(shown)}</p> }
         <ul class={Cards}>
             for order in &to_check.orders {
@@ -1923,7 +1923,7 @@ fn EbayLegacyPanel<'a>(
                     }
                 } else if legacy.adoptable > 0 && !screen.needs_access {
                     <form class={Section} method="post" action={&model} data-patch>
-                        <h3 class={Strong}>{t.ebay_matches_legacy_move_title()}</h3>
+                        <h3 class={SubTitle {}}>{t.ebay_matches_legacy_move_title()}</h3>
                         <p class={Muted}>{t.ebay_matches_legacy_move_intro()}</p>
                         <input type="hidden" name={f.intent} value="adopt">
                         <input type="hidden" name={f.proof} value={&screen.proof}>

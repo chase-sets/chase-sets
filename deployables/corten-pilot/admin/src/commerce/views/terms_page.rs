@@ -12,16 +12,16 @@ use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
     heading::{Eyebrow, HeadRow, HeadStack, LeadTitle, PageTitle, PartTitle, SubTitle},
+    numeric_value::MoneyDisplay,
     ui::table::{CellLabel, Table as KitTable, TableLayout},
 };
 
 use crate::{
     commerce::{
-        percent,
+        money_display, percent,
         terms::{
             AccountOption, Agreement, Fees, HistoryItem, Phase, Published, Schedule, Sheet, Term, TermsForm, TermsScreen, url,
         },
-        usd,
     },
     text::{Com, Pilot},
     views::toned_by_name,
@@ -36,14 +36,19 @@ fn moment(t: Com, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
+/// A value that is words or a date, beside the ones that are figures.
+fn words(text: impl Into<String>) -> MoneyDisplay {
+    MoneyDisplay::Fallback(text.into())
+}
+
 /// The fee as "rate + fixed".
-fn fee(t: Com, bps: i64, fixed: &str) -> String {
-    format!("{} + {}", percent(bps), usd(t, fixed))
+fn fee(t: Com, bps: i64, fixed: &str) -> MoneyDisplay {
+    format!("{} + {}", percent(bps), money_display(t, fixed, "USD").text()).into()
 }
 
 /// A Shipping Allowance, or that the override follows the schedule when it states none.
-fn allowance(t: Com, bps: Option<i64>) -> String {
-    bps.map_or_else(|| t.ct_follows_schedule().to_owned(), percent)
+fn allowance(t: Com, bps: Option<i64>) -> MoneyDisplay {
+    bps.map_or_else(|| words(t.ct_follows_schedule()), |bps| percent(bps).into())
 }
 
 /// When terms end, or that they have no end.
@@ -76,7 +81,13 @@ fn TermsBadge<'a>(words: &'a str, tone: &'static str) -> impl Render {
 
 /// Two sets of terms side by side (`ComparisonModule`).
 #[component(css = TermsPage)]
-fn TermsCompare<'a>(t: Com, title: &'a str, left: &'a str, right: &'a str, rows: Vec<(&'a str, String, String)>) -> impl Render {
+fn TermsCompare<'a>(
+    t: Com,
+    title: &'a str,
+    left: &'a str,
+    right: &'a str,
+    rows: Vec<(&'a str, MoneyDisplay, MoneyDisplay)>,
+) -> impl Render {
     html! {
         <section class={Part}>
             <h3 class={SubTitle {}}>{title}</h3>
@@ -227,7 +238,7 @@ fn TermsSheet<'a, C: Render>(t: Com, title: &'a str, description: Option<&'a str
 
 /// The facts a sheet starts with (`KeyValueList`).
 #[component(css = TermsPage)]
-fn TermsFacts(rows: Vec<(&'static str, String)>) -> impl Render {
+fn TermsFacts(rows: Vec<(&'static str, MoneyDisplay)>) -> impl Render {
     html! {
         <dl class={FactList}>
             for (key, value) in rows {
@@ -245,28 +256,28 @@ fn ScheduleSheet<'a>(t: Com, schedule: &'a Schedule, active: Option<&'a Schedule
     let f = TermsForm::FIELDS;
     let fees = &schedule.fees;
     let form = sent.cloned().unwrap_or_else(|| TermsForm::from_fees(fees));
-    let none = t.ct_none().to_owned();
+    let none = || words(t.ct_none());
     let rows = vec![
-        (t.ct_label(), active.map_or(none.clone(), |a| a.fees.label.clone()), fees.label.clone()),
+        (t.ct_label(), active.map_or_else(none, |a| words(&a.fees.label)), words(&fees.label)),
         (
             t.ct_marketplace_fee(),
-            active.map_or(none.clone(), |a| {
+            active.map_or_else(none, |a| {
                 fee(t, a.fees.marketplace_sales_fee_percentage_bps, &a.fees.marketplace_sales_fee_fixed_amount)
             }),
             fee(t, fees.marketplace_sales_fee_percentage_bps, &fees.marketplace_sales_fee_fixed_amount),
         ),
         (
             t.ct_shipping_allowance(),
-            active.map_or(none.clone(), |a| allowance(t, a.fees.shipping_allowance_percentage_bps)),
+            active.map_or_else(none, |a| allowance(t, a.fees.shipping_allowance_percentage_bps)),
             allowance(t, fees.shipping_allowance_percentage_bps),
         ),
-        (t.ct_effective_window(), active.map_or(none, |a| window(t, &a.fees)), window(t, fees)),
+        (t.ct_effective_window(), active.map_or_else(none, |a| words(window(t, &a.fees))), words(window(t, fees))),
     ];
     let facts = vec![
-        (t.ct_status(), fees.status.clone()),
-        (t.ct_account_type(), schedule.account_type.clone()),
-        (t.ct_effective_from(), moment(t, &fees.effective_from)),
-        (t.ct_effective_until(), until(t, fees)),
+        (t.ct_status(), words(&fees.status)),
+        (t.ct_account_type(), words(&schedule.account_type)),
+        (t.ct_effective_from(), words(moment(t, &fees.effective_from))),
+        (t.ct_effective_until(), words(until(t, fees))),
     ];
     html! {
         <TermsSheet t={t} title={&fees.label} description={Some(t.ct_schedule_sheet_description())} close={t.ct_close_schedule()}>
@@ -302,10 +313,10 @@ fn AgreementSheet<'a>(
     let fees = &agreement.fees;
     let form = sent.cloned().unwrap_or_else(|| TermsForm::from_fees(fees));
     let facts = vec![
-        (t.ct_account(), format!("{} ({})", agreement.account(), agreement.account_id)),
-        (t.ct_status(), fees.status.clone()),
-        (t.ct_effective_from(), moment(t, &fees.effective_from)),
-        (t.ct_effective_until(), until(t, fees)),
+        (t.ct_account(), words(format!("{} ({})", agreement.account(), agreement.account_id))),
+        (t.ct_status(), words(&fees.status)),
+        (t.ct_effective_from(), words(moment(t, &fees.effective_from))),
+        (t.ct_effective_until(), words(until(t, fees))),
     ];
     html! {
         <TermsSheet
@@ -322,7 +333,7 @@ fn AgreementSheet<'a>(
                     left={source(t, published)}
                     right={t.ct_account_override()}
                     rows={vec![
-                        (t.ct_label(), published.value.label.clone(), fees.label.clone()),
+                        (t.ct_label(), words(&published.value.label), words(&fees.label)),
                         (
                             t.ct_marketplace_fee(),
                             fee(t, published.value.marketplace_sales_fee_percentage_bps, &published.value.marketplace_sales_fee_fixed_amount),
@@ -330,11 +341,11 @@ fn AgreementSheet<'a>(
                         ),
                         (
                             t.ct_shipping_allowance(),
-                            percent(published.value.shipping_allowance_percentage_bps),
+                            percent(published.value.shipping_allowance_percentage_bps).into(),
                             allowance(t, fees.shipping_allowance_percentage_bps),
                         ),
-                        (t.ct_marketplace_fee_cap(), usd(t, &published.value.marketplace_sales_fee_cap_amount), t.ct_none().to_owned()),
-                        (t.ct_effective_from(), published_from(t, published), moment(t, &fees.effective_from)),
+                        (t.ct_marketplace_fee_cap(), money_display(t, &published.value.marketplace_sales_fee_cap_amount, "USD"), words(t.ct_none())),
+                        (t.ct_effective_from(), words(published_from(t, published)), words(moment(t, &fees.effective_from))),
                     ]}
                 />
             }
@@ -502,9 +513,9 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                     <TermsFacts
                         rows={vec![
                             (t.ct_marketplace_fee(), fee(t, published.value.marketplace_sales_fee_percentage_bps, &published.value.marketplace_sales_fee_fixed_amount)),
-                            (t.ct_marketplace_fee_cap(), usd(t, &published.value.marketplace_sales_fee_cap_amount)),
-                            (t.ct_shipping_allowance(), percent(published.value.shipping_allowance_percentage_bps)),
-                            (t.ct_effective_from(), published_from(t, published)),
+                            (t.ct_marketplace_fee_cap(), money_display(t, &published.value.marketplace_sales_fee_cap_amount, "USD")),
+                            (t.ct_shipping_allowance(), percent(published.value.shipping_allowance_percentage_bps).into()),
+                            (t.ct_effective_from(), words(published_from(t, published))),
                         ]}
                     />
                 </section>
