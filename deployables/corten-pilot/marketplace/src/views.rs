@@ -647,6 +647,12 @@ pub fn on_marketplace(path: &str) -> String {
     }
 }
 
+/// A page of the public site: a policy, a help article or the contact page. The marketplace's own
+/// origin answers those with a 404. `tests/public_links.rs` checks that each `path` is one it has.
+pub fn on_public(path: &str) -> String {
+    format!("{}{path}", crate::app::public_origin())
+}
+
 /// A `srcset` whose addresses are each put on marketplace's origin (`on_marketplace`).
 pub fn srcset_on_marketplace(srcset: &str) -> String {
     srcset

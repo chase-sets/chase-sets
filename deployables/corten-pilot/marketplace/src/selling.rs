@@ -12,11 +12,15 @@
 //! attempt (`SubmitKey`).
 //! The pilot reads the item again and builds the line from it: the offer from the item's own
 //! offers (it must still be `submitted`), the product from the address's choices, the words from
-//! the catalog's read, not the form (chase-sets/chase-sets#10592). A guest's line goes to a guest
+//! the catalog's read, not the form (chase-sets/chase-sets#10592). A guest's product goes to a guest
 //! sell list whose id the browser keeps in marketplace's cookie.
 //!
-//! The Sell List API refuses every `selected-offer` line without a listing
-//! (chase-sets/chase-sets#8830); the rail shows its message, as it shows any refusal (422).
+//! The Sell List API takes an offer only against the seller's own active listing
+//! (chase-sets/chase-sets#8830), so the line is Checkout's own match for the offer, as an offer
+//! match's page adds it, and only on the terms the item page shows. A seller with no such listing is
+//! told to list the item first (422), and a visitor, who can have none, signs in. The seller's own
+//! offer, and one their stock cannot fill, are refused here: Checkout would add either, and the
+//! acceptance would then fail.
 //!
 //! An add is one Checkout command attempt (`submitCheckoutSellListAdd`,
 //! chase-sets/chase-sets#9995): the form's `SubmitKey` is its id, so a form sent twice adds its
@@ -32,14 +36,14 @@ use corten::{
 use serde::Serialize;
 
 use crate::{
-    api::{Caller, CartWrite, Discovery as _, Item, Offer, Selected},
-    app::{GUEST_CHECKOUT, Shared, sign_in_at, url},
+    api::{Caller, CartWrite, Discovery as _, Item, Offer, OfferMatch, OfferMatchCalls as _, Selected},
+    app::{GUEST_CHECKOUT, Shared, sign_in_back_to, url},
     auth::Session,
     buying::{BuyNotice, quantity},
     cart_attempt::{self, State as Attempted},
     items::{self, Address, ItemScreen, Raw},
     listing,
-    text::ItemMsg,
+    text::{ItemMsg, Pilot},
 };
 
 /// Marketplace's guest sell list cookie (`CHECKOUT_ANONYMOUS_SELL_LIST_COOKIE_NAME`).
@@ -122,8 +126,8 @@ pub struct SellListLine {
     pub buyer_account_id: Option<String>,
     pub buyer_display_name: Option<String>,
     pub offer_price_amount: Option<String>,
-    /// An offer match's listing, prices and versions (`selectedOfferLineFromOffer`); the item
-    /// page's offer line has none of them, so they are left out rather than sent as null.
+    /// An offer match's listing, prices and versions (`selectedOfferLineFromOffer`); a product's
+    /// line has none of them, so they are left out rather than sent as null.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub listing_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,62 +163,55 @@ fn takeable<'a>(item: &'a Item, id: &str) -> Option<&'a Offer> {
     })
 }
 
-/// An offer's line (`selectedOfferSellListLineFromPublicOffer`).
-pub fn offer_line(item: &Item, offer: &Offer) -> SellListLine {
-    SellListLine {
-        line_type: "selected-offer",
-        offer_id: Some(offer.offer_id.clone()),
-        buyer_account_id: None,
-        buyer_display_name: offer.buyer_display_name.clone(),
-        offer_price_amount: Some(offer.price_amount.clone()),
-        ..SellListLine::listing_free()
+/// Whether Checkout's read of the offer has the terms the item page shows: the two are read models
+/// of their own, and one may have an offer's change before the other.
+fn as_shown(matched: &OfferMatch, offer: &Offer) -> bool {
+    let cents = platform::money::cents;
+    matched.product_id == offer.product_id
+        && matched.quantity_requested == offer.quantity_requested
+        && cents(&matched.price_amount).is_some_and(|price| Some(price) == cents(&offer.price_amount))
+        && matched.price_currency_code == offer.price_currency_code
+}
+
+/// Why the seller `account` cannot take the offer shown, given Checkout's match for it, or the
+/// line that takes it.
+pub(crate) fn offer_line(
+    p: Pilot,
+    item: &Item,
+    offer: &Offer,
+    account: &str,
+    matched: Option<&OfferMatch>,
+) -> Result<SellListLine, String> {
+    if offer.buyer_account_id == account {
+        return Err(p.item_offer_own().to_owned());
     }
-    .with_item(item, offer)
+    match matched {
+        Some(matched) if matched.status == "submitted" && !matched.is_from_inventory() => {
+            if !as_shown(matched, offer) {
+                Err(p.item_offer_changed().to_owned())
+            } else if !matched.can_fulfill {
+                Err(p.item_offer_short().to_owned())
+            } else {
+                Ok(SellListLine::offer_match(matched))
+            }
+        }
+        // Checkout has no match for an offer that ended, or whose buyer is away, as well as for a
+        // seller with no active listing.
+        _ => {
+            let selling = item
+                .market_listings
+                .iter()
+                .any(|l| l.account_id == account && l.product_id == offer.product_id && l.status == "active");
+            Err(if selling { p.item_offer_not_now() } else { p.item_offer_needs_listing() }.to_owned())
+        }
+    }
 }
 
 impl SellListLine {
-    /// The fields only an offer match's line has, empty.
-    fn listing_free() -> Self {
-        SellListLine {
-            line_type: "selected-offer",
-            offer_id: None,
-            buyer_account_id: None,
-            buyer_display_name: None,
-            offer_price_amount: None,
-            listing_id: None,
-            offer_price_currency_code: None,
-            offer_stream_version: None,
-            listing_price_amount: None,
-            listing_price_currency_code: None,
-            listing_stream_version: None,
-            catalog_item_id: String::new(),
-            product_id: String::new(),
-            item_title: String::new(),
-            item_subtitle: None,
-            selected_options: Vec::new(),
-            product_summary: None,
-            quantity: 0,
-            fallback_mode: "none",
-            minimum_listing_price_amount: None,
-        }
-    }
-
-    fn with_item(self, item: &Item, offer: &Offer) -> Self {
-        SellListLine {
-            catalog_item_id: item.catalog_item_id.clone(),
-            product_id: offer.product_id.clone(),
-            item_title: item.title.clone(),
-            item_subtitle: item.subtitle.clone(),
-            selected_options: offer.selected_options.clone(),
-            product_summary: offer.product_summary.clone(),
-            quantity: offer.quantity_requested,
-            ..self
-        }
-    }
-
     /// An offer match's line, from Checkout's read of it (`selectedOfferLineFromOffer`).
     pub fn offer_match(offer: &crate::api::OfferMatch) -> Self {
         SellListLine {
+            line_type: "selected-offer",
             offer_id: Some(offer.offer_id.clone()),
             listing_id: Some(offer.listing_id.clone()),
             buyer_account_id: Some(offer.buyer_account_id.clone()),
@@ -232,7 +229,8 @@ impl SellListLine {
             selected_options: offer.selected_options.clone(),
             product_summary: offer.product_summary.clone(),
             quantity: offer.quantity_requested,
-            ..SellListLine::listing_free()
+            fallback_mode: "none",
+            minimum_listing_price_amount: None,
         }
     }
 }
@@ -320,6 +318,14 @@ async fn refused(
     items::render(req, session, item, address, Some(&notice), StatusCode::UNPROCESSABLE_ENTITY, reads)
 }
 
+/// Sign-in, coming back to the item page as the form was drawn: the Sell tab with its offer.
+fn sign_in(req: &Req, slug: &str, address: Address) -> HtmlResult {
+    match sign_in_back_to(&url::Item { slug, state: address, after: Default::default() }.href()) {
+        Some(to) => req.redirect(&to),
+        None => Err(corten::Error::status(StatusCode::INTERNAL_SERVER_ERROR)),
+    }
+}
+
 /// Accept offer, Add offer to Sell List and Add product to Sell List (the action's `sell-now`,
 /// `add-to-sell-list` and `add-product-to-sell-list`).
 pub(crate) async fn add(
@@ -355,11 +361,22 @@ pub(crate) async fn add(
                 let message = t.route_validation_selected_offer_unavailable().to_owned();
                 return refused(&req, session, &caller, item, &address, SellForm::Offer, typed, message).await;
             };
-            let may = matches!(session, Some(Session::Account(viewer)) if viewer.actor.can(OFFERS_MANAGE));
-            if account && !may {
-                return listing::unable(&req, session, &slug, OFFERS_MANAGE);
+            if !account {
+                return sign_in(&req, &slug, address);
             }
-            offer_line(&item, offer)
+            let seller = match session {
+                Some(Session::Account(viewer)) if viewer.actor.can(OFFERS_MANAGE) => viewer.actor.account_id.as_str(),
+                _ => return listing::unable(&req, session, &slug, OFFERS_MANAGE),
+            };
+            let matched = match caller.sell_list_offer(&offer.offer_id).await {
+                Ok(matched) => matched,
+                Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(&req, &slug, address),
+                Err(error) => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
+            };
+            match offer_line(req.t(), &item, offer, seller, matched.as_ref()) {
+                Ok(line) => line,
+                Err(message) => return refused(&req, session, &caller, item, &address, SellForm::Offer, typed, message).await,
+            }
         }
         SellIntent::AddProduct => {
             let Some(quantity) = quantity(&typed) else {
@@ -384,12 +401,7 @@ pub(crate) async fn add(
     let write = CartWrite::sell_list_add(&line, guest.clone());
     let outcome = match cart_attempt::submit(&caller, &attempt, &write).await {
         Ok(outcome) => outcome,
-        Err(StatusCode::UNAUTHORIZED) => {
-            return match sign_in_at(&url::Item { slug: &slug, state: Address::default(), after: Default::default() }.href()) {
-                Some(to) => req.redirect(&to),
-                None => Err(corten::Error::status(StatusCode::INTERNAL_SERVER_ERROR)),
-            };
-        }
+        Err(StatusCode::UNAUTHORIZED) => return sign_in(&req, &slug, address),
         Err(status) => return Err(corten::Error::status(status)),
     };
     let mut res = match outcome.state {

@@ -30,7 +30,7 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { platformControlPlaneSchemaSql } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as catalogModule } from "../../../index";
-import { publishProductMeasures } from "../api/publication";
+import { publishProductMeasures, readProductMeasureHistory } from "../api/publication";
 
 const name = "catalog_measures_runner_parity";
 const identity = "catalog-product-measures-projection";
@@ -392,8 +392,8 @@ it.skipIf(!config)(
         confidence: "conservative-estimate",
         ...extra,
       });
-      const publish = (item: string, products: ReturnType<typeof product>[]) =>
-        publishProductMeasures(store, item, products as never, context);
+      const publish = async (item: string, products: ReturnType<typeof product>[]) =>
+        publishProductMeasures(store, item, await readProductMeasureHistory(store, item), products as never, context);
       const ts = (db = inc, c = otherControl, owner = "catalog-measures-incumbent") =>
         leased(c, owner, (ctx) => incumbent(db, source).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }));
       for (const [db, c] of [

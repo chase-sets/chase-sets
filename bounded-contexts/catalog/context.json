@@ -31,6 +31,21 @@
       "lockScope": "job:catalog.display-identity-recompute"
     },
     {
+      "id": "catalog.product-measure-sweep",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createCatalogProductMeasureSweepRunners",
+      "group": "scheduled",
+      "order": 117,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:catalog.product-measure-sweep"
+    },
+    {
       "id": "catalog.source-observation-bulk-jobs",
       "schedule": {
         "kind": "durable",

@@ -1,0 +1,12 @@
+{
+  "dir": "bounded-contexts/auth/features/sessions/integrations/transactional-email/magic-link-email-runner",
+  "holds": "The Auth sign-in email runner holds Auth's notification outbox enqueue and its read and clear of a sign-in link's waiting token, and reads the shared Fact.",
+  "manifest": "b7d4acedbebcfa36b054e58aacf86315bdcae1a1aa75d7c142825d654e75df65",
+  "consumers": {
+    "examples/auth_magic_link_email_runner_parity.rs": "e624422f9e20b4a7422235b63e7be75d67ee8c49500aa0f600a925e3ffa239f5",
+    "src/lib.rs": "4b43415cf881ea28b2f76c845289e3934ba01246e8f3a29abf83f5e9fd2c36b8",
+    "src/link.rs": "cdc2991839177bd36cd363766a1a471e0b79b7cd38610336beae03e85fb917e3",
+    "src/postgres.rs": "fb9a248bcc524cb804f91dd53e9d075a1bbea4ec3a8d8c28d8d0a75527eb0e59",
+    "src/tests.rs": "79361eb6d3b8eec7ff97bc55bc18ea0bf2ed1ff107edcd796578506c8dfe1f38"
+  }
+}

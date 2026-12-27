@@ -224,6 +224,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-auth-magic-link-email-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-auth-revocation-recovery-runner"
 version = "0.1.0"
 dependencies = [
@@ -2775,6 +2788,7 @@ dependencies = [
  "chase-sets-auth-identity-invitation-runner",
  "chase-sets-auth-identity-membership-runner",
  "chase-sets-auth-identity-user-runner",
+ "chase-sets-auth-magic-link-email-runner",
  "chase-sets-auth-revocation-recovery-runner",
  "chase-sets-auth-session-runner",
  "chase-sets-auth-webhook-dispatch-runner",

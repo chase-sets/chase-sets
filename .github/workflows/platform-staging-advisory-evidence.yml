@@ -355,7 +355,7 @@ jobs:
           exit 1
 
       - name: Fail scenario-seed advisory signal
-        if: always() && steps.scenario_seed.outcome != 'success'
+        if: always() && steps.advisory_preflight.outcome == 'success' && steps.scenario_seed.outcome != 'success'
         timeout-minutes: 1
         env:
           SCENARIO_SEED_OUTCOME: ${{ steps.scenario_seed.outcome || 'skipped' }}

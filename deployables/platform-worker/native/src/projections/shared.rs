@@ -605,6 +605,8 @@ groups! {
         streams: chase_sets_identity_membership_runner::STREAM_PREFIXES;
     "identity-user" => chase_sets_identity_user_runner,
         streams: chase_sets_identity_user_runner::STREAM_PREFIXES;
+    "magic-link-email" => chase_sets_auth_magic_link_email_runner,
+        streams: chase_sets_auth_magic_link_email_runner::STREAM_PREFIXES;
     "auth-session" => chase_sets_auth_session_runner,
         streams: chase_sets_auth_session_runner::STREAM_PREFIXES;
     "csat-invitation" => chase_sets_customer_feedback_csat_invitation_runner,

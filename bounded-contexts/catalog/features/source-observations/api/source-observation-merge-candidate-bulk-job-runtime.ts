@@ -1,5 +1,5 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { isPgRetryableTransientError, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { isDurableJobHandoffError, type DurableJobRecord } from "@chase-sets/platform-runtime/durable-job-store";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
@@ -58,6 +58,7 @@ import {
 export const catalogMergeCandidateBulkJobPageSize = 50;
 
 const missingWorkUnitGraceMs = 5 * 60_000;
+const maxConflictAttempts = 5;
 
 /**
  * Version-1 scope promotion jobs persist under their own stored kind. A
@@ -250,7 +251,11 @@ export function createSourceObservationMergeCandidateBulkJobRuntime({
       recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.kind, terminalState);
       return 1;
     } catch (error) {
-      if (error instanceof SourceObservationJobCancelledError || isDurableJobHandoffError(error, input)) {
+      if (
+        error instanceof SourceObservationJobCancelledError ||
+        isDurableJobHandoffError(error, input) ||
+        (isPassingConflict(error) && claim.unit.attemptCount < maxConflictAttempts)
+      ) {
         await workUnitStore.releaseClaim({
           jobId: job.jobId,
           unitId: claim.unit.unitId,
@@ -968,6 +973,15 @@ function deferredOutcome(candidateId: string): CatalogMergeCandidateBulkUnitResu
 
 function skippedNotEligible(candidateId: string, reason: string): CatalogMergeCandidateBulkUnitResult {
   return { candidateId, status: "skipped-not-eligible", catalogItemId: null, reason };
+}
+
+// A deadlock, timeout, lost connection or competing append. Each unit reads its candidate's stream again, so it can
+// run again.
+function isPassingConflict(error: unknown): boolean {
+  return (
+    isPgRetryableTransientError(error) ||
+    (error instanceof Error && "code" in error && error.code === "concurrency_conflict")
+  );
 }
 
 function unitTerminalState(outcome: CatalogMergeCandidateBulkUnitResult): "completed" | "failed" | "skipped" {

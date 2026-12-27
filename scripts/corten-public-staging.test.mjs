@@ -70,7 +70,8 @@ describe("Corten public staging, first slice", () => {
       // Then for live postage: production uses the shared EasyPost address like every other environment (#13668).
       // Then for the native API host, which relays every production request to the TypeScript API.
       // Then for connecting real eBay accounts, which the production API and worker read two more entries for (#9305).
-      "values.production.yaml": "254f2e8bd8c9707b54fd705eaf1becc8686ea527db3632d775fad1b7bf76effe",
+      // Then for the marketplace's links to the public site: production names where that site is.
+      "values.production.yaml": "1a8939aea46b7413c653f1cae17cd707283d81f326112ab2a27a827790bb3658",
     })) {
       expect(
         createHash("sha256")

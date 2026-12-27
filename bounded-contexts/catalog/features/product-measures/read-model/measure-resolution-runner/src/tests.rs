@@ -158,7 +158,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "async function resolveCatalogItemMeasures(",
             "type CatalogItemResolutionState",
-            0xe43a_d154_ac67_76e1,
+            0xdd46_6404_4ae6_97b6,
         ),
         (
             runtime,
@@ -182,7 +182,7 @@ fn the_rules_are_the_incumbent_text() {
             publication,
             "const publicationPayloadBudgetBytes",
             "",
-            0x0e4f_e7d9_c250_640c,
+            0x4539_6f12_3534_813a,
         ),
         (
             queries,

@@ -2022,7 +2022,7 @@ async fn staff_without_the_permission_are_refused_and_an_unreachable_session_is_
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(html.contains("Your role cannot open this page.") && html.contains("<header"), "drawn with the reader's nav: {html}");
     // Corten's `Refused::unavailable`: a 503, not a sign-in, in its own words (not a screen's
-    // "preparing your change") and with no nav, since no one could be read.
+    // "Your change is saved") and with no nav, since no one could be read.
     let (status, _, html) = pilot.send(get("/commerce/postage-policies", Some("down"))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "a failed lookup must not send the user to sign in again");
     assert!(html.contains("We could not check who you are.") && !html.contains("<header"), "{html}");
@@ -2138,6 +2138,17 @@ async fn an_accepted_write_redirects_to_the_policy_with_its_receipt() {
     assert_eq!(headers[header::LOCATION].to_str().unwrap().split("&afterWrite=").next(), to.split("&afterWrite=").next());
 }
 
+/// The mark of a page that asks for itself again in 2 s (Corten's `ReadAgain`).
+const READS_AGAIN: &str = r#"data-corten-read-again="2""#;
+
+/// A page drawn without the write before it: it says so and links to itself. It never reads itself
+/// again, which would drop what is typed in its forms.
+fn says_saved(html: &str) -> bool {
+    html.contains("Your change is saved, but this page doesn&#39;t show it yet.")
+        && html.contains(r#"href="" data-reload>Check again</a>"#)
+        && !html.contains(READS_AGAIN)
+}
+
 #[tokio::test]
 async fn the_read_after_a_write_sends_the_receipt_and_waits_for_it() {
     let pilot = Pilot::new().await;
@@ -2154,14 +2165,17 @@ async fn the_read_after_a_write_sends_the_receipt_and_waits_for_it() {
         assert_eq!(sent["sources"], serde_json::from_str::<Value>(RECEIPT).unwrap(), "{sent}");
     }
 
-    // The write's projection is not readable yet: "preparing", as admin-web answers.
-    let (status, _, _) =
+    // The write's projection is not readable yet: the page says it is saved and reads itself again.
+    let (status, _, html) =
         pilot.send(get(&format!("/commerce/postage-policies?policy=opp_pending&afterWrite={receipt}"), Some("staff"))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(html.contains("Your change is saved") && html.contains(READS_AGAIN), "{html}");
+    assert!(html.contains(">Check again</a>") && !html.contains("Something went wrong"), "{html}");
     // Without a write before it, the same answer is the API failing.
     let (status, _, html) = pilot.send(get("/commerce/postage-policies?policy=opp_pending", Some("staff"))).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
     assert!(html.contains("Chase Sets did not respond.") && html.contains(">Try again</a>"), "{html}");
+    assert!(!html.contains(READS_AGAIN), "a failure is not read again by itself: {html}");
 }
 
 #[tokio::test]
@@ -3629,9 +3643,10 @@ async fn a_dimension_shows_its_options_and_the_changes_its_status_allows() {
 
     let (status, _, _) = pilot.send(get("/catalog/dimensions/dim_missing", Some("staff"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _, _) =
+    let (status, _, html) =
         pilot.send(get(&format!("/catalog/dimensions/dim_pending?afterWrite={}", fresh_receipt()), Some("staff"))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "the write is not readable yet");
+    assert!(html.contains("Your change is saved") && html.contains(READS_AGAIN), "{html}");
 }
 
 #[tokio::test]
@@ -7458,10 +7473,7 @@ async fn a_workspace_whose_write_is_not_readable_yet_is_read_without_it() {
     let uri = format!("/access/accounts/acc_1?tab=team&afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&uri, Some("lagging-admin"))).await;
     assert_eq!(status, StatusCode::OK, "admin-web's onPending: {html}");
-    assert!(
-        html.contains("new@example.test") && html.contains("Refresh in a moment"),
-        "it says the change is on its way: {html}"
-    );
+    assert!(html.contains("new@example.test") && says_saved(&html), "it says the change is on its way: {html}");
     let reads: Vec<bool> =
         pilot.calls_to("/api/identity/").iter().map(|c| c.headers.contains_key("chase-sets-read-after-write")).collect();
     assert_eq!(reads, [true, false], "the write's read, then the read without it");
@@ -7684,7 +7696,7 @@ async fn a_target_read_after_an_action_that_is_not_readable_yet_is_read_without_
     let at = format!("/support/reported-content/listing/lst_1?afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&at, Some("moderator-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(main_of(&html).contains(r#"role="status""#) && html.contains("Refresh in a moment"), "{html}");
+    assert!(main_of(&html).contains(r#"role="status""#) && says_saved(&html), "{html}");
     let reads = pilot.calls_to(REPORTED);
     assert_eq!(reads.len(), 2, "with the receipt, then without it");
     assert!(!reads[1].headers.contains_key("chase-sets-read-after-write"));
@@ -8039,7 +8051,7 @@ async fn a_feedbacks_writes_are_sent_and_its_page_is_read_after_them() {
     let lagging = format!("{at}?afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&lagging, Some("feedback-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(main_of(&html).contains(r#"role="status""#) && html.contains("Refresh in a moment"), "{html}");
+    assert!(main_of(&html).contains(r#"role="status""#) && says_saved(&html), "{html}");
 }
 
 #[tokio::test]
@@ -8216,7 +8228,7 @@ async fn a_case_action_is_sent_and_the_sheet_is_read_after_it() {
     let lagging = format!("/support/requests?requestId=req_1&action=note&afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&lagging, Some("support-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("Called the carrier.") && html.contains("Refresh in a moment"), "read without the receipt: {html}");
+    assert!(html.contains("Called the carrier.") && says_saved(&html), "read without the receipt: {html}");
 }
 
 #[tokio::test]
@@ -9598,7 +9610,7 @@ async fn the_create_sheets_start_from_the_schedule_in_effect_and_write_what_admi
     // The new override is not readable yet: the page says so and leaves its sheet closed.
     let (status, _, html) = pilot.send(get(&location, Some("terms-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("We are preparing your change.") && !page_body(&html).contains("<dialog"), "{html}");
+    assert!(says_saved(&html) && !page_body(&html).contains("<dialog"), "{html}");
 
     // Review on the save form re-opens the sheet on the account chosen, writing nothing.
     let posts = pilot.calls_to(TERMS_API).into_iter().filter(|c| c.method == Method::POST).count();

@@ -20,9 +20,7 @@
 //! each line at the offer and says No payment today, and its one control is Submit offer.
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
-use super::{
-    on_marketplace, order_page::display_reference, product_options::options, set_page::month_day, stripe_paper::StripePaper,
-};
+use super::{on_public, order_page::display_reference, product_options::options, set_page::month_day, stripe_paper::StripePaper};
 use crate::{
     api::{FulfillmentPreview, PaymentSummary, SessionLine},
     app::url,
@@ -571,6 +569,14 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             <input type="hidden" name={f.accelerated_saved_payment} value={if screen.accelerated { "true" } else { "" }}>
             // Stripe's token for the card the payment step took, which Pay now's handler fills.
             <input type="hidden" name={f.confirmation_token_id} value="">
+            // Verifying leaves this page, so it is offered before anything is typed here.
+            if let Some(verify) = screen.verify_email.as_ref().filter(|_| screen.can_confirm) {
+                <div class={Callout::INFO} data-verify-first>
+                    <p class={Strong}>{p.checkout_verify_first()}</p>
+                    <p>{p.checkout_verify_first_text()}</p>
+                    <p><a class={outline()} href={verify.as_str()}>{p.checkout_verify_first_link()}</a></p>
+                </div>
+            }
             if steps.rows() {
                 <SavedRows t={t} screen={screen} />
             }
@@ -759,9 +765,9 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
             }
             <section class={Policies} aria-label={t.policy_label()}>
                 <p class={Row}>
-                    <a href={on_marketplace("/terms")}>{t.policy_terms()}</a>
-                    <a href={on_marketplace("/privacy")}>{t.policy_privacy()}</a>
-                    <a href={on_marketplace("/refunds-and-returns")}>{t.policy_refunds()}</a>
+                    <a href={on_public("/terms")}>{t.policy_terms()}</a>
+                    <a href={on_public("/privacy")}>{t.policy_privacy()}</a>
+                    <a href={on_public("/refunds-and-returns")}>{t.policy_refunds()}</a>
                 </p>
                 <p class={Muted}>{t.policy_description()}</p>
                 if screen.guest {
@@ -1301,7 +1307,7 @@ pub fn BuyConfirmationPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Confirmatio
                         <p class={Strong}>{t.page_buyer_protection()}</p>
                         <p class={Muted}>
                             {t.page_order_protection_terms_summary()} " "
-                            <a href={on_marketplace("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
+                            <a href={on_public("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
                         </p>
                     </li>
                 </ul>
@@ -1429,7 +1435,7 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen, in_disclosure: bool
                     <p class={Strong}>{t.page_buyer_protection()}</p>
                     <p class={Muted}>
                         {t.page_order_protection_terms_summary()} " "
-                        <a href={on_marketplace("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
+                        <a href={on_public("/help/buying/order-protection")}>{t.page_order_protection_terms_link()}</a>
                     </p>
                 </li>
                 <li>

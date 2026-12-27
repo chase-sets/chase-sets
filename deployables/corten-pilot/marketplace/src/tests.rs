@@ -546,6 +546,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             _ => refusal(StatusCode::UNAUTHORIZED, "authentication_required", "Authentication required."),
         };
     }
+    if uri.path() == "/api/auth/session" && session == "tok_fresh" && waits_for(&headers).as_deref() != Some("92") {
+        return refusal(StatusCode::UNAUTHORIZED, "authentication_required", "Authentication required.");
+    }
     if uri.path() == "/api/auth/session" && session.starts_with("appearance-") {
         return Json(json!({ "actor": {
             "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "seller",
@@ -661,6 +664,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 actor(&["orders.view", "listings.view", "channels.view"])
             }
             "looker" => actor(&["orders.view"]),
+            "buys_and_sells" => actor(&["accounts.view", "orders.view", "listings.view"]),
+            "only_buys" => actor(&["accounts.view", "orders.view"]),
             // Buyers who may open the order an accepted offer became, which Ordering names
             // (`offer_buyer`), does not have yet (`offer_buyer_early`) or cannot say (`offer_buyer_dark`).
             "offer_buyer" | "offer_buyer_early" | "offer_buyer_dark" => {
@@ -944,7 +949,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = channels_api(&method, &uri, &body, raced) {
         return answer;
     }
-    if let Some(answer) = offer_matches(&method, uri.path()) {
+    if let Some(answer) = offer_matches(session, &method, uri.path()) {
         return answer;
     }
     if let Some(answer) = offer_policies(session, &method, &uri, &body) {
@@ -2308,7 +2313,7 @@ const GUEST_SELL_LIST: &str = "/api/marketplace/guest/sell-list";
 const STANDARD_TERMS: &str = "/api/marketplace/terms/public-standard/listing-preview";
 
 /// A sell-list add and the public standard terms, as the stand-in answers them. An offer's line
-/// is refused as the API refuses one without a listing (chase-sets/chase-sets#8830); a product's
+/// without a listing is refused as the API refuses it (chase-sets/chase-sets#8830); any other line
 /// is added at position 13, as its attempt (chase-sets/chase-sets#9995), which a lookup answers:
 /// quantity 8's answer is lost after it applies, and 9's is lost with nothing kept. The terms are
 /// a 5% fee and a 5% shipping allowance.
@@ -3737,6 +3742,14 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         "/api/auth/magic-link/request" => Json(json!({ "tokenId": "ml_1", "expiresAt": later })).into_response(),
         "/api/auth/magic-link/consume" => match text("token").as_str() {
             "good" => started("tok_magic"),
+            // A link that made the account or verified its email: Auth's read of the session waits
+            // for that write (Identity's position 92).
+            "fresh" => {
+                let receipt = r#"[{"sourceContextName":"identity","maxGlobalPosition":"92","eventIds":["evt_link"]}]"#;
+                let receipt = percent_encoding::utf8_percent_encode(receipt, percent_encoding::NON_ALPHANUMERIC).to_string();
+                let headers = [("chase-sets-commit-position", "92".to_owned()), ("chase-sets-commit-receipt", receipt)];
+                (headers, started("tok_fresh")).into_response()
+            }
             "broken" => refusal(StatusCode::BAD_REQUEST, "validation_failed", "Magic link could not be read."),
             _ => unknown(),
         },
@@ -5948,6 +5961,25 @@ async fn the_nav_draws_the_carts_count_for_a_member_a_guest_cart_or_none() {
     assert_eq!(guest_cart_reads(&pilot).len(), reads, "nothing read without a guest cart");
 }
 
+/// The phone's bar holds five entries, and a seller has six: Purchases gives way, and is the first
+/// entry of the Account menu instead. Someone who only buys has it in the bar, once.
+#[tokio::test]
+async fn a_sellers_purchases_are_in_the_phones_account_menu_when_the_bar_has_no_room() {
+    let pilot = Pilot::new().await;
+    for (session, in_menu) in [("buys_and_sells", true), ("only_buys", false)] {
+        let (status, _, html) = pilot.send(get("/search", Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{session}: {html}");
+        let phone = html.split_once("</main>").unwrap().1.split_once("</nav>").unwrap().0;
+        assert_eq!(phone.matches(r#"href="/account/purchases""#).count(), 1, "{session}: {phone}");
+        let menu = phone.split("<details").find(|group| group.contains(r#"href="/account""#)).expect("the Account menu");
+        let menu = menu.split_once("</details>").unwrap().0;
+        assert_eq!(menu.contains(r#"href="/account/purchases""#), in_menu, "{session}: {menu}");
+        if in_menu {
+            assert!(menu.find("Purchases") < menu.find(r#"href="/account""#), "it leads the menu: {menu}");
+        }
+    }
+}
+
 /// A cart that cannot be read is no reason to lose the page: the shell draws no count.
 #[tokio::test]
 async fn a_page_draws_without_a_count_when_the_cart_cannot_be_read() {
@@ -7733,7 +7765,7 @@ fn post_signed_out(uri: &str, body: &str) -> Request<Body> {
 }
 
 #[tokio::test]
-async fn a_guest_sees_what_an_offer_pays_and_saves_it_or_its_product_to_a_sell_list() {
+async fn a_guest_sees_what_an_offer_pays_signs_in_to_accept_it_and_saves_its_product_to_a_sell_list() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(SELL_PAGE, None)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -7750,37 +7782,21 @@ async fn a_guest_sees_what_an_offer_pays_and_saves_it_or_its_product_to_a_sell_l
     assert_eq!(calls.len(), 1, "the terms for the offer shown, once");
     assert_eq!(serde_json::from_str::<Value>(&calls[0].body).unwrap(), json!({ "priceAmount": "380.00" }));
     let forms = forms_to(&html, SELL_LIST);
-    assert_eq!(forms.len(), 2, "the offer's and the product's: {html}");
-    assert!(
-        forms[0].contains(r#"name="offer" value="off_high""#) && forms[0].contains(r#"name="market" value="sell""#),
-        "{}",
-        forms[0]
-    );
-    assert!(
-        forms[0].contains(r#"name="intent" value="add-to-sell-list">Accept offer<"#),
-        "a guest's Accept offer saves it: {}",
-        forms[0]
-    );
-    assert!(forms[1].contains(&format!(r#"name="product" value="{OFFERED}""#)), "{}", forms[1]);
+    assert_eq!(forms.len(), 1, "the product's only: an offer needs the seller's own listing: {html}");
+    assert!(forms[0].contains(&format!(r#"name="product" value="{OFFERED}""#)), "{}", forms[0]);
     assert!(!html.contains("data-patch"), "plain forms: {html}");
+    assert!(page.contains("Sign in to accept this offer. You need this item on sale in a listing of your own."), "{page}");
+    let back = |to: &str| query(to)["returnTo"].clone();
+    let sign_in = hrefs(&html, "Sign in to accept");
+    assert_eq!(sign_in.len(), 1, "{html}");
+    assert_eq!(back(&sign_in[0].replace("&amp;", "&")), SELL_PAGE, "and comes back to the offer");
 
-    // The offer: the API's refusal on the rail, nothing else written.
+    // A form drawn before: sign-in, back to the offer it named, and nothing sent.
     let body = "market=sell&intent=add-to-sell-list&offer=off_high";
-    let (status, _, html) = pilot.send(post_signed_out(SELL_LIST, body)).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(
-        plain(&html).contains(r#"role="alert">Selected offer sell-list lines must reference an Offer and exact Listing.<"#),
-        "{html}"
-    );
-    assert!(text(&html).contains("$722.00 after the $38.00 sales fee"), "the refusal keeps the payout: {html}");
-    let sent = sell_calls(&pilot).into_iter().find(|c| c.path == GUEST_SELL_LIST).expect("the guest's sell list");
-    assert!(sent.headers["x-checkout-anonymous-sell-list-id"].to_str().unwrap().starts_with("anon_cmd_"));
-    let line: Value = serde_json::from_str(&sent.body).unwrap();
-    assert_eq!(
-        (&line["lineType"], &line["offerId"], &line["offerPriceAmount"], &line["buyerDisplayName"], &line["quantity"]),
-        (&json!("selected-offer"), &json!("off_high"), &json!("380.00"), &json!("Top Loader"), &json!(2))
-    );
-    assert_eq!((&line["itemTitle"], &line["catalogItemId"]), (&json!("Charizard"), &json!("cat_charizard")));
+    let (status, headers, html) = pilot.send(post_signed_out(SELL_LIST, body)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    assert_eq!(back(headers[header::LOCATION].to_str().unwrap()), format!("{SELL_PAGE}&offer=off_high"));
+    assert!(sell_calls(&pilot).iter().all(|c| c.path != GUEST_SELL_LIST));
 
     // The product: added, then marketplace's sell list, which waits for the write.
     let body = format!(
@@ -7912,6 +7928,43 @@ fn a_sellers_default_offer_is_the_first_submitted_one_they_can_fill_and_names_it
     assert_eq!(screen.offer_id.as_deref(), Some("off_high"));
 }
 
+#[test]
+fn an_offer_is_taken_only_on_the_terms_shown_and_says_why_when_it_cannot_be() {
+    let p = crate::text::Pilot::default();
+    let said = |change: &dyn Fn(&mut Value, &mut Value), found: bool| {
+        let mut raw = item();
+        // `acc_chase` has the product on sale.
+        raw["market_listings"][2]["product_id"] = json!(OFFERED);
+        let mut matched = offer_match("off_high", "submitted", true);
+        matched["product_id"] = json!(OFFERED);
+        matched["price_amount"] = json!("380.00");
+        change(&mut raw, &mut matched);
+        let item: crate::api::Item = serde_json::from_value(raw).unwrap();
+        let matched: crate::api::OfferMatch = serde_json::from_value(matched).unwrap();
+        crate::selling::offer_line(p, &item, &item.offer_demand_matches[0], "acc_chase", found.then_some(&matched)).err()
+    };
+    assert_eq!(said(&|_, _| {}, true), None);
+    assert_eq!(said(&|_, m| m["price_amount"] = json!("380"), true), None, "the same amount, written another way");
+    for (field, value) in
+        [("price_amount", json!("379.99")), ("price_currency_code", json!("EUR")), ("price_currency_code", Value::Null)]
+    {
+        assert_eq!(said(&|_, m| m[field] = value.clone(), true).as_deref(), Some(p.item_offer_changed()), "{field} {value}");
+    }
+    assert_eq!(said(&|_, m| m["quantity_requested"] = json!(1), true).as_deref(), Some(p.item_offer_changed()));
+    assert_eq!(said(&|_, m| m["product_id"] = json!("cat_charizard::other"), true).as_deref(), Some(p.item_offer_changed()));
+    assert_eq!(said(&|_, m| m["can_fulfill"] = json!(false), true).as_deref(), Some(p.item_offer_short()));
+    assert_eq!(
+        said(&|raw, _| raw["offer_demand_matches"][0]["buyer_account_id"] = json!("acc_chase"), true).as_deref(),
+        Some(p.item_offer_own())
+    );
+    // No match: a listing is not what is missing while the seller has the product on sale. One they
+    // paused is not in the item's listings, so that seller is told to publish it.
+    assert_eq!(said(&|_, _| {}, false).as_deref(), Some(p.item_offer_not_now()));
+    assert_eq!(said(&|_, m| m["status"] = json!("withdrawn"), true).as_deref(), Some(p.item_offer_not_now()));
+    let unlisted = |raw: &mut Value, _: &mut Value| raw["market_listings"] = json!([]);
+    assert_eq!(said(&unlisted, false).as_deref(), Some(p.item_offer_needs_listing()));
+}
+
 #[tokio::test]
 async fn an_account_takes_an_offer_as_a_seller_and_needs_to_manage_offers() {
     let pilot = Pilot::new().await;
@@ -7932,12 +7985,54 @@ async fn an_account_takes_an_offer_as_a_seller_and_needs_to_manage_offers() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(sell_calls(&pilot).is_empty());
 
+    // Without a listing of its own for the item, the page says so before and after the press.
+    let needs = "To accept an offer you need this item on sale in a listing of your own. List it below, or check your listings if you already have one. Then accept the offer.";
+    let (_, _, page) = pilot.send(get(SELL_PAGE, Some("trader"))).await;
+    assert!(text(&page).contains(needs), "{page}");
+    let (status, _, html) = pilot.send(post(SELL_LIST, "trader", "market=sell&intent=sell-now&offer=off_high", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(plain(&html).contains(&format!(r#"role="alert" tabindex="-1" autofocus>{needs}<"#)), "focus goes to it: {html}");
+    assert_eq!(text(&html).matches(needs).count(), 1, "once: {html}");
+    assert!(sell_calls(&pilot).is_empty());
+
+    // With one, either button adds the offer against it, as Checkout reads both.
+    let (_, _, page) = pilot.send(get(SELL_PAGE, Some("filler"))).await;
+    assert!(!text(&page).contains(needs), "{page}");
+    for intent in ["sell-now", "add-to-sell-list"] {
+        let body = format!("market=sell&intent={intent}&offer=off_mine");
+        let (status, headers, html) = pilot.send(post(SELL_LIST, "filler", &body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{intent}: {html}");
+        assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/account/sell-list?afterWrite="));
+        let sent = sell_calls(&pilot).pop().unwrap();
+        assert_eq!(sent.path, ACCOUNT_SELL_LIST);
+        let line: Value = serde_json::from_str(&sent.body).unwrap();
+        assert_eq!(
+            (&line["lineType"], &line["offerId"], &line["listingId"], &line["offerPriceAmount"], &line["listingStreamVersion"]),
+            (&json!("selected-offer"), &json!("off_mine"), &json!("lst_pika"), &json!("350.0"), &json!(7))
+        );
+    }
+
+    // Terms other than the page's, and the seller's own offer, are refused with nothing sent.
+    let sent = sell_calls(&pilot).len();
+    for (session, offer, says) in [
+        ("filler", "off_high", "This offer just changed. Reload the page to see it as it is now."),
+        ("trader", "off_mine", "This is your own offer, so you can&#39;t accept it."),
+    ] {
+        let body = format!("market=sell&intent=sell-now&offer={offer}");
+        let (status, _, html) = pilot.send(post(SELL_LIST, session, &body, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}: {html}");
+        assert!(text(&html).contains(says), "{session}: {html}");
+    }
+    assert_eq!(sell_calls(&pilot).len(), sent);
+    let (_, _, own) = pilot.send(get(&format!("{SELL_PAGE}&offer=off_mine"), Some("trader"))).await;
+    assert!(text(&own).contains("This is your own offer") && !own.contains(r#"value="sell-now""#), "{own}");
+
     // The account's sell list, without a guest's id or cookie.
     let body = format!("market=sell&intent=add-product-to-sell-list&product={}&quantity=1", crate::api::segment(OFFERED));
     let (status, headers, _) = pilot.send(post(SELL_LIST, "buyer", &body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(!headers.contains_key(header::SET_COOKIE));
-    let sent = sell_calls(&pilot);
+    let sent = sell_calls(&pilot).split_off(2);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].path, ACCOUNT_SELL_LIST);
     assert!(!sent[0].headers.contains_key("x-checkout-anonymous-sell-list-id"));
@@ -8328,18 +8423,8 @@ async fn add_product_adds_to_a_new_or_a_recent_list_and_the_page_says_where_it_w
     assert_eq!(q["saved_list"], posted("new_list"));
     // The page after it reads the lists with the write's receipt, so the new list is there.
     let (_, _, html) = pilot.send(get(to, Some("watcher"))).await;
-    assert!(
-        text(&html)
-            .contains("Added to Chase cards The exact Product was added with a Tracked Quantity of 2. View in My Collection"),
-        "{html}"
-    );
-    assert!(
-        html.contains(&format!(
-            r#"href="http://localhost:7753/account/collection?section=lists&amp;list={}&amp;afterWrite=%7B"#,
-            posted("new_list")
-        )),
-        "{html}"
-    );
+    assert!(text(&html).contains("Added to Chase cards The exact Product was added with a Tracked Quantity of 2."), "{html}");
+    assert!(!html.contains("/account/collection"), "no page shows the list yet: {html}");
     let reads: Vec<Call> = saved_list_calls(&pilot).into_iter().filter(|c| c.path == RECENT_SAVED_LISTS).collect();
     let last = &reads[reads.len() - 2..];
     assert_eq!(waits_for(&last[0].headers), None, "first without the receipt: {reads:?}");
@@ -13208,6 +13293,12 @@ async fn an_action_is_sent_with_its_attempt_and_the_command_center_reads_after_i
     assert_eq!(place["shipment"], "shp_rtd");
     assert!(place["after_write"].contains("\"commitPosition\":\"42\""), "read after the write: {to}");
     assert_eq!(center_writes(&pilot), [("/shp_rtd/dispatch".to_owned(), ATTEMPT.to_owned(), "{}".to_owned())]);
+    let saved = "The shipment is updated.";
+    let (_, _, html) =
+        pilot.send(get(&format!("/account/sales/shipments?done={ATTEMPT}&shipment=shp_rtd"), Some("shipper"))).await;
+    assert!(text(&html).contains(saved), "{}", text(&html));
+    let (_, _, html) = pilot.send(get("/account/sales/shipments", Some("shipper"))).await;
+    assert!(!text(&html).contains(saved), "{}", text(&html));
 
     let form = format!("attempt={ATTEMPT}&shipment=shp_rtd&intent=raise-exception&exception_type=lost-in-transit&notes=");
     pilot.send(post("/account/sales/shipments", "shipper", &form, false)).await;
@@ -13650,11 +13741,13 @@ async fn a_scan_packs_one_more_of_the_line_it_names_or_says_what_it_found() {
     assert!(text(&patch).contains("Added one packed item"), "a reference's short form: {}", text(&patch));
     let (_, _, patch) = pilot.send(post(scan, "shipper", &format!("attempt={ATTEMPT}&code=pikachu&after_write="), true)).await;
     assert!(text(&patch).contains("No packing line matched that scan."), "{}", text(&patch));
+    assert!(patch.contains(ATTEMPT), "the browser forgets the attempt, since nothing was sent: {patch}");
     let (_, _, patch) = pilot.send(post(scan, "shipper", &format!("attempt={ATTEMPT}&code=cat_&after_write="), true)).await;
     assert!(text(&patch).contains("No packing line matched"), "a part of a reference is not a match: {}", text(&patch));
     let full = "/account/sales/shipments/shp_full/packing/scan";
     let (_, _, patch) = pilot.send(post(full, "shipper", &format!("attempt={ATTEMPT}&code=charizard&after_write="), true)).await;
     assert!(text(&patch).contains("Charizard is already fully packed."), "{}", text(&patch));
+    assert!(patch.contains(ATTEMPT), "nor for a line that is packed already: {patch}");
     let (status, headers, _) =
         pilot.send(post(full, "shipper", &format!("attempt={ATTEMPT}&code=pikachu&after_write="), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -14019,8 +14112,8 @@ async fn a_marketplace_name_identity_refuses_says_how_to_fix_it_and_keeps_the_dr
     assert!(shown.contains("Your Marketplace name is public. Follow the Community Guidelines."), "{shown}");
     assert!(
         html.contains(
-            r#"href="http://localhost:7753/help/buying/community-guidelines-and-enforcement">Community Guidelines</a>"#
-        ) && html.contains(r#"href="http://localhost:7753/contact">Contact support</a>"#),
+            r#"href="http://localhost:7754/help/buying/community-guidelines-and-enforcement">Community Guidelines</a>"#
+        ) && html.contains(r#"href="http://localhost:7754/contact">Contact support</a>"#),
         "{html}"
     );
     assert!(!shown.contains("Your draft is still here"), "nothing was refused: {shown}");
@@ -18337,7 +18430,7 @@ fn inventory_match(id: &str, available: u64) -> Value {
 /// supply), then from inventory `off_stock` (enough of it) and `off_thin` (not enough);
 /// `off_gone` is no longer submitted, `off_taken` declines with a refusal, `off_unavailable`,
 /// `off_held` and `off_stale` are in each managed state, and any other id is not the seller's.
-fn offer_matches(method: &Method, path: &str) -> Option<Response> {
+fn offer_matches(session: &str, method: &Method, path: &str) -> Option<Response> {
     const MATCHES: &str = "/api/marketplace/account/offers/matches";
     const SELL_LIST_OFFER: &str = "/api/marketplace/account/sell-list/offer-matches/";
     let managed = |id: &str, state: &str| {
@@ -18358,7 +18451,22 @@ fn offer_matches(method: &Method, path: &str) -> Option<Response> {
         _ => None,
     };
     if let Some(id) = path.strip_prefix(SELL_LIST_OFFER) {
-        return Some(match known(id) {
+        // The item page's `off_mine`, which `filler`'s listing can fill; Checkout has `off_high` at
+        // another price than the page.
+        let shown = |price: &str, buyer: &str| {
+            let mut offer = offer_match(id, "submitted", true);
+            offer["catalog_catalog_item_id"] = json!("cat_charizard");
+            offer["product_id"] = json!(OFFERED);
+            offer["price_amount"] = json!(price);
+            offer["buyer_account_id"] = json!(buyer);
+            offer
+        };
+        let mine = match (session, id) {
+            ("filler", "off_mine") => Some(shown("350.0", "acc_seller")),
+            ("filler", "off_high") => Some(shown("375.00", "acc_buyer")),
+            _ => None,
+        };
+        return Some(match known(id).or(mine) {
             Some(offer) => Json(offer).into_response(),
             None => refusal(StatusCode::NOT_FOUND, "offer_not_found", "Offer not found."),
         });
@@ -23121,10 +23229,14 @@ async fn a_buyer_whose_payment_awaits_email_verification_is_offered_the_sign_in_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(&format!(r#"href="{link}">Verify your email to pay</a>"#)), "{html}");
     assert!(!html.contains(r#"data-commit="pay""#), "no Pay now: {html}");
+    // Leaving to verify drops what was typed, so the page says so before its first field.
+    let first = html.find("data-verify-first").expect("offered first");
+    assert!(first < html.find(r#"autocomplete="email""#).expect("the contact's email"), "{html}");
+    assert!(html[first..].contains(&format!(r#"href="{link}">Send me a link</a>"#)), "{html}");
     // Not for an agent, nor for a buyer who may pay.
     for session in ["unverified_agent", "payer"] {
         let (_, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some(session))).await;
-        assert!(!text(&html).contains("Verify your email to pay"), "{session}: {html}");
+        assert!(!text(&html).contains("Verify your email"), "{session}: {html}");
         assert!(html.contains(r#"data-commit="pay""#), "{session}: {html}");
     }
     // Checkout's refusal of Pay now is the page again, with its words and the link.
@@ -24724,6 +24836,38 @@ async fn a_magic_link_signs_in_or_says_why_it_could_not() {
     assert_eq!(sent, json!({ "email": "collector@example.test", "landingPath": "/sign-in/magic", "returnTo": "/search" }));
 }
 
+/// What the sign-in read of the session `token` it started, before it answered: the commit
+/// position each read waited for.
+fn session_reads(pilot: &Pilot, token: &str) -> Vec<Option<String>> {
+    let cookie = format!("chase_sets_session={token}");
+    let calls = pilot.stand.calls.lock().unwrap();
+    let own = calls.iter().filter(|c| {
+        c.path == "/api/auth/session" && c.headers.get(header::COOKIE).is_some_and(|v| v.to_str().is_ok_and(|v| v == cookie))
+    });
+    own.map(|c| waits_for(&c.headers)).collect()
+}
+
+#[tokio::test]
+async fn a_sign_in_that_wrote_waits_for_auth_to_read_it_before_the_browser_goes_on() {
+    // A link that made the account or verified its email.
+    let pilot = Pilot::new().await;
+    let (status, headers, _) = pilot.send(get("/sign-in/magic?token=fresh&returnTo=%2Faccount%2Fcart", Some("unverified"))).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/account/cart"));
+    assert!(cookies_set(&headers)["chase_sets_session"].starts_with("chase_sets_session=tok_fresh;"));
+    assert_eq!(session_reads(&pilot, "tok_fresh"), [Some("92".to_owned())], "the new session, not the one it replaces");
+
+    // One that wrote nothing has nothing to wait for.
+    let (status, _, _) = pilot.send(get("/sign-in/magic?token=good&returnTo=%2Fsearch", None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(session_reads(&pilot, "tok_magic").is_empty());
+
+    // A registration goes on to where it was going, whose address carries no receipt.
+    let body = "intent=password&displayName=New+Seller&email=new%40example.test&password=hunter22";
+    let (status, headers, _) = pilot.send(sign_in_post("/register?returnTo=%2Faccount%2Fcart", None, body)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, "/account/cart"));
+    assert_eq!(session_reads(&pilot, "tok_new"), [Some("77".to_owned())]);
+}
+
 #[tokio::test]
 async fn the_register_page_offers_marketplaces_methods_in_its_order_each_at_its_own_address() {
     let pilot = Pilot::new().await;
@@ -25323,7 +25467,7 @@ async fn the_consent_history_lists_the_users_consents_and_offers_withdraw_on_a_c
     );
     assert!(shown.contains("Beta Terms Replaced Agreed on Oct 1, 2026"), "a policy the page does not know: {shown}");
     assert!(!shown.contains("Version 1.0"), "a version that means nothing to the reader is left out: {shown}");
-    assert!(html.contains(r#"href="http://localhost:7753/terms">Read the current policy</a>"#), "{html}");
+    assert!(html.contains(r#"href="http://localhost:7754/terms">Read the current policy</a>"#), "{html}");
     assert!(html.contains(r#"commandfor="withdraw-consent-dialog-cns_terms""#), "{html}");
     assert!(html.contains(r#"commandfor="withdraw-consent-dialog-cns_seller""#), "{html}");
     assert!(
@@ -27667,7 +27811,7 @@ async fn a_review_page_offers_the_reply_only_to_the_account_reviewed_and_links_i
     assert!(html.contains(r#"href="/account/reviews/received?role=seller""#), "back to where it was received: {html}");
     assert!(html.contains("Respond to this review") && html.contains(r#"<textarea id="reply-feedback""#), "{html}");
     assert!(html.contains(r#"name="intent" value="reply""#) && html.contains(r#"name="intent" value="report-review""#), "{html}");
-    assert!(html.contains("Community guidelines") && html.contains(r#"href="http://localhost:7753/contact""#), "{html}");
+    assert!(html.contains("Community guidelines") && html.contains(r#"href="http://localhost:7754/contact""#), "{html}");
 
     let (_, _, html) = pilot.send(get(&format!("{REVIEWS}/rev_mine"), Some("review_buyer"))).await;
     assert_eq!(hrefs(&html, "View order"), ["/account/purchases/ord_rev_mine"], "the buyer's order is a purchase: {html}");
@@ -36657,17 +36801,18 @@ async fn the_rails_sections_forms_refusals_payout_and_gate_send_marketplaces_eve
     ] {
         assert!(buy.contains(&hook), "{hook}: {buy}");
     }
-    // Sell, for a guest: the offer's payout preview is shown, and its form says which button.
+    // Sell, for a guest: the offer's payout preview is shown.
     let (_, _, sell) = pilot.send(get(SELL_PAGE, None)).await;
     for hook in [
         q(r#"connect:rail_analytics.payout(true,"best_offer","implicit")"#),
-        q(
-            r#"submit:rail_analytics.submitted($e,"sell",["best_offer","implicit","accept_offer","commit"],["best_offer","implicit","offer_sell_list","sell_list"],"add-to-sell-list")"#,
-        ),
         q(r#"click:rail_analytics.workflow($t,"sell","create_listing","","guest")"#),
     ] {
         assert!(sell.contains(&hook), "{hook}: {sell}");
     }
+    // An account's offer form says which button.
+    let (_, _, sell) = pilot.send(get(SELL_PAGE, Some("trader"))).await;
+    let hook = r#"submit:rail_analytics.submitted($e,"sell",["best_offer","implicit","accept_offer","commit"],["best_offer","implicit","offer_sell_list","sell_list"],"add-to-sell-list")"#;
+    assert!(sell.contains(hook), "{sell}");
     // An account that may not list meets the registration gate, and following it counts.
     let (_, _, gated) = pilot.send(get(SELL_PAGE, Some("watcher"))).await;
     for hook in [

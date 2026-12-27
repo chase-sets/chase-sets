@@ -107,6 +107,8 @@ pub enum Outcome {
     Applied(String),
     /// The answer settles the attempt: nothing was applied, for `message`.
     Refused { attempt: String, message: String },
+    /// The answer settles the attempt: there was nothing to send for it (a scan that packs nothing).
+    Unsent(String),
     /// The API cannot say yet what came of the attempt: writes are off until it can.
     Uncertain(String),
 }
@@ -115,7 +117,7 @@ impl Outcome {
     /// The attempt this answer settles: the browser forgets it.
     pub fn settles(&self) -> &str {
         match self {
-            Outcome::Applied(attempt) | Outcome::Refused { attempt, .. } => attempt,
+            Outcome::Applied(attempt) | Outcome::Refused { attempt, .. } | Outcome::Unsent(attempt) => attempt,
             _ => "",
         }
     }
@@ -515,13 +517,14 @@ pub(crate) async fn scan(
             .await;
         }
     };
-    // Nothing to write: what the scan found, in place or on the page. The attempt was not sent.
+    // Nothing to write: what the scan found, in place or on the page. The attempt was not sent, and
+    // the browser remembers it, so the answer settles it.
     let line = line.map(|l| l.line_id.clone());
     let line_id = line.clone().unwrap_or_default();
     let screen = PackingScreen {
         shipment: Some(shipment),
         after_write: receipt.map(|r| r.param()),
-        outcome: Outcome::Ready,
+        outcome: Outcome::Unsent(attempt_text(&input.attempt).to_owned()),
         scan: Some((scanned, line_id.clone())),
         line: line.map(|l| (l, LineState::Matched)),
     };
