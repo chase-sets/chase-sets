@@ -15,15 +15,21 @@ import {
   type ProjectorHandler,
 } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type {
-  ProductMeasureSnapshot,
-  ProductPhysicalFlag,
-  ProductMeasureStackBehavior,
-  ProductMeasureConfidence,
+import {
+  productMeasurePublicationCompleted,
+  type ProductMeasureSnapshot,
+  type ProductPhysicalFlag,
+  type ProductMeasureStackBehavior,
+  type ProductMeasureConfidence,
 } from "@chase-sets/product-measures";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { fieldValuesFromUnknown, listProductMeasureProfiles, listResolvedProductMeasures } from "../read-model/queries";
-import { publishProductMeasures } from "./publication";
+import {
+  productMeasuresAreCurrent,
+  productMeasuresStreamId,
+  publishProductMeasures,
+  type StoredMeasureEvent,
+} from "./publication";
 
 export const catalogProductMeasureSubscription = {
   projectionName: "catalog-product-measures-projection",
@@ -82,7 +88,7 @@ type ProductDimension = NonNullable<ProductSchema["dimensions"]>[number];
 export type ProductMeasureServices = Readonly<{
   upsertProfile: (profile: ProductMeasureProfileInput) => Promise<void>;
   resolveCatalogItemMeasures: (catalogItemId: string, context?: EventStoreContext) => Promise<void>;
-  resolveAllCatalogItemMeasures: (context?: EventStoreContext) => Promise<void>;
+  resolveAllCatalogItemMeasures: (context: EventStoreContext) => Promise<void>;
   resolveMeasuresForCatalogItemEvent: ProjectorHandler;
   listProductMeasureProfiles: () => ReturnType<typeof listProductMeasureProfiles>;
   listResolvedProductMeasures: (catalogItemId?: string | null) => ReturnType<typeof listResolvedProductMeasures>;
@@ -179,14 +185,75 @@ async function upsertProfile(db: PgQueryable, profile: ProductMeasureProfileInpu
   );
 }
 
-async function resolveAllCatalogItemMeasures(deps: CatalogRuntimeDeps, context?: EventStoreContext) {
-  const result = await deps.db.query<{ catalog_item_id: string }>(
-    `SELECT catalog_item_id FROM catalog_items ORDER BY catalog_item_id ASC`,
-  );
+const resolveAllPageSize = 50;
 
-  for (const row of result.rows) {
-    await resolveCatalogItemMeasures(deps, row.catalog_item_id, context);
+/**
+ * Resolves every Catalog Item again, so a changed profile reaches items that were already resolved. The seed runs
+ * this over the whole catalog several times and almost nothing has changed, so it reads the items and their newest
+ * publications a page at a time. Only an item whose newest publication is not current is resolved on its own.
+ */
+async function resolveAllCatalogItemMeasures(deps: CatalogRuntimeDeps, context: EventStoreContext) {
+  const profiles = await listProductMeasureProfiles(deps.db);
+  let after = "";
+  for (;;) {
+    const page = await deps.db.query<CatalogProductRow>(
+      `${catalogProductRowSql}
+     WHERE item.catalog_item_id > $1
+     ORDER BY item.catalog_item_id ASC
+     LIMIT $2`,
+      [after, resolveAllPageSize],
+    );
+    const publications = await loadNewestPublications(
+      deps.db,
+      page.rows.map((item) => item.catalog_item_id),
+    );
+    for (const item of page.rows) {
+      const catalogItemId = item.catalog_item_id;
+      const products = resolveProductMeasures(item, enumerateProducts(item), profiles);
+      const newest = publications.get(productMeasuresStreamId(catalogItemId)) ?? [];
+      if (!(await productMeasuresAreCurrent(newest, catalogItemId, products))) {
+        await resolveCatalogItemMeasures(deps, catalogItemId, context);
+      }
+    }
+    if (page.rows.length < resolveAllPageSize) return;
+    after = page.rows.at(-1)!.catalog_item_id;
   }
+}
+
+/** Each stream's newest event, with the parts before it when that event completes a publication in parts. */
+async function loadNewestPublications(
+  db: PgQueryable,
+  catalogItemIds: readonly string[],
+): Promise<ReadonlyMap<string, readonly StoredMeasureEvent[]>> {
+  const result = await db.query<StoredMeasureEvent>(
+    `SELECT event.stream_id AS "streamId",
+       event.stream_version::int AS "streamVersion",
+       event.event_type AS "eventType",
+       event.payload
+     FROM unnest($1::text[]) AS wanted (stream_id)
+     CROSS JOIN LATERAL (
+       SELECT stream_version,
+         CASE WHEN event_type = $2 AND jsonb_typeof(payload -> 'partCount') = 'number'
+           THEN LEAST(GREATEST((payload ->> 'partCount')::numeric, 0), stream_version)::bigint
+           ELSE 0 END AS part_count
+       FROM event_store_events
+       WHERE stream_id = wanted.stream_id
+       ORDER BY stream_version DESC
+       LIMIT 1
+     ) AS newest
+     JOIN event_store_events AS event
+       ON event.stream_id = wanted.stream_id
+       AND event.stream_version >= newest.stream_version - newest.part_count
+     ORDER BY event.stream_id, event.stream_version`,
+    [catalogItemIds.map(productMeasuresStreamId), productMeasurePublicationCompleted],
+  );
+  const publications = new Map<string, StoredMeasureEvent[]>();
+  for (const event of result.rows) {
+    const events = publications.get(event.streamId);
+    if (events) events.push(event);
+    else publications.set(event.streamId, [event]);
+  }
+  return publications;
 }
 
 async function resolveCatalogItemMeasures(
@@ -386,9 +453,7 @@ async function replaceResolvedProductMeasures(
   }
 }
 
-async function loadCatalogProductRow(db: PgQueryable, catalogItemId: string): Promise<CatalogProductRow | null> {
-  const result = await db.query<CatalogProductRow>(
-    `SELECT item.catalog_item_id,
+const catalogProductRowSql = `SELECT item.catalog_item_id,
        item.blueprint_id,
        item.category_ids,
        item.field_values,
@@ -396,7 +461,11 @@ async function loadCatalogProductRow(db: PgQueryable, catalogItemId: string): Pr
        COALESCE(blueprint.canonical_dimension_order, '[]'::jsonb) AS canonical_dimension_order
      FROM catalog_items AS item
      LEFT JOIN catalog_blueprints AS blueprint
-       ON blueprint.blueprint_id = item.blueprint_id
+       ON blueprint.blueprint_id = item.blueprint_id`;
+
+async function loadCatalogProductRow(db: PgQueryable, catalogItemId: string): Promise<CatalogProductRow | null> {
+  const result = await db.query<CatalogProductRow>(
+    `${catalogProductRowSql}
      WHERE item.catalog_item_id = $1`,
     [catalogItemId],
   );
