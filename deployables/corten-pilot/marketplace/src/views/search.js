@@ -142,9 +142,7 @@ export function find(event) {
  * @param {string} address
  */
 export function near(form, signal, address) {
-  if (address !== "" && location.pathname + location.search !== address) {
-    history.replaceState(history.state, "", address);
-  }
+  if (address !== "") keep(address, signal);
   if (form.hidden) return;
   const watch = new IntersectionObserver(
     (seen) => {
@@ -156,6 +154,19 @@ export function near(form, signal, address) {
   );
   watch.observe(form);
   signal.addEventListener("abort", () => watch.disconnect(), { once: true });
+}
+
+/**
+ * Puts `address` in the history entry's place, as Corten's guide has a patch's own address kept. On the
+ * way to another page that would cancel the visit, so it waits, and does it only if the visit stops.
+ * @param {string} address
+ * @param {AbortSignal} signal
+ */
+function keep(address, signal) {
+  if (signal.aborted || location.pathname + location.search === address) return;
+  const leaving = window.navigation?.transition;
+  if (leaving) leaving.finished.catch(() => setTimeout(() => keep(address, signal)));
+  else history.replaceState(history.state, "", address);
 }
 
 /**

@@ -8,10 +8,9 @@ mod account_page;
 pub use access_page::{AccessPage, accounts, api_keys, invitations, memberships, sessions, users};
 pub use account_page::{AccountPage, SessionPage};
 
-/// The area's components: its stylesheet. An account's tabs are the shared `TabStrip`.
+/// The area's components: its stylesheet. An account's tabs are the kit's `Tabs`.
 pub const COMPONENTS: &[Component] = &[
     platform::ui::tabs::Tabs,
-    platform::ui::tab_strip::TabStrip,
     AccessPage,
     AccountPage,
     corten_ui::TabGroup,
