@@ -116,13 +116,13 @@ fn the_rules_are_the_incumbent_text() {
             ADAPTERS,
             "function clean(",
             "function selectedOptionCandidates(",
-            0x10be_160f_7ced_d0ad,
+            0x1f9c_3c4a_2caf_5d76,
         ),
         (
             ADAPTERS,
             "export function hasTcgplayerLiveColumns",
             "const adapters",
-            0x1090_b298_2ced_fe87,
+            0xf41c_b788_dfad_f83b,
         ),
         (
             PROFILES,

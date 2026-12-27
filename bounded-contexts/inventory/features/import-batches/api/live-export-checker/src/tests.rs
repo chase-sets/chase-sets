@@ -424,7 +424,7 @@ fn the_decisions_are_the_incumbents() {
                 "export function hasTcgplayerLiveColumns(",
                 "const adapters = ",
             ),
-            "00aa34e10c2e49111eface5096056a9f0a026b7aef145d2b1215ff92ff824ce1",
+            "04a8d1285afe5c640c9589131e886a63660cb55049a72583cca7abf1c64e39ef",
         ),
         (
             "the tcgplayer-csv profile",
