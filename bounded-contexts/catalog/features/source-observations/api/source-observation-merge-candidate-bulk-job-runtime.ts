@@ -975,7 +975,8 @@ function skippedNotEligible(candidateId: string, reason: string): CatalogMergeCa
   return { candidateId, status: "skipped-not-eligible", catalogItemId: null, reason };
 }
 
-// A deadlock, lock timeout or competing append. Each unit reads its candidate's stream again, so it can run again.
+// A deadlock, timeout, lost connection or competing append. Each unit reads its candidate's stream again, so it can
+// run again.
 function isPassingConflict(error: unknown): boolean {
   return (
     isPgRetryableTransientError(error) ||

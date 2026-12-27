@@ -589,7 +589,11 @@ describe("candidate promotion application versioning", () => {
       expect(processed).toBe(1);
       expect(releaseClaim).not.toHaveBeenCalled();
       expect(recordTerminal).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ state: "failed", errorMessage: "Synthetic conflict." }),
+        expect.objectContaining({
+          state: "failed",
+          errorMessage: "Synthetic conflict.",
+          unitResult: expect.objectContaining({ failureDiagnosticCode: "unexpected-promotion-error" }),
+        }),
       );
     }
     expect(recordBulkReviewWorkUnit).toHaveBeenCalledExactlyOnceWith({
