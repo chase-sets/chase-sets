@@ -97,7 +97,8 @@ describe("One Piece card printings", () => {
       [
         variant("mangaAltArt", "OP01-120_p2"),
         variant("foil", "OP01-120_foil"),
-        variant("altArt", "OP01-120_p1"),
+        variant("altArt", "OP01-120_p1", ["OP01", "OP05", "P"]),
+        variant("specialAltArt", "OP01-120_p4", ["OP05", "OP01", "P"]),
         variant("premiumAltArt", "OP01-120_p3", ["PRB01"]),
         variant("serializedFoil", undefined, ["P"]),
       ],
@@ -127,6 +128,8 @@ describe("One Piece card printings", () => {
     ["has only an alternate art", [variant("altArt")], "Alternate Art"],
     ["lists its set by code in another case", [variant("normal", undefined, ["Op01"])], "Nonfoil"],
     ["has printings in other sets only", [variant("reprint", undefined, ["PRB01"])], null],
+    ["came out in another set first", [variant("specialAltArt", undefined, ["OP05", "OP01"])], null],
+    ["has a variant without a set", [variant("foil", undefined, [])], null],
     ["lists no printing", undefined, null],
   ])("keeps the one record of a card that %s", async (_case, variants, label) => {
     expect((await importCard(variants)).map(summary)).toEqual([{ ...plain, variant: [null, label] }]);

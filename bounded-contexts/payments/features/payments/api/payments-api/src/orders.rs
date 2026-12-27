@@ -33,7 +33,7 @@ pub(crate) const NONE_ASKED: &str = "Payments must include at least one order.";
 pub(crate) const NOT_AN_ORDER: &str = "Payments must reference valid orders.";
 
 /// `orderId` once for each order, or `orderIds` with commas between them.
-fn asked(query: &Query) -> Result<Vec<&str>, &'static str> {
+pub(crate) fn asked(query: &Query) -> Result<Vec<&str>, &'static str> {
     let mut ids: Vec<&str> = query.all("orderId").collect();
     if ids.is_empty() {
         let ids_given = query.get("orderIds").unwrap_or_default();

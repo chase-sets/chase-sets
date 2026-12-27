@@ -82,16 +82,16 @@ LIMIT 100";
 const STARTED: &str = "\
 SELECT payment_id, status
 FROM payments_payment_pages
-WHERE source_context = 'checkout'
-  AND source_reference_id = $1
-  AND buyer_account_id = $2";
+WHERE source_context = $1
+  AND source_reference_id = $2
+  AND buyer_account_id = $3";
 
 /// `getActivePaymentCreationReservationBySource`, with an ended one whose payment was recorded.
 const RESERVED: &str = "\
 SELECT payment_id, buyer_account_id
 FROM payments_payment_creation_reservations
-WHERE source_context = 'checkout'
-  AND source_reference_id = $1
+WHERE source_context = $1
+  AND source_reference_id = $2
   AND (status = 'active' OR EXISTS (
     SELECT 1 FROM payments_provider_operations AS operation
     WHERE operation.operation_key = 'payment:' || payments_payment_creation_reservations.payment_id || ':create'
@@ -139,7 +139,7 @@ fn mapped(mut row: Row) -> Row {
 }
 
 /// `loadExistingPaymentSnapshot`: the payment as its events tell it, once nobody is changing it.
-async fn recorded(db: &Pool, account: &str, id: &str) -> Result<Option<Row>, Failed> {
+pub(crate) async fn recorded(db: &Pool, account: &str, id: &str) -> Result<Option<Row>, Failed> {
     let mut session = db.session().await?;
     session.begin().await?;
     let lock = format!("payments:payment:{id}");
@@ -289,22 +289,43 @@ fn in_order(payment: &Row, operations: &[Row], events: &[Row]) -> Result<Vec<Val
     Ok(items)
 }
 
+/// A payment found by what it was started for.
+pub(crate) struct Named {
+    pub id: String,
+    /// None while it is only reserved.
+    page: Option<Row>,
+}
+
+pub(crate) async fn named(
+    db: &Pool,
+    account: &str,
+    source: &str,
+    reference: &str,
+) -> Result<Option<Named>, Failed> {
+    let binds = [
+        Bind::Text(source),
+        Bind::Text(reference),
+        Bind::Text(account),
+    ];
+    let page = all(db, STARTED, &binds).await?.into_iter().next();
+    if let Some(page) = page {
+        let id = text(&page, "payment_id")?.to_owned();
+        return Ok(Some(Named {
+            id,
+            page: Some(page),
+        }));
+    }
+    let reserved = all(db, RESERVED, &binds[..2]).await?.into_iter().next();
+    let reserved = reserved.filter(|row| row["buyer_account_id"] == account);
+    let id = reserved.map(|row| text(&row, "payment_id").map(str::to_owned));
+    Ok(id.transpose()?.map(|id| Named { id, page: None }))
+}
+
 /// How far the payment of a checkout session has come.
 pub async fn start(db: &Pool, account: &str, session: &str) -> Result<Answer, Failed> {
-    let binds = [Bind::Text(session), Bind::Text(account)];
-    let page = all(db, STARTED, &binds).await?.into_iter().next();
-    let begun = match &page {
-        Some(page) => Some(text(page, "payment_id")?.to_owned()),
-        None => {
-            let reserved = all(db, RESERVED, &binds[..1]).await?.into_iter().next();
-            let reserved = reserved.filter(|row| row["buyer_account_id"] == account);
-            let id = reserved.map(|row| text(&row, "payment_id").map(str::to_owned));
-            id.transpose()?
-        }
-    };
-    let state = match begun {
+    let state = match named(db, account, "checkout", session).await? {
         None => NOT_STARTED,
-        Some(id) => {
+        Some(Named { id, page }) => {
             let payment = recorded(db, account, &id).await?;
             match progress(page.as_ref(), payment.as_ref()) {
                 RECORDED => return Ok(Answer::ok(json!({ "state": RECORDED, "paymentId": id }))),
