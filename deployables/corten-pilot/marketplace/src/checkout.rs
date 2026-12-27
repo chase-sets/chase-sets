@@ -322,6 +322,10 @@ pub struct Steps {
     pub show_delivery: bool,
     pub show_shipping: bool,
     pub show_payment: bool,
+    /// A guest's delivery and shipping keep their form open once they are given, since nothing folds
+    /// them into a row. The progress above the form still says they are done.
+    pub guest_delivery: bool,
+    pub guest_shipping: bool,
 }
 
 impl Steps {
@@ -819,6 +823,8 @@ impl Screen {
             None => rows && address.email.as_deref().is_some_and(|e| !e.trim().is_empty()),
         };
         let delivery = rows && complete(&address);
+        let guest_delivery = guest && !offer && !settled && session.shipping_address.as_ref().is_some_and(complete);
+        let guest_shipping = guest_delivery && first_group;
         let first_group = rows && (first_group || settled);
         let payment_ready = rows && instrument.is_some();
         let steps = Steps {
@@ -830,6 +836,8 @@ impl Screen {
             show_delivery: !settled && (!delivery || edit == Some(Edit::Delivery)),
             show_shipping: !offer && !settled && (!first_group || edit == Some(Edit::Shipping)),
             show_payment: !offer && (!payment_ready || edit == Some(Edit::Payment)),
+            guest_delivery,
+            guest_shipping,
         };
 
         let lines = session.lines.len();
@@ -1980,6 +1988,8 @@ mod tests {
         assert!(bound.steps.contact && !bound.steps.show_contact);
         assert_eq!(bound.bound_contact(), Some(("guest@example.test", "Guest Buyer")));
         assert_eq!(bound.contact_email(), "guest@example.test");
+        assert!(bound.steps.guest_delivery && bound.steps.guest_shipping, "the address is given and quoted");
+        assert!(bound.steps.show_delivery && !bound.steps.delivery, "and its form stays open");
 
         let unavailable = guest(GuestContact::Unavailable);
         assert!(!unavailable.steps.contact && unavailable.contact_unavailable());
