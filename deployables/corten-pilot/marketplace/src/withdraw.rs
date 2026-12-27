@@ -112,6 +112,8 @@ pub struct Asked {
     /// Together, in cents.
     pub requested: i64,
     pub refused: usize,
+    /// One was recorded and has already ended, or nobody can tell yet whether the processor took it.
+    pub unsettled: bool,
     /// One got no answer, so no more were asked for.
     pub unanswered: bool,
     /// There was no time to ask for all of them.
@@ -331,10 +333,14 @@ pub(crate) async fn ask(
         let (id, amount) =
             open.map_or_else(|| (refund_id(attempt, &lot.funding_id), text(most)), |refund| (refund.refund_id, refund.amount));
         match caller.refund_funding(&lot.funding_id, &id, &amount).await {
-            Ok(()) => {
+            Ok(status) => {
                 let amount = cents(&amount).unwrap_or(most);
                 asked.requested += amount;
-                left = (left - amount).max(0);
+                asked.unsettled |= !matches!(status.as_str(), "pending" | "success-awaiting-commit" | "committed");
+                // Money Settlement already held for it is not part of what can be refunded.
+                if lot.refunds.iter().all(|held| held.refund_id != id) {
+                    left = (left - amount).max(0);
+                }
             }
             Err(error) if denied(&error) => return read_failed(&req, Some(&viewer), error, None),
             Err(error) if matches!(error.status(), Some(StatusCode::BAD_REQUEST | StatusCode::CONFLICT)) => {

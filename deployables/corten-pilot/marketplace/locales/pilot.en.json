@@ -2639,7 +2639,7 @@
     "stopped_title": "You can’t pay for this now",
     "stopped": "Adding funds isn’t open for your account right now. Your card wasn’t charged.",
     "unknown_title": "We can’t tell yet if your payment went through",
-    "unknown": "Don’t add funds again until you’ve checked. If your card was charged, the money will be added to your balance.",
+    "unknown": "Don’t add funds again until you’ve checked. If your card was charged, we’ll add the money to your balance once we can confirm it.",
     "missing_title": "We can’t find this payment",
     "missing": "If you didn’t enter a card, nothing was charged.",
     "check": "Check again",
@@ -2652,7 +2652,7 @@
     "title": "Withdraw to card",
     "available": "You can withdraw {amount}",
     "nothing": "You have nothing to withdraw right now",
-    "held": "{amount} of your Prepaid Balance can’t be withdrawn right now. It’s on hold, disputed or needed for money your account owes.",
+    "held": "{amount} of your Prepaid Balance can’t be withdrawn. It’s on hold, disputed or needed for money your account owes.",
     "disclosure": "Withdraw requests a refund of your unspent Prepaid Balance to the card you used to add it. The processing fee isn’t refunded. If a refund is confirmed as refused or failed, its unspent amount returns to your Prepaid Balance. It is available to spend after that return is recorded, subject to other holds.",
     "terms": "Prepaid Balance terms",
     "submit": "Withdraw {amount}",
@@ -2679,7 +2679,7 @@
     "returned": "Refund didn’t go through. {amount} is back in your Prepaid Balance.",
     "checking": "Checking with the processor. {amount} is on hold.",
     "refused": "Not withdrawn: {reason}",
-    "not_refundable": "this payment can’t be refunded right now.",
+    "not_refundable": "this payment can’t be refunded.",
     "not_available": "this money isn’t available to refund right now."
   },
   "payout_account": {

@@ -100,7 +100,7 @@ fn Answer<'a>(p: Pilot, said: &'a Said, read: bool) -> impl Render {
     let (variant, title, says): (AlertVariant, Option<String>, Vec<&str>) = match said {
         Said::Changed => (AlertVariant::Warning, Some(p.withdraw_changed_title().to_owned()), vec![p.withdraw_changed()]),
         Said::Incomplete => (AlertVariant::Warning, None, vec![p.withdraw_incomplete()]),
-        Said::Asked(Asked { requested, refused, unanswered, more }) => {
+        Said::Asked(Asked { requested, refused, unsettled, unanswered, more }) => {
             let title = match requested {
                 0 if *unanswered => p.withdraw_unanswered_title().to_owned(),
                 0 => p.withdraw_none().to_owned(),
@@ -112,7 +112,7 @@ fn Answer<'a>(p: Pilot, said: &'a Said, read: bool) -> impl Render {
                 more.then(|| p.withdraw_more()),
                 Some(if read { p.withdraw_see_list() } else { p.withdraw_unread() }),
             ];
-            let clear = *refused == 0 && !unanswered && !more && read;
+            let clear = *refused == 0 && !unsettled && !unanswered && !more && read;
             let variant = if clear { AlertVariant::Info } else { AlertVariant::Warning };
             (variant, Some(title), says.into_iter().flatten().collect())
         }

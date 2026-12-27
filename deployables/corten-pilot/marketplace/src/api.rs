@@ -9230,6 +9230,12 @@ pub struct FundingRefund {
     pub status: String,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AskedRefund {
+    refund: FundingRefund,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FundingConfirmation {
@@ -9357,7 +9363,7 @@ pub trait FundingCalls {
     /// Ask for `amount` of the payment `id` back on its card, as the refund `refund`. Sent again it is
     /// the same refund. An answer means the request is recorded, not that the card was refunded, and only
     /// a `400` or `409` is a refusal.
-    async fn refund_funding(&self, id: &str, refund: &str, amount: &str) -> Result<(), ApiError>;
+    async fn refund_funding(&self, id: &str, refund: &str, amount: &str) -> Result<String, ApiError>;
 }
 
 fn found<T>(read: Result<T, ApiError>) -> Result<Option<T>, ApiError> {
@@ -9441,12 +9447,12 @@ impl FundingCalls for Caller<'_> {
         Ok(body.items)
     }
 
-    async fn refund_funding(&self, id: &str, refund: &str, amount: &str) -> Result<(), ApiError> {
+    async fn refund_funding(&self, id: &str, refund: &str, amount: &str) -> Result<String, ApiError> {
         let path = format!("{WALLET_FUNDINGS}/{}/refunds", segment(id));
         let body = serde_json::json!({ "refundId": refund, "amount": amount });
         let req = self.request(Method::POST, &path, PAYMENTS).timeout(FUNDING_TIMEOUT).json(&body);
-        let (_, _): (Accepted, _) = self.write(req).await?;
-        Ok(())
+        let (asked, _): (AskedRefund, _) = self.write(req).await?;
+        Ok(asked.refund.status)
     }
 }
 

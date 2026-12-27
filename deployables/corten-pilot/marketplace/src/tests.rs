@@ -25432,6 +25432,11 @@ impl Prepaid {
                 refunds.push(ask(KEPT_REFUND, "1", 400, None, "intent"));
                 vec![lot("1", 1000, "pending")]
             }
+            "funder_resumed" => {
+                refunds.push(ask(KEPT_REFUND, "1", 700, Some("active"), "intent"));
+                vec![lot("1", 1000, "pending"), lot("2", 900, "committed")]
+            }
+            "funder_ended" => vec![lot("1", 1000, "ended")],
             "funder_owes" => {
                 owed = 800;
                 vec![lot("1", 1000, "committed"), lot("2", 1000, "committed")]
@@ -25575,7 +25580,8 @@ fn prepaid_api(stand: &Stand, session: &str, method: &Method, uri: &Uri, body: &
                 platform::money::cents(sent["amount"].as_str().unwrap()).unwrap(),
             );
             let lot = held.lots.iter().find(|lot| lot.id == id).expect("a payment of this account").clone();
-            assert!(cents > 0 && cents <= held.free(&lot), "{id} {cents}");
+            let kept = held.refunds.iter().any(|kept| kept.id == refund && kept.settlement == Some("active"));
+            assert!(cents > 0 && (kept || cents <= held.free(&lot)), "{id} {cents}");
             match lot.answers {
                 "refused" => {
                     return Some((StatusCode::CONFLICT, Json(json!({ "refund": { "status": "refused" } }))).into_response());
@@ -25589,6 +25595,7 @@ fn prepaid_api(stand: &Stand, session: &str, method: &Method, uri: &Uri, body: &
             let (settlement, payments) = match lot.answers {
                 "committed" => ("committed", "committed"),
                 "lost" => ("active", "submitting"),
+                "ended" => ("released", "released"),
                 _ => ("active", "pending"),
             };
             if settlement == "committed" {
@@ -26360,7 +26367,7 @@ async fn withdrawing_asks_for_every_unspent_payment_once_past_the_first_page() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(main_of(&html));
     assert!(shown.contains("You can withdraw $30.00"), "{shown}");
-    assert!(shown.contains("$5.00 of your Prepaid Balance can’t be withdrawn right now."), "the disputed payment: {shown}");
+    assert!(shown.contains("$5.00 of your Prepaid Balance can’t be withdrawn."), "the disputed payment: {shown}");
     assert!(
         shown.contains(
             "Withdraw requests a refund of your unspent Prepaid Balance to the card you used to add it. The processing fee isn’t \
@@ -26380,7 +26387,7 @@ async fn withdrawing_asks_for_every_unspent_payment_once_past_the_first_page() {
     assert!(shown.contains("We requested $30.00 in refunds The list below shows where each one stands."), "{shown}");
     assert!(shown.contains("Refund in progress $10.00") && shown.contains("Refund submitted to your card $20.00"), "{shown}");
     assert!(shown.contains("You have nothing to withdraw right now"), "{shown}");
-    assert!(shown.contains("$15.00 of your Prepaid Balance can’t be withdrawn right now."), "on hold and disputed: {shown}");
+    assert!(shown.contains("$15.00 of your Prepaid Balance can’t be withdrawn."), "on hold and disputed: {shown}");
     assert!(shown.contains("Refunds submitted $20.00 Left $0.00"), "{shown}");
     let asked = asked_refunds(&pilot);
     let amounts: Vec<_> = asked.iter().map(|(payment, _, amount)| (payment.as_str(), amount.as_str())).collect();
@@ -26433,7 +26440,7 @@ async fn a_refund_that_is_refused_or_unanswered_is_never_called_done() {
     let shown = text(main_of(&html));
     assert!(shown.contains("We requested $5.00 in refunds Not every refund was accepted."), "{shown}");
     assert!(shown.contains("Not withdrawn: this money isn’t available to refund right now."), "{shown}");
-    assert!(shown.contains("Not withdrawn: this payment can’t be refunded right now."), "{shown}");
+    assert!(shown.contains("Not withdrawn: this payment can’t be refunded."), "{shown}");
     assert!(shown.contains("You can withdraw $30.00"), "what was refused is still there: {shown}");
 
     // The second got no answer, so the third is not asked for, and the money stays on hold.
@@ -26455,9 +26462,22 @@ async fn a_refund_that_is_refused_or_unanswered_is_never_called_done() {
     assert!(text(&html).contains("We requested $4.00 in refunds") && text(&html).contains("You can withdraw $6.00"), "{html}");
     assert_eq!(asked_refunds(&pilot).last().unwrap(), &("wfp_1".to_owned(), KEPT_REFUND.to_owned(), "4.00".to_owned()));
 
+    // Settlement held that one's money before, so it takes nothing from what the others are asked for.
+    let (_, _, html) = send("funder_resumed", "12.00").await;
+    assert!(text(&html).contains("We requested $16.00 in refunds"), "{html}");
+    let asked = asked_refunds(&pilot);
+    let amounts: Vec<_> =
+        asked[asked.len() - 2..].iter().map(|(payment, _, amount)| (payment.as_str(), amount.as_str())).collect();
+    assert_eq!(amounts, [("wfp_1", "7.00"), ("wfp_2", "9.00")]);
+
+    // One the processor refused at once is recorded, and is not said as if it went well.
+    let warned = |html: &str| html.split("data-withdraw-answer").nth(1).unwrap()[..200].contains(r#"role="alert""#);
+    let (_, _, html) = send("funder_ended", "10.00").await;
+    assert!(warned(&html) && text(&html).contains("$10.00 is back in your Prepaid Balance."), "{html}");
+
     // What the account owes is held back once, from all of them together.
     let (_, _, html) = send("funder_owes", "12.00").await;
-    assert!(text(&html).contains("We requested $12.00 in refunds"), "{html}");
+    assert!(text(&html).contains("We requested $12.00 in refunds") && !warned(&html), "{html}");
     let asked = asked_refunds(&pilot);
     let amounts: Vec<_> =
         asked[asked.len() - 2..].iter().map(|(payment, _, amount)| (payment.as_str(), amount.as_str())).collect();
@@ -26475,7 +26495,7 @@ async fn a_refund_says_its_money_is_back_only_once_settlement_put_it_there() {
         "Checking with the processor. $4.00 is on hold.",
         "Checking with the processor. $6.00 is on hold.",
         "You can withdraw $30.00",
-        "$10.00 of your Prepaid Balance can’t be withdrawn right now.",
+        "$10.00 of your Prepaid Balance can’t be withdrawn.",
     ] {
         assert!(shown.contains(says), "{says}: {shown}");
     }
