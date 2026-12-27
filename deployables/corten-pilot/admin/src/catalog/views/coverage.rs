@@ -10,6 +10,7 @@ use crate::{
     catalog::{
         coverage::{CoverageScreen, InboxScreen, url},
         scope::{ScopeBack, url::Via},
+        scope_proposals::url::Proposed,
         scopes,
     },
     text::{Cat, Pilot},
@@ -43,6 +44,7 @@ pub fn coverage_inbox<'a>(t: Cat, p: Pilot, screen: &'a InboxScreen) -> impl Ren
     html! {
         <ScopePage>
             <InboxHeader t={t} summary={&summary} tone={tone} />
+            <p><a href={Proposed::default()}>{p.proposed_open()}</a></p>
             <Filters t={t} action={&action}>
                 <Pick
                     label={t.inbox_product_domain()}

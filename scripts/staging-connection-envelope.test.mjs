@@ -581,7 +581,7 @@ describe("staging aggregate direct backend envelope", () => {
     const input = inputs();
     // Staging hands the host one long job, and no environment one that waits on another service.
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs/u,
+      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|payment/u,
     );
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(0);
@@ -629,6 +629,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(
       nativeDispatchPassSessions("discovery.google-shopping-maintenance,discovery.google-shopping-diagnostics", true),
     ).toBe(0);
+    // Ordering, control and Payments.
+    expect(nativeDispatchPassSessions("ordering.payment-deadline-sweep", true)).toBe(3);
     expect(() => nativeDispatchPassSessions("sms.notification-dispatcher", true)).toThrow("registered native jobs");
     const base = enforceStagingConnectionEnvelope({ ...input, nativeJobs: "", productionNativeJobs: "" });
     const jobs = "auth.notification-dispatcher,settlement.notification-dispatcher";

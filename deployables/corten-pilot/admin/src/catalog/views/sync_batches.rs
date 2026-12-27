@@ -151,7 +151,7 @@ fn Choice<'a>(label: &'a str, name: FieldName<String>, value: &'a str, options: 
 
 /// Hidden inputs carrying `input`'s selection and budget (and its `intent` and plan, when set).
 #[component(css = SyncBatchPage)]
-fn Carried<'a>(input: &'a BatchInput) -> impl Render {
+pub(super) fn Carried<'a>(input: &'a BatchInput) -> impl Render {
     let f = BatchInput::FIELDS;
     let ids = input.selection_mode == "ids";
     let fields = [

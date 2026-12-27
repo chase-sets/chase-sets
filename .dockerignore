@@ -551,6 +551,9 @@ infrastructure/**/target
 !bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/*.rs
 !bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.toml
 !bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.lock
+!bounded-contexts/ordering/features/orders/api/payment-deadline-runner/**/*.rs
+!bounded-contexts/ordering/features/orders/api/payment-deadline-runner/**/Cargo.toml
+!bounded-contexts/ordering/features/orders/api/payment-deadline-runner/**/Cargo.lock
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/*.rs
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/Cargo.toml
 !bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/Cargo.lock
@@ -584,6 +587,9 @@ infrastructure/**/target
 !bounded-contexts/ordering/support/account-support/account-runner/**/*.rs
 !bounded-contexts/ordering/support/account-support/account-runner/**/Cargo.toml
 !bounded-contexts/ordering/support/account-support/account-runner/**/Cargo.lock
+!bounded-contexts/payments/features/payments/api/payment-reconciliation-runner/**/*.rs
+!bounded-contexts/payments/features/payments/api/payment-reconciliation-runner/**/Cargo.toml
+!bounded-contexts/payments/features/payments/api/payment-reconciliation-runner/**/Cargo.lock
 !bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner/**/*.rs
 !bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner/**/Cargo.toml
 !bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner/**/Cargo.lock
@@ -1008,6 +1014,7 @@ bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/target
 bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
 bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/target
 bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/target
+bounded-contexts/ordering/features/orders/api/payment-deadline-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner/**/target
@@ -1019,6 +1026,7 @@ bounded-contexts/ordering/features/orders/integrations/support-cancellation/supp
 bounded-contexts/ordering/features/orders/read-model/order-page-runner/**/target
 bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner/**/target
 bounded-contexts/ordering/support/account-support/account-runner/**/target
+bounded-contexts/payments/features/payments/api/payment-reconciliation-runner/**/target
 bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner/**/target
 bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner/**/target
 bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-runner/**/target

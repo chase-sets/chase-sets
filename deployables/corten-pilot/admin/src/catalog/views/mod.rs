@@ -43,6 +43,7 @@ mod reference_records;
 mod reference_types;
 mod scope_list;
 mod scope_page;
+mod scope_proposals;
 mod status_pill;
 mod sync_batches;
 mod validation;
@@ -54,7 +55,7 @@ pub use blueprints::{
     blueprint_page, blueprint_rows, blueprint_transitions,
 };
 pub use bulk_dialogs::{Candidates, JobDialog, PreviewDialog, Previewed, job_status};
-pub use bulk_rows::{Bar, BulkRows, SelectAll, SelectRow};
+pub use bulk_rows::{Bar, BulkRows, Create, PickRow, SelectAll, SelectRow};
 pub use categories::{CategoryForms, category_actions, category_list, category_page, category_rows, category_transitions};
 pub use components::{ComponentForms, component_list, component_page, component_rows};
 pub use coverage::{coverage_inbox, coverage_page};
@@ -96,6 +97,7 @@ pub use reference_records::{
 pub use reference_types::{RefTypeForms, ref_type_actions, ref_type_list, ref_type_page, ref_type_rows, ref_type_transitions};
 pub use scope_list::{ScopeRowView, scope_list};
 pub use scope_page::{AliasReviewPart, CoveragePart, InboxHeader, InboxRow, InboxTone, Refused, ScopePage, scope_page};
+pub use scope_proposals::{ProposedSets, proposed_sets};
 pub use status_pill::{StatusPill, Tone, TonePill};
 pub use sync_batches::{SyncBatchPage, sync_batch_page};
 pub use validation::Validation;
@@ -110,6 +112,7 @@ pub const COMPONENTS: &[Component] = &[
     BulkRows,
     ScopeRowView,
     ScopePage,
+    ProposedSets,
     SyncBatchPage,
     ObservationPage,
     IntegrationsPage,
@@ -682,7 +685,7 @@ pub fn dimension_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }
@@ -738,7 +741,7 @@ pub fn field_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }

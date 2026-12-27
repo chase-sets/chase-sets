@@ -23,6 +23,8 @@ import { buildProviderScopeMappingCandidate } from "../../provider-scope-mapping
 import { ProviderAdapterRegistry } from "../../source-observations/api/provider-adapters/registry";
 import { catalogProviderIntegrationProfileVersions } from "../../source-observations/api/provider-integration-profiles";
 import { queryProviderIntegrationOptions } from "../../source-observations/api/providers/provider-option-queries";
+import { ProviderSendStoppedError } from "../../source-observations/api/providers/provider-send-admission";
+import type { TcgdexSetFacts } from "../../source-observations/api/providers/tcgdex-client";
 import { createYgojsonProviderAdapter } from "../../source-observations/api/providers/ygojson/adapter";
 import { createYgoprodeckProviderAdapter } from "../../source-observations/api/providers/ygoprodeck/adapter";
 import { acceptedReferenceRecordIdForProposal } from "./proposal-acceptance";
@@ -109,6 +111,7 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
 
     // One injected crash per queued command type, raised before the command reaches the store.
     const crashes: string[] = [];
+    const tcgdex: { sets: Record<string, TcgdexSetFacts | Error>; asked: string[] } = { sets: {}, asked: [] };
     const crashBefore = (commandType: string) => {
       const index = crashes.indexOf(commandType);
       if (index >= 0) {
@@ -129,6 +132,12 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
       referenceRecordCommandHandler: async (command) => {
         crashBefore(command.command.type);
         return services.referenceData.referenceRecordCommandHandler(command);
+      },
+      readTcgdexSetFacts: async ({ languageCode, setId }) => {
+        tcgdex.asked.push(`${languageCode}/${setId}`);
+        const answer = tcgdex.sets[setId];
+        if (!answer || answer instanceof Error) throw answer ?? new Error("unexpected TCGdex set read");
+        return answer;
       },
     };
     const runtime = createProviderScopeDiscoveryRuntime(deps, ports, yugiohPublisherCadence);
@@ -179,6 +188,7 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
       runtime,
       drain,
       crashes,
+      tcgdex,
       authorScopeRecord,
       async refreshYgoprodeck(next: readonly YgoprodeckSet[]) {
         sets.ygoprodeck = next;
@@ -207,6 +217,7 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
         });
         return { status: response.status, body: (await response.json()) as JsonObject };
       },
+      request: (path: string) => app.request(path),
       async listProposals(): Promise<readonly CanonicalScopeRecordProposalRecord[]> {
         const response = await app.request("/canonical-scope-record-proposals");
         expect(response.status).toBe(200);
@@ -822,6 +833,10 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
     const METAL_RAIDERS = { set_name: "Metal Raiders", set_code: "MRD", num_of_cards: 144, tcg_date: "2002-06-26" };
     const METAL_RAIDERS_EU = { ...METAL_RAIDERS, set_name: "Metal Raiders (Worldwide)", tcg_date: "2002-06-27" };
 
+    const readTcgdexSetFacts = async () => {
+      throw new Error("unexpected TCGdex set read");
+    };
+
     async function proposalIdsByCode(harness: Awaited<ReturnType<typeof buildHarness>>) {
       const proposals = await harness.listProposals();
       return new Map(proposals.map((proposal) => [proposal.officialSetCode, proposal]));
@@ -981,6 +996,7 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
             return result;
           },
           providerScopeMappingCommandHandler: harness.services.providerScopeMappings.commandHandler,
+          readTcgdexSetFacts,
         },
         { items, actor: "user:test", context: TEST_CONTEXT },
       );
@@ -1066,6 +1082,103 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
       ]);
     });
 
+    it("takes a Pokemon set's date and code from TCGdex and refuses one that was never printed or could not be read", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("pokemon");
+      harness.tcgdex.sets = {
+        base2: { seriesId: "base", officialSetCode: "JU", releaseDate: "1999-06-16" },
+        neo1: { seriesId: "neo", officialSetCode: "N1", releaseDate: "2000-12-16" },
+        A1: { seriesId: "tcgp", officialSetCode: "A1", releaseDate: "2024-10-30" },
+        gym1: new ProviderSendStoppedError("authority-unavailable"),
+        ecard1: new Error("TCGdex request failed with 503."),
+      };
+      const ids = new Map<string, string>();
+      for (const [id, name] of [
+        ["base2", "Jungle"],
+        ["neo1", "Neo Genesis"],
+        ["A1", "Genetic Apex"],
+        ["gym1", "Gym Heroes"],
+        ["ecard1", "Expedition Base Set"],
+      ] as const) {
+        ids.set(id, (await proposeTcgdexExpansion({ id, name }, "en", null)).proposalId);
+      }
+      const item = (id: string, facts: JsonObject = {}) => ({ proposalId: ids.get(id)!, ...facts });
+
+      const answer = await harness.createMany([
+        item("base2"),
+        item("neo1", { officialSetCode: "NEO", releaseDate: "2000-12-01" }),
+        item("A1"),
+        item("gym1"),
+        item("ecard1"),
+      ]);
+
+      const refused = (code: string, setId: string) =>
+        expect.objectContaining({
+          outcome: "refused",
+          error: expect.objectContaining({ code, details: { providerKey: "tcgdex", languageCode: "en", setId } }),
+        });
+      expect(answer.body.items).toEqual([
+        expect.objectContaining({ outcome: "created", name: "Jungle" }),
+        expect.objectContaining({ outcome: "created", name: "Neo Genesis" }),
+        refused("scope_record_proposal_never_printed", "A1"),
+        refused("scope_record_proposal_provider_stopped", "gym1"),
+        refused("scope_record_proposal_provider_unavailable", "ecard1"),
+      ]);
+      const attributes = async (id: string) =>
+        (await streamEvents(`catalog.reference-record-${acceptedReferenceRecordIdForProposal(ids.get(id)!)}`))[0]!
+          .payload.attributes;
+      expect(await attributes("base2")).toMatchObject({ "official-set-code": "JU", "release-date": "1999-06-16" });
+      expect(await attributes("neo1")).toMatchObject({ "official-set-code": "NEO", "release-date": "2000-12-01" });
+
+      harness.tcgdex.asked.length = 0;
+      expect((await harness.createMany([item("base2")])).body.counts).toMatchObject({ "already-created": 1 });
+      expect(harness.tcgdex.asked).toEqual([]);
+    });
+
+    it("keeps the code a proposal has when TCGdex names another one", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("pokemon");
+      harness.tcgdex.sets = { PMCG1: { seriesId: "PMCG", officialSetCode: "OTHER", releaseDate: "1996-10-20" } };
+      const { proposalId } = await proposeJapaneseExpansion({ id: "PMCG1", name: "Expansion Pack" });
+
+      const answer = await harness.createMany([{ proposalId }]);
+
+      expect(answer.body.items).toEqual([expect.objectContaining({ outcome: "created", name: "Expansion Pack" })]);
+      const created = await streamEvents(
+        `catalog.reference-record-${acceptedReferenceRecordIdForProposal(proposalId)}`,
+      );
+      expect(created[0]!.payload.attributes).toMatchObject({
+        "official-set-code": "PMCG1",
+        "release-date": "1996-10-20",
+      });
+    });
+
+    it("lists proposals by name, a page at a time, that hold every word searched for", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("yugioh");
+      await harness.refreshYgoprodeck([await ygoprodeckSet(), METAL_RAIDERS]);
+      await proposeTcgdexExpansion({ id: "base2", name: "Jungle 100%" }, "en", "JU");
+      const names = async (query: string) => {
+        const page = (await (await harness.request(`/canonical-scope-record-proposals?${query}`)).json()) as {
+          items: { name: string }[];
+          total: number;
+          count: number;
+        };
+        expect(page.count).toBe(page.items.length);
+        return [page.total, ...page.items.map((proposal) => proposal.name)];
+      };
+      const all = await names("");
+
+      expect(all[0]).toBe(3);
+      expect(all.slice(1, 3)).toEqual(["Jungle 100%", "Metal Raiders"]);
+      expect(await names("limit=1&offset=1")).toEqual([3, "Metal Raiders"]);
+      expect(await names("productDomain=yugioh&scopeKind=set&search=raiders%20metal")).toEqual([1, "Metal Raiders"]);
+      expect(await names("search=mrd")).toEqual([1, "Metal Raiders"]);
+      expect(await names("search=0%25")).toEqual([1, "Jungle 100%"]);
+      expect(await names("search=_")).toEqual([0]);
+      expect(await names("scopeKind=expansion&reviewStatus=accepted")).toEqual([0]);
+    });
+
     it("answers that another creation is running, with nothing changed, and starts nothing past its deadline", async () => {
       const harness = await buildHarness();
       await harness.authorProductLine("yugioh");
@@ -1077,6 +1190,7 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
         {
           referenceRecordCommandHandler: harness.services.referenceData.referenceRecordCommandHandler,
           providerScopeMappingCommandHandler: harness.services.providerScopeMappings.commandHandler,
+          readTcgdexSetFacts,
         },
         {
           items: [{ proposalId, officialSetCode: null, releaseDate: null }],
@@ -1121,24 +1235,32 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
     });
   });
 
-  async function proposeJapaneseExpansion(recorded: { id: string; name: string }) {
+  function proposeJapaneseExpansion(recorded: { id: string; name: string }) {
     // Japanese discovery is #10061; until then a `ja` proposal carries the
     // recorded TCGdex id as its code, the shape that slice will emit.
+    return proposeTcgdexExpansion(recorded, "ja", recorded.id);
+  }
+
+  async function proposeTcgdexExpansion(
+    recorded: { id: string; name: string },
+    languageCode: string,
+    officialSetCode: string | null,
+  ) {
     return proposeCanonicalScopeRecord(pool, {
       productDomain: "pokemon",
       scopeKind: "expansion",
       name: recorded.name,
-      officialSetCode: recorded.id,
+      officialSetCode,
       releaseDate: null,
-      languageEditions: ["ja"],
+      languageEditions: [languageCode],
       parentExternalIds: [],
       evidence: {
-        [`observation:tcgdex-ja-${recorded.id}`]: {
+        [`observation:tcgdex-${languageCode}-${recorded.id}`]: {
           providerKey: "tcgdex",
           unitKey: TCGDEX_UNIT,
           externalId: recorded.id,
           label: recorded.name,
-          languageCode: "ja",
+          languageCode,
           parents: [],
           profileKey: "pokemon-tcg",
           scanId: "recorded-fixture",

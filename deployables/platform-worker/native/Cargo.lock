@@ -2516,6 +2516,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-payment-deadline-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-ordering-support-cancellation-runner",
+ "chase-sets-payments-payment-outcome-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-stripe",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-ordering-postage-policy-runner"
 version = "0.1.0"
 dependencies = [
@@ -2609,6 +2620,16 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-payments-payment-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-stripe",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -2897,6 +2918,7 @@ dependencies = [
  "chase-sets-ordering-order-email-runner",
  "chase-sets-ordering-order-outcome-runner",
  "chase-sets-ordering-order-page-runner",
+ "chase-sets-ordering-payment-deadline-runner",
  "chase-sets-ordering-postage-policy-runner",
  "chase-sets-ordering-review-opportunity-runner",
  "chase-sets-ordering-support-cancellation-runner",

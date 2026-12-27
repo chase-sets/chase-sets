@@ -82,6 +82,7 @@ const PUBLICATION = "marketplace.review-opportunity-publication";
 const BACKFILL = "marketplace.review-opportunity-backfill";
 const DIGEST = "customer-feedback.attention-digest";
 const LIABILITY = "settlement.liability-reconciliation";
+const DEADLINES = "ordering.payment-deadline-sweep";
 const DISPATCHER = "settlement.notification-dispatcher";
 const REMATCH = "inventory.channel-sku-rematch";
 const IMPORTS = "job:inventory.import-batch-jobs.lane-1";
@@ -341,6 +342,7 @@ describe("native scheduled jobs", () => {
       sellerFundsReleaseIntervalMs: null,
       settlementAccountLinkageCloserIntervalMs: null,
       liabilityReconciliationIntervalMs: null,
+      paymentDeadlineSweepIntervalMs: null,
       marketRollupsCloserIntervalMs: null,
       customerFeedbackAttentionDigestIntervalMs: 900_000,
       customerFeedbackAttentionTeamRecipientUserIds: ["usr_a", "usr_b"],
@@ -416,11 +418,12 @@ describe("native scheduled jobs", () => {
   });
 
   it("gives the host the Stripe account with a job that asks Stripe, and never without one", () => {
+    const bound = { ...urls, marketplace, settlement, payments: url("payments"), ordering: url("ordering") };
     const environment = (name: NativeJobName, stripe?: NativeStripeAccount) => {
       const listed = [{ name, intervalMs: 60_000 }];
       return categoryHostEnvironment(
         "/tmp/x/host.sock",
-        categoryHostTargets({ ...urls, marketplace, settlement }, false, [], {}, listed),
+        categoryHostTargets(bound, false, [], {}, listed),
         {},
         undefined,
         undefined,
@@ -435,15 +438,17 @@ describe("native scheduled jobs", () => {
     const given = (env: Record<string, string>) =>
       Object.fromEntries(Object.entries(env).filter(([name]) => name.includes("STRIPE")));
     const secretKey = "sk_test_fixture";
-    expect(given(environment(LIABILITY, { secretKey }))).toEqual({ NATIVE_STRIPE_SECRET_KEY: secretKey });
     const apiBaseUrl = "http://localhost:4010";
-    expect(given(environment(LIABILITY, { secretKey, apiBaseUrl }))).toEqual({
-      NATIVE_STRIPE_SECRET_KEY: secretKey,
-      NATIVE_STRIPE_API_BASE_URL: apiBaseUrl,
-    });
+    for (const name of [LIABILITY, DEADLINES] as const) {
+      expect(given(environment(name, { secretKey }))).toEqual({ NATIVE_STRIPE_SECRET_KEY: secretKey });
+      expect(given(environment(name, { secretKey, apiBaseUrl }))).toEqual({
+        NATIVE_STRIPE_SECRET_KEY: secretKey,
+        NATIVE_STRIPE_API_BASE_URL: apiBaseUrl,
+      });
+      expect(() => environment(name)).toThrow("refused");
+      expect(() => environment(name, { secretKey: "" })).toThrow("refused");
+    }
     expect(given(environment(RESTORES, { secretKey, apiBaseUrl }))).toEqual({});
-    expect(() => environment(LIABILITY)).toThrow("refused");
-    expect(() => environment(LIABILITY, { secretKey: "" })).toThrow("refused");
     // The names the host reads them by.
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     expect(registry).toContain('pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";');
@@ -1081,6 +1086,8 @@ describe("native scheduled jobs", () => {
   it("runs exactly the jobs that are long or wait on another server beside the host's other passes", () => {
     const apart = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobRunsApart);
     expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
+      // Up to 100 overdue orders a pass, each of which waits on Stripe.
+      DEADLINES,
       // Pricing's, each of which can go through every product.
       "pricing.market-rollups-closer",
       "pricing.repricing-drift-sweep",
@@ -2204,7 +2211,7 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain("...(nativeJobs.length>0?{jobs:nativeJobs}:{}),");
     expect(flat).toContain("control:pools.control,pools,logger,");
     expect(flat).toContain(
-      '...(config.moneyMovement.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
+      '...(config.moneyMovement.kind==="stripe"&&config.paymentProcessor.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
     );
     expect(flat).toContain('...(config.postage.kind==="easypost"?{easyPost:{apiKey:config.postage.apiKey,');
     // What Discovery's jobs need is given only where this worker would schedule them.

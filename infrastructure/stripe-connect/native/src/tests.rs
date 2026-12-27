@@ -1,32 +1,83 @@
 use super::*;
+use crate::payments::*;
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
 
-/// Answers one call with `reply` and returns what the call sent.
-async fn asked(reply: &str) -> (Result<i64, Error>, String) {
+mod standing;
+
+/// Answers each call with the next of `replies`, and returns what `ask` made of them
+/// and what each call sent. Every reply must be asked for.
+async fn asking<T>(replies: &[String], ask: impl AsyncFnOnce(&Stripe) -> T) -> (T, Vec<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let stripe = Stripe::new("fixture-key", Some(&base)).unwrap();
     let serve = async {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") {
-            assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+        let mut requests = Vec::new();
+        for reply in replies {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !whole(&request) {
+                assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+            }
+            // The client hangs up on a reply it refuses to read to its end.
+            let _ = stream.write_all(reply.as_bytes()).await;
+            let _ = stream.shutdown().await;
+            requests.push(String::from_utf8(request).unwrap());
         }
-        // The client hangs up on a reply it refuses to read to its end.
-        let _ = stream.write_all(reply.as_bytes()).await;
-        let _ = stream.shutdown().await;
-        String::from_utf8(request).unwrap()
+        requests
     };
-    tokio::join!(stripe.available_balance("usd"), serve)
+    tokio::join!(ask(&stripe), serve)
+}
+
+/// Whether a request's headers, and the body whose length they give, have come.
+fn whole(request: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(request).to_ascii_lowercase();
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let length = head
+        .split_once("\r\ncontent-length: ")
+        .map_or("0", |(_, rest)| rest.split("\r\n").next().unwrap());
+    body.len() == length.parse::<usize>().unwrap()
+}
+
+/// Answers one request for the balance with `reply` and returns what it sent.
+async fn asked(reply: &str) -> (Result<i64, Error>, String) {
+    let balance = async |stripe: &Stripe| stripe.available_balance("usd").await;
+    let (balance, mut requests) = asking(&[reply.to_owned()], balance).await;
+    (balance, requests.remove(0))
 }
 
 fn reply(status: &str, body: &str) -> String {
     let length = body.len();
     format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
+}
+
+fn ok(body: Value) -> String {
+    reply("200 OK", &body.to_string())
+}
+
+/// A request's first line, its idempotency key and its body. Every payment request
+/// carries the version, the key and the content type the incumbent gives it.
+fn parts(request: &str) -> (&str, Option<&str>, &str) {
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    let mut lines = head.split("\r\n");
+    let first = lines.next().unwrap().strip_suffix(" HTTP/1.1").unwrap();
+    let headers: Vec<_> = lines.map(|line| line.split_once(": ").unwrap()).collect();
+    let header = |name: &str| {
+        let mut named = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case(name));
+        let value = named.next().map(|(_, value)| *value);
+        assert_eq!(named.next(), None, "{name}");
+        value
+    };
+    assert_eq!(header("Authorization"), Some("Basic Zml4dHVyZS1rZXk6"));
+    assert_eq!(header("Stripe-Version"), Some(VERSION));
+    let form = Some("application/x-www-form-urlencoded");
+    assert_eq!(header("Content-Type"), form);
+    (first, header("Idempotency-Key"), body)
 }
 
 #[tokio::test]
@@ -129,4 +180,139 @@ fn the_api_version_is_the_incumbent_s() {
     let gateway = include_str!("../../index.ts");
     assert!(gateway.contains(&format!("|| \"{LIVE}\"")));
     assert!(gateway.contains("stripeRequest<StripeBalanceResponse>(\"/v1/balance\", {"));
+}
+
+fn intent(more: Value) -> Value {
+    let mut intent = json!({
+        "id": "pi_1",
+        "object": "payment_intent",
+        "status": "succeeded",
+        "amount": 2640,
+        "amount_received": 2640,
+        "currency": "usd",
+        "last_payment_error": null,
+        "metadata": { "payment_id": "pay_1" },
+    });
+    let more = more.as_object().unwrap().clone();
+    intent.as_object_mut().unwrap().extend(more);
+    intent
+}
+
+#[tokio::test]
+async fn a_payment_is_asked_for_and_read_as_the_incumbent_does() {
+    let declined = json!({ "code": "card_declined" });
+    for (more, outcome, amount) in [
+        (json!({}), Outcome::Captured, Some(2640)),
+        // What was collected, not what was asked for.
+        (json!({ "amount_received": 1 }), Outcome::Captured, Some(1)),
+        (json!({ "amount_received": null }), Outcome::Captured, None),
+        (
+            json!({ "status": "requires_capture" }),
+            Outcome::Authorized,
+            Some(2640),
+        ),
+        (
+            json!({ "status": "canceled" }),
+            Outcome::Cancelled,
+            Some(2640),
+        ),
+        (
+            json!({ "status": "processing" }),
+            Outcome::Pending,
+            Some(2640),
+        ),
+        (
+            json!({ "status": "requires_action" }),
+            Outcome::Pending,
+            Some(2640),
+        ),
+        (
+            json!({ "status": "requires_confirmation" }),
+            Outcome::Pending,
+            Some(2640),
+        ),
+        (
+            json!({ "status": "requires_payment_method" }),
+            Outcome::Pending,
+            Some(2640),
+        ),
+        (
+            json!({ "status": "requires_payment_method", "last_payment_error": declined }),
+            Outcome::Failed,
+            Some(2640),
+        ),
+        (
+            json!({ "status": "repainted" }),
+            Outcome::Unknown,
+            Some(2640),
+        ),
+        (json!({ "status": null }), Outcome::Unknown, Some(2640)),
+    ] {
+        let replies = [ok(intent(more.clone()))];
+        let (payment, requests) =
+            asking(&replies, async |s: &Stripe| s.standing("pi_1").await).await;
+        let word = |status: &Value| status.as_str().unwrap_or("unknown").to_owned();
+        let expected = Payment {
+            kind: Kind::Intent,
+            reference: "pi_1".into(),
+            outcome,
+            status: more.get("status").map_or("succeeded".into(), word),
+            payment_id: Some("pay_1".into()),
+            amount,
+            currency: Some("usd".into()),
+            failure_code: more["last_payment_error"]["code"]
+                .as_str()
+                .map(str::to_owned),
+            failure_message: None,
+            liability: None,
+            returned: None,
+        };
+        assert_eq!(payment, Ok(Some(expected)), "{more}");
+        assert_eq!(
+            parts(&requests[0]),
+            ("GET /v1/payment_intents/pi_1", None, "")
+        );
+    }
+    for (body, read) in [
+        (intent(json!({ "id": "ch_1" })), Ok(None)),
+        (intent(json!({ "object": "charge" })), Ok(None)),
+        (json!({}), Ok(None)),
+        (json!(null), Err(Error::Unreadable)),
+        (intent(json!({ "status": 4 })), Err(Error::Unreadable)),
+    ] {
+        let ask = async |s: &Stripe| s.standing("pi_1").await;
+        assert_eq!(asking(&[ok(body.clone())], ask).await.0, read, "{body}");
+    }
+    let missing = [reply(
+        "404 Not Found",
+        r#"{"error":{"message":"No such payment_intent"}}"#,
+    )];
+    let (payment, _) = asking(&missing, async |s: &Stripe| s.standing("pi_1").await).await;
+    assert_eq!(payment, Err(Error::Refused(404)));
+}
+
+#[tokio::test]
+async fn a_reference_is_one_part_of_the_address() {
+    let ask = async |s: &Stripe| s.standing("pi_1/cancel?a=b#c").await;
+    let (_, requests) = asking(&[ok(intent(json!({})))], ask).await;
+    let (first, ..) = parts(&requests[0]);
+    assert_eq!(first, "GET /v1/payment_intents/pi_1%2Fcancel%3Fa=b%23c");
+    for nothing in ["", ".", ".."] {
+        let ask = async |s: &Stripe| s.standing(nothing).await;
+        assert_eq!(asking(&[], ask).await.0, Err(Error::Unreadable));
+    }
+}
+
+#[test]
+fn the_payment_requests_are_the_incumbent_s() {
+    let gateway = include_str!("../../../stripe-payments/index.ts").replace("\r\n", "\n");
+    for text in [
+        "headers.set(\"Content-Type\", \"application/x-www-form-urlencoded\");",
+        "`/v1/payment_intents/${encodeURIComponent(reference)}`,\n        { method: \"GET\" },",
+        "? `/v1/checkout/sessions/${encodeURIComponent(reference)}/expire`\n          : null",
+        "? `/v1/payment_intents/${encodeURIComponent(reference)}/cancel`\n          : null;",
+        "await stripeRequest(path, { method: \"POST\" });",
+    ] {
+        assert!(gateway.contains(text), "{text}");
+    }
 }

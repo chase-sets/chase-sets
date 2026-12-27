@@ -156,6 +156,45 @@ export async function fetchTcgdexExpansionOptions(input: {
   return sets.map((item) => toExpansionOption(item, null));
 }
 
+/** What TCGdex says about one set, for a Scope Record created from it. */
+export type TcgdexSetFacts = Readonly<{
+  seriesId: string | null;
+  officialSetCode: string | null;
+  releaseDate: string | null;
+}>;
+
+const SET_FACTS_TIMEOUT_MS = 8_000;
+
+/** Its set list carries neither a code nor a release date, so both come from the set itself. */
+export async function fetchTcgdexSetFacts(input: {
+  profile: CatalogProviderIntegrationProfile;
+  languageCode: string;
+  setId: string;
+  fetch?: typeof globalThis.fetch;
+}): Promise<TcgdexSetFacts> {
+  const connector = requireTcgdexConnector(input.profile);
+  const url = tcgdexUrl(connector, connector.endpoints.expansionDetail, {
+    language: normalizeKey(input.languageCode || "en"),
+    expansionId: input.setId.trim(),
+  });
+  const response = await sendCatalogProviderRequest("tcgdex", input.fetch ?? globalThis.fetch, url, {
+    signal: AbortSignal.timeout(SET_FACTS_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`TCGdex request failed with ${response.status} for ${url}.`);
+  }
+  const set = (await response.json()) as Partial<TcgdexSet>;
+  if (set.id?.toLowerCase() !== input.setId.trim().toLowerCase()) {
+    throw new Error(`TCGdex answered with another set for ${url}.`);
+  }
+  const releaseDate = set.releaseDate?.trim() ?? "";
+  return {
+    seriesId: set.serie?.id ?? null,
+    officialSetCode: expansionAbbreviation(set)?.trim() || null,
+    releaseDate: /^\d{4}-\d{2}-\d{2}$/.test(releaseDate) ? releaseDate : null,
+  };
+}
+
 export async function fetchTcgdexSetObservationPayloads(input: {
   profile: CatalogProviderIntegrationProfile;
   languageCode: string;
@@ -476,7 +515,7 @@ function releaseYearFromDate(value: string | undefined): number | null {
   return Number.isFinite(year) ? year : null;
 }
 
-function expansionAbbreviation(set: TcgdexSet): string | null {
+function expansionAbbreviation(set: Pick<TcgdexSet, "abbreviation" | "tcgOnline">): string | null {
   return set.abbreviation?.official ?? set.tcgOnline ?? null;
 }
 

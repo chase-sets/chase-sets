@@ -1,0 +1,13 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/api/payment-reconciliation-runner",
+  "holds": "The payment reconciliation runner holds the statements that read an order's payments for Ordering's deadline job and that free or hold again the orders of a payment that ended or was collected after all, appends what Stripe says of a payment to Payments' streams, and has Stripe end one that nobody has completed.",
+  "manifest": "b00b86e09d69ae304f0352683dc32fb6d547cb0a6d19343e2db6d45df545a829",
+  "consumers": {
+    "src/lib.rs": "beab394464954cca0a5d034143e9bf6227e5b09f3b820d3f16d0c4135570a7d8",
+    "src/postgres.rs": "fc1d9f823c17c740cadb7dc8994d7dc7e24bc2a1d1c01c57191011fa6b06e834",
+    "src/postgres/deadline.rs": "f9b52297ccb0460f5ae8c2a3e9115272b5778c8b2bd275edba530ef6d9c64432",
+    "src/postgres/payments.rs": "c61a2075e206bcf5dc85b851cf0423b7964553b500f1a9031cb19786e67dbc8e",
+    "src/reason.rs": "432907778fc2c2006d87be927fe1c47bb7196ab3845acf9ece4683323c2b9e68",
+    "src/tests.rs": "2633042bbd888e4d3a1b73bad7c96878661eea7fb5410b9c7da6c90e6fcbdc3d"
+  }
+}

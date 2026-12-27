@@ -47,6 +47,7 @@ import {
 } from "./promotion/catalog-merge-candidate-promotion-planner";
 import {
   type TcgdexExpansionOption,
+  type TcgdexSetFacts,
   type TcgdexLanguageOption,
   type TcgdexSeriesOption,
 } from "./providers/tcgdex-client";
@@ -875,6 +876,7 @@ export type ProviderOptionQueryServices = Readonly<{
     languageCode: string;
     seriesId?: string | null;
   }) => Promise<readonly TcgdexExpansionOption[]>;
+  readTcgdexSetFacts: (input: { languageCode: string; setId: string }) => Promise<TcgdexSetFacts>;
   queryIntegrationOptions: (input: {
     providerKey: string;
     profileKey?: string | null;

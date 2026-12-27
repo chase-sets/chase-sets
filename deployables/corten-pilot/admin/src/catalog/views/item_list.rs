@@ -335,7 +335,7 @@ pub fn item_rows<'a>(
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &operations };
             let fields = html! { <ItemBulkFields t={t} /> };
             let more = html! { <DraftsButton t={t} action={&drafts} /> };
-            <BulkRows t={t} p={p} bar={bar} fields={fields} more={more}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={fields} more={more}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }

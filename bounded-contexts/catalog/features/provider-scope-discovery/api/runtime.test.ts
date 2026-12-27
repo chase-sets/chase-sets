@@ -181,6 +181,9 @@ function scheduledHarness(input: {
     referenceRecordCommandHandler: async () => {
       throw new Error("unexpected Reference Record command");
     },
+    readTcgdexSetFacts: async () => {
+      throw new Error("unexpected TCGdex set read");
+    },
   });
   return { runtime, requests, completionWrites, claims: () => claims };
 }
@@ -234,6 +237,9 @@ function stalledMtgjsonHarness(input: { cachedOptions: readonly CatalogProviderI
     },
     referenceRecordCommandHandler: async () => {
       throw new Error("unexpected Reference Record command");
+    },
+    readTcgdexSetFacts: async () => {
+      throw new Error("unexpected TCGdex set read");
     },
   });
 

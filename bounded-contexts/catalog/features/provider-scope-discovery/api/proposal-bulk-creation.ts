@@ -9,7 +9,7 @@ import {
 } from "../../provider-scope-mapping/domain/domain";
 import { isProviderScopeMappingAccepted } from "../../provider-scope-mapping/domain/mapping";
 import { listOtherScopesMappedToProviderSet } from "../../provider-scope-mapping/read-model/queries";
-import { listScopeRecordProposalNames } from "../read-model/proposal-queries";
+import { listScopeRecordProposalsById } from "../read-model/proposal-queries";
 import {
   acceptCanonicalScopeRecordProposal,
   isConcurrencyConflict,
@@ -21,10 +21,16 @@ import {
   type CanonicalScopeRecordProposalAcceptRefusal,
   type UnprojectedScope,
 } from "./proposal-acceptance";
+import { readProposalSetFacts, type TcgdexSetFactsReader } from "./proposal-set-facts";
+
+export type ScopeCreationPorts = CanonicalScopeRecordProposalAcceptancePorts &
+  Readonly<{ readTcgdexSetFacts: TcgdexSetFactsReader }>;
 
 export const MAX_SCOPES_PER_CREATION = 50;
 /** No further set starts after this, so the answer arrives before a proxy gives up on the request. */
 const SCOPE_CREATION_DEADLINE_MS = 25_000;
+/** No further provider read starts after this, so the sets already read are still created. */
+const PROVIDER_READS_DEADLINE_MS = 10_000;
 
 export type ScopeCreationItem = Readonly<{
   proposalId: string;
@@ -87,36 +93,57 @@ export function withScopeCreationLease<T>(db: PgQueryable, work: (lease: RowLeas
 
 /**
  * Creates a Scope Record from each proposal in turn and accepts the mappings
- * that proposal observed itself. One refusal does not stop the others. Work
+ * that proposal observed itself. A date or code the request gives fills what the
+ * proposal lacks; TCGdex is asked for the rest. One refusal does not stop the others. Work
  * that stops early is named in the answer, and sending the same proposals again
  * finishes it without repeating what was done.
  */
 export async function createScopesFromProposals(
   deps: Pick<CatalogRuntimeDeps, "db" | "eventStore">,
-  ports: CanonicalScopeRecordProposalAcceptancePorts,
+  ports: ScopeCreationPorts,
   input: Readonly<{ items: readonly ScopeCreationItem[]; actor: string; context: EventStoreContext }>,
   options: Readonly<{ deadlineMs?: number }> = {},
 ): Promise<readonly ScopeCreationOutcome[]> {
+  const startedAt = performance.now();
+  const deadline = startedAt + (options.deadlineMs ?? SCOPE_CREATION_DEADLINE_MS);
+  const proposals = await listScopeRecordProposalsById(
+    deps.db,
+    input.items.map((item) => item.proposalId),
+  );
+  const proposalsById = new Map(proposals.map((proposal) => [proposal.proposalId, proposal]));
+  // Read before the lease, so a slow provider keeps nobody else from creating.
+  const { asked, facts } = await readProposalSetFacts(
+    ports.readTcgdexSetFacts,
+    proposals,
+    () => performance.now() >= Math.min(deadline, startedAt + PROVIDER_READS_DEADLINE_MS),
+  );
   return withScopeCreationLease(deps.db, async (lease) => {
-    const deadline = performance.now() + (options.deadlineMs ?? SCOPE_CREATION_DEADLINE_MS);
-    const names = await listScopeRecordProposalNames(
-      deps.db,
-      input.items.map((item) => item.proposalId),
-    );
     const knownScopes = new Map<string, UnprojectedScope | null>();
     const outcomes: ScopeCreationOutcome[] = [];
     let stopped = false;
     for (const item of input.items) {
-      const identity = { proposalId: item.proposalId, name: names.get(item.proposalId) ?? null };
+      const proposal = proposalsById.get(item.proposalId);
+      const identity = { proposalId: item.proposalId, name: proposal?.name ?? null };
+      const setFacts = facts.get(item.proposalId);
       stopped ||= performance.now() >= deadline || leaseLost(lease);
-      if (stopped) {
+      if (stopped || (!setFacts && asked.has(item.proposalId))) {
         outcomes.push({ ...identity, outcome: "not-started" });
         continue;
       }
+      if (setFacts && !setFacts.ok) {
+        outcomes.push({ ...identity, outcome: "refused", refusal: setFacts.refusal });
+        continue;
+      }
+      const filled = {
+        ...item,
+        officialSetCode:
+          item.officialSetCode ?? (proposal?.officialSetCode ? null : (setFacts?.officialSetCode ?? null)),
+        releaseDate: item.releaseDate ?? (proposal?.releaseDate ? null : (setFacts?.releaseDate ?? null)),
+      };
       try {
         outcomes.push({
           ...identity,
-          ...(await createOneAgainOnConflict(deps, ports, input, item, { knownScopes, lease })),
+          ...(await createOneAgainOnConflict(deps, ports, input, filled, { knownScopes, lease })),
         });
       } catch (error) {
         stopped = true;

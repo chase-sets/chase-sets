@@ -63,8 +63,8 @@ export function createProviderScopeDiscoveryMcpHandlers(
   };
   const listProposals: McpToolHandler = async ({ actor, arguments: args }) => {
     operator(actor, "catalog.view");
-    const items = await services.listCanonicalScopeRecordProposals(scopeRecordProposalListParams(args));
-    return { items, total: items.length, count: items.length };
+    const page = await services.listCanonicalScopeRecordProposals(scopeRecordProposalListParams(args));
+    return { ...page, count: page.items.length };
   };
   const createScopes: McpToolHandler = async ({ actor, arguments: args }) => {
     const scoped = operator(actor, "catalog.manage");

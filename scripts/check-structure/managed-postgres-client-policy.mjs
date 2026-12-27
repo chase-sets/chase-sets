@@ -350,7 +350,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "f3f95fcdd52c6876bc7755a2cd15d7a83a113b5ec27428fecf2ae76905e1fff0",
+  manifest: "102e45d79c39a86f90303d95b699281f92bb369dd1eb46707b70a46fdc3da32c",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "9f2f5b5403b6b85c1603ea96175bc6901f892944ca75a4bbb458efc195c69461",
@@ -359,7 +359,7 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "7fe2f1b4f9cced2ae30879ef212a41ba5d35279d37b994c568a8b1bcec526eeb",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "fc67e07e05fa91d2e83cc6a1205238db428b56407701d53a21661c43d0616074",
+    "src/projections/jobs.rs": "48fc8b4332c7b68ab126f36a0fe39374733ff94b00c7e0450ea81d062f59f293",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
     // Runs the retention job against the parity test's databases.
@@ -377,7 +377,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "6b56c65a03567f5b378d4d22001aaf2cc5bfcb095fb4f69e593dd1a6c044d261",
+    "src/projections/tests.rs": "05d6d644affd0af5c03a3e55f96126a823d8f7566729cf6b501c8e94c6ed5714",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "8f212a5f36a30175a4731c0b043cd0cf5a66bb53b61a6e805c31d25f94a5dc1d",
   },
