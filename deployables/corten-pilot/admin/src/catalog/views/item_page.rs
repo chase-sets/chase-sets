@@ -1043,7 +1043,13 @@ fn References<'a>(
     } else {
         vec![t.item_provider(), t.item_external_key(), ""]
     };
-    let unlink = if product { at::ProductRefUnlink { id }.href() } else { at::CatalogRefUnlink { id }.href() };
+    let (unlink, release) = if product {
+        (at::ProductRefUnlink { id }.href(), at::ProductRefRelease { id }.href())
+    } else {
+        (at::CatalogRefUnlink { id }.href(), at::CatalogRefRelease { id }.href())
+    };
+    let [unlink_row, release_row] =
+        if product { ["product-ref", "product-ref-release"] } else { ["catalog-ref", "catalog-ref-release"] };
     let f = ReferenceInput::FIELDS;
     html! {
         <ItemPage title={title}>
@@ -1054,6 +1060,9 @@ fn References<'a>(
                 <p class={Muted}>{none}</p>
             } else {
                 <Fold title={&p.catalog_references(refs.len()).to_string()} note={None} open={open}>
+                    if editable {
+                        <p class={Muted}>{p.item_reference_release_hint()}</p>
+                    }
                     <Table label={title} head={&head} all={None} layout={TableLayout::Stack}>
                         for r in refs {
                             <tr>
@@ -1078,15 +1087,24 @@ fn References<'a>(
                                 <td>
                                     if editable {
                                         let key = format!("{}\u{0}{}", r.provider_key, r.external_key);
-                                        let form = ids::row(if product { "product-ref" } else { "catalog-ref" }, &key);
+                                        let (unlink_form, release_form) = (ids::row(unlink_row, &key), ids::row(release_row, &key));
                                         let hidden = [(f.provider_key.untyped(), r.provider_key.as_str()), (f.external_key.untyped(), r.external_key.as_str())];
-                                        <RowForm
-                                            id={&form}
-                                            action={&unlink}
-                                            label={t.item_unlink()}
-                                            hidden={&hidden}
-                                            refused={refused}
-                                        />
+                                        <div class={Buttons}>
+                                            <RowForm
+                                                id={&unlink_form}
+                                                action={&unlink}
+                                                label={t.item_unlink()}
+                                                hidden={&hidden}
+                                                refused={refused}
+                                            />
+                                            <RowForm
+                                                id={&release_form}
+                                                action={&release}
+                                                label={p.item_reference_release()}
+                                                hidden={&hidden}
+                                                refused={refused}
+                                            />
+                                        </div>
                                     }
                                 </td>
                             </tr>
