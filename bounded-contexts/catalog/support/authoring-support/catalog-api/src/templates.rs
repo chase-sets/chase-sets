@@ -22,6 +22,7 @@ pub const NOT_FOUND: &str = "Display Template not found.";
 
 pub static TABLE: Table = Table {
     name: "catalog_display_templates",
+    detail: None,
     id: "display_template_id",
     plural: "Display Templates",
     begin: ("publish", "published"),
@@ -118,7 +119,7 @@ impl Kind for Template {
     }
 
     /// `normalizeConfiguration`
-    fn payload(self) -> Result<Value, Refused> {
+    fn payload(self, _: Option<&Written<Self>>) -> Result<Value, Refused> {
         let title = js::trim(&self.title);
         must(
             !title.is_empty(),

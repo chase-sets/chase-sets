@@ -17,6 +17,8 @@ type More = fn(&mut Filter, &dyn Fn(&str) -> Option<String>);
 #[derive(Debug)]
 pub struct Table {
     pub name: &'static str,
+    /// Where one record is looked up, when that is another table.
+    pub detail: Option<&'static str>,
     pub id: &'static str,
     /// What a caller is told these are.
     pub plural: &'static str,
@@ -46,6 +48,10 @@ impl Filter {
         self.conditions.push(condition(self.values.len()));
     }
 
+    pub fn when(&mut self, condition: impl Into<String>) {
+        self.conditions.push(condition.into());
+    }
+
     /// Only records whose `column` of JSON has all that `part` has.
     pub fn holding(&mut self, column: &str, part: &Value) {
         self.with(part.to_string(), |at| {
@@ -63,6 +69,16 @@ impl Filter {
     fn binds(&self) -> Vec<Bind<'_>> {
         self.values.iter().map(|value| Bind::Text(value)).collect()
     }
+}
+
+/// Only records whose list in `column` has something in it, or only those whose list has nothing.
+pub fn has(filter: &mut Filter, asked: Option<String>, column: &str) {
+    let than = match asked.as_deref() {
+        Some("true") => "> 0",
+        Some("false") => "= 0",
+        _ => return,
+    };
+    filter.when(format!("jsonb_array_length({column}) {than}"));
 }
 
 /// A page's number: what is no number, 0 or endless is as if nobody had named one.
@@ -117,7 +133,7 @@ impl Table {
         binds.push(Bind::Whole(held(query.decoded("offset"), 0, 0, 10_000)));
         let list = format!(
             "{}{only} ORDER BY {} LIMIT ${} OFFSET ${}",
-            self.select(),
+            select(self.name),
             self.order,
             at + 1,
             at + 2
@@ -146,22 +162,22 @@ impl Table {
     }
 
     pub async fn row(&self, db: &Pool, id: &str) -> Result<Option<Row>, Failed> {
-        let sql = format!("{} WHERE {} = $1", self.select(), self.id);
+        let table = self.detail.unwrap_or(self.name);
+        let sql = format!("{} WHERE {} = $1", select(table), self.id);
         Ok(rows::all(db, &sql, &[Bind::Text(id)]).await?.pop())
     }
 
     pub async fn rows(&self, db: &Pool, ids: &[&str]) -> Result<Vec<Row>, Failed> {
-        let sql = format!("{} WHERE {} = ANY($1::text[])", self.select(), self.id);
+        let sql = format!("{} WHERE {} = ANY($1::text[])", select(self.name), self.id);
         rows::all(db, &sql, &[Bind::Texts(ids)]).await
     }
+}
 
-    /// The text of `updated_at` takes the place of the column's own.
-    fn select(&self) -> String {
-        format!(
-            r#"SELECT *, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at FROM {}"#,
-            self.name
-        )
-    }
+/// The text of `updated_at` takes the place of the column's own.
+fn select(table: &str) -> String {
+    format!(
+        r#"SELECT *, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at FROM {table}"#
+    )
 }
 
 /// `escapeLikePattern`
@@ -179,7 +195,7 @@ pub fn escaped(search: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{dimensions, fields, references, templates};
+    use crate::{blueprints, categories, components, dimensions, fields, references, templates};
 
     fn filter(table: &Table, query: &str) -> (String, Vec<String>) {
         let query = Query::parse(Some(query));
@@ -232,6 +248,57 @@ mod tests {
             r" WHERE target_kind = $1 AND (name ILIKE $2 ESCAPE '\' OR key ILIKE $2 ESCAPE '\' OR title_template ILIKE $2 ESCAPE '\' OR subtitle_template ILIKE $2 ESCAPE '\')"
         );
         assert_eq!(values, ["global", "%a%"]);
+    }
+
+    #[test]
+    fn a_list_is_held_to_records_that_have_rules_or_have_none() {
+        let sql = |table, query| filter(table, query).0;
+        assert_eq!(
+            sql(
+                &components::TABLE,
+                "hasDimensionRules=false&hasFieldRules=true&hasComponents=true"
+            ),
+            " WHERE jsonb_array_length(field_rules) > 0 AND jsonb_array_length(dimension_rules) = 0"
+        );
+        assert_eq!(
+            filter(
+                &blueprints::TABLE,
+                "hasComponents=true&hasFieldRules=yes&status=draft"
+            ),
+            (
+                " WHERE jsonb_array_length(component_ids) > 0 AND status = $1".to_owned(),
+                vec!["draft".to_owned()]
+            )
+        );
+        assert_eq!(
+            sql(
+                &blueprints::TABLE,
+                "hasFieldRules=false&hasDimensionRules=true"
+            ),
+            " WHERE jsonb_array_length(field_rules) = 0 AND jsonb_array_length(dimension_rules) > 0"
+        );
+    }
+
+    #[test]
+    fn a_list_of_categories_is_held_to_a_parent_or_a_level() {
+        let sql = |query| filter(&categories::TABLE, query).0;
+        assert_eq!(sql("hierarchy=root"), " WHERE parent_category_id IS NULL");
+        assert_eq!(
+            sql("hierarchy=child"),
+            " WHERE parent_category_id IS NOT NULL"
+        );
+        assert_eq!(sql("hierarchy=all&parentCategoryId="), "");
+        assert_eq!(
+            filter(
+                &categories::TABLE,
+                "hierarchy=child&parentCategoryId=ctg_1&status=active"
+            ),
+            (
+                " WHERE parent_category_id = $1 AND parent_category_id IS NOT NULL AND status = $2"
+                    .to_owned(),
+                vec!["ctg_1".to_owned(), "active".to_owned()]
+            )
+        );
     }
 
     #[test]

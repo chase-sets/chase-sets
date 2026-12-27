@@ -2,7 +2,9 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, dimensions, fields, references, templates};
+use crate::{
+    CONTEXT, blueprints, categories, components, dimensions, fields, references, templates,
+};
 use http::Method;
 use serde_json::Value;
 
@@ -21,6 +23,27 @@ const FIELD_RUNTIME: &str = include_str!("../../../../features/fields/api/runtim
 const FIELD_QUERIES: &str = include_str!("../../../../features/fields/read-model/queries.ts");
 const FIELD_WORDS: &str =
     include_str!("../../../../features/fields/ui/localization/locales/en/messages.ts");
+const COMPONENTS: &str = include_str!("../../../../features/components/domain/domain.ts");
+const COMPONENT_ROUTES: &str = include_str!("../../../../features/components/api/route.ts");
+const COMPONENT_RUNTIME: &str = include_str!("../../../../features/components/api/runtime.ts");
+const COMPONENT_QUERIES: &str =
+    include_str!("../../../../features/components/read-model/queries.ts");
+const COMPONENT_WORDS: &str =
+    include_str!("../../../../features/components/ui/localization/locales/en/messages.ts");
+const BLUEPRINTS: &str = include_str!("../../../../features/blueprints/domain/domain.ts");
+const BLUEPRINT_ROUTES: &str = include_str!("../../../../features/blueprints/api/route.ts");
+const BLUEPRINT_RUNTIME: &str = include_str!("../../../../features/blueprints/api/runtime.ts");
+const BLUEPRINT_QUERIES: &str =
+    include_str!("../../../../features/blueprints/read-model/queries.ts");
+const BLUEPRINT_WORDS: &str =
+    include_str!("../../../../features/blueprints/ui/localization/locales/en/messages.ts");
+const CATEGORIES: &str = include_str!("../../../../features/categories/domain/domain.ts");
+const CATEGORY_ROUTES: &str = include_str!("../../../../features/categories/api/route.ts");
+const CATEGORY_RUNTIME: &str = include_str!("../../../../features/categories/api/runtime.ts");
+const CATEGORY_QUERIES: &str =
+    include_str!("../../../../features/categories/read-model/queries.ts");
+const CATEGORY_WORDS: &str =
+    include_str!("../../../../features/categories/ui/localization/locales/en/messages.ts");
 const TEMPLATES: &str = include_str!("../../../../features/display-templates/domain/domain.ts");
 const TEMPLATE_CHECK: &str =
     include_str!("../../../../features/display-templates/api/validation.ts");
@@ -116,6 +139,91 @@ fn the_typescript_is_the_one_this_follows() {
             "function fieldListQuery(",
             "",
             0x67bd_3a83_de26_e746,
+        ),
+        (
+            COMPONENTS,
+            "export const initialComponentState:",
+            "\n};",
+            0x71dd_b24a_7334_cb74,
+        ),
+        (
+            COMPONENTS,
+            "export const decideComponent:",
+            "",
+            0x3df3_3f02_70b6_f45f,
+        ),
+        (
+            COMPONENT_ROUTES,
+            "export function componentRoutes(",
+            "",
+            0xbae5_4896_2e14_beeb,
+        ),
+        (
+            COMPONENT_RUNTIME,
+            bulk,
+            "\n  return {",
+            0x6b55_26e3_02a7_a5de,
+        ),
+        (
+            COMPONENT_QUERIES,
+            "function componentListQuery(",
+            "",
+            0x69b3_48b4_ca11_9927,
+        ),
+        (
+            BLUEPRINTS,
+            "export const initialBlueprintState:",
+            "\n};",
+            0xdd36_4a0c_c537_7acd,
+        ),
+        (
+            BLUEPRINTS,
+            "export const decideBlueprint:",
+            "",
+            0xa48c_e599_a07d_dda5,
+        ),
+        (
+            BLUEPRINT_ROUTES,
+            "export function blueprintRoutes(",
+            "",
+            0x4638_f68b_c524_5ca8,
+        ),
+        (
+            BLUEPRINT_RUNTIME,
+            bulk,
+            "\n  return {",
+            0x8844_aa98_1290_3311,
+        ),
+        (
+            BLUEPRINT_QUERIES,
+            "function blueprintListQuery(",
+            "\nexport async function getBlueprintProductResolutionRules(",
+            0x2a7e_950a_fae9_2e08,
+        ),
+        (
+            CATEGORIES,
+            "export const initialCategoryState:",
+            "\n};",
+            0xa9c5_28bb_692d_fd94,
+        ),
+        (CATEGORIES, "const INT32_MIN", "", 0xf131_d78f_8431_a8ec),
+        (
+            CATEGORY_ROUTES,
+            "export function categoryRoutes(",
+            "",
+            0xb7b6_8185_49ae_6721,
+        ),
+        (
+            CATEGORY_RUNTIME,
+            bulk,
+            "\n  return {",
+            0x02fe_9d1c_4141_0f4a,
+        ),
+        (
+            CATEGORY_QUERIES,
+            "function categoryListQuery(",
+            "\nexport async function getCategoryItemCounts(",
+            0xc734_c3c2_5449_c81b,
         ),
         (
             TEMPLATES,
@@ -245,15 +353,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             IDS,
-            "export function parseTypedIdBoundary<",
-            "\nexport function parseOptionalTypedIdBoundary<",
-            0xf0fc_1cef_444e_b778,
-        ),
-        (
-            IDS,
-            "export function parseTypedIdArrayBoundary<",
+            "export class TypedIdBoundaryDomainError ",
             "",
-            0xfe0d_f211_55ff_4128,
+            0x87df_b078_87d5_1f9c,
         ),
         (LISTS, "const defaultListLimit", "", 0x2fc0_8bfd_251e_2a6d),
     ];
@@ -271,7 +373,7 @@ const BASE: &str = "/api/catalog";
 
 /// The features whose routes are here: where they are mounted, the function that registers them, the
 /// file that has it, and what of theirs many records can be changed of at once.
-const FEATURES: [(&str, &str, &str, &[&str]); 4] = [
+const FEATURES: [(&str, &str, &str, &[&str]); 7] = [
     (
         "/dimensions",
         "dimensionRoutes",
@@ -279,6 +381,24 @@ const FEATURES: [(&str, &str, &str, &[&str]); 4] = [
         &["/dimensions"],
     ),
     ("/fields", "fieldRoutes", FIELD_ROUTES, &["/fields"]),
+    (
+        "/components",
+        "componentRoutes",
+        COMPONENT_ROUTES,
+        &["/components"],
+    ),
+    (
+        "/blueprints",
+        "blueprintRoutes",
+        BLUEPRINT_ROUTES,
+        &["/blueprints"],
+    ),
+    (
+        "/categories",
+        "categoryRoutes",
+        CATEGORY_ROUTES,
+        &["/categories"],
+    ),
     (
         "/display-templates",
         "displayTemplateRoutes",
@@ -415,6 +535,12 @@ fn a_caller_reads_the_same_words() {
     let told = dimensions::NOT_FOUND;
     said(DIMENSION_WORDS, &missing("dimensions", "dimension", told));
     said(FIELD_WORDS, &missing("fields", "field", fields::NOT_FOUND));
+    let told = components::NOT_FOUND;
+    said(COMPONENT_WORDS, &missing("components", "component", told));
+    let told = blueprints::NOT_FOUND;
+    said(BLUEPRINT_WORDS, &missing("blueprints", "blueprint", told));
+    let told = categories::NOT_FOUND;
+    said(CATEGORY_WORDS, &missing("categories", "category", told));
     let told = templates::NOT_FOUND;
     said(
         TEMPLATE_WORDS,

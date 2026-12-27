@@ -1,5 +1,15 @@
 import { everyCaller, type Bench } from "./bench";
-import { dimension, field, option, referenceRecord, referenceType, template } from "./catalog-fixtures";
+import {
+  blueprint,
+  category,
+  component,
+  dimension,
+  field,
+  option,
+  referenceRecord,
+  referenceType,
+  template,
+} from "./catalog-fixtures";
 
 const about = { key: "new", name: "New", valueType: "string", behavior: {} };
 
@@ -13,7 +23,18 @@ export async function callers(bench: Bench) {
     `/reference-types/${referenceType.missing}`,
     `/reference-records/${referenceRecord.missing}`,
   ] as const;
+  const [ofComponent, ofBlueprint, ofCategory] = [
+    `/components/${component.missing}`,
+    `/blueprints/${blueprint.missing}`,
+    `/categories/${category.missing}`,
+  ] as const;
   await everyCaller(bench, "catalog.view", [
+    ["GET", "/components?limit=1", 200],
+    ["GET", ofComponent, 404],
+    ["GET", "/blueprints?limit=1", 200],
+    ["GET", ofBlueprint, 404],
+    ["GET", "/categories?limit=1", 200],
+    ["GET", ofCategory, 404],
     ["GET", "/dimensions?limit=1", 200],
     ["GET", ofDimension, 404],
     ["GET", "/fields?limit=1", 200],
@@ -26,7 +47,30 @@ export async function callers(bench: Bench) {
     ["GET", ofRecord, 404],
   ]);
   const behavior = { filterable: true, searchable: true, sortable: true };
+  const fieldRule = { fieldId: field.active, required: true };
+  const dimensionRule = { dimensionId: dimension.size, required: true, allowedOptionIds: [] };
   await everyCaller(bench, "catalog.manage", [
+    ["POST", "/components", 400],
+    ["POST", "/components/bulk-lifecycle/preview", 400],
+    ["PUT", ofComponent, 400, { body: about }],
+    ["POST", `${ofComponent}/field-rules`, 400, { body: fieldRule }],
+    ["DELETE", `${ofComponent}/field-rules/${field.active}`, 400],
+    ["POST", `${ofComponent}/dimension-rules`, 400, { body: dimensionRule }],
+    ["DELETE", `${ofComponent}/dimension-rules/${dimension.size}`, 400],
+    ["POST", `${ofComponent}/activate`, 400],
+    ["POST", `${ofComponent}/deprecate`, 400],
+    ["POST", `${ofComponent}/archive`, 400],
+    ["POST", "/blueprints", 400],
+    ["POST", "/blueprints/bulk-lifecycle/preview", 400],
+    ["PUT", ofBlueprint, 400, { body: about }],
+    ["POST", `${ofBlueprint}/components/${component.active}`, 400],
+    ["DELETE", `${ofBlueprint}/components/${component.active}`, 400],
+    ["PUT", `${ofBlueprint}/fields`, 400, { body: { fieldRules: [fieldRule] } }],
+    ["PUT", `${ofBlueprint}/dimensions`, 400, { body: { dimensionRules: [dimensionRule] } }],
+    ["PUT", `${ofBlueprint}/product-resolution-rules`, 400, { body: { canonicalDimensionOrder: [] } }],
+    ["POST", "/categories", 400],
+    ["POST", "/categories/bulk-lifecycle/preview", 400],
+    ["PUT", ofCategory, 400, { body: about }],
     ["POST", "/dimensions", 400],
     ["POST", "/dimensions/bulk-lifecycle/preview", 400],
     ["PUT", ofDimension, 400, { body: about }],
@@ -52,18 +96,29 @@ export async function callers(bench: Bench) {
     ["POST", "/reference-records", 400],
     ["POST", "/reference-records/bulk-lifecycle/preview", 400],
     ["PUT", ofRecord, 400, { body: { ...about, typeKey: "set" } }],
-    ...[ofTemplate, ofType, ofRecord].flatMap((one) =>
+    ...[ofBlueprint, ofCategory, ofTemplate, ofType, ofRecord].flatMap((one) =>
       ["publish", "deprecate", "archive"].map((step) => ["POST", `${one}/${step}`, 400] as const),
     ),
   ]);
 }
 
+/** What has a list and an answer about one. */
+export const kinds = [
+  "dimensions",
+  "fields",
+  "components",
+  "blueprints",
+  "categories",
+  "display-templates",
+  "reference-types",
+  "reference-records",
+] as const;
+
 /** Everything a list can be held to, and every way to write a number of rows. */
 export async function lists(bench: Bench) {
   const { compare, at } = bench;
   const listed = async (query: string) => {
-    for (const path of ["/dimensions", "/fields", "/display-templates", "/reference-types", "/reference-records"])
-      await compare.same(`${path}${query}`, 200, at(`${path}${query}`, "platform admin"));
+    for (const kind of kinds) await compare.same(`${kind}${query}`, 200, at(`/${kind}${query}`, "platform admin"));
   };
   for (const query of [
     "",
@@ -107,6 +162,22 @@ export async function lists(bench: Bench) {
     "?filterable=1&limit=5",
     "?searchable=true&sortable=false",
     "?sortable=true",
+    "?hasFieldRules=true",
+    "?hasFieldRules=false&limit=3",
+    "?hasFieldRules=TRUE",
+    "?hasFieldRules=",
+    "?hasDimensionRules=true&status=active",
+    "?hasDimensionRules=false",
+    "?hasComponents=true",
+    "?hasComponents=false&hasFieldRules=false&hasDimensionRules=true",
+    "?hierarchy=root",
+    "?hierarchy=child",
+    "?hierarchy=child&status=draft&search=s",
+    "?hierarchy=Root",
+    `?parentCategoryId=${category.active}`,
+    `?parentCategoryId=${category.active}&hierarchy=root`,
+    `?parentCategoryId=${category.missing}&hierarchy=child`,
+    "?parentCategoryId=",
     "?targetKind=global",
     "?targetKind=blueprint&status=draft",
     "?targetKind=",
@@ -159,6 +230,9 @@ export async function details({ compare, at }: Bench) {
   for (const [name, ids] of [
     ["dimensions", dimension],
     ["fields", field],
+    ["components", component],
+    ["blueprints", blueprint],
+    ["categories", category],
     ["display-templates", template],
     ["reference-types", referenceType],
     ["reference-records", referenceRecord],
@@ -179,6 +253,9 @@ export async function previews({ compare, at }: Bench) {
   for (const [kind, ids, begin, other] of [
     ["dimensions", dimension, "activate", "publish"],
     ["fields", field, "activate", "publish"],
+    ["components", component, "activate", "publish"],
+    ["blueprints", blueprint, "publish", "activate"],
+    ["categories", category, "publish", "activate"],
     ["reference-types", referenceType, "publish", "activate"],
     ["reference-records", referenceRecord, "publish", "activate"],
   ] as const) {
@@ -203,6 +280,11 @@ export async function previews({ compare, at }: Bench) {
         { filterable: "true", valueKind: "ordered" },
         { sortable: "yes", status: 7 },
         { valueType: "string", valueKind: "numeric" },
+        { hasFieldRules: "true" },
+        { hasFieldRules: "false", hasDimensionRules: " false " },
+        { hasComponents: "true", hasDimensionRules: true },
+        { hierarchy: "child", parentCategoryId: ` ${category.active} ` },
+        { hierarchy: "root" },
         { attributeKey: "code" },
         { attributeKey: "code", attributeValue: "bs1" },
         { typeKey: "set", relationshipType: "part-of" },

@@ -32,6 +32,47 @@ export const field = {
   missing: id("fld", 999),
 } as const;
 
+export const component = {
+  /** In use, with rules about Fields and about Dimensions. */
+  active: id("cmp", 1),
+  draft: id("cmp", 2),
+  /** Its only rules came and went. */
+  deprecated: id("cmp", 3),
+  archived: id("cmp", 4),
+  /** All its rules were set at once, before a rule said when it applies. */
+  old: id("cmp", 5),
+  nameless: id("cmp", 6),
+  signs: id("cmp", 7),
+  missing: id("cmp", 999),
+} as const;
+
+export const blueprint = {
+  /** In use, with all that one can have. */
+  active: id("bpr", 1),
+  /** It has a Component and nothing else. */
+  draft: id("bpr", 2),
+  deprecated: id("bpr", 3),
+  archived: id("bpr", 4),
+  /** From before a rule said when it applies. Its Dimensions have no order. */
+  old: id("bpr", 5),
+  nameless: id("bpr", 6),
+  signs: id("bpr", 7),
+  missing: id("bpr", 999),
+} as const;
+
+export const category = {
+  active: id("ctg", 1),
+  /** Under the one in use. */
+  draft: id("ctg", 2),
+  deprecated: id("ctg", 3),
+  archived: id("ctg", 4),
+  /** It says nothing of what it is under, and nothing about itself. */
+  old: id("ctg", 5),
+  nameless: id("ctg", 6),
+  signs: id("ctg", 7),
+  missing: id("ctg", 999),
+} as const;
+
 export const template = {
   /** For everything, and in use. */
   active: id("dtp", 1),
@@ -185,6 +226,163 @@ function fieldEvents(): Readonly<Record<string, readonly Event[]>> {
 
 const life = (stream: string): readonly Event[] =>
   ["published", "deprecated", "archived"].map((step) => [`${stream}.${step}`] as const);
+
+const rule = (dimensionId: string, options: readonly number[], change: JsonObject = {}): JsonObject => ({
+  dimensionId,
+  required: true,
+  allowedOptionIds: options.map(option),
+  appliesWhen: [],
+  ...change,
+});
+const inGoodCondition = [{ dimensionId: dimension.condition, optionIds: [option(1), option(2)] }];
+
+function componentEvents(): Readonly<Record<string, readonly Event[]>> {
+  const created = (componentId: string, key: string, change: JsonObject = {}): Event => [
+    "catalog.component.created",
+    { componentId, key, name: text(`Component ${key}`), description: text(words), ...change },
+  ];
+  const [activated, deprecated, archived]: readonly Event[] = [
+    ["catalog.component.activated"],
+    ["catalog.component.deprecated"],
+    ["catalog.component.archived"],
+  ];
+  const fieldRule = (fieldId: string, required: boolean): Event => [
+    "catalog.component.field-rule-added",
+    { fieldId, required },
+  ];
+  return {
+    [component.active]: [
+      created(component.active, "print", { name: text("Print", { ja: "\u5370\u5237" }) }),
+      fieldRule(field.draft, false),
+      fieldRule(field.active, true),
+      ["catalog.component.dimension-rule-added", rule(dimension.size, [11, 12], { appliesWhen: inGoodCondition })],
+      ["catalog.component.dimension-rule-added", rule(dimension.condition, [1, 2], { required: false })],
+      activated!,
+    ],
+    [component.draft]: [created(component.draft, "grading")],
+    [component.deprecated]: [
+      created(component.deprecated, "promo"),
+      fieldRule(field.active, true),
+      ["catalog.component.dimension-rule-added", rule(dimension.missing, [999])],
+      ["catalog.component.field-rule-removed", { fieldId: field.active }],
+      ["catalog.component.dimension-rule-removed", { dimensionId: dimension.missing }],
+      activated!,
+      deprecated!,
+    ],
+    [component.archived]: [
+      created(component.archived, "attic"),
+      fieldRule(field.missing, true),
+      activated!,
+      deprecated!,
+      archived!,
+    ],
+    [component.old]: [
+      [
+        "catalog.component.created",
+        { componentId: component.old, key: "older", name: text("Older"), description: text("") },
+      ],
+      [
+        "catalog.component.rules-configured",
+        {
+          key: "old",
+          name: text("Old"),
+          description: text(words),
+          fieldRules: [
+            { fieldId: field.draft, required: false },
+            { fieldId: field.active, required: true },
+          ],
+          dimensionRules: [
+            { dimensionId: dimension.size, required: true, allowedOptionIds: [option(12), option(11)] },
+            { dimensionId: dimension.condition, required: false, allowedOptionIds: [] },
+          ],
+        },
+      ],
+    ],
+    [component.nameless]: [created(component.nameless, "nameless", { name: text("", { ja: "\u540d" }) })],
+    [component.signs]: [created(component.signs, "100%_a\\b", { name: text("50% \u201coff\u201d_\\") })],
+  };
+}
+
+function blueprintEvents(): Readonly<Record<string, readonly Event[]>> {
+  const created = (blueprintId: string, key: string, change: JsonObject = {}): Event => [
+    "catalog.blueprint.created",
+    { blueprintId, key, name: text(`Blueprint ${key}`), description: text(words), ...change },
+  ];
+  const attached = (componentId: string): Event => ["catalog.blueprint.component-attached", { componentId }];
+  const fieldsSet = (...fieldRules: readonly JsonObject[]): Event => ["catalog.blueprint.fields-set", { fieldRules }];
+  const dimensionsSet = (...dimensionRules: readonly JsonObject[]): Event => [
+    "catalog.blueprint.dimensions-set",
+    { dimensionRules },
+  ];
+  const steps = life("catalog.blueprint");
+  return {
+    [blueprint.active]: [
+      created(blueprint.active, "card", { name: text("Card", { ja: "\u30ab\u30fc\u30c9" }) }),
+      attached(component.old),
+      attached(component.active),
+      fieldsSet({ fieldId: field.active, required: true }, { fieldId: field.draft, required: true }),
+      dimensionsSet(rule(dimension.condition, [1, 2]), rule(dimension.size, [11], { appliesWhen: inGoodCondition })),
+      [
+        "catalog.blueprint.product-resolution-rules-set",
+        { canonicalDimensionOrder: [dimension.size, dimension.condition] },
+      ],
+      steps[0]!,
+    ],
+    [blueprint.draft]: [created(blueprint.draft, "sealed"), attached(component.draft)],
+    [blueprint.deprecated]: [
+      created(blueprint.deprecated, "graded"),
+      fieldsSet({ fieldId: field.active, required: true }),
+      ...steps.slice(0, 2),
+    ],
+    [blueprint.archived]: [created(blueprint.archived, "attic"), ...steps],
+    [blueprint.old]: [
+      [
+        "catalog.blueprint.created",
+        { blueprintId: blueprint.old, key: "old", name: text("Old"), description: text("") },
+      ],
+      dimensionsSet(
+        { dimensionId: dimension.size, required: false, allowedOptionIds: [option(12), option(11)] },
+        { dimensionId: dimension.missing, required: true, allowedOptionIds: [option(999)] },
+      ),
+    ],
+    [blueprint.nameless]: [
+      created(blueprint.nameless, "nameless", { name: text("", { ja: "\u540d" }) }),
+      attached(component.missing),
+      ["catalog.blueprint.component-detached", { componentId: component.missing }],
+    ],
+    [blueprint.signs]: [created(blueprint.signs, "100%_a\\b", { name: text("50% \u201coff\u201d_\\") })],
+  };
+}
+
+function categoryEvents(): Readonly<Record<string, readonly Event[]>> {
+  const created = (categoryId: string, key: string, change: JsonObject = {}): Event => [
+    "catalog.category.created",
+    {
+      categoryId,
+      key,
+      name: text(`Category ${key}`),
+      description: text(words),
+      parentCategoryId: null,
+      displayOrder: 0,
+      ...change,
+    },
+  ];
+  const steps = life("catalog.category");
+  return {
+    [category.active]: [
+      created(category.active, "cards", { name: text("Cards", { ja: "\u30ab\u30fc\u30c9" }), displayOrder: 7 }),
+      steps[0]!,
+    ],
+    [category.draft]: [created(category.draft, "singles", { parentCategoryId: category.active, displayOrder: -2 })],
+    [category.deprecated]: [created(category.deprecated, "sealed"), ...steps.slice(0, 2)],
+    [category.archived]: [created(category.archived, "attic", { parentCategoryId: category.missing }), ...steps],
+    [category.old]: [
+      ["catalog.category.created", { categoryId: category.old, key: "old", name: "Old", displayOrder: 7 }],
+    ],
+    [category.nameless]: [created(category.nameless, "nameless", { name: text("", { ja: "\u540d" }) })],
+    [category.signs]: [created(category.signs, "100%_a\\b", { parentCategoryId: category.active })],
+  };
+}
 
 function templateEvents(): Readonly<Record<string, readonly Event[]>> {
   const created = (displayTemplateId: string, key: string, change: JsonObject = {}): Event => [
@@ -342,6 +540,9 @@ export async function seedCatalog(urls: ContextUrls): Promise<Fixture> {
     for (const [kind, streams] of [
       ["dimension", dimensionEvents()],
       ["field", fieldEvents()],
+      ["component", componentEvents()],
+      ["blueprint", blueprintEvents()],
+      ["category", categoryEvents()],
       ["display-template", templateEvents()],
       ["reference-type", typeEvents()],
       ["reference-record", recordEvents()],
