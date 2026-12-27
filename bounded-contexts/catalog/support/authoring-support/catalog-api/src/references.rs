@@ -3,7 +3,7 @@
 
 use crate::{
     Refused,
-    authored::{Events, Kind, events, paths},
+    authored::{Events, Kind, Written, events, paths},
     must, order, sent,
     table::{Table, escaped},
     text,
@@ -20,6 +20,7 @@ pub mod types {
 
     pub static TABLE: Table = Table {
         name: "catalog_reference_types",
+        detail: None,
         id: "reference_type_id",
         plural: "Reference Types",
         begin: ("publish", "published"),
@@ -44,6 +45,7 @@ pub mod records {
 
     pub static TABLE: Table = Table {
         name: "catalog_reference_records",
+        detail: None,
         id: "reference_record_id",
         plural: "Reference Records",
         begin: ("publish", "published"),
@@ -114,7 +116,7 @@ impl Kind for ReferenceType {
         })
     }
 
-    fn payload(self) -> Result<Value, Refused> {
+    fn payload(self, _: Option<&Written<Self>>) -> Result<Value, Refused> {
         let written = key(&self.key)?;
         let name = text::with_english(self.name)?;
         let keys = self.attribute_keys.iter().map(|written| key(written));
@@ -183,7 +185,7 @@ impl Kind for ReferenceRecord {
         })
     }
 
-    fn payload(self) -> Result<Value, Refused> {
+    fn payload(self, _: Option<&Written<Self>>) -> Result<Value, Refused> {
         Ok(json!({
             "typeKey": key(&self.type_key)?,
             "key": key(&self.key)?,

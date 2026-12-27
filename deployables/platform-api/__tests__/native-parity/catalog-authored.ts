@@ -3,7 +3,8 @@ import { id } from "./callers";
 import { changing, lives } from "./catalog-changes";
 import { field, referenceRecord, referenceType, template, words } from "./catalog-fixtures";
 
-const ids = (own: string, other: string) =>
+/** What is no id of a kind. */
+export const ids = (own: string, other: string) =>
   [
     ["none", undefined],
     ["null", null],
