@@ -999,7 +999,40 @@ pub struct Readiness {
     pub retryable: bool,
 }
 
+/// Why an item has no name to publish with yet, by the API's status (`CatalogItemPublicationReadiness`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Naming {
+    Ready,
+    /// No display template is for this item.
+    NoTemplate,
+    /// Its template needs values the item does not have (`Readiness::missing_values`).
+    Missing,
+    /// The item changed since its name was built.
+    Outdated,
+    /// The API could not say, or said something this page does not know.
+    Unknown,
+}
+
 impl Readiness {
+    /// The API's sentinel for an item no template is for (`NO_TEMPLATE_MATCHED_TOKEN`).
+    const NO_TEMPLATE: &str = "template";
+
+    pub fn naming(&self) -> Naming {
+        match self.status.as_str() {
+            "current-resolved" => Naming::Ready,
+            "degraded" if self.missing_tokens.iter().any(|token| token == Self::NO_TEMPLATE) => Naming::NoTemplate,
+            "degraded" if !self.missing_tokens.is_empty() => Naming::Missing,
+            "outdated" => Naming::Outdated,
+            _ => Naming::Unknown,
+        }
+    }
+
+    /// The values the template needs, by the names the item's page has for its fields.
+    pub fn missing_values(&self) -> String {
+        let names: Vec<&str> = self.missing_tokens.iter().map(|token| token.strip_prefix("field.").unwrap_or(token)).collect();
+        names.join(", ")
+    }
+
     /// What the page says when the API has none (admin-web's fallback).
     pub fn unavailable() -> Self {
         Readiness {
