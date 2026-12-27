@@ -28,12 +28,14 @@ import { createPrivateKey } from "node:crypto";
  * the worker would queue, one that asks Google only beside the merchant account the
  * worker syncs with, and one that sends notifications only once the host knows how the
  * worker sends email. The one that asks Catalog's providers comes with every stop an
- * operator can set on asking them. One that deletes evidence files is served only beside
+ * operator can set on asking them. The one that settles wallet fundings comes with whether
+ * this worker holds added funds as Prepaid Balance. One that deletes evidence files is served only beside
  * what allows the worker to delete them and the bucket they are in. One that works with
  * sellers' eBay accounts comes with the worker's application at eBay and its keyring, or
  * with word that it has none. Any other that waits
  * on a server outside our databases says that it asks outside. One that looks for
- * something wrong acts only when it finds it, so its pass is then a warning. A long one
+ * something wrong acts only when it finds it, so its pass is then a warning. One that counts
+ * what waits for a person warns of it on its own, whatever else its pass did. A long one
  * works through many products, cards or connections one at a time, for seconds where the
  * others take milliseconds. One that keeps its contexts open holds a session on each
  * until its pass ends, where the others that share the projections' admission open one
@@ -204,6 +206,20 @@ export const NATIVE_JOBS = Object.freeze({
     furtherContextNames: Object.freeze(["payments"] as const),
     intervalKey: "paymentDeadlineSweepIntervalMs",
     asksStripe: true,
+    long: true,
+  }),
+  // Payments: finds out from Stripe what became of the wallet fundings and refunds that are not settled, and
+  // has Settlement hold, credit or give back their money.
+  "payments.wallet-funding-reconciliation": Object.freeze({
+    targetContextName: "payments",
+    furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalKey: "paymentReconciliationIntervalMs",
+    asksStripe: true,
+    readsPrepaidSetting: true,
+    warnsOf: Object.freeze({
+      type: "payments.wallet-funding-refund-attention",
+      message: "Wallet funding refunds need a person to look.",
+    }),
     long: true,
   }),
   // Pricing: derives daily rollups, market states and product aggregates from the Trades Tape.
@@ -847,6 +863,17 @@ export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner
     } satisfies JobGroups<Runner>,
     native: hosted.filter((runner) => takesAPlace(runner.name, Object.values(composed)) && !dispatch.includes(runner)),
   };
+}
+
+/** Whether this job works by whether the worker holds added funds as Prepaid Balance. */
+export function nativeJobReadsPrepaidSetting(name: NativeJobName) {
+  return "readsPrepaidSetting" in NATIVE_JOBS[name];
+}
+
+/** What this job warns of when a pass counts anything that waits for a person. */
+export function nativeJobWarning(name: NativeJobName) {
+  const job = NATIVE_JOBS[name];
+  return "warnsOf" in job ? job.warnsOf : undefined;
 }
 
 /** Whether a pass of this job that acted found something wrong. */

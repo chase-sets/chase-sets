@@ -1,13 +1,13 @@
 //! Money an account added by card, which its wallet keeps apart from what it
 //! earned (`domain/prepaid.ts`): a lot for each funding, what holds and refunds
 //! set aside in it, and what a lost card dispute takes back.
-use super::{Event, Posting, Wallet, amount, format_cents, member, signed_cents};
+use super::{Event, Posting, Wallet, amount, format_cents, member, optional, signed_cents};
 use crate::Stop;
 use serde_json::{Map, Value, json};
 use std::iter::once;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub const FUNDED: &str = "settlement.wallet.prepaid-funded.v1";
 pub const REFUND_RESERVED: &str = "settlement.wallet.prepaid-refund-reserved.v1";
@@ -45,35 +45,60 @@ type Origin<'a> = Option<(&'static str, &'a str)>;
 
 /// One funding: what is left of it, and what of it was spent.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Lot {
-    funding: String,
-    left: i64,
+pub(super) struct Lot {
+    pub(super) funding: String,
+    pub(super) left: i64,
     spent: i64,
+    /// What of it went back to the card.
+    pub(super) refunded: i64,
 }
 
-/// A refund to the card that has not ended.
+/// A refund to the card, and how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Reservation {
-    id: String,
-    funding: String,
-    cents: i64,
+pub(super) struct Reservation {
+    pub(super) id: String,
+    pub(super) funding: String,
+    pub(super) refund: String,
+    pub(super) cents: i64,
+    pub(super) status: Status,
+    /// The processor's refund that its commit named.
+    pub(super) reference: Option<String>,
 }
 
-/// A lost card dispute that is not taken back yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Status {
+    Active,
+    Committed,
+    Released,
+    Credited,
+}
+
+/// A refund the processor reported that matched nothing reserved.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Dispute {
+pub(super) struct Exception {
+    pub(super) reservation: String,
+    pub(super) fact: String,
+    pub(super) reason: String,
+}
+
+/// A lost card dispute.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Dispute {
     id: String,
-    funding: String,
+    pub(super) funding: String,
     cents: i64,
     fee: i64,
+    /// It is not taken back yet.
+    pending: bool,
 }
 
-/// The lots, oldest first, and what still waits on them.
+/// The lots, oldest first, and what was asked of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Added {
-    lots: Vec<Lot>,
-    reservations: Vec<Reservation>,
-    disputes: Vec<Dispute>,
+    pub(super) lots: Vec<Lot>,
+    pub(super) reservations: Vec<Reservation>,
+    pub(super) exceptions: Vec<Exception>,
+    pub(super) disputes: Vec<Dispute>,
 }
 
 impl Added {
@@ -91,50 +116,73 @@ impl Added {
                     funding,
                     left: exact(data, "requestedAmount")?,
                     spent: 0,
+                    refunded: 0,
                 });
             }
             REFUND_RESERVED => self.reservations.push(Reservation {
                 id: text("reservationId")?,
                 funding: text("fundingId")?,
+                refund: text("refundId")?,
                 cents: exact(data, "amount")?,
+                status: Status::Active,
+                reference: None,
             }),
             // A paid refund takes its money from the lot, and one that fails
             // after that puts it back.
             REFUND_COMMITTED | REFUND_FAILURE_CREDITED => {
-                self.end(member(data, "reservationId")?);
+                let id = member(data, "reservationId")?;
                 let cents = exact(data, "amount")?;
-                let paid = kind == REFUND_COMMITTED;
-                self.take(&[Portion {
-                    funding: text("fundingId")?,
-                    cents: if paid { cents } else { -cents },
-                }]);
+                let funding = member(data, "fundingId")?;
+                let cents = if kind == REFUND_COMMITTED {
+                    let reference = optional(data, "processorRefundReference")?;
+                    self.end(id, Status::Committed);
+                    if let Some(reference) = reference.filter(|text| !text.is_empty()) {
+                        for own in self.reservations.iter_mut().filter(|own| own.id == id) {
+                            own.reference = Some(reference.clone());
+                        }
+                    }
+                    cents
+                } else {
+                    self.end(id, Status::Credited);
+                    -cents
+                };
+                for lot in self.lots.iter_mut().filter(|lot| lot.funding == funding) {
+                    lot.left -= cents;
+                    lot.refunded += cents;
+                }
             }
-            REFUND_RELEASED => self.end(member(data, "reservationId")?),
+            REFUND_RELEASED => self.end(member(data, "reservationId")?, Status::Released),
             // A refund that matches nothing reserved moves nothing.
-            REFUND_EXCEPTION => {}
+            REFUND_EXCEPTION => self.exceptions.push(Exception {
+                reservation: text("reservationId")?,
+                fact: text("factId")?,
+                reason: text("reason")?,
+            }),
             DISPUTE_LOST => self.disputes.push(Dispute {
                 id: text("disputeId")?,
                 funding: text("fundingId")?,
                 cents: exact(data, "disputeAmount")?,
                 fee: exact(data, "disputeFeeAmount")?,
+                pending: true,
             }),
             CLAWED_BACK => {
                 let id = member(data, "disputeId")?;
-                self.disputes.retain(|dispute| dispute.id != id);
-                self.take(&portions(data)?);
+                let taken = portions(data)?;
+                for dispute in self.disputes.iter_mut().filter(|dispute| dispute.id == id) {
+                    dispute.pending = false;
+                }
+                for lot in &mut self.lots {
+                    lot.left -= of(&taken, &lot.funding);
+                }
             }
             _ => return Err(Stop::Poison),
         }
         Ok(())
     }
 
-    fn end(&mut self, id: &str) {
-        self.reservations.retain(|reservation| reservation.id != id);
-    }
-
-    fn take(&mut self, portions: &[Portion]) {
-        for lot in &mut self.lots {
-            lot.left -= of(portions, &lot.funding);
+    fn end(&mut self, id: &str, status: Status) {
+        for own in self.reservations.iter_mut().filter(|own| own.id == id) {
+            own.status = status;
         }
     }
 
@@ -148,14 +196,14 @@ impl Added {
         }
     }
 
-    fn lot(&self, funding: &str) -> Option<&Lot> {
+    pub(super) fn lot(&self, funding: &str) -> Option<&Lot> {
         self.lots.iter().find(|lot| lot.funding == funding)
     }
 
     /// `hasPendingPrepaidDispute`: its lot takes no new spending.
     fn closed(&self, funding: &str) -> bool {
         let mut disputes = self.disputes.iter();
-        disputes.any(|dispute| dispute.funding == funding)
+        disputes.any(|dispute| dispute.pending && dispute.funding == funding)
     }
 }
 
@@ -165,24 +213,28 @@ impl Wallet {
     fn set_aside(&self, funding: &str) -> i64 {
         let holds = self.holds.iter().filter(|hold| hold.active);
         let refunds = self.added.reservations.iter();
-        let refunds = refunds.filter(|refund| refund.funding == funding);
+        let refunds = refunds.filter(|own| own.status == Status::Active && own.funding == funding);
         holds.map(|hold| of(&hold.portions, funding)).sum::<i64>()
             + refunds.map(|refund| refund.cents).sum::<i64>()
     }
 
     /// `prepaidLotUnreservedAmount`.
-    fn unreserved(&self, lot: &Lot) -> i64 {
+    pub(super) fn unreserved(&self, lot: &Lot) -> i64 {
         (lot.left - self.set_aside(&lot.funding)).max(0)
+    }
+
+    /// `prepaidSpendableAmount`: what nothing set aside in the open lots.
+    pub(super) fn open_lots(&self) -> i64 {
+        let lots = self.added.lots.iter();
+        let open = lots.filter(|lot| !self.added.closed(&lot.funding));
+        open.map(|lot| self.unreserved(lot)).sum()
     }
 
     /// `walletSpendableBalanceAmount`: what a purchase can take. It is what nothing
     /// set aside in the open lots, and available balance less what holds reserve of
     /// it, which money owed lowers.
     pub fn spendable(&self) -> String {
-        let lots = self.added.lots.iter();
-        let open = lots.filter(|lot| !self.added.closed(&lot.funding));
-        let added: i64 = open.map(|lot| self.unreserved(lot)).sum();
-        format_cents((added + self.available - self.held).max(0))
+        format_cents((self.open_lots() + self.available - self.held).max(0))
     }
 
     /// The portions an entry moves, and what they are of. The rest of its amount is
@@ -270,14 +322,21 @@ impl Wallet {
     /// from that lot, then from what is left in the open ones, then from available
     /// balance, which its fee comes from too.
     pub(super) fn settled(&self, mut events: Vec<Event>) -> Result<Vec<Event>, Stop> {
-        if self.added.disputes.is_empty() {
+        let pending = |wallet: &Self| -> Vec<Dispute> {
+            let disputes = wallet.added.disputes.iter();
+            disputes
+                .filter(|dispute| dispute.pending)
+                .cloned()
+                .collect()
+        };
+        if pending(self).is_empty() {
             return Ok(events);
         }
         let mut next = self.clone();
         next.record(&events)?;
         let account = next.account.clone().ok_or(Stop::Data)?;
         let currency = next.currency.clone().ok_or(Stop::Data)?;
-        for dispute in next.added.disputes.clone() {
+        for dispute in pending(&next) {
             let Some(own) = next.added.lot(&dispute.funding) else {
                 continue;
             };

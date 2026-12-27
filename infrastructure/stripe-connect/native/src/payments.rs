@@ -2,7 +2,7 @@
 //! Stripe end one. Nothing is asked twice: what came of a request whose answer did not come
 //! is the caller's to look up.
 use super::{Error, Stripe};
-use reqwest::{Url, header::CONTENT_TYPE};
+use reqwest::{RequestBuilder, Url, header::CONTENT_TYPE};
 use serde_json::Value;
 
 /// How a payment stands (`ProcessorPaymentReconciliationResult`).
@@ -21,7 +21,7 @@ pub struct Payment {
     /// Why its last attempt failed.
     pub failure_code: Option<String>,
     pub failure_message: Option<String>,
-    /// Asked for by `standing` only, as is the next.
+    /// Asked for by `standing` and `standing_for` only, as is the next.
     pub liability: Option<Liability>,
     /// What of the money it collected is no longer there.
     pub returned: Option<Returned>,
@@ -123,8 +123,34 @@ impl Stripe {
             Kind::Session => &session[..],
             Kind::Intent => &intent[..],
         };
-        let request = self.client.post(self.at(path)?).header(CONTENT_TYPE, FORM);
-        self.send(request).await.map(drop)
+        self.send(self.writing(path)?).await.map(drop)
+    }
+
+    /// Cancels the payment intent `reference` and says how it stands then
+    /// (`cancelPayment`). It carries no key, as the incumbent sends it: Stripe refuses to
+    /// cancel what it has cancelled or collected.
+    pub async fn cancel(&self, reference: &str) -> Result<Payment, Error> {
+        if !reference.starts_with("pi_") {
+            return Err(Error::Unreadable);
+        }
+        let path = ["payment_intents", reference, "cancel"];
+        payment(&self.send(self.writing(&path)?).await?)?.ok_or(Error::Unreadable)
+    }
+
+    /// `standing` of the payment intent created for `payment_id`, if Stripe's search finds
+    /// one (`retrievePaymentResultByPaymentId`). The search can be a minute behind, so
+    /// finding none does not mean that none was made. Only an empty list says it found none.
+    pub async fn standing_for(&self, payment_id: &str) -> Result<Option<Payment>, Error> {
+        let literal = payment_id.replace('\\', r"\\").replace('\'', r"\'");
+        let query = format!("metadata['payment_id']:'{literal}'");
+        let query = [("query", query.as_str()), ("limit", "1")];
+        let request = self.reading(&["payment_intents", "search"], &query)?;
+        let found = self.send(request).await?;
+        let Some(intent) = found["data"].as_array().ok_or(Error::Unreadable)?.first() else {
+            return Ok(None);
+        };
+        let standing = payment(intent)?.ok_or(Error::Unreadable)?;
+        self.borne(Some(standing), intent).await
     }
 
     /// The payment intent `reference`, or the session of that name with its payment intent.
@@ -184,8 +210,23 @@ impl Stripe {
     }
 
     async fn read(&self, path: &[&str]) -> Result<Value, Error> {
-        let request = self.client.get(self.at(path)?).header(CONTENT_TYPE, FORM);
-        self.send(request).await
+        self.send(self.reading(path, &[])?).await
+    }
+
+    pub(crate) fn reading(
+        &self,
+        path: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<RequestBuilder, Error> {
+        let mut url = self.at(path)?;
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        Ok(self.client.get(url).header(CONTENT_TYPE, FORM))
+    }
+
+    pub(crate) fn writing(&self, path: &[&str]) -> Result<RequestBuilder, Error> {
+        Ok(self.client.post(self.at(path)?).header(CONTENT_TYPE, FORM))
     }
 
     /// The address of a path under `/v1`, whose every part is one segment.
@@ -410,7 +451,7 @@ fn returned(charge: &Value) -> Option<Returned> {
 
 /// `normalizeOptionalText`: a field's text without the space around it. None when it is
 /// absent, null or blank.
-fn text<'a>(of: &'a Value, field: &str) -> Result<Option<&'a str>, Error> {
+pub(crate) fn text<'a>(of: &'a Value, field: &str) -> Result<Option<&'a str>, Error> {
     match &of[field] {
         Value::Null => Ok(None),
         Value::String(text) => Ok(Some(text.trim()).filter(|text| !text.is_empty())),
