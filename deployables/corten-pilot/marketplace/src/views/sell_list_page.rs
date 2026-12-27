@@ -535,17 +535,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                         </button>
                         // A phone has no summary column, so the way forward sits under the button it explains.
                         if !can {
-                            if let Some(line) = renewable {
-                                <a
-                                    class={outline()}
-                                    href={SellListEntryId(&line.row.line_id).fragment()}
-                                    data-sell-list-recovery
-                                >
-                                    {recovery_label}
-                                </a>
-                            } else {
-                                <a class={outline()} href={&recovery_href} data-sell-list-recovery>{recovery_label}</a>
-                            }
+                            <RecoveryLink line={renewable} href={&recovery_href} label={recovery_label} dock={true} />
                         }
                     </div>
                 </div>
@@ -572,10 +562,24 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                     >
                         {continue_label}
                     </button>
-                    <a class={outline()} href={&recovery_href}>{recovery_label}</a>
+                    <RecoveryLink line={renewable} href={&recovery_href} label={recovery_label} dock={false} />
                 </div>
             </aside>
         </div>
+    }
+}
+
+/// The other way forward: to `line` when it is put right on this page, else to `href`. The phone's
+/// is in the dock.
+#[component(css = SellListPage)]
+fn RecoveryLink<'a>(line: Option<&'a Line>, href: &'a str, label: &'a str, dock: bool) -> impl Render {
+    let mark = dock.then_some("");
+    html! {
+        if let Some(line) = line {
+            <a class={outline()} href={SellListEntryId(&line.row.line_id).fragment()} data-sell-list-recovery={mark}>{label}</a>
+        } else {
+            <a class={outline()} href={href} data-sell-list-recovery={mark}>{label}</a>
+        }
     }
 }
 
