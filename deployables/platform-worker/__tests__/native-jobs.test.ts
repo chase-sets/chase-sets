@@ -83,6 +83,7 @@ const BACKFILL = "marketplace.review-opportunity-backfill";
 const DIGEST = "customer-feedback.attention-digest";
 const LIABILITY = "settlement.liability-reconciliation";
 const DEADLINES = "ordering.payment-deadline-sweep";
+const FUNDINGS = "payments.wallet-funding-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
 const REMATCH = "inventory.channel-sku-rematch";
 const IMPORTS = "job:inventory.import-batch-jobs.lane-1";
@@ -343,6 +344,7 @@ describe("native scheduled jobs", () => {
       settlementAccountLinkageCloserIntervalMs: null,
       liabilityReconciliationIntervalMs: null,
       paymentDeadlineSweepIntervalMs: null,
+      paymentReconciliationIntervalMs: null,
       marketRollupsCloserIntervalMs: null,
       customerFeedbackAttentionDigestIntervalMs: 900_000,
       customerFeedbackAttentionTeamRecipientUserIds: ["usr_a", "usr_b"],
@@ -433,13 +435,15 @@ describe("native scheduled jobs", () => {
         () => true,
         listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
         stripe,
+        ...([undefined, undefined, undefined, undefined, undefined, undefined, undefined] as const),
+        false,
       );
     };
     const given = (env: Record<string, string>) =>
       Object.fromEntries(Object.entries(env).filter(([name]) => name.includes("STRIPE")));
     const secretKey = "sk_test_fixture";
     const apiBaseUrl = "http://localhost:4010";
-    for (const name of [LIABILITY, DEADLINES] as const) {
+    for (const name of [LIABILITY, DEADLINES, FUNDINGS] as const) {
       expect(given(environment(name, { secretKey }))).toEqual({ NATIVE_STRIPE_SECRET_KEY: secretKey });
       expect(given(environment(name, { secretKey, apiBaseUrl }))).toEqual({
         NATIVE_STRIPE_SECRET_KEY: secretKey,
@@ -457,6 +461,45 @@ describe("native scheduled jobs", () => {
     expect([...paid!.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual(
       Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("asksStripe" in job ? [name] : [])),
     );
+  });
+
+  it("tells the host whether this worker holds added funds only with the job that works by it", () => {
+    const environment = (name: NativeJobName, prepaidBalance?: boolean) => {
+      const listed = [{ name, intervalMs: 300_000 }];
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets(
+          { ...urls, settlement, payments: url("payments"), ordering: url("ordering") },
+          false,
+          [],
+          {},
+          listed,
+        ),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+        { secretKey: "sk_test_fixture" },
+        ...([undefined, undefined, undefined, undefined, undefined, undefined, undefined] as const),
+        prepaidBalance,
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("PREPAID")));
+    };
+    expect(environment(FUNDINGS, true)).toEqual({ NATIVE_PREPAID_BALANCE: "on" });
+    expect(environment(FUNDINGS, false)).toEqual({ NATIVE_PREPAID_BALANCE: "off" });
+    expect(() => environment(FUNDINGS)).toThrow("refused");
+    expect(environment(DEADLINES, true)).toEqual({});
+    // The name the host reads it by, and the one job it is read for.
+    const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
+    expect(registry).toContain('pub const PREPAID_BALANCE: &str = "NATIVE_PREPAID_BALANCE";');
+    expect(registry).toContain(`pub const FUNDING: &str = "${FUNDINGS}";`);
+    expect(Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("readsPrepaidSetting" in job ? [name] : []))).toEqual([
+      FUNDINGS,
+    ]);
   });
 
   it("gives the host the EasyPost account with a job that asks EasyPost, and never without one", () => {
@@ -1088,6 +1131,8 @@ describe("native scheduled jobs", () => {
     expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
       // Up to 100 overdue orders a pass, each of which waits on Stripe.
       DEADLINES,
+      // Likewise up to 100 wallet fundings.
+      FUNDINGS,
       // Pricing's, each of which can go through every product.
       "pricing.market-rollups-closer",
       "pricing.repricing-drift-sweep",
@@ -1574,6 +1619,41 @@ describe("a native job's runner", () => {
     }
   });
 
+  it("warns apart from the pass when wallet funding refunds wait for a person", async () => {
+    if (process.platform === "win32") return;
+    const amounts = (waiting: number, refused: number) =>
+      `operatorAttentionAmount:${waiting}.00 refusedCreationsAmount:${refused}.00`;
+    for (const [name, reply, warned] of [
+      [FUNDINGS, `ran 0 0 0 ${amounts(2, 0)}\n`, true],
+      [FUNDINGS, `ran 3 2 1 ${amounts(0, 1)}\n`, true],
+      [FUNDINGS, `ran 3 2 1 ${amounts(0, 0)}\n`, false],
+      [LIABILITY, "ran 1 1 0 providerAvailableAmount:248.99 driftAmount:1.01\n", false],
+    ] as const) {
+      const { dispatch, info, warn } = await setup(() => reply, { name });
+      await dispatch.runner.runOnce();
+      // The pass itself is reported as any other.
+      expect(info, reply).toHaveBeenCalledExactlyOnceWith(
+        "Native scheduled job completed.",
+        expect.objectContaining({ type: name, runtime: "native" }),
+      );
+      if (!warned) expect(warn, reply).not.toHaveBeenCalled();
+      else
+        expect(warn, reply).toHaveBeenCalledExactlyOnceWith("Wallet funding refunds need a person to look.", {
+          type: "payments.wallet-funding-refund-attention",
+          runtime: "native",
+          operatorAttentionAmount: expect.stringMatching(/^\d+\.00$/u),
+          refusedCreationsAmount: expect.stringMatching(/^\d+\.00$/u),
+        });
+    }
+    // The type an alert watches is the TypeScript runner's.
+    const own = readFileSync(
+      new URL("../../../bounded-contexts/payments/support/runtime-support/worker-jobs.ts", import.meta.url),
+      "utf8",
+    );
+    expect(own).toContain(`"${NATIVE_JOBS[FUNDINGS].warnsOf.message}", {`);
+    expect(own).toContain(`type: "${NATIVE_JOBS[FUNDINGS].warnsOf.type}",`);
+  });
+
   it("takes the host for a frequent job only while its own pool finds work waiting", async () => {
     if (process.platform === "win32") return;
     const { root } = await scratch();
@@ -1707,6 +1787,7 @@ describe("a job on the native host at boot", () => {
       email?: NativeEmail;
       evidence?: NativeEvidence;
       ebay?: NativeEbay;
+      prepaidBalance?: boolean;
       pools?: Parameters<typeof startDiscoveryCategoryNative>[0]["pools"];
     }>,
   ) => {
@@ -1746,6 +1827,7 @@ describe("a job on the native host at boot", () => {
       ...(options.email ? { email: options.email } : {}),
       ...(options.evidence ? { evidence: options.evidence } : {}),
       ...(options.ebay ? { ebay: options.ebay } : {}),
+      ...(options.prepaidBalance === undefined ? {} : { prepaidBalance: options.prepaidBalance }),
       ...(options.pools ? { pools: options.pools } : {}),
       ...(options.commitWakes === false ? {} : { commitWakes: () => true }),
       launch: {
@@ -1834,6 +1916,22 @@ describe("a job on the native host at boot", () => {
       expect(errors).toEqual(refusal("host", "stripe", LIABILITY));
       expect(JSON.stringify(errors)).not.toContain("sk_test");
     }
+  });
+
+  it("takes over the job that settles wallet fundings only once it knows whether added funds are held", async () => {
+    if (process.platform === "win32") return;
+    const both = [...jobs, { name: FUNDINGS, intervalMs: 300_000 }] as const;
+    const stripe = { secretKey: "sk_test_fixture" };
+    for (const prepaidBalance of [true, false]) {
+      const { started, env, errors } = await start({ jobs: both, stripe, prepaidBalance });
+      expect(errors).toEqual([]);
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES, FUNDINGS]);
+      expect(env.NATIVE_PREPAID_BALANCE).toBe(prepaidBalance ? "on" : "off");
+    }
+    const { started, env, errors } = await start({ jobs: both, stripe });
+    expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+    expect(Object.keys(env).filter((name) => /STRIPE|PREPAID|PAYMENTS|SETTLEMENT/u.test(name))).toEqual([]);
+    expect(errors).toEqual(refusal("host", "prepaid-balance", FUNDINGS));
   });
 
   it("takes over a job that asks EasyPost only beside an account the host accepts, apart from the other passes", async () => {
@@ -2214,6 +2312,9 @@ describe("platform-worker native job wiring", () => {
       '...(config.moneyMovement.kind==="stripe"&&config.paymentProcessor.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
     );
     expect(flat).toContain('...(config.postage.kind==="easypost"?{easyPost:{apiKey:config.postage.apiKey,');
+    // By the setting this worker's own Payments is given.
+    expect(flat).toContain("prepaidBalance:createSettlementPrepaidBalanceSwitch().acceptsFunding(),");
+    expect(flat).toContain("prepaidBalanceSwitch:createSettlementPrepaidBalanceSwitch(),");
     // What Discovery's jobs need is given only where this worker would schedule them.
     expect(flat).toContain("constnativeJobVoyage=nativeVoyageAccount(config.discoverySearchEmbeddings);");
     expect(flat).toContain("...(nativeJobVoyage?{voyage:nativeJobVoyage}:{}),");

@@ -2670,6 +2670,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-payments-wallet-funding-outcome-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-payments-wallet-funding-runner",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "chase-sets-stripe",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-payments-wallet-funding-runner"
 version = "0.1.0"
 dependencies = [
@@ -2930,6 +2941,7 @@ dependencies = [
  "chase-sets-payments-payment-runner",
  "chase-sets-payments-refund-email-runner",
  "chase-sets-payments-refund-runner",
+ "chase-sets-payments-wallet-funding-outcome-runner",
  "chase-sets-payments-wallet-funding-runner",
  "chase-sets-platform-feedback-runner",
  "chase-sets-platform-operations-cohort-sweep-runner",

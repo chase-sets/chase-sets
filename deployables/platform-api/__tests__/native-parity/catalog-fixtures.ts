@@ -123,8 +123,21 @@ export const item = {
   held: id("cat", 6),
   /** Of a Blueprint that is not there. */
   astray: id("cat", 7),
+  /** In use, with all that one can have. */
+  full: id("cat", 8),
+  /** The same, and it stays in use. */
+  kept: id("cat", 9),
+  removed: id("cat", 10),
+  /** It ended before an item was archived. */
+  retired: id("cat", 11),
+  signs: id("cat", 12),
+  /** A draft with a picture that was made for it, and without a value it has to have. */
+  pictured: id("cat", 13),
   missing: id("cat", 999),
 } as const;
+
+/** Barcodes as they are printed. */
+export const barcodes = { kept: "4006381333931", full: "036000291452", free: "73513537" } as const;
 
 export const contentType = { pack: "pct_pack", card: "pct_card", retired: "pct_retired" } as const;
 export const inclusionPolicy = { sure: "pip_sure", retired: "pip_retired" } as const;
@@ -556,6 +569,42 @@ function itemEvents(): Readonly<Record<string, readonly Event[]>> {
   ];
   const of = (blueprintId: string): Event => ["catalog.catalog-item.blueprint-assigned", { blueprintId }];
   const published = (blueprintId: string): Event => ["catalog.catalog-item.published", { blueprintId }];
+  const happened = (what: string, payload?: JsonObject): Event => [`catalog.catalog-item.${what}`, payload];
+  const complete = (itemId: string, name: string, barcode: string): readonly Event[] => [
+    happened("created", {
+      itemId,
+      languageCode: "ja",
+      title: text(name, { ja: "\u5168\u90e8" }),
+      subtitle: text(`Of ${name}`),
+      description: text(words),
+    }),
+    of(blueprint.active),
+    happened("field-value-set", { fieldId: field.draft, value: 7 }),
+    happened("field-value-set", { fieldId: field.active, value: "Base Set" }),
+    happened("category-assigned", { categoryId: category.draft }),
+    happened("category-assigned", { categoryId: category.active }),
+    happened("tags-set", { tags: ["foil", "Holo"] }),
+    happened("image-urls-set", { imageUrls: ["https://pictures.example/1.png"] }),
+    happened("image-fallback-set", {
+      imageFallback: {
+        url: "https://pictures.example/none.png",
+        alt: "No picture",
+        usage: "permanent",
+        variants: { small: { oneX: "https://pictures.example/small.png" } },
+      },
+    }),
+    happened("external-product-reference-linked", {
+      providerKey: "parity",
+      externalKey: `${name.toLowerCase()}-1`,
+      selectedOptions: [{ dimensionId: dimension.condition, optionId: option(1) }],
+    }),
+    happened("external-catalog-item-reference-linked", {
+      providerKey: "other",
+      externalKey: `${name.toLowerCase()}/1`,
+    }),
+    happened("gtin-linked", { gtin: barcode.padStart(14, "0"), productForm: "booster-box" }),
+    published(blueprint.active),
+  ];
   return {
     [item.box]: [created(item.box, "Box"), of(blueprint.active), published(blueprint.active)],
     [item.pack]: [created(item.pack, "Pack"), of(blueprint.active)],
@@ -564,6 +613,23 @@ function itemEvents(): Readonly<Record<string, readonly Event[]>> {
     [item.archived]: [created(item.archived, "Attic"), ["catalog.catalog-item.archived"]],
     [item.held]: [created(item.held, "Held")],
     [item.astray]: [created(item.astray, "Astray"), of(blueprint.missing)],
+    [item.full]: complete(item.full, "Full", barcodes.full),
+    [item.kept]: complete(item.kept, "Kept", barcodes.kept),
+    [item.removed]: [created(item.removed, "Removed"), happened("draft-removed")],
+    [item.retired]: [created(item.retired, "Retired"), happened("retired")],
+    [item.signs]: [
+      created(item.signs, "100%_a\\b"),
+      happened("tags-set", { tags: ['50% "off"_\\'] }),
+      happened("external-catalog-item-reference-linked", { providerKey: "100%", externalKey: "a_b\\c" }),
+    ],
+    [item.pictured]: [
+      created(item.pictured, "Pictured"),
+      of(blueprint.active),
+      happened("field-value-set", { fieldId: field.draft, value: null }),
+      happened("product-asset-sets-set", {
+        productAssetSets: [{ kind: "product-image", sourceHash: "parity", variants: [] }],
+      }),
+    ],
   };
 }
 

@@ -46,9 +46,10 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       listingPhotoDelivery: { baseUrl: photos, allowLocal: false },
     },
   });
+  // As the worker does, a tail without an event for the group is saved at once.
   const sync = async (context: PlatformApiContextName) => {
     for (const group of runtime.projectionGroups)
-      if (group.targetContextName === context) await syncProjectionGroup(group);
+      if (group.targetContextName === context) await syncProjectionGroup(group, { settleIdleCheckpoints: true });
   };
   return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
 }

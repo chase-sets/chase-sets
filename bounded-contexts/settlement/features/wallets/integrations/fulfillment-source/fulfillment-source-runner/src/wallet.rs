@@ -2,7 +2,7 @@
 //! the negative status, the entries and the spend holds `evolveWallet` keeps, and
 //! the `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
 //! `MarkLedgerEntryAvailable`, `RefundBalanceCredit` and `ReleaseSpendHold`
-//! branches of `decideWallet`.
+//! branches of `decideWallet`. `refund` has the ones of a refund to the card.
 //! Every command also takes back the lost card disputes that nothing waits on.
 use crate::{PURCHASE, Stop};
 use chase_sets_projection_runner::{
@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 pub use prepaid::Prepaid;
 
 pub mod prepaid;
+pub mod refund;
 
 pub const OPENED: &str = "settlement.wallet.opened";
 pub const POSTED: &str = "settlement.wallet.ledger-entry-posted";

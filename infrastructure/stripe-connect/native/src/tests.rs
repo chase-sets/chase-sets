@@ -6,6 +6,7 @@ use tokio::{
     net::TcpListener,
 };
 
+mod refunds;
 mod standing;
 
 /// Answers each call with the next of `replies`, and returns what `ask` made of them
@@ -303,6 +304,53 @@ async fn a_reference_is_one_part_of_the_address() {
     }
 }
 
+#[tokio::test]
+async fn a_payment_is_searched_for_by_the_id_it_was_created_with() {
+    let find = async |s: &Stripe| s.standing_for("wfp_1").await;
+    let (found, requests) = asking(&[ok(json!({ "data": [intent(json!({}))] }))], find).await;
+    assert_eq!(found.unwrap().unwrap().reference, "pi_1");
+    let search =
+        "GET /v1/payment_intents/search?query=metadata%5B%27payment_id%27%5D%3A%27wfp_1%27&limit=1";
+    assert_eq!(parts(&requests[0]), (search, None, ""));
+    assert_eq!(asking(&[ok(json!({ "data": [] }))], find).await.0, Ok(None));
+    // Anything but an empty list does not say that there is none.
+    for odd in [
+        json!({}),
+        json!({ "data": [null] }),
+        json!({ "data": [{}] }),
+    ] {
+        assert_eq!(asking(&[ok(odd)], find).await.0, Err(Error::Unreadable));
+    }
+    // What was returned of its money is read from its charge.
+    let charged = json!({ "data": [intent(json!({ "latest_charge": "ch_1" }))] });
+    let charge = json!({ "id": "ch_1", "refunded": true });
+    let (found, requests) = asking(&[ok(charged), ok(charge)], find).await;
+    assert_eq!(found.unwrap().unwrap().returned, Some(Returned::All));
+    assert_eq!(parts(&requests[1]), ("GET /v1/charges/ch_1", None, ""));
+    // An id cannot end the text it is searched as.
+    let odd = async |s: &Stripe| s.standing_for(r"a'\b").await;
+    let (_, requests) = asking(&[ok(json!({ "data": [] }))], odd).await;
+    assert!(requests[0].contains("%3A%27a%5C%27%5C%5Cb%27&limit=1"));
+}
+
+#[tokio::test]
+async fn a_payment_is_cancelled_without_a_key_or_a_body() {
+    let cancel = async |s: &Stripe| s.cancel("pi_1").await;
+    let cancelled = ok(intent(json!({ "status": "canceled" })));
+    let (payment, requests) = asking(&[cancelled], cancel).await;
+    assert_eq!(payment.unwrap().outcome, Outcome::Cancelled);
+    let path = "POST /v1/payment_intents/pi_1/cancel";
+    assert_eq!(parts(&requests[0]), (path, None, ""));
+    let body = r#"{"error":{"code":"payment_intent_unexpected_state"}}"#;
+    let refused = [reply("400 Bad Request", body)];
+    assert_eq!(asking(&refused, cancel).await.0, Err(Error::Refused(400)));
+    let nothing = [ok(json!({}))];
+    assert_eq!(asking(&nothing, cancel).await.0, Err(Error::Unreadable));
+    // Only a payment intent can be cancelled, so nothing is asked.
+    let session = async |s: &Stripe| s.cancel("cs_1").await;
+    assert_eq!(asking(&[], session).await.0, Err(Error::Unreadable));
+}
+
 #[test]
 fn the_payment_requests_are_the_incumbent_s() {
     let gateway = include_str!("../../../stripe-payments/index.ts").replace("\r\n", "\n");
@@ -312,6 +360,14 @@ fn the_payment_requests_are_the_incumbent_s() {
         "? `/v1/checkout/sessions/${encodeURIComponent(reference)}/expire`\n          : null",
         "? `/v1/payment_intents/${encodeURIComponent(reference)}/cancel`\n          : null;",
         "await stripeRequest(path, { method: \"POST\" });",
+        "`/v1/payment_intents/${encodeURIComponent(reference)}/cancel`,\n        { method: \"POST\" },",
+        "if (governance.kind === \"ungoverned\") return undefined;",
+        "if (!Array.isArray(result?.data)) throw new Error(",
+        "const query = `metadata['payment_id']:'${stripeSearchLiteral(normalizedPaymentId)}'`;",
+        "new URLSearchParams({ query, limit: \"1\" });",
+        "payment_intent: paymentIntentReference,\n            amount: String(amount),\n            reason: \"requested_by_customer\",",
+        "new URLSearchParams({ payment_intent: input.processorPaymentReference, limit: \"100\" });",
+        "if (page === 10) return indeterminate(\"page-limit\");",
     ] {
         assert!(gateway.contains(text), "{text}");
     }

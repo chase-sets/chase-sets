@@ -100,6 +100,9 @@ pub struct Config {
     pub jobs: Vec<Scheduled>,
     /// The account the jobs that ask Stripe use: present exactly with one of them.
     pub stripe: Option<Stripe>,
+    /// Whether Settlement holds added funds: present exactly with the job that settles
+    /// wallet fundings.
+    pub prepaid_balance: Option<bool>,
     /// The account the jobs that ask EasyPost use: present exactly with one of them.
     pub easypost: Option<EasyPost>,
     /// The account the job that asks Voyage uses: present exactly with it.
@@ -447,6 +450,13 @@ impl Config {
             (None, None) if !paid => None,
             _ => return None,
         };
+        let funding = jobs.iter().any(|j| j.job.name() == jobs::FUNDING);
+        let prepaid_balance = match get(jobs::PREPAID_BALANCE).as_deref() {
+            Some("on") if funding => Some(true),
+            Some("off") if funding => Some(false),
+            None if !funding => None,
+            _ => return None,
+        };
         let postal = jobs.iter().any(|j| jobs::POSTAL.contains(&j.job.name()));
         let easypost =
             match [jobs::EASYPOST_KEY, jobs::EASYPOST_MODE, jobs::EASYPOST_BASE].map(&get) {
@@ -661,6 +671,7 @@ impl Config {
             multi,
             jobs,
             stripe,
+            prepaid_balance,
             easypost,
             voyage,
             google_shopping,

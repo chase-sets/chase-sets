@@ -1,7 +1,7 @@
 # Catalog API
 
-The 84 routes operators author Dimensions, Fields, Components, Blueprints, Categories, display
-templates, reference data and what a sealed product holds with, under `/api/catalog`, for the
+The 106 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+display templates, reference data and what a sealed product holds with, under `/api/catalog`, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
@@ -32,6 +32,16 @@ so requests may be split between them.
 | `GET` and `POST /categories` | `categories.rs` |
 | `GET` and `PUT /categories/{id}` | `categories.rs` |
 | `POST /categories/{id}/publish`, `/deprecate` and `/archive` | `categories.rs` |
+| `GET` and `POST /items` | `items.rs` |
+| `GET /items/gtin-lookup/{gtin}` | `items.rs` |
+| `DELETE /items/{id}` | `items.rs` |
+| `POST /items/{id}/blueprint` and `/archive` | `items.rs` |
+| `PUT` and `DELETE /items/{id}/fields/{fieldId}` and `/image-fallback` | `items.rs` |
+| `PUT /items/{id}/metadata`, `/tags` and `/image-urls` | `items.rs` |
+| `PUT` and `DELETE /items/{id}/external-product-references/{providerKey}/{externalKey}` | `items.rs` |
+| `PUT` and `DELETE /items/{id}/external-catalog-item-references/{providerKey}/{externalKey}` | `items.rs` |
+| `PUT` and `DELETE /items/{id}/gtins/{gtin}` | `items.rs` |
+| `POST /items/bulk-edit/preview` and `/bulk-remove-drafts/preview` | `items.rs` |
 | `GET /product-contents/content-types` and `/inclusion-policies` | `contents.rs` |
 | `GET`, `PUT` and `DELETE /product-contents/containers/{id}` | `contents.rs` |
 | `GET /product-contents/containers/{id}/authoring` | `contents.rs` |
@@ -45,8 +55,9 @@ so requests may be split between them.
 | `POST /reference-records/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
 | `POST /{kind}/bulk-lifecycle/preview`, for each kind but display templates | `bulk.rs` |
 
-The host relays everything else under `/api/catalog`. That includes
-`POST /{kind}/bulk-lifecycle/confirm`, which queues a job for the workers.
+The host relays everything else under `/api/catalog`. That includes every `/confirm`, which queues a
+job for the workers, and of an item the read of one, its publication, its Categories and
+`/detach-promotion-target-references`.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -55,7 +66,9 @@ A change reads the whole stream of its record, decides on what the record is the
 event at the version it read (`command.rs`). It answers with the record as the change left it. The
 read model follows later, when the workers have applied the event. `authored.rs` has what
 Categories, display templates and reference data have in common, and `structure.rs` what Components
-and Blueprints do.
+and Blueprints do. `item.rs` has the commands on a Catalog item. A reference to an item that is there
+already appends nothing. What an edit or a removal of many items would do is decided by
+[the runner that does it](../bulk-authoring-jobs-runner/README.md).
 
 What a container holds is changed at the version its caller last saw. The change appends two events,
 what was asked for and the lines as they were resolved (`lines.rs`), and then writes the rows of
@@ -73,20 +86,23 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_components`, `catalog_admin_component_detail_pages`, `catalog_blueprints`,
    `catalog_admin_blueprint_detail_pages`, `catalog_admin_category_list_pages`,
    `catalog_admin_category_detail_pages`, `catalog_display_templates`, `catalog_reference_types`,
-   `catalog_reference_records`, `catalog_items`, `catalog_product_content_types`,
-   `catalog_product_content_inclusion_policies`, `event_projection_blocked_streams`,
-   `event_projection_poison_events`, `event_projection_recovery_markers` and
-   `event_subscription_checkpoints`.
+   `catalog_reference_records`, `catalog_items`, `catalog_item_gtins`,
+   `catalog_admin_catalog_item_list_pages`, `catalog_admin_catalog_item_detail_pages`,
+   `catalog_external_product_references`, `catalog_external_catalog_item_references`,
+   `catalog_product_content_types`, `catalog_product_content_inclusion_policies`,
+   `event_projection_blocked_streams`, `event_projection_poison_events`,
+   `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents`.
 3. `SELECT, INSERT, UPDATE` on `event_store_streams`.
 4. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
-1. What a rule of the Catalog does not allow is 400 `validation_failed`, with the reason. The path is
-   looked at before the body, and the shape of the body before the record. A record nobody created is
-   404 to a read and 400 to a change. The reads of `/product-contents` say of an item that is not
-   there what they say of one that holds nothing.
+1. What a rule of the Catalog does not allow is 400 `validation_failed`, with the reason. The path
+   is looked at before the body, except for a `fieldId` and the key of a reference, and the shape of
+   the body before the record. A record nobody created is 404 to a read and 400 to a change. The
+   reads of `/product-contents` say of an item that is not there what they say of one that holds
+   nothing.
 2. In a body, `key`, `typeKey`, `code`, `valueType` and `titleTemplate` are text, `numericValue` is a
    number or null, and `behavior` says true or false for `filterable`, `searchable` and `sortable`.
    Each of `attributeKeys` is text, and each of `relationships` has a `relationshipType` and a
@@ -115,7 +131,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     500 too.
 11. A read that names the writes it must see waits for every projection in `routes.rs`. When it waited
     in vain, the 503 names those that are behind, in the order the workers run them. The reads of
-    `/product-contents/containers/{id}` and `/contained/{id}` wait for the lines alone.
+    `/product-contents/containers/{id}` and `/contained/{id}` wait for the lines alone, and the list
+    of items for the projections of items and Blueprints.
 12. A line of a container names a content type that is in use, and may name an item, one of its
     products by `containedSelectedOptions`, an inclusion policy that is in use, a `quantity` and a
     `provenance`. A quantity is read as JavaScript reads a number. It is a whole number from 1 that
@@ -130,6 +147,20 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     change is 409 `conflict`, whatever its lines say. What cannot be read is 400 before that: a
     `containedCatalogItemId` that is an id of another kind, a Dimension that
     `containerSelectedOptions` names twice, chosen options that cannot be kept.
+15. A draft item takes a Blueprint or is removed, and an item in use is archived. One that is archived
+    or removed takes no change. An item in use keeps a value that its Blueprint requires, and
+    `requiredFieldIds` has to be there to clear another.
+16. An item has an English `title`. That one, `subtitle` and `description` are text, or a
+    `defaultLocale` with `values`. A `subtitle` that is false or 0 is none. `languageCode` is text,
+    `tags` and `imageUrls` are lists of texts, and a field takes any `value` that is JSON. Anything
+    else is 400. A revision keeps the language and the description it leaves out, and drops the
+    subtitle. A fallback picture has a `url` and an `alt`, both text. Its `usage` is `permanent`
+    unless it says `loading-only`, and a size without a picture is left out.
+17. The provider and the key of a reference are kept in small letters. Each of `selectedOptions` has a
+    `dimensionId` and an `optionId`, one for a Dimension. A reference whose provider and key, joined by
+    a colon, read like those of another one is 400.
+18. A barcode has 8, 12, 13 or 14 digits, of which the last follows from the others. What else is in it
+    is left out, and it is kept as 14 digits. No other is linked, and a lookup of one finds nothing.
 
 ## Proof
 

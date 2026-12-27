@@ -25,7 +25,7 @@ pub struct Table {
     /// What takes one out of draft, and what it then is.
     pub begin: (&'static str, &'static str),
     pub order: &'static str,
-    /// Columns a search looks in.
+    /// Columns a search looks in. A table that has none looks by its `more`.
     pub searched: &'static [&'static str],
     /// Columns a list can be held to one value of, and what a caller names them.
     pub equal: &'static [(&'static str, &'static str)],
@@ -109,8 +109,8 @@ impl Table {
         if let Some(status) = asked("status") {
             filter.with(status, |at| format!("status = ${at}"));
         }
-        if let Some(search) = asked("search") {
-            filter.with(format!("%{}%", escaped(&search)), |at| {
+        if let Some(search) = asked("search").filter(|_| !self.searched.is_empty()) {
+            filter.with(containing(&search), |at| {
                 let columns = self.searched.iter();
                 let columns = columns.map(|column| format!(r"{column} ILIKE ${at} ESCAPE '\'"));
                 format!("({})", columns.collect::<Vec<_>>().join(" OR "))
@@ -120,6 +120,11 @@ impl Table {
     }
 
     pub async fn page(&self, db: &Pool, query: &Query) -> Result<Value, Failed> {
+        self.page_of(db, query, &select(self.name)).await
+    }
+
+    /// A page of what `select` reads of the table.
+    pub async fn page_of(&self, db: &Pool, query: &Query, select: &str) -> Result<Value, Failed> {
         let filter = self.filter(|name| query.decoded(name).map(str::to_owned));
         let (table, only, mut binds) = (self.name, filter.sql(), filter.binds());
         let count = format!("SELECT COUNT(*) AS count FROM {table}{only}");
@@ -132,8 +137,7 @@ impl Table {
         binds.push(Bind::Whole(held(query.decoded("limit"), 50, 1, 500)));
         binds.push(Bind::Whole(held(query.decoded("offset"), 0, 0, 10_000)));
         let list = format!(
-            "{}{only} ORDER BY {} LIMIT ${} OFFSET ${}",
-            select(self.name),
+            "{select}{only} ORDER BY {} LIMIT ${} OFFSET ${}",
             self.order,
             at + 1,
             at + 2
@@ -175,9 +179,18 @@ impl Table {
 
 /// The text of `updated_at` takes the place of the column's own.
 fn select(table: &str) -> String {
-    format!(
-        r#"SELECT *, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at FROM {table}"#
-    )
+    let updated_at = iso_utc("updated_at", "updated_at");
+    format!("SELECT *, {updated_at} FROM {table}")
+}
+
+/// `catalogIsoUtcTimestamp`
+pub fn iso_utc(column: &str, name: &str) -> String {
+    format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS {name}"#)
+}
+
+/// The pattern of a text that has `search` somewhere in it.
+pub fn containing(search: &str) -> String {
+    format!("%{}%", escaped(search))
 }
 
 /// `escapeLikePattern`
@@ -195,7 +208,9 @@ pub fn escaped(search: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{blueprints, categories, components, dimensions, fields, references, templates};
+    use crate::{
+        blueprints, categories, components, dimensions, fields, items, references, templates,
+    };
 
     fn filter(table: &Table, query: &str) -> (String, Vec<String>) {
         let query = Query::parse(Some(query));
@@ -299,6 +314,47 @@ mod tests {
                 vec!["ctg_1".to_owned(), "active".to_owned()]
             )
         );
+    }
+
+    #[test]
+    fn a_list_of_items_is_held_to_what_other_tables_have() {
+        let (sql, values) = filter(
+            &items::TABLE,
+            "search=a%25&status=draft&tag=x%22&source=tcg&blueprintState=missing&blueprintId=bpr_1&language=ja",
+        );
+        let referred = |only: &str| {
+            format!(
+                "EXISTS (SELECT 1 FROM catalog_external_product_references WHERE catalog_item_id = item.catalog_item_id{only} UNION SELECT 1 FROM catalog_external_catalog_item_references WHERE catalog_item_id = item.catalog_item_id{only})"
+            )
+        };
+        let (source, searched) = (
+            referred(" AND provider_key = $4"),
+            referred(
+                r" AND (provider_key ILIKE $5 ESCAPE '\' OR external_key ILIKE $5 ESCAPE '\')",
+            ),
+        );
+        assert_eq!(
+            sql,
+            format!(
+                r" WHERE item.blueprint_id = $1 AND item.language_code = $2 AND item.tags @> $3::text::jsonb AND item.blueprint_id IS NULL AND {source} AND (item.title ILIKE $5 ESCAPE '\' OR item.subtitle ILIKE $5 ESCAPE '\' OR item.tags::text ILIKE $5 ESCAPE '\' OR {searched}) AND status = $6"
+            )
+        );
+        assert_eq!(
+            values,
+            ["bpr_1", "ja", r#"["x\""]"#, "tcg", r"%a\%%", "draft"]
+        );
+        let sql = |query: &str| filter(&items::TABLE, query).0;
+        assert_eq!(
+            sql("blueprintState=assigned"),
+            " WHERE item.blueprint_id IS NOT NULL"
+        );
+        assert_eq!(sql("blueprintState=other&hasImages=yes&tag="), "");
+        for name in ["hasSourceReferences", "hasImages", "missingRequiredFields"] {
+            let holds = sql(&format!("{name}=true"));
+            let holds = holds.strip_prefix(" WHERE ").unwrap();
+            assert!(holds.starts_with("EXISTS ("), "{name}");
+            assert_eq!(sql(&format!("{name}=false")), format!(" WHERE NOT {holds}"));
+        }
     }
 
     #[test]

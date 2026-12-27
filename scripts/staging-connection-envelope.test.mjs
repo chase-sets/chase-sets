@@ -631,6 +631,8 @@ describe("staging aggregate direct backend envelope", () => {
     ).toBe(0);
     // Ordering, control and Payments.
     expect(nativeDispatchPassSessions("ordering.payment-deadline-sweep", true)).toBe(3);
+    // Payments, control and Settlement.
+    expect(nativeDispatchPassSessions("payments.wallet-funding-reconciliation", true)).toBe(3);
     expect(() => nativeDispatchPassSessions("sms.notification-dispatcher", true)).toThrow("registered native jobs");
     const base = enforceStagingConnectionEnvelope({ ...input, nativeJobs: "", productionNativeJobs: "" });
     const jobs = "auth.notification-dispatcher,settlement.notification-dispatcher";

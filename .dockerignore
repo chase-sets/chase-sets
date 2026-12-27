@@ -614,6 +614,9 @@ infrastructure/**/target
 !bounded-contexts/payments/features/refunds/read-model/refund-runner/**/*.rs
 !bounded-contexts/payments/features/refunds/read-model/refund-runner/**/Cargo.toml
 !bounded-contexts/payments/features/refunds/read-model/refund-runner/**/Cargo.lock
+!bounded-contexts/payments/features/wallet-funding/api/wallet-funding-reconciliation-runner/**/*.rs
+!bounded-contexts/payments/features/wallet-funding/api/wallet-funding-reconciliation-runner/**/Cargo.toml
+!bounded-contexts/payments/features/wallet-funding/api/wallet-funding-reconciliation-runner/**/Cargo.lock
 !bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/*.rs
 !bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/Cargo.toml
 !bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/Cargo.lock
@@ -1035,6 +1038,7 @@ bounded-contexts/payments/features/payments/integrations/transactional-email/pay
 bounded-contexts/payments/features/payments/read-model/payment-runner/**/target
 bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner/**/target
 bounded-contexts/payments/features/refunds/read-model/refund-runner/**/target
+bounded-contexts/payments/features/wallet-funding/api/wallet-funding-reconciliation-runner/**/target
 bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner/**/target
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-interest-runner/**/target
 bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner/**/target
