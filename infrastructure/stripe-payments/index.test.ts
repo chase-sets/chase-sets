@@ -810,6 +810,32 @@ describe("Stripe payment processor gateway", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ["holds no such payment", { object: "search_result", data: [] }, null],
+    ["sends no list", { object: "search_result" }, "could not be read"],
+    ["sends an empty answer", null, "could not be read"],
+    ["lists an empty item", { data: [null] }, "could not be read"],
+    ["lists something that is not a payment", { data: [{ id: "ch_other", status: "succeeded" }] }, "could not be read"],
+  ])("says there is no payment only when Stripe says so: Stripe %s", async (_, body, refusal) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(body)),
+    );
+    try {
+      const gateway = createStripePaymentProcessorGateway({
+        secretKey: "sk_test",
+        publishableKey: "pk_test",
+        webhookSecret: "whsec_test",
+        apiBaseUrl: "https://stripe.test",
+      });
+      const found = gateway.retrievePaymentResultByPaymentId!("pay_missing" as never);
+      if (refusal) await expect(found).rejects.toThrow(refusal);
+      else await expect(found).resolves.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   describe("looking up the Checkout Session created for a payment", () => {
     const created = { from: new Date("2026-12-25T10:00:00.000Z"), until: new Date("2026-12-25T10:25:00.900Z") };
     const own = { id: "cs_own", client_reference_id: "pay_own", metadata: { payment_id: "pay_own" } };
