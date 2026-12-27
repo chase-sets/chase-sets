@@ -1551,6 +1551,13 @@ function applyPreviewNativeHostStepInsertions(record) {
   return applyStepInsertions(record, reviewedPreviewNativeHostStepInsertions);
 }
 
+// The image build restores main's compiled native hosts first; no grant moves to the new step.
+const nativeHostCacheRestoreInsertion = {
+  file: ".github/workflows/platform-pr.yml",
+  jobId: "docker-image",
+  position: 5,
+};
+
 function applyStepInsertions(record, insertions) {
   return insertions.reduce((current, insertion) => {
     if (current.file !== insertion.file || current.jobId !== insertion.jobId) return current;
@@ -2027,7 +2034,7 @@ describe("managed Postgres authority source generator", () => {
         .map(moveReviewedPreviewCleanupAnchors)
         .map(applyRestorePointKeyStepMoves),
     )
-      .map((record) => applyStepInsertions(record, [rollbackTargetCheckInsertion]))
+      .map((record) => applyStepInsertions(record, [rollbackTargetCheckInsertion, nativeHostCacheRestoreInsertion]))
       .concat(rollbackTargetCheckDelta);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
