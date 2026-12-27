@@ -73,6 +73,17 @@ fn page(listings: &[Value], total: usize, next: Option<&str>) -> Value {
     }))
 }
 
+/// A search eBay refused, for what it names.
+fn refused(names: &[&str]) -> Value {
+    let named = |name: &&str| json!({ "__typename": name });
+    result(&json!({
+        "__typename": "SellerListingSearchInvalidInput",
+        "validationErrors": names.iter().map(named).collect::<Vec<_>>(),
+    }))
+}
+
+const PLACE: &str = "SellerListingSearchInvalidPageCursorError";
+
 fn beside(legacy: Option<Progress>) -> Checkpoint {
     Checkpoint {
         census: "inventory".into(),
@@ -250,7 +261,6 @@ async fn a_list_ends_after_so_many_pages() {
 
 #[tokio::test]
 async fn a_place_ebay_forgot_starts_the_list_over() {
-    let name = json!({ "__typename": "SellerListingSearchInvalidPageCursorError" });
     let from = Progress {
         cursor: Some("c1".into()),
         page: 1,
@@ -258,13 +268,22 @@ async fn a_place_ebay_forgot_starts_the_list_over() {
         ..Progress::default()
     };
     let mut kept = Kept::default();
-    let answers = replies(vec![(200, result(&name))]);
-    let (came, _) = on(answers, Some(from), &mut kept).await;
+    let answers = replies(vec![(200, refused(&[PLACE]))]);
+    let (came, _) = on(answers, Some(from.clone()), &mut kept).await;
     assert_eq!(came, Err(Refusal::Incomplete));
     assert_eq!(kept.saved, [beside(Some(Progress::default()))]);
     let kept = serde_json::to_value(&kept.saved[0].legacy).unwrap();
     let start = json!({ "cursor": null, "page": 0, "total": null, "done": false, "listings": [] });
     assert_eq!(kept, start);
+    // Any other refusal is a question Chase Sets got wrong, on a later page too.
+    let other = "PaginationPageSizeExceedError";
+    for names in [&[][..], &[other], &[PLACE, other]] {
+        let mut kept = Kept::default();
+        let answers = replies(vec![(200, refused(names))]);
+        let (came, _) = on(answers, Some(from.clone()), &mut kept).await;
+        assert_eq!(came, Ok(Census::Unreadable), "{names:?}");
+        assert_eq!(kept.saved, []);
+    }
 }
 
 #[tokio::test]
@@ -342,8 +361,13 @@ async fn an_answer_in_another_shape_says_nothing_and_is_not_asked_for_again() {
         with(page(&[], 0, None), &json!({ "unexpected": true })),
         with(page(&[], 0, None), &json!({ "errors": [] })),
         name("SellerListingSearchInvalidInput"),
+        result(&json!({
+            "__typename": "SellerListingSearchInvalidInput",
+            "validationErrors": null,
+        })),
         // A place that is refused on the first page is a question Chase Sets got wrong.
-        name("SellerListingSearchInvalidPageCursorError"),
+        refused(&[PLACE]),
+        name(PLACE),
         result(&json!({ "__typename": "SellerListingsV2", "listings": [], "pagination": null })),
         found(only.clone(), &json!({})),
         found(
