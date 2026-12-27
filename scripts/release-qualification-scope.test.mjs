@@ -1061,10 +1061,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // So did the React panel that listed a channel's differences, under features/reconciliation/.
       // The script that ends the staging advisory's scenario seed is persistent too.
       // So is the native read of the wallet adjustment reconciliation report.
-      // The native runner that asks what became of a payment added eight, all persistent, and the one that asks
+      // The native runner that asks what became of a payment added sixteen, all persistent, and the one that asks
       // what became of a wallet funding seven.
-      discovered: 211,
-      persistentCount: 207,
+      discovered: 219,
+      persistentCount: 215,
       ruledCount: 4,
     });
   });

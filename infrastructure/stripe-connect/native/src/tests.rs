@@ -1,11 +1,12 @@
 use super::*;
-use crate::payments::*;
+use crate::{creation::*, payments::*};
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
 };
 
+mod creation;
 mod refunds;
 mod standing;
 
@@ -265,6 +266,9 @@ async fn a_payment_is_asked_for_and_read_as_the_incumbent_does() {
                 .as_str()
                 .map(str::to_owned),
             failure_message: None,
+            redirect_url: None,
+            client_secret: None,
+            declined: false,
             liability: None,
             returned: None,
         };

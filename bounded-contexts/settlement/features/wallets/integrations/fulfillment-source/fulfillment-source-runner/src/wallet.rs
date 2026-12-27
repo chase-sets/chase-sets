@@ -1,8 +1,9 @@
-//! A wallet, as far as Settlement's projections move money in it: the balances,
-//! the negative status, the entries and the spend holds `evolveWallet` keeps, and
-//! the `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
-//! `MarkLedgerEntryAvailable`, `RefundBalanceCredit` and `ReleaseSpendHold`
-//! branches of `decideWallet`. `refund` has the ones of a refund to the card.
+//! A wallet, as far as native code moves money in it: the balances, the negative
+//! status, the entries and the spend holds `evolveWallet` keeps, and the
+//! `OpenWallet`, `PostLedgerEntry`, `CreditSellerCapture`,
+//! `MarkLedgerEntryAvailable`, `RefundBalanceCredit`, `ReleaseSpendHold`,
+//! `RetireSpendHold` and `SetSpendHoldExpiry` branches of `decideWallet`. `refund`
+//! has the ones of a refund to the card.
 //! Every command also takes back the lost card disputes that nothing waits on.
 use crate::{PURCHASE, Stop};
 use chase_sets_projection_runner::{
@@ -31,6 +32,8 @@ pub const PROOF_CREDIT: &str = "settlement.wallet.staging-proof-credit-posted";
 
 /// `MONEY_AMOUNT_MAX_CENTS`.
 const MAX_CENTS: i64 = 999_999_999_999;
+/// `DEFAULT_SPEND_HOLD_TTL_MS`.
+const HOLD_MS: i64 = 72 * 60 * 60 * 1000;
 const USD: &str = "usd";
 /// `BALANCE_CREDIT_REFUND_ENTRY_PREFIX`.
 const RETURNED: &str = "led_balance_credit_refund_";
@@ -130,6 +133,10 @@ struct Hold {
     payment: Value,
     amount: String,
     active: bool,
+    placed: Value,
+    /// Its `expiresAt`: null for a hold no sweep may release yet, and none for one
+    /// whose fact has no such member, which the aggregate takes for a time.
+    expires: Option<Value>,
     /// The money added by card that it reserves.
     portions: Vec<Portion>,
     /// What it holds of available balance, when it reserves some of the other.
@@ -156,6 +163,11 @@ pub struct Wallet {
 
 pub fn stream(account: &str) -> String {
     format!("settlement.wallet-{account}")
+}
+
+/// `balanceCreditHoldId`: the hold on the wallet credit a payment uses.
+pub fn payment_hold(payment: &str) -> String {
+    format!("hold_balance_credit_{payment}")
 }
 
 impl Wallet {
@@ -248,6 +260,8 @@ impl Wallet {
                 self.holds.push(Hold {
                     available: (!portions.is_empty()).then_some(cents),
                     portions,
+                    placed: data.get("placedAt").cloned().unwrap_or_default(),
+                    expires: data.get("expiresAt").cloned(),
                     ..hold(data, amount, true)
                 });
             }
@@ -264,8 +278,14 @@ impl Wallet {
                 }
             }
             HOLD_RETIRED => self.holds.push(hold(data, "0.00", false)),
-            // Neither moves money, and no command here reads what they keep.
-            HOLD_EXPIRY_SET | PROOF_CREDIT => {}
+            HOLD_EXPIRY_SET => {
+                let id = data.get("holdId").unwrap_or(&Value::Null);
+                for hold in self.holds.iter_mut().filter(|hold| hold.id == *id) {
+                    hold.expires = data.get("expiresAt").cloned();
+                }
+            }
+            // It moves no money, and no command here reads what it keeps.
+            PROOF_CREDIT => {}
             _ => self.added.evolve(kind, data)?,
         }
         if let Some(name) = moment(kind) {
@@ -603,6 +623,63 @@ impl Wallet {
         self.settled(vec![(HOLD_RELEASED, data)])
     }
 
+    /// `RetireSpendHold`: the hold of a payment that will never be made is released, or
+    /// when none was placed yet, recorded so that none can be. Nothing when either has
+    /// already happened.
+    pub fn retire(
+        &self,
+        account: &str,
+        payment: &str,
+        reason: &str,
+        at: Option<&Value>,
+    ) -> Result<Vec<Event>, Stop> {
+        let (Some(own), Some(currency)) = (&self.account, &self.currency) else {
+            return Err(Stop::Poison);
+        };
+        if own != account {
+            return Err(Stop::Poison);
+        }
+        let id = payment_hold(payment);
+        if let Some(held) = self.holds.iter().find(|held| held.id == id.as_str()) {
+            if !held.payment.is_null() && held.payment != payment {
+                return Err(Stop::Poison);
+            }
+            return self.release(&id, reason, at);
+        }
+        let data = json!({
+            "accountId": own,
+            "holdId": id,
+            "paymentId": payment,
+            "currencyCode": currency,
+            "reason": reason,
+            "retiredAt": timestamp(at)?,
+        });
+        self.settled(vec![(HOLD_RETIRED, data)])
+    }
+
+    /// `SetSpendHoldExpiry`: a hold placed without an expiry gets the one it would have
+    /// had. Nothing for a hold that has one, is released or was never placed.
+    pub fn set_expiry(&self, hold: &str, at: Option<&Value>) -> Result<Vec<Event>, Stop> {
+        let account = self.account.as_ref().ok_or(Stop::Poison)?;
+        let found = self.holds.iter().find(|held| held.id == hold);
+        let Some(held) =
+            found.filter(|held| held.active && held.expires.as_ref().is_some_and(Value::is_null))
+        else {
+            return self.settled(Vec::new());
+        };
+        let Parsed::Ms(placed) = time::parse(timestamp(Some(&held.placed))?) else {
+            return Err(Stop::Time);
+        };
+        let expires = time::iso(placed + HOLD_MS).ok_or(Stop::Poison)?;
+        let data = json!({
+            "accountId": account,
+            "holdId": hold,
+            "expiresAt": expires,
+            "setAt": timestamp(at)?,
+        });
+        self.settled(vec![(HOLD_EXPIRY_SET, data)])
+    }
+
     /// `assertExistingWalletEntryMatches`.
     pub fn matches(&self, posting: &Posting<'_>) -> Result<(), Stop> {
         let expected = amount(posting.cents)?;
@@ -643,6 +720,8 @@ fn hold(data: &Map<String, Value>, amount: &str, active: bool) -> Hold {
         payment: of("paymentId"),
         amount: amount.into(),
         active,
+        placed: Value::Null,
+        expires: Some(Value::Null),
         portions: Vec::new(),
         available: None,
     }

@@ -208,6 +208,15 @@ export const NATIVE_JOBS = Object.freeze({
     asksStripe: true,
     long: true,
   }),
+  // Payments: settles with Stripe whatever nobody has finished: payments that were announced, asked for or wait
+  // for their buyer, refunds that were reserved, and cards an agent may not use any more.
+  "payments.reconciliation": Object.freeze({
+    targetContextName: "payments",
+    furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalKey: "paymentReconciliationIntervalMs",
+    asksStripe: true,
+    long: true,
+  }),
   // Payments: finds out from Stripe what became of the wallet fundings and refunds that are not settled, and
   // has Settlement hold, credit or give back their money.
   "payments.wallet-funding-reconciliation": Object.freeze({

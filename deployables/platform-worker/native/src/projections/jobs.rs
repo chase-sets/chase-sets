@@ -31,6 +31,7 @@ use chase_sets_marketplace_review_opportunity_publication_runner::postgres as op
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
 use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
+use chase_sets_payments_payment_outcome_runner::postgres as payments;
 use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
 use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
 use chase_sets_platform_operations_gmv_runner::postgres as gmv;
@@ -117,6 +118,7 @@ jobs! {
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
     "settlement.liability-reconciliation" => liability::run_liability_reconciliation, LiabilityReconciliation;
     "ordering.payment-deadline-sweep" => payment_deadlines::run_payment_deadlines, PaymentDeadlines, FURTHER;
+    "payments.reconciliation" => payments::run_payment_reconciliation, PaymentReconciliation, FURTHER;
     "payments.wallet-funding-reconciliation" => wallet_fundings::run_wallet_funding_reconciliation, WalletFundingReconciliation, FURTHER;
     "pricing.market-rollups-closer" => market_rollups::run_market_rollups, MarketRollups;
     "pricing.repricing-drift-sweep" => repricing::run_drift_sweep, DriftSweep;
@@ -185,6 +187,7 @@ pub use feedback::address_team;
 pub const PAID: &[&str] = &[
     "settlement.liability-reconciliation",
     "ordering.payment-deadline-sweep",
+    "payments.reconciliation",
     "payments.wallet-funding-reconciliation",
 ];
 pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";

@@ -1,26 +1,58 @@
-//! What another context's pass asks Payments and Stripe about a payment.
+//! One leased pass of the job: what it takes up, in what order, and for how long.
 //!
-//! Every transaction is on Payments' database, and none is open while Stripe is asked.
+//! Every transaction of it is on one database, and none is open while Stripe is asked.
 //! What Stripe said is recorded only against the payment as it stands by then.
 use crate::{Payment, Reason, reason::reason};
+pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::postgres::{
-    Error, Handler, append::now, job::Write, steps::Steps,
+    Handler,
+    append::now,
+    job::{Schedule, Write},
+    steps::{Steps, run_steps_fenced},
+    sweeps::Failed,
 };
 use chase_sets_stripe::Stripe;
-use std::time::Duration;
+use serde_json::{Value, json};
+use std::{num::NonZeroU32, time::Duration};
 
+pub(crate) mod creations;
 pub(crate) mod deadline;
+pub(crate) mod operations;
 mod payments;
+pub(crate) mod refunds;
+pub(crate) mod reservations;
+mod wallet;
 
 pub use deadline::{BeforeDeadline, Unverified, reconcile_order_payment_before_deadline};
 
 const PAYMENTS: &str = "payments";
+const SETTLEMENT: &str = "settlement";
+/// The context this job opens beyond its own, for the wallet credit a payment uses.
+pub const FURTHER: &[&str] = &[SETTLEMENT];
 
+/// When each part of a pass starts on nothing more, so that the parts after it have their
+/// turn. The first of each part starts even so.
+pub(crate) const RESERVING: Duration = Duration::from_secs(10);
+pub(crate) const CREATING: Duration = Duration::from_secs(15);
+pub(crate) const PAYING: Duration = Duration::from_secs(35);
 /// Nothing is asked of Stripe later than this, and no answer to a question is awaited
 /// after `ANSWERED`. What Stripe is told to do takes at most `chase_sets_stripe::LIMIT`
 /// and so is over by then, and is recorded before the pass ends.
 pub(crate) const ASKING: Duration = Duration::from_secs(45);
 pub const ANSWERED: Duration = Duration::from_secs(55);
+
+/// Public so the host's registry reads its schedule.
+pub struct PaymentReconciliation;
+
+impl PaymentReconciliation {
+    pub const SCHEDULE: Schedule = Schedule {
+        name: "payments.reconciliation",
+        target: PAYMENTS,
+        statement_seconds: NonZeroU32::new(5).unwrap(),
+        idle_transaction_seconds: NonZeroU32::new(8).unwrap(),
+        pass_timeout: Duration::from_secs(60),
+    };
+}
 
 /// `transactionLock`: keeps everybody else from what the key names until the transaction
 /// ends.
@@ -43,6 +75,25 @@ pub(crate) const HELD_BY_ANOTHER: &str = "SELECT other.payment_id
 pub(crate) const HOLD_AGAIN: &str = "UPDATE payments_payment_creation_reservations
      SET status = 'active', updated_at = $2::text::timestamptz
      WHERE payment_id = $1 AND status = 'failed'";
+/// `recordPaymentProviderIdempotencyKey`.
+pub(crate) const RECORD_KEY: &str = "INSERT INTO payments_provider_idempotency_keys (
+       operation_key, provider_name, operation_kind, account_id, provider_object_reference,
+       idempotency_key, created_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7::text::timestamptz)
+     ON CONFLICT (operation_key) DO UPDATE
+     SET provider_name = EXCLUDED.provider_name,
+         operation_kind = EXCLUDED.operation_kind,
+         account_id = EXCLUDED.account_id,
+         provider_object_reference = EXCLUDED.provider_object_reference,
+         idempotency_key = EXCLUDED.idempotency_key";
+/// `recordPaymentReconciliationRun`.
+pub(crate) const RECORD_RUN: &str = "INSERT INTO payments_reconciliation_runs (
+       reconciliation_run_id, kind, checked_count, attention_count, status, summary,
+       started_at, completed_at
+     ) VALUES ($1, 'payments', $2::int, $3::int, $4, $5::text::jsonb,
+       $6::text::timestamptz, $7::text::timestamptz)
+     ON CONFLICT (reconciliation_run_id) DO NOTHING";
+
 /// What is said of a payment that Stripe could not be asked about.
 const LOOKUP: &str = "Provider payment lookup failed.";
 pub(crate) const TIME_SPENT: Reason = reason("time-spent", LOOKUP);
@@ -57,12 +108,156 @@ const COMMAND: &str = "Payment reconciliation command failed.";
 const RECORD_REFUSED: Reason = reason("record-refused", COMMAND);
 const RECORD_UNAVAILABLE: Reason = reason("record-unavailable", COMMAND);
 
+/// One leased pass of `payments.reconciliation`. The host names the Stripe account
+/// (`chase_sets_stripe::keep`) and Settlement's database (`contexts::keep`) before the
+/// first.
+///
+/// Of the pass it returns, `due` counts what it found unsettled, `ran` what it left
+/// nothing to do about for now and `acted` those of them it recorded something of.
+/// `failed` names each other one it reached with what keeps it open.
+pub async fn run_payment_reconciliation(
+    interval_ms: i32,
+    target: Endpoint<'_>,
+    control: Endpoint<'_>,
+    owner: &str,
+) -> Result<Done, Error> {
+    let stripe = chase_sets_stripe::kept().ok_or(Error::Session)?;
+    let reconciliation = async |steps: &mut Steps<'_>| {
+        let started = now()?;
+        let mut tally = Tally::default();
+        let mut reach = Reach { steps, stripe };
+        reservations::retire(&mut reach, &mut tally).await?;
+        creations::settle(&mut reach, &mut tally).await?;
+        payments::settle(&mut reach, owner, &mut tally).await?;
+        let reported = operations::settle(&mut reach, owner, &mut tally).await?;
+        refunds::report(&mut reach, &reported, &mut tally).await?;
+        reach
+            .steps
+            .on(PAYMENTS, async |handler: &mut Handler<'_>| {
+                tally.record(handler, &started).await
+            })
+            .await?;
+        Ok(Done {
+            pass: JobPass::Ran {
+                due: tally.due,
+                ran: tally.ran,
+                acted: tally.acted,
+            },
+            failed: tally.failed,
+            amounts: Vec::new(),
+        })
+    };
+    run_steps_fenced(
+        &PaymentReconciliation::SCHEDULE,
+        interval_ms,
+        target,
+        control,
+        owner,
+        reconciliation,
+    )
+    .await
+}
+
+/// What a pass did, as its run row and the worker's log tell it.
+#[derive(Default)]
+struct Tally {
+    due: u64,
+    ran: u64,
+    acted: u64,
+    failed: Vec<Failed>,
+    /// The payments it looked at.
+    payments: Vec<String>,
+    /// Those of them, and of its operations, whose payment it recorded something of.
+    repaired: u64,
+    /// The operations it looked at, creations included, and those that are over.
+    operations: u64,
+    resolved: u64,
+    /// `PaymentReconciliationAttentionItem`s.
+    attention: Vec<Value>,
+}
+
+/// `item` as the worker can read it in a job's reply. An operation's key has colons.
+pub(crate) fn named(item: &str) -> String {
+    let read = |of: char| of.is_ascii_alphanumeric() || matches!(of, '.' | '_' | '-');
+    item.chars()
+        .map(|of| if read(of) { of } else { '.' })
+        .take(96)
+        .collect()
+}
+
+impl Tally {
+    /// Nothing is left to do about one thing for now.
+    fn done(&mut self, acted: bool) {
+        self.ran += 1;
+        self.acted += u64::from(acted);
+    }
+
+    /// Something keeps `item` open that nobody has to look at yet.
+    fn left(&mut self, item: &str, reason: Reason) {
+        self.failed.push(Failed {
+            item: named(item),
+            code: Some(reason.code.to_owned()),
+        });
+    }
+
+    /// Something keeps `item` open that an operator is told of, in what `told` says.
+    fn tell(&mut self, item: &str, told: Value, reason: Reason) {
+        self.tell_in(item, told, reason, reason.words.to_owned());
+    }
+
+    /// `tell`, in other `words` than the reason's.
+    fn tell_in(&mut self, item: &str, mut told: Value, reason: Reason, words: String) {
+        self.left(item, reason);
+        told["reason"] = words.into();
+        self.attention.push(told);
+    }
+
+    async fn record(&self, handler: &mut Handler<'_>, started: &str) -> Result<(), Error> {
+        let (checked, attention) = (self.payments.len() as i32, self.attention.len() as i32);
+        let status = match attention {
+            0 => "completed",
+            _ => "attention-required",
+        };
+        let summary = json!({
+            "checked": checked,
+            "repaired": self.repaired,
+            "attention": attention,
+            "payment_ids": self.payments,
+            "provider_operations_checked": self.operations,
+            "provider_operations_resolved": self.resolved,
+            "attention_items": self.attention,
+        });
+        let id = handler.mint("rec").await?;
+        let record = handler.prepare(RECORD_RUN).await?;
+        let (summary, completed) = (summary.to_string(), now()?);
+        handler
+            .execute(
+                &record,
+                &[
+                    &id, &checked, &attention, &status, &summary, &started, &completed,
+                ],
+            )
+            .await
+            .map(drop)
+    }
+}
+
 /// Why nothing more is done about one thing.
 pub(crate) enum Fault {
-    /// It stays as it is for now.
+    /// It is left to another pass.
     Left(Reason),
     /// The pass must end.
     Ends(Error),
+}
+
+impl Fault {
+    /// The same, in other words when it is only this one thing that is left.
+    fn said(self, words: &'static str) -> Self {
+        match self {
+            Self::Left(reason) => Self::Left(Reason { words, ..reason }),
+            ends => ends,
+        }
+    }
 }
 
 impl From<Error> for Fault {
@@ -91,7 +286,7 @@ impl From<chase_sets_stripe::Error> for Fault {
     }
 }
 
-/// What a pass reaches Payments' database and Stripe through.
+/// What a pass reaches its databases and Stripe through.
 struct Reach<'p, 's> {
     steps: &'p mut Steps<'s>,
     stripe: &'p Stripe,
@@ -105,6 +300,24 @@ impl Reach<'_, '_> {
         work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<Result<T, Reason>, Error>,
     ) -> Result<T, Fault> {
         self.steps.on(PAYMENTS, work).await?.map_err(Fault::Left)
+    }
+
+    /// `on`, whether or not the lease is still held, for what Stripe has already done.
+    async fn keep<T>(
+        &mut self,
+        work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<Result<T, Reason>, Error>,
+    ) -> Result<T, Fault> {
+        self.steps
+            .settle(PAYMENTS, work)
+            .await?
+            .map_err(Fault::Left)
+    }
+
+    /// Whether a part of the pass that ends at `end` starts on one thing more, having
+    /// started on `started` so far.
+    fn starts(&self, started: usize, end: Duration) -> bool {
+        let elapsed = self.steps.elapsed();
+        elapsed < end || (started == 0 && elapsed < ASKING)
     }
 
     fn may_ask(&self) -> Result<(), Fault> {
@@ -131,10 +344,7 @@ impl Reach<'_, '_> {
     }
 
     /// Has Stripe do something, and always waits for what came of it.
-    async fn order<T>(
-        &self,
-        request: impl AsyncFnOnce(&Stripe) -> Result<T, chase_sets_stripe::Error>,
-    ) -> Result<Result<T, chase_sets_stripe::Error>, Fault> {
+    async fn order<T>(&self, request: impl AsyncFnOnce(&Stripe) -> T) -> Result<T, Fault> {
         self.may_ask()?;
         Ok(request(self.stripe).await)
     }
@@ -168,14 +378,14 @@ impl Held {
         }))
     }
 
-    /// Appends what was decided, if that was anything.
-    async fn record(&mut self, handler: &mut Handler<'_>) -> Result<(), Error> {
+    /// Appends what was decided. Whether that was anything.
+    async fn record(&mut self, handler: &mut Handler<'_>) -> Result<bool, Error> {
         let write = Write {
             stream: self.stream.clone(),
             length: self.length,
             events: std::mem::take(&mut self.payment.decided),
         };
-        handler.append_as_system(vec![write]).await.map(drop)
+        handler.append_as_system(vec![write]).await
     }
 
     /// Lets the orders of a payment that will not be made be paid with another.
@@ -184,4 +394,32 @@ impl Held {
         let id = self.payment.id();
         handler.execute(&over, &[&id, &status, &at]).await.map(drop)
     }
+}
+
+/// Records what came of an operation, of a key and a kind, and the key Stripe knows it by.
+async fn record_key(
+    handler: &Handler<'_>,
+    operation: [&str; 2],
+    account: Option<&str>,
+    reference: &str,
+    idempotency_key: &str,
+    at: &str,
+) -> Result<(), Error> {
+    let [key, kind] = operation;
+    let record = handler.prepare(RECORD_KEY).await?;
+    handler
+        .execute(
+            &record,
+            &[
+                &key,
+                &crate::STRIPE,
+                &kind,
+                &account,
+                &reference,
+                &idempotency_key,
+                &at,
+            ],
+        )
+        .await
+        .map(drop)
 }

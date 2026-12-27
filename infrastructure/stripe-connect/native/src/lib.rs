@@ -5,13 +5,14 @@ use reqwest::{Client, RequestBuilder, Response, Url, redirect::Policy};
 use serde_json::Value;
 use std::{sync::OnceLock, time::Duration};
 
+pub mod creation;
 pub mod payments;
 pub mod refunds;
 #[cfg(test)]
 mod tests;
 
 /// `STRIPE_API_VERSION` of infrastructure/stripe-config.
-const VERSION: &str = "2026-10-28.endive";
+pub const VERSION: &str = "2026-10-28.endive";
 const LIVE: &str = "https://api.stripe.com";
 
 /// The longest a call may take, connecting and reading its reply included. A
