@@ -2,7 +2,7 @@ import type { Bench } from "./bench";
 import { id } from "./callers";
 import { ids } from "./catalog-authored";
 import { changing, lives } from "./catalog-changes";
-import { blueprint, category, component, dimension, field, option, words } from "./catalog-fixtures";
+import { blueprint, category, component, dimension, field, inGoodCondition, option, words } from "./catalog-fixtures";
 
 type Body = Readonly<Record<string, unknown>>;
 
@@ -274,6 +274,46 @@ export async function blueprints(bench: Bench) {
     chosen(size, { appliesWhen: [clause(condition), clause(condition)] }),
     chosen(size, { appliesWhen: [clause(size)] }),
   ]);
+  for (const [name, wrong] of [
+    ["no list", {}],
+    ["nothing", null],
+  ] as const)
+    await setDimensions(`that are ${name}`, 400, wrong as never);
+  for (const [name, own] of [
+    ["another kind of id", { dimensionId: option(1) }],
+    ["no options", { allowedOptionIds: undefined }],
+    ["an option of another kind", { allowedOptionIds: [option(1), "large"] }],
+    ["no word on whether it is required", { required: undefined }],
+    ["a text for whether it is required", { required: "true" }],
+    ["one clause for a list", { appliesWhen: {} }],
+    ["a clause of another kind", { appliesWhen: [clause(condition), clause(option(1))] }],
+    ["a clause without options", { appliesWhen: [{ dimensionId: condition }] }],
+    ["all of it wrong", { dimensionId: 1, allowedOptionIds: 1, required: 1, appliesWhen: 1 }],
+  ] as const)
+    await setDimensions(`with ${name}`, 400, [chosen(size), chosen(condition, own)]);
+  await setDimensions("with nothing for a rule", 400, [null]);
+
+  // One in use only takes more options of the dimensions it has.
+  const used = (own: Body = {}, sizes: Body = {}) => [
+    chosen(size, { allowedOptionIds: [option(11)], appliesWhen: inGoodCondition, ...sizes }),
+    chosen(condition, { allowedOptionIds: [option(1), option(2)], ...own }),
+  ];
+  const more = { allowedOptionIds: [option(3), ` ${option(1)} `, option(2), option(3)] };
+  for (const [name, status, dimensionRules] of [
+    ["the same", 400, used()],
+    ["one option less", 400, used({ allowedOptionIds: [option(1)] })],
+    ["another option", 400, used({ allowedOptionIds: [option(1), option(3)] })],
+    ["every option", 400, used({ allowedOptionIds: [] })],
+    ["optional", 400, used({ ...more, required: false })],
+    ["at all times", 400, used(more, { appliesWhen: null })],
+    ["one dimension less", 400, used(more).slice(1)],
+    ["one dimension more", 400, [...used(more), chosen("dim_b")]],
+    ["one twice", 400, [...used(more), chosen(condition)]],
+    ["one option more", 200, used(more)],
+    ["that option once more", 400, used(more)],
+    ["one less again", 400, used()],
+  ] as const)
+    await setDimensions(`of one in use, ${name}`, status, dimensionRules, blueprint.active);
   for (const which of ["active", "deprecated", "archived"] as const) {
     await setDimensions(`when it is ${which}`, 400, [], blueprint[which]);
     await setOrder(`when it is ${which}`, 400, [], blueprint[which]);
