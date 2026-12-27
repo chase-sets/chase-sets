@@ -12,4 +12,7 @@ export type CatalogAssetStoragePutResult = Readonly<{
 
 export type CatalogAssetStorage = Readonly<{
   putObject(input: CatalogAssetStoragePutInput): Promise<CatalogAssetStoragePutResult>;
+  getObject(key: string): Promise<Readonly<{ body: Uint8Array }> | null>;
 }>;
+
+export type CatalogAssetWriter = Pick<CatalogAssetStorage, "putObject">;

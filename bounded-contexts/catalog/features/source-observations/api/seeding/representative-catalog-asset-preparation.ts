@@ -1,13 +1,28 @@
 import { createHash } from "node:crypto";
 import type { RepresentativeCatalogProductAssetSource } from "../source-observation-runtime-contracts";
-import { prepareProductAssetSource, type PreparedProductAssetSource } from "./product-asset-normalization";
+import {
+  prepareProductAssetSource,
+  type PreparedProductAssetSource,
+  type ProductAssetShape,
+} from "./product-asset-normalization";
 
 export const REPRESENTATIVE_CATALOG_ASSET_CONCURRENCY = 4;
 const MAX_BATCH_SOURCE_BYTES = REPRESENTATIVE_CATALOG_ASSET_CONCURRENCY * 50 * 1024 * 1024;
 
+export type RepresentativeCatalogPictureSource = RepresentativeCatalogProductAssetSource &
+  Readonly<{ shape: ProductAssetShape }>;
+
+/** One source can be a card in one place and any picture in another, so its bytes alone do not name its sizes. */
+export function preparedPictureKey({
+  shape,
+  sourceHash,
+}: Pick<RepresentativeCatalogPictureSource, "shape" | "sourceHash">): string {
+  return `${shape} ${sourceHash}`;
+}
+
 export function createRepresentativeCatalogAssetPreparation(prepareSource = prepareProductAssetSource) {
   const sources = new Map<string, Promise<PreparedProductAssetSource>>();
-  return async (batch: readonly RepresentativeCatalogProductAssetSource[], signal?: AbortSignal) => {
+  return async (batch: readonly RepresentativeCatalogPictureSource[], signal?: AbortSignal) => {
     signal?.throwIfAborted();
     if (
       batch.length > REPRESENTATIVE_CATALOG_ASSET_CONCURRENCY ||
@@ -19,12 +34,13 @@ export function createRepresentativeCatalogAssetPreparation(prepareSource = prep
       batch.map(async (source) => {
         const hash = `sha256:${createHash("sha256").update(source.body).digest("hex")}`;
         if (hash !== source.sourceHash) throw new Error("Representative Catalog asset source hash mismatch.");
-        let prepared = sources.get(hash);
+        const key = preparedPictureKey(source);
+        let prepared = sources.get(key);
         if (!prepared) {
-          prepared = prepareSource(source.body);
-          sources.set(hash, prepared);
+          prepared = prepareSource(source.body, source.shape);
+          sources.set(key, prepared);
         }
-        return [hash, await prepared] as const;
+        return [key, await prepared] as const;
       }),
     );
     const prepared = new Map<string, PreparedProductAssetSource>();

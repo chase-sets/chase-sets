@@ -4,7 +4,7 @@ import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import type { SourceObservationPokemonCardNormalized } from "../../domain/domain";
-import type { CatalogAssetStorage } from "../seeding/asset-storage";
+import type { CatalogAssetWriter } from "../seeding/asset-storage";
 import { normalizeProductAssetSet, type CatalogImageProcessor } from "../seeding/product-asset-normalization";
 import type { CatalogProviderIntegrationProfile, TcgdexJsonConnectorProfile } from "../provider-integration-profiles";
 
@@ -445,7 +445,7 @@ export async function normalizeTcgdexImageAsset(input: {
   storageBaseKey: string;
   observedAt: string;
   fetcher: typeof globalThis.fetch;
-  assetStorage: CatalogAssetStorage;
+  assetStorage: CatalogAssetWriter;
   imageProcessor?: CatalogImageProcessor;
 }): Promise<NonNullable<SourceObservationPokemonCardNormalized["productAssetSet"]>> {
   const connector = requireTcgdexConnector(input.profile);
@@ -464,6 +464,7 @@ export async function normalizeTcgdexImageAsset(input: {
 
   return normalizeProductAssetSet({
     sourceBody: body,
+    shape: "pokemon-card",
     sourceContentType: contentType,
     sourceProviderKey: "tcgdex",
     sourceUrl: assetUrl,
