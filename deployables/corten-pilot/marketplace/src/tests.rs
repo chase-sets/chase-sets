@@ -37227,8 +37227,52 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
+        // Another label's batch by how it stands: `1` confirmed and never started, `2` the same with an
+        // old price and a chosen service, `3` started before it could be dropped, `4` no answer to the
+        // drop, `5` being bought and `6` dropped.
+        "batch" | "drop" if sent["attempt"].as_str().is_some_and(|attempt| attempt.starts_with("123e4567-e89b-42d3-a456-42661417401")) => {
+            let attempt = sent["attempt"].as_str().unwrap().to_owned();
+            assert!(action == "batch" || sent == json!({"attempt":attempt}), "{sent}");
+            let kind = if action == "drop" && matches!(&attempt[35..], "1" | "2") { "6" } else { &attempt[35..] };
+            if action == "drop" && kind == "4" {
+                return StatusCode::BAD_GATEWAY.into_response();
+            }
+            let mut only = package(&id('b'));
+            only["packageId"] = json!("cfp_2");
+            let mut another = json!({"reason":"replacement"});
+            let mut notices = json!([]);
+            match kind {
+                "1" | "4" => another["unstarted"] = json!("current"),
+                "2" => {
+                    another["unstarted"] = json!("expired");
+                    only["service"] = json!("Priority");
+                    only["chosen"] = json!(true);
+                }
+                "3" if action == "drop" => {
+                    notices = json!([{"code":"drop-refused","message":"This label was already being bought, so it was not dropped.",
+                        "nextAction":"Check below how it stands. If it was bought and you don't need it, void it."}]);
+                }
+                "3" => another["unstarted"] = json!("current"),
+                _ => {}
+            }
+            only["state"] = json!(match kind { "1" | "4" => "waiting", "6" => "not-bought", _ => "buying" });
+            if kind == "6" {
+                only["reason"] = json!("dropped");
+                only["message"] = json!("This purchase was dropped, so order SHOP-52's label was not bought. You were not charged.");
+                only["nextAction"] = json!("Review it again if you still need another label.");
+            }
+            let count = |state: &str| u64::from(only["state"] == state);
+            Json(json!({
+                "batch":"cpb_3","attempt":attempt,"digest":"a".repeat(64),"recordIds":[id('b')],"separate":[],
+                "packageCount":1,"totalCents":499,"currency":"USD","boughtCount":0,"paidCents":0,
+                "waitingCount":count("waiting"),"buyingCount":count("buying"),"checkingCount":0,"notBoughtCount":count("not-bought"),
+                "done":kind == "6","packages":[only],"notices":notices,"another":another
+            }))
+            .into_response()
+        }
         // Labels another can be asked for from: an order's first label, its second box, one a newer label
-        // replaced, an eBay order's, and one whose replacement is not settled.
+        // replaced, an eBay order's, one whose replacement is not settled and one whose replacement was
+        // confirmed and never started.
         "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174777" => {
             let slip = |number: u64, record: char, package: String, more: Value| {
                 let mut slip = json!({"number":number,"recordId":id(record),"packageId":package,"packageVersion":0,"shipTo":null,
@@ -37238,7 +37282,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                 slip
             };
             Json(json!({
-                "attempt":"123e4567-e89b-42d3-a456-426614174777","packageCount":5,"labelCount":3,"testLabelCount":0,"labelsReady":false,
+                "attempt":"123e4567-e89b-42d3-a456-426614174777","packageCount":6,"labelCount":3,"testLabelCount":0,"labelsReady":false,
                 "omittedCount":0,"sheets":[{"size":"4x6","mode":"production","count":3,"testCount":0}],
                 "packages":[
                     slip(1, 'b', id('b'), json!({"canShip":true,"canVoid":true,"canBuyAnother":true,
@@ -37247,7 +37291,9 @@ fn postage_api(action: &str, body: &str) -> Response {
                         "anotherReasons":["replacement","second-box"],"another":"second-box","contentsNotListed":true})),
                     slip(3, '7', id('7'), json!({"canVoid":true,"replaced":true,"replacedBy":"123e4567-e89b-42d3-a456-426614174888"})),
                     slip(4, '6', id('6'), json!({"canShip":true,"canVoid":true,"canBuyAnother":true,"anotherReasons":["replacement"]})),
-                    slip(5, '5', id('5'), json!({"canVoid":true,"replacing":true,"replacedBy":"123e4567-e89b-42d3-a456-426614174888"}))
+                    slip(5, '5', id('5'), json!({"canVoid":true,"replacing":true,"replacedBy":"123e4567-e89b-42d3-a456-426614174888"})),
+                    slip(6, '4', id('4'), json!({"canVoid":true,"replacing":true,"replacementUnstarted":true,
+                        "replacedBy":"123e4567-e89b-42d3-a456-426614174011"}))
                 ]
             }))
             .into_response()
@@ -38487,7 +38533,7 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     assert!(second.contains(&format!(r#"id="{}""#, first_id(&second))), "{second}");
     // Nobody said which cards are in that box, so its slip lists none and says where they are listed.
     let sheets: Vec<&str> = page.split("<article").skip(1).collect();
-    assert_eq!(sheets.len(), 5, "{page}");
+    assert_eq!(sheets.len(), 6, "{page}");
     let box_slip = text(sheets[1]);
     assert!(
         box_slip.contains(
@@ -38531,8 +38577,21 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     assert!(!words.contains("A newer label replaced this one"), "{words}");
     assert!(!unsettled.contains(r#"name="package""#) && !unsettled.contains(r#"name="another""#), "{unsettled}");
     assert!(unsettled.contains(newer) && words.contains("Open the replacement"), "{unsettled}");
-    // Neither is in the packages to mark shipped together.
-    for superseded in ['7', '5'] {
+    // One confirmed and never started was not bought: the label says so, and that its replacement can
+    // be bought or dropped where it links.
+    let forgotten = row(6);
+    let words = text(&forgotten);
+    assert!(
+        words.contains("You confirmed a replacement for this label, but it wasn’t bought. Open it to buy it or drop it."),
+        "{words}"
+    );
+    assert!(!words.contains("was started") && !forgotten.contains(r#"name="package""#), "{forgotten}");
+    assert!(
+        forgotten.contains(r#"href="/account/sales/shipments/postage?batch=123e4567-e89b-42d3-a456-426614174011""#),
+        "{forgotten}"
+    );
+    // None of them is in the packages to mark shipped together.
+    for superseded in ['7', '5', '4'] {
         assert!(!page.contains(&format!(r#"name="package" value="{}""#, id(superseded))), "{page}");
     }
     assert_eq!(page.matches(r#"type="checkbox" name="package""#).count(), 3, "{page}");
@@ -38642,6 +38701,123 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     }
     // Only someone who may buy postage reviews or buys it.
     let (status, _, _) = pilot.send(post(uri, "tracker", &confirm, false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn another_label_that_was_confirmed_and_never_started_is_bought_reviewed_again_or_dropped() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let b = format!("cfr_{}", "b".repeat(64));
+    let attempt = |kind: u8| format!("123e4567-e89b-42d3-a456-42661417401{kind}");
+    let at = |kind: u8| format!("{uri}?batch={}", attempt(kind));
+    let step = |step: &str, kind: u8| {
+        format!("order={b}&step={step}&batch={}&digest={}&another=replacement", attempt(kind), "a".repeat(64))
+    };
+    let sent = |pilot: &Pilot| -> Vec<(String, Value)> {
+        let calls = pilot.stand.calls.lock().unwrap();
+        calls
+            .iter()
+            .filter_map(|call| {
+                let action = call.path.split("/channel-postage/").nth(1)?;
+                Some((action.to_owned(), serde_json::from_str(&call.body).unwrap()))
+            })
+            .collect()
+    };
+    let form = |page: &str, value: &str| {
+        let step = format!(r#"name="step" value="{value}""#);
+        let form = page.split("<form").find(|form| form.contains(&step));
+        form.map(|form| form.split("</form>").next().unwrap().to_owned())
+    };
+
+    // Its price still holds: nothing was bought, and the seller buys it at that price or drops it.
+    // Nothing continues by itself, and the page does not call it bought, buying or waiting.
+    let (status, _, page) = pilot.send(get(&at(1), Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    assert!(shown.contains("Nothing was bought") && shown.contains("Buy it now at the same price, or drop it."), "{shown}");
+    assert!(shown.contains("This is a replacement label for an order that already had one."), "{shown}");
+    assert!(!shown.contains("0 of 1 bought") && !shown.contains("Buying labels") && !shown.contains("Waiting"), "{shown}");
+    assert!(!page.contains("on:connect") && !page.contains("resume("), "{page}");
+    let buy = form(&page, "buy").expect("buy it now");
+    assert!(text(&buy).contains("Buy another label for $4.99") && text(&buy).contains("Don’t buy it"), "{buy}");
+    assert!(buy.contains(r#"name="step" value="drop""#) && !buy.contains(r#"value="redo""#), "{buy}");
+    assert_eq!([hidden(&buy, "order"), hidden(&buy, "another"), hidden(&buy, "batch")], [&*b, "replacement", &*attempt(1)]);
+    assert_eq!(hidden(&buy, "digest"), "a".repeat(64));
+
+    // Its price is old: it is not offered at that price, and the service it was chosen with is kept.
+    let (_, _, page) = pilot.send(get(&at(2), Some("shipper"))).await;
+    let shown = text(&page);
+    assert!(shown.contains("Nothing was bought") && shown.contains("its price is more than 15 minutes old."), "{shown}");
+    assert!(!shown.contains("Buying") && form(&page, "buy").is_none() && !shown.contains("$4.99"), "{shown}");
+    let redo = form(&page, "redo").expect("see the price again");
+    assert!(text(&redo).contains("See the price again") && text(&redo).contains("Don’t buy it"), "{redo}");
+    assert_eq!(hidden(&redo, "service"), format!("{b}:Priority"));
+
+    // Seeing the price again drops the old confirmation first, then reviews one more label afresh.
+    let before = sent(&pilot).len();
+    let again = format!("{}&service={b}:Priority", step("redo", 2));
+    let (status, _, review) = pilot.send(post(uri, "shipper", &again, false)).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    assert!(text(&review).contains("Buy another label for $8.99"), "{review}");
+    let calls = sent(&pilot).split_off(before);
+    assert_eq!(calls.iter().map(|(action, _)| action.as_str()).collect::<Vec<_>>(), ["drop", "preview"]);
+    assert_eq!(calls[0].1, json!({"attempt":attempt(2)}));
+    assert_eq!(calls[1].1["another"], json!({"reason":"replacement"}), "{:?}", calls[1]);
+    assert_eq!(calls[1].1["services"], json!({ &b: "Priority" }), "{:?}", calls[1]);
+    assert!(calls[1].1.get("attempt").is_none(), "a new review: {:?}", calls[1]);
+
+    // Dropping it goes to its page, which says it was dropped and still offers a new review.
+    let (status, headers, _) = pilot.send(post(uri, "shipper", &step("drop", 1), false)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, &*at(1)));
+    let (_, _, page) = pilot.send(get(&at(6), Some("shipper"))).await;
+    let shown = text(&page);
+    assert!(shown.contains("This purchase was dropped") && shown.contains("You were not charged."), "{shown}");
+    let review = form(&page, "review").expect("review again");
+    assert!(text(&review).contains("See the price again") && hidden(&review, "another") == "replacement", "{review}");
+    assert!(form(&page, "buy").is_none() && form(&page, "drop").is_none(), "{page}");
+
+    // Too late: neither step reviews or buys, and the page says how the label stands.
+    for name in ["drop", "redo"] {
+        let before = sent(&pilot).len();
+        let (status, _, page) = pilot.send(post(uri, "shipper", &step(name, 3), false)).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let shown = text(&page);
+        assert!(shown.contains("This label was already being bought, so it was not dropped."), "{shown}");
+        assert!(shown.contains("This label is being bought.") && !shown.contains("Nothing was bought"), "{shown}");
+        assert_eq!(sent(&pilot).len(), before + 1, "only the drop is asked");
+    }
+
+    // No answer: the same step is offered again, never the purchase.
+    for name in ["drop", "redo"] {
+        let lost = format!("{}&service={b}:Priority", step(name, 4));
+        let (_, _, page) = pilot.send(post(uri, "shipper", &lost, false)).await;
+        assert!(text(&page).contains("Try it again. It doesn’t buy a label."), "{page}");
+        let next = form(&page, name).expect("the same step");
+        assert_eq!([hidden(&next, "batch"), hidden(&next, "another")], [&*attempt(4), "replacement"]);
+        assert_eq!(hidden(&next, "service"), format!("{b}:Priority"));
+        assert!(form(&page, "buy").is_none(), "{page}");
+    }
+
+    // One being bought is read again, by its link: it is not sent again and does not continue itself.
+    let (_, _, page) = pilot.send(get(&at(5), Some("shipper"))).await;
+    let shown = text(&page);
+    assert!(shown.contains("This label is being bought.") && shown.contains("See how it stands"), "{shown}");
+    assert!(form(&page, "buy").is_none() && !shown.contains("Nothing was bought"), "{page}");
+
+    // A drop names another label's purchase. Without the reason or the batch nothing is asked.
+    let before = sent(&pilot).len();
+    for bad in [step("drop", 1).replace("&another=replacement", ""), step("redo", 1).replace(&attempt(1), "x")] {
+        let (_, _, refused) = pilot.send(post(uri, "shipper", &bad, false)).await;
+        assert!(text(&refused).contains("Select at least one ready order."), "{refused}");
+    }
+    assert_eq!(sent(&pilot).len(), before);
+
+    // Someone who may only look sees that nothing was bought, with nothing to press, and cannot post.
+    let (_, _, page) = pilot.send(get(&at(1), Some("tracker"))).await;
+    assert!(text(&page).contains("Nothing was bought"), "{page}");
+    assert!(form(&page, "buy").is_none() && form(&page, "drop").is_none(), "{page}");
+    let (status, _, _) = pilot.send(post(uri, "tracker", &step("drop", 1), false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 

@@ -62,7 +62,7 @@ type Package = {
   currency: "USD";
   notes: string[];
 };
-type State = "waiting" | "bought" | "checking";
+type State = "waiting" | "bought" | "checking" | "not-bought";
 type Confirmed = {
   attempt: string;
   digest: string;
@@ -74,6 +74,8 @@ type Confirmed = {
   another?: string;
   /** The batch whose label this one replaces. */
   replaces?: string;
+  /** Another label's purchase that never started, with a price too old to buy at. */
+  expired?: boolean;
 };
 
 // Only the platform API is a stand-in. It answers as Fulfillment's channel postage does: a review
@@ -86,10 +88,13 @@ type Confirmed = {
 // One more label for an order that has one is reviewed and confirmed on its own. Its digest names
 // why it is bought and the labels the order had, so of every confirmation made from the same labels
 // one buys: the same one sent again reads its batch, and any other is answered with a new review.
-function postageApi({ loseFirstAnswer = false } = {}) {
+// With `stopFirstAnother` the first of them is confirmed and its purchase never starts, as when the
+// request stops there: it can be bought while its price holds, and dropped at any time.
+function postageApi({ loseFirstAnswer = false, stopFirstAnother = false } = {}) {
   const charges: string[] = [];
   const batches = new Map<string, Confirmed>();
   let lose = loseFirstAnswer;
+  let stop = stopFirstAnother;
   const byId = new Map(orders.map((order) => [order.recordId, order]));
   const pkg = (members: Order[]): Package => {
     const [lead] = members as [Order, ...Order[]];
@@ -113,7 +118,7 @@ function postageApi({ loseFirstAnswer = false } = {}) {
       for (const p of batch.packages)
         if (p.orders.some((order) => order.recordId === recordId)) {
           const state = batch.states.get(p.recordId)!;
-          if (state !== "waiting") return state;
+          if (state !== "waiting" && state !== "not-bought") return state;
         }
     return null;
   };
@@ -250,7 +255,14 @@ function postageApi({ loseFirstAnswer = false } = {}) {
       paidCents: bought.reduce((sum, p) => sum + p.amountCents, 0),
       done: !states.includes("waiting"),
       notices: [],
-      ...(batch.another ? { another: { reason: batch.another } } : {}),
+      ...(batch.another
+        ? {
+            another: {
+              reason: batch.another,
+              ...(states.includes("waiting") ? { unstarted: batch.expired ? "expired" : "current" } : {}),
+            },
+          }
+        : {}),
       packages: batch.packages.map((p) => {
         const state = batch.states.get(p.recordId)!;
         return {
@@ -260,6 +272,16 @@ function postageApi({ loseFirstAnswer = false } = {}) {
             ? {
                 message: "We couldn't confirm this label yet. You will not be charged twice.",
                 nextAction: "Check it again in a moment.",
+              }
+            : {}),
+          ...(state === "not-bought"
+            ? {
+                reason: "dropped",
+                message:
+                  "This purchase was dropped, so order " +
+                  p.externalOrderReference +
+                  "'s label was not bought. You were not charged.",
+                nextAction: "Review it again if you still need another label.",
               }
             : {}),
           ...(state === "bought" ? { labelUrl: "https://sandbox.test/" + p.externalOrderReference + ".pdf" } : {}),
@@ -292,13 +314,14 @@ function postageApi({ loseFirstAnswer = false } = {}) {
     };
   }
   function unfinished(batch: Confirmed) {
-    return batch.packages.some((p) => batch.states.get(p.recordId) !== "bought");
+    return batch.packages.some((p) => ["waiting", "checking"].includes(batch.states.get(p.recordId)!));
   }
   function documents(batch: Confirmed) {
     const tests = batch.packages.filter((p) => batch.states.get(p.recordId) === "bought").length;
-    // A label that a bought replacement stands for is not one to ship, and names that purchase.
-    const replacedBy = (recordId: string) =>
-      [...batches.values()].find((other) => other.replaces === batch.attempt && other.states.get(recordId) === "bought")
+    // A label that a bought replacement stands for is not one to ship, and names that purchase. So
+    // is one whose replacement was confirmed, until that is bought or dropped.
+    const replacing = (recordId: string, state: State) =>
+      [...batches.values()].find((other) => other.replaces === batch.attempt && other.states.get(recordId) === state)
         ?.attempt;
     // Nobody said which cards are in a second box, so its slip lists none.
     const unlisted = batch.another === "second-box";
@@ -311,13 +334,15 @@ function postageApi({ loseFirstAnswer = false } = {}) {
       omittedCount: 0,
       packages: batch.packages.map((p, index) => {
         const bought = batch.states.get(p.recordId) === "bought";
-        const replacement = bought ? replacedBy(p.recordId) : undefined;
+        const replacement = bought ? replacing(p.recordId, "bought") : undefined;
+        const confirmed = bought ? replacing(p.recordId, "waiting") : undefined;
         return {
           number: index + 1,
           recordId: p.recordId,
           ...(batch.another ? { another: batch.another } : {}),
           ...(replacement ? { replaced: true, replacedBy: replacement } : {}),
-          ...(bought && !replacement && p.orders.length === 1
+          ...(confirmed ? { replacing: true, replacementUnstarted: true, replacedBy: confirmed } : {}),
+          ...(bought && !replacement && !confirmed && p.orders.length === 1
             ? { canBuyAnother: true, anotherReasons: ["replacement", "second-box"] }
             : {}),
           ...(unlisted ? { contentsNotListed: true } : {}),
@@ -387,6 +412,10 @@ function postageApi({ loseFirstAnswer = false } = {}) {
           ...(body.another?.reason === "replacement" ? { replaces: labelsOf(only)[0] } : {}),
         };
         batches.set(batch.attempt, batch);
+        if (batch.another && stop) {
+          stop = false;
+          return json(progress(batch));
+        }
       }
       // One package per request: a confirmation sent again continues the batch, never rebuys.
       const next = batch.packages.find((p) => batch.states.get(p.recordId) === "waiting");
@@ -409,22 +438,30 @@ function postageApi({ loseFirstAnswer = false } = {}) {
       if (known.states.get(body.recordId!) === "checking") known.states.set(body.recordId!, "bought");
       return json(progress(known));
     }
+    if (action === "drop") {
+      for (const [recordId, state] of known.states) if (state === "waiting") known.states.set(recordId, "not-bought");
+      return json(progress(known));
+    }
     if (action === "documents") return json(documents(known));
     return json({}, 404);
   }
   const server = createServer((req, res) => {
     void respond(req, res).catch(() => res.destroy());
   });
-  return { server, charges };
+  // Fifteen minutes pass for every purchase that has not started.
+  const expire = () => {
+    for (const batch of batches.values()) if (batch.another) batch.expired = true;
+  };
+  return { server, charges, expire };
 }
 
 async function withPostage(
   page: Page,
-  run: (origin: string, charges: string[]) => Promise<void>,
+  run: (origin: string, charges: string[], expire: () => void) => Promise<void>,
   options?: Parameters<typeof postageApi>[0],
 ) {
-  const { server, charges } = postageApi(options);
-  await withLocalMarketplace(page, server, (origin) => run(origin, charges));
+  const { server, charges, expire } = postageApi(options);
+  await withLocalMarketplace(page, server, (origin) => run(origin, charges, expire));
 }
 
 // The page's own status line; the layout's live region for announcements stays empty here.
@@ -718,6 +755,70 @@ async function exerciseAnotherLabel(page: Page) {
   });
 }
 
+const confirmAnother = async (page: Page) => {
+  await askForAnotherLabel(page, "To replace this label. It was lost or damaged.");
+  await page.getByRole("button", { name: "Buy another label for $4.99" }).click();
+  await expect(status(page)).toHaveText("Nothing was bought");
+};
+
+// A replacement confirmed on a phone without a script, whose purchase never started. The label it
+// was for says so and leads to it, and dropping it buys nothing and gives that label back.
+async function exerciseDroppedAnotherLabel(page: Page) {
+  await withPostage(
+    page,
+    async (origin, charges) => {
+      await buyFirstLabels(page, origin, false);
+      const firstLabels = page.url();
+      await confirmAnother(page);
+      await expect(page.getByText("Buy it now at the same price, or drop it.")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Buy another label for $4.99" })).toBeInViewport();
+      expect(await page.locator("html").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const confirmed = page.url();
+      await page.goto(firstLabels);
+      const label = anotherRow(page);
+      await expect(label).toContainText("You confirmed a replacement for this label, but it wasn’t bought.");
+      await expect(label.getByText("Buy another label")).toHaveCount(0);
+      await label.getByRole("link", { name: "Open the replacement" }).click();
+      await expect(page).toHaveURL(confirmed);
+      await page.getByRole("button", { name: "Don’t buy it" }).click();
+      await expect(page).toHaveURL(confirmed);
+      await expect(page.getByText("This purchase was dropped, so order 1251's label was not bought.")).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Buy another label for/ })).toHaveCount(0);
+      await page.goto(firstLabels);
+      await expect(anotherRow(page).getByText("Buy another label")).toBeVisible();
+      expect(charges).toEqual([a, c]);
+    },
+    { stopFirstAnother: true },
+  );
+}
+
+// The same with the page's script: the page left open buys nothing by itself, and once the price is
+// old the seller sees it again before anything is bought.
+async function exerciseExpiredAnotherLabel(page: Page) {
+  await withPostage(
+    page,
+    async (origin, charges, expire) => {
+      await buyFirstLabels(page, origin, true);
+      await confirmAnother(page);
+      // Longer than the pause after which an ordinary batch continues by itself.
+      await page.waitForTimeout(2500);
+      await expect(status(page)).toHaveText("Nothing was bought");
+      expect(charges).toEqual([a, c]);
+      expire();
+      await page.reload();
+      await expect(page.getByText("its price is more than 15 minutes old.")).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Buy another label for/ })).toHaveCount(0);
+      await page.getByRole("button", { name: "See the price again" }).click();
+      await expect(page.getByText("Another label for order 1251: $4.99")).toBeVisible();
+      expect(charges).toEqual([a, c]);
+      await page.getByRole("button", { name: "Buy another label for $4.99" }).click();
+      await expect(status(page)).toHaveText("Your 1 label is bought.");
+      expect(charges).toEqual([a, c, c]);
+    },
+    { stopFirstAnother: true },
+  );
+}
+
 export function registerSellerPostageTests() {
   test("seller reviews a batch's labels, buys them in one confirm and prints labels and slips @marketplace-seller @browser-e2e-seed", async ({
     page,
@@ -752,6 +853,7 @@ export function registerSellerPostageTests() {
   }) => {
     test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
     await exerciseAnotherLabel(page);
+    await exerciseExpiredAnotherLabel(page);
   });
   test("seller replaces a bought label on a phone without a script and is charged once @marketplace-seller @browser-e2e-seed @mobile", async ({
     browser,
@@ -765,6 +867,7 @@ export function registerSellerPostageTests() {
     });
     try {
       await exerciseAnotherLabelWithoutScript(await context.newPage());
+      await exerciseDroppedAnotherLabel(await context.newPage());
     } finally {
       await context.close();
     }

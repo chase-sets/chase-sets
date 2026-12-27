@@ -213,7 +213,13 @@ pub fn BatchDocumentsPage<'a>(
                                     }
                                     if slip.replaced || slip.replacing {
                                         <p class={Note}>
-                                            {if slip.replaced { t.postage_docs_replaced() } else { t.postage_docs_replacing() }}
+                                            {if slip.replaced {
+                                                t.postage_docs_replaced()
+                                            } else if slip.replacement_unstarted {
+                                                t.postage_docs_replacement_unstarted()
+                                            } else {
+                                                t.postage_docs_replacing()
+                                            }}
                                         </p>
                                         if let Some(by) = slip.replaced_by.as_deref() {
                                             <a href={url::Postage{batch:Some(by)}}>{t.postage_docs_replaced_open()}</a>

@@ -115,8 +115,10 @@ first step either: it charges and buys nothing, leaves the purchase open and nam
 `confirmation-unreadable` on each pass. A label already bought that way cannot be printed from the
 first step. From the second step the follow-up finishes another label's purchase as it finishes a
 first label's: it charges once what the carrier sold, closes a purchase that bought nothing, and
-never buys. A replacement it closes without a label lets the label it would have replaced ship
-again.
+never buys. It also closes one that was recorded and never started once its price is more than 15
+minutes old. A replacement it closes without a label lets the label it would have replaced ship
+again. The seller can drop such a purchase sooner (`POST /drop`), which takes the claim a purchase
+starts with, so a purchase is either started or dropped.
 
 The package another label ships as is not named by its order's record: its id is on the label's
 purchase (`packageId`). The native runners for channel records, order observations, tracking

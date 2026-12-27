@@ -22,7 +22,8 @@
 //! One more label for an order that has one is reviewed here too, on its own: the review says it
 //! is a new purchase, why it is bought, its price and what the sales channel is told, and its one
 //! button buys that label. Its reason rides in every form, so a retry or Continue never becomes
-//! another purchase.
+//! another purchase. Its batch never continues by itself: one confirmed and never started says that
+//! nothing was bought, and the seller buys it, sees its price again once that is old, or drops it.
 use corten::{
     i18n::{Currency, Decimal},
     prelude::*,
@@ -130,11 +131,25 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
                     if !input.batch.is_empty() {
                         <form method="post" action={url::Postage{batch:None}} data-patch>
                             <Confirmation input={input} />
-                            <button class={primary()} type="submit">
+                            <button class={primary()} type="submit" name={PostageInput::FIELDS.step} value="buy">
                                 {t.postage_continue()}
                             </button>
                         </form>
                     }
+                }
+                Screen::Undropped => {
+                    <div role="alert" class={Callout::WARNING}><p>{t.postage_another_unsettled()}</p></div>
+                    <form method="post" action={url::Postage{batch:None}} data-patch>
+                        <Confirmation input={input} />
+                        <button
+                            class={primary()}
+                            type="submit"
+                            name={PostageInput::FIELDS.step}
+                            value={&input.step}
+                        >
+                            {t.postage_another_try_again()}
+                        </button>
+                    </form>
                 }
                 Screen::Unavailable(message) => {
                     <div role="alert" class={Callout::WARNING}><p>{message}</p></div>
@@ -145,7 +160,7 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
     }
 }
 
-/// The confirmation a Continue or Check label resends: the same orders, attempt and digest.
+/// What a step sent again names, whichever step it is: the same orders, attempt and digest.
 #[component(css = PostagePage)]
 fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
     let f = PostageInput::FIELDS;
@@ -160,7 +175,6 @@ fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
         for choice in &input.service { <input type="hidden" name={f.service} value={choice}> }
         <input type="hidden" name={f.batch} value={&input.batch}>
         <input type="hidden" name={f.digest} value={&input.digest}>
-        <input type="hidden" name={f.step} value="buy">
     }
 }
 
@@ -638,8 +652,14 @@ fn WeighRow<'a>(t: Pilot, package: &'a Package) -> impl Render {
 #[component(css = PostagePage, js = PostagePage)]
 fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
     let f = PostageInput::FIELDS;
-    let (attention, bought): (Vec<&BatchPackage>, Vec<&BatchPackage>) =
-        batch.packages.iter().filter(|package| package.state != "waiting").partition(|package| package.state != "bought");
+    // Another label confirmed and never started: whether its price still holds. Its one package is
+    // neither bought nor being bought, whatever is on record, so only that is said of it.
+    let unstarted = batch.another.as_ref().and_then(|another| another.unstarted.as_deref());
+    let (attention, bought): (Vec<&BatchPackage>, Vec<&BatchPackage>) = batch
+        .packages
+        .iter()
+        .filter(|package| package.state != "waiting" && unstarted.is_none())
+        .partition(|package| package.state != "bought");
     let retry: Vec<&BatchPackage> = batch.packages.iter().filter(|package| package.state == "not-bought").collect();
     // A package not bought is reviewed again with every order it held, and any of them the seller
     // chose to ship on their own stays that way.
@@ -661,7 +681,11 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
         })
         .collect();
     let funding = batch.notices.iter().find(|notice| notice.code == "funding-insufficient");
-    let rest = t.postage_review_rest(retry.len() as u64).to_string();
+    let rest = if batch.another.is_some() {
+        t.postage_another_redo().to_owned()
+    } else {
+        t.postage_review_rest(retry.len() as u64).to_string()
+    };
     let labels = t.postage_labels(&bought.len().to_string()).to_string();
     // Beside the bar, how the rest of the batch stands, so a long batch reads without a script.
     let counts: Vec<String> = [
@@ -683,17 +707,21 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
     };
     html! {
         <div class={Panel}>
-            <strong role="status">{status}</strong>
-            <progress
-                class={Progress {size:ProgressSize::Md,tone}}
-                max={batch.package_count}
-                value={batch.bought_count}
-                aria-label={t.postage_progress_label()}
-            ></progress>
-            if !counts.is_empty() {
-                <ul class={Counts}>
-                    for count in &counts { <li>{count}</li> }
-                </ul>
+            if unstarted.is_some() {
+                <strong role="status">{t.postage_another_unstarted()}</strong>
+            } else {
+                <strong role="status">{status}</strong>
+                <progress
+                    class={Progress {size:ProgressSize::Md,tone}}
+                    max={batch.package_count}
+                    value={batch.bought_count}
+                    aria-label={t.postage_progress_label()}
+                ></progress>
+                if !counts.is_empty() {
+                    <ul class={Counts}>
+                        for count in &counts { <li>{count}</li> }
+                    </ul>
+                }
             }
             if batch.paid_cents > 0 { <span>{t.postage_paid(&dollars(t, batch.paid_cents))}</span> }
             if let Some(another) = &batch.another {
@@ -706,14 +734,18 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                 </p>
                 if all && another.reason == "replacement" { <p class={Muted}>{t.postage_another_void_first()}</p> }
             }
-            if !batch.done {
+            if let Some(price) = unstarted {
+                <Unstarted t={t} batch={batch} current={price == "current"} can_buy={can.buy} />
+            } else if !batch.done && batch.another.is_some() {
+                <p class={Muted}>{t.postage_another_buying()}</p>
+                <div class={Tools}>
+                    <a class={outline()} href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_another_check()}</a>
+                </div>
+            } else if !batch.done {
                 <p class={Muted}>{t.postage_buying()}</p>
                 <form method="post" action={url::Postage{batch:None}} data-patch on:connect={js::resume(target,signal)}>
                     for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
                     for id in &batch.separate { <input type="hidden" name={f.separate} value={id}> }
-                    if let Some(another) = &batch.another {
-                        <input type="hidden" name={f.another} value={&another.reason}>
-                    }
                     <input type="hidden" name={f.batch} value={&batch.attempt}>
                     <input type="hidden" name={f.digest} value={&batch.digest}>
                     <input type="hidden" name={f.step} value="buy">
@@ -816,6 +848,43 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
             <a href={url::Postage{batch:Some(&batch.attempt)}}>{t.postage_link()}</a>
             <a href={url::Postage{batch:None}}>{t.postage_start_over()}</a>
         </div>
+    }
+}
+
+/// Another label that was confirmed and never started: buy it at the price confirmed while that
+/// holds, see its price again once it is old, or drop it. Nothing here continues by itself.
+#[component(css = PostagePage)]
+fn Unstarted<'a>(t: Pilot, batch: &'a Batch, current: bool, can_buy: bool) -> impl Render {
+    let f = PostageInput::FIELDS;
+    let price = dollars(t, batch.packages.iter().map(|package| package.package.amount_cents).sum());
+    html! {
+        <p>
+            {if current { t.postage_another_unstarted_current() } else { t.postage_another_unstarted_expired() }}
+        </p>
+        if can_buy {
+            <form method="post" action={url::Postage{batch:None}} data-patch class={Tools}>
+                for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
+                if let Some(another) = &batch.another {
+                    <input type="hidden" name={f.another} value={&another.reason}>
+                }
+                <input type="hidden" name={f.batch} value={&batch.attempt}>
+                <input type="hidden" name={f.digest} value={&batch.digest}>
+                if current {
+                    <button class={primary()} type="submit" name={f.step} value="buy">
+                        {t.postage_another_buy(&price)}
+                    </button>
+                } else {
+                    // The weight and service the seller chose are kept for the new review.
+                    <Kept packages={batch.packages.iter().map(|package| &package.package).collect()} />
+                    <button class={primary()} type="submit" name={f.step} value="redo">
+                        {t.postage_another_redo()}
+                    </button>
+                }
+                <button class={outline()} type="submit" name={f.step} value="drop">
+                    {t.postage_another_drop()}
+                </button>
+            </form>
+        }
     }
 }
 

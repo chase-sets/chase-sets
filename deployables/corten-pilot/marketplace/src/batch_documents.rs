@@ -171,6 +171,10 @@ pub struct Slip {
     /// A purchase that replaces it is not settled, so it cannot be marked shipped until it is.
     #[serde(default)]
     pub replacing: bool,
+    /// That purchase was confirmed and never started, so nothing was bought: the seller buys it or
+    /// drops it on its own page.
+    #[serde(default)]
+    pub replacement_unstarted: bool,
     /// The batch that replaced it or is replacing it, for the seller to open.
     #[serde(default)]
     pub replaced_by: Option<String>,

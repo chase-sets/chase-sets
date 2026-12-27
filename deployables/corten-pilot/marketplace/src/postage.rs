@@ -212,6 +212,10 @@ pub struct Another {
     pub reason: String,
     #[serde(default)]
     pub notes: Vec<String>,
+    /// In a batch: it was confirmed and its purchase never started. `current` can still be bought
+    /// at the price confirmed; `expired` needs a new review.
+    #[serde(default)]
+    pub unstarted: Option<String>,
 }
 
 /// How far a review still getting rates has come.
@@ -306,14 +310,18 @@ pub enum Screen {
     Progress(Batch),
     /// A purchase request whose answer never came: sending it again continues the same batch.
     Unconfirmed,
+    /// Dropping another label, on its own or to see its price again, had no answer. Sending the same
+    /// step again is safe: it never buys.
+    Undropped,
     Unavailable(String),
 }
 
-/// What this seller may do from the page besides buying: email support, and add the money the labels
-/// are short.
+/// What this seller may do from the page: buy, email support, and add the money the labels are short.
 #[derive(Clone, Copy, Default)]
 pub struct Abilities {
     pub support: bool,
+    /// Buy labels, or drop another label that was not bought.
+    pub buy: bool,
     pub funds: Funds,
 }
 
@@ -429,7 +437,7 @@ pub(crate) async fn act(
         return unavailable(t.postage_unavailable());
     }
     match input.step.as_str() {
-        "review" | "buy" | "funds" if input.order.is_empty() => unavailable(t.postage_select()),
+        "review" | "buy" | "funds" | "drop" | "redo" if input.order.is_empty() => unavailable(t.postage_select()),
         "review" | "funds" => {
             let Ok((status, value)) = review(&config, &headers, &input, &input.separate, weights, services).await else {
                 return unavailable(t.postage_rates_unavailable());
@@ -500,7 +508,27 @@ pub(crate) async fn act(
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
             }
         }
-        "buy" | "check" => unavailable(t.postage_select()),
+        // Another label that was confirmed and never started: drop it, and with `redo` review it again.
+        // It is dropped first because a purchase on record keeps its order from a new review.
+        "drop" | "redo" if attempt_id(&input.batch) && !input.another.is_empty() => {
+            let body = json!({ "attempt": input.batch });
+            let (status, value) = match call(&config, &headers, "drop", &body).await {
+                Ok((status, value)) if !status.is_server_error() => (status, value),
+                _ => return show(&req, &viewer, &input, &Screen::Undropped),
+            };
+            // Too late to drop: the batch shows how the label stands, with why it was not dropped.
+            if !status.is_success() || drop_refused(&value) {
+                return answer(&req, &viewer, &config, &headers, &input, status, value, None).await;
+            }
+            if input.step == "drop" {
+                return req.redirect(&url::Postage { batch: Some(&input.batch) });
+            }
+            let Ok((status, value)) = review(&config, &headers, &input, &[], weights, services).await else {
+                return unavailable(t.postage_rates_unavailable());
+            };
+            answer(&req, &viewer, &config, &headers, &input, status, value, None).await
+        }
+        "buy" | "check" | "drop" | "redo" => unavailable(t.postage_select()),
         _ => choose(&req, &viewer, &config, &headers, &input).await,
     }
 }
@@ -615,6 +643,11 @@ pub(crate) async fn call(config: &Shared, headers: &HeaderMap, action: &str, bod
     Ok((status, value))
 }
 
+/// Whether the API kept a purchase it was asked to drop, because it had already started.
+fn drop_refused(batch: &Value) -> bool {
+    batch["notices"].as_array().is_some_and(|notices| notices.iter().any(|notice| notice["code"] == "drop-refused"))
+}
+
 /// The attempt of a finished review the balance does not cover, and what it is short.
 fn shortfall(review: &Value) -> Option<(&str, i64)> {
     let short = review["funding"]["shortfallCents"].as_i64().filter(|short| *short > 0)?;
@@ -681,7 +714,11 @@ fn show(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen) -> Ht
 
 fn draw(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen, funds: Funds) -> HtmlResult {
     let t: Pilot = req.t();
-    let can = Abilities { support: viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE), funds };
+    let can = Abilities {
+        support: viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE),
+        buy: viewer.actor.can(FULFILLMENT_MANAGE),
+        funds,
+    };
     if let Some(script) = req.action() {
         return script.patch(html! { <PostagePage t={t} input={input} screen={screen} can={can} /> });
     }
