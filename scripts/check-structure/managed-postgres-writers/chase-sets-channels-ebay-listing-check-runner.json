@@ -18,7 +18,7 @@
     "src/postgres/sales.rs": "1d0f72552f6c93b8fee3ed462309ec29a76385cec640d91545cef25f813d69de",
     "src/postgres/state.rs": "c6ab257f0b9b11c9787447dadd196bc63cd04a668db795c31338fc4004cea9e0",
     "src/postgres/stock.rs": "969e00ab870776f4053178b73791df38d375e72f6c1892562a172a1cbb941ac3",
-    "src/tests.rs": "b3ba5849e64a1dd4684c1bb6eeeb8644a47a07e66b39679c1ac552817e8150c8",
+    "src/tests.rs": "165b48e0c28837ef03d2c72a25ecf365f8ded7307a7361a33cbacb25b2e36ff9",
     "src/tests/conditions.rs": "67c44673392a3741f3de5d2e4f151646c2926a0b0eb5b03069e21aaa5a9b0284",
     "src/tests/inventory.rs": "e28efb1cd2a2dc524a0f32ee6c2e4d75824730e83665549fae418bc2dd5d3379",
     "src/tests/job.rs": "e0032050aacd91d3903638a7097ac33ff25476514048fb2cb0cce6636972cdbb",

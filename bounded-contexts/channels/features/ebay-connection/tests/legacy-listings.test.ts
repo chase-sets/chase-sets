@@ -381,7 +381,7 @@ describe("listing census of listings made outside the Inventory API", () => {
     }
   });
 
-  // eBay answers a query its schema does not allow with nothing but errors.
+  // A GraphQL server answers a query its schema does not allow with errors and no data.
   it("asks with the argument eBay's schema names and for its refusals by type only", () => {
     expect(activeListingsQuery).toContain("activeListings(searchInput: $input)");
     expect(activeListingsQuery).toMatch(

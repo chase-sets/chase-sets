@@ -54,9 +54,9 @@ const listingFields = `
       pricingTerms { fixedPrice { original { value currency } } }
     }
   }`;
-// Checked against https://developer.ebay.com/develop/api/spec/listing.graphqls. eBay answers
-// a query its schema does not allow with nothing but errors. What it refuses is asked for by
-// type name only: the census never needs the wording.
+// Checked against https://developer.ebay.com/develop/api/spec/listing.graphqls. A GraphQL
+// server answers a query its schema does not allow with errors and no data. What eBay refuses
+// is asked for by type name only: the census never needs the wording.
 export const activeListingsQuery = `query ChaseSetsActiveListings($input: SellerActiveListingSearchInput) {
   sellerListingSearch {
     activeListings(searchInput: $input) {
