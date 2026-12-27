@@ -1,4 +1,4 @@
-//! The platform API's native host. The platform image holds it, and no chart or ingress starts it.
+//! The platform API's native host, which the chart puts in front of the TypeScript API.
 
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
 use std::{env, io, process::ExitCode};
@@ -16,12 +16,27 @@ async fn run() -> Result<(), String> {
         .map_err(stopped)
 }
 
+/// As many open files as the container allows. A process starts with the soft limit, often 1,024, and
+/// each relayed stream holds two, so the host would stop accepting at a few hundred streams. Node
+/// raises its own limit at its start and Rust leaves it.
+#[cfg(unix)]
+fn raise_open_files() {
+    use rustix::process::{Resource, getrlimit, setrlimit};
+    let mut limit = getrlimit(Resource::Nofile);
+    limit.current = limit.maximum;
+    if let Err(error) = setrlimit(Resource::Nofile, limit) {
+        tracing::warn!(%error, "The limit on open files stays as it was.");
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let telemetry = chase_sets_observability::init("platform-api", env!("CARGO_PKG_VERSION"));
     if telemetry.is_none() {
         tracing_subscriber::fmt().with_writer(io::stderr).init();
     }
+    #[cfg(unix)]
+    raise_open_files();
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {

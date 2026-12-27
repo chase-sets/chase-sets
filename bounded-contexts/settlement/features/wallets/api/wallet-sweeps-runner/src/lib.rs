@@ -31,8 +31,7 @@ pub fn clearance(document: Option<Value>) -> Result<ClearancePolicy, Stop> {
 
 /// `ReleaseSpendHold` of an expired hold over its wallet's whole stream.
 pub fn expire(history: &[Fact], hold: &str, now: &Value) -> Result<Vec<Event>, Stop> {
-    let released = Wallet::fold(history)?.release(hold, "expired", Some(now))?;
-    Ok(released.into_iter().collect())
+    Wallet::fold(history)?.release(hold, "expired", Some(now))
 }
 
 /// `MarkLedgerEntryAvailable` of a matured entry over its wallet's whole stream.

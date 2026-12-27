@@ -206,8 +206,13 @@ export function computeSizing(values, nodes, maxNodes) {
     `components.${name}`,
     components[name]?.resources?.requests?.memory,
   ]);
+  // A native host is a second container in its component's pod, with a request of its own.
+  const nativeHostRequests = [...deploymentNames]
+    .filter((name) => components[name]?.nativeHost?.enabled)
+    .map((name) => [`components.${name}.nativeHost`, components[name].nativeHost.resources?.requests?.memory]);
   const requestSources = [
     ...deploymentRequests,
+    ...nativeHostRequests,
     ["previewPostgres", values?.previewPostgres?.resources?.requests?.memory],
     ["components.platform-bootstrap", components["platform-bootstrap"]?.resources?.requests?.memory],
   ];
@@ -221,7 +226,7 @@ export function computeSizing(values, nodes, maxNodes) {
     if (!Number.isInteger(replicas) || replicas < 0 || replicas > 2_147_483_647) {
       throw new Error(`preview deployment replica count must be a nonnegative int32: components.${name}.replicas`);
     }
-    return sum + replicas * requests[`components.${name}`];
+    return sum + replicas * (requests[`components.${name}`] + (requests[`components.${name}.nativeHost`] ?? 0));
   }, 0);
   // Fresh installs run postgres throughout and bootstrap before the steady-state Deployments.
   const namespaceRequestMi =

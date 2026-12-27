@@ -24,7 +24,9 @@ export type LedgerEntryKind =
   | "platform-purchase"
   | "payout"
   | "payout-reversal"
-  | "adjustment";
+  | "adjustment"
+  /** The part of a lost card dispute on added funds that Prepaid Balance could not cover. */
+  | "wallet-funding-clawback";
 
 export type PayoutStatus = "requested" | "in-transit" | "completed" | "failed";
 export type PayoutReadinessStatus = "not-started" | "pending" | "ready" | "restricted";
@@ -215,6 +217,8 @@ export function normalizeLedgerEntryKind(value: string): LedgerEntryKind {
       return "payout-reversal";
     case "adjustment":
       return "adjustment";
+    case "wallet-funding-clawback":
+      return "wallet-funding-clawback";
     default:
       throw new SettlementDomainError("Ledger entry kind is not supported.");
   }
