@@ -97,7 +97,8 @@ describe("platform Kubernetes secret", () => {
             expect(job.env ?? {}).not.toHaveProperty(secretName);
           }
           expect(step.if ?? "").not.toMatch(/chart|helm|changed|fingerprint/i);
-          expect(step.run).toMatch(/platform-kubernetes-secret/);
+          // apply-runtime-secret.test.mjs runs the staging and production steps.
+          expect(step.run).toMatch(/platform-kubernetes-secret|apply-runtime-secret/);
         }
     }
     expect(sinks).toBe(5);
@@ -224,7 +225,7 @@ describe("platform Kubernetes secret", () => {
       const steps = workflow.jobs["deploy-production"].steps;
       const step = steps.find((candidate) => Object.hasOwn(candidate.env ?? {}, key));
       expect(step.env[key]).toBe(`\${{ secrets.${key} }}`);
-      expect(step.run).toContain("--deployment-environment production");
+      expect(step.run).toContain("node scripts/apply-runtime-secret.mjs production ");
       const authority = JSON.parse(
         readFileSync(".github/authority/platform-production/deploy-production.json", "utf8"),
       );
