@@ -971,17 +971,17 @@ fn EditionsPart<'a>(t: Cat, action: &'a str, editions: &'a [Edition], manage: bo
 
 #[component(css = ScopePage)]
 fn EditionView<'a>(t: Cat, action: &'a str, edition: &'a Edition, manage: bool) -> impl Render {
-    let title = t.scope_detail_language_editions_edition_title(edition.language_code.to_uppercase()).to_string();
-    let summary = if edition.canonical {
-        t.scope_detail_language_editions_edition_canonical().to_owned()
-    } else {
-        match edition.link {
-            Link::Linked => t.scope_detail_language_editions_edition_linked().to_owned(),
-            Link::PendingReview => t.scope_detail_language_editions_edition_pending_review(edition.pending.len()).to_string(),
-            Link::NotYetObserved => t.scope_detail_language_editions_edition_not_yet_observed().to_owned(),
-        }
-    };
     html! {
+        let title = t.scope_detail_language_editions_edition_title(edition.language_code.to_uppercase()).to_string();
+        let summary = if edition.canonical {
+            t.scope_detail_language_editions_edition_canonical().to_owned()
+        } else {
+            match edition.link {
+                Link::Linked => t.scope_detail_language_editions_edition_linked().to_owned(),
+                Link::PendingReview => t.scope_detail_language_editions_edition_pending_review(edition.pending.len()).to_string(),
+                Link::NotYetObserved => t.scope_detail_language_editions_edition_not_yet_observed().to_owned(),
+            }
+        };
         <Fold title={&title} note={Some(&summary)} open={edition.link == Link::PendingReview}>
             if edition.canonical {
                 <p class={Muted}>{t.scope_detail_language_editions_canonical_description()}</p>
