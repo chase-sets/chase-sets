@@ -113,7 +113,7 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, clock: Clock, consent: &'a Consen
                     <a class={outline()} href={&on_marketplace(path)}>{p.account_pages_agreements_read()}</a>
                 }
                 if in_force {
-                    <AskFirst id={&dialog} label={p.account_pages_agreements_withdraw()} removes={true} />
+                    <AskFirst id={&dialog} label={p.account_pages_agreements_withdraw()} />
                 }
             </RecordActions>
             if in_force {

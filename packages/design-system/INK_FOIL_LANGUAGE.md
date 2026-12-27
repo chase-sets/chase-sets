@@ -67,7 +67,7 @@ whether it confirms a question or acts at once. A control that only opens that q
 and neither is one that takes a row off a list it can be put back on. Every other button is `outline`:
 the kit's filled gray `secondary` is a second way to say the same thing, and pages do not use it. In
 Corten, `check:corten-paint-drift` refuses `secondary`, a red link or summary, a red button that opens a
-dialog, and a filled button on a filter form. The route pictures and the operator page smoke refuse a page, or an open
+dialog, a page's own rule that colors a button or its words red, and a filled button on a filter form. The route pictures and the operator page smoke refuse a page, or an open
 dialog, that shows two different filled buttons at once.
 
 What is chosen never looks like that primary action. The current page, filter, sort, page number, or

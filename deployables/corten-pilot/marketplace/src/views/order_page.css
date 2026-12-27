@@ -80,17 +80,18 @@
   font-size: 1.25rem;
 }
 
-/* The list's three counts stay side by side on a phone, so the orders are not pushed down. A label on
-   two lines makes its tile taller; the numbers still end on one line. */
+/* The list's three counts stay side by side on a phone, so the orders are not pushed down. A tile is
+   never narrower than its longest word. A label on two lines makes its tile taller; the numbers still
+   end on one line. */
 @media not (--md) {
   .page > .counts {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(min-content, 1fr));
     gap: var(--space-2);
   }
   .page > .counts > div {
     align-content: space-between;
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2);
   }
 }
 .list-head {

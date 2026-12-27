@@ -474,6 +474,55 @@ export function checkQuietOpeners(sources) {
   return violations;
 }
 
+/** The stylesheet classes a view puts on one kind of tag: `class={(outline(), Wide)}` names `wide`. */
+function classesOn(tags, view = "") {
+  const named = new Set();
+  for (const [tag] of view.matchAll(tags)) {
+    for (const [, value] of tag.matchAll(/\bclass=\{([^}]*)\}/g)) {
+      for (const [name] of value.matchAll(/\b[A-Z]\w*/g)) {
+        named.add(name.replace(/(?!^)([A-Z])/g, "-$1").toLowerCase());
+      }
+    }
+  }
+  return named;
+}
+
+/** What a selector styles: its last compound, without what `:has` and `:not` only ask about. */
+function subjectOf(selector) {
+  return selector
+    .replace(/:(?:has|not)\([^)]*\)/g, "")
+    .split(/[\s>+~]+(?![^([]*[)\]])/)
+    .at(-1);
+}
+
+const buttonTag = new RegExp(String.raw`<button\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
+const redPaint = /(?:^|[;\s])(?:color|background(?:-color)?|border(?:-color)?)\s*:[^;]*var\(--color-danger\s*[,)]/;
+
+/**
+ * A red button is the shared destructive one, so red always means the same thing. A page that colors
+ * its own button red, or only its words, makes a second kind that no other page has.
+ */
+export function checkOwnRedButtons(styles, views) {
+  const violations = [];
+  for (const [file, source] of Object.entries(styles)) {
+    if (!badgeApps.some((app) => file.startsWith(app))) continue;
+    const named = classesOn(buttonTag, views[file.replace(/css$/, "rs")]);
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+      const [, prelude, declarations] = rule;
+      if (!redPaint.test(declarations)) continue;
+      const drawn = selectorsOf(prelude).some((selector) => {
+        const subject = subjectOf(selector);
+        return /^button(?![\w-])/.test(subject) || [...subject.matchAll(/\.([\w-]+)/g)].some(([, name]) => named.has(name));
+      });
+      if (!drawn) continue;
+      const line = rules.slice(0, rule.index + prelude.search(/\S/)).split("\n").length;
+      violations.push(`${file}:${line}: draw a red button with platform::buttons::destructive, not a page's own rule.`);
+    }
+  }
+  return violations;
+}
+
 const formTag = new RegExp(String.raw`<form\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
 
 /**
@@ -521,24 +570,14 @@ export function checkLocalFields(styles, views) {
   const violations = [];
   for (const [file, source] of Object.entries(styles)) {
     if (!badgeApps.some((app) => file.startsWith(app))) continue;
-    const named = new Set();
-    for (const [tag] of (views[file.replace(/css$/, "rs")] ?? "").matchAll(fieldTag)) {
-      for (const [, value] of tag.matchAll(/\bclass=\{([^}]*)\}/g)) {
-        for (const [name] of value.matchAll(/\b[A-Z]\w*/g)) {
-          named.add(name.replace(/(?!^)([A-Z])/g, "-$1").toLowerCase());
-        }
-      }
-    }
+    const named = classesOn(fieldTag, views[file.replace(/css$/, "rs")]);
     const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
     for (const rule of rules.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
       const [, prelude, declarations] = rule;
       if (!fieldPaint.test(declarations)) continue;
       const drawn = selectorsOf(prelude).some((selector) => {
         if (ownFields.has(`${file} ${selector}`) || /::[\w-]+$/.test(selector)) return false;
-        const subject = selector
-          .replace(/:(?:has|not)\([^)]*\)/g, "")
-          .split(/[\s>+~]+(?![^([]*[)\]])/)
-          .at(-1);
+        const subject = subjectOf(selector);
         if (/\[type=["']?(?:checkbox|radio|range)/.test(subject)) return false;
         return (
           /(?:^|[(,]\s*)(?:input|select|textarea)(?![\w-])/.test(subject) ||
@@ -727,6 +766,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...checkHeadActions(views),
     ...checkButtonKinds(views),
     ...checkLocalFields(styles, views),
+    ...checkOwnRedButtons(styles, views),
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalPhoneSummaries(styles),

@@ -22,6 +22,7 @@ import {
   checkHeadActions,
   checkButtonKinds,
   checkLocalFields,
+  checkOwnRedButtons,
   collectLocalButtonCounts,
   collectLocalHeadingCounts,
   collectLocalNoticeCounts,
@@ -248,6 +249,25 @@ describe("Corten paint drift guard", () => {
     expect(checkButtonKinds({ [file]: "\n<button class={Button { variant: ButtonVariant::Secondary }}>" })).toEqual([
       `${file}:2: draw a button that does not lead as outline, not secondary.`,
     ]);
+  });
+
+  it("leaves a red button to the shared one", () => {
+    const page = "deployables/corten-pilot/admin/src/catalog/views/observation_page";
+    const view = { [`${page}.rs`]: '<button type="submit" class={(outline(), Reject)}>\n<p class={Wrong}>' };
+    const red = "draw a red button with platform::buttons::destructive, not a page's own rule.";
+    expect(
+      checkOwnRedButtons(
+        {
+          [`${page}.css`]:
+            ".actions {\n  gap: 1rem;\n}\n.reject {\n  background: var(--color-danger);\n}\n.actions > button:hover {\n  color: var(--color-danger);\n}",
+        },
+        view,
+      ),
+    ).toEqual([`${page}.css:4: ${red}`, `${page}.css:7: ${red}`]);
+    // Words and marks may be red: they say what is wrong.
+    expect(
+      checkOwnRedButtons({ [`${page}.css`]: ".wrong, .step::before {\n  color: var(--color-danger);\n}" }, view),
+    ).toEqual([]);
   });
 
   it("leaves a field's border and fill to the platform", () => {

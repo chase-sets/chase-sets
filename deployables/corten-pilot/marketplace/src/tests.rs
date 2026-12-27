@@ -38254,7 +38254,8 @@ async fn a_commit_or_fix_to_a_connector_check_is_not_sent() {
     assert!(!import_calls(&pilot).iter().any(|c| c.method == Method::POST), "neither is sent");
 }
 
-/// What removes access or a record is the last of its card's actions, marked as that, and asks first.
+/// What removes access or a record is the last of its card's actions and asks first. The button that asks
+/// is outlined: only the one that answers is red.
 #[tokio::test]
 async fn what_removes_something_is_the_last_of_its_cards_actions_and_asks_first() {
     let pilot = Pilot::new().await;
@@ -38271,17 +38272,11 @@ async fn what_removes_something_is_the_last_of_its_cards_actions_and_asks_first(
         let opens = format!(r#"command="show-modal" commandfor="{dialog}""#);
         let at = html.find(&opens).unwrap_or_else(|| panic!("{path} {opens}: {html}"));
         let button = &html[html[..at].rfind("<button").unwrap()..at];
-        assert!(button.contains("account-header__removes"), "{path}: marked as what removes: {button}");
+        assert!(button.contains("button__outline"), "{path}: opening a question undoes nothing: {button}");
         let earlier = html.find(before).unwrap_or_else(|| panic!("{path} {before}: {html}"));
         assert!(earlier < at, "{path}: {before} comes before what removes");
-        assert!(html.contains(&format!(r#"<dialog id="{dialog}""#)), "{path}: it asks first: {html}");
-    }
-    // Replacing a key takes nothing away for good, so it is not marked; revoking it is.
-    let (_, _, html) = pilot.send(get(SECURITY, Some("guard"))).await;
-    for (dialog, removes) in [("replace-key-dialog-key_live", false), ("revoke-key-dialog-key_live", true)] {
-        let opens = format!(r#"command="show-modal" commandfor="{dialog}""#);
-        let at = html.find(&opens).unwrap_or_else(|| panic!("{opens}: {html}"));
-        let button = &html[html[..at].rfind("<button").unwrap()..at];
-        assert_eq!(button.contains("account-header__removes"), removes, "{dialog}: {button}");
+        let asked = html.find(&format!(r#"<dialog id="{dialog}""#)).unwrap_or_else(|| panic!("{path}: it asks first: {html}"));
+        let question = &html[asked..asked + html[asked..].find("</dialog>").unwrap()];
+        assert!(question.contains("button__destructive"), "{path}: the answer is red: {question}");
     }
 }

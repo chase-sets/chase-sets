@@ -17,7 +17,7 @@ use platform::{
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
-use super::{Fold, account_home_page::humanized};
+use super::{Fold, account_frame::AccountHeader, account_home_page::humanized};
 use crate::{
     agents::{
         ConsentAsk, ConsentScreen, DecideInput, GrantScreen, ListScreen, MandateInput, Place, Posted, RAILS, Revocation,
@@ -190,12 +190,7 @@ pub fn AgentsPage<'a>(
         ),
     ];
     html! {
-        <header class={(HeadStack {}, Header)}>
-            if let Some((href, label)) = &back {
-                <BackLink href={href} label={label} />
-            }
-            <h1 class={PageTitle {}}>{t.list_connected_agents()}</h1>
-        </header>
+        <AccountHeader p={p} title={t.list_connected_agents()} description={p.agents_about()} back={back.clone()} />
         <div class={How}>
             <Fold title={t.list_connect_title()} note={None} open={screen.grants.is_empty()}>
                 <div class={Connect}>

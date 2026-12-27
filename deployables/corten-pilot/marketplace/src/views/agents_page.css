@@ -162,16 +162,6 @@
   gap: var(--space-3);
   margin-block-end: var(--space-5);
 }
-/* Revoke access takes the agent's access away: the kit's outline, its words in the danger color,
-   as the account pages draw what removes something. */
-.actions > button {
-  color: var(--color-danger);
-}
-@media (hover: hover) {
-  .actions > button:hover {
-    color: var(--color-danger);
-  }
-}
 .form,
 .fields,
 .rails {

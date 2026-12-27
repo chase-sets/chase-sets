@@ -373,7 +373,7 @@ fn AlertCard<'a>(p: Pilot, alert: &'a ProductAlert) -> impl Render {
                     </button>
                 </form>
                 <a class={ghost()} href={&product}>{p.notifications_view_item()}</a>
-                <AskFirst id={&dialog} label={p.notifications_delete()} removes={true} />
+                <AskFirst id={&dialog} label={p.notifications_delete()} />
             </RecordActions>
             <ConfirmDialog
                 p={p}
