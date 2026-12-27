@@ -65,8 +65,8 @@ pub use detail_page::{
 };
 pub use dialog::{
     AttachForm, BlueprintForm, CatalogDialog, CategoryForm, ComponentForm, DimensionForm, DimensionRuleForm, DimensionRulesForm,
-    FieldForm, FieldRuleForm, FieldRulesForm, Input, Opens, OptionForm, OrderForm, RecordPick, Records, RefRecordForm,
-    RefTypeForm, ReorderForm, TemplateForm, Toasts, Trigger, option_matching, value_kinds, value_types,
+    FieldForm, FieldRuleForm, FieldRulesForm, Input, Opens, OptionForm, OrderForm, Records, RefRecordForm, RefTypeForm,
+    ReorderForm, TemplateForm, Toasts, Trigger, option_matching, value_kinds, value_types,
 };
 pub use display_templates::{TemplateForms, template_list, template_page, template_rows, template_transitions};
 pub use import_context::ImportContext;

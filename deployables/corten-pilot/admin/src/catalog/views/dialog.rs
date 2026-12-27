@@ -787,7 +787,7 @@ pub fn FieldRulesForm<'a, I: Id + AttrValue + Copy>(
                         choose={p.catalog_choose_field()}
                         name={f.field_id}
                         records={fields}
-                        value={*field}
+                        value={field}
                         errors={&e}
                     />
                     <label class={Check}>

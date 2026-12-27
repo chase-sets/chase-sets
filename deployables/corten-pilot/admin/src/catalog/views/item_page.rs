@@ -376,7 +376,14 @@ pub fn item_page<'a>(
                 }
                 if item.status == "draft" && item.blueprint.is_none() {
                     <ItemPage title={t.item_blueprint()}>
-                        <div><Opens action={&Assign::Blueprint.action(id)} fields={&[]} label={t.item_assign_blueprint()} secondary /></div>
+                        <div>
+                            <Opens
+                                action={&Assign::Blueprint.action(id)}
+                                fields={&[]}
+                                label={t.item_assign_blueprint()}
+                                secondary
+                            />
+                        </div>
                     </ItemPage>
                 }
                 <FieldValues t={t} id={id} rows={&rows} editable={editable} refused={row_errors.as_ref()} />
