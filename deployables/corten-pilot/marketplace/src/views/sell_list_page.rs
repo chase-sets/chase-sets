@@ -361,10 +361,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
     let totals = screen.totals();
     let blocked = screen.blocked();
     let (recovery_href, recovery) = screen.recovery();
-    let recovery_href = match screen.renewable() {
-        Some(line) if recovery == RecoveryLabel::Resolve => SellListEntryId(&line.row.line_id).fragment().to_string(),
-        _ => recovery_href,
-    };
+    let renewable = screen.renewable().filter(|_| recovery == RecoveryLabel::Resolve);
     let recovery_label = match recovery {
         RecoveryLabel::SetUpPayouts => t.page_set_up_payouts(),
         RecoveryLabel::Resolve => t.page_resolve_items(),
@@ -538,7 +535,17 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                         </button>
                         // A phone has no summary column, so the way forward sits under the button it explains.
                         if !can {
-                            <a class={outline()} href={&recovery_href} data-sell-list-recovery>{recovery_label}</a>
+                            if let Some(line) = renewable {
+                                <a
+                                    class={outline()}
+                                    href={SellListEntryId(&line.row.line_id).fragment()}
+                                    data-sell-list-recovery
+                                >
+                                    {recovery_label}
+                                </a>
+                            } else {
+                                <a class={outline()} href={&recovery_href} data-sell-list-recovery>{recovery_label}</a>
+                            }
                         }
                     </div>
                 </div>
