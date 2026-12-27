@@ -284,13 +284,16 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
     let site: SiteMsg = req.t();
     let read = platform::session::Asked::repeatable(&req);
     let server_error = failure.status().is_server_error();
-    let pending = matches!(&failure, Failure::Failed { status, .. } if *status == StatusCode::SERVICE_UNAVAILABLE);
+    // A read that has not caught up with the write its address names (`read_failed`), and nothing
+    // else: a write that failed must never read as saved.
+    let pending = read
+        && matches!(&failure, Failure::Failed { status, .. } if *status == StatusCode::SERVICE_UNAVAILABLE)
+        && platform::session::Appearance::return_to(&req).contains("afterWrite=");
     // Each case is named, so a case Corten adds stops this compiling.
     let (title, text) = match &failure {
         // An unknown address, or a record the API does not have.
         Failure::NotFound => (site.root_not_found_title(), p.error_not_found()),
         Failure::Refused { .. } | Failure::CrossSite => (p.error_forbidden_title(), p.error_forbidden()),
-        // A read that has not caught up with the write before it (`read_failed`).
         _ if pending => (p.error_pending_title(), p.error_pending_about()),
         Failure::Failed { status, .. } if *status == StatusCode::FORBIDDEN => (p.error_forbidden_title(), p.error_forbidden()),
         // The request did not arrive whole before the deadline (a 408 under `corten::serve`): an
@@ -318,8 +321,11 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
     let retry = (read && server_error).then(|| if pending { p.error_pending_check() } else { p.error_retry() });
     // Home is the second choice beside Try again, and the only one without it.
     let variant = if retry.is_some() { ButtonVariant::Outline } else { ButtonVariant::Primary };
+    // Nothing can be typed here, so the page asks for itself again until the write is readable or
+    // its receipt is too old to wait for.
+    let again = pending.then_some(ReadAgain { after: Duration::from_secs(2) });
     req.page(html! {
-        <Layout req={&req} viewer={viewer.as_ref()} title={title} head={read_again(&req, pending)}>
+        <Layout req={&req} viewer={viewer.as_ref()} title={title} head={again}>
             <RecoveryState title={title} text={text} brand={brand} retry={retry}>
                 if identified {
                     <a class={Button { variant, size: ButtonSize::Md }} href={crate::site::files::Home}>
@@ -334,11 +340,15 @@ pub async fn error_page(failure: Failure, req: Req, viewer: Option<Caller<Viewer
     })
 }
 
-/// Asks for the page again in 2 s while it is drawn without the write before it (`catching_up`),
-/// until the write is readable or its receipt is too old to wait for. Not for a form's own answer
-/// (a refusal, a new key's secret): reading its address again would drop what it says.
-pub fn read_again(req: &Req, catching_up: bool) -> Option<ReadAgain> {
-    (catching_up && platform::session::Asked::repeatable(req)).then_some(ReadAgain { after: Duration::from_secs(2) })
+/// What a page says while it is drawn without the write before it (`catching_up`), and a link that
+/// reads it again. Only the reader asks: Corten's `ReadAgain` replaces the page, and with it what
+/// is typed in its forms.
+pub fn saved_unseen(p: Pilot) -> impl Render {
+    html! {
+        {p.error_pending()}
+        " "
+        <a href="" data-reload>{p.error_pending_check()}</a>
+    }
 }
 
 /// A link to an admin-web page outside the pilot.

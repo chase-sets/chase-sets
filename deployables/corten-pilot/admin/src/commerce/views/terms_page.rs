@@ -501,7 +501,7 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                 </div>
             }
             if screen.catching_up {
-                <p class={Callout::INFO} role="status">{p.error_pending()}</p>
+                <p class={Callout::INFO} role="status">{crate::views::saved_unseen(p)}</p>
             }
             if let Some(published) = &screen.published {
                 <section class={(Panel, Featured)} aria-labelledby="ct-published">

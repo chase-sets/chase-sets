@@ -137,7 +137,7 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
             <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
         <div class={Panels}>
             <TabStrip>
@@ -1004,7 +1004,7 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
             <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{crate::views::saved_unseen(p)}</p>
         }
         if active {
             <section class={Card}>

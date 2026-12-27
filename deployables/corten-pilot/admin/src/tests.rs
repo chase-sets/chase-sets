@@ -2141,6 +2141,14 @@ async fn an_accepted_write_redirects_to_the_policy_with_its_receipt() {
 /// The mark of a page that asks for itself again in 2 s (Corten's `ReadAgain`).
 const READS_AGAIN: &str = r#"data-corten-read-again="2""#;
 
+/// A page drawn without the write before it: it says so and links to itself. It never reads itself
+/// again, which would drop what is typed in its forms.
+fn says_saved(html: &str) -> bool {
+    html.contains("Your change is saved, but this page doesn&#39;t show it yet.")
+        && html.contains(r#"href="" data-reload>Check again</a>"#)
+        && !html.contains(READS_AGAIN)
+}
+
 #[tokio::test]
 async fn the_read_after_a_write_sends_the_receipt_and_waits_for_it() {
     let pilot = Pilot::new().await;
@@ -7425,10 +7433,7 @@ async fn a_workspace_whose_write_is_not_readable_yet_is_read_without_it() {
     let uri = format!("/access/accounts/acc_1?tab=team&afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&uri, Some("lagging-admin"))).await;
     assert_eq!(status, StatusCode::OK, "admin-web's onPending: {html}");
-    assert!(
-        html.contains("new@example.test") && html.contains("This page shows it in a moment.") && html.contains(READS_AGAIN),
-        "it says the change is on its way: {html}"
-    );
+    assert!(html.contains("new@example.test") && says_saved(&html), "it says the change is on its way: {html}");
     let reads: Vec<bool> =
         pilot.calls_to("/api/identity/").iter().map(|c| c.headers.contains_key("chase-sets-read-after-write")).collect();
     assert_eq!(reads, [true, false], "the write's read, then the read without it");
@@ -7651,12 +7656,7 @@ async fn a_target_read_after_an_action_that_is_not_readable_yet_is_read_without_
     let at = format!("/support/reported-content/listing/lst_1?afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&at, Some("moderator-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(
-        main_of(&html).contains(r#"role="status""#)
-            && html.contains("This page shows it in a moment.")
-            && html.contains(READS_AGAIN),
-        "{html}"
-    );
+    assert!(main_of(&html).contains(r#"role="status""#) && says_saved(&html), "{html}");
     let reads = pilot.calls_to(REPORTED);
     assert_eq!(reads.len(), 2, "with the receipt, then without it");
     assert!(!reads[1].headers.contains_key("chase-sets-read-after-write"));
@@ -8011,12 +8011,7 @@ async fn a_feedbacks_writes_are_sent_and_its_page_is_read_after_them() {
     let lagging = format!("{at}?afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&lagging, Some("feedback-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(
-        main_of(&html).contains(r#"role="status""#)
-            && html.contains("This page shows it in a moment.")
-            && html.contains(READS_AGAIN),
-        "{html}"
-    );
+    assert!(main_of(&html).contains(r#"role="status""#) && says_saved(&html), "{html}");
 }
 
 #[tokio::test]
@@ -8193,10 +8188,7 @@ async fn a_case_action_is_sent_and_the_sheet_is_read_after_it() {
     let lagging = format!("/support/requests?requestId=req_1&action=note&afterWrite={}", fresh_receipt());
     let (status, _, html) = pilot.send(get(&lagging, Some("support-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(
-        html.contains("Called the carrier.") && html.contains("This page shows it in a moment.") && html.contains(READS_AGAIN),
-        "read without the receipt: {html}"
-    );
+    assert!(html.contains("Called the carrier.") && says_saved(&html), "read without the receipt: {html}");
 }
 
 #[tokio::test]
@@ -9578,10 +9570,7 @@ async fn the_create_sheets_start_from_the_schedule_in_effect_and_write_what_admi
     // The new override is not readable yet: the page says so and leaves its sheet closed.
     let (status, _, html) = pilot.send(get(&location, Some("terms-lag"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(
-        html.contains("This page shows it in a moment.") && html.contains(READS_AGAIN) && !page_body(&html).contains("<dialog"),
-        "{html}"
-    );
+    assert!(says_saved(&html) && !page_body(&html).contains("<dialog"), "{html}");
 
     // Review on the save form re-opens the sheet on the account chosen, writing nothing.
     let posts = pilot.calls_to(TERMS_API).into_iter().filter(|c| c.method == Method::POST).count();

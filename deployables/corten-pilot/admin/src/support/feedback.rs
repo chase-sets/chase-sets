@@ -274,13 +274,12 @@ async fn draw_list(
         catching_up,
     };
     let t: Sup = req.t();
-    let again = crate::views::read_again(req, screen.catching_up);
     let view = html! { <views::FeedbackPage t={t} p={req.t()} screen={&screen} /> };
     req.screen_with_status(
         status,
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.fb_route_list()} head={again}>
+            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.fb_route_list()} head="">
                 {view}
             </crate::views::Layout>
         },
@@ -469,13 +468,12 @@ async fn draw_item(
     let screen = ItemScreen { entry, related, can_manage: viewer.can(MANAGE), refusal, note, catching_up };
     let t: Sup = req.t();
     let title = t.fb_route_detail(&screen.entry.feedback_id).to_string();
-    let again = crate::views::read_again(req, screen.catching_up);
     let view = html! { <views::FeedbackItemPage t={t} p={req.t()} screen={&screen} /> };
     req.screen_with_status(
         status,
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={&title} head={again}>
+            <crate::views::Layout req={req} viewer={Some(viewer)} title={&title} head="">
                 {view}
             </crate::views::Layout>
         },

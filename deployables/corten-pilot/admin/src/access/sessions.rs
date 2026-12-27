@@ -181,13 +181,12 @@ async fn draw(
     };
     let screen = SessionScreen { session, refusal, catching_up };
     let t: Acc = req.t();
-    let again = crate::views::read_again(req, screen.catching_up);
     let view = html! { <views::SessionPage t={t} p={req.t()} screen={&screen} /> };
     req.screen_with_status(
         status,
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.route_session()} head={again}>
+            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.route_session()} head="">
                 {view}
             </crate::views::Layout>
         },

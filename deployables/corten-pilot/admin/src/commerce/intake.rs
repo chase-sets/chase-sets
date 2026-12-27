@@ -305,13 +305,12 @@ async fn draw(
     let (t, p): (Com, Pilot) = (req.t(), req.t());
     // No time is drawn again after a refusal, so the forms are always drawn in the request's zone.
     let zone = DrawZone::from(req.zone());
-    let again = crate::views::read_again(req, screen.catching_up);
     let view = html! { <views::IntakePage t={t} p={p} zone={&zone} screen={&screen} /> };
     req.screen_with_status(
         status,
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.ri_route_meta_title()} head={again}>
+            <crate::views::Layout req={req} viewer={Some(viewer)} title={t.ri_route_meta_title()} head="">
                 {view}
             </crate::views::Layout>
         },

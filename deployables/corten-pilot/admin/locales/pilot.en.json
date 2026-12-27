@@ -44,7 +44,7 @@
     "unconfirmed": "Your last action may not have been saved. Go back and check before you send it again.",
     "not_completed": "This request could not be completed. Go back and start again.",
     "retry": "Try again",
-    "pending": "Your change is saved. This page shows it in a moment.",
+    "pending": "Your change is saved, but this page doesn't show it yet.",
     "pending_title": "Your change is saved",
     "pending_about": "This page opens as soon as it is ready.",
     "pending_check": "Check again",

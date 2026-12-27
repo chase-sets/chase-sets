@@ -338,13 +338,12 @@ async fn draw(
             target_id: &screen.item.target_id,
         })
         .to_string();
-    let again = crate::views::read_again(req, screen.catching_up);
     let view = html! { <views::ItemPage t={t} p={req.t()} screen={&screen} /> };
     req.screen_with_status(
         status,
         &screen,
         html! {
-            <crate::views::Layout req={req} viewer={Some(viewer)} title={&title} head={again}>
+            <crate::views::Layout req={req} viewer={Some(viewer)} title={&title} head="">
                 {view}
             </crate::views::Layout>
         },
