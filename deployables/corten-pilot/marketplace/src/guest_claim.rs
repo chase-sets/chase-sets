@@ -169,8 +169,18 @@ fn claim_refusal(req: &Req, intent: &str, error: &crate::api::ApiError) -> Strin
 }
 
 /// A claim that signed the guest in: the account's payment (`/account/payments/{id}`), read after
-/// the claim, with the guest checkout's cookie cleared.
-fn claimed(req: &Req, config: &Shared, id: &str, result: Authenticated, receipt: Option<&Receipt>) -> HtmlResult {
+/// the claim, with the guest checkout's cookie cleared. A first claim makes the account, so the
+/// browser goes on once Auth can read it: before that the payment sends its owner to sign in, with
+/// a link that is spent.
+async fn claimed(
+    req: &Req,
+    config: &Shared,
+    headers: &HeaderMap,
+    id: &str,
+    result: Authenticated,
+    receipt: Option<&Receipt>,
+) -> HtmlResult {
+    platform::auth::settle(&config.platform, headers, config.proto, &result, receipt).await;
     let to = url::BuyerPayment { id, place: Place { after_write: receipt.map(Receipt::param) } }.href();
     crate::sign_in::complete_claim(req, config, &to, result)
 }
@@ -254,7 +264,7 @@ async fn claim_with_link(
     let body = json!({ "continuation": continuation, "paymentId": id });
     let path = "/api/auth/guest-checkout/claim-with-continuation";
     let error = match call_internal::<Authenticated>(&caller, client, path, body).await {
-        Ok((result, receipt)) => return claimed(req, config, id, result, receipt.as_ref()),
+        Ok((result, receipt)) => return claimed(req, config, headers, id, result, receipt.as_ref()).await,
         Err(error) => error,
     };
     let viewer = match session {
@@ -403,7 +413,7 @@ pub(crate) async fn write(
         }
     };
     match claim {
-        Ok((result, receipt)) => claimed(&req, &config, &id, result, receipt.as_ref()),
+        Ok((result, receipt)) => claimed(&req, &config, &headers, &id, result, receipt.as_ref()).await,
         Err(error) => failed(claim_refusal(&req, &form.intent, &error)).await,
     }
 }
