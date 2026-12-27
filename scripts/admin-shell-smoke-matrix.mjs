@@ -593,7 +593,7 @@ export const ADMIN_DEPLOYED_API_SMOKE_PROBES = [
 export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
   { id: "SMOKE-READ-NOTIFICATIONS-UNREAD", path: "/api/notifications/center/unread-count", answerKey: "unread" },
   { id: "SMOKE-READ-NOTIFICATIONS-PREFERENCES", path: "/api/notifications/preferences", answerKey: "items" },
-  { id: "SMOKE-READ-COLLECTIONS-SAVED-LISTS", path: "/api/collections/saved-lists", answerKey: "items" },
+  { id: "SMOKE-READ-COLLECTIONS-SAVED-LISTS", path: "/api/collections/saved-lists", answerKey: "savedLists" },
   { id: "SMOKE-READ-SETTLEMENT-ADJUSTMENTS", path: "/api/settlement/wallet-adjustments?limit=1", answerKey: "items" },
   { id: "SMOKE-READ-DISCOVERY-PRODUCT-ALERTS", path: "/api/marketplace/account/product-alerts", answerKey: "items" },
 ];
