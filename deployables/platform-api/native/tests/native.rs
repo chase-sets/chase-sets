@@ -47,6 +47,7 @@ static LISTS: Context = Context {
         relayed: &[Relayed {
             method: Method::GET,
             path: "/api/lists/forecast",
+            asked: None,
         }],
         projections: &[],
     },
@@ -116,6 +117,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
+        "STRIPE_PUBLISHABLE_KEY" => Some("pk_test".into()),
         _ => None,
     };
     Config::from(var, known).unwrap()
@@ -166,6 +168,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "discovery",
             "notifications",
             "ordering",
+            "payments",
             "settlement"
         ]
     );
@@ -173,7 +176,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     for context in CONTEXTS {
         for rule in context.mount.rules {
             let path = rule.path.replace(['{', '}'], "");
-            let owned = config.ownership.route(&rule.method, &path).unwrap();
+            let owned = config.ownership.route(&rule.method, &path, None).unwrap();
             assert!(std::ptr::eq(owned.rule, rule), "{} {path}", rule.method);
         }
     }

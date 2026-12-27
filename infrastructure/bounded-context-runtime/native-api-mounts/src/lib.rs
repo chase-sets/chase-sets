@@ -8,6 +8,7 @@ mod freshness;
 #[cfg(test)]
 mod incumbent_tests;
 mod limits;
+pub mod money;
 mod page;
 mod query;
 mod reaction;
@@ -62,11 +63,13 @@ pub struct Rule {
 }
 
 /// Requests the TypeScript API goes on answering although a rule of their own mount matches them:
-/// `/payouts/forecast` beside `/payouts/{id}`.
+/// `/payouts/forecast` beside `/payouts/{id}`, or `/payments/{id}` when it is asked for more.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Relayed {
     pub method: Method,
     pub path: &'static str,
+    /// Only requests whose query gives this name this value.
+    pub asked: Option<(&'static str, &'static str)>,
 }
 
 /// The routes one bounded context moves together, and the projections behind its reads.

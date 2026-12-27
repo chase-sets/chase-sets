@@ -1,0 +1,21 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/api/payments-api",
+  "holds": "The native Payments routes read payments, checkout starts, order inputs, saved methods, wallet fundings and the checkout fee policy.",
+  "manifest": "f176b32a6208d69f33388dc0850594446a3f6a1defb9af453e7a78d95e2c6ed3",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/fees.rs": "83f6c3871904b7ef681cca112fb8045cd6b04ef5849f2104b86a9c1c763ed5e8",
+    "src/fold.rs": "1a809c6882189b4160fe861c51bffb12c3a438ca216560653d4d80cdc452748d",
+    "src/funding.rs": "08aa2593fb0a01b46282e0daf686446b0e2fe93d3419ad4dad3d5942313c043e",
+    "src/incumbent_tests.rs": "3b85192fc45291dc8f1003af977905678d7951ea6895c974ff38a286dd26f047",
+    "src/lib.rs": "bd7a69e18a89e013c453ce7afc66d5aa3ab5432f3af542a76cdf71b79945be8a",
+    "src/methods.rs": "4a4499ebd1a7226a9869d6cb2a5097f9a52d15a3063ae798ddaa6337812e00ec",
+    "src/orders.rs": "eea3c42dd42ae8c26e0c33a95fc4e4911e71ea1aaa15047192af3ef4231d63f3",
+    "src/payments.rs": "4512ec609b32e66b25748d8e1608d03b9e1028a60d33def2b4324c0e3627e709",
+    "src/routes.rs": "ce743dd3f209799f3dfb836e10a5169b23352c81b7b52e570e0355247cdc4fd2"
+  }
+}
