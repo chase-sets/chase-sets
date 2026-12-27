@@ -3926,7 +3926,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "If a row has both a location id and a location name, the id wins. A row that names a location you don't have is not imported, even when you chose a default. The review says which name it was and which of your locations you can use. Correct the name in your file and import that row again.",
+              "If a row has both a location id and a location name, the id wins. A row that names a location you don't have is not imported, even when you chose a default. The review says which name it was and what to use instead. Correct the name in your file and import that row again.",
           },
         ],
       },

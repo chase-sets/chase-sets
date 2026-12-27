@@ -92,12 +92,12 @@ function valueByHeader(row: ImportCsvRow, candidates: readonly string[] | undefi
 
 /** The storage location a row names, in the order of the profile's columns, not the file's. */
 function storageLocationName(row: ImportCsvRow, headers: readonly string[] = []) {
-  const filled = new Map(
-    Object.entries(row.values)
-      .filter(([, value]) => value.trim())
-      .map(([header, value]) => [normalizeHeader(header), clean(value)]),
-  );
-  return headers.map((header) => filled.get(normalizeHeader(header))).find(Boolean) ?? "";
+  const filled = Object.entries(row.values).filter(([, value]) => value.trim());
+  for (const name of headers.map(normalizeHeader)) {
+    const column = filled.find(([header]) => normalizeHeader(header) === name);
+    if (column) return clean(column[1]);
+  }
+  return "";
 }
 
 /** Takes commas out only where they separate thousands, so "10,50" is refused rather than read as 1050. */
