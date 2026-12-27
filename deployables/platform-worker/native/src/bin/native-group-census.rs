@@ -67,6 +67,10 @@ const HISTORY: &[(&str, &[&str])] = &[
     ("product-contents", &["catalog.product-contents-"]),
     ("measure-publish", &["catalog.product-measures-"]),
     ("ebay-setup", &["channels.connection-"]),
+    // No binding, pairing or other row of a seller's channels is stored here. A closed
+    // account's TCGplayer connection that is still open fails it: Marketplace would have to
+    // end it too, which is no source here and refuses writes when another group reads it.
+    ("account-closure", &["channels.connection-"]),
     // Its offers' streams and their policies' (marketplace.offer-policy-).
     ("offer", &["marketplace.offer-"]),
     ("offer-work", &["marketplace.offer-work-"]),

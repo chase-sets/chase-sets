@@ -514,7 +514,8 @@ a very large TCGplayer inventory is deleted in batches; `last_error` then says
 Any eBay disconnect also forgets the seller's unfinished eBay orders. The log line
 `[channels] a disconnect forgets unfinished eBay orders` gives the connection ID,
 the number of open orders and the number of sales Inventory had not recorded. The
-seller finishes those orders on eBay and corrects stock here.
+seller finishes those orders on eBay and corrects stock here. The native
+`account-closure` group forgets them too, but does not write this line.
 
 Closure also deletes the buyer addresses of TCGplayer orders that were accepted here
 and not shipped. The seller finishes them on TCGplayer. The log line

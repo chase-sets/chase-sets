@@ -1,5 +1,7 @@
 //! Marked loopback fixture only. Never return connection fields, payloads or diagnostics.
-use chase_sets_channels_ebay::{Custody, Ebay, Environment, Keyring, closure::MARKETPLACE, keep};
+use chase_sets_channels_ebay::{
+    Custody, Ebay, Environment, Keyring, closure::MARKETPLACE, disconnect::AUTH, keep,
+};
 use chase_sets_channels_ebay_deletion_consumer_runner::postgres::*;
 use chase_sets_projection_runner::postgres::contexts;
 use serde_json::Value;
