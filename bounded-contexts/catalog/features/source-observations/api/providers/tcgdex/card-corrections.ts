@@ -15,10 +15,7 @@ const blackStarPromoSetIds: ReadonlySet<string> = new Set([
   "mep",
 ]);
 
-/**
- * Expansions printed without reverse foils. TCGdex marks one on two Jungle cards. Japanese expansions
- * have ids of their own.
- */
+/** Expansions printed without reverse foils. TCGdex marks one on two Jungle cards, in every language it has. */
 const setIdsWithoutReverseFoils: ReadonlySet<string> = new Set([
   "base1",
   "base2",
