@@ -554,13 +554,14 @@ jobs:
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          # A recovery can build a release older than this script, so it comes from the workflow's commit. The shallow
+          # A recovery can build a release older than these scripts, so they come from the workflow's commit. The shallow
           # checkout may lack that commit. When it has it, fetching again would cut the history the cache lookup needs.
           git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
             || git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
           builder="$RUNNER_TEMP/release-image"
           mkdir -p "$builder"
-          git archive "$GITHUB_SHA" scripts/build-release-image.mjs | tar -x -C "$builder"
+          git archive "$GITHUB_SHA" scripts/build-release-image.mjs scripts/platform-image-boot-smoke.mjs \
+            | tar -x -C "$builder"
           cd "$builder"
           node scripts/build-release-image.mjs "$GITHUB_WORKSPACE"
 
@@ -568,45 +569,10 @@ jobs:
         if: steps.release_image.outputs.built == 'true'
         env:
           SMOKE_IMAGE: ${{ steps.release_image.outputs.image }}
+        # From the workflow's commit too; the build step extracted it.
         run: |
-          set -euo pipefail
-
-          # Keep this aligned with Boot smoke runtime image in platform-pr.yml.
-          # Build-time success does not prove runtime success (issue #1417).
-          # The image carries no web app (the Corten apps serve the public site,
-          # the marketplace and admin from their own images), and platform-api
-          # and platform-worker refuse to start without a database. So start
-          # each with its deployed command and no database: the whole bundle
-          # must load (observability starts) and the process must stop at its
-          # database configuration refusal, not at a missing module or native
-          # binding.
-          entry_smoke() {
-            component="$1"
-            workspace="$2"
-            refusal="$3"
-
-            set +e
-            output="$(timeout 120 docker run --rm -e NODE_ENV=production "$SMOKE_IMAGE" \
-              pnpm --filter "$workspace" run start:production 2>&1)"
-            status=$?
-            set -e
-
-            if [ "$status" -ne 0 ] && [ "$status" -ne 124 ] \
-              && grep -qF '"type":"observability.started"' <<<"$output" \
-              && grep -qF "$refusal" <<<"$output"; then
-              echo "Entry smoke passed for ${component}: it loaded and refused to start without a database."
-              return 0
-            fi
-
-            echo "Entry smoke failed for ${component} (exit ${status})." >&2
-            printf '%s\n' "$output" >&2
-            return 1
-          }
-
-          entry_smoke platform-api "@chase-sets/app-platform-api" \
-            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required for platform control-plane coordination."
-          entry_smoke platform-worker "@chase-sets/app-platform-worker" \
-            "PLATFORM_CONTROL_DATABASE_URL or DATABASE_URL is required."
+          cd "$RUNNER_TEMP/release-image"
+          node scripts/platform-image-boot-smoke.mjs "$SMOKE_IMAGE"
 
       - name: Push release image
         if: steps.release_image.outputs.built == 'true'
