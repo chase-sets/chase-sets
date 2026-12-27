@@ -1,6 +1,6 @@
 // @ts-check
 // The shell's header search, after marketplace-web's (`HeaderSearch` in `MarketplaceShell`), in two
-// parts. Without this script the header still has its search: a GET form to /search with the words
+// parts, and its menus. Without this script the header still has its search: a GET form to /search with the words
 // as `q`, and the row stays open.
 //
 // 1. `shell`: below 48rem the search row folds away as the reader scrolls down and comes back as
@@ -10,6 +10,8 @@
 // 2. `combobox`: the box lists "Search for" and Discovery's suggestions as the words change (the
 //    pilot's /search/suggest, 250 ms after the last key), or the recent searches while it is empty,
 //    kept in this browser as marketplace-web keeps them.
+// 3. `menus`: the shell's menus are `<details>`, and a navigation keeps the shell, so one left open
+//    would cover the next page. Following its link, a press outside it and Escape close it.
 
 /** The scroll position under which the row is always open (`COLLAPSE_FLOOR`). */
 const FLOOR = 96;
@@ -138,7 +140,41 @@ export function shell(header, signal) {
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   }
   signal.addEventListener("abort", () => body.removeAttribute(STATE), { once: true });
+  menus(signal);
   dispatch("mount");
+}
+
+/**
+ * Closes the shell's menus (`details[data-shell-menu]`, the bar's and the phone's): the one whose link
+ * is followed, and any a press lands outside of. Escape closes them too and gives the focus back to the
+ * menu's button. A link opened in another tab leaves its menu as it is.
+ * @param {AbortSignal} signal
+ */
+function menus(signal) {
+  /** @returns {HTMLDetailsElement[]} */
+  const open = () => Array.from(document.querySelectorAll("details[data-shell-menu][open]"));
+  document.addEventListener(
+    "click",
+    (event) => {
+      const at = event.target instanceof Element ? event.target : null;
+      const elsewhere = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+      for (const menu of open()) {
+        if (!at || !menu.contains(at) || (at.closest("a[href]") && !elsewhere)) menu.open = false;
+      }
+    },
+    { signal },
+  );
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" || document.querySelector("dialog:modal")) return;
+      for (const menu of open()) {
+        if (menu.contains(document.activeElement)) menu.querySelector("summary")?.focus();
+        menu.open = false;
+      }
+    },
+    { signal },
+  );
 }
 
 /** Where marketplace-web keeps the recent searches (`MARKETPLACE_RECENT_SEARCHES_STORAGE_KEY`). */

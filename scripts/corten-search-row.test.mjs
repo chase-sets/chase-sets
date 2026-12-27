@@ -120,3 +120,45 @@ describe("the phone header's search row", () => {
     expect(row()).toBe("expanded");
   });
 });
+
+describe("the shell's menus", () => {
+  const menus = () => Array.from(document.querySelectorAll("details"));
+  const press = (selector, options = {}) => {
+    const at = document.querySelector(selector);
+    // jsdom follows no link; the page's own navigation is not what is tested.
+    at.addEventListener("click", (event) => event.preventDefault(), { once: true });
+    at.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...options }));
+  };
+
+  beforeEach(() => {
+    document.querySelector("main").innerHTML = `
+      <details data-shell-menu open><summary>Account</summary><p>Signed in</p><a href="/account">Account home</a></details>
+      <details id="own" open><summary>The page's own</summary></details>
+      <h1>Page</h1>`;
+  });
+
+  it("closes the menu whose link is followed, since the shell outlives the page", () => {
+    press("a");
+    expect(menus().map((menu) => menu.open)).toEqual([false, true]);
+  });
+
+  it("closes the menu a press lands outside of, and not one of the page's own", () => {
+    press("h1");
+    expect(menus().map((menu) => menu.open)).toEqual([false, true]);
+  });
+
+  it("keeps the menu open for a press on its words, or a link opened in another tab", () => {
+    press("details p");
+    press("a", { ctrlKey: true });
+    expect(menus()[0].open).toBe(true);
+  });
+
+  it("closes on Escape and gives the focus back to the menu's button", () => {
+    const button = document.querySelector("summary");
+    button.tabIndex = 0;
+    document.querySelector("a").focus();
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(menus()[0].open).toBe(false);
+    expect(document.activeElement).toBe(button);
+  });
+});
