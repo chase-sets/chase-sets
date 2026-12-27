@@ -501,6 +501,7 @@ describe("Corten paint drift guard", () => {
             "if count < 3 {\n  <Alert variant={variant}><h4 id={id}>{title}</h4></Alert>",
             "<h3 class={VisuallyHidden {}}>{title}</h3> // a <p> of its own",
             "<header class={CardHeader {}}><h4 id={id}>{title}</h4></header>",
+            "<Alert><h3 id={id}>{title}</h3></Alert>",
           ].join("\n"),
           [`${page.replace("integrations_page.rs", "tests.rs")}`]: "<h2>",
           "deployables/corten-pilot/platform/src/ui/recovery_state.rs": "<div><h1>{title}</h1>",
@@ -525,6 +526,7 @@ describe("Corten paint drift guard", () => {
     expect(checkBareHeadings({ [page]: allowed }, sized)).toEqual([]);
     // What a box sizes: straight inside it, and the levels it names.
     for (const outside of [
+      "<header class={CardHeader {}}><KitStack><h2 id={id}>{title}</h2>",
       "fn Block(tone: Option<Callout>) -> impl Render {\n  html! { <h3 id={id}>{title}</h3>",
       "<Alert variant={variant}><p>{text}</p></Alert>\n<h2 id={id}>{title}</h2>",
       "<div class={Callout::INFO}><h4 id={id}>{title}</h4>",

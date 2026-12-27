@@ -289,8 +289,8 @@ const headingHolders = [
   [/\bCardHeader\b|^<Alert\b/, /^<h[2-6]/],
   [/\b(?:DialogHeader|SheetHeader|Callout)\b/, /^<h[23]/],
 ];
-// The last tag before a heading. `Option<Callout>` in a signature is no tag: a component's name has a space after it.
-const tagStart = String.raw`<(?:/[A-Za-z]|[a-z][\w-]*[\s>]|[A-Z][\w:]*\s)`;
+// The last tag before a heading. `Option<Callout>` in a signature is no tag: it follows a name.
+const tagStart = String.raw`(?<![\w:<&])<(?:/[A-Za-z]|[A-Za-z][\w:-]*[\s>])`;
 const lastTag = new RegExp(String.raw`${tagStart}(?:(?!${tagStart})[\s\S])*$`);
 const sharedHeading = /\b(?:(?:Page|Lead|Part|Sub|Reading)Title|Eyebrow|VisuallyHidden|Badge) \{/;
 
