@@ -23,6 +23,11 @@ pub const UPSTREAM: &str = "PLATFORM_API_UPSTREAM";
 /// Corten's own setting: the names it answers to. An owned route refuses any other.
 const HOSTS: &str = "HOSTS";
 
+/// The TypeScript API reaches a preview's Postgres in plaintext. The connector here is always verified,
+/// against the certificate authority the chart mounts for that release.
+const PREVIEW_PLAINTEXT: &str = "?sslmode=disable";
+const PREVIEW_VERIFIED: &str = "?sslmode=verify-full&sslrootcert=/var/run/secrets/chase-sets/preview-postgres/ca.crt&uselibpqcompat=true";
+
 /// What every native context needs beside its own database: who is calling, and the rate limits.
 pub const AUTH: &str = "auth";
 pub const IDENTITY: &str = "identity";
@@ -134,6 +139,7 @@ impl Config {
                 return Err(ConfigRefused::MissingHosts);
             }
             let shared = set("DATABASE_URL");
+            let is_preview = set("DEPLOYMENT_ENVIRONMENT").as_deref() == Some("preview");
             let read = ownership
                 .contexts()
                 .iter()
@@ -146,6 +152,11 @@ impl Config {
                 let url = set(&own)
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
+                // The connector still refuses every server but the preview's own.
+                let url = match url.strip_suffix(PREVIEW_PLAINTEXT) {
+                    Some(target) if is_preview => format!("{target}{PREVIEW_VERIFIED}"),
+                    _ => url,
+                };
                 urls.insert(*context, url);
             }
         }
@@ -287,6 +298,28 @@ mod tests {
             !said.contains("secret") && !said.contains("shared"),
             "{said}"
         );
+    }
+
+    #[test]
+    fn only_a_preview_reaches_its_plaintext_database_over_a_verified_connection() {
+        let plain = "postgresql://api:secret@preview-postgres:5432/all?sslmode=disable";
+        let url = |more: &[(&str, &str)]| {
+            let config = with(&[&[("DATABASE_URL", plain)], more].concat()).unwrap();
+            config.databases.urls["catalog"].clone()
+        };
+        assert_eq!(
+            url(&[("DEPLOYMENT_ENVIRONMENT", "preview")]),
+            "postgresql://api:secret@preview-postgres:5432/all?sslmode=verify-full\
+             &sslrootcert=/var/run/secrets/chase-sets/preview-postgres/ca.crt&uselibpqcompat=true"
+        );
+        assert_eq!(url(&[("DEPLOYMENT_ENVIRONMENT", "staging")]), plain);
+        assert_eq!(url(&[]), plain);
+        let managed = "postgresql://api:secret@managed:25061/all?sslmode=verify-full";
+        let preview = [
+            ("DATABASE_URL", managed),
+            ("DEPLOYMENT_ENVIRONMENT", "preview"),
+        ];
+        assert_eq!(url(&preview), managed);
     }
 
     #[test]

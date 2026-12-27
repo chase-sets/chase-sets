@@ -15,7 +15,7 @@
   ],
   "consumers": {
     "src/caller.rs": "11efc1a2db0fc43fb37057c9e78077da2ed6170ed5582429b47f82cd393ff302",
-    "src/config.rs": "a9f412ab30aa7c05d9ed2d41554af0e2825bbbcfe1835672a08814950944f588",
+    "src/config.rs": "4d04d962b6b26d604d5a7da58c1970f451fb2f6788101eed657e94b525bb4089",
     "src/errors.rs": "32d2688096e3ede1e564c0594c41e8d1c4cc848a3c4d31e4761d795b50034b03",
     "src/incumbent_tests.rs": "28536efe6973d41f8e651f675014f2b8d9e0f1a40a26d4a0346838a2efb98f69",
     "src/lib.rs": "dc7e255eb114bacfac6488e69a6cb60d6e00c8f5e8f72beedb3dff68381d70b1",

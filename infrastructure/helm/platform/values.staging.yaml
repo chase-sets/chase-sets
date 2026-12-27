@@ -226,6 +226,24 @@ components:
         limits:
           cpu: "1"
           memory: "128Mi"
+      env:
+        PLATFORM_API_NATIVE_CONTEXTS: "notifications"
+      componentEnv:
+        - "DEPLOYMENT_ENVIRONMENT"
+        - "NODE_ENV"
+        - "OBSERVABILITY_ENABLED"
+        - "OTEL_EXPORTER_OTLP_ENDPOINT"
+        - "OTEL_EXPORTER_OTLP_HEADERS"
+        - "OTEL_RESOURCE_ATTRIBUTES"
+        - "DATABASE_POOL_CONNECTION_TIMEOUT_MS"
+        - "DATABASE_POOL_IDLE_TIMEOUT_MS"
+        - "DATABASE_POOL_MAX"
+        - "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED"
+        - "PLATFORM_PROJECTION_WAKE_SOURCE_CONTEXTS"
+        - "DATABASE_URL_AUTH"
+        - "DATABASE_URL_IDENTITY"
+        - "DATABASE_URL_NOTIFICATIONS"
+        - "DATABASE_URL_PLATFORM_OPERATIONS"
     terminationGracePeriodSeconds: 60
     env:
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
