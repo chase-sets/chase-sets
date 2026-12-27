@@ -54,6 +54,16 @@ pub fn text_or_none(sent: &Value, name: &str) -> Result<String, Refused> {
     Ok(text.to_owned())
 }
 
+/// A member that has to be a list of texts, each as it was written.
+pub fn texts(sent: &Value, name: &str) -> Result<Vec<String>, Refused> {
+    let texts = sent.get(name).and_then(Value::as_array);
+    let texts = texts.and_then(|texts| {
+        let texts = texts.iter().map(|text| text.as_str().map(str::to_owned));
+        texts.collect()
+    });
+    texts.ok_or_else(|| Refused(format!("{name} must be a list of texts.")))
+}
+
 /// A value as JavaScript writes it back: 5.0 is 5, and a number like a big id loses its last digits.
 pub fn as_written(value: &Value) -> Value {
     serde_json::from_str(&js::stringify(value)).unwrap_or_default()
@@ -153,6 +163,16 @@ mod tests {
         }
         for none in [json!({ "key": 1 }), json!({ "key": ["a"] })] {
             assert_eq!(told(sent(none)), "key must be text.");
+        }
+    }
+
+    #[test]
+    fn a_list_of_texts_holds_nothing_else() {
+        let sent = |tags: Value| texts(&json!({ "tags": tags }), "tags");
+        assert_eq!(sent(json!([" a", "", " a"])).unwrap(), [" a", "", " a"]);
+        assert!(sent(json!([])).unwrap().is_empty());
+        for none in [json!(null), json!("a"), json!({}), json!(["a", 1])] {
+            assert_eq!(told(sent(none)), "tags must be a list of texts.");
         }
     }
 

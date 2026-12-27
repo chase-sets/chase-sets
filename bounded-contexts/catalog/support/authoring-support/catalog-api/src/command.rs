@@ -48,6 +48,20 @@ pub struct Seen<R> {
     version: i64,
 }
 
+impl<R: Record> Seen<R> {
+    /// The record as it is now, for a command that has nothing to change.
+    pub fn answer(self, id: &str) -> Result<Value, Stop> {
+        let record = self.now.ok_or(StoreError::History)?;
+        let snapshot = serde_json::to_value(record).map_err(|_| unwritten())?;
+        Ok(json!({
+            "id": id,
+            "version": self.version,
+            "status": snapshot["status"],
+            "snapshot": snapshot,
+        }))
+    }
+}
+
 impl Commands<'_> {
     pub async fn carry_out<R: Record>(
         &self,
@@ -80,14 +94,11 @@ impl Commands<'_> {
     ) -> Result<Value, Stop> {
         let stored = self.append(stream, seen.version, [event]).await?;
         self.commits.record(NAME, &stored);
-        let record = told(seen.now, &stored)?.ok_or(StoreError::History)?;
-        let snapshot = serde_json::to_value(record).map_err(|_| unwritten())?;
-        Ok(json!({
-            "id": id,
-            "version": seen.version + 1,
-            "status": snapshot["status"],
-            "snapshot": snapshot,
-        }))
+        let seen = Seen {
+            now: told(seen.now, &stored)?,
+            version: seen.version + 1,
+        };
+        seen.answer(id)
     }
 
     /// Writes events after the version a stream was seen at. The answer's headers name them only if

@@ -1,5 +1,6 @@
 import { everyCaller, type Bench } from "./bench";
 import {
+  barcodes,
   blueprint,
   category,
   component,
@@ -30,12 +31,16 @@ export async function callers(bench: Bench) {
     `/categories/${category.missing}`,
   ] as const;
   const ofContainer = `/product-contents/containers/${item.missing}`;
+  const ofItem = `/items/${item.missing}`;
   await everyCaller(bench, "catalog.view", [
     ["GET", "/product-contents/content-types", 200],
     ["GET", "/product-contents/inclusion-policies", 200],
     ["GET", ofContainer, 200],
     ["GET", `${ofContainer}/authoring`, 200],
     ["GET", `/product-contents/contained/${item.missing}`, 200],
+    ["GET", "/items?limit=1", 200],
+    ["GET", `/items/gtin-lookup/${barcodes.kept}`, 200],
+    ["GET", `/items/gtin-lookup/${barcodes.free}`, 404],
     ["GET", "/components?limit=1", 200],
     ["GET", ofComponent, 404],
     ["GET", "/blueprints?limit=1", 200],
@@ -59,6 +64,26 @@ export async function callers(bench: Bench) {
   await everyCaller(bench, "catalog.manage", [
     ["PUT", ofContainer, 400],
     ["DELETE", ofContainer, 400],
+    ["POST", "/items", 400],
+    ["POST", "/items/bulk-lifecycle/preview", 400],
+    ["POST", "/items/bulk-edit/preview", 400],
+    ["POST", "/items/bulk-remove-drafts/preview", 400],
+    ["DELETE", ofItem, 400],
+    ["POST", `${ofItem}/blueprint`, 400, { body: { blueprintId: blueprint.active } }],
+    ["PUT", `${ofItem}/fields/${field.active}`, 400, { body: { value: 1 } }],
+    ["DELETE", `${ofItem}/fields/${field.active}`, 400],
+    ["PUT", `${ofItem}/metadata`, 400, { body: { title: "New" } }],
+    ["PUT", `${ofItem}/tags`, 400, { body: { tags: [] } }],
+    ["PUT", `${ofItem}/image-urls`, 400, { body: { imageUrls: [] } }],
+    ["PUT", `${ofItem}/image-fallback`, 400, { body: { url: "a", alt: "b" } }],
+    ["DELETE", `${ofItem}/image-fallback`, 400],
+    ["PUT", `${ofItem}/external-product-references/a/b`, 400],
+    ["DELETE", `${ofItem}/external-product-references/a/b`, 400],
+    ["PUT", `${ofItem}/external-catalog-item-references/a/b`, 400],
+    ["DELETE", `${ofItem}/external-catalog-item-references/a/b`, 400],
+    ["PUT", `${ofItem}/gtins/${barcodes.free}`, 400],
+    ["DELETE", `${ofItem}/gtins/${barcodes.free}`, 400],
+    ["POST", `${ofItem}/archive`, 400],
     ["POST", "/components", 400],
     ["POST", "/components/bulk-lifecycle/preview", 400],
     ["PUT", ofComponent, 400, { body: about }],
@@ -118,6 +143,7 @@ export const kinds = [
   "components",
   "blueprints",
   "categories",
+  "items",
   "display-templates",
   "reference-types",
   "reference-records",
@@ -208,6 +234,31 @@ export async function lists(bench: Bench) {
     `?relatedReferenceId=${referenceRecord.draft}`,
     `?relationshipType=follows&relatedReferenceId=${referenceRecord.draft}`,
     "?relatedReferenceId=ref_%C3%A9",
+    "?status=removed",
+    `?blueprintId=${blueprint.active}&status=active`,
+    `?blueprintId=${blueprint.missing}`,
+    "?blueprintId=",
+    "?blueprintState=missing",
+    "?blueprintState=assigned&limit=3",
+    "?blueprintState=Missing",
+    "?language=ja",
+    "?language=JA",
+    "?tag=foil",
+    "?tag=Foil",
+    "?tag=50%25%20%22off%22_%5C",
+    "?source=parity",
+    "?source=other&status=active&tag=Holo",
+    "?source=100%25",
+    "?source=PARITY",
+    "?hasSourceReferences=true",
+    "?hasSourceReferences=false&status=draft",
+    "?hasSourceReferences=TRUE&limit=2",
+    "?hasImages=true",
+    "?hasImages=true&missingRequiredFields=false",
+    "?hasImages=false&limit=3",
+    "?missingRequiredFields=true",
+    "?missingRequiredFields=false&blueprintState=assigned",
+    "?missingRequiredFields=1",
     "?unknown=1&=2&&",
   ])
     await listed(query);
@@ -217,6 +268,13 @@ export async function lists(bench: Bench) {
     "size",
     "set",
     "filler-0",
+    "HOLO",
+    "of kept",
+    "kept-1",
+    "FULL/",
+    "Parit",
+    "a_b\\c",
+    '\\"off',
     "Field filler",
     "%",
     "_",
@@ -252,6 +310,26 @@ export async function details({ compare, at }: Bench) {
         which === "missing" ? 404 : 200,
         at(`/${name}/${id}?limit=0`, "platform admin"),
       );
+  for (const [name, status, written] of [
+    ["as it is printed", 200, barcodes.kept],
+    ["as it is kept", 200, barcodes.kept.padStart(14, "0")],
+    ["with something else in it", 200, "4-006381 333931x"],
+    ["of another length", 200, barcodes.full],
+    ["of no item", 404, barcodes.free],
+    ["with another last digit", 404, "4006381333932"],
+    ["with a digit less", 404, "400638133393"],
+    ["without a digit", 404, "none"],
+    [
+      "with digits of another script",
+      404,
+      "\u0664\u0660\u0660\u0666\u0663\u0668\u0661\u0663\u0663\u0663\u0669\u0663\u0661",
+    ],
+  ] as const)
+    await compare.same(
+      `a barcode ${name}`,
+      status,
+      at(`/items/gtin-lookup/${encodeURIComponent(written)}`, "platform admin"),
+    );
   // A detail does not ask whether its id could be one.
   for (const id of ["bulk-lifecycle", "DIM_1", field.active, dimension.draft.toLowerCase(), "a%20b", "%22"])
     await compare.same(`dimension ${id}`, 404, at(`/dimensions/${id}`, "platform admin"));
@@ -265,6 +343,7 @@ export async function previews({ compare, at }: Bench) {
     ["components", component, "activate", "publish"],
     ["blueprints", blueprint, "publish", "activate"],
     ["categories", category, "publish", "activate"],
+    ["items", item, "archive", "publish"],
     ["reference-types", referenceType, "publish", "activate"],
     ["reference-records", referenceRecord, "publish", "activate"],
   ] as const) {
@@ -275,7 +354,9 @@ export async function previews({ compare, at }: Bench) {
         at(`/${kind}/bulk-lifecycle/preview`, "platform admin", { method: "POST", body }),
       );
     const every = Object.values<string>(ids);
-    for (const action of [begin, "deprecate", "archive"]) {
+    // An item is only archived here. Its publication is another preview.
+    if (kind === "items") await ask("deprecate", 400, { action: "deprecate", selection: { ids: every } });
+    for (const action of kind === "items" ? [begin] : [begin, "deprecate", "archive"]) {
       await ask(`${action} what is named`, 200, { action, selection: { mode: "ids", ids: every } });
       for (const query of [
         {},
@@ -298,6 +379,9 @@ export async function previews({ compare, at }: Bench) {
         { attributeKey: "code", attributeValue: "bs1" },
         { typeKey: "set", relationshipType: "part-of" },
         { relatedReferenceId: referenceRecord.draft, attributeKey: 7 },
+        { blueprintState: "missing", hasImages: "false" },
+        { missingRequiredFields: " true ", language: " en " },
+        { tag: "foil", source: "parity", hasSourceReferences: "true" },
       ])
         await ask(`${action} what ${JSON.stringify(query)} lists`, 200, {
           action,

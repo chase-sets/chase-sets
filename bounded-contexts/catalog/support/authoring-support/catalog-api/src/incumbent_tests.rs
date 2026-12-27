@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, blueprints, categories, components, dimensions, fields, references, templates,
+    CONTEXT, blueprints, categories, components, dimensions, fields, items, references, templates,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -45,6 +45,13 @@ const CATEGORY_QUERIES: &str =
     include_str!("../../../../features/categories/read-model/queries.ts");
 const CATEGORY_WORDS: &str =
     include_str!("../../../../features/categories/ui/localization/locales/en/messages.ts");
+const ITEMS: &str = include_str!("../../../../features/catalog-items/domain/domain.ts");
+const ITEM_ROUTES: &str = include_str!("../../../../features/catalog-items/api/route.ts");
+const ITEM_RUNTIME: &str = include_str!("../../../../features/catalog-items/api/runtime.ts");
+const ITEM_QUERIES: &str = include_str!("../../../../features/catalog-items/read-model/queries.ts");
+const ITEM_WORDS: &str =
+    include_str!("../../../../features/catalog-items/ui/localization/locales/en/messages.ts");
+const GTINS: &str = include_str!("../../../../../../contracts/primitives/gtin.ts");
 const CONTENT_ROUTES: &str = include_str!("../../../../features/product-contents/api/route.ts");
 const CONTENT_RUNTIME: &str = include_str!("../../../../features/product-contents/api/runtime.ts");
 const CONTENT_QUERIES: &str =
@@ -231,6 +238,73 @@ fn the_typescript_is_the_one_this_follows() {
             0xc734_c3c2_5449_c81b,
         ),
         (
+            ITEMS,
+            "export const initialCatalogItemState:",
+            "\n};",
+            0xa63f_6ce4_f0e5_7727,
+        ),
+        (
+            ITEMS,
+            "export const decideCatalogItem:",
+            "",
+            0x4cd6_c3db_03e2_2a2d,
+        ),
+        (
+            ITEM_ROUTES,
+            "export function catalogItemRoutes(",
+            "",
+            0xe35b_230a_18d8_b247,
+        ),
+        (
+            ITEM_RUNTIME,
+            "export function createCatalogItemRuntime(",
+            "\n    if (input.command.type !== \"PublishCatalogItem\")",
+            0x6256_4c40_7797_66a8,
+        ),
+        (
+            ITEM_RUNTIME,
+            "function normalizeRequestedItemIds(",
+            "\nasync function classifyBulkPublishCandidates(",
+            0x04f4_72c2_fb5b_2cca,
+        ),
+        (
+            ITEM_RUNTIME,
+            "function requiredFieldIdsFromBlueprint(",
+            "\nasync function removeDraftsBulk(",
+            0xf4e1_9950_acc3_cf51,
+        ),
+        (
+            ITEM_RUNTIME,
+            "async function resolveBulkEditItemIds(",
+            "\nfunction publicationReadinessMessage(",
+            0xccf9_3197_4c09_77dd,
+        ),
+        (
+            ITEM_QUERIES,
+            "const catalogItemListPageResponseColumns",
+            "\nexport async function listCatalogItemIdsForBulkPublishFilter(",
+            0x918b_2a2d_1eb5_3772,
+        ),
+        (
+            ITEM_QUERIES,
+            "export async function listCatalogItemIds(",
+            "\nexport async function listCatalogItemsForBulkPublish(",
+            0x6e3d_70a9_dbda_6f5c,
+        ),
+        (
+            ITEM_QUERIES,
+            "export async function getCatalogItemPublicationBlueprint(",
+            "\nexport async function loadCatalogItemPublicationIdentityRows(",
+            0x3cf0_5481_f782_2800,
+        ),
+        (
+            ITEM_QUERIES,
+            "export async function listCatalogItemsForBulkEdit(",
+            "",
+            0x1e51_d4bb_5f28_5f48,
+        ),
+        (GTINS, "const GTIN_INPUT_LENGTHS", "", 0xdb13_b1b5_cb8f_1a9a),
+        (
             CONTENT_ROUTES,
             "export function productContentRoutes(",
             "",
@@ -402,7 +476,7 @@ const BASE: &str = "/api/catalog";
 
 /// The features whose routes are here: where they are mounted, the function that registers them, the
 /// file that has it, and what of theirs many records can be changed of at once.
-const FEATURES: [(&str, &str, &str, &[&str]); 8] = [
+const FEATURES: [(&str, &str, &str, &[&str]); 9] = [
     (
         "/dimensions",
         "dimensionRoutes",
@@ -428,6 +502,7 @@ const FEATURES: [(&str, &str, &str, &[&str]); 8] = [
         CATEGORY_ROUTES,
         &["/categories"],
     ),
+    ("/items", "catalogItemRoutes", ITEM_ROUTES, &["/items"]),
     (
         "/product-contents",
         "productContentRoutes",
@@ -447,6 +522,34 @@ const FEATURES: [(&str, &str, &str, &[&str]); 8] = [
         &["/reference-types", "/reference-records"],
     ),
 ];
+
+/// What the TypeScript API still answers about items, besides the jobs of their lifecycle.
+const LEFT: [(&str, &str); 9] = [
+    ("GET", items::ONE),
+    ("POST", "/api/catalog/items/bulk-edit/confirm"),
+    ("POST", "/api/catalog/items/bulk-publish/confirm"),
+    ("POST", "/api/catalog/items/bulk-publish/preview"),
+    ("POST", "/api/catalog/items/bulk-remove-drafts/confirm"),
+    ("DELETE", "/api/catalog/items/{id}/categories/{categoryId}"),
+    ("POST", "/api/catalog/items/{id}/categories/{categoryId}"),
+    (
+        "POST",
+        "/api/catalog/items/{id}/detach-promotion-target-references",
+    ),
+    ("POST", "/api/catalog/items/{id}/publish"),
+];
+
+/// Whether a rule takes the requests of a route.
+fn is_taken(method: &str, path: &str) -> bool {
+    CONTEXT.mount.rules.iter().any(|rule| {
+        let (wanted, given) = (rule.path.split('/'), path.split('/'));
+        rule.method == method
+            && wanted.clone().count() == given.clone().count()
+            && wanted
+                .zip(given)
+                .all(|(wanted, given)| wanted.starts_with('{') || wanted == given)
+    })
+}
 
 /// The routes a feature registers, as rules write them.
 fn offered(mount: &str, function: &str, source: &str) -> Vec<(String, String)> {
@@ -475,7 +578,7 @@ fn offered(mount: &str, function: &str, source: &str) -> Vec<(String, String)> {
 /// A route the TypeScript gains must be moved here, or be left to it on purpose. A confirmed change
 /// of many records is a job the TypeScript API queues.
 #[test]
-fn every_route_is_here_but_the_ones_that_queue_a_job() {
+fn every_route_is_here_but_the_ones_that_are_left() {
     let mut expected = Vec::new();
     for (mount, function, source, many) in FEATURES {
         let mut routes = offered(mount, function, source);
@@ -484,20 +587,20 @@ fn every_route_is_here_but_the_ones_that_queue_a_job() {
             let count = routes.len();
             routes.retain(|(method, path)| method != "POST" || *path != job);
             assert_eq!(routes.len(), count - 1, "{many}");
-            let is_taken = CONTEXT.mount.rules.iter().any(|rule| {
-                let (wanted, given) = (rule.path.split('/'), job.split('/'));
-                rule.method == Method::POST
-                    && wanted.clone().count() == given.clone().count()
-                    && wanted
-                        .zip(given)
-                        .all(|(wanted, given)| wanted.starts_with('{') || wanted == given)
-            });
-            assert!(!is_taken, "{many}");
+            assert!(!is_taken("POST", &job), "{many}");
         }
-        let left = routes.iter().filter(|(_, path)| path.ends_with("/confirm"));
-        assert_eq!(left.count(), 0, "{mount}");
         expected.extend(routes);
     }
+    for (method, path) in LEFT {
+        let count = expected.len();
+        expected.retain(|(a, b)| (a.as_str(), b.as_str()) != (method, path));
+        assert_eq!(expected.len(), count - 1, "{method} {path}");
+        assert!(!is_taken(method, path), "{method} {path}");
+    }
+    let queued = expected
+        .iter()
+        .filter(|(_, path)| path.ends_with("/confirm"));
+    assert_eq!(queued.count(), 0);
     let rules = CONTEXT.mount.rules.iter();
     let mut here: Vec<(String, String)> = rules
         .map(|rule| (rule.method.to_string(), rule.path.to_owned()))
@@ -581,9 +684,16 @@ fn a_read_waits_for_the_tables_the_context_names() {
         let Waits::On(waits) = rule.waits else {
             panic!("{} waits for {:?}", rule.path, rule.waits);
         };
-        assert_eq!(needed.collect::<Vec<_>>(), waits, "{}", rule.path);
+        // Several tables can be of one projection.
+        let mut names: Vec<String> = Vec::new();
+        for name in needed {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        assert_eq!(names, waits, "{}", rule.path);
     }
-    assert_eq!(named, 2);
+    assert_eq!(named, 3);
 }
 
 #[test]
@@ -601,6 +711,8 @@ fn a_caller_reads_the_same_words() {
     said(BLUEPRINT_WORDS, &missing("blueprints", "blueprint", told));
     let told = categories::NOT_FOUND;
     said(CATEGORY_WORDS, &missing("categories", "category", told));
+    let told = items::GTIN_NOT_FOUND;
+    said(ITEM_WORDS, &missing("catalogItems", "gtin.was", told));
     let told = templates::NOT_FOUND;
     said(
         TEMPLATE_WORDS,

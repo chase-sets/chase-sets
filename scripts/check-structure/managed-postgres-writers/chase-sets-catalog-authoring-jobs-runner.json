@@ -4,8 +4,8 @@
   "manifest": "24c3ca4836b9708187541d1eb9f3ac9ddc8cc605f8528c6fce653ec0032986df",
   "consumers": {
     "examples/catalog_authoring_jobs_runner_parity.rs": "16d71a387be230c8e0c75a03484043b99a49c3a9a8d1a9d05c76094e231bb8d5",
-    "src/edit.rs": "e74ad1d6c8901154b1779bb01df62e3beb7029836d6ac5d0cf9ae9ebc36050f0",
-    "src/item.rs": "d1f51345429098ee2e8b32489db67f06042036b0615317fcd6f0f2850a56dc0c",
+    "src/edit.rs": "e22843b1b5c852a3d797a1bc2e6b4214c7a82a617339fce85289424e1d134542",
+    "src/item.rs": "3ff14684b73abd859051991f302519964bb43206440739ccb60fddd0f92b4970",
     "src/lib.rs": "01794c33b6595a87bc58781be9899899f562cd8f4586d54e952ef73c30ca47a3",
     "src/lifecycle.rs": "1a7bc19d4571afa11c1d7f7e415b5044d5663f60100739e5144103b1ca285baa",
     "src/postgres.rs": "3ef96cb788233ee0252b9192568cd713166266c8c9f18bdbcafbbe5250b63f55",
