@@ -2,11 +2,7 @@
   "dir": "bounded-contexts/payments/features/payments/api/payments-api",
   "holds": "The native Payments routes read payments, checkout starts, order inputs, saved methods, wallet fundings and the checkout fee policy.",
   "manifest": "f176b32a6208d69f33388dc0850594446a3f6a1defb9af453e7a78d95e2c6ed3",
-  "through": [
-    "chase-sets-api-mounts",
-    "chase-sets-event-store",
-    "chase-sets-projection-runner"
-  ],
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/fees.rs": "83f6c3871904b7ef681cca112fb8045cd6b04ef5849f2104b86a9c1c763ed5e8",
     "src/fold.rs": "1a809c6882189b4160fe861c51bffb12c3a438ca216560653d4d80cdc452748d",
