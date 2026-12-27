@@ -100,7 +100,7 @@ const HELD: &str = "SELECT \
     (SELECT COALESCE(SUM(entry.amount), 0)::text FROM settlement_ledger_entry_pages AS entry \
         WHERE entry.account_id = $1 AND entry.direction = 'credit' AND entry.funds_status = 'available' AND entry.kind IN ('sale', 'rebate') \
         AND EXISTS (SELECT 1 FROM settlement_support_holds AS hold WHERE hold.order_id = entry.order_id AND hold.seller_account_id = entry.account_id AND hold.active)), \
-    (SELECT COALESCE(SUM(amount), 0)::text FROM settlement_wallet_spend_holds WHERE account_id = $1 AND status = 'active')";
+    (SELECT COALESCE(SUM(amount - prepaid_amount), 0)::text FROM settlement_wallet_spend_holds WHERE account_id = $1 AND status = 'active')";
 
 const POLICY: &str = "SELECT value FROM platform_policy_documents \
     WHERE policy_key = $1 AND status = 'active' AND effective_from <= $2::timestamptz AND (effective_until IS NULL OR $2::timestamptz < effective_until) \

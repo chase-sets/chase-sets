@@ -171,3 +171,7 @@ Revisit this ADR before:
 ## Consequences
 
 #4998 can implement the lifecycle against a single canonical vocabulary instead of re-deriving direction/kind semantics from route names. #5000 can name and scope exactly four permissions and one recent-authentication requirement instead of inferring them from `payouts.manage`. #5004's counsel review has a settled cash-equivalent-vs-Marketplace-Credit boundary and a concrete authority/reason-code list to describe in the Terms rather than summary-only copy. The legacy `workflow`-string branch has a named retirement condition instead of becoming permanent by default.
+
+## Later: Prepaid Balance
+
+**Prepaid Balance** ([ADR 0035](./0035-prepaid-balance.md)) is the built form of the prepaid half of the Marketplace Credit boundary above: money an account added by card, held in its own lots on the Wallet stream, never summed into `availableBalanceAmount`, never payable out, and moved by its own commands and ledger kinds rather than by a Wallet Adjustment. Promotional credit remains unbuilt.

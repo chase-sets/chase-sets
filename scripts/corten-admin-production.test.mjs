@@ -251,7 +251,8 @@ describe("Deploy Production wiring for the Corten admin", () => {
       PLATFORM_ADMIN_EMAIL: "${{ secrets.PLATFORM_ADMIN_EMAIL }}",
       PLATFORM_ADMIN_PASSWORD: "${{ secrets.PLATFORM_ADMIN_PASSWORD }}",
     });
-    expect(smoke.run).toContain('smoke_urls=("https://${public_domain}" "https://${admin_domain}")');
+    // live-hosts.test.mjs covers that the script smokes the admin host.
+    expect(smoke.run).toContain('node scripts/live-hosts.mjs production smoke "$GITHUB_WORKSPACE"');
     const canary = job.steps.find(({ name }) => name === "Stage 1 production canary");
     expect(canary.run).toContain('canary_urls=("https://${public_domain}" "https://${admin_domain}")');
   });
