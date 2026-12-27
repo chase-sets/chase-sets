@@ -53,9 +53,14 @@ pub fn given_options(given: Option<&Value>) -> Result<Options, Refused> {
 
 /// `normalizeOptionalSelectedOptions`
 pub fn normalized(options: Options) -> Result<Options, Refused> {
-    let Some(options) = options else {
-        return Ok(None);
-    };
+    let told = "Product Contents selected options must be unique per dimension.";
+    let options = options.map(|options| one_per_dimension(options, told));
+    options.transpose()
+}
+
+/// Options without the blanks around their ids, in the order of their Dimensions. `told` is what a
+/// caller reads who chose two of one Dimension.
+pub fn one_per_dimension(options: Vec<Selected>, told: &str) -> Result<Vec<Selected>, Refused> {
     let options = options.into_iter().map(|one| Selected {
         dimension_id: js::trim(&one.dimension_id).to_owned(),
         option_id: js::trim(&one.option_id).to_owned(),
@@ -67,9 +72,20 @@ pub fn normalized(options: Options) -> Result<Options, Refused> {
     let mut seen = HashSet::new();
     must(
         options.iter().all(|one| seen.insert(&one.dimension_id)),
-        "Product Contents selected options must be unique per dimension.",
+        told,
     )?;
-    Ok(Some(options))
+    Ok(options)
+}
+
+/// Options whose ids are all texts. None when one is something else.
+pub fn written(options: &[Value]) -> Option<Vec<Selected>> {
+    let options = options.iter().map(|one| {
+        Some(Selected {
+            dimension_id: one.get("dimensionId")?.as_str()?.to_owned(),
+            option_id: one.get("optionId")?.as_str()?.to_owned(),
+        })
+    });
+    options.collect()
 }
 
 pub fn as_json(options: Option<&[Selected]>) -> Value {
@@ -134,18 +150,24 @@ impl Line {
     }
 }
 
-/// `normalizeProvenance`: of two names that differ in blanks, the one that comes last counts.
+/// `normalizeProvenance`
 fn traced(sent: &Map<String, Value>) -> Map<String, Value> {
+    let entries = by_name(sent).into_iter();
+    entries
+        .map(|(name, value)| (name.to_owned(), sent::as_written(value)))
+        .collect()
+}
+
+/// The members of an object by their names, without the blanks around those. Of two names that
+/// differ in blanks alone, the one that has to count comes last.
+pub fn by_name(sent: &Map<String, Value>) -> Vec<(&str, &Value)> {
     let mut entries: Vec<_> = sent.iter().collect();
     entries.sort_by_key(|(name, _)| place(name));
     let entries = entries.into_iter();
     let entries = entries.map(|(name, value)| (js::trim(name), value));
     let mut entries: Vec<_> = entries.filter(|(name, _)| !name.is_empty()).collect();
     entries.sort_by(|(left, _), (right, _)| order::compare(left, right));
-    let entries = entries.into_iter();
     entries
-        .map(|(name, value)| (name.to_owned(), sent::as_written(value)))
-        .collect()
 }
 
 /// An item, with the rules of its Blueprint. One without a Blueprint has none.
@@ -510,6 +532,21 @@ mod tests {
             told(normalized(Some(twice))),
             "Product Contents selected options must be unique per dimension."
         );
+    }
+
+    #[test]
+    fn an_option_that_is_written_has_two_texts() {
+        let one = json!({ "dimensionId": " a", "optionId": "" });
+        let options = written(&[one.clone(), one]).unwrap();
+        assert_eq!((options.len(), &*options[1].dimension_id), (2, " a"));
+        assert!(written(&[]).unwrap().is_empty());
+        for none in [
+            json!(null),
+            json!({ "dimensionId": "a" }),
+            json!({ "dimensionId": "a", "optionId": 1 }),
+        ] {
+            assert!(written(&[none]).is_none());
+        }
     }
 
     #[test]

@@ -1,0 +1,26 @@
+[package]
+name = "chase-sets-payments-wallet-funding-outcome-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-projection-runner/native-postgres",
+  "chase-sets-settlement-fulfillment-source-runner/native-postgres",
+]
+
+[dependencies]
+chase-sets-payments-wallet-funding-runner = { path = "../../read-model/wallet-funding-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-settlement-fulfillment-source-runner = { path = "../../../../../settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner" }
+chase-sets-stripe = { path = "../../../../../../infrastructure/stripe-connect/native" }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "payments_wallet_funding_reconciliation_runner_parity"
+required-features = ["native-postgres"]

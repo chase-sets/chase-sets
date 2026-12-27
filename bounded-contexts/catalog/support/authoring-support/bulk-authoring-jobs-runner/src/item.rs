@@ -11,7 +11,7 @@ pub const REMOVED: &str = "catalog.catalog-item.draft-removed";
 pub(crate) const NOT_FOUND: &str = "Catalog Item was not found.";
 /// What both the preview and the command say of an item that is no draft.
 pub(crate) const NO_DRAFT: &str = "Only draft items can be removed.";
-pub(crate) const REMOVE_NONE: &str = "Choose at least one Catalog Item to remove.";
+pub const REMOVE_NONE: &str = "Choose at least one Catalog Item to remove.";
 
 /// `CatalogItemState`, in the members a bulk job's commands read. A member as its
 /// event stores it is None where the event leaves it out.

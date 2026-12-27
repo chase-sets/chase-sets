@@ -4,7 +4,9 @@
 use crate::{
     Refused, Stop,
     command::{Commands, conflict},
-    lines::{Item, Known, Line, Options, as_json, canonical, fact, given_options, normalized},
+    lines::{
+        Item, Known, Line, Options, as_json, canonical, fact, given_options, normalized, written,
+    },
     must, sent,
     table::Row,
 };
@@ -15,7 +17,7 @@ use chase_sets_api_mounts::{
 use chase_sets_catalog_product_contents_runner::{
     self as runner, LOCK_SQL, RESOLVED, STREAM_PREFIX, Statement, UPSERT_SQL,
 };
-use chase_sets_catalog_product_selection::{Selected, applicability};
+use chase_sets_catalog_product_selection::applicability;
 use chase_sets_event_store::{Param, Pool, Session, StoreError, Stored, Type, now, read_stream};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value, json};
@@ -251,17 +253,10 @@ impl Seen {
 
 /// The options a stored fact is about. None when they cannot be read.
 fn retained_options(said: Option<&Value>) -> Option<Options> {
-    let entries = match said {
-        None | Some(Value::Null) => return Some(None),
-        Some(said) => said.as_array()?,
-    };
-    let entries = entries.iter().map(|entry| {
-        Some(Selected {
-            dimension_id: entry.get("dimensionId")?.as_str()?.to_owned(),
-            option_id: entry.get("optionId")?.as_str()?.to_owned(),
-        })
-    });
-    normalized(Some(entries.collect::<Option<_>>()?)).ok()
+    match said {
+        None | Some(Value::Null) => Some(None),
+        Some(said) => normalized(Some(written(said.as_array()?)?)).ok(),
+    }
 }
 
 async fn look(db: &Pool, container: &str, options: Options) -> Result<Seen, Stop> {

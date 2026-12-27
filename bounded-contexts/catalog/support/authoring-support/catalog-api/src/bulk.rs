@@ -11,8 +11,11 @@ use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-/// Each action, the status it starts from, and what a record then is.
-fn actions(table: &Table) -> [(&'static str, &'static str, &'static str); 3] {
+/// An action, the status it starts from, and what a record then is.
+pub type Action = (&'static str, &'static str, &'static str);
+
+/// What can be done to many records of most kinds.
+pub fn actions(table: &Table) -> [Action; 3] {
     let (begin, begun) = table.begin;
     [
         (begin, "draft", begun),
@@ -49,13 +52,15 @@ impl<'a> Selection<'a> {
     }
 }
 
-pub async fn preview(db: &Pool, table: &Table, sent: &Value) -> Result<Value, Stop> {
+/// How a caller chose the records, and the id of each, once. `none` is what they read when it is no
+/// record at all.
+pub async fn chosen(
+    db: &Pool,
+    table: &Table,
+    sent: &Value,
+    none: &str,
+) -> Result<(&'static str, Vec<String>), Stop> {
     let selection = Selection::of(sent);
-    let action = coerce::text(sent.get("action")).unwrap_or_default();
-    let mut actions = actions(table).into_iter();
-    let (_, from, done) = actions
-        .find(|(name, ..)| *name == action)
-        .ok_or_else(|| Refused(format!("Unknown bulk action: {action}.")))?;
     let mode = selection.mode();
     let ids = match selection {
         Selection::Named(ids) => ids,
@@ -68,14 +73,31 @@ pub async fn preview(db: &Pool, table: &Table, sent: &Value) -> Result<Value, St
         }
     };
     let ids = distinct(&ids);
-    must(!ids.is_empty(), "Choose at least one record.")?;
+    must(!ids.is_empty(), none)?;
+    Ok((mode, ids.into_iter().map(str::to_owned).collect()))
+}
+
+pub async fn preview(
+    db: &Pool,
+    table: &Table,
+    actions: &[Action],
+    sent: &Value,
+) -> Result<Value, Stop> {
+    let action = coerce::text(sent.get("action")).unwrap_or_default();
+    let mut actions = actions.iter();
+    let (_, from, done) = actions
+        .find(|(name, ..)| *name == action)
+        .ok_or_else(|| Refused(format!("Unknown bulk action: {action}.")))?;
+    let (mode, ids) = chosen(db, table, sent, "Choose at least one record.").await?;
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let rows = table.rows(db, &ids).await?;
     let text = |row: &'_ Row, column: &str| row.get(column)?.as_str().map(str::to_owned);
     let found: Option<HashMap<_, _>> = rows
         .iter()
         .map(|row| {
-            let label = text(row, "name").filter(|name| !name.is_empty());
-            let label = label.or_else(|| text(row, "key"))?;
+            let name = text(row, "name").filter(|name| !name.is_empty());
+            // An item has a title, and neither a name nor a key.
+            let label = name.or_else(|| text(row, "key").or_else(|| text(row, "title")))?;
             Some((text(row, table.id)?, (label, text(row, "status")?)))
         })
         .collect();

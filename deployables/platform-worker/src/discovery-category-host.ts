@@ -25,7 +25,9 @@ import {
   nativeJobFurtherContexts,
   nativeJobQueuesForGoogle,
   nativeJobSends,
+  nativeJobReadsPrepaidSetting,
   nativeJobUsesEbay,
+  nativeJobWarning,
   nativeJobVariable,
   nativeJobRunsApart,
   nativeVoyageEnvironment,
@@ -609,8 +611,9 @@ export type CommitWakes = (contextName: string) => boolean;
  * go, how one that sends notifications sends email, what the operator set about asking
  * Catalog's providers for the job that does, what allows one to delete evidence files and
  * the bucket they are in, the application at eBay and the keyring of one that works with
- * sellers' eBay accounts, the idle check's socket and pooled bindings, its bindings and the
- * CA selectors, nothing else.
+ * sellers' eBay accounts, whether this worker holds added funds as Prepaid Balance for the
+ * job that settles wallet fundings, the idle check's socket and pooled bindings, its bindings
+ * and the CA selectors, nothing else.
  */
 export function categoryHostEnvironment(
   socket: string,
@@ -631,6 +634,7 @@ export function categoryHostEnvironment(
   googleMerchant?: NativeGoogleMerchant,
   evidence?: NativeEvidence,
   ebay?: NativeEbay,
+  prepaidBalance?: boolean,
   idle?: Readonly<{ socket: string; pools: HostPools }>,
 ) {
   const env: Record<string, string> = { DISCOVERY_CATEGORY_SOCKET: socket };
@@ -710,6 +714,11 @@ export function categoryHostEnvironment(
   if (jobs.some(({ name }) => nativeJobUsesEbay(name))) {
     if (!ebay || !validNativeEbay(ebay)) refused();
     Object.assign(env, nativeEbayEnvironment(ebay));
+  }
+  // Whether this worker holds added funds as Prepaid Balance, with the job that settles wallet fundings.
+  if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name))) {
+    if (prepaidBalance === undefined) refused();
+    env.NATIVE_PREPAID_BALANCE = prepaidBalance ? "on" : "off";
   }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
@@ -802,6 +811,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   evidence?: NativeEvidence;
   /** The worker's application at eBay and its keyring, as far as it has them; required when a selected job uses them. */
   ebay?: NativeEbay;
+  /** Whether the worker holds added funds as Prepaid Balance; required when a selected job works by it. */
+  prepaidBalance?: boolean;
   /** Also serve the idle check, which reads the projections' contexts through these pooled URLs. */
   idle?: DiscoveryCategoryHostUrls;
   /** A development stack's own host build and Postgres CA (see loadDiscoveryLocalHost). */
@@ -889,7 +900,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   const indexing = options.indexing;
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
-  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay } = options;
+  const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay, prepaidBalance } = options;
   if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
   if (jobs.some(({ name }) => nativeJobAsksEasyPost(name)) && !(easyPost && validNativeEasyPostAccount(easyPost)))
     refused();
@@ -908,6 +919,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   if (jobs.some(({ name }) => nativeJobDeletesEvidence(name)) && !(evidence && validNativeEvidence(evidence)))
     refused();
   if (jobs.some(({ name }) => nativeJobUsesEbay(name)) && !(ebay && validNativeEbay(ebay))) refused();
+  if (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) && prepaidBalance === undefined) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -943,6 +955,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       googleMerchant,
       evidence,
       ebay,
+      prepaidBalance,
       pools ? { socket: names.idleSocket, pools } : undefined,
     );
   // Every socket this host binds, in its bind order.
@@ -1523,6 +1536,10 @@ export function createNativeJobDispatch(
             // What the pass measured, such as a shortfall, which nothing else shows.
             ...reply.amounts,
           });
+        // What waits for a person never ends by itself, so it is logged apart for an alert to watch.
+        const warning = nativeJobWarning(name);
+        if (warning && Object.values(reply.amounts ?? {}).some((amount) => Number(amount) > 0))
+          input.logger.warn(warning.message, { type: warning.type, runtime: "native", ...reply.amounts });
         return result(reply.ran);
       },
     },
@@ -2144,6 +2161,8 @@ export async function startDiscoveryCategoryNative(
     evidence?: NativeEvidence;
     /** This worker's application at eBay and its keyring, as far as it has them, for the host of a job that uses them. */
     ebay?: NativeEbay;
+    /** Whether this worker holds added funds as Prepaid Balance, for the host of the job that works by it. */
+    prepaidBalance?: boolean;
     /**
      * Also let caught-up groups rest on the host's idle check, which reads their contexts
      * through these pooled URLs.
@@ -2264,6 +2283,12 @@ export async function startDiscoveryCategoryNative(
     for (const { name } of jobs.filter((job) => nativeJobUsesEbay(job.name))) refuseJob(name, "host", "ebay");
     jobs = jobs.filter((job) => !nativeJobUsesEbay(job.name));
   }
+  // And the one that works by whether this worker holds added funds, only once that is known.
+  if (input.prepaidBalance === undefined) {
+    for (const { name } of jobs.filter((job) => nativeJobReadsPrepaidSetting(job.name)))
+      refuseJob(name, "host", "prepaid-balance");
+    jobs = jobs.filter((job) => !nativeJobReadsPrepaidSetting(job.name));
+  }
   if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
     const accepted = (
       withPicker: boolean,
@@ -2349,6 +2374,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.email ? { email: input.email } : {}),
       ...(input.evidence ? { evidence: input.evidence } : {}),
       ...(input.ebay ? { ebay: input.ebay } : {}),
+      ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }),
       ...(idle ? { idle } : {}),
       ...(input.local ? { local: input.local } : {}),
     };

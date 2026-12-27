@@ -47,6 +47,9 @@ pub static TABLE: Table = Table {
 
 pub const NOT_FOUND: &str = "Blueprint not found.";
 
+/// The member a body has the order of a Blueprint's Dimensions in.
+const ORDERED: &str = "canonicalDimensionOrder";
+
 const CREATED: &str = "catalog.blueprint.created";
 const REVISED: &str = "catalog.blueprint.revised";
 const COMPONENT_ATTACHED: &str = "catalog.blueprint.component-attached";
@@ -238,12 +241,6 @@ impl Command {
     }
 }
 
-/// The order a caller wants. What is no Dimension of the Blueprint is refused with its rules.
-fn wanted_order(body: &Value) -> Result<Vec<String>, Refused> {
-    let order = body.get("canonicalDimensionOrder").and_then(read);
-    order.ok_or_else(|| Refused("canonicalDimensionOrder must be a list of texts.".into()))
-}
-
 /// Which Blueprint a request changes, and how. None for a rule that is not about one.
 async fn asked(
     rule: (&str, &str),
@@ -272,7 +269,7 @@ async fn asked(
             let rules = sent_rules(&body, "dimensionRules", DimensionRule::sent)?;
             Command::SetDimensions(rules)
         }
-        ("PUT", ORDER) => Command::SetOrder(wanted_order(&sent::json(body).await?)?),
+        ("PUT", ORDER) => Command::SetOrder(sent::texts(&sent::json(body).await?, ORDERED)?),
         ("POST", PUBLISH) => Command::Publish,
         ("POST", DEPRECATE) => Command::Deprecate,
         ("POST", ARCHIVE) => Command::Archive,
@@ -345,7 +342,7 @@ mod tests {
 
     fn ordered(ids: &[&str]) -> Command {
         let sent = json!({ "canonicalDimensionOrder": ids });
-        Command::SetOrder(wanted_order(&sent).unwrap())
+        Command::SetOrder(sent::texts(&sent, ORDERED).unwrap())
     }
 
     #[test]
@@ -413,7 +410,7 @@ mod tests {
         does(&mut now, ordered(&["dim_c", "dim_a"])).unwrap();
         does(&mut now, Command::Publish).unwrap();
         for none in [json!({}), json!({ "canonicalDimensionOrder": [1] })] {
-            let refused = wanted_order(&none).unwrap_err().0;
+            let refused = sent::texts(&none, ORDERED).unwrap_err().0;
             assert_eq!(refused, "canonicalDimensionOrder must be a list of texts.");
         }
     }

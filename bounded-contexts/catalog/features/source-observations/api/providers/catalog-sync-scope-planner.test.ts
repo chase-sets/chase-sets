@@ -24,6 +24,7 @@ import {
 } from "../../../provider-scope-discovery/api/scope-observation-matcher";
 import { buildProviderScopeMappingCandidate } from "../../../provider-scope-mapping/domain/mapping";
 import { createMtgjsonProviderAdapter, createMtgjsonValidationProviderAdapter } from "./mtgjson/adapter";
+import { createScryfallProviderAdapter, createScryfallValidationProviderAdapter } from "./scryfall/adapter";
 import {
   createScrydexOnePieceProviderAdapter,
   SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
@@ -104,22 +105,39 @@ describe("catalogProviderProfileContentDigest", () => {
   });
 });
 
-describe("MTGJSON accepted mapping planning parity", () => {
-  it.each(["mtg-card-reference-data", "mtg-set-reference-data"])(
-    "plans the discovered option value for %s without fetching",
-    async (profileKey) => {
-      const profile = requireProfile("mtgjson", profileKey);
+describe("Magic accepted mapping planning parity", () => {
+  const mtgjson = {
+    providerKey: "mtgjson",
+    setCode: "TSP",
+    fixtureAdapter: createMtgjsonValidationProviderAdapter,
+    createAdapter: createMtgjsonProviderAdapter,
+  };
+  it.each([
+    { ...mtgjson, profileKey: "mtg-card-reference-data", planKey: "mtgjson:cards:set:TSP" },
+    { ...mtgjson, profileKey: "mtg-set-reference-data", planKey: "mtgjson:set:TSP" },
+    {
+      providerKey: "scryfall",
+      profileKey: "mtg-card-print-reference-data",
+      setCode: "tsp",
+      planKey: "scryfall:card:set:tsp",
+      fixtureAdapter: createScryfallValidationProviderAdapter,
+      createAdapter: createScryfallProviderAdapter,
+    },
+  ])(
+    "plans the discovered option value for $providerKey $profileKey without fetching",
+    async ({ providerKey, profileKey, setCode, planKey, fixtureAdapter, createAdapter }) => {
+      const profile = requireProfile(providerKey, profileKey);
       const unitKey = unitKeyForCatalogProviderProfileVersion(profile);
       const target = listProviderScopeDiscoveryTargets([profile], classifyProviderScopeDiscoveryTarget).find(
         (candidate) => candidate.providerScope === "set-name",
       )!;
       const {
         items: [option],
-      } = await createMtgjsonValidationProviderAdapter().listOptions({
+      } = await fixtureAdapter().listOptions({
         unitKey,
         optionKind: target.queryKind,
       });
-      expect(option).toMatchObject({ value: "TSP", label: "Time Spiral" });
+      expect(option).toMatchObject({ value: setCode, label: "Time Spiral" });
       const coordinates = providerScopeMappingCoordinates(target, {
         providerKey: profile.providerKey,
         unitKey,
@@ -131,14 +149,14 @@ describe("MTGJSON accepted mapping planning parity", () => {
         parents: [],
         imageUrl: null,
         metadata: option!.metadata ?? {},
-        scanId: "synthetic-mtgjson-scan",
+        scanId: "synthetic-magic-scan",
         scannedAt: "2026-10-14T00:00:00.000Z",
         firstObservedAt: "2026-10-14T00:00:00.000Z",
-        observationHash: "synthetic-mtgjson-observation",
+        observationHash: "synthetic-magic-observation",
         newlyObserved: true,
         changed: true,
       });
-      expect(coordinates).toMatchObject({ setId: null, setName: "TSP" });
+      expect(coordinates).toMatchObject({ setId: null, setName: setCode });
       const candidate = buildProviderScopeMappingCandidate({
         scopeRecordId: "scope_synthetic_magic_tsp",
         providerKey: profile.providerKey,
@@ -165,7 +183,7 @@ describe("MTGJSON accepted mapping planning parity", () => {
       const deniedFetch = vi.fn<typeof fetch>(async () => {
         throw new Error("Live fetch denied.");
       });
-      const adapter = createMtgjsonProviderAdapter({ fetch: deniedFetch });
+      const adapter = createAdapter({ fetch: deniedFetch });
       const planImport = vi.spyOn(adapter, "planImport");
       const preview = await previewCatalogSyncProviderParticipation({
         scope: {
@@ -185,8 +203,8 @@ describe("MTGJSON accepted mapping planning parity", () => {
       ]);
       expect(planImport).toHaveBeenCalledOnce();
       await expect(planImport.mock.results[0]!.value).resolves.toMatchObject({
-        planKey: profileKey === "mtg-set-reference-data" ? "mtgjson:set:TSP" : "mtgjson:cards:set:TSP",
-        scope: { scopeKey: "set", values: { setName: "TSP", setCode: "TSP" } },
+        planKey,
+        scope: { scopeKey: "set", values: { setName: setCode, setCode } },
       });
     },
   );

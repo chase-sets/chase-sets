@@ -58,6 +58,40 @@ pub fn key(written: &str, told: &str) -> Result<String, Refused> {
     Ok(key)
 }
 
+/// `toLocalizedTextMap` of the text `name` of an item: an object that has a `defaultLocale` and
+/// `values` is taken as it is, and a text is the English one. Nothing is a blank text.
+pub fn of_item(given: Option<&Value>, name: &str) -> Result<Value, Refused> {
+    let text = match given {
+        Some(Value::Object(map))
+            if map.contains_key("defaultLocale") && map.contains_key("values") =>
+        {
+            return Ok(map.clone().into());
+        }
+        Some(Value::String(text)) => text.as_str(),
+        None | Some(Value::Null) => "",
+        Some(_) => {
+            let told = format!("{name} must be text, or a defaultLocale with values.");
+            return Err(Refused(told));
+        }
+    };
+    Ok(json!({ "defaultLocale": "en", "values": { "en": text } }))
+}
+
+/// `normalizeLocalizedTextMap` of such a map. Here a locale is looked at even if its text is blank.
+pub fn written(map: &Value) -> Result<Value, Refused> {
+    must(
+        map["defaultLocale"] == "en",
+        "Localized text maps currently require English as the default locale.",
+    )?;
+    let told = || Refused("Localized text maps hold a text for each locale.".into());
+    let values = map["values"].as_object().ok_or_else(told)?;
+    let texts = values.iter().map(|(locale, text)| {
+        self::locale(locale)?;
+        Ok((locale.as_str(), text.as_str().ok_or_else(told)?))
+    });
+    normalized(texts.collect::<Result<Vec<_>, Refused>>()?)
+}
+
 /// Of two locales that are written differently and mean the same, the last one counts.
 fn normalized<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<Value, Refused> {
     let mut kept: Vec<(String, &str)> = Vec::new();
@@ -79,7 +113,7 @@ fn normalized<'a>(texts: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result
 }
 
 /// `normalizeLocaleCode`. A letter outside ASCII is in no locale.
-fn locale(written: &str) -> Result<String, Refused> {
+pub fn locale(written: &str) -> Result<String, Refused> {
     let written = js::trim(written);
     must(!written.is_empty(), "Locale codes are required.")?;
     must(
@@ -197,6 +231,61 @@ mod tests {
         }
         assert_eq!(
             told(json!({ "values": ["a"] })),
+            "Locale codes must be valid BCP 47 language tags."
+        );
+    }
+
+    #[test]
+    fn a_text_of_an_item_is_a_whole_map_or_text() {
+        let map = json!({ "defaultLocale": "ja", "values": 7, "more": 1 });
+        let read = |given: Option<Value>| of_item(given.as_ref(), "title");
+        assert_eq!(read(Some(map.clone())).unwrap(), map);
+        for (given, english) in [
+            (Some(json!(" a ")), " a "),
+            (Some(json!(null)), ""),
+            (None, ""),
+        ] {
+            assert_eq!(read(given).unwrap()["values"], json!({ "en": english }));
+        }
+        for given in [
+            json!(1),
+            json!(false),
+            json!(["a"]),
+            json!({}),
+            json!({ "values": { "en": "a" } }),
+            json!({ "defaultLocale": "en" }),
+        ] {
+            assert_eq!(
+                read(Some(given)).unwrap_err().0,
+                "title must be text, or a defaultLocale with values."
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_map_is_english_and_holds_texts_of_locales() {
+        let write = |default: &str, values: Value| {
+            written(&json!({ "defaultLocale": default, "values": values }))
+        };
+        let kept = write(
+            "en",
+            json!({ "en": "a", "JA": " b ", "de": " ", "EN": "c" }),
+        )
+        .unwrap();
+        assert_eq!(kept["values"].to_string(), r#"{"en":"c","ja":"b"}"#);
+        let refused = |default, values| write(default, values).unwrap_err().0;
+        assert_eq!(
+            refused("ja", json!(null)),
+            "Localized text maps currently require English as the default locale."
+        );
+        for values in [json!(null), json!("a"), json!(["a"]), json!({ "en": 7 })] {
+            assert_eq!(
+                refused("en", values),
+                "Localized text maps hold a text for each locale."
+            );
+        }
+        assert_eq!(
+            refused("en", json!({ "en": "a", "no such": " " })),
             "Locale codes must be valid BCP 47 language tags."
         );
     }

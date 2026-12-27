@@ -1,11 +1,12 @@
 //! What native jobs ask Stripe, as `createStripeConnectMoneyMovementGateway` and, for
 //! `payments`, `createStripePaymentProcessorGateway` ask it. An error never carries the
 //! key, the address or anything Stripe wrote.
-use reqwest::{Client, RequestBuilder, Url, redirect::Policy};
+use reqwest::{Client, RequestBuilder, Response, Url, redirect::Policy};
 use serde_json::Value;
 use std::{sync::OnceLock, time::Duration};
 
 pub mod payments;
+pub mod refunds;
 #[cfg(test)]
 mod tests;
 
@@ -71,24 +72,34 @@ impl Stripe {
 
     /// Sends a request with the account's key and reads the whole reply.
     async fn send(&self, request: RequestBuilder) -> Result<Value, Error> {
-        let mut reply = request
+        let reply = self.ask(request).await?;
+        if !reply.status().is_success() {
+            return Err(Error::Refused(reply.status().as_u16()));
+        }
+        whole(reply).await
+    }
+
+    /// Sends a request with the account's key. The reply, not yet read.
+    async fn ask(&self, request: RequestBuilder) -> Result<Response, Error> {
+        request
             .basic_auth(&self.key, Some(""))
             .header("Stripe-Version", VERSION)
             .send()
             .await
-            .map_err(|_| Error::Unreachable)?;
-        if !reply.status().is_success() {
-            return Err(Error::Refused(reply.status().as_u16()));
-        }
-        let mut body = Vec::new();
-        while let Some(part) = reply.chunk().await.map_err(|_| Error::Unreachable)? {
-            if body.len() + part.len() > LARGEST_REPLY {
-                return Err(Error::Unreadable);
-            }
-            body.extend_from_slice(&part);
-        }
-        serde_json::from_slice(&body).map_err(|_| Error::Unreadable)
+            .map_err(|_| Error::Unreachable)
     }
+}
+
+/// Reads a reply to its end.
+async fn whole(mut reply: Response) -> Result<Value, Error> {
+    let mut body = Vec::new();
+    while let Some(part) = reply.chunk().await.map_err(|_| Error::Unreachable)? {
+        if body.len() + part.len() > LARGEST_REPLY {
+            return Err(Error::Unreadable);
+        }
+        body.extend_from_slice(&part);
+    }
+    serde_json::from_slice(&body).map_err(|_| Error::Unreadable)
 }
 
 fn origin(text: &str) -> Option<Url> {

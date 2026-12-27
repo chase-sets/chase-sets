@@ -122,10 +122,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-catalog-admin-blueprint-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-admin-component-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-admin-component-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-admin-item-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-admin-blueprint-runner",
+ "chase-sets-catalog-admin-component-runner",
+ "chase-sets-catalog-item-runner",
+ "chase-sets-catalog-reference-data-runner",
+ "chase-sets-projection-runner",
+ "icu_collator",
+ "icu_locale_core",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-catalog-authoring-jobs-runner",
  "chase-sets-catalog-product-contents-runner",
  "chase-sets-catalog-product-selection",
  "chase-sets-event-store",
@@ -137,6 +170,24 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+]
+
+[[package]]
+name = "chase-sets-catalog-authoring-jobs-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-catalog-admin-item-runner",
+ "chase-sets-catalog-item-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-item-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -152,6 +203,14 @@ name = "chase-sets-catalog-product-selection"
 version = "0.1.0"
 dependencies = [
  "chase-sets-event-store",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-catalog-reference-data-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
  "serde_json",
 ]
 

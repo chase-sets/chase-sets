@@ -7,7 +7,7 @@ use crate::{
     wallet::{AVAILABLE, Capture, ENTERED, HOLD_PLACED, HOLD_RELEASED, OPENED, POSTED, Proceeds},
 };
 
-fn at(minute: u8) -> Value {
+pub fn at(minute: u8) -> Value {
     format!("2026-12-01T00:0{minute}:00.000Z").into()
 }
 
@@ -16,12 +16,12 @@ fn parts(portions: &[(&str, &str)]) -> Value {
     portions.iter().map(part).collect()
 }
 
-fn opened() -> Event {
+pub fn opened() -> Event {
     let data = json!({ "accountId": "acc_seller", "currencyCode": "usd", "openedAt": at(0) });
     (OPENED, data)
 }
 
-fn funded(funding: &str, requested: &str, minute: u8) -> Event {
+pub fn funded(funding: &str, requested: &str, minute: u8) -> Event {
     let data = json!({
         "accountId": "acc_seller", "fundingId": funding, "requestedAmount": requested,
         "feeAmount": "0.89", "currencyCode": "usd", "capturedAt": at(minute),
@@ -30,7 +30,7 @@ fn funded(funding: &str, requested: &str, minute: u8) -> Event {
 }
 
 /// An entry of available funds, and what it says besides.
-fn posted(entry: &str, direction: &str, amount: &str, minute: u8, extra: Value) -> Event {
+pub fn posted(entry: &str, direction: &str, amount: &str, minute: u8, extra: Value) -> Event {
     let data = json!({
         "accountId": "acc_seller", "ledgerEntryId": entry, "kind": PURCHASE,
         "direction": direction, "amount": amount, "currencyCode": "usd",
@@ -40,7 +40,7 @@ fn posted(entry: &str, direction: &str, amount: &str, minute: u8, extra: Value) 
     (POSTED, with(data, extra))
 }
 
-fn earned(amount: &str) -> Event {
+pub fn earned(amount: &str) -> Event {
     posted("led_earned", "credit", amount, 2, json!({ "kind": "sale" }))
 }
 
@@ -48,7 +48,7 @@ fn hold(id: &str, amount: &str) -> Value {
     json!({ "accountId": "acc_seller", "holdId": id, "paymentId": "pay_1", "amount": amount })
 }
 
-fn placed(id: &str, amount: &str, portions: &[(&str, &str)]) -> Event {
+pub fn placed(id: &str, amount: &str, portions: &[(&str, &str)]) -> Event {
     let said = json!({ "placedAt": at(3), "expiresAt": null, "prepaidPortions": parts(portions) });
     (HOLD_PLACED, with(hold(id, amount), said))
 }
@@ -59,17 +59,18 @@ fn released(id: &str, amount: &str) -> Event {
 }
 
 /// A refund to the card: what sets its money aside, and how it ended.
-fn refund(kind: &'static str, funding: &str, amount: &str) -> Event {
+pub fn refund(kind: &'static str, funding: &str, amount: &str) -> Event {
     let data = json!({
         "accountId": "acc_seller", "reservationId": format!("prr_{funding}_wfr_1"),
         "fundingId": funding, "refundId": "wfr_1", "amount": amount, "reservedAt": at(6),
         "committedAt": at(7), "releasedAt": at(7), "recordedAt": at(7), "creditedAt": at(9),
+        "factId": "fact_1", "reason": "reservation-missing",
     });
     (kind, data)
 }
 
 /// The lost dispute `dp_1` of `wfp_1`.
-fn lost(amount: &str, fee: &str) -> Event {
+pub fn lost(amount: &str, fee: &str) -> Event {
     let data = json!({
         "accountId": "acc_seller", "disputeId": "dp_1", "fundingId": "wfp_1",
         "disputeAmount": amount, "disputeFeeAmount": fee, "currencyCode": "usd",
@@ -79,7 +80,7 @@ fn lost(amount: &str, fee: &str) -> Event {
 }
 
 /// The dispute taken back from the lots, and the rest from available balance.
-fn clawed(lost: &Event, portions: &[(&str, &str)], available: &str, minute: u8) -> Event {
+pub fn clawed(lost: &Event, portions: &[(&str, &str)], available: &str, minute: u8) -> Event {
     let mut data = lost.1.clone();
     data.as_object_mut().unwrap().remove("recordedAt");
     let said = json!({
@@ -148,23 +149,23 @@ fn spent(amount: &str, portions: &[(&str, &str)], extra: Value) -> Event {
 }
 
 /// A wallet's stream so far.
-struct Stream(Vec<Event>);
+pub struct Stream(pub Vec<Event>);
 
 impl Stream {
     /// 50.00 earned, and two lots that nothing has touched.
-    fn new() -> Self {
+    pub fn new() -> Self {
         let lots = [funded("wfp_1", "10.00", 1), funded("wfp_2", "20.00", 2)];
         let [first, second] = lots;
         Self(vec![opened(), first, second, earned("50.00")])
     }
 
-    fn and(mut self, events: impl IntoIterator<Item = Event>) -> Self {
+    pub fn and(mut self, events: impl IntoIterator<Item = Event>) -> Self {
         self.0.extend(events);
         self
     }
 
     /// The command decides exactly these events, and they join the stream.
-    fn decides(
+    pub fn decides(
         mut self,
         command: impl Fn(&Wallet) -> Result<Vec<Event>, Stop>,
         next: &[Event],
@@ -177,7 +178,7 @@ impl Stream {
 
     /// Its available, held, credited and debited cents, and each lot with what is
     /// left of it and what was spent.
-    fn stands(&self, money: [i64; 4], lots: &[(&str, i64, i64)]) {
+    pub fn stands(&self, money: [i64; 4], lots: &[(&str, i64, i64)]) {
         let wallet = fold(&self.0).unwrap();
         let Wallet {
             available,
@@ -437,8 +438,9 @@ fn a_refund_to_the_card_takes_only_what_was_paid() {
     ] {
         let ended = reserved().and([refund(kind, "wfp_1", "6.00")]);
         ended.stands([5000, 0, 5000, 0], &lots(left));
-        let open = fold(&ended.0).unwrap().added.reservations.len();
-        assert_eq!(open, usize::from(kind == REFUND_EXCEPTION), "{kind}");
+        let wallet = fold(&ended.0).unwrap();
+        let open = wallet.added.reservations[0].status == Status::Active;
+        assert_eq!(open, kind == REFUND_EXCEPTION, "{kind}");
     }
 }
 
@@ -452,7 +454,7 @@ fn a_refund_that_fails_after_it_was_paid_is_back_in_its_lot() {
     let wallet = fold(&failed.0).unwrap();
     assert_eq!(wallet.spendable(), "80.00");
     assert_eq!(wallet.updated, Some(at(9)));
-    assert!(wallet.added.reservations.is_empty());
+    assert_eq!(wallet.added.reservations[0].status, Status::Credited);
     // A purchase takes the whole lot again.
     let both = [("wfp_1", "10.00"), ("wfp_2", "2.00")];
     failed.decides(

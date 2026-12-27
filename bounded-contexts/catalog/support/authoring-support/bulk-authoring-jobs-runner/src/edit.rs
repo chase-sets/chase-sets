@@ -9,11 +9,11 @@ use chase_sets_catalog_admin_item_runner::Collation;
 use chase_sets_projection_runner::js;
 use serde_json::{Value, json};
 
-pub(crate) const INVALID: &str = "Catalog Item bulk edit operation is invalid.";
+pub const INVALID: &str = "Catalog Item bulk edit operation is invalid.";
 pub(crate) const NO_BLUEPRINT: &str = "Bulk blueprint assignment requires a blueprint ID.";
 pub(crate) const NO_CATEGORY: &str = "Bulk category edits require a category ID.";
 pub(crate) const NO_TAGS: &str = "Bulk tag edits require at least one tag.";
-pub(crate) const EDIT_NONE: &str = "Choose at least one Catalog Item to edit.";
+pub const EDIT_NONE: &str = "Choose at least one Catalog Item to edit.";
 
 /// `BulkEditCatalogItemOperation`, normalized.
 #[derive(Debug, Clone, PartialEq, Eq)]

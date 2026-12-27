@@ -1374,6 +1374,12 @@ async fn host() -> Result<(), ()> {
     if stripe.is_some_and(|stripe| !chase_sets_stripe::keep(stripe)) {
         return Err(());
     }
+    if config
+        .prepaid_balance
+        .is_some_and(|on| !jobs::prepaid_balance(on))
+    {
+        return Err(());
+    }
     if easypost.is_some_and(|easypost| !chase_sets_easypost::keep(easypost)) {
         return Err(());
     }

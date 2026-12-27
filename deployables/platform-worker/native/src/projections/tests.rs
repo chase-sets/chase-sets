@@ -3030,6 +3030,9 @@ fn job_setting(s: &str) -> Option<String> {
     if s == jobs::STRIPE_KEY {
         return Some("fixture-key".into());
     }
+    if s == jobs::PREPAID_BALANCE {
+        return Some("off".into());
+    }
     if s == jobs::EASYPOST_KEY {
         return Some("fixture-key".into());
     }
@@ -3190,6 +3193,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
+    use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
@@ -3262,6 +3266,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 payment_deadlines::PaymentDeadlines::SCHEDULE.name,
                 "ordering.payment-deadline-sweep.run"
+            ),
+            (
+                wallet_fundings::WalletFundingReconciliation::SCHEDULE.name,
+                "payments.wallet-funding-reconciliation.run"
             ),
             (
                 <market_rollups::MarketRollups as Job>::SCHEDULE.name,
@@ -3644,13 +3652,38 @@ fn only_the_jobs_that_ask_stripe_come_with_its_account() {
     };
     for only in 0..jobs::PAID.len() {
         let mut others = jobs::PAID.to_vec();
-        others.remove(only);
-        assert!(without(&others, &[]).unwrap().stripe.is_some());
+        let funding = others.remove(only) == jobs::FUNDING;
+        let prepaid = (jobs::PREPAID_BALANCE, funding.then_some("off"));
+        assert!(without(&others, &[prepaid]).unwrap().stripe.is_some());
     }
-    assert!(without(jobs::PAID, &[]).is_none());
+    let off = (jobs::PREPAID_BALANCE, None);
+    assert!(without(jobs::PAID, &[off]).is_none());
     let (key, base) = ((jobs::STRIPE_KEY, None), "https://stripe.example.test");
-    assert!(without(jobs::PAID, &[key]).unwrap().stripe.is_none());
-    assert!(without(jobs::PAID, &[key, (jobs::STRIPE_BASE, Some(base))]).is_none());
+    assert!(without(jobs::PAID, &[off, key]).unwrap().stripe.is_none());
+    assert!(without(jobs::PAID, &[off, key, (jobs::STRIPE_BASE, Some(base))]).is_none());
+}
+
+#[test]
+fn only_the_job_that_settles_wallet_fundings_comes_with_the_prepaid_setting() {
+    let said = |text| {
+        let config = job_config(&[(jobs::PREPAID_BALANCE, text)])?;
+        config.prepaid_balance
+    };
+    assert_eq!(
+        (said(Some("on")), said(Some("off"))),
+        (Some(true), Some(false))
+    );
+    for bad in [None, Some(""), Some("true"), Some("On")] {
+        assert!(
+            job_config(&[(jobs::PREPAID_BALANCE, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::FUNDING, s));
+    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((jobs::PREPAID_BALANCE, None));
+    assert_eq!(job_config(&edits).unwrap().prepaid_balance, None);
 }
 
 #[test]

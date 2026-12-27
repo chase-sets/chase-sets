@@ -7,8 +7,10 @@
     "src/lib.rs": "0dcfb0a20b5775de2aa51ee6ee8faff7cbd6c028eab833e90c80acdc5296337c",
     "src/postgres.rs": "2a0bebd47cd1692dafb76d1162d8dbe3e2c5dc1bb55717861defe2d6f947c117",
     "src/tests.rs": "9bbeba748a6da6790111588a1e3f8ad746df379c5fb3a5799d318c90c80d8a10",
-    "src/wallet.rs": "d5a8837f95ba54fbbcf83ec402a3c5fc7d9c2a68a7794b3220d49407b26c24df",
-    "src/wallet/prepaid.rs": "bfe23f753f8073a7559cf2136a2956cb32eebcaaba046ee2de3a97a52f7597a3",
-    "src/wallet/prepaid/tests.rs": "d330d1d5b23644077ee45e924f4944ef2af8d99a6e307b1f79692ab74985d201"
+    "src/wallet.rs": "36f8d5d2499f436452eaa94f30785c65c1a151021e22c2e4ce5b4f7383ecf1f7",
+    "src/wallet/prepaid.rs": "9fefb109e27bd69a5ca22fdf52d259b0ecb94a19e5600aa52e388d8da02f17ef",
+    "src/wallet/prepaid/tests.rs": "85a0bbca9b607aa2d70f2caeb9830eb4a83c5af0cccaf0c3e4a316542a9c73f3",
+    "src/wallet/refund.rs": "9dc8e6ac64ee4dc1afa9a12327b55b99b4d147094e10601279dda775d384c11c",
+    "src/wallet/refund/tests.rs": "bc81b5f122228c341d7923af612f3ff96ec3761eac3680751d66d191f9beaea7"
   }
 }
