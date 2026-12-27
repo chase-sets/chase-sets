@@ -32,6 +32,7 @@ import {
   type CatalogProviderOptionQueryRequest,
 } from "../provider-option-query-cache";
 import { listCatalogProviderIntegrationOptionsFromProfiles } from "../provider-option-query-resolver";
+import { sealedProductFormFromName } from "../sealed-product-form";
 import {
   runCatalogIntegrationDryRun,
   type CatalogIntegrationDryRunResult,
@@ -190,6 +191,8 @@ export type ScrydexOnePieceSealedProduct = Readonly<{
   expansion?: ScrydexOnePieceExpansion;
 }>;
 
+type ScrydexOnePieceSealedProductForm = Exclude<ReturnType<typeof sealedProductFormFromName>, "bundle">;
+
 export type ScrydexOnePieceProviderPayload =
   | Readonly<{
       kind: "one-piece-set-reference";
@@ -204,6 +207,8 @@ export type ScrydexOnePieceProviderPayload =
   | Readonly<{
       kind: "one-piece-sealed-product";
       sealedProduct: ScrydexOnePieceSealedProduct;
+      /** Absent on payloads recorded before the form was read from the printed name. */
+      sealedProductForm?: ScrydexOnePieceSealedProductForm;
       sourceUrl: string;
     }>
   | Readonly<{
@@ -550,11 +555,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
             sealedProduct.id ?? sealedId,
             `Scrydex ${productLabel} sealed-product payload is missing id.`,
           )}`,
-          payload: {
-            kind: productDomain === "lorcana" ? "lorcana-sealed-product" : "one-piece-sealed-product",
-            sealedProduct,
-            sourceUrl,
-          },
+          payload: scrydexSealedProductPayload(sealedProduct, sourceUrl, productDomain),
           sourceUrl,
           sourceUpdatedAt: sealedProduct.expansion?.release_date,
           fetchedAt,
@@ -598,11 +599,7 @@ function createScrydexAdapter(options: ScrydexOnePieceProviderAdapterOptions): S
             current.sealedProduct.id,
             `Scrydex ${productLabel} sealed-product payload is missing id.`,
           )}`,
-          payload: {
-            kind: productDomain === "lorcana" ? "lorcana-sealed-product" : "one-piece-sealed-product",
-            sealedProduct: current.sealedProduct,
-            sourceUrl: current.sourceUrl,
-          },
+          payload: scrydexSealedProductPayload(current.sealedProduct, current.sourceUrl, productDomain),
           sourceUrl: current.sourceUrl,
           sourceUpdatedAt: current.sealedProduct.expansion?.release_date,
           fetchedAt,
@@ -762,11 +759,7 @@ export async function runScrydexOnePieceSealedProductSourceObservationImportProo
       scrydexEnvelope({
         unitKey: SCRYDEX_ONE_PIECE_SEALED_PRODUCT_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
         externalKey: "sealed:op01-booster-box",
-        payload: {
-          kind: "one-piece-sealed-product",
-          sealedProduct: scrydexOnePieceProofSealedProduct,
-          sourceUrl,
-        },
+        payload: scrydexSealedProductPayload(scrydexOnePieceProofSealedProduct, sourceUrl, "one-piece"),
         sourceUrl,
         sourceUpdatedAt: scrydexOnePieceProofExpansion.release_date,
         fetchedAt: scrydexOnePieceProofFetchedAt,
@@ -992,7 +985,7 @@ function normalizeScrydexOnePieceProofPayload(
       setId: sealedProduct.expansion?.id,
       setCode: sealedProduct.expansion?.code,
       setName: sealedProduct.expansion?.name,
-      sealedProductForm: "sealed-product",
+      sealedProductForm: envelope.payload.sealedProductForm ?? "sealed-product",
       productKind: sealedProduct.type,
     }),
     sourceUrl: envelope.provenance.sourceUrl,
@@ -2368,6 +2361,22 @@ function sanitizeScrydexCardVariants(value: JsonValue | undefined): readonly Scr
       }) as ScrydexOnePieceCardVariant;
     })
     .filter((variant) => Boolean(variant.name) || Boolean(variant.printings?.length));
+}
+
+function scrydexSealedProductPayload(
+  sealedProduct: ScrydexOnePieceSealedProduct,
+  sourceUrl: string,
+  productDomain: ScrydexProductDomain,
+): ScrydexOnePieceProviderPayload {
+  if (productDomain === "lorcana") return { kind: "lorcana-sealed-product", sealedProduct, sourceUrl };
+  const form = sealedProductFormFromName(sealedProduct.name ?? "");
+  return {
+    kind: "one-piece-sealed-product",
+    sealedProduct,
+    // One Piece has no bundle form.
+    sealedProductForm: form === "bundle" ? "sealed-product" : form,
+    sourceUrl,
+  };
 }
 
 function sanitizeScrydexSealedProduct(value: JsonValue): ScrydexOnePieceSealedProduct {
