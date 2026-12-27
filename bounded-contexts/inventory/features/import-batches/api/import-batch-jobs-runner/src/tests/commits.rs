@@ -116,7 +116,7 @@ fn the_rules_are_the_incumbent_text() {
             ADAPTERS,
             "function clean(",
             "function selectedOptionCandidates(",
-            0x1f9c_3c4a_2caf_5d76,
+            0x8473_c8fc_f379_cc96,
         ),
         (
             ADAPTERS,
