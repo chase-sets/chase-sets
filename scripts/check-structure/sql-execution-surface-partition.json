@@ -56,6 +56,7 @@
     "bounded-contexts/catalog/features/provider-scope-discovery/api/runtime.ts",
     "bounded-contexts/catalog/features/provider-scope-discovery/api/scope-observation-matcher.ts",
     "bounded-contexts/catalog/features/provider-scope-discovery/api/scope-record-proposal-store.ts",
+    "bounded-contexts/catalog/features/provider-scope-discovery/read-model/proposal-queries.ts",
     "bounded-contexts/catalog/features/provider-scope-mapping/read-model/projection.ts",
     "bounded-contexts/catalog/features/provider-scope-mapping/read-model/queries.ts",
     "bounded-contexts/catalog/features/provider-scope-mapping/read-model/scope-coverage-queries.ts",

@@ -27,6 +27,12 @@ export const catalogProviderScopeDiscoveryEnglishTranslations = {
     "The parent must be an active product line or series Scope Record of the proposal's product domain.",
   "catalog.features.providerScopeDiscovery.api.route.accept.attribute.missing":
     "A required Scope Record attribute is missing after the request values are applied.",
+  "catalog.features.providerScopeDiscovery.api.route.create.invalid.request":
+    "Send 1 to 50 different proposals, each with a proposalId and optional officialSetCode and releaseDate (YYYY-MM-DD).",
+  "catalog.features.providerScopeDiscovery.api.route.create.busy":
+    "Another request is creating Scope Records. Nothing was changed. Try again in a moment.",
+  "catalog.features.providerScopeDiscovery.api.route.create.failed":
+    "Something went wrong while creating this Scope Record. Send the proposal again to finish it.",
   "catalog.features.providerScopeDiscovery.ui.schedulePanel.title": "Scheduled source-option refresh",
   "catalog.features.providerScopeDiscovery.ui.schedulePanel.description":
     "Free providers refresh their scope options on a schedule so new sets reach the scope registry without a manual pull. Credit-metered providers stay manual-only by config.",
