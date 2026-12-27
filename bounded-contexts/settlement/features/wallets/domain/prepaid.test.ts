@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  debitAdjustmentEntriesSince,
   decideWallet,
   evolveWallet,
   initialWalletState,
+  outsidePrepaidRefundId,
+  planOutsidePrepaidRefunds,
   walletSpendableBalanceAmount,
+  type SettleOutsidePrepaidRefundsCommand,
   type WalletCommand,
   type WalletEvent,
   type WalletState,
@@ -1436,5 +1440,254 @@ describe("Prepaid Balance: refund that failed after it was paid", () => {
       settledAt: at(7),
     });
     expect(evolveWallet(reserved, old[1]!).prepaidRefundReservations[0]).toMatchObject({ status: "released" });
+  });
+});
+
+describe("Prepaid Balance: refunds made outside Payments", () => {
+  const settle = (
+    changes: Partial<SettleOutsidePrepaidRefundsCommand> = {},
+    held: Partial<SettleOutsidePrepaidRefundsCommand["held"]> = {},
+  ): SettleOutsidePrepaidRefundsCommand => ({
+    type: "SettleOutsidePrepaidRefunds",
+    fundingId: "wfp_1",
+    currencyCode: "usd",
+    held: {
+      reservationId: "prr_wfp_1_wfr_1",
+      refundId: "wfr_1",
+      amount: "80.00",
+      providerRequestId: "req_refused",
+      rejectionCode: "charge_already_refunded",
+      absenceEvidenceId: "req_listed",
+      ...held,
+    },
+    outsideRefunds: [{ processorRefundReference: "re_outside", amount: "30.00" }],
+    reviewedAdjustmentEntryIds: [],
+    settledAt: at(9),
+    ...changes,
+  });
+  const debit = (id: string, extra: object = {}): WalletCommand =>
+    ({
+      type: "PostLedgerEntry",
+      ledgerEntryId: id,
+      kind: "adjustment",
+      direction: "debit",
+      amount: "5.00",
+      currencyCode: "usd",
+      fundsStatus: "available",
+      postedAt: at(8),
+      allowNegativeBalance: true,
+      ...extra,
+    }) as WalletCommand;
+  const held = () => apply(initialWalletState, open, fund("wfp_1", "100.00"), reserve("wfp_1", "wfr_1", "80.00"));
+  const refusal = (state: WalletState, command: SettleOutsidePrepaidRefundsCommand) => {
+    // A refusal writes nothing at all.
+    expect(run(state, command).events).toEqual([]);
+    const plan = planOutsidePrepaidRefunds(state, command);
+    return plan.outcome === "refused" ? plan.reason : plan.outcome;
+  };
+
+  it("takes the outside refund off its lot and gives the held refund's money back, together", () => {
+    const { state, events } = run(held(), settle());
+
+    expect(types(events)).toEqual([
+      "settlement.wallet.prepaid-refund-released.v1",
+      "settlement.wallet.prepaid-refund-reserved.v1",
+      "settlement.wallet.prepaid-refund-committed.v1",
+    ]);
+    // 100.00 added, 30.00 already back on the card: 70.00 can be spent or refunded, none paid out.
+    expect(state.prepaidBalanceAmount).toBe("70.00");
+    expect(walletSpendableBalanceAmount(state)).toBe("70.00");
+    expect(prepaidRefundableAmount(state)).toBe("70.00");
+    expect(state.availableBalanceAmount).toBe("0.00");
+    expect(lot(state, "wfp_1")).toMatchObject({ refundedAmount: "30.00" });
+    expect(state.prepaidRefundReservations).toEqual([
+      expect.objectContaining({ refundId: "wfr_1", status: "released" }),
+      expect.objectContaining({
+        refundId: outsidePrepaidRefundId("wfr_1", "re_outside"),
+        status: "committed",
+        amount: "30.00",
+        processorRefundReference: "re_outside",
+      }),
+    ]);
+    expectPrepaidIsSound(state);
+    expect(evaluatePrepaidRefundReservation(state, identity("wfp_1", "wfr_2", "70.01"))).toMatchObject({
+      outcome: "refused",
+    });
+    expect(evaluatePrepaidRefundReservation(state, identity("wfp_1", "wfr_2", "70.00"))).toMatchObject({
+      outcome: "grant",
+    });
+  });
+
+  it("changes nothing when it is asked for again, also after more has happened to the lot", () => {
+    const settled = apply(held(), settle());
+    const refunds = settle().outsideRefunds;
+    expect(planOutsidePrepaidRefunds(settled, settle())).toEqual({ outcome: "settled", refunds });
+    expect(run(settled, settle()).events).toEqual([]);
+    const later = apply(settled, reserve("wfp_1", "wfr_2", "70.00"), commit("wfp_1", "wfr_2", "70.00", "fact_2"));
+    expect(run(later, settle({ settledAt: at(20) })).events).toEqual([]);
+    expect(planOutsidePrepaidRefunds(later, settle({ settledAt: at(20) }))).toEqual({ outcome: "settled", refunds });
+  });
+
+  it("answers an overlapping request with the refunds that came off, and takes no others off", () => {
+    const settled = apply(held(), settle());
+    const other = { processorRefundReference: "re_b", amount: "5.00" };
+    for (const outsideRefunds of [[other], [...settle().outsideRefunds, other]]) {
+      const command = settle({ outsideRefunds });
+      expect(planOutsidePrepaidRefunds(settled, command)).toEqual({
+        outcome: "settled",
+        refunds: settle().outsideRefunds,
+      });
+      expect(run(settled, command).events).toEqual([]);
+    }
+  });
+
+  it("keeps the processor's reference out of the ids an account sees", () => {
+    const state = apply(held(), settle());
+    for (const { refundId, reservationId } of state.prepaidRefundReservations) {
+      expect(refundId + reservationId).not.toContain("re_outside");
+    }
+    expect(JSON.stringify(state.entries)).not.toContain("re_outside");
+  });
+
+  it("settles several outside refunds at once and beside another refund that is still set aside", () => {
+    const state = apply(
+      initialWalletState,
+      open,
+      fund("wfp_1", "100.00"),
+      reserve("wfp_1", "wfr_1", "50.00"),
+      reserve("wfp_1", "wfr_other", "20.00"),
+      settle(
+        {
+          outsideRefunds: [
+            { processorRefundReference: "re_a", amount: "30.00" },
+            { processorRefundReference: "re_b", amount: "50.00" },
+          ],
+        },
+        { amount: "50.00" },
+      ),
+    );
+    expect(state.prepaidBalanceAmount).toBe("20.00");
+    expect(walletSpendableBalanceAmount(state)).toBe("0.00");
+    expect(state.prepaidRefundReservations.map((entry) => [entry.refundId, entry.status])).toEqual([
+      ["wfr_1", "released"],
+      ["wfr_other", "active"],
+      [outsidePrepaidRefundId("wfr_1", "re_a"), "committed"],
+      [outsidePrepaidRefundId("wfr_1", "re_b"), "committed"],
+    ]);
+    expectPrepaidIsSound(state);
+  });
+
+  it("refuses all of it when the lot cannot cover every outside refund", () => {
+    const short = settle({
+      outsideRefunds: [
+        { processorRefundReference: "re_a", amount: "60.00" },
+        { processorRefundReference: "re_b", amount: "40.01" },
+      ],
+    });
+    expect(refusal(held(), short)).toBe("insufficient-unspent");
+    // Spent added funds are gone: the outside refund cannot be taken from other money.
+    const spent = apply(
+      initialWalletState,
+      open,
+      earn("500.00"),
+      fund("wfp_1", "100.00"),
+      hold("hold_1", "75.00"),
+      spend("led_spent", "75.00", "hold_1"),
+      reserve("wfp_1", "wfr_1", "20.00"),
+    );
+    expect(refusal(spent, settle({}, { amount: "20.00" }))).toBe("insufficient-unspent");
+  });
+
+  it("refuses a reservation that is not the one held, or is held no longer", () => {
+    expect(refusal(held(), settle({}, { amount: "79.00" }))).toBe("identity-conflict");
+    expect(refusal(held(), settle({}, { reservationId: "prr_wfp_1_wfr_9", refundId: "wfr_9" }))).toBe(
+      "identity-conflict",
+    );
+    expect(refusal(held(), settle({ fundingId: "wfp_2" }))).toBe("identity-conflict");
+    expect(refusal(apply(held(), releaseRefund("wfp_1", "wfr_1", "80.00")), settle())).toBe("reservation-not-held");
+    expect(refusal(apply(held(), commit("wfp_1", "wfr_1", "80.00")), settle())).toBe("reservation-not-held");
+    // A second held refund cannot take the same outside refund off the lot again, alone or with another.
+    const twice = apply(
+      initialWalletState,
+      open,
+      fund("wfp_1", "100.00"),
+      reserve("wfp_1", "wfr_1", "40.00"),
+      reserve("wfp_1", "wfr_2", "10.00"),
+      settle({}, { amount: "40.00" }),
+    );
+    const second = { reservationId: "prr_wfp_1_wfr_2", refundId: "wfr_2", amount: "10.00" };
+    expect(refusal(twice, settle({}, second))).toBe("identity-conflict");
+    const other = { processorRefundReference: "re_b", amount: "5.00" };
+    expect(refusal(twice, settle({ outsideRefunds: [other, ...settle().outsideRefunds] }, second))).toBe(
+      "identity-conflict",
+    );
+    // One the lot has not paid for yet ends the second, and each held refund keeps to its own.
+    const both = apply(twice, settle({ outsideRefunds: [other] }, second));
+    expect(planOutsidePrepaidRefunds(both, settle({ outsideRefunds: [other] }, second))).toEqual({
+      outcome: "settled",
+      refunds: [other],
+    });
+    expect(planOutsidePrepaidRefunds(both, settle({}, { amount: "40.00" }))).toEqual({
+      outcome: "settled",
+      refunds: settle().outsideRefunds,
+    });
+    expect(both.prepaidBalanceAmount).toBe("65.00");
+  });
+
+  it("refuses a lot with a lost dispute", () => {
+    expect(refusal(apply(held(), lostDispute("dp_1", "wfp_1", "100.89")), settle())).toBe("unavailable");
+  });
+
+  it("refuses while a debit an operator posted since the funding has not been looked at", () => {
+    const debited = apply(held(), debit("led_operator"));
+    expect(refusal(debited, settle())).toBe("adjustment-review-required");
+    const reviewed = settle({ reviewedAdjustmentEntryIds: ["led_operator"] });
+    expect(types(run(debited, reviewed).events)).toHaveLength(3);
+    // One posted after the look is not among them.
+    expect(refusal(apply(debited, debit("led_later")), reviewed)).toBe("adjustment-review-required");
+  });
+
+  it("does not take a chargeback, a credit or a debit from before the funding for such a debit", () => {
+    const state = apply(
+      initialWalletState,
+      open,
+      debit("led_before", { postedAt: at(0) }),
+      earn("50.00"),
+      fund("wfp_1", "100.00"),
+      reserve("wfp_1", "wfr_1", "80.00"),
+      debit("led_chargeback_1", { orderId: "ord_1", paymentId: "pay_1" }),
+      debit("led_credit", { direction: "credit" }),
+    );
+    expect(debitAdjustmentEntriesSince(state, at(1))).toEqual([]);
+    expect(planOutsidePrepaidRefunds(state, settle())).toMatchObject({ outcome: "apply" });
+  });
+
+  it("asks for each outside refund by name, once, with an amount", () => {
+    const outside =
+      (...outsideRefunds: SettleOutsidePrepaidRefundsCommand["outsideRefunds"]) =>
+      () =>
+        decideWallet(held(), settle({ outsideRefunds }));
+    expect(outside()).toThrow("Settling outside refunds must name each of them once.");
+    expect(
+      outside(
+        { processorRefundReference: "re_a", amount: "1.00" },
+        { processorRefundReference: " re_a ", amount: "1.00" },
+      ),
+    ).toThrow("Settling outside refunds must name each of them once.");
+    expect(outside({ processorRefundReference: " ", amount: "1.00" })).toThrow();
+  });
+
+  it("rebuilds the same state from the events it wrote", () => {
+    const commands = [open, fund("wfp_1", "100.00"), reserve("wfp_1", "wfr_1", "80.00"), settle()];
+    let state = initialWalletState;
+    const stream: WalletEvent[] = [];
+    for (const command of commands) {
+      const next = run(state, command);
+      state = next.state;
+      stream.push(...next.events);
+    }
+    expect((JSON.parse(JSON.stringify(stream)) as WalletEvent[]).reduce(evolveWallet, initialWalletState)).toEqual(
+      state,
+    );
   });
 });
