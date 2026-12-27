@@ -569,6 +569,8 @@ const incumbentImageExcludedPatterns = [
 const imageAssetPatterns = [
   /^\.dockerignore$/,
   /^scripts\/native-host-sources\.mjs$/,
+  // Not in the image, but only the image job runs it.
+  /^scripts\/platform-image-boot-smoke\.mjs$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
   /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];

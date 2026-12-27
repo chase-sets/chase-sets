@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { classifyChanges } from "./change-scope.mjs";
 import { smokePlatformImage } from "./platform-image-boot-smoke.mjs";
 
 const image = "chase-sets-platform:test";
@@ -64,6 +65,11 @@ describe("platform image boot smoke", () => {
     const config = (service) => readFileSync(`deployables/${service}/src/config.ts`, "utf8");
     expect(config("platform-api")).toContain(`"${apiRefusal}"`);
     expect(config("platform-worker")).toContain(`"${workerRefusal}"`);
+  });
+
+  it("runs on a real image in the merge group of a change to it", () => {
+    const changedFiles = ["scripts/platform-image-boot-smoke.mjs"];
+    expect(classifyChanges({ changedFiles, workspaces: [] }).dockerImageRequired).toBe(true);
   });
 
   it("runs before the merge queue and a release publish the image they built", () => {
