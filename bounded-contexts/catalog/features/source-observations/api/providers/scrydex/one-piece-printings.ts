@@ -2,7 +2,7 @@ import type { ScrydexOnePieceCard } from "./adapter";
 
 type ScrydexOnePieceVariant = Readonly<{
   name: string;
-  /** The sets this variant was printed in: the card's own, and any later reprint or promo set. */
+  /** The sets this variant was printed in. The first is the set it came out in. */
   printings: readonly string[];
   imageUrls: readonly string[];
 }>;
@@ -17,7 +17,8 @@ export type ScrydexOnePiecePrinting = Readonly<{
 /**
  * The printings a card has in its own set, ordinary one first. A card is often printed more than
  * once under one number (nonfoil, foil, alternate art), and each is its own Catalog Item.
- * Variants printed only in another set are left out. A card whose own set lists none is one
+ * Variants that came out in another set are left out, even when they list the card's own set too:
+ * a later set reprints cards under their old number. A card with no variant of its own set is one
  * printing without a name.
  */
 export function scrydexOnePiecePrintings(
@@ -28,7 +29,7 @@ export function scrydexOnePiecePrintings(
   const homeSet = new Set([card.expansion?.id, card.expansion?.code].map((key) => key?.toLowerCase()));
   const home = new Map(
     variants
-      .filter(({ name, printings }) => name && printings.some((set) => homeSet.has(set.toLowerCase())))
+      .filter(({ name, printings: [firstSet] }) => name && firstSet && homeSet.has(firstSet.toLowerCase()))
       .map((variant) => [variant.name, variant]),
   );
   const ordinary = home.get("normal") ?? home.get("foil") ?? [...home.values()][0];
