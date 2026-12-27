@@ -19,7 +19,7 @@ use platform::{
     },
 };
 
-use super::on_marketplace;
+use super::on_public;
 use crate::{
     accounts::{MOST_DETAILS, REASONS, ReviewNotice, Role},
     api::{AccountReview, PublicAccount, ReviewItem, ReviewSummary},
@@ -332,8 +332,8 @@ pub fn Guidance(t: ReviewsMsg) -> impl Render {
     html! {
         <div class={Guidance}>
             <p>{t.guidance_description()}</p>
-            <a href={&on_marketplace("/help/buying/community-guidelines-and-enforcement")}>{t.guidance_community_guidelines()}</a>
-            <a href={&on_marketplace("/contact")}>{t.guidance_contact_support()}</a>
+            <a href={&on_public("/help/buying/community-guidelines-and-enforcement")}>{t.guidance_community_guidelines()}</a>
+            <a href={&on_public("/contact")}>{t.guidance_contact_support()}</a>
         </div>
     }
 }

@@ -17,13 +17,13 @@ use platform::{
 use super::{
     account_frame::{AccountHeader, Fact, FactList, LastWrite, RecordActions, outcome, role_name},
     form_fields::{FormBody, FormField, FormFields, FormRefusal, Kind},
-    on_marketplace,
+    on_public,
 };
 use crate::{
     account_home::{AccountScreen, Draft, Place, ProfileInput},
     addresses::Said,
     api::ActorDisplay,
-    app::{ACCOUNTS_MANAGE, LISTINGS_VIEW, MEMBERSHIPS_VIEW, SECURITY_MANAGE, VIEW, url},
+    app::{ACCOUNTS_MANAGE, LISTINGS_VIEW, MEMBERSHIPS_VIEW, ORDERS_VIEW, SECURITY_MANAGE, VIEW, url},
     auth::Viewer,
     text::{AccountHomeMsg, Pilot, pilot::AccountPagesHomeSignedIn},
 };
@@ -81,6 +81,13 @@ fn signed_in(p: Pilot, actor: Option<&ActorDisplay>) -> Option<String> {
 fn pages(p: Pilot, viewer: &Viewer) -> Vec<(String, &'static str, &'static str)> {
     let actor = &viewer.actor;
     let all = [
+        // A phone's bottom bar has no room for a seller's purchases.
+        (
+            actor.can(ORDERS_VIEW),
+            url::Purchases::default().href(),
+            p.account_pages_home_purchases(),
+            p.account_pages_home_purchases_about(),
+        ),
         (
             actor.can(SECURITY_MANAGE),
             url::Security::default().href(),
@@ -117,6 +124,12 @@ fn pages(p: Pilot, viewer: &Viewer) -> Vec<(String, &'static str, &'static str)>
             url::Locations::default().href(),
             p.account_pages_home_locations(),
             p.account_pages_home_locations_about(),
+        ),
+        (
+            actor.can(LISTINGS_VIEW),
+            url::ShippingSetup.href(),
+            p.account_pages_home_shipping_setup(),
+            p.account_pages_home_shipping_setup_about(),
         ),
         (
             actor.can(LISTINGS_VIEW),
@@ -166,7 +179,7 @@ pub fn AccountHomePage<'a>(t: AccountHomeMsg, p: Pilot, viewer: &'a Viewer, scre
             <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
                 <strong>{stopped}</strong>
                 <p>{p.account_pages_home_status_help()}</p>
-                <p><a href={&on_marketplace("/contact")}>{t.page_contact_support()}</a></p>
+                <p><a href={&on_public("/contact")}>{t.page_contact_support()}</a></p>
             </Alert>
         }
         <Section title={p.account_pages_home_names()}>
@@ -239,10 +252,10 @@ fn ProfileForm<'a>(t: AccountHomeMsg, p: Pilot, draft: &'a Draft, held: bool) ->
                 </RecordActions>
             </FormBody>
             <p class={Help}>
-                <a href={&on_marketplace("/help/buying/community-guidelines-and-enforcement")}>
+                <a href={&on_public("/help/buying/community-guidelines-and-enforcement")}>
                     {t.page_community_guidelines()}
                 </a>
-                <a href={&on_marketplace("/contact")}>{t.page_contact_support()}</a>
+                <a href={&on_public("/contact")}>{t.page_contact_support()}</a>
             </p>
         </form>
     }

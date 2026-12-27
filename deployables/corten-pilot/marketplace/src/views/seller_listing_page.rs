@@ -32,7 +32,7 @@ use platform::{
 };
 
 use super::{
-    Fold, on_marketplace,
+    Fold, on_public,
     photo_checks::{PhotoChecks, view},
     product_options::options,
     product_picture, srcset_on_marketplace,
@@ -358,7 +358,7 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
         "draft" => (AlertVariant::Info, p.listing_page_status_draft_title()),
         other => (AlertVariant::Neutral, status(p, other)),
     };
-    let contact = on_marketplace("/contact");
+    let contact = on_public("/contact");
     html! {
         <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
             <h2 id="listing-status">{title}</h2>
@@ -423,8 +423,8 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
     let paused = Paused::of(l);
     let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete();
     let next = paused.is_none_or(Paused::publish_next);
-    let guidelines = on_marketplace("/help/buying/community-guidelines-and-enforcement");
-    let contact = on_marketplace("/contact");
+    let guidelines = on_public("/help/buying/community-guidelines-and-enforcement");
+    let contact = on_public("/contact");
     html! {
         if publish {
             <p class={Hint}>

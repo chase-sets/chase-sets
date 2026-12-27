@@ -91,6 +91,8 @@ components:
         secretKey: "STRIPE_PUBLISHABLE_KEY"
       - name: "MARKETPLACE_WEB_ORIGIN"
         value: "https://marketplace.staging.chasesets.com"
+      - name: "PUBLIC_WEB_ORIGIN"
+        value: "https://www.staging.chasesets.com"
       - name: "CHASE_SETS_MARKETPLACE_INDEXING"
         value: "false"
       - name: "OBSERVABILITY_ENABLED"

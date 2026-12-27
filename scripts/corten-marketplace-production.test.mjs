@@ -200,6 +200,7 @@ describe("production marketplace app", () => {
       NODE_ENV: "production",
       DEPLOYMENT_ENVIRONMENT: "production",
       MARKETPLACE_WEB_ORIGIN: "https://marketplace.chasesets.com",
+      PUBLIC_WEB_ORIGIN: "https://chasesets.com",
       // The same as marketplace-web's production value, so both answer crawlers alike.
       CHASE_SETS_MARKETPLACE_INDEXING: "false",
       OTEL_SERVICE_NAME: "marketplace-corten",

@@ -800,7 +800,7 @@ fn the_rules_are_the_incumbent_text() {
             ATTEMPT_TS,
             "function ownerStream(",
             "export function createListingMutationLookup(",
-            0x7327_fde6_01ab_163d,
+            0x7530_e659_4060_e9d1,
         ),
         (
             QUERIES_TS,

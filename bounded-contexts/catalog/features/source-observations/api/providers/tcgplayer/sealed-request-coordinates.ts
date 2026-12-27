@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { cardProductUnits } from "../../../../operator-session/domain/extension/card-products/contract";
 import { isCatalogObservationRequest } from "../../../../operator-session/domain/extension/protocol";
 import { tcgplayerSetNameUnits } from "../../../../operator-session/domain/extension/set-names/contract";
 import type { CatalogSyncAcceptedScopeMapping } from "../catalog-sync-scope-planner";
@@ -10,6 +11,16 @@ export function sealedRequestProductLine(unitKey: string): number | null {
     tcgplayerSetNameUnits.find(({ unitKey: key }) => key === unitKey.replace(":sealed-product:", ":single-card:"))
       ?.productLineId ?? null
   );
+}
+
+/** The game of a unit whose cards the extension names, because their own source has no TCGplayer product id. */
+export function cardRequestProductLine(unitKey: string): number | null {
+  return cardProductUnits.find((unit) => unit.unitKey === unitKey)?.productLineId ?? null;
+}
+
+/** The game of a unit that asks the extension for one set's products, sealed or cards. */
+export function setProductsRequestLine(unitKey: string): number | null {
+  return sealedRequestProductLine(unitKey) ?? cardRequestProductLine(unitKey);
 }
 
 export type SealedRequestCoordinates = Readonly<{ productLineId: number; setNameId: number; searchName: string }>;
@@ -50,7 +61,10 @@ export async function listNamedSets(
 }
 
 export function namesSealedSet(mapping: CatalogSyncAcceptedScopeMapping): boolean {
-  const line = sealedRequestProductLine(mapping.unitKey);
+  return namesSetOf(sealedRequestProductLine(mapping.unitKey), mapping);
+}
+
+function namesSetOf(line: number | null, mapping: CatalogSyncAcceptedScopeMapping): boolean {
   return (
     line !== null &&
     mapping.productLineId === String(line) &&
@@ -91,7 +105,7 @@ export async function resolveSealedRequestCoordinates(
   db: PgQueryable,
   mapping: CatalogSyncAcceptedScopeMapping,
 ): Promise<SealedRequestCoordinates | null> {
-  return namesSealedSet(mapping)
+  return namesSetOf(setProductsRequestLine(mapping.unitKey), mapping)
     ? sealedCoordinates(mapping, await listNamedSets(db, [mapping], { lock: true }))
     : null;
 }

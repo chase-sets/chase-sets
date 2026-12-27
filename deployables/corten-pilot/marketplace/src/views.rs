@@ -196,7 +196,7 @@ pub use set_page::SetPage;
 pub use ship_to_page::ShipToPage;
 pub use shipment_page::{ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
-pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage};
+pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage, VerifyEmailPage};
 pub use sku_review_page::SkuReviewPage;
 pub use stock_intake_page::{StockIntakePage, StockIntakeReview};
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
@@ -645,6 +645,12 @@ pub fn on_marketplace(path: &str) -> String {
         (Some(uri), None) => uri.to_string(),
         (None, _) => String::new(),
     }
+}
+
+/// A page of the public site: a policy, a help article or the contact page. The marketplace's own
+/// origin answers those with a 404. `tests/public_links.rs` checks that each `path` is one it has.
+pub fn on_public(path: &str) -> String {
+    format!("{}{path}", crate::app::public_origin())
 }
 
 /// A `srcset` whose addresses are each put on marketplace's origin (`on_marketplace`).
