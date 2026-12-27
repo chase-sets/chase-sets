@@ -377,7 +377,10 @@ pub(crate) async fn write(
         },
     };
     match started {
-        Ok((result, receipt)) => complete(&req, &config, &landing(&screen.return_to, receipt.as_ref()), result),
+        Ok((result, receipt)) => {
+            platform::auth::settle(&config.platform, &headers, config.proto, &result, receipt.as_ref()).await;
+            complete(&req, &config, &landing(&screen.return_to, receipt.as_ref()), result)
+        }
         Err(error) => failed(screen, error),
     }
 }

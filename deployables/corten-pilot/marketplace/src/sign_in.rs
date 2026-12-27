@@ -462,8 +462,13 @@ pub(crate) async fn magic(
         return failed(StatusCode::BAD_REQUEST, p.sign_in_link_broken(), p.sign_in_link_broken_about());
     };
     let caller = config.platform.caller(&headers, config.proto, None);
-    match call::<Authenticated>(&caller, client, "/api/auth/magic-link/consume", json!({ "token": token })).await {
-        Ok(result) => complete(&req, &config, &return_to, result),
+    match call_written::<Authenticated>(&caller, client, "/api/auth/magic-link/consume", json!({ "token": token })).await {
+        Ok((result, receipt)) => {
+            // The link may have made the account or verified its email, which the page it goes back
+            // to is about.
+            platform::auth::settle(&config.platform, &headers, config.proto, &result, receipt.as_ref()).await;
+            complete(&req, &config, &return_to, result)
+        }
         Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => {
             failed(StatusCode::UNAUTHORIZED, p.sign_in_link_used(), p.sign_in_link_used_about())
         }

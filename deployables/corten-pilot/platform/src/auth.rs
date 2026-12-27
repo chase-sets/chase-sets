@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
-    api::{ApiError, Caller, Method as Http},
+    api::{ApiError, Caller, Identity, Method as Http, Platform},
     receipt::Receipt,
     session::SESSION_COOKIE,
 };
@@ -35,6 +35,8 @@ pub const GUEST_CHECKOUT_COOKIE: &str = "chase_sets_guest_checkout";
 /// The hosts retry a password sign-in the API never received, after these waits.
 const RETRIES: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(250)];
 const AUTH: &str = "auth";
+/// How long a sign-in waits at most for Auth to catch up with its own writes ([`settle`]).
+const SETTLE: Duration = Duration::from_secs(5);
 
 /// A way to sign in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +136,31 @@ impl Authenticated {
             }
         };
         SetCookie::try_new(name, token).ok().map(|c| c.max_age(seconds_until(expires_at)))
+    }
+}
+
+/// Waits until Auth reads the session a sign-in started together with what the sign-in wrote
+/// (`receipt`): a new account's membership, or the email an emailed link verified. Sent on before
+/// that, the browser can land on a page drawn for someone signed out, or on one that asks for the
+/// email to be verified again. The API does the waiting, for [`SETTLE`] at most, and the sign-in
+/// goes on either way.
+pub async fn settle(
+    platform: &Platform,
+    headers: &HeaderMap,
+    proto: &'static str,
+    signed_in: &Authenticated,
+    receipt: Option<&Receipt>,
+) {
+    let (Authenticated::SessionStarted { session_token, .. }, Some(receipt)) = (signed_in, receipt) else { return };
+    let Ok(cookie) = HeaderValue::from_str(&format!("{SESSION_COOKIE}={session_token}")) else { return };
+    let mut own = HeaderMap::new();
+    own.insert(header::COOKIE, cookie);
+    if let Some(host) = headers.get(header::HOST) {
+        own.insert(header::HOST, host.clone());
+    }
+    let caller = platform.caller(&own, proto, Some(receipt));
+    if !matches!(tokio::time::timeout(SETTLE, caller.identify()).await, Ok(Identity::Actor(_))) {
+        tracing::warn!("a new session could not be read after the sign-in's writes");
     }
 }
 
