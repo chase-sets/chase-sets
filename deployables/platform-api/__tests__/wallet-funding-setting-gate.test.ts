@@ -52,12 +52,14 @@ function termsInEffect(version: string | null) {
 }
 
 /** What the databases answer for an account in good standing, which has or has not accepted v999. */
-const goodStanding = (accepted: boolean) => (sql: string) => {
-  if (sql.includes("FROM identity_accounts")) return [{ account_id: accountId, status: "active", badges: [] }];
-  if (sql.includes("COALESCE(sum")) return [{ amount: "0.00" }];
-  if (!accepted || !/\bpolicy_version\b/.test(sql)) return [];
-  return [{ policy_key: "payments-terms", policy_version: "v999", status: "recorded", account_id: accountId }];
-};
+const goodStanding =
+  (accepted: boolean) =>
+  (sql: string): Record<string, unknown>[] => {
+    if (sql.includes("FROM identity_accounts")) return [{ account_id: accountId, status: "active", badges: [] }];
+    if (sql.includes("COALESCE(sum")) return [{ amount: "0.00" }];
+    if (!accepted || !/\bpolicy_version\b/.test(sql)) return [];
+    return [{ policy_key: "payments-terms", policy_version: "v999", status: "recorded", account_id: accountId }];
+  };
 
 // The composed API with Settlement's own switch and Identity's own eligibility: Payments is asked over
 // HTTP, as a page or an agent asks it.
@@ -84,7 +86,7 @@ describe("whether adding funds by card is offered", () => {
   function compose(
     setting: string | undefined,
     environment: "staging" | "production",
-    answer: (sql: string) => object[] = () => [],
+    answer: (sql: string) => Record<string, unknown>[] = () => [],
   ) {
     vi.stubEnv("SETTLEMENT_PREPAID_BALANCE_ENABLED", setting);
     vi.stubEnv("DEPLOYMENT_ENVIRONMENT", environment);

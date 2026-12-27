@@ -1569,6 +1569,7 @@ describe("seller batch postage", () => {
       recordIds,
       separate: recordIds.map((_, index) => index),
       weights: recordIds.map((_, index) => [index, 1119.9]),
+      services: recordIds.map((_, index) => [index, "GroundAdvantage"]),
     };
     expect(Buffer.byteLength(JSON.stringify(largest))).toBeLessThan(60 * 1024);
   });

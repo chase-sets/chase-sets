@@ -388,9 +388,9 @@ money moved. Existing rows default the new columns to zero.
   setting is turned on anywhere they run.
 - A refund asked for while the setting was off was refused before anything was reserved or sent to
   the card processor, and that answer is final for that refund ID. Whoever called
-  `POST /account/wallet-fundings/{id}/refunds` meets it: the seller's client today, the Money page
-  later. They ask again with a new refund ID once the setting is on and the funding is credited.
-  No operator action is needed.
+  `POST /account/wallet-fundings/{id}/refunds` meets it: the Money page's Withdraw to card, or
+  another client. They ask again with a new refund ID once the setting is on and the funding is
+  credited; each new Withdraw form does that. No operator action is needed.
 - The Money page, checkout and the label review offer adding funds only where Payments says the
-  account can. Sending added money back to the card from the Money page is still to come, in
-  [#9569 Add funds and withdraw by attempted card refund on the Money page, with the fee shown and reachable from checkout](https://github.com/chase-sets/chase-sets/issues/9569).
+  account can. The Money page also leads to Withdraw to card, which asks for one refund of each
+  card payment that has unspent money.
