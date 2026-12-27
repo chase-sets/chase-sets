@@ -5,7 +5,7 @@
 use corten::prelude::*;
 use platform::callout::{Callout, CalloutApart};
 use platform::{
-    buttons::primary,
+    buttons::{outline, primary},
     heading::{PageTitle, PartTitle},
     ui::badge::BadgeTone,
 };
@@ -73,7 +73,7 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
                             }
                         </dl>
                         if let Some(href) = &screen.href {
-                            <a class={primary()} href={href}>{t.lookup_result_open()}</a>
+                            <a class={outline()} href={href}>{t.lookup_result_open()}</a>
                         }
                     </div>
                 } else {

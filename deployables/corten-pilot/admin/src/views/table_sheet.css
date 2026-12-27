@@ -1,0 +1,69 @@
+/* After the kit's Table, whose cells have no weight; these have none either, so its .numeric and one
+   class of a page's own on a cell still win. The kit draws the line between rows. */
+.table-sheet {
+  min-width: 0;
+  overflow-x: auto;
+}
+.framed {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+/* A dialog and a fold are boxes already. */
+:is(dialog, details) .framed {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.table-sheet table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+:where(.table-sheet) :where(th, td) {
+  padding: var(--space-3) var(--space-4);
+  text-align: start;
+  vertical-align: middle;
+}
+:where(.table-sheet) :where(th) {
+  font-weight: 600;
+}
+:where(.table-sheet) :where(thead) :where(th) {
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+:where(.table-sheet) :where(tr) {
+  border-bottom: 1px solid var(--color-border);
+}
+:where(.table-sheet) :where(tbody > tr:last-child) {
+  border-bottom: 0;
+}
+/* Beside a heading in the same card, the first column starts where the heading does. */
+@media (--md) {
+  :where(.table-sheet:not(.framed)) :where(th, td):where(:first-child) {
+    padding-inline-start: 0;
+  }
+  :where(.table-sheet:not(.framed)) :where(th, td):where(:last-child) {
+    padding-inline-end: 0;
+  }
+  :where(.tight) :where(th, td):where(:not(:first-child)) {
+    padding-inline-start: 0.375rem;
+  }
+  :where(.tight) :where(th, td):where(:not(:last-child)) {
+    padding-inline-end: 0.375rem;
+  }
+}
+:where(.tight) :where(thead) :where(th) {
+  white-space: normal;
+  vertical-align: bottom;
+}
+/* Stacked on a phone, a row is one block of close lines. */
+@media not (--md) {
+  :where(.table-sheet) :where(tbody) :where(th, td) {
+    padding-block: var(--space-1);
+  }
+  :where(.table-sheet:not(.framed)) :where(tbody) :where(th, td) {
+    padding-inline: 0;
+  }
+}

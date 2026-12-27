@@ -136,28 +136,6 @@
   flex-wrap: wrap;
   gap: var(--space-1);
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-background);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th,
-.table td {
-  padding: var(--space-3) var(--space-4);
-  text-align: start;
-  border-bottom: 1px solid var(--color-border);
-  vertical-align: top;
-}
-.table th {
-  font-weight: 600;
-  white-space: nowrap;
-}
 .table td {
   min-inline-size: 8rem;
 }
@@ -170,9 +148,6 @@
 }
 .table [data-tone] {
   white-space: nowrap;
-}
-.table tr:last-child td {
-  border-bottom: 0;
 }
 .nothing {
   display: grid;
@@ -189,18 +164,5 @@
 @media (min-width: 64rem) {
   .filters {
     grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)) auto;
-  }
-}
-
-/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells, and a
-   row header wraps as its cells do. */
-@media not (--md) {
-  .table tbody :is(th, td) {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-    white-space: normal;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
   }
 }

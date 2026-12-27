@@ -112,9 +112,9 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                     <p class={Muted}>{t.home_attention_empty_description()}</p>
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table} aria-label={t.home_attention()}>
+                        <table aria-label={t.home_attention()}>
                             <thead>
                                 <tr>
                                     <th scope="col">{t.home_attention_type()}</th>
@@ -148,7 +148,7 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                         <input type="search" name={f.search} value={&screen.search} placeholder={t.home_search_placeholder()}>
                     </label>
                     <div class={Actions}>
-                        <button type="submit" class={small::primary()}>{t.home_search_action()}</button>
+                        <button type="submit" class={small::outline()}>{t.home_search_action()}</button>
                         if !screen.search.is_empty() {
                             <a class={Open} href={&home}>{t.home_search_clear()}</a>
                         }
@@ -161,9 +161,9 @@ pub fn AccessPage<'a>(t: Acc, screen: &'a access::HomeScreen) -> impl Render {
                         <p class={Muted}>{t.home_accounts_empty_description()}</p>
                     </div>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
-                            <table class={Table} aria-label={t.home_account_search()}>
+                            <table aria-label={t.home_account_search()}>
                                 <thead>
                                     <tr>
                                         <th scope="col">{t.accounts_display_name()}</th>
@@ -263,7 +263,7 @@ fn ListFrame<'a, C: Render>(
                 </select>
             </label>
             <div class={Actions}>
-                <button type="submit" class={small::primary()}>{words.apply}</button>
+                <button type="submit" class={small::outline()}>{words.apply}</button>
                 <a class={Open} href={&clear}>{words.clear}</a>
             </div>
         </form>
@@ -286,9 +286,9 @@ fn ListFrame<'a, C: Render>(
             if shown == 0 {
                 <p class={Muted}>{words.empty}</p>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
-                        <table class={Table} aria-label={words.title}>
+                        <table aria-label={words.title}>
                             <thead>
                                 <tr>
                                     for heading in head {

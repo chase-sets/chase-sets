@@ -4,7 +4,7 @@
 use corten::prelude::*;
 
 use super::{
-    CoveragePart, DetailPage, Empty, Filters, InboxHeader, InboxRow, InboxTone, Pick, Refused, Rows, ScopePage, Toasts, value,
+    CoveragePart, DetailPage, Empty, Filters, InboxHeader, InboxRow, InboxTone, Pick, Refused, ScopePage, Toasts, value,
 };
 use crate::{
     catalog::{
@@ -13,6 +13,7 @@ use crate::{
         scopes,
     },
     text::{Cat, Pilot},
+    views::{SheetRows, TableSheet},
 };
 
 /// The inbox: what is waiting, the product domain filter, and a row per scope.
@@ -54,11 +55,11 @@ pub fn coverage_inbox<'a>(t: Cat, p: Pilot, screen: &'a InboxScreen) -> impl Ren
             if screen.inbox.groups.is_empty() {
                 <Empty title={t.inbox_nothing_pending_title()} description={t.inbox_nothing_pending_description()} />
             } else {
-                <Rows label={title} head={&head}>
+                <SheetRows sheet={TableSheet::FRAMED} label={title} head={&head}>
                     for group in &screen.inbox.groups {
                         <InboxRow t={t} group={group} />
                     }
-                </Rows>
+                </SheetRows>
             }
         </ScopePage>
         <Toasts p={p} notice={None} />

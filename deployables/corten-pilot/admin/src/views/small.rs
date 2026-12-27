@@ -14,6 +14,10 @@ pub const fn outline() -> Button {
     button(ButtonVariant::Outline)
 }
 
+pub const fn ghost() -> Button {
+    button(ButtonVariant::Ghost)
+}
+
 pub const fn destructive() -> Button {
     button(ButtonVariant::Destructive)
 }

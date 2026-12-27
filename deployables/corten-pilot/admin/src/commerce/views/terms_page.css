@@ -94,34 +94,6 @@
   margin: var(--space-1) 0 0;
   overflow-wrap: anywhere;
 }
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-background);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-.table th,
-.table td {
-  padding: var(--space-3) var(--space-4);
-  text-align: start;
-  vertical-align: top;
-  border-bottom: 1px solid var(--color-border);
-}
-.table th {
-  font-weight: 600;
-}
-.table td {
-  min-inline-size: 8rem;
-}
-.table tr:last-child th,
-.table tr:last-child td {
-  border-bottom: 0;
-}
 .timeline {
   display: grid;
   gap: var(--space-3);
@@ -220,13 +192,5 @@
   .drawer {
     padding: var(--space-4);
     border-inline-start: 0;
-  }
-  /* The two sets of terms stay side by side, so their columns are narrower. */
-  .table th,
-  .table td {
-    padding-inline: var(--space-2);
-  }
-  .table td {
-    min-inline-size: 5rem;
   }
 }

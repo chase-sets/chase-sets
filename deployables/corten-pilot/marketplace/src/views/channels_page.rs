@@ -12,7 +12,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    buttons::{outline, primary},
+    buttons::{ghost, outline, primary},
     callout::Callout,
     heading::{PageTitle, PartTitle},
     ui::{
@@ -371,6 +371,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
                         panel={panel}
                         said={&screen.said}
                         manage={screen.manage}
+                        leads={!screen.sync_waits}
                     />
                 }
                 None => {
@@ -497,11 +498,11 @@ fn ExtensionPairingWaiting<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Render
                         data-patch
                         on:connect={js::handOff(target, trying, unfinished, elsewhere, CONNECTOR_EXTENSION_IDS, panel.id.as_str(), signal)}
                     >
-                        <button type="submit" class={primary()}>{p.extension_pairing_check()}</button>
+                        <button type="submit" class={outline()}>{p.extension_pairing_check()}</button>
                     </form>
                 } else {
                     <form class={Inline} method="get" action={&action} data-patch>
-                        <button type="submit" class={primary()}>{p.extension_pairing_check()}</button>
+                        <button type="submit" class={outline()}>{p.extension_pairing_check()}</button>
                     </form>
                 }
                 if panel.offers_pairing() {
@@ -711,7 +712,7 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel,
             <form class={Row} method="post" action={url::ChannelOrdersToCheck { id: &panel.id }} data-patch>
                 <input type="hidden" name={f.order_number} value={&order.order_number}>
                 if in_check {
-                    <button type="submit" class={primary()} name={f.outcome} value="record">{t.ebay_sales_record()}</button>
+                    <button type="submit" class={outline()} name={f.outcome} value="record">{t.ebay_sales_record()}</button>
                 }
                 <button type="submit" class={outline()} name={f.outcome} value="handled">
                     {if in_check { t.ebay_sales_counted() } else { t.ebay_sales_done() }}
@@ -1223,7 +1224,7 @@ fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a Ebay
                             <input type="hidden" name={f.order_id} value={&order.order_id}>
                             <input type="hidden" name={f.line_item_id} value={&order.line_item_id}>
                             if order.reason == "in-check" {
-                                <button type="submit" class={primary()} name={f.outcome} value="record">
+                                <button type="submit" class={outline()} name={f.outcome} value="record">
                                     {t.ebay_sales_record()}
                                 </button>
                             }
@@ -2206,8 +2207,8 @@ fn ShippedMessageForm<'a>(t: ChannelsMsg, screen: &'a PublicationScreen, detail:
                             <p class={Muted}>{t.publication_settings_shipped_message_preview("{trackingLink}")}</p>
                         </div>
                     </Fold>
-                    <button type="submit" class={primary()}>{t.publication_settings_shipped_message_save()}</button>
-                    <button type="submit" name={f.reset} value="default" class={outline()}>
+                    <button type="submit" class={outline()}>{t.publication_settings_shipped_message_save()}</button>
+                    <button type="submit" name={f.reset} value="default" class={ghost()}>
                         {t.publication_settings_shipped_message_reset()}
                     </button>
                 </fieldset>
@@ -2545,7 +2546,7 @@ fn Mapping<'a>(
                         >
                     </label>
                     <div class={Row} role="group" aria-label={p.channels_mapping_options(&item.source_key)}>
-                        <button type="submit" class={primary()} name={f.decision} value="accept">
+                        <button type="submit" class={outline()} name={f.decision} value="accept">
                             {t.publication_mapping_accept()}
                         </button>
                         <button type="submit" class={(outline(), Danger)} name={f.decision} value="reject">
@@ -2634,7 +2635,8 @@ fn sync_step(state: &str) -> usize {
 /// run (listings it could not pause, an unknown outcome), while a sync that is over still holds
 /// listings paused and to show a write's answer, and closed otherwise. Its forms are in the page
 /// either way, so they work without a script. The disclosure starts with the sync's steps in order,
-/// the one the run is on marked, and that step's button is the panel's main one.
+/// the one the run is on marked, and that step's button is the panel's main one. Starting a sync is
+/// the page's main action only where it `leads`: not while automatic sync waits to be started.
 #[component(css = ChannelsPage)]
 fn ManualSync<'a>(
     t: ChannelsMsg,
@@ -2644,6 +2646,7 @@ fn ManualSync<'a>(
     panel: &'a ManualSyncPanel,
     said: &'a ManualSaid,
     manage: bool,
+    leads: bool,
 ) -> impl Render {
     let run = panel.run.as_ref();
     let state = run.map_or("none", |run| run.state.as_str());
@@ -2800,7 +2803,9 @@ fn ManualSync<'a>(
                             if can("compose") {
                                 <form class={Inline} method="post" action={&write}>
                                     <input type="hidden" name={f.intent} value="compose">
-                                    <button type="submit" class={primary()}>{t.manual_sync_action_compose()}</button>
+                                    <button type="submit" class={if leads { primary() } else { outline() }}>
+                                        {t.manual_sync_action_compose()}
+                                    </button>
                                 </form>
                             }
                             if let Some(run) = run {

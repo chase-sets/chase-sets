@@ -164,7 +164,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
                     </select>
                 </label>
                 <div class={Actions}>
-                    <button type="submit" class={primary()}>{t.fb_apply_filters()}</button>
+                    <button type="submit" class={outline()}>{t.fb_apply_filters()}</button>
                     if screen.can_export {
                         <a class={outline()} href={&export}>{t.fb_export()}</a>
                     }
@@ -190,7 +190,7 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
                             </button>
                         </div>
                     }
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::FRAMED}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table} aria-label={t.fb_review_queue()}>
                                 <thead>
@@ -326,7 +326,7 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
                                 <span>{t.fb_operator_note()}</span>
                                 <textarea name={f.body} rows="4" required>{&screen.note}</textarea>
                             </label>
-                            <button type="submit" class={primary()} name={f.intent} value="record-note">
+                            <button type="submit" class={outline()} name={f.intent} value="record-note">
                                 {t.fb_record_note()}
                             </button>
                         </form>

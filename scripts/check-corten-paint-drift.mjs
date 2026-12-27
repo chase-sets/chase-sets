@@ -212,6 +212,46 @@ export function checkLocalBadges(sources) {
   return violations;
 }
 
+const ownTableFiles = new Set([
+  "deployables/corten-pilot/admin/src/views/table_sheet.css",
+  // On a phone each item here is a card with its action beside its name, not a stack of labelled lines.
+  "deployables/corten-pilot/admin/src/operations/views/attention_page.css",
+  "deployables/corten-pilot/admin/src/catalog/views/attention_panel.css",
+]);
+
+/** An admin list's cells, header and lines are TableSheet's, so one table reads like the next. */
+export function checkLocalTables(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!file.startsWith("deployables/corten-pilot/admin/") || ownTableFiles.has(file)) continue;
+    const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+    for (const rule of rules.matchAll(/\bborder-collapse:/g)) {
+      const line = rules.slice(0, rule.index).split("\n").length;
+      violations.push(`${file}:${line}: lay the table on crate::views::TableSheet instead of a page's own rules.`);
+    }
+  }
+  return violations;
+}
+
+const onSheet = /TableSheet[^\n]*\}>\s*<(?:Kit)?Table layout=\{(?:TableLayout::\w+|layout)\}>\s*$/;
+
+/** The kit's table alone has the kit's cells, so an admin list lies on the sheet every other one does. */
+export function checkBareTables(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (!file.startsWith("deployables/corten-pilot/admin/") || file.endsWith("/tests.rs")) continue;
+    if (ownTableFiles.has(file.replace(/\.rs$/, ".css"))) continue;
+    for (const table of source.matchAll(/<table\b/g)) {
+      const before = source.slice(0, table.index);
+      if (onSheet.test(before)) continue;
+      violations.push(
+        `${file}:${before.split("\n").length}: put crate::views::TableSheet and the kit's Table around the table.`,
+      );
+    }
+  }
+  return violations;
+}
+
 /** A choice drawn as a pill is the platform's, so what is chosen looks the same on every page. */
 export function checkLocalChips(sources) {
   const violations = [];
@@ -320,6 +360,49 @@ export function checkQuietOpeners(sources) {
   return violations;
 }
 
+const formTag = new RegExp(String.raw`<form\b(?:[^>{"]|"[^"]*"|${braced(3)})*>`, "g");
+
+/**
+ * Narrowing a list is never what a page is for, so Apply beside its filters is outline. Filled, it
+ * outranks the create or the decision the page leads with. A form without a method is a GET one. The
+ * phone's filter sheet is not one of these: "Show results" is the one thing to do there, so it leads.
+ */
+export function checkFilterSubmits(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (file.endsWith("/tests.rs")) continue;
+    for (const form of source.matchAll(formTag)) {
+      if (/method=(?!"get")/.test(form[0])) continue;
+      const start = form.index + form[0].length;
+      const body = source.slice(start, source.indexOf("</form>", start));
+      for (const button of body.matchAll(openerTag)) {
+        if (button[1] !== "button" || !/\bprimary\(\)|ButtonVariant::Primary/.test(button[0])) continue;
+        const end = button.index + button[0].length;
+        const words = body.slice(end, body.indexOf("</button>", end));
+        if (!/role="search"/.test(form[0]) && !/apply|filter/i.test(words)) continue;
+        const line = source.slice(0, start + button.index).split("\n").length;
+        violations.push(
+          `${file}:${line}: draw a filter form's button as outline; the page's main action is the filled one.`,
+        );
+      }
+    }
+  }
+  return violations;
+}
+
+/** "3 result(s)" asks the reader to finish the grammar. Put the count after a plural, or give the text both forms. */
+export function checkPluralMarks(catalogs) {
+  return Object.entries(catalogs).flatMap(([file, source]) =>
+    source
+      .split("\n")
+      .flatMap((text, index) =>
+        /[a-z]\((?:s|es)\)/.test(text)
+          ? [`${file}:${index + 1}: write "Results: {count}" or both plural forms instead of "result(s)".`]
+          : [],
+      ),
+  );
+}
+
 /** Counts the rules in which a page draws its own button. `.danger` alone also names warnings, so it does not count. */
 export function countLocalButtons(source) {
   const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -424,6 +507,18 @@ async function collectCortenViews(rootDir) {
   );
 }
 
+async function readCatalogs(rootDir) {
+  const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), {
+    extensions: new Set([".json"]),
+  });
+  return Object.fromEntries(
+    files
+      .map((filePath) => normalizeRelative(filePath, rootDir))
+      .filter((file) => /^deployables\/corten-pilot\/(?:admin|marketplace|public)\/locales\//.test(file))
+      .map((file) => [file, readFileSync(path.join(rootDir, file), "utf8")]),
+  );
+}
+
 export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const current = await collectCortenPaintCounts({ rootDir });
   const baseline = loadBaseline(rootDir);
@@ -448,9 +543,13 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
       language: readFileSync(path.join(rootDir, languagePath), "utf8"),
     }),
     ...checkQuietOpeners(views),
+    ...checkFilterSubmits(views),
+    ...checkPluralMarks(await readCatalogs(rootDir)),
     ...checkSharedHoverFill(readAppStyles(rootDir)),
     ...checkTouchHover({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalBadges(styles),
+    ...checkLocalTables(styles),
+    ...checkBareTables(views),
     ...checkLocalChips(styles),
     ...checkChosenFill({ ...styles, ...readAppStyles(rootDir) }),
     ...checkFigureFace({ ...styles, ...readAppStyles(rootDir) }),

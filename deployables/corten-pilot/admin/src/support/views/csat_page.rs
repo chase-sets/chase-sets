@@ -8,7 +8,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    buttons::{outline, primary},
+    buttons::outline,
     callout::{Callout, CalloutApart},
     heading::{PageTitle, PartTitle},
     numeric_value::{MoneyDisplay, StatValue},
@@ -254,7 +254,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                         words={&consent_words}
                     />
                 </div>
-                <button type="submit" class={primary()}>{t.csat_apply()}</button>
+                <button type="submit" class={outline()}>{t.csat_apply()}</button>
             </form>
             if screen.can_export && screen.dashboard.is_some() {
                 let e = ExportForm::FIELDS;
@@ -280,9 +280,9 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 if data.analytics.trend.items.is_empty() {
                     <Empty t={t} />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::FRAMED}>
                         <KitTable layout={TableLayout::Stack}>
-                            <table class={Table} aria-label={t.csat_trend()}>
+                            <table aria-label={t.csat_trend()}>
                                 <thead>
                                     <tr>
                                         <th scope="col">{t.csat_bucket()}</th>
@@ -327,9 +327,9 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 if data.queue.items.is_empty() {
                     <Empty t={t} />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::FRAMED}>
                         <KitTable layout={TableLayout::Stack}>
-                            <table class={Table} aria-label={t.csat_queue()}>
+                            <table aria-label={t.csat_queue()}>
                                 <thead>
                                     <tr>
                                         <th scope="col">{t.csat_invitation()}</th>
@@ -380,7 +380,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                             <a class={outline()} href={chosen.at(Some((cursor, "previous")))}>{t.csat_previous()}</a>
                         }
                         if let Some(cursor) = &data.queue.next_cursor {
-                            <a class={primary()} href={chosen.at(Some((cursor, "next")))}>{t.csat_next()}</a>
+                            <a class={outline()} href={chosen.at(Some((cursor, "next")))}>{t.csat_next()}</a>
                         }
                     </nav>
                 }
@@ -414,9 +414,9 @@ fn Empty(t: Sup) -> impl Render {
 #[component(css = CsatPage)]
 fn Distribution<'a>(t: Sup, slice: &'a Slice) -> impl Render {
     html! {
-        <div class={Scroll}>
+        <div class={crate::views::TableSheet::FRAMED}>
             <KitTable layout={TableLayout::Stack}>
-                <table class={Table} aria-label={t.csat_distribution()}>
+                <table aria-label={t.csat_distribution()}>
                     <thead>
                         <tr>
                             <th scope="col">{t.csat_rating()}</th>

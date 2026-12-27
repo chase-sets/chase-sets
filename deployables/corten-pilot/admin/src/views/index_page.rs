@@ -3,11 +3,12 @@
 //! page lists two or more, or none.
 //!
 //! The home is at `/`, which no area can be (an area's prefix starts every path under it), so its
-//! stylesheet is the app's, on every page, as Corten's styles guide says of a home page. It is its
-//! own few rules rather than the kit's Card and Button, which would add about 1.8 KB brotli to
-//! every page (measured, brotli 11) for the areas that already link them.
+//! stylesheet is the app's, on every page, as Corten's styles guide says of a home page. Its cards
+//! are its own few rules rather than the kit's Card, which only some areas link. No section leads
+//! the others, so every Open is an outline button.
 use corten::prelude::*;
 use platform::{
+    buttons::outline,
     heading::{PageTitle, PartTitle},
     section::PageHeader,
 };
@@ -44,7 +45,7 @@ pub fn IndexPage<'a>(t: SiteMsg, sections: &'a [HomeSection]) -> impl Render {
                 for section in sections {
                     <li class={Card}>
                         <h2 id={&section.id} class={PartTitle {}}>{section.label}</h2>
-                        <a class={Open} href={&section.href} aria-describedby={&section.id}>{t.index_open()}</a>
+                        <a class={outline()} href={&section.href} aria-describedby={&section.id}>{t.index_open()}</a>
                     </li>
                 }
             </ul>

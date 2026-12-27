@@ -221,7 +221,7 @@
   "gs.projections": "Projections",
   "gs.provider_operation": "Provider operation",
   "gs.public_listing": "Public listing",
-  "gs.readiness": "{count} row(s) need attention",
+  "gs.readiness": "Rows that need attention: {count}",
   "gs.eligibility_headline": "{eligible} of {total} rows eligible; {excluded} excluded",
   "gs.untitled_listing": "Untitled listing {listingId}",
   "gs.copy_identifier": "Copy {label}",

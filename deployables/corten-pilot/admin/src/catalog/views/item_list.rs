@@ -279,7 +279,7 @@ fn ItemChanges<'a>(t: Cat, query: &'a url::ItemQuery, pending: Pending) -> impl 
                         for (name, value) in &kept {
                             <input type="hidden" name={*name} value={value.as_str()}>
                         }
-                        <button type="submit" class={small::primary()}>{t.realtime_reload()}</button>
+                        <button type="submit" class={small::outline()}>{t.realtime_reload()}</button>
                     </form>
                 </div>
             }

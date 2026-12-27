@@ -6,7 +6,7 @@
 //! is its own form, so none needs a script; the remedy lifecycle, Other actions and the full case
 //! context are `<details>`.
 use platform::{
-    buttons::{destructive, outline, primary},
+    buttons::{destructive, ghost, outline, primary},
     callout::{Callout, CalloutApart},
     heading::{LeadTitle, PageTitle, PartTitle, SubTitle},
     theme::gap_1,
@@ -311,8 +311,8 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                     </select>
                 </label>
                 <div class={Actions}>
-                    <button type="submit" class={primary()}>{t.ops_apply_filters()}</button>
-                    <a class={outline()} href={url::Requests::default()}>{t.ops_clear_filters()}</a>
+                    <button type="submit" class={outline()}>{t.ops_apply_filters()}</button>
+                    <a class={ghost()} href={url::Requests::default()}>{t.ops_clear_filters()}</a>
                 </div>
             </form>
             if !chips.is_empty() {
@@ -327,7 +327,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                     {t.ops_queue_count(crate::text::sup::OpsQueueCount { count: screen.queue.count, total: screen.queue.total })}
                 </p>
                 <form method="post" action={&here}>
-                    <button type="submit" class={primary()} disabled={screen.unavailable}>{t.ops_escalate_overdue()}</button>
+                    <button type="submit" class={outline()} disabled={screen.unavailable}>{t.ops_escalate_overdue()}</button>
                 </form>
             </div>
             if screen.queue.items.is_empty() {
@@ -340,7 +340,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                     }
                 </div>
             } else {
-                <div class={Scroll}>
+                <div class={crate::views::TableSheet::FRAMED}>
                     <KitTable layout={TableLayout::Stack}>
                         <table class={Table} aria-label={t.ops_queue_title()}>
                             <thead>
@@ -933,7 +933,7 @@ fn Workflow<'a>(
             </section>
         }
         if !workflow.audit_trail.is_empty() {
-            <div class={Scroll}>
+            <div class={crate::views::TableSheet::FRAMED}>
                 <KitTable layout={TableLayout::Stack}>
                     <table class={Table} aria-label={t.ops_audit_trail()}>
                         <thead>
@@ -1014,7 +1014,7 @@ fn EffectEntry<'a>(
                         <span>{t.ops_remedy_rationale()}</span>
                         <textarea name={f.rationale} rows="2" required></textarea>
                     </label>
-                    <button type="submit" class={primary()} name={f.intent} value="retry-remedy-effect" disabled={!retry.allowed}>
+                    <button type="submit" class={outline()} name={f.intent} value="retry-remedy-effect" disabled={!retry.allowed}>
                         {t.ops_remedy_retry_submit()}
                     </button>
                 </form>
@@ -1057,7 +1057,7 @@ fn EffectEntry<'a>(
                     </label>
                     <button
                         type="submit"
-                        class={primary()}
+                        class={outline()}
                         name={f.intent}
                         value="release-remedy-refund"
                         disabled={!release.allowed}

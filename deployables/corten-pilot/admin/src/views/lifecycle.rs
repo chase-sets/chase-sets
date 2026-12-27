@@ -1,6 +1,6 @@
 use corten::prelude::*;
 use platform::{
-    buttons::{destructive, outline, primary},
+    buttons::{destructive, outline},
     heading::PartTitle,
     ui::button::{Button, ButtonSize, ButtonVariant},
 };
@@ -70,7 +70,7 @@ pub fn ActivateForm<'a>(t: Msg, id: &'a str, enabled: bool, form: &'a Draft<Acti
                 required
                 errors={&e}
             />
-            <button type="button" class={primary()} command="show-modal" commandfor={ActivateDialogId} disabled={!enabled}>
+            <button type="button" class={outline()} command="show-modal" commandfor={ActivateDialogId} disabled={!enabled}>
                 {t.detail_activate()}
             </button>
             <dialog class={Confirm} id={ActivateDialogId} role="alertdialog" aria-label={&title}>
