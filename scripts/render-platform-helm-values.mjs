@@ -625,6 +625,13 @@ const doksStagingWorkerResources = {
   limits: { cpu: "1", memory: "2Gi" },
 };
 const doksStagingWorkerNodeSelector = { "chase-sets.com/pool": "runtime-xl" };
+// KEDA can ask for the second worker while a release replaces the first. The node has no room for a third, so the old
+// worker must leave once one new worker is ready; by default it waited for both, and the release waited for KEDA to
+// scale down again. Half of one worker rounds down to none, so a single worker is still replaced without a gap.
+const doksStagingWorkerStrategy = {
+  type: "RollingUpdate",
+  rollingUpdate: { maxSurge: 1, maxUnavailable: "50%" },
+};
 
 export function platformHelmFullname(options = {}) {
   const fullnameOverride = options.fullnameOverride ?? "";
@@ -900,6 +907,7 @@ export function buildPlatformHelmStagingValues(options = {}) {
         autoscaling: doksStagingWorkerScalerAutoscaling,
         resources: doksStagingWorkerResources,
         nodeSelector: doksStagingWorkerNodeSelector,
+        strategy: doksStagingWorkerStrategy,
         terminationGracePeriodSeconds: doksWorkerTerminationGracePeriodSeconds,
         // Helm replaces lists, so the overlay carries the whole worker env with the scaler value.
         env: stagingApiValues.components["platform-worker"].env,

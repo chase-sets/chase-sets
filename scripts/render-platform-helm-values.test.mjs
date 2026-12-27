@@ -747,6 +747,12 @@ describe("render platform Helm values", () => {
       limits: { cpu: "1", memory: "2Gi" },
     });
     expect(stagingValues.components["platform-worker"].nodeSelector).toEqual({ "chase-sets.com/pool": "runtime-xl" });
+    // The node holds two workers, so a release that KEDA scales to two must drop the old one after one new one is ready.
+    // Kubernetes rounds the percentage down: one of two may be missing, and none of one.
+    expect(stagingValues.components["platform-worker"].strategy).toEqual({
+      type: "RollingUpdate",
+      rollingUpdate: { maxSurge: 1, maxUnavailable: "50%" },
+    });
     expect(baselineValues.components["platform-worker"]).not.toHaveProperty("nodeSelector");
     expect(stagingAutoscaling.pollingInterval).toBe(15);
     expect(stagingAutoscaling.cooldownPeriod).toBe(300);
