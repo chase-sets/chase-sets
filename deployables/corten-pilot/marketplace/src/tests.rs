@@ -774,8 +774,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "seller_unverified" => Json(json!({ "actor": {
                 "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "owner",
                 "permissions": ["accounts.view", "offers.view", "listings.view", "pricing.view", "orders.view"],
-                "withheldPermissions": ["offers.manage", "listings.manage", "pricing.manage", "orders.manage"]
-                    .map(|permission| json!({ "permission": permission, "reason": "email_verification_required" })),
+                "withheldPermissions": (["offers.manage", "listings.manage", "pricing.manage", "orders.manage"]
+                    .map(|permission| json!({ "permission": permission, "reason": "email_verification_required" }))),
             } }))
             .into_response(),
             // An owner whose orders.manage Auth withholds until its email is verified, and an agent

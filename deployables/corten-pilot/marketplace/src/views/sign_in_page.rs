@@ -195,15 +195,14 @@ pub fn SignInPage<'a>(p: Pilot, screen: &'a SignInScreen) -> impl Render {
 pub fn VerifyEmailPage<'a>(p: Pilot, screen: &'a SignInScreen, verifying: &'a Verifying) -> impl Render {
     let email = &verifying.email;
     let sent = screen.notice == Some(Notice::MagicLinkSent);
-    let from = verifying.return_to.as_str();
-    let desk = url::Desk.href();
+    let from = || verifying.return_to.clone();
     let (title, back, home) = match verifying.purpose {
-        Purpose::CancelPurchase => (p.sign_in_context_cancel(), p.sign_in_verify_back_purchase(), from),
-        Purpose::PayPurchase => (p.sign_in_context_pay(), p.sign_in_verify_back_purchase(), from),
-        Purpose::PayCheckout => (p.sign_in_context_checkout(), p.sign_in_verify_back_checkout(), from),
-        Purpose::Sell if from.starts_with("/items/") => (p.sign_in_context_sell(), p.sign_in_verify_back_item(), from),
+        Purpose::CancelPurchase => (p.sign_in_context_cancel(), p.sign_in_verify_back_purchase(), from()),
+        Purpose::PayPurchase => (p.sign_in_context_pay(), p.sign_in_verify_back_purchase(), from()),
+        Purpose::PayCheckout => (p.sign_in_context_checkout(), p.sign_in_verify_back_checkout(), from()),
+        Purpose::Sell if from().starts_with("/items/") => (p.sign_in_context_sell(), p.sign_in_verify_back_item(), from()),
         // A selling page would only send them here again.
-        Purpose::Sell => (p.sign_in_context_sell(), p.sign_in_verify_back_desk(), desk.as_str()),
+        Purpose::Sell => (p.sign_in_context_sell(), p.sign_in_verify_back_desk(), url::Desk.href()),
     };
     html! {
         <div class={Page}>
@@ -233,7 +232,7 @@ pub fn VerifyEmailPage<'a>(p: Pilot, screen: &'a SignInScreen, verifying: &'a Ve
                     send={p.sign_in_verify_send()}
                 />
             </section>
-            <p class={Foot}><a class={More} href={home}>{back}</a></p>
+            <p class={Foot}><a class={More} href={&home}>{back}</a></p>
         </div>
     }
 }
