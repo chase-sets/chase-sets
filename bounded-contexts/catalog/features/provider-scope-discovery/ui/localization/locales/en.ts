@@ -38,7 +38,7 @@ export const catalogProviderScopeDiscoveryEnglishTranslations = {
   "catalog.features.providerScopeDiscovery.api.route.create.provider.stopped":
     "Requests to TCGdex are stopped, so this set's date and code could not be read. Nothing was changed.",
   "catalog.features.providerScopeDiscovery.api.route.create.provider.unavailable":
-    "TCGdex did not answer for this set. Nothing was changed. Try again in a moment.",
+    "TCGdex gave no usable answer for this set. Nothing was changed. Try again later.",
   "catalog.features.providerScopeDiscovery.ui.schedulePanel.title": "Scheduled source-option refresh",
   "catalog.features.providerScopeDiscovery.ui.schedulePanel.description":
     "Free providers refresh their scope options on a schedule so new sets reach the scope registry without a manual pull. Credit-metered providers stay manual-only by config.",

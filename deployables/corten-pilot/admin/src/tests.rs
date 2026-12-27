@@ -6231,7 +6231,7 @@ async fn creating_the_chosen_sets_says_what_became_of_each_and_offers_their_sync
         sent,
         json!({ "proposals": [{ "proposalId": "prp_known" }, { "proposalId": "prp_blank", "officialSetCode": "MB1" }] })
     );
-    assert!(html.contains("2 sets are in the Catalog.") && html.contains("4 sets were not created."), "{html}");
+    assert!(html.contains("2 sets are in the Catalog.") && html.contains("4 sets were not created or not finished."), "{html}");
     assert!(html.contains(r#"href="/catalog/scopes/scp_tsp""#) && html.contains("2 provider sources accepted"), "{html}");
     assert!(html.contains("another set already uses this source.") && html.contains("Time Spiral Timeshifted"), "{html}");
     assert!(html.contains(r#"href="/catalog/scope-coverage/scp_tsp""#), "where to review it: {html}");

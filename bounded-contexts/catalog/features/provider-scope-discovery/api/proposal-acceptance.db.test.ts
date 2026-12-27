@@ -1135,6 +1135,24 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
       expect(harness.tcgdex.asked).toEqual([]);
     });
 
+    it("keeps the code a proposal has when TCGdex names another one", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("pokemon");
+      harness.tcgdex.sets = { PMCG1: { seriesId: "PMCG", officialSetCode: "OTHER", releaseDate: "1996-10-20" } };
+      const { proposalId } = await proposeJapaneseExpansion({ id: "PMCG1", name: "Expansion Pack" });
+
+      const answer = await harness.createMany([{ proposalId }]);
+
+      expect(answer.body.items).toEqual([expect.objectContaining({ outcome: "created", name: "Expansion Pack" })]);
+      const created = await streamEvents(
+        `catalog.reference-record-${acceptedReferenceRecordIdForProposal(proposalId)}`,
+      );
+      expect(created[0]!.payload.attributes).toMatchObject({
+        "official-set-code": "PMCG1",
+        "release-date": "1996-10-20",
+      });
+    });
+
     it("lists proposals by name, a page at a time, that hold every word searched for", async () => {
       const harness = await buildHarness();
       await harness.authorProductLine("yugioh");
