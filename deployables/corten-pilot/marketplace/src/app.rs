@@ -207,6 +207,15 @@ pub fn marketplace_origin() -> &'static str {
     &ORIGIN
 }
 
+/// The public site's origin (`PUBLIC_WEB_ORIGIN`): the policies, help articles and contact page this
+/// app links to and does not serve.
+pub fn public_origin() -> &'static str {
+    static ORIGIN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        std::env::var("PUBLIC_WEB_ORIGIN").unwrap_or_else(|_| "http://localhost:7754".into()).trim_end_matches('/').into()
+    });
+    &ORIGIN
+}
+
 pub type Shared = Arc<Config>;
 
 /// Every URL the pilot serves, by area. Each area's routes module names each route's handler and

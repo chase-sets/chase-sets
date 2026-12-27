@@ -16,7 +16,7 @@ use platform::{
     heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
 };
 
-use super::{Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
+use super::{Fold, on_public, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
 use crate::{
     api::{SupplyItem, TermsPreview},
     app::url,
@@ -140,10 +140,10 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &
             <div class={Guidance}>
                 <p class={Muted}>{t.guidance_description()}</p>
                 <p class={Links}>
-                    <a href={&on_marketplace("/help/buying/community-guidelines-and-enforcement")}>
+                    <a href={&on_public("/help/buying/community-guidelines-and-enforcement")}>
                         {t.guidance_community_guidelines()}
                     </a>
-                    <a href={&on_marketplace("/contact")}>{t.guidance_contact_support()}</a>
+                    <a href={&on_public("/contact")}>{t.guidance_contact_support()}</a>
                 </p>
             </div>
             // What the price pays is read before the buttons that create the listing, not under them.

@@ -770,8 +770,19 @@ pub fn top_nav(viewer: Option<&Viewer>) -> Vec<nav::Shown<'static>> {
 }
 
 /// The phone's bottom bar (`limit: 5`): the five visible entries with the highest packing priority.
+/// A page there is no room for leads the Account menu instead (a seller's Purchases), since the bar
+/// is a phone's only navigation.
 pub fn bottom_nav(viewer: Option<&Viewer>) -> Vec<nav::Shown<'static>> {
-    nav::packed(BOTTOM.iter(), viewer, &UNREAD, 5)
+    let mut bar = nav::packed(BOTTOM.iter(), viewer, &UNREAD, 5);
+    let left_out: Vec<_> = nav::shown(BOTTOM.iter(), viewer, &UNREAD)
+        .into_iter()
+        .map(|(item, _)| item)
+        .filter(|item| item.href.is_some() && !bar.iter().any(|(kept, _)| kept.key == item.key))
+        .collect();
+    if let Some((_, menu)) = bar.iter_mut().find(|(item, _)| item.key == "account-menu") {
+        menu.splice(0..0, left_out);
+    }
+    bar
 }
 
 /// The account menu's entries with an address (`resolveMarketplaceAccountMenuItems`); none for a

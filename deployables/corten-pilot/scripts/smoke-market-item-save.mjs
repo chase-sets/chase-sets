@@ -3,20 +3,19 @@
 //   lands on registration with the claim in its return address.
 // - As the auth seed's collector, without JavaScript: Add to List opens the dialog the page drew
 //   (command="show-modal"), with the recent lists and a new list; Add Product adds the product and
-//   the page says where it went, with the list in marketplace's collection.
+//   the page says where it went.
 // - With JavaScript: a new list without a title comes back refused with the dialog open, and its
 //   script makes it modal; Escape closes it and focus returns to Add to List.
 // - At 390 px the dialog is a sheet at the bottom, and nothing scrolls sideways.
 // It writes a guest intent (which expires on its own) and adds the product to the collector's list
 // "Corten pilot smoke", made on the first run and reused after (Collections has no archive route).
-// Usage: node scripts/smoke-market-item-save.mjs [pilot-url] [collector-state] [marketplace-url] [api-url] [slug]
+// Usage: node scripts/smoke-market-item-save.mjs [pilot-url] [collector-state] [api-url] [slug]
 import { readFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 
 const [
   base = "http://localhost:7793",
   collectorState = "../../artifacts/corten-pilot/collector-state.json",
-  web = "http://localhost:7753",
   api = "http://localhost:7762",
   slug = "charizard-base-set-4-102-holo-rare-seed-charizard-base-set-xsr3yp",
 ] = process.argv.slice(2);
@@ -132,12 +131,7 @@ try {
       ? "already on the List, so its Tracked Quantity increased by 2"
       : "added with a Tracked Quantity of 2";
     check((await banner.innerText()).includes(line), `(${line})`);
-    const view = banner.getByRole("link", { name: "View in My Collection" });
-    const href = new URL(await view.getAttribute("href"));
-    check(
-      href.origin === web && href.searchParams.get("list") === at.searchParams.get("saved_list"),
-      "View in My Collection opens the list on marketplace",
-    );
+    check((await banner.getByRole("link").count()) === 0, "with no link, since no page shows the list yet");
     const after = await eventually(
       recent,
       (lists) => (lists.find((l) => l.title === TITLE)?.trackedUnitCount ?? 0) >= (existing?.trackedUnitCount ?? 0) + 2,

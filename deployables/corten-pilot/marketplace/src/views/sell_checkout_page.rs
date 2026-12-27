@@ -37,7 +37,7 @@ use crate::{
     sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Recovery, Screen, Values},
     sell_list::support_reference,
     text::{Pilot, SellCheckoutMsg, SellListMsg},
-    views::{on_marketplace, product_options::options_text},
+    views::{on_public, product_options::options_text},
 };
 
 /// The page's one form.
@@ -360,9 +360,9 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                     </section>
                     <section class={Policies} aria-label={t.policy_label()}>
                         <p class={Row}>
-                            <a href={on_marketplace("/terms")}>{t.policy_terms()}</a>
-                            <a href={on_marketplace("/privacy")}>{t.policy_privacy()}</a>
-                            <a href={on_marketplace("/refunds-and-returns")}>{t.policy_refunds()}</a>
+                            <a href={on_public("/terms")}>{t.policy_terms()}</a>
+                            <a href={on_public("/privacy")}>{t.policy_privacy()}</a>
+                            <a href={on_public("/refunds-and-returns")}>{t.policy_refunds()}</a>
                         </p>
                         <p class={Hint}>{t.policy_description()}</p>
                         if !screen.account {
