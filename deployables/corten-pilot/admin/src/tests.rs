@@ -3153,6 +3153,9 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
             active["status"] = json!("active");
             Json(active).into_response()
         }
+        (Method::PUT, "/blueprints/bpr_active/dimensions") if !body.contains("chc_a") => {
+            refusal(StatusCode::BAD_REQUEST, "validation_failed", "An active blueprint can only allow more options.")
+        }
         (Method::DELETE, "/blueprints/bpr_seed/components/cmp_gone") => {
             refusal(StatusCode::CONFLICT, "invalid_transition", "The component is not attached to this blueprint.")
         }
@@ -4063,6 +4066,14 @@ async fn a_blueprint_in_use_only_offers_its_dimension_rules() {
     assert_eq!((sent.len(), sent[0].path.as_str()), (1, "/api/catalog/blueprints/bpr_active/dimensions"));
     let sent: Value = serde_json::from_str(&sent[0].body).unwrap();
     assert_eq!(sent["dimensionRules"][0]["allowedOptionIds"], json!(["chc_a", "chc_new"]));
+    // What the API refuses stays in the open dialog, with JavaScript and without.
+    for patch in [true, false] {
+        let swap = "dimension_id=dim_seed&required=0&allowed_option_ids=chc_new";
+        let (status, _, html) = pilot.send(post(&format!("{at}/dimension-rules"), swap, patch)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(html.contains("An active blueprint can only allow more options."), "{html}");
+        assert!(html.contains(r#"value="chc_new""#), "{html}");
+    }
 }
 
 #[tokio::test]
