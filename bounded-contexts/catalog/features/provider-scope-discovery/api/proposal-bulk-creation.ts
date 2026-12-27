@@ -26,7 +26,7 @@ import { readProposalSetFacts, type TcgdexSetFactsReader } from "./proposal-set-
 export type ScopeCreationPorts = CanonicalScopeRecordProposalAcceptancePorts &
   Readonly<{ readTcgdexSetFacts: TcgdexSetFactsReader }>;
 
-export const SCOPE_CREATION_BATCH_LIMIT = 50;
+export const MAX_SCOPES_PER_CREATION = 50;
 /** No further set starts after this, so the answer arrives before a proxy gives up on the request. */
 const SCOPE_CREATION_DEADLINE_MS = 25_000;
 /** No further provider read starts after this, so the sets already read are still created. */
@@ -140,15 +140,22 @@ export async function createScopesFromProposals(
         releaseDate: item.releaseDate ?? (proposal?.releaseDate ? null : (setFacts?.releaseDate ?? null)),
       };
       try {
-        outcomes.push({ ...identity, ...(await createOneAgainOnConflict(deps, ports, input, filled, knownScopes)) });
+        outcomes.push({
+          ...identity,
+          ...(await createOneAgainOnConflict(deps, ports, input, filled, { knownScopes, lease })),
+        });
       } catch (error) {
+        stopped = true;
+        if (error instanceof RowLeaseLostError) {
+          outcomes.push({ ...identity, outcome: "not-started" });
+          continue;
+        }
         console.warn("[catalog] A Scope Record could not be created from its proposal", {
           proposalId: item.proposalId,
           error,
         });
-        outcomes.push({ ...identity, outcome: "failed" });
         // Its Reference Record may exist without the proposal saying so, and the next check would miss its key.
-        stopped = true;
+        outcomes.push({ ...identity, outcome: "failed" });
       }
     }
     return outcomes;
@@ -184,7 +191,7 @@ async function createOne(
   ports: CanonicalScopeRecordProposalAcceptancePorts,
   input: CreationInput,
   item: ScopeCreationItem,
-  knownScopes: Map<string, UnprojectedScope | null>,
+  batch: Readonly<{ knownScopes: Map<string, UnprojectedScope | null>; lease: RowLease }>,
 ): Promise<OutcomeOf<ScopeCreationOutcome>> {
   const result = await acceptCanonicalScopeRecordProposal(deps, ports, {
     proposalId: item.proposalId,
@@ -196,7 +203,8 @@ async function createOne(
     },
     actor: input.actor,
     context: input.context,
-    knownScopes,
+    knownScopes: batch.knownScopes,
+    confirmCreationLease: batch.lease.confirm,
   });
   if (!result.ok) {
     return { outcome: "refused", refusal: { code: result.refusal.code, details: result.refusal.details } };

@@ -925,6 +925,70 @@ describeDb("canonical Scope Record proposal acceptance db", () => {
       expect(await events()).toBe(before);
     });
 
+    it("sees the key of a set of another game that an earlier request created and no read model shows yet", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("yugioh");
+      await harness.authorProductLine("magic");
+      const propose = (productDomain: "yugioh" | "magic", name: string) =>
+        proposeCanonicalScopeRecord(pool, {
+          productDomain,
+          scopeKind: "set",
+          name,
+          officialSetCode: "MRD",
+          releaseDate: "2002-06-26",
+          languageEditions: ["en"],
+          parentExternalIds: [],
+          evidence: {},
+        });
+      await propose("yugioh", "Metal Raiders");
+      await propose("magic", "Mirrodin");
+      const proposals = await harness.listProposals();
+      const keys: unknown[] = [];
+
+      for (const name of ["Metal Raiders", "Mirrodin"]) {
+        const { proposalId } = proposals.find((proposal) => proposal.name === name)!;
+        expect((await harness.createMany([{ proposalId }])).body.counts).toMatchObject({ created: 1 });
+        const [created] = await streamEvents(
+          `catalog.reference-record-${acceptedReferenceRecordIdForProposal(proposalId)}`,
+        );
+        keys.push(created!.payload.key);
+      }
+
+      expect(keys).toEqual(["mrd-en", "magic-mrd-en"]);
+      await harness.drain();
+      expect(await activeScopeRecords("magic", "set")).toHaveLength(1);
+    });
+
+    it("creates nothing more once another request holds the lease", async () => {
+      const harness = await buildHarness();
+      await harness.authorProductLine("yugioh");
+      await harness.refreshYgoprodeck([await ygoprodeckSet(), METAL_RAIDERS]);
+      const items = (await harness.listProposals()).map(({ proposalId }) => ({
+        proposalId,
+        officialSetCode: null,
+        releaseDate: null,
+      }));
+      const eventsBefore = await referenceRecordEvents();
+
+      const answer = await createScopesFromProposals(
+        { db: pool, eventStore: createPostgresEventStore({ pool }) },
+        {
+          referenceRecordCommandHandler: async (command) => {
+            const result = await harness.services.referenceData.referenceRecordCommandHandler(command);
+            if (command.command.type === "PublishReferenceRecord") {
+              await pool.query("UPDATE catalog_sync_fanout_leases SET holder_id = 'another-request'");
+            }
+            return result;
+          },
+          providerScopeMappingCommandHandler: harness.services.providerScopeMappings.commandHandler,
+        },
+        { items, actor: "user:test", context: TEST_CONTEXT },
+      );
+
+      expect(answer.map((item) => item.outcome)).toEqual(["created", "not-started"]);
+      expect(await referenceRecordEvents()).toHaveLength(eventsBefore.length + 2);
+    });
+
     it("stops after an unexpected failure, and sending the same proposals again finishes them", async () => {
       const harness = await buildHarness();
       await harness.authorProductLine("yugioh");

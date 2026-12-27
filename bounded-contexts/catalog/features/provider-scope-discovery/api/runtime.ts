@@ -1,7 +1,7 @@
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
+import { RowLeaseLostError, RowLeaseWaitTimeoutError } from "@chase-sets/event-core-postgres/row-lease";
 import type { TcgplayerSetNameObservationRecorder } from "../../operator-session/api/set-name-observations";
 import { tcgplayerExtensionSealedProductUnitKeys } from "../../source-observations/api/providers/tcgplayer/adapter";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -190,7 +190,7 @@ export function createProviderScopeDiscoveryRuntime(
     try {
       return await work();
     } catch (error) {
-      if (error instanceof RowLeaseWaitTimeoutError) return scopeCreationBusy;
+      if (error instanceof RowLeaseWaitTimeoutError || error instanceof RowLeaseLostError) return scopeCreationBusy;
       throw error;
     }
   }
@@ -570,7 +570,12 @@ export function createProviderScopeDiscoveryRuntime(
     acceptCanonicalScopeRecordProposal: (input) =>
       input.request.mode === "create"
         ? answerWhenBusy(() =>
-            withScopeCreationLease(db, () => acceptCanonicalScopeRecordProposal(deps, acceptancePorts, input)),
+            withScopeCreationLease(db, (lease) =>
+              acceptCanonicalScopeRecordProposal(deps, acceptancePorts, {
+                ...input,
+                confirmCreationLease: lease.confirm,
+              }),
+            ),
           )
         : acceptCanonicalScopeRecordProposal(deps, acceptancePorts, input),
     createScopesFromProposals: (input) =>
