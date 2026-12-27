@@ -6077,6 +6077,12 @@ async fn the_shell_has_the_account_menu_the_bottom_bar_and_a_visitors_cart_hidde
     assert!(after.contains(r#"<nav class="market-nav__phone motion__controls""#), "the phone's bar after <main>: {after}");
     assert!(shell.contains(r#"data-badge="checkout.cart-count""#), "the cart's badge: {shell}");
     assert!(!shell.contains("data-hide-empty"), "a member's cart entry is always shown: {shell}");
+    // The shell outlives the page, so header_search.js closes each of its menus by this mark.
+    assert!(shell.contains("<details"), "the shell has menus: {shell}");
+    assert!(
+        shell.split("<details").skip(1).all(|menu| menu.split('>').next().unwrap().contains("data-shell-menu")),
+        "every menu can be closed: {shell}"
+    );
     // Every entry is a page the pilot serves, so every one stays on the pilot.
     assert!(!shell.contains(r#"href="http://localhost:7753/account"#), "no entry leaves for marketplace: {shell}");
     let (_, _, html) = pilot.send(get("/account/sales/shipments", Some("shipper"))).await;
