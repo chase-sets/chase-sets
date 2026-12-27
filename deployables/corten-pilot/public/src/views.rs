@@ -260,7 +260,7 @@ pub async fn error_page(failure: Failure, req: Req) -> HtmlResult {
     req.page(html! {
         <Layout req={&req} title={head_title} head="">
             <RecoveryState title={title} text={text} brand={None} retry={retry}>
-                <a class={home} href="/">{t.root_go_home()}</a>
+                <a class={home} href={url::files::Home}>{t.root_go_home()}</a>
             </RecoveryState>
             if let Some(detail) = &detail {
                 <pre>{detail}</pre>

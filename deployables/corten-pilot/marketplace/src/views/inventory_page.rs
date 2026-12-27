@@ -25,7 +25,6 @@ use platform::{
     },
 };
 
-use super::EmptyState;
 use super::{WriteForm, listing_new_page::handlers as picker, product_options::options};
 use crate::{
     api::{InventoryItem, StockReviewStatus, UnlistedStock, segment},

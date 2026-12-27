@@ -17,7 +17,7 @@
 use corten::{i18n::Currency, prelude::*};
 
 use super::{
-    EmptyState, Fold,
+    Fold,
     inventory_page::{Picker, language},
     listing_new_page::handlers as picker,
     product_options::options_text,

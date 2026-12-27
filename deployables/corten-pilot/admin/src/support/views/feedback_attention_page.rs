@@ -116,7 +116,7 @@ pub fn FeedbackAttentionPage<'a>(t: Sup, screen: &'a AttentionScreen) -> impl Re
                 </p>
             }
             if screen.items.is_empty() {
-                <EmptyState title={empty}>
+                <EmptyState title={&empty}>
                     <p>{t.cfa_description()}</p>
                 </EmptyState>
             } else {

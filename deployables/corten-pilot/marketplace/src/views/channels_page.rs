@@ -23,7 +23,7 @@ use platform::{
     },
 };
 
-use super::{EmptyState, Fold};
+use super::Fold;
 use crate::{
     api::{
         AutomaticSales, ChannelConnection, ChannelPublication, ChannelPublicationSummary, EbaySetupList, IngestReceipt,
