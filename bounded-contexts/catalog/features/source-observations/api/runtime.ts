@@ -45,6 +45,8 @@ import { createYgoprodeckProviderAdapter } from "./provider-adapters/ygoprodeck"
 import { createYgojsonProviderAdapter } from "./provider-adapters/ygojson";
 import { createScrydexOnePieceProviderAdapter } from "./provider-adapters/scrydex-one-piece";
 import { createPgCatalogProviderOptionQueryCacheStore } from "./providers/provider-option-query-cache";
+import { runProviderSendRequest } from "./providers/provider-send-admission";
+import { fetchTcgdexSetFacts } from "./providers/tcgdex-client";
 import { normalizeCatalogControlPlaneTelemetryEvent } from "./governance/catalog-integration-observability";
 import { staticCatalogProviderIntegrationProfileVersions } from "./source-observation-runtime-contracts";
 import type {
@@ -604,6 +606,20 @@ export function createSourceObservationRuntime(
       listTcgdexExpansions: ({ languageCode, seriesId }) => {
         assertTcgdexOptionListAllowed(rolloutControlPolicy);
         return listTcgdexExpansionsThroughAdapter(providerAdapterRegistry, { languageCode, seriesId });
+      },
+      readTcgdexSetFacts: async ({ languageCode, setId }) => {
+        assertTcgdexOptionListAllowed(rolloutControlPolicy);
+        const profile = await requireCatalogImportProfileVersion(profileVersions, "tcgdex");
+        return runProviderSendRequest(
+          {
+            provider: "tcgdex",
+            category: "discovery",
+            unitKey: TCGDEX_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+            language: languageCode,
+            coordinate: setId,
+          },
+          () => fetchTcgdexSetFacts({ profile, languageCode, setId }),
+        );
       },
       queryIntegrationOptions: (input) =>
         queryProviderIntegrationOptions(

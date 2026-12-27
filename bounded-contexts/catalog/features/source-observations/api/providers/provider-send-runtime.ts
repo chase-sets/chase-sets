@@ -38,6 +38,7 @@ export function bindCatalogProviderServices(
     listTcgdexLanguages: bind(services.listTcgdexLanguages),
     listTcgdexSeries: bind(services.listTcgdexSeries),
     listTcgdexExpansions: bind(services.listTcgdexExpansions),
+    readTcgdexSetFacts: bind(services.readTcgdexSetFacts),
     queryIntegrationOptions: bind(services.queryIntegrationOptions),
     listIntegrationOptions: bind(services.listIntegrationOptions),
     getCatalogIntegrationControlPlaneReadiness: bind(services.getCatalogIntegrationControlPlaneReadiness),

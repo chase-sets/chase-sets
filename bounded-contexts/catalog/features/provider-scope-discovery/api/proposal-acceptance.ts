@@ -83,7 +83,10 @@ export type CanonicalScopeRecordProposalAcceptRefusal = Readonly<{
     | "scope_record_proposal_field_not_fillable"
     | "scope_record_proposal_parent_ineligible"
     | "scope_record_proposal_attribute_missing"
-    | "scope_record_proposal_creation_busy";
+    | "scope_record_proposal_creation_busy"
+    | "scope_record_proposal_never_printed"
+    | "scope_record_proposal_provider_stopped"
+    | "scope_record_proposal_provider_unavailable";
   details: JsonObject;
 }>;
 
