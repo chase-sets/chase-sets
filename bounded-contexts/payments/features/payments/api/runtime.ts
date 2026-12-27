@@ -223,11 +223,10 @@ type PaymentRuntimeDeps = Readonly<{
   /** Where Listing photos are served from now; absent leaves order photo galleries empty. */
   listingPhotoDelivery?: ListingPhotoDelivery;
   /**
-   * Refund decisions that wait on a read model. Each reconciliation pass takes up the ones whose
-   * read model may have caught up, and lists the ones that have waited too long.
+   * Refund decisions that wait on a read model. Each reconciliation pass lists the ones that have
+   * waited too long. A scheduled job of its own decides them.
    */
   refundEffectWaits?: Readonly<{
-    takeUp: () => Promise<void>;
     listOverdue: () => Promise<
       Readonly<{ listed: readonly WaitingRefundEffectAttention[]; unlisted: WaitingRefundEffectAttention | null }>
     >;
@@ -3387,14 +3386,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         if (outcome.attention) {
           attentionItems.push(outcome.attention);
         }
-      }
-
-      // Refund decisions that waited on a read model are made first, so a refund one of them
-      // reserves is submitted by this same pass.
-      try {
-        await deps.refundEffectWaits?.takeUp();
-      } catch {
-        // They keep waiting and are taken up by the next pass.
       }
 
       // Provider operations are claimed only now, so the lookups above do not use up their claims.

@@ -17,7 +17,10 @@ import {
 import { buildTcgplayerAutomationSourceObservationPayload } from "./providers/tcgplayer/adapter";
 import { requireCatalogProviderSourceObservation } from "./promotion/provider-source-observation-normalizer";
 import { requireSourceObservationMappingContract } from "./source-observation-promotion-execution";
-import { createSourceObservationMergeCandidateRuntime } from "./source-observation-merge-candidate-runtime";
+import {
+  createSourceObservationMergeCandidateRuntime,
+  recordedSourceObservationRow,
+} from "./source-observation-merge-candidate-runtime";
 import { sourceObservationStreamId } from "./source-observation-stream-identity";
 
 // All appends use the route's serialized backend and one transaction, including admission.
@@ -78,23 +81,9 @@ export function createExtensionTcgplayerSealedProductRecorder(
           const rows = [];
           for (const id of ids) {
             const { state } = await repository.load(sourceObservationStreamId(id));
-            if (!state.id || !state.normalized || !state.observedAt) throw new Error("observation-unavailable");
-            rows.push({
-              ...mergeCandidates.sourceObservationRecordToCandidateRow({
-                ...state,
-                observationId: state.id,
-                normalized: state.normalized,
-                observedAt: state.observedAt,
-              }),
-              status: state.status,
-              status_reason: state.statusReason,
-              promoted_catalog_item_id: state.promotedCatalogItemId,
-              promoted_reference_record_id: state.promotedReferenceRecordId,
-              promoted_at: state.promotedAt,
-              promotion_profile_key: state.promotionProfileKey,
-              promotion_profile_version: state.promotionProfileVersion,
-              promotion_plan_fingerprint: state.promotionPlanFingerprint,
-            });
+            const row = recordedSourceObservationRow(state);
+            if (!row) throw new Error("observation-unavailable");
+            rows.push(row);
           }
           return rows;
         },

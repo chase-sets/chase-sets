@@ -4,9 +4,9 @@
 // as `q`, and the row stays open.
 //
 // 1. `shell`: below 48rem the search row folds away as the reader scrolls down and comes back as
-//    they scroll up, as the design system's `searchRowReducer` decides it, published as
-//    `data-search-row-state` on <body>, which the stylesheet reads. /search keeps it open, and so
-//    does focus anywhere in the header, so a keyboard reader always sees where they are.
+//    they scroll up (`next` decides it), published as `data-search-row-state` on <body>, which the
+//    stylesheet reads. /search keeps it open, and so does focus anywhere in the header, so a keyboard
+//    reader always sees where they are.
 // 2. `combobox`: the box lists "Search for" and Discovery's suggestions as the words change (the
 //    pilot's /search/suggest, 250 ms after the last key), or the recent searches while it is empty,
 //    kept in this browser as marketplace-web keeps them.
@@ -21,20 +21,34 @@ const MD = 768;
 const STATE = "data-search-row-state";
 
 /** @typedef {"inert" | "expanded" | "collapsed"} Phase */
-/** @typedef {{ phase: Phase, travel: number, last: number, route: string }} RowState */
+/** @typedef {{ phase: Phase, travel: number, last: number, height: number, route: string }} RowState */
 
 /** @param {number} travel */
 const clamp = (travel) => Math.max(-DELTA, Math.min(DELTA, travel));
 
 /**
- * One event's next state (`searchRowReducer`): a mount, a route change or an md crossing starts
+ * How far the reader went back up (down is negative) while the page went from `last` to `scrollY`. A
+ * page laid out again above them (a turned phone, a late font, a part taken out) is moved by the
+ * browser to keep their place, so a move the same way as the page grew or shrank is counted as theirs
+ * only past that much. The page's height stands in for what changed above them: one that shrinks above
+ * and grows below at once is still taken for the reader.
+ * @param {{ last: number, height: number }} state @param {{ scrollY: number, height: number }} now
+ */
+function wentUp(state, now) {
+  const [moved, grew] = [now.scrollY - state.last, now.height - state.height];
+  if (moved > 0 === grew > 0) return -Math.sign(moved) * Math.max(0, Math.abs(moved) - Math.abs(grew));
+  return -moved;
+}
+
+/**
+ * One event's next state: a mount, a route change or an md crossing starts
  * folded and decides again; a focus change clears the travel; a scroll adds to it, starting again
  * when the direction turns. Then, first match wins: no row at md and up, open on /search, open
  * with focus in the header, open near the top, open after scrolling up far enough, folded after
  * scrolling down far enough, else as it was.
  * @param {RowState} state
  * @param {"mount" | "scroll" | "focus" | "viewport" | "route"} type
- * @param {{ belowMd: boolean, scrollY: number, focused: boolean, route: string }} now
+ * @param {{ belowMd: boolean, scrollY: number, height: number, focused: boolean, route: string }} now
  * @returns {RowState}
  */
 function next(state, type, now) {
@@ -48,16 +62,16 @@ function next(state, type, now) {
   } else if (type === "focus") {
     travel = 0;
   } else {
-    const step = state.last - now.scrollY;
+    const step = wentUp(state, now);
     if (step !== 0)
       travel = state.travel === 0 || state.travel > 0 === step > 0 ? clamp(state.travel + step) : clamp(step);
   }
-  const last = now.scrollY;
-  if (!now.belowMd) return { phase: "inert", travel: 0, last, route };
-  if (route === "/search" || now.focused || now.scrollY < FLOOR) return { phase: "expanded", travel, last, route };
-  if (travel >= DELTA) return { phase: "expanded", travel: 0, last, route };
-  if (travel <= -DELTA) return { phase: "collapsed", travel: 0, last, route };
-  return { phase: /** @type {Phase} */ (phase), travel, last, route };
+  const at = { last: now.scrollY, height: now.height, route };
+  if (!now.belowMd) return { phase: "inert", travel: 0, ...at };
+  if (route === "/search" || now.focused || now.scrollY < FLOOR) return { phase: "expanded", travel, ...at };
+  if (travel >= DELTA) return { phase: "expanded", travel: 0, ...at };
+  if (travel <= -DELTA) return { phase: "collapsed", travel: 0, ...at };
+  return { phase: /** @type {Phase} */ (phase), travel, ...at };
 }
 
 /**
@@ -69,7 +83,7 @@ function next(state, type, now) {
 export function shell(header, signal) {
   const body = document.body;
   /** @type {RowState} */
-  let state = { phase: "inert", travel: 0, last: 0, route: location.pathname };
+  let state = { phase: "inert", travel: 0, last: 0, height: 0, route: location.pathname };
   let belowMd = innerWidth < MD;
   /** @param {"mount" | "scroll" | "focus" | "viewport" | "route"} type */
   const dispatch = (type) => {
@@ -77,6 +91,7 @@ export function shell(header, signal) {
     state = next(state, type, {
       belowMd: innerWidth < MD,
       scrollY: scrollY,
+      height: document.documentElement.scrollHeight,
       focused: !!active && (header.contains(active) || !!active.closest("[data-catalog-mast]")),
       route: location.pathname,
     });
@@ -87,6 +102,11 @@ export function shell(header, signal) {
   const routed = () => {
     if (location.pathname !== state.route) dispatch("route");
   };
+  // A page that grew under the reader and did not move them is noted at once (`wentUp`), so it does not
+  // excuse the next scroll.
+  const sized = new ResizeObserver(() => dispatch("scroll"));
+  sized.observe(document.documentElement);
+  signal.addEventListener("abort", () => sized.disconnect(), { once: true });
   const options = { passive: true, signal };
   addEventListener("scroll", () => dispatch("scroll"), options);
   addEventListener(
@@ -104,7 +124,16 @@ export function shell(header, signal) {
   addEventListener("popstate", routed, { signal });
   const main = document.querySelector("main");
   if (main) {
-    const observer = new MutationObserver(routed);
+    const address = () => location.pathname + location.search;
+    let drawn = address();
+    const observer = new MutationObserver(() => {
+      // Another page's height is not this one laid out again: Back's return to its place counts in full.
+      if (drawn !== address()) {
+        drawn = address();
+        state = { ...state, height: document.documentElement.scrollHeight };
+      }
+      routed();
+    });
     observer.observe(main, { childList: true });
     signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   }

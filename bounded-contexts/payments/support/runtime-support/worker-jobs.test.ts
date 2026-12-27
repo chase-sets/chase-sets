@@ -35,6 +35,41 @@ describe("Payment reconciliation registration", () => {
     expect(recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: "payments.reconciliation" });
   });
 
+  it("tries waiting refund decisions ahead of the scan that submits what they reserve", async () => {
+    const entry = { contextName: "payments", manifest: contextManifest, module: payments };
+    type Input = Parameters<typeof payments.workerJobFactories.createPaymentsWalletFundingReconciliationRunners>[0];
+    const takeUp = vi.fn(async () => 3);
+    const scan = vi.fn(async () => ({ checked: 0, provider_operations_checked: 0 }));
+    const recordScheduledRunnerCompleted = vi.fn(async () => undefined);
+    const input: Input = {
+      services: {
+        payments: { takeUpWaitingRefundDecisions: takeUp, payments: { scanPaymentsNeedingReconciliation: scan } },
+      },
+      config: { paymentReconciliationIntervalMs: 1000, workerId: "synthetic-worker", leaseTtlMs: 20_000 },
+      controlPlane: {
+        claimScheduledRunner: vi.fn(async () => true),
+        recordScheduledRunnerCompleted,
+      } as unknown as Input["controlPlane"],
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    };
+    const { scheduled } = composeWorkerJobs([entry], input, "proof");
+    const names = scheduled.map(({ name }) => name);
+    expect(names.indexOf("payments.refund-decisions")).toBe(names.indexOf("payments.reconciliation") - 1);
+
+    const runner = scheduled.find(({ name }) => name === "payments.refund-decisions")!;
+    await expect(runner.runOnce()).resolves.toMatchObject({ processed: 3 });
+    expect(scan).not.toHaveBeenCalled();
+    expect(recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: "payments.refund-decisions" });
+
+    // A run that fails is not recorded as completed, and the scan goes on without it.
+    recordScheduledRunnerCompleted.mockClear();
+    takeUp.mockRejectedValueOnce(new Error("The database connection was lost."));
+    await expect(runner.runOnce()).rejects.toThrow("The database connection was lost.");
+    expect(recordScheduledRunnerCompleted).not.toHaveBeenCalled();
+    await scheduled.find(({ name }) => name === "payments.reconciliation")!.runOnce();
+    expect(scan).toHaveBeenCalledTimes(1);
+  });
+
   it("warns when a wallet funding refund waits for a person or creations were refused", async () => {
     const entry = { contextName: "payments", manifest: contextManifest, module: payments };
     type Input = Parameters<typeof payments.workerJobFactories.createPaymentsWalletFundingReconciliationRunners>[0];
