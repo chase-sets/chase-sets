@@ -1,0 +1,386 @@
+import type { Bench } from "./bench";
+import { id } from "./callers";
+import { ids } from "./catalog-authored";
+import { changing, lives } from "./catalog-changes";
+import { blueprint, category, component, dimension, field, option, words } from "./catalog-fixtures";
+
+type Body = Readonly<Record<string, unknown>>;
+
+const clause = (dimensionId: string, ...optionIds: readonly string[]) => ({ dimensionId, optionIds });
+
+/** What each kind of record is told about its key, its name and its description. */
+const described = [
+  [400, { name: undefined }],
+  [400, { name: " " }],
+  [400, { name: { values: { ja: "\u540d" } } }],
+  [201, { key: " " }],
+  [201, { description: undefined }],
+  [201, { description: null }],
+  [201, { description: "" }],
+  [201, { description: { values: { ja: " \u540d " } }, more: 1 }],
+] as const;
+
+export async function components(bench: Bench) {
+  const change = changing(bench);
+  const made = id("cmp", 900);
+  const about = { componentId: made, key: " Print Run ", name: " Print Run ", description: words };
+  const [create, revise] = [
+    ["POST", "/components"],
+    ["PUT", `/components/${made}`],
+  ] as const;
+  await change("revised before it is there", 400, revise, about);
+  await change("activated before it is there", 400, ["POST", `/components/${made}/activate`]);
+  await change("created", 201, create, about);
+  await change("created again", 400, create, about);
+  await change("created again at the other host", 400, create, about, { door: "back" });
+  for (const [name, componentId] of ids(made, field.active))
+    await change(`an id that is ${name}`, 400, create, { ...about, componentId });
+  await change("a path of another kind", 400, ["PUT", `/components/${field.active}`], about);
+  let n = 910;
+  for (const [status, own] of described)
+    await change(`with ${JSON.stringify(own)}`, status, create, {
+      ...about,
+      componentId: id("cmp", (n += 1)),
+      key: `another ${n}`,
+      ...own,
+    });
+
+  // A revision that says nothing about it keeps what it said.
+  await change("revised without a description", 200, revise, { key: "print", name: "Print" });
+  for (const description of ["", null, { values: {} }, "Later"])
+    await change(`revised with the description ${JSON.stringify(description)}`, 200, revise, {
+      key: "print",
+      name: "Print",
+      description,
+    });
+  await change("revised without a name", 400, revise, { key: "print" });
+  await change("revised at the other host", 200, revise, about, { door: "back" });
+
+  const fieldRule = (name: string, status: number, body: Body, on: string = made) =>
+    change(`field rule: ${name}`, status, ["POST", `/components/${on}/field-rules`], body);
+  const noField = (name: string, status: number, fieldId: string, on: string = made) =>
+    change(`field rule taken away: ${name}`, status, ["DELETE", `/components/${on}/field-rules/${fieldId}`]);
+  await fieldRule("one", 201, { fieldId: field.draft, required: true });
+  await fieldRule("one with blanks", 201, { fieldId: ` ${field.active}\n`, required: false, more: 1 });
+  await fieldRule("one again", 400, { fieldId: field.active, required: true });
+  await fieldRule("of a field that is not there", 201, { fieldId: "fld_\u00e9", required: true });
+  await fieldRule("in capitals", 201, { fieldId: "fld_B", required: true });
+  await fieldRule("in small letters", 201, { fieldId: "fld_b", required: true });
+  for (const [name, fieldId] of ids(field.active, dimension.size))
+    await fieldRule(`an id that is ${name}`, 400, { fieldId, required: true });
+  await fieldRule("on a path of another kind", 400, { fieldId: field.active, required: true }, field.active);
+  await fieldRule("before a component is there", 400, { fieldId: field.active, required: true }, component.missing);
+  await fieldRule("when all is over", 400, { fieldId: field.active, required: true }, component.archived);
+  await fieldRule("of an old one", 400, { fieldId: field.active, required: true }, component.old);
+  await fieldRule("of an old one, another", 201, { fieldId: field.signs, required: true }, component.old);
+  await fieldRule("of one nobody uses any more", 201, { fieldId: field.active, required: true }, component.deprecated);
+  await noField("one", 200, field.draft);
+  await noField("one again", 400, field.draft);
+  await noField("one with blanks", 200, `%20${field.active}%20`);
+  await noField("an odd one", 200, "fld_%C3%A9");
+  await noField("of another kind", 400, dimension.size);
+  await noField("on a path of another kind", 400, dimension.size, field.active);
+  await noField("before a component is there", 400, field.active, component.missing);
+  await noField("when all is over", 400, field.missing, component.archived);
+  await noField("of one in use", 200, field.active, component.active);
+
+  const { condition, size } = dimension;
+  const dimensionRule = (name: string, status: number, body: Body, on: string = made) =>
+    change(`dimension rule: ${name}`, status, ["POST", `/components/${on}/dimension-rules`], body);
+  const noDimension = (name: string, status: number, dimensionId: string, on: string = made) =>
+    change(`dimension rule taken away: ${name}`, status, [
+      "DELETE",
+      `/components/${on}/dimension-rules/${dimensionId}`,
+    ]);
+  const other = (n: number, own: Body = {}) => ({ dimensionId: id("dim", n), required: true, ...own });
+  await dimensionRule("without options", 201, { dimensionId: size, required: true });
+  await dimensionRule("again", 400, { dimensionId: size, required: true });
+  await dimensionRule("with options in another order", 201, {
+    dimensionId: ` ${condition} `,
+    required: false,
+    allowedOptionIds: [option(3), ` ${option(1)}`, option(2), option(1), "chc_B", "chc_b", "chc_\u00e4", "chc_10"],
+    appliesWhen: [clause(size, option(12), option(11), option(12)), clause("dim_\u00e9")],
+    more: 1,
+  });
+  await dimensionRule("without options at all", 201, other(901, { allowedOptionIds: [], appliesWhen: [] }));
+  await dimensionRule("that always applies", 201, other(902, { appliesWhen: null }));
+  for (const allowedOptionIds of [null, "chc_1", {}, [option(1), size], [1], [""]])
+    await dimensionRule(`with the options ${JSON.stringify(allowedOptionIds)}`, 400, other(903, { allowedOptionIds }));
+  await dimensionRule("of itself", 400, other(903, { appliesWhen: [clause(id("dim", 903), option(1))] }));
+  await dimensionRule(
+    "of one dimension twice",
+    400,
+    other(903, { appliesWhen: [clause(size, option(11)), clause(size, option(12))] }),
+  );
+  await dimensionRule(
+    "of one dimension twice and of itself",
+    400,
+    other(903, { appliesWhen: [clause(size), clause(size), clause(id("dim", 903))] }),
+  );
+  for (const [name, dimensionId] of ids(size, field.active))
+    await dimensionRule(`an id that is ${name}`, 400, other(903, { dimensionId }));
+  await dimensionRule("on a path of another kind", 400, other(903), field.active);
+  await dimensionRule("before a component is there", 400, other(903), component.missing);
+  await dimensionRule("when all is over", 400, other(903), component.archived);
+  await dimensionRule("of an old one", 400, { dimensionId: size, required: true }, component.old);
+  await dimensionRule("of an old one, another", 201, other(903), component.old);
+  await noDimension("one", 200, size);
+  await noDimension("one again", 400, size);
+  await noDimension("of another kind", 400, field.active);
+  await noDimension("on a path of another kind", 400, field.active, field.active);
+  await noDimension("before a component is there", 400, size, component.missing);
+  await noDimension("when all is over", 400, size, component.archived);
+  await noDimension("of an old one", 200, size, component.old);
+  await noDimension("of one in use", 200, condition, component.active);
+
+  for (const [which, status] of [
+    ["old", 200],
+    ["deprecated", 200],
+    ["archived", 400],
+  ] as const)
+    await change(`revised when it is ${which}`, status, ["PUT", `/components/${component[which]}`], {
+      key: which,
+      name: "Later",
+    });
+  await lives(change, "components", made);
+}
+
+export async function blueprints(bench: Bench) {
+  const change = changing(bench);
+  const made = id("bpr", 900);
+  const about = { blueprintId: made, key: " Single Card ", name: " Single Card ", description: words };
+  const [create, revise] = [
+    ["POST", "/blueprints"],
+    ["PUT", `/blueprints/${made}`],
+  ] as const;
+  await change("revised before it is there", 400, revise, about);
+  await change("published before it is there", 400, ["POST", `/blueprints/${made}/publish`]);
+  await change("created", 201, create, about);
+  await change("created again", 400, create, about);
+  await change("created again at the other host", 400, create, about, { door: "back" });
+  for (const [name, blueprintId] of ids(made, field.active))
+    await change(`an id that is ${name}`, 400, create, { ...about, blueprintId });
+  await change("a path of another kind", 400, ["PUT", `/blueprints/${field.active}`], about);
+  let n = 910;
+  for (const [status, own] of described)
+    await change(`with ${JSON.stringify(own)}`, status, create, {
+      ...about,
+      blueprintId: id("bpr", (n += 1)),
+      key: `another ${n}`,
+      ...own,
+    });
+  // Unlike a Component's, a revision that says nothing about it empties what it said.
+  for (const description of [undefined, "Later", "", null])
+    await change(`revised with the description ${JSON.stringify(description)}`, 200, revise, {
+      key: "card",
+      name: "Card",
+      description,
+    });
+  await change("revised at the other host", 200, revise, about, { door: "back" });
+
+  const part = (name: string, status: number, method: "POST" | "DELETE", componentId: string, on: string = made) =>
+    change(`${method} a component: ${name}`, status, [method, `/blueprints/${on}/components/${componentId}`]);
+  await part("one", 201, "POST", component.draft);
+  await part("one again", 400, "POST", component.draft);
+  await part("one with blanks", 201, "POST", `%20${component.active}%20`);
+  await part("one that is not there", 201, "POST", component.missing);
+  await part("one in capitals", 201, "POST", "cmp_B");
+  await part("one in small letters", 201, "POST", "cmp_b");
+  await part("one", 200, "DELETE", component.draft);
+  await part("one again", 400, "DELETE", component.draft);
+  for (const method of ["POST", "DELETE"] as const) {
+    await part("of another kind", 400, method, field.active);
+    await part("on a path of another kind", 400, method, field.active, field.active);
+    await part("before a blueprint is there", 400, method, component.active, blueprint.missing);
+    for (const which of ["active", "deprecated", "archived"] as const)
+      await part(`when it is ${which}`, 400, method, component.active, blueprint[which]);
+  }
+
+  const setFields = (name: string, status: number, fieldRules: readonly unknown[], on: string = made) =>
+    change(`fields: ${name}`, status, ["PUT", `/blueprints/${on}/fields`], { fieldRules });
+  const has = (fieldId: string, required: boolean, more: Body = {}) => ({ fieldId, required, ...more });
+  await setFields("two", 200, [has(field.draft, true), has(field.active, false, { more: 1 })]);
+  await setFields(
+    "letters of both sizes",
+    200,
+    ["fld_b", "fld_\u00e4", "fld_B", "fld_a", "fld_10", "fld_9"].map((one) => has(one, true)),
+  );
+  await setFields("one twice", 400, [has(field.active, true), has(field.draft, true), has(field.active, false)]);
+  await setFields("none", 200, []);
+  await setFields(
+    "of one in use, as they are",
+    400,
+    [has(field.active, true), has(field.draft, true)],
+    blueprint.active,
+  );
+  await setFields("of one in use, one less", 400, [has(field.active, false)], blueprint.active);
+  await setFields("of one in use, another", 400, [has(field.active, false), has(field.signs, false)], blueprint.active);
+  await setFields(
+    "of one in use, one twice",
+    400,
+    [has(field.active, false), has(field.active, false)],
+    blueprint.active,
+  );
+  await setFields("of one in use, eased", 200, [has(field.draft, false), has(field.active, true)], blueprint.active);
+  await setFields("of one in use, stricter", 400, [has(field.draft, true), has(field.active, false)], blueprint.active);
+  await setFields(
+    "of one in use, eased again",
+    200,
+    [has(field.active, false), has(field.draft, false)],
+    blueprint.active,
+  );
+  await setFields("of one nobody uses any more", 400, [has(field.active, false)], blueprint.deprecated);
+  await setFields("before a blueprint is there", 400, [], blueprint.missing);
+  await setFields("on a path of another kind", 400, [], field.active);
+
+  const { condition, size } = dimension;
+  const setDimensions = (name: string, status: number, dimensionRules: readonly unknown[], on: string = made) =>
+    change(`dimensions: ${name}`, status, ["PUT", `/blueprints/${on}/dimensions`], { dimensionRules });
+  const chosen = (dimensionId: string, own: Body = {}) => ({
+    dimensionId,
+    required: true,
+    allowedOptionIds: [option(2), option(1), option(2)],
+    ...own,
+  });
+  const setOrder = (name: string, status: number, canonicalDimensionOrder: readonly string[], on: string = made) =>
+    change(`order: ${name}`, status, ["PUT", `/blueprints/${on}/product-resolution-rules`], {
+      canonicalDimensionOrder,
+    });
+  const publish = (name: string, status: number, on: string = made) =>
+    change(`published ${name}`, status, ["POST", `/blueprints/${on}/publish`]);
+  await setDimensions("two", 200, [
+    chosen(size, { appliesWhen: [clause(condition, option(2), option(1)), clause("dim_\u00e9")], more: 1 }),
+    chosen(condition, { required: false, allowedOptionIds: [], appliesWhen: null }),
+  ]);
+  await publish("without an order", 400);
+  for (const [name, status, order] of [
+    ["none", 400, []],
+    ["one is missing", 400, [size]],
+    ["one is there twice", 400, [size, size]],
+    ["one is there again", 400, [size, condition, size]],
+    ["another one", 400, [size, dimension.draft]],
+    ["all", 200, [size, condition]],
+    ["all, the other way round", 200, [condition, size]],
+  ] as const)
+    await setOrder(name, status, order);
+  await setDimensions("one goes and one comes", 200, [chosen("dim_b"), chosen(size)]);
+  await publish("with an order that lacks one", 400);
+  await setDimensions("one twice", 400, [chosen(size), chosen(condition), chosen(size)]);
+  await setDimensions("of itself", 400, [chosen(size, { appliesWhen: [clause(size, option(1))] })]);
+  await setDimensions("on one dimension twice", 400, [
+    chosen(size, { appliesWhen: [clause(condition), clause(condition)] }),
+  ]);
+  await setDimensions("on one dimension twice, one twice and of itself", 400, [
+    chosen(size, { appliesWhen: [clause(condition), clause(condition)] }),
+    chosen(size, { appliesWhen: [clause(size)] }),
+  ]);
+  for (const which of ["active", "deprecated", "archived"] as const) {
+    await setDimensions(`when it is ${which}`, 400, [], blueprint[which]);
+    await setOrder(`when it is ${which}`, 400, [], blueprint[which]);
+  }
+  await setDimensions("before a blueprint is there", 400, [], blueprint.missing);
+  await setOrder("before a blueprint is there", 400, [], blueprint.missing);
+  await setOrder("on a path of another kind", 400, [], field.active);
+  await setOrder("in the end", 200, ["dim_b", size]);
+  await publish("an old one without an order", 400, blueprint.old);
+  await setOrder("of an old one", 200, [dimension.missing, size], blueprint.old);
+  await publish("an old one", 200, blueprint.old);
+  await publish("one without dimensions", 200, blueprint.draft);
+
+  for (const [which, status] of [
+    ["active", 200],
+    ["deprecated", 200],
+    ["archived", 400],
+  ] as const)
+    await change(`revised when it is ${which}`, status, ["PUT", `/blueprints/${blueprint[which]}`], {
+      key: which,
+      name: "Later",
+    });
+  await lives(change, "blueprints", made, "publish");
+}
+
+export async function categories(bench: Bench) {
+  const change = changing(bench);
+  const made = id("ctg", 900);
+  const about = {
+    categoryId: made,
+    key: " Trading Cards ",
+    name: " Trading Cards ",
+    description: words,
+    parentCategoryId: category.active,
+    displayOrder: 3,
+  };
+  const [create, revise] = [
+    ["POST", "/categories"],
+    ["PUT", `/categories/${made}`],
+  ] as const;
+  await change("revised before it is there", 400, revise, about);
+  await change("created", 201, create, about);
+  await change("created again", 400, create, about);
+  await change("created again at the other host", 400, create, about, { door: "back" });
+  for (const [name, categoryId] of ids(made, field.active))
+    await change(`an id that is ${name}`, 400, create, { ...about, categoryId });
+  await change("a path of another kind", 400, ["PUT", `/categories/${field.active}`], about);
+
+  let n = 910;
+  for (const [status, own] of [
+    ...described,
+    [201, { parentCategoryId: undefined }],
+    [201, { parentCategoryId: null }],
+    [201, { parentCategoryId: "" }],
+    [201, { parentCategoryId: ` ${category.missing}\n` }],
+    [400, { parentCategoryId: " " }],
+    [400, { parentCategoryId: field.active }],
+    [400, { parentCategoryId: 7 }],
+    [400, { parentCategoryId: "ctg" }],
+    [201, { displayOrder: undefined }],
+    [201, { displayOrder: null }],
+    [201, { displayOrder: -2147483648 }],
+    [201, { displayOrder: 2147483647 }],
+    [400, { displayOrder: 2147483648 }],
+    [400, { displayOrder: -2147483649 }],
+    [400, { displayOrder: 1.5 }],
+    [400, { displayOrder: "1" }],
+    [400, { displayOrder: true }],
+    [400, { displayOrder: [] }],
+    // What is wrong first is told first.
+    [400, { parentCategoryId: "x", displayOrder: "1" }],
+    [400, { name: " ", displayOrder: "1" }],
+  ] as const)
+    await change(`with ${JSON.stringify(own)}`, status, create, {
+      ...about,
+      categoryId: id("ctg", (n += 1)),
+      key: `another ${n}`,
+      ...own,
+    });
+  for (const written of ["-0", "4.0", "1.2E+1", "1e-7"])
+    await change(
+      `with the place written ${written}`,
+      written === "1e-7" ? 400 : 201,
+      create,
+      JSON.stringify({ ...about, categoryId: id("ctg", (n += 1)), key: `another ${n}` }).replace(
+        '"displayOrder":3',
+        `"displayOrder":${written}`,
+      ),
+    );
+
+  // A revision keeps the place it does not name, and not the parent.
+  await change("revised without a place", 200, revise, { ...about, displayOrder: undefined });
+  await change("revised with a place that is nothing", 200, revise, { ...about, displayOrder: null });
+  await change("revised with another place", 200, revise, { ...about, displayOrder: -1 });
+  await change("revised without a parent", 200, revise, { key: "cards", name: "Cards" });
+  await change("revised with a parent", 200, revise, { ...about, parentCategoryId: made });
+  await change("revised with no place", 400, revise, { ...about, displayOrder: 0.5 });
+  await change("revised at the other host", 200, revise, about, { door: "back" });
+  for (const [which, status] of [
+    ["active", 200],
+    ["old", 200],
+    ["deprecated", 200],
+    ["archived", 400],
+  ] as const)
+    await change(`revised when it is ${which}`, status, ["PUT", `/categories/${category[which]}`], {
+      key: which,
+      name: "Later",
+    });
+  await lives(change, "categories", made, "publish");
+}

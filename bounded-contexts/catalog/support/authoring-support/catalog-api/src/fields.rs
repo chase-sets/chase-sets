@@ -22,6 +22,7 @@ pub const ARCHIVE: &str = "/api/catalog/fields/{id}/archive";
 
 pub static TABLE: Table = Table {
     name: "catalog_fields",
+    detail: None,
     id: "field_id",
     plural: "Fields",
     begin: ("activate", "activated"),

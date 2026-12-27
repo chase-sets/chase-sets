@@ -32,6 +32,7 @@ pub const ARCHIVE: &str = "/api/catalog/dimensions/{id}/archive";
 
 pub static TABLE: Table = Table {
     name: "catalog_dimensions",
+    detail: None,
     id: "dimension_id",
     plural: "Dimensions",
     begin: ("activate", "activated"),
@@ -78,9 +79,9 @@ enum Matching {
 /// One condition of an Option: another Dimension has one of these Options selected.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Clause {
-    dimension_id: String,
-    option_ids: Vec<String>,
+pub struct Clause {
+    pub dimension_id: String,
+    pub option_ids: Vec<String>,
 }
 
 /// An Option of a Dimension, as an event has it and as an answer does.
@@ -272,7 +273,9 @@ struct Wanted {
 impl Wanted {
     fn sent(id: String, body: &Value) -> Result<Self, Refused> {
         let label = text::label(body.get("label"))?;
-        let applies_when = body.get("appliesWhen").map(clauses).transpose()?;
+        let applies_when = body.get("appliesWhen");
+        let applies_when = applies_when.map(|given| clauses(given, "appliesWhen"));
+        let applies_when = applies_when.transpose()?;
         let code = sent::text(body, "code")?;
         let numeric_value = match body.get("numericValue") {
             None | Some(Value::Null) => Value::Null,
@@ -309,12 +312,12 @@ impl Wanted {
     }
 }
 
-/// `parseOptionApplicabilityBoundary`
-fn clauses(sent: &Value) -> Result<Vec<Clause>, Refused> {
-    let told = "appliesWhen must be a list of applicability clauses.";
-    let clauses = sent.as_array().ok_or_else(|| Refused(told.into()))?;
+/// `parseOptionApplicabilityBoundary`. `list` is what a body calls them.
+pub fn clauses(sent: &Value, list: &str) -> Result<Vec<Clause>, Refused> {
+    let told = || Refused(format!("{list} must be a list of applicability clauses."));
+    let clauses = sent.as_array().ok_or_else(told)?;
     let clauses = clauses.iter().enumerate().map(|(at, clause)| {
-        let name = |member| format!("appliesWhen[{at}].{member}");
+        let name = |member| format!("{list}[{at}].{member}");
         let dimension = clause.get("dimensionId").and_then(Value::as_str);
         Ok(Clause {
             dimension_id: sent::id(dimension, "dim", &name("dimensionId"))?,

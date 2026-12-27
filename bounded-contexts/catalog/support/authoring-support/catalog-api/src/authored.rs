@@ -1,6 +1,6 @@
-//! What display templates, reference types and reference records have in common. One event writes
-//! all there is to know about a record, and a record goes from draft to active, to deprecated and to
-//! archived.
+//! What Categories, display templates, reference types and reference records have in common. One
+//! event writes all there is to know about a record, and a record goes from draft to active, to
+//! deprecated and to archived.
 
 use crate::{
     Refused, Stop,
@@ -69,7 +69,7 @@ pub(crate) trait Kind: Sized + Send + Sync + 'static {
     fn sent(body: &Value) -> Result<Self, Refused>;
 
     /// What the event says, once the record is known to take it.
-    fn payload(self) -> Result<Value, Refused>;
+    fn payload(self, now: Option<&Written<Self>>) -> Result<Value, Refused>;
 
     /// What has to hold besides, looked at before the status of the record is.
     fn check(
@@ -91,9 +91,13 @@ pub struct Written<K> {
 }
 
 impl<K> Written<K> {
+    pub fn said(&self, member: &str) -> Option<&Value> {
+        self.said.get(member)
+    }
+
     /// A text it has, or an empty one.
     pub fn text(&self, member: &str) -> &str {
-        let text = self.said.get(member).and_then(Value::as_str);
+        let text = self.said(member).and_then(Value::as_str);
         text.unwrap_or_default()
     }
 }
@@ -157,7 +161,7 @@ impl<K: Kind> Command<K> {
         let (one, many, events) = (K::ONE, K::MANY, K::EVENTS);
         if let Self::Create(id, about) = self {
             must(now.is_none(), &format!("{one} has already been created."))?;
-            let mut payload = about.payload()?;
+            let mut payload = about.payload(None)?;
             payload[K::ID.1] = id.into();
             return Ok((events.created, payload));
         }
@@ -167,7 +171,7 @@ impl<K: Kind> Command<K> {
             Self::Revise(about) => {
                 let is_over = now.status == Status::Archived;
                 must(!is_over, &format!("Archived {many} cannot be revised."))?;
-                return Ok((events.revised, about.payload()?));
+                return Ok((events.revised, about.payload(Some(now))?));
             }
             Self::Publish => (Status::Draft, "draft", "published", events.published),
             Self::Deprecate => (Status::Active, "active", "deprecated", events.deprecated),

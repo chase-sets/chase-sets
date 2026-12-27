@@ -1,11 +1,23 @@
 import { atOnce, type Bench } from "./bench";
 import { id } from "./callers";
-import { dimension, field, option, referenceRecord, referenceType, template, words } from "./catalog-fixtures";
+import {
+  blueprint,
+  category,
+  component,
+  dimension,
+  field,
+  option,
+  referenceRecord,
+  referenceType,
+  template,
+  words,
+} from "./catalog-fixtures";
+import { kinds } from "./catalog-reads";
 import { readable, type Answer, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 
-type Method = "POST" | "PUT";
+type Method = "POST" | "PUT" | "DELETE";
 type More = Omit<Ask, "path" | "method" | "body"> & Readonly<{ door?: Door }>;
 
 /** Sends a change to both sides. Without a body it sends none. */
@@ -390,6 +402,12 @@ export async function readAfterWrite(bench: Bench) {
     `/dimensions/${dimension.condition}`,
     "/fields?limit=1",
     `/fields/${field.active}`,
+    "/components?limit=1",
+    `/components/${component.active}`,
+    "/blueprints?limit=1",
+    `/blueprints/${blueprint.active}`,
+    "/categories?limit=1",
+    `/categories/${category.draft}`,
     "/display-templates?limit=1",
     `/display-templates/${template.draft}`,
     "/reference-types?limit=1",
@@ -423,6 +441,9 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["the dimensions that are to change", 400, at("/dimensions/bulk-lifecycle/confirm", admin, post)],
     ["the fields that are to change", 400, at("/fields/bulk-lifecycle/confirm", admin, post)],
+    ["the components that are to change", 400, at("/components/bulk-lifecycle/confirm", admin, post)],
+    ["the blueprints that are to change", 400, at("/blueprints/bulk-lifecycle/confirm", admin, post)],
+    ["the categories that are to change", 400, at("/categories/bulk-lifecycle/confirm", admin, post)],
     ["the types that are to change", 400, at("/reference-types/bulk-lifecycle/confirm", admin, post)],
     ["the records that are to change", 400, at("/reference-records/bulk-lifecycle/confirm", admin, post)],
     [
@@ -431,8 +452,9 @@ export async function relayed(bench: Bench) {
       at("/display-templates/bulk-lifecycle/preview", admin, post),
     ],
     ["a template that is activated", 404, at(`/display-templates/${template.draft}/activate`, admin, post)],
-    ["components", 200, at("/components", admin)],
-    ["blueprints without a session", 401, at("/blueprints", "nobody")],
+    ["items", 200, at("/items?limit=1", admin)],
+    ["items without a session", 401, at("/items", "nobody")],
+    ["a rule that is read", 404, at(`/components/${component.active}/field-rules/${field.active}`, admin)],
     ["no such path", 404, at("/nothing", admin)],
     ["a path with a slash at its end", 404, at("/dimensions/", admin)],
     ["a method the path does not have", 404, at(`/dimensions/${dimension.draft}`, admin, { method: "DELETE" })],
@@ -465,6 +487,13 @@ const tables = {
   dimensions: "SELECT to_jsonb(row)::text AS row FROM catalog_dimensions row ORDER BY dimension_id",
   options: "SELECT to_jsonb(row)::text AS row FROM catalog_dimension_options row ORDER BY dimension_id, option_id",
   fields: "SELECT to_jsonb(row)::text AS row FROM catalog_fields row ORDER BY field_id",
+  components: "SELECT to_jsonb(row)::text AS row FROM catalog_components row ORDER BY component_id",
+  "components as they are answered":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_admin_component_detail_pages row ORDER BY component_id",
+  blueprints: "SELECT to_jsonb(row)::text AS row FROM catalog_blueprints row ORDER BY blueprint_id",
+  "blueprints as they are answered":
+    "SELECT to_jsonb(row)::text AS row FROM catalog_admin_blueprint_detail_pages row ORDER BY blueprint_id",
+  categories: "SELECT to_jsonb(row)::text AS row FROM catalog_admin_category_detail_pages row ORDER BY category_id",
   "display templates":
     "SELECT to_jsonb(row)::text AS row FROM catalog_display_templates row ORDER BY display_template_id",
   "reference types": "SELECT to_jsonb(row)::text AS row FROM catalog_reference_types row ORDER BY reference_type_id",
@@ -480,8 +509,7 @@ export async function stored(bench: Bench) {
     const rows = await compare.rows(name, (side) => databases.on(side, "catalog"), sql);
     compare.note(`${name} at all`, rows > 0 ? null : "none");
   }
-  for (const path of ["/dimensions", "/fields", "/display-templates", "/reference-types", "/reference-records"])
-    await compare.same(`${path} after it all`, 200, at(`${path}?limit=500`, "platform admin"));
+  for (const kind of kinds) await compare.same(`${kind} after it all`, 200, at(`/${kind}?limit=500`, "platform admin"));
   for (const dimensionId of [id("dim", 200), ...Object.values(dimension).filter((one) => one !== dimension.missing)])
     await compare.same(`${dimensionId} after it all`, 200, at(`/dimensions/${dimensionId}`, "platform admin"));
   for (const [name, text, told] of [

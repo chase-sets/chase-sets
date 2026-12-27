@@ -137,7 +137,7 @@ const reviewedSiteContexts = {
   "scripts/registry-cleanup-workflow.mjs": "e2bb24b2f7104f538a37cdfad6e20e7888ecbfccb68e2f8eeb481ad5ba4ec167",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
   "scripts/release-health-delivery-health.mjs": "de432bacabc40e3bc527ffb8e29fadaf528154d9a4cf8cae8fbf2500f7d4b9eb",
-  "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
+  "scripts/release-health-flake-digest.mjs": "0ee1a81373c631134239aae2ae24e2124bf8919a695e6c856514977cbabdee2f",
   "scripts/release-health-merge-group-failure-signatures.mjs":
     "2f693946381c20c605a2683dbfa9b0d79b693845131c74c8191198da0eeca0ea",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",

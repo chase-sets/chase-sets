@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/catalog-reads");
 const changes = () => import("./native-parity/catalog-changes");
 const authored = () => import("./native-parity/catalog-authored");
+const structure = () => import("./native-parity/catalog-structure");
 
 describeParity(
   "the native host answers for the Catalog",
@@ -15,6 +16,9 @@ describeParity(
     dimensions: async () => (await changes()).dimensions,
     "options of a dimension": async () => (await changes()).options,
     fields: async () => (await changes()).fields,
+    components: async () => (await structure()).components,
+    blueprints: async () => (await structure()).blueprints,
+    categories: async () => (await structure()).categories,
     "display templates": async () => (await authored()).templates,
     "reference types": async () => (await authored()).referenceTypes,
     "reference records": async () => (await authored()).referenceRecords,

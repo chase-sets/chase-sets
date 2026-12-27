@@ -1,0 +1,487 @@
+//! Blueprints: what an item of a kind has, and which of its Dimensions tell its products apart.
+//! `features/blueprints`.
+
+use crate::{
+    Refused, Stop,
+    command::{Commands, Event, Record, Status, read},
+    must, order, sent,
+    structure::{
+        About, Described, DimensionRule, FieldRule, dimension_rules, field_rules, nothing,
+        sent_rules,
+    },
+    table::{Table, has},
+};
+use chase_sets_api_mounts::{Answer, Body, Params};
+use http::StatusCode;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+pub const ALL: &str = "/api/catalog/blueprints";
+pub const PREVIEW: &str = "/api/catalog/blueprints/bulk-lifecycle/preview";
+pub const ONE: &str = "/api/catalog/blueprints/{id}";
+pub const COMPONENT: &str = "/api/catalog/blueprints/{id}/components/{componentId}";
+pub const FIELDS: &str = "/api/catalog/blueprints/{id}/fields";
+pub const DIMENSIONS: &str = "/api/catalog/blueprints/{id}/dimensions";
+pub const ORDER: &str = "/api/catalog/blueprints/{id}/product-resolution-rules";
+pub const PUBLISH: &str = "/api/catalog/blueprints/{id}/publish";
+pub const DEPRECATE: &str = "/api/catalog/blueprints/{id}/deprecate";
+pub const ARCHIVE: &str = "/api/catalog/blueprints/{id}/archive";
+
+pub static TABLE: Table = Table {
+    name: "catalog_blueprints",
+    detail: Some("catalog_admin_blueprint_detail_pages"),
+    id: "blueprint_id",
+    plural: "Blueprints",
+    begin: ("publish", "published"),
+    order: "key ASC",
+    searched: &["key", "name"],
+    equal: &[],
+    flags: &[],
+    more: |filter, asked| {
+        has(filter, asked("hasComponents"), "component_ids");
+        has(filter, asked("hasFieldRules"), "field_rules");
+        has(filter, asked("hasDimensionRules"), "dimension_rules");
+    },
+};
+
+pub const NOT_FOUND: &str = "Blueprint not found.";
+
+const CREATED: &str = "catalog.blueprint.created";
+const REVISED: &str = "catalog.blueprint.revised";
+const COMPONENT_ATTACHED: &str = "catalog.blueprint.component-attached";
+const COMPONENT_DETACHED: &str = "catalog.blueprint.component-detached";
+const FIELDS_SET: &str = "catalog.blueprint.fields-set";
+const DIMENSIONS_SET: &str = "catalog.blueprint.dimensions-set";
+const ORDER_SET: &str = "catalog.blueprint.product-resolution-rules-set";
+const PUBLISHED: &str = "catalog.blueprint.published";
+const DEPRECATED: &str = "catalog.blueprint.deprecated";
+const ARCHIVED: &str = "catalog.blueprint.archived";
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Blueprint {
+    #[serde(flatten)]
+    about: Described,
+    component_ids: Vec<String>,
+    field_rules: Vec<FieldRule>,
+    dimension_rules: Vec<DimensionRule>,
+    canonical_dimension_order: Vec<String>,
+}
+
+impl Blueprint {
+    /// Whether `order` has each of its Dimensions once and nothing else: `hasSameMembers`.
+    fn is_ordered_by(&self, order: &[String]) -> bool {
+        let rules = self.dimension_rules.iter();
+        let mut left: HashSet<_> = rules.map(|rule| &rule.dimension_id).collect();
+        order.iter().all(|id| left.remove(id)) && left.is_empty()
+    }
+
+    /// `onlyMakesFieldsOptional`: items that satisfy the rules it has satisfy these too.
+    fn is_only_eased_by(&self, rules: &[FieldRule]) -> bool {
+        let now = self.field_rules.iter();
+        let now: HashMap<_, _> = now.map(|rule| (&rule.field_id, rule.required)).collect();
+        let named: HashSet<_> = rules.iter().map(|rule| &rule.field_id).collect();
+        let is_held = |rule: &FieldRule| {
+            let was = now.get(&rule.field_id);
+            was.is_some_and(|was| rule.required != Some(true) || *was == Some(true))
+        };
+        rules.len() == now.len()
+            && named.len() == rules.len()
+            && rules.iter().all(is_held)
+            && rules
+                .iter()
+                .any(|rule| rule.required != now[&rule.field_id])
+    }
+}
+
+impl Record for Blueprint {
+    fn after(now: Option<Self>, kind: &str, payload: &Value) -> Option<Self> {
+        let Some(mut now) = now else {
+            let about = Described::first(payload, "blueprintId");
+            return about.filter(|_| kind == CREATED).map(|about| Self {
+                about,
+                component_ids: Vec::new(),
+                field_rules: Vec::new(),
+                dimension_rules: Vec::new(),
+                canonical_dimension_order: Vec::new(),
+            });
+        };
+        match kind {
+            REVISED => now.about.revise(payload)?,
+            COMPONENT_ATTACHED => {
+                let mut ids = std::mem::take(&mut now.component_ids);
+                ids.push(read(payload.get("componentId")?)?);
+                now.component_ids = order::sorted_unique(ids);
+            }
+            COMPONENT_DETACHED => {
+                let id = payload.get("componentId")?.as_str()?;
+                now.component_ids.retain(|component| component != id);
+            }
+            FIELDS_SET => {
+                let rules = read(payload.get("fieldRules")?)?;
+                now.field_rules = field_rules("Blueprint", rules).ok()?;
+            }
+            DIMENSIONS_SET => {
+                let rules = read(payload.get("dimensionRules")?)?;
+                let rules = dimension_rules("Blueprint", rules).ok()?;
+                now.canonical_dimension_order
+                    .retain(|id| rules.iter().any(|rule| rule.dimension_id == *id));
+                now.dimension_rules = rules;
+            }
+            ORDER_SET => {
+                now.canonical_dimension_order = read(payload.get("canonicalDimensionOrder")?)?;
+            }
+            PUBLISHED => now.about.status = Status::Active,
+            DEPRECATED => now.about.status = Status::Deprecated,
+            ARCHIVED => now.about.status = Status::Archived,
+            _ => return None,
+        }
+        Some(now)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Command {
+    Create(String, About),
+    Revise(About),
+    Attach(String),
+    Detach(String),
+    SetFields(Vec<FieldRule>),
+    SetDimensions(Vec<DimensionRule>),
+    SetOrder(Vec<String>),
+    Publish,
+    Deprecate,
+    Archive,
+}
+
+impl Command {
+    /// `decideBlueprint`
+    fn decide(self, now: Option<&Blueprint>) -> Result<Event, Refused> {
+        if let Self::Create(id, about) = self {
+            must(now.is_none(), "Blueprint has already been created.")?;
+            let mut payload = about.payload()?;
+            payload["blueprintId"] = id.into();
+            return Ok((CREATED, payload));
+        }
+        let now = now.ok_or_else(|| Refused("Blueprint must be created first.".into()))?;
+        let is = |status| now.about.status == status;
+        let changes = || {
+            must(
+                is(Status::Draft),
+                "Only draft blueprints can change identity-bearing structure.",
+            )
+        };
+        let has = |id: &String| now.component_ids.contains(id);
+        Ok(match self {
+            Self::Create(..) => unreachable!("a Blueprint is created above"),
+            Self::Revise(about) => {
+                must(
+                    !is(Status::Archived),
+                    "Archived blueprints cannot be revised.",
+                )?;
+                (REVISED, about.payload()?)
+            }
+            Self::Attach(id) => {
+                changes()?;
+                must(!has(&id), "Blueprint already references that component.")?;
+                (COMPONENT_ATTACHED, json!({ "componentId": id }))
+            }
+            Self::Detach(id) => {
+                changes()?;
+                must(has(&id), "Blueprint does not reference that component.")?;
+                (COMPONENT_DETACHED, json!({ "componentId": id }))
+            }
+            Self::SetFields(rules) => {
+                if !(is(Status::Active) && now.is_only_eased_by(&rules)) {
+                    changes()?;
+                }
+                let rules = field_rules("Blueprint", rules)?;
+                (FIELDS_SET, json!({ "fieldRules": rules }))
+            }
+            Self::SetDimensions(rules) => {
+                changes()?;
+                let rules = dimension_rules("Blueprint", rules)?;
+                (DIMENSIONS_SET, json!({ "dimensionRules": rules }))
+            }
+            Self::SetOrder(order) => {
+                changes()?;
+                must(
+                    now.is_ordered_by(&order),
+                    "Blueprint product resolution rules must include exactly the current dimensions.",
+                )?;
+                (ORDER_SET, json!({ "canonicalDimensionOrder": order }))
+            }
+            Self::Publish => {
+                must(is(Status::Draft), "Only draft blueprints can be published.")?;
+                must(
+                    now.is_ordered_by(&now.canonical_dimension_order),
+                    "Published blueprints require a canonical order for every dimension.",
+                )?;
+                (PUBLISHED, nothing())
+            }
+            Self::Deprecate => {
+                must(
+                    is(Status::Active),
+                    "Only active blueprints can be deprecated.",
+                )?;
+                (DEPRECATED, nothing())
+            }
+            Self::Archive => {
+                must(
+                    is(Status::Deprecated),
+                    "Only deprecated blueprints can be archived.",
+                )?;
+                (ARCHIVED, nothing())
+            }
+        })
+    }
+}
+
+/// The order a caller wants. What is no Dimension of the Blueprint is refused with its rules.
+fn wanted_order(body: &Value) -> Result<Vec<String>, Refused> {
+    let order = body.get("canonicalDimensionOrder").and_then(read);
+    order.ok_or_else(|| Refused("canonicalDimensionOrder must be a list of texts.".into()))
+}
+
+/// Which Blueprint a request changes, and how. None for a rule that is not about one.
+async fn asked(
+    rule: (&str, &str),
+    params: &Params,
+    body: Body,
+) -> Result<Option<(String, Command)>, Stop> {
+    let id_of = |given: Option<&str>| sent::id(given, "bpr", "blueprintId");
+    if rule == ("POST", ALL) {
+        let body = sent::json(body).await?;
+        let id = id_of(body.get("blueprintId").and_then(Value::as_str))?;
+        let create = Command::Create(id.clone(), About::sent(&body)?);
+        return Ok(Some((id, create)));
+    }
+    let id = id_of(Some(params.get("id")))?;
+    let component = || sent::id(Some(params.get("componentId")), "cmp", "componentId");
+    let command = match rule {
+        ("PUT", ONE) => Command::Revise(About::sent(&sent::json(body).await?)?),
+        ("POST", COMPONENT) => Command::Attach(component()?),
+        ("DELETE", COMPONENT) => Command::Detach(component()?),
+        ("PUT", FIELDS) => {
+            let body = sent::json(body).await?;
+            Command::SetFields(sent_rules(&body, "fieldRules", FieldRule::sent)?)
+        }
+        ("PUT", DIMENSIONS) => {
+            let body = sent::json(body).await?;
+            let rules = sent_rules(&body, "dimensionRules", DimensionRule::sent)?;
+            Command::SetDimensions(rules)
+        }
+        ("PUT", ORDER) => Command::SetOrder(wanted_order(&sent::json(body).await?)?),
+        ("POST", PUBLISH) => Command::Publish,
+        ("POST", DEPRECATE) => Command::Deprecate,
+        ("POST", ARCHIVE) => Command::Archive,
+        _ => return Ok(None),
+    };
+    Ok(Some((id, command)))
+}
+
+/// Carries out the command behind a rule. None for a rule that is not about a Blueprint.
+pub async fn command(
+    commands: &Commands<'_>,
+    rule: (&str, &str),
+    params: &Params,
+    body: Body,
+) -> Result<Option<Answer>, Stop> {
+    let Some((id, command)) = asked(rule, params, body).await? else {
+        return Ok(None);
+    };
+    let status = match command {
+        Command::Create(..) | Command::Attach(_) => StatusCode::CREATED,
+        _ => StatusCode::OK,
+    };
+    let stream = format!("catalog.blueprint-{id}");
+    let decide = |now: Option<&Blueprint>| command.decide(now);
+    let told = commands.carry_out(&stream, &id, decide).await?;
+    Ok(Some(Answer::new(status, told)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CLOSED: &str = "Only draft blueprints can change identity-bearing structure.";
+
+    fn does(now: &mut Option<Blueprint>, command: Command) -> Result<Value, String> {
+        let (kind, payload) = command.decide(now.as_ref()).map_err(|refused| refused.0)?;
+        *now = Blueprint::after(now.take(), kind, &payload);
+        assert!(now.is_some(), "{kind}");
+        Ok(payload)
+    }
+
+    fn about(description: Value) -> About {
+        let sent = json!({ "key": " Card ", "name": "Card", "description": description });
+        About::sent(&sent).unwrap()
+    }
+
+    fn created() -> Option<Blueprint> {
+        let mut now = None;
+        let create = Command::Create("bpr_1".into(), about(json!("All")));
+        does(&mut now, create).unwrap();
+        now
+    }
+
+    fn fields(rules: &[(&str, bool)]) -> Command {
+        let rules = rules.iter().map(|(id, required)| FieldRule {
+            field_id: (*id).into(),
+            required: Some(*required),
+        });
+        Command::SetFields(rules.collect())
+    }
+
+    fn dimensions(ids: &[&str]) -> Command {
+        let rules = ids.iter().map(|id| {
+            let rule =
+                json!({ "dimensionId": id, "required": true, "allowedOptionIds": ["chc_1"] });
+            DimensionRule::sent(&rule, "").unwrap()
+        });
+        Command::SetDimensions(rules.collect())
+    }
+
+    fn ordered(ids: &[&str]) -> Command {
+        let sent = json!({ "canonicalDimensionOrder": ids });
+        Command::SetOrder(wanted_order(&sent).unwrap())
+    }
+
+    #[test]
+    fn a_blueprint_is_created_once_and_first() {
+        let mut now = None;
+        let first = "Blueprint must be created first.";
+        for early in [
+            Command::Publish,
+            fields(&[]),
+            Command::Attach("cmp_1".into()),
+        ] {
+            assert_eq!(does(&mut now, early).unwrap_err(), first);
+        }
+        now = created();
+        assert_eq!(
+            serde_json::to_string(&now).unwrap(),
+            r#"{"id":"bpr_1","key":"Card","name":{"defaultLocale":"en","values":{"en":"Card"}},"description":{"defaultLocale":"en","values":{"en":"All"}},"status":"draft","componentIds":[],"fieldRules":[],"dimensionRules":[],"canonicalDimensionOrder":[]}"#
+        );
+        let again = Command::Create("bpr_1".into(), about(json!(null)));
+        let refused = does(&mut now, again).unwrap_err();
+        assert_eq!(refused, "Blueprint has already been created.");
+        let emptied = does(&mut now, Command::Revise(about(json!(null)))).unwrap();
+        assert_eq!(emptied["description"]["values"], json!({}));
+    }
+
+    #[test]
+    fn components_are_attached_once_and_detached() {
+        let mut now = created();
+        for id in ["cmp_b", "cmp_a"] {
+            does(&mut now, Command::Attach(id.into())).unwrap();
+        }
+        let told = serde_json::to_value(&now).unwrap();
+        assert_eq!(told["componentIds"], json!(["cmp_a", "cmp_b"]));
+        let refused = does(&mut now, Command::Attach("cmp_a".into())).unwrap_err();
+        assert_eq!(refused, "Blueprint already references that component.");
+        does(&mut now, Command::Detach("cmp_a".into())).unwrap();
+        let refused = does(&mut now, Command::Detach("cmp_a".into())).unwrap_err();
+        assert_eq!(refused, "Blueprint does not reference that component.");
+    }
+
+    #[test]
+    fn an_order_has_every_dimension_once_and_loses_those_that_go() {
+        let mut now = created();
+        does(&mut now, dimensions(&["dim_b", "dim_a"])).unwrap();
+        let refused = does(&mut now, Command::Publish).unwrap_err();
+        let told = "Published blueprints require a canonical order for every dimension.";
+        assert_eq!(refused, told);
+        let told =
+            "Blueprint product resolution rules must include exactly the current dimensions.";
+        for other in [
+            &[][..],
+            &["dim_a"],
+            &["dim_a", "dim_a"],
+            &["dim_a", "dim_c"],
+            &["dim_a", " dim_b"],
+            &["dim_a", "dim_b", "dim_a"],
+        ] {
+            assert_eq!(does(&mut now, ordered(other)).unwrap_err(), told);
+        }
+        does(&mut now, ordered(&["dim_b", "dim_a"])).unwrap();
+        does(&mut now, dimensions(&["dim_c", "dim_a"])).unwrap();
+        let left = &now.as_ref().unwrap().canonical_dimension_order;
+        assert_eq!(left, &["dim_a"]);
+        assert!(does(&mut now, Command::Publish).is_err());
+        does(&mut now, ordered(&["dim_c", "dim_a"])).unwrap();
+        does(&mut now, Command::Publish).unwrap();
+        for none in [json!({}), json!({ "canonicalDimensionOrder": [1] })] {
+            let refused = wanted_order(&none).unwrap_err().0;
+            assert_eq!(refused, "canonicalDimensionOrder must be a list of texts.");
+        }
+    }
+
+    #[test]
+    fn one_in_use_only_takes_a_field_that_becomes_optional() {
+        let mut now = created();
+        let rules = [("fld_b", true), ("fld_a", true), ("fld_c", false)];
+        does(&mut now, fields(&rules)).unwrap();
+        does(&mut now, Command::Publish).unwrap();
+        for other in [
+            &[("fld_a", true), ("fld_b", true), ("fld_c", false)][..],
+            &[("fld_a", false), ("fld_b", true), ("fld_c", true)],
+            &[("fld_a", false), ("fld_b", true)],
+            &[("fld_a", false), ("fld_b", true), ("fld_a", false)],
+            &[("fld_a", false), ("fld_b", true), ("fld_d", false)],
+        ] {
+            assert_eq!(does(&mut now, fields(other)).unwrap_err(), CLOSED);
+        }
+        let eased = [("fld_c", false), ("fld_b", false), ("fld_a", true)];
+        let set = does(&mut now, fields(&eased)).unwrap();
+        assert_eq!(set["fieldRules"][0]["fieldId"], "fld_a");
+        for other in [
+            dimensions(&[]),
+            ordered(&[]),
+            Command::Attach("cmp_1".into()),
+        ] {
+            assert_eq!(does(&mut now, other).unwrap_err(), CLOSED);
+        }
+        does(&mut now, Command::Deprecate).unwrap();
+        let eased = [("fld_a", false), ("fld_b", false), ("fld_c", false)];
+        assert_eq!(does(&mut now, fields(&eased)).unwrap_err(), CLOSED);
+    }
+
+    #[test]
+    fn a_blueprint_goes_through_its_statuses_in_order() {
+        let mut now = created();
+        let steps = [
+            (Command::Publish, "Only draft blueprints can be published."),
+            (
+                Command::Deprecate,
+                "Only active blueprints can be deprecated.",
+            ),
+            (
+                Command::Archive,
+                "Only deprecated blueprints can be archived.",
+            ),
+        ];
+        for (at, (step, _)) in steps.iter().enumerate() {
+            for (other, (early, told)) in steps.iter().enumerate() {
+                if other != at {
+                    assert_eq!(does(&mut now, early.clone()).unwrap_err(), *told);
+                }
+            }
+            does(&mut now, step.clone()).unwrap();
+        }
+        let late = Command::Revise(about(json!("")));
+        let refused = does(&mut now, late).unwrap_err();
+        assert_eq!(refused, "Archived blueprints cannot be revised.");
+    }
+
+    #[test]
+    fn an_event_that_cannot_follow_is_not_read() {
+        for kind in [CREATED, FIELDS_SET, ORDER_SET, "catalog.blueprint.renamed"] {
+            assert_eq!(Blueprint::after(created(), kind, &json!({})), None);
+        }
+        let first = json!({ "blueprintId": "bpr_1", "key": "a", "name": {}, "description": {} });
+        assert!(Blueprint::after(None, CREATED, &first).is_some());
+        assert_eq!(Blueprint::after(None, REVISED, &first), None);
+    }
+}
