@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[33]",
+      fieldPath: "reviewManifest.productTruthRefs[35]",
       ref: registrationFieldsRef,
     },
     union: "fields",

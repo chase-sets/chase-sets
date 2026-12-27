@@ -5,10 +5,7 @@
 //! label is bought. When a correction was deleted because its time ran out, the seller enters it
 //! again or chooses the marketplace's address. When the address cannot be changed (a label is bought or being bought, or the
 //! channel keeps it), the page says why and offers no form. Every form works without a script.
-use corten::{
-    i18n::{DateStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::prelude::*;
 use platform::{
     callout::Callout,
     heading::{BackLink, HeadStack, PageTitle, PartTitle},
@@ -22,6 +19,7 @@ use super::{
 use crate::{
     app::url,
     batch_documents::Address,
+    clock::Clock,
     ship_to::{AddressInput, Screen, Standing},
     text::{ChannelsMsg, Pilot, pilot},
 };
@@ -33,18 +31,13 @@ pub struct ShipToPageId;
 #[derive(Id, Clone, Copy)]
 pub struct ShipToFormId;
 
-/// When the seller gave the correction, as a date; as it was sent when it is not a time.
-fn day(t: Pilot, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date(at, DateStyle::Medium).to_string())
-}
-
 /// Why the address cannot be changed and what to do about it, as the API says it.
 fn recovery(t: Pilot, reason: &str, action: &str) -> String {
     t.postage_recovery(pilot::PostageRecovery { reason, action }).to_string()
 }
 
 #[component(css)]
-pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Render {
+pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, clock: Clock, screen: &'a Screen) -> impl Render {
     let f = AddressInput::FIELDS;
     let ship_to = &screen.ship_to;
     let channel = provider_word(c, &ship_to.provider_key);
@@ -109,7 +102,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                     <section class={Panel}>
                         <h2 class={PartTitle {}}>{t.postage_address_yours()}</h2>
                         <Lines address={&correction.ship_to} />
-                        <p class={Muted}>{t.postage_address_since(&day(t, &correction.corrected_at))}</p>
+                        <p class={Muted}>{t.postage_address_since(&clock.day(&correction.corrected_at))}</p>
                     </section>
                 }
             </div>
@@ -144,7 +137,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                                 <input type="hidden" name={f.revision} value={revision}>
                                 <input type="hidden" name={f.basis} value={basis}>
                                 <button
-                                    class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                                    class={Button {variant:ButtonVariant::Outline,size:ButtonSize::Md}}
                                     type="submit"
                                     name={f.step}
                                     value="save"
@@ -194,7 +187,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                         <input type="hidden" name={f.revision} value={revision}>
                         <input type="hidden" name={f.basis} value={basis}>
                         <button
-                            class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}}
+                            class={Button {variant:ButtonVariant::Outline,size:ButtonSize::Md}}
                             type="submit"
                             name={f.step}
                             value="marketplace"
