@@ -647,18 +647,48 @@ describe("acceptCanonicalScopeRecordProposal", () => {
     });
   });
 
-  it("sees the key of a set of another game that is not projected yet", async () => {
+  it.each([
+    { state: "projected", first: "magic", second: "pokemon" },
+    { state: "projected", first: "pokemon", second: "magic" },
+    { state: "not projected yet", first: "magic", second: "yugioh" },
+    { state: "not projected yet", first: "magic", second: "pokemon" },
+    { state: "not projected yet", first: "pokemon", second: "magic" },
+  ] as const)("puts $second in the key when a $first set that is $state holds it", async ({ state, first, second }) => {
     const harness = buildHarness();
-    harness.addProductLine("yugioh", "ref_yugioh_line", "yu-gi-oh-official-card-game");
-    harness.addProductLine("magic", "ref_magic_line", "magic-the-gathering");
-    harness.addProposal(sdyProposal());
-    harness.addProposal({ ...sdyProposal(), proposal_id: "magic", product_domain: "magic", name: "Sandy" });
-    expect(await harness.accept("magic", CREATE)).toMatchObject({ ok: true });
-    expect(await harness.accept("sdy", CREATE)).toMatchObject({ ok: true });
+    // Pokemon keeps its sets as `expansion` records and the other games as `set` records.
+    const games = {
+      magic: { kind: "set", line: "magic-the-gathering" },
+      pokemon: { kind: "expansion", line: "pokemon-trading-card-game" },
+      yugioh: { kind: "set", line: "yu-gi-oh-official-card-game" },
+    };
+    const propose = (game: keyof typeof games) => {
+      harness.addProductLine(game, `ref_${game}_line`, games[game].line);
+      harness.addProposal({
+        ...sdyProposal(),
+        proposal_id: game,
+        product_domain: game,
+        scope_kind: games[game].kind,
+        name: `A ${game} set`,
+        official_set_code: "LTR",
+      });
+    };
+    if (state === "projected") {
+      harness.referenceKeys.push({
+        reference_record_id: "ref_first",
+        type_key: games[first].kind,
+        key: "ltr-en",
+        product_domain: first,
+      });
+    } else {
+      propose(first);
+      expect(await harness.accept(first, CREATE)).toMatchObject({ ok: true });
+    }
+    propose(second);
 
-    const key = (id: string) =>
-      harness.payloads(`catalog.reference-record-${acceptedReferenceRecordIdForProposal(id)}`)[0]!.key;
-    expect([key("magic"), key("sdy")]).toEqual(["sdy-en", "yugioh-sdy-en"]);
+    expect(await harness.accept(second, CREATE)).toMatchObject({ ok: true });
+    expect(
+      harness.payloads(`catalog.reference-record-${acceptedReferenceRecordIdForProposal(second)}`)[0],
+    ).toMatchObject({ typeKey: games[second].kind, key: `${second}-ltr-en` });
   });
 
   it("creates Japanese sets whose different names keep only the same digits", async () => {
@@ -828,7 +858,10 @@ function buildHarness() {
       if (text.includes("FROM catalog_reference_records")) {
         return {
           rows: referenceKeys.filter(
-            (row) => row.type_key === params[0] && row.key === params[1] && row.reference_record_id !== params[2],
+            (row) =>
+              (params[0] as string[]).includes(row.type_key) &&
+              row.key === params[1] &&
+              row.reference_record_id !== params[2],
           ),
         };
       }
