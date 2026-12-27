@@ -661,8 +661,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 actor(&["orders.view", "listings.view", "channels.view"])
             }
             "looker" => actor(&["orders.view"]),
-            "trader" => actor(&["accounts.view", "orders.view", "listings.view"]),
-            "shopper_account" => actor(&["accounts.view", "orders.view"]),
+            "buys_and_sells" => actor(&["accounts.view", "orders.view", "listings.view"]),
+            "only_buys" => actor(&["accounts.view", "orders.view"]),
             // Buyers who may open the order an accepted offer became, which Ordering names
             // (`offer_buyer`), does not have yet (`offer_buyer_early`) or cannot say (`offer_buyer_dark`).
             "offer_buyer" | "offer_buyer_early" | "offer_buyer_dark" => {
@@ -5944,7 +5944,7 @@ async fn the_nav_draws_the_carts_count_for_a_member_a_guest_cart_or_none() {
 #[tokio::test]
 async fn a_sellers_purchases_are_in_the_phones_account_menu_when_the_bar_has_no_room() {
     let pilot = Pilot::new().await;
-    for (session, in_menu) in [("trader", true), ("shopper_account", false)] {
+    for (session, in_menu) in [("buys_and_sells", true), ("only_buys", false)] {
         let (status, _, html) = pilot.send(get("/search", Some(session))).await;
         assert_eq!(status, StatusCode::OK, "{session}: {html}");
         let phone = html.split_once("</main>").unwrap().1.split_once("</nav>").unwrap().0;
