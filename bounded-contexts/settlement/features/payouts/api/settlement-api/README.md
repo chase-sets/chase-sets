@@ -35,8 +35,9 @@ The host relays every other request under `/api/settlement`: all writes, and the
 2. `/provider-health` tells how the TypeScript API's own Stripe connection is set up.
 3. `/payouts/reconciliation/jobs/{jobId}/events` is a stream.
 4. `/wallet/staging-proof-credits/{accountId}` is for staging only.
-5. `/wallet/prepaid/attention` and `/wallet/prepaid/accounts/{accountId}` are for operators, and
-   Prepaid Balance is off.
+5. `/wallet/prepaid/attention` and `/wallet/prepaid/accounts/{accountId}`, which are for operators,
+   and `/wallet/prepaid-funding-candidates` and `/wallet/prepaid-funding-candidates/{fundingId}`,
+   which are for the account itself. Prepaid Balance is off.
 6. `/clearance-policy` and `/payout-bounds-policy` are the policy documents every context has.
 
 ## Who may read what
