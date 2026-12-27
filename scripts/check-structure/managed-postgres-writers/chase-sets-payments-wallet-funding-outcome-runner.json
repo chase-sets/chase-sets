@@ -5,8 +5,8 @@
   "consumers": {
     "examples/payments_wallet_funding_reconciliation_runner_parity.rs": "4382292cdd42bb3b3dde107cc27c6f8ee9a25c820d739b2afbbe154de9669e3e",
     "src/lib.rs": "f5a53a5b61b0f84c60188ef8ced4dd850206da764219b5ddf7b8ac0b938b37f2",
-    "src/postgres.rs": "f09d690da0f0a25680201389798624bc9673b00a79520445f709792af43d5225",
+    "src/postgres.rs": "9d153e06e97e2cb10d512c58722d463d46a2b5bc37357231cd0885851be7567f",
     "src/refund.rs": "778e5257ee6c6fefcb5adaad79a3f268eaa36706b814b5c9d0b4cad797754aa1",
-    "src/tests.rs": "fce5785389b84c8310eb58126e343a054b0ffb6d80876529f87888828c5f1896"
+    "src/tests.rs": "f28854640e5380e99574900638b4463781b814abab18f1dcfa87a6bdb94ce2d3"
   }
 }

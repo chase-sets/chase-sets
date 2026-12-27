@@ -83,6 +83,7 @@ const BACKFILL = "marketplace.review-opportunity-backfill";
 const DIGEST = "customer-feedback.attention-digest";
 const LIABILITY = "settlement.liability-reconciliation";
 const DEADLINES = "ordering.payment-deadline-sweep";
+const PAYMENTS = "payments.reconciliation";
 const FUNDINGS = "payments.wallet-funding-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
 const REMATCH = "inventory.channel-sku-rematch";
@@ -443,7 +444,7 @@ describe("native scheduled jobs", () => {
       Object.fromEntries(Object.entries(env).filter(([name]) => name.includes("STRIPE")));
     const secretKey = "sk_test_fixture";
     const apiBaseUrl = "http://localhost:4010";
-    for (const name of [LIABILITY, DEADLINES, FUNDINGS] as const) {
+    for (const name of [LIABILITY, DEADLINES, PAYMENTS, FUNDINGS] as const) {
       expect(given(environment(name, { secretKey }))).toEqual({ NATIVE_STRIPE_SECRET_KEY: secretKey });
       expect(given(environment(name, { secretKey, apiBaseUrl }))).toEqual({
         NATIVE_STRIPE_SECRET_KEY: secretKey,
@@ -1131,7 +1132,8 @@ describe("native scheduled jobs", () => {
     expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
       // Up to 100 overdue orders a pass, each of which waits on Stripe.
       DEADLINES,
-      // Likewise up to 100 wallet fundings.
+      // Likewise up to 100 payments, creations or refunds each, and up to 100 wallet fundings.
+      PAYMENTS,
       FUNDINGS,
       // Pricing's, each of which can go through every product.
       "pricing.market-rollups-closer",

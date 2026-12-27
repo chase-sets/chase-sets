@@ -1225,3 +1225,97 @@ fn a_hold_is_released_once() {
     let never = held.release("hold_1", "payment-failed", None);
     assert_eq!(never, Err(Stop::Poison));
 }
+
+const CREDIT_HOLD: &str = "hold_balance_credit_pay_1";
+
+/// The hold on the credit `pay_1` uses, as its wallet records it.
+fn credit_hold(extra: Value) -> (&'static str, Value) {
+    let data = json!({
+        "accountId": "acc_s", "holdId": CREDIT_HOLD, "paymentId": "pay_1", "amount": "20.00",
+        "currencyCode": "usd", "placedAt": "2026-12-01T09:00:00+02:00", "expiresAt": null,
+    });
+    (wallet::HOLD_PLACED, with(data, extra))
+}
+
+#[test]
+fn the_hold_of_a_payment_never_made_is_released_or_can_no_longer_be_placed() {
+    let at = json!(AT);
+    let retire = |history: &[(&str, Value)], account: &str| {
+        fold(history)?.retire(account, "pay_1", "payment-cancelled", Some(&at))
+    };
+    let retired = (
+        wallet::HOLD_RETIRED,
+        json!({
+            "accountId": "acc_s", "holdId": CREDIT_HOLD, "paymentId": "pay_1",
+            "currencyCode": "usd", "reason": "payment-cancelled", "retiredAt": AT,
+        }),
+    );
+    let released = |payment: Value| {
+        let data = json!({
+            "accountId": "acc_s", "holdId": CREDIT_HOLD, "paymentId": payment, "amount": "20.00",
+            "reason": "payment-cancelled", "releasedAt": AT,
+        });
+        (wallet::HOLD_RELEASED, data)
+    };
+    let empty = [opened("usd")];
+    assert_eq!(retire(&empty, "acc_s"), Ok(vec![retired.clone()]));
+    let held = [opened("usd"), credit_hold(json!({}))];
+    let given_back = released(json!("pay_1"));
+    assert_eq!(retire(&held, "acc_s"), Ok(vec![given_back.clone()]));
+    // One placed without its payment is this payment's by its id.
+    let nameless = [opened("usd"), credit_hold(json!({ "paymentId": null }))];
+    assert_eq!(retire(&nameless, "acc_s"), Ok(vec![released(Value::Null)]));
+    // Either happens once.
+    for history in [
+        vec![opened("usd"), retired],
+        [held.to_vec(), vec![given_back]].concat(),
+    ] {
+        assert_eq!(retire(&history, "acc_s"), Ok(vec![]), "{history:?}");
+    }
+    let others = [opened("usd"), credit_hold(json!({ "paymentId": "pay_2" }))];
+    for (history, account) in [
+        (vec![], "acc_s"),
+        (empty.to_vec(), "acc_t"),
+        (others.to_vec(), "acc_s"),
+    ] {
+        assert_eq!(retire(&history, account), Err(Stop::Poison), "{history:?}");
+    }
+    let never = fold(&empty)
+        .unwrap()
+        .retire("acc_s", "pay_1", "payment-cancelled", None);
+    assert_eq!(never, Err(Stop::Poison));
+    // The id and the time a hold lasts are the aggregate's.
+    assert!(DOMAIN.contains(r#"return `hold_balance_credit_${paymentId}`;"#));
+    assert!(DOMAIN.contains("const DEFAULT_SPEND_HOLD_TTL_MS = 72 * 60 * 60 * 1000;"));
+}
+
+#[test]
+fn a_hold_without_an_expiry_gets_the_one_it_would_have_had() {
+    let at = json!(AT);
+    let expire = |history: &[(&str, Value)]| fold(history)?.set_expiry(CREDIT_HOLD, Some(&at));
+    let set = (
+        wallet::HOLD_EXPIRY_SET,
+        json!({
+            "accountId": "acc_s", "holdId": CREDIT_HOLD,
+            "expiresAt": "2026-12-04T07:00:00.000Z", "setAt": AT,
+        }),
+    );
+    let held = vec![opened("usd"), credit_hold(json!({}))];
+    assert_eq!(expire(&held), Ok(vec![set.clone()]));
+    let released = json!({ "holdId": CREDIT_HOLD, "amount": "20.00" });
+    let mut unsaid = credit_hold(json!({}));
+    unsaid.1 = without(unsaid.1, "expiresAt");
+    for history in [
+        [held.clone(), vec![set]].concat(),
+        [held, vec![(wallet::HOLD_RELEASED, released)]].concat(),
+        vec![opened("usd"), credit_hold(json!({ "expiresAt": AT }))],
+        vec![opened("usd"), unsaid],
+        vec![opened("usd")],
+    ] {
+        assert_eq!(expire(&history), Ok(vec![]), "{history:?}");
+    }
+    let placed = |at: Value| vec![opened("usd"), credit_hold(json!({ "placedAt": at }))];
+    assert_eq!(expire(&placed(Value::Null)), Err(Stop::Poison));
+    assert_eq!(expire(&placed(json!("December 1, 2026"))), Err(Stop::Time));
+    assert_eq!(expire(&[]), Err(Stop::Poison));
+}

@@ -1,15 +1,19 @@
-//! What Stripe says of a payment, against what Payments has recorded of it. Ordering's
-//! deadline job settles with it whether an order was paid after all. See the README.
+//! Payments' `payments.reconciliation` as a leased scheduled job. It finds out from
+//! Stripe what became of the payments, and of everything else that was asked of Stripe
+//! for one, that nobody has settled. See the README for its rules.
 use chase_sets_projection_runner::{
-    Fact, js,
+    Fact,
     time::{self, Parsed},
 };
+use chase_sets_settlement_fulfillment_source_runner::wallet::signed_cents;
 use chase_sets_stripe::payments::{self, Liability, Outcome, Returned};
 use serde_json::{Map, Value, json};
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 mod reason;
+pub mod refund;
+pub mod replay;
 #[cfg(test)]
 mod tests;
 
@@ -24,12 +28,12 @@ pub const AUTHORIZED: &str = "payments.payment-authorized";
 pub const CAPTURED: &str = "payments.payment-captured";
 pub const FAILED: &str = "payments.payment-failed";
 pub const CANCELLED: &str = "payments.payment-cancelled";
+pub const REFUND_REQUESTED: &str = "payments.payment-refund-requested";
 pub const REFUNDED: &str = "payments.payment-refunded";
 pub const DISPUTED: &str = "payments.payment-disputed";
 pub const LIABILITY_RECORDED: &str = "payments.payment-liability-shift-recorded";
 /// The facts of a payment that change nothing this job reads.
-const OTHERS: [&str; 7] = [
-    "payments.payment-refund-requested",
+const OTHERS: [&str; 6] = [
     "payments.payment-dispute-evidence-submitted",
     "payments.payment-dispute-evidence-unavailable",
     "payments.payment-fraud-warning-received",
@@ -40,15 +44,24 @@ const OTHERS: [&str; 7] = [
 
 const STRIPE: &str = "stripe";
 const BALANCE_CREDIT: &str = "balance-credit";
+const INTENT: &str = "payment-intent";
 /// Why a payment failed that Stripe never took.
 const CREATION_REJECTED: &str = "payment_creation_rejected";
-/// The ways a payment can be created (`PaymentCreationAttempt["branch"]`).
-const BRANCHES: [&str; 5] = [
-    "balance",
-    "checkout-session",
-    "saved",
-    "agentic",
-    "buyer-inline",
+/// How long after Stripe was first asked for a payment it may be asked again
+/// (`CREATE_REPLAY_MS`).
+pub(crate) const RESENDING_MS: i64 = 15 * 60 * 1000;
+/// What is recorded of a payment only before Stripe is asked for it
+/// (`PaymentCreationAttempt`).
+const ATTEMPT: [&str; 9] = [
+    "branch",
+    "operationKey",
+    "idempotencyKey",
+    "wireKey",
+    "providerRequestedAt",
+    "window",
+    "journalDeadline",
+    "providerRequestDigest",
+    "recipe",
 ];
 
 /// An event a command decided: its type and payload.
@@ -70,11 +83,99 @@ pub enum Status {
     Disputed,
 }
 
+/// The way a payment was to be created (`PaymentCreationAttempt["branch"]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Branch {
+    /// Wallet credit pays for all of it, so Stripe has no part in it.
+    Balance,
+    Session,
+    Saved,
+    Agentic,
+    Inline,
+}
+
+impl Branch {
+    fn read(branch: &str) -> Option<Self> {
+        Some(match branch {
+            "balance" => Self::Balance,
+            "checkout-session" => Self::Session,
+            "saved" => Self::Saved,
+            "agentic" => Self::Agentic,
+            "buyer-inline" => Self::Inline,
+            _ => return None,
+        })
+    }
+
+    /// `creationPaymentKind`.
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Balance => BALANCE_CREDIT,
+            Self::Session => "checkout-session",
+            Self::Saved | Self::Agentic | Self::Inline => INTENT,
+        }
+    }
+
+    /// The kind of the operation that creates it.
+    pub fn operation(self) -> &'static str {
+        match self {
+            Self::Balance => "balance-credit-capture",
+            _ => "payment-session-create",
+        }
+    }
+
+    /// Whether what was sent to Stripe for it is known in full, and so can be sent again.
+    fn repeatable(self) -> bool {
+        matches!(self, Self::Session | Self::Saved)
+    }
+}
+
+/// What the wallet credit a payment uses needs, once it is known whether the payment was
+/// made (`settleWallet`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credit {
+    /// It uses none.
+    Unused,
+    /// The payment was never made, so its hold is released.
+    Release,
+    /// The payment waits to be confirmed, so its hold gets an expiry.
+    Expire,
+    /// Settlement releases the hold by itself, for this reason.
+    Ended(&'static str),
+    /// Nothing is known to be right.
+    Unclear,
+}
+
+/// A refund of a payment, as the payment's own facts have it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Part {
+    refund: String,
+    /// What Stripe is to give back of it, or gave back, in minor units. The rest is wallet
+    /// credit.
+    cents: i64,
+}
+
+impl Part {
+    fn read(data: &Object) -> Result<Option<Self>, Reason> {
+        let Some(refund) = text(data, "refundId") else {
+            return Ok(None);
+        };
+        let cents = |field| text(data, field).map(|cents| signed_cents(cents).ok_or(UNREADABLE));
+        let all = cents("amount").ok_or(UNREADABLE)??;
+        let credit = cents("balanceCreditRefundAmount").unwrap_or(Ok(0))?;
+        Ok(Some(Self {
+            refund: refund.to_owned(),
+            cents: all - credit,
+        }))
+    }
+}
+
 /// A payment as its facts leave it (`PaymentState`), those decided since included.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Payment {
     /// The first fact of it.
     root: Object,
+    /// None for one that was recorded only after Stripe had made it.
+    pub branch: Option<Branch>,
     pub status: Status,
     /// What it is at Stripe, and what Stripe calls it.
     kind: Option<String>,
@@ -82,7 +183,12 @@ pub struct Payment {
     attached: bool,
     authorized: bool,
     captured: bool,
+    /// Whether it failed and was not captured since, even if it was cancelled after that.
+    failed: bool,
     failure: Option<String>,
+    /// The refunds that were asked for and are not issued yet, and those that are.
+    requested: Vec<Part>,
+    issued: Vec<Part>,
     /// The last word on who bears a dispute of it.
     liability: Option<Object>,
     /// What the commands decided and nobody has recorded yet.
@@ -103,16 +209,14 @@ impl Payment {
     }
 
     fn root(kind: &str, data: &Object) -> Result<Self, Reason> {
-        // Whether it was recorded before Stripe made it.
-        let awaited = match kind {
-            RECORDED => true,
-            CREATED => false,
+        let branch = match kind {
+            RECORDED => {
+                let branch = text(data, "branch").and_then(Branch::read);
+                Some(branch.ok_or(UNREADABLE)?)
+            }
+            CREATED => None,
             _ => return Err(NOT_CREATED),
         };
-        let branch = text(data, "branch");
-        if awaited && !branch.is_some_and(|branch| BRANCHES.contains(&branch)) {
-            return Err(UNREADABLE);
-        }
         for field in [
             "paymentId",
             "buyerAccountId",
@@ -131,22 +235,26 @@ impl Payment {
         if !orders.is_some_and(|orders| orders.iter().all(Value::is_string)) {
             return Err(UNREADABLE);
         }
-        let known = |field| match awaited {
-            true => None,
-            false => text(data, field).map(str::to_owned),
+        let known = |field| match branch {
+            Some(_) => None,
+            None => text(data, field).map(str::to_owned),
         };
         Ok(Self {
-            status: match awaited {
-                true => Status::ProviderPending,
-                false => Status::PendingConfirmation,
+            status: match branch {
+                Some(_) => Status::ProviderPending,
+                None => Status::PendingConfirmation,
             },
             kind: known("processorPaymentKind"),
             reference: known("processorPaymentReference"),
             root: data.clone(),
+            branch,
             attached: false,
             authorized: false,
             captured: false,
+            failed: false,
             failure: None,
+            requested: Vec::new(),
+            issued: Vec::new(),
             liability: None,
             decided: Vec::new(),
         })
@@ -170,7 +278,7 @@ impl Payment {
             REJECTED if awaited => {
                 self.status = Status::Failed;
                 self.reference = given("processorPaymentReference");
-                self.kind = self.reference.as_ref().map(|_| "payment-intent".into());
+                self.kind = self.reference.as_ref().map(|_| INTENT.into());
                 self.failure = Some(CREATION_REJECTED.into());
             }
             REJECTED => return Err(ODD_REJECTION),
@@ -178,16 +286,28 @@ impl Payment {
             CAPTURED => {
                 self.status = Status::Captured;
                 self.captured = true;
+                self.failed = false;
                 self.failure = None;
             }
             FAILED => {
                 self.status = Status::Failed;
+                self.failed = true;
                 self.failure = given("failureCode");
             }
             CANCELLED => self.status = Status::Cancelled,
+            REFUND_REQUESTED => {
+                let part = Part::read(data)?.ok_or(UNREADABLE)?;
+                if !self.requested.iter().any(|own| own.refund == part.refund) {
+                    self.requested.push(part);
+                }
+            }
             REFUNDED => {
                 self.status = Status::Refunded;
                 self.failure = None;
+                if let Some(part) = Part::read(data)? {
+                    self.requested.retain(|own| own.refund != part.refund);
+                    self.issued.push(part);
+                }
             }
             DISPUTED => {
                 self.status = Status::Disputed;
@@ -239,6 +359,14 @@ impl Payment {
         self.kind.as_deref() == Some(BALANCE_CREDIT)
     }
 
+    /// What Stripe is to give back for the refund `id`, in minor units
+    /// (`processorRefundPart`). None for one of which the payment has recorded nothing, as
+    /// was once usual.
+    pub fn refund_part(&self, id: &str) -> Option<i64> {
+        let mut parts = self.requested.iter().chain(&self.issued);
+        parts.find(|part| part.refund == id).map(|part| part.cents)
+    }
+
     /// Whether it is a payment of `buyer` for `order`, among others.
     pub fn pays(&self, order: &str, buyer: &str) -> bool {
         self.buyer() == buyer && self.orders().contains(&order)
@@ -246,8 +374,8 @@ impl Payment {
 
     /// Whether Stripe is to collect just what `seen` says, or has collected it.
     fn same_amount(&self, seen: &payments::Payment) -> bool {
-        let own = cents(self.field("processorAmount"));
-        own.is_some() && seen.amount == own
+        let cents = signed_cents(self.field("processorAmount"));
+        cents.is_some() && seen.amount == cents
     }
 
     fn same_currency(&self, seen: &payments::Payment) -> bool {
@@ -360,7 +488,9 @@ impl Payment {
     /// it failed.
     fn capturable_after_failure(&self) -> Result<(), Reason> {
         let used = self.known("balanceCreditAmount");
-        let used = used.as_ref().map_or(Some(0), |used| cents(used.as_str()?));
+        let used = used
+            .as_ref()
+            .map_or(Some(0), |used| signed_cents(used.as_str()?));
         if self.captured {
             Err(ALREADY_CAPTURED)
         } else if self.failure.as_deref() == Some(CREATION_REJECTED) {
@@ -481,9 +611,157 @@ impl Payment {
             .cloned()
     }
 
+    /// Whether the operation `key` of `provider`, with its kind and idempotency key, is
+    /// the one that creates this payment (`withClaim`).
+    pub fn created_by(&self, key: &str, provider: &str, kind: &str, idempotency_key: &str) -> bool {
+        let branch = self.branch;
+        branch.is_some_and(|branch| branch.operation() == kind)
+            && self.field("operationKey") == key
+            && self.field("processorName") == provider
+            && self.field("wireKey") == idempotency_key
+    }
+
+    /// Whether `seen` is what Stripe made for this payment (`correlatedOutcome`, which does
+    /// not look at the amount). A session can still be paid after a card was declined for it,
+    /// so none counts as over.
+    pub fn made(&self, seen: &payments::Payment) -> bool {
+        let kind = self.branch.map(Branch::kind);
+        let known = match seen.outcome {
+            Outcome::Pending | Outcome::Authorized | Outcome::Captured => true,
+            Outcome::Failed | Outcome::Cancelled => kind == Some(INTENT),
+            Outcome::Unknown => false,
+        };
+        known
+            && self.field("processorName") == STRIPE
+            && kind == Some(seen.kind.as_str())
+            && seen.payment_id.as_deref() == Some(self.id())
+    }
+
+    /// `AttachPaymentProviderSession` with what Stripe `made`.
+    pub fn attach(&mut self, made: &payments::Payment, at: &str) -> Result<(), Reason> {
+        let provider = json!({
+            "processorPaymentKind": made.kind.as_str(),
+            "processorPaymentReference": made.reference,
+            "processorClientSecret": made.client_secret.as_ref().map(|hidden| &hidden.0),
+            "processorRedirectUrl": made.redirect_url.as_ref().map(|hidden| &hidden.0),
+            "processorStatus": made.status,
+        });
+        self.publish(object(provider), at)?;
+        match made.outcome {
+            Outcome::Captured => self.capture(&made.status, at),
+            Outcome::Authorized => self.authorize(&made.status, at),
+            Outcome::Failed => self.fail(made, at),
+            Outcome::Cancelled => self.cancel(at),
+            Outcome::Pending | Outcome::Unknown => Ok(()),
+        }
+    }
+
+    /// `AttachPaymentProviderSession` for a payment that wallet credit covers
+    /// (`localCapture`).
+    pub fn attach_credit(&mut self, at: &str) -> Result<(), Reason> {
+        const STATUS: &str = "balance-credit-captured";
+        let provider = json!({
+            "processorPaymentKind": BALANCE_CREDIT,
+            "processorPaymentReference": format!("{BALANCE_CREDIT}:{}", self.id()),
+            "processorClientSecret": null,
+            "processorRedirectUrl": null,
+            "processorStatus": STATUS,
+        });
+        self.publish(object(provider), at)?;
+        self.capture(STATUS, at)
+    }
+
+    fn publish(&mut self, provider: Object, at: &str) -> Result<(), Reason> {
+        if self.status != Status::ProviderPending {
+            return Err(NOT_PENDING);
+        }
+        let mut attached = provider.clone();
+        attached.insert("paymentId".into(), self.id().into());
+        attached.insert("attachedAt".into(), at.into());
+        let mut created = self.root.clone();
+        created.retain(|field, _| !ATTEMPT.contains(&field.as_str()));
+        created.extend(provider);
+        self.decide(ATTACHED, attached)?;
+        self.decide(CREATED, created)
+    }
+
+    /// `RejectPaymentProviderCreation`: Stripe declined the card, and kept only the
+    /// payment intent `reference`.
+    pub fn reject(&mut self, reference: &str, at: &str) -> Result<(), Reason> {
+        if self.status != Status::ProviderPending {
+            return Err(NOT_PENDING);
+        }
+        let rejected = json!({
+            "paymentId": self.id(),
+            "proof": "provider-rejection",
+            "processorPaymentReference": reference,
+            "rejectedAt": at,
+        });
+        self.decide(REJECTED, object(rejected))
+    }
+
     /// Whether its creation was rejected, so that it never was a payment.
     pub fn rejected(&self) -> bool {
         self.failure.as_deref() == Some(CREATION_REJECTED) && !self.attached
+    }
+
+    /// What its wallet credit needs. It must not wait for Stripe's answer any more.
+    pub fn credit(&self) -> Result<Credit, Reason> {
+        let used = signed_cents(self.field("balanceCreditAmount")).ok_or(UNREADABLE)?;
+        Ok(match self.status {
+            _ if used == 0 => Credit::Unused,
+            _ if self.rejected() => Credit::Release,
+            _ if self.captured => Credit::Ended("payment-captured"),
+            Status::PendingConfirmation => Credit::Expire,
+            // Paying again cancels one that failed, and its credit came back when it failed.
+            Status::Failed | Status::Cancelled if self.attached => {
+                Credit::Ended(match self.failed {
+                    true => "payment-failed",
+                    false => "payment-cancelled",
+                })
+            }
+            _ => Credit::Unclear,
+        })
+    }
+
+    /// When Stripe was first asked for it, in milliseconds.
+    pub fn asked_ms(&self) -> Option<i64> {
+        ms(self.field("providerRequestedAt"))
+    }
+
+    /// Until when, in milliseconds, the request whose `replay::digest` this is may be
+    /// sent to Stripe again. None when it is not the one that was sent, or may not be.
+    ///
+    /// One made for an evidence window has a key and a journal of that window's, which no
+    /// job has.
+    pub fn repeatable_until(&self, digest: &str) -> Option<i64> {
+        let own = |field| text(&self.root, field);
+        let same = self.status == Status::ProviderPending
+            && self.branch.is_some_and(Branch::repeatable)
+            && self.known("window").is_none()
+            && own("wireKey").is_some_and(|key| own("idempotencyKey") == Some(key))
+            && own("providerRequestDigest") == Some(digest);
+        let until = self.asked_ms().filter(|_| same)? + RESENDING_MS;
+        match self.known("journalDeadline") {
+            None => Some(until),
+            Some(deadline) => Some(until.min(ms(deadline.as_str()?)?)),
+        }
+    }
+
+    /// The saved payment method it was to be paid with, as it was then.
+    pub fn instrument(&self) -> Option<Instrument<'_>> {
+        let saved = self.root.get("recipe")?.get("savedInstrument")?;
+        let saved = saved.as_object()?;
+        Some(Instrument {
+            id: text(saved, "instrumentId").unwrap_or_default(),
+            consent: text(saved, "consentId"),
+            grant: text(saved, "agentGrantId"),
+        })
+    }
+
+    /// The key Stripe knows its creation by.
+    pub fn key(&self) -> &str {
+        self.field("wireKey")
     }
 
     /// When it was recorded, as its fact says it.
@@ -492,16 +770,12 @@ impl Payment {
     }
 }
 
-/// `tryMoneyToCents`.
-fn cents(amount: &str) -> Option<i64> {
-    let amount = js::trim(amount);
-    let (whole, part) = amount.split_once('.').unwrap_or((amount, "0"));
-    let digits = |of: &str| !of.is_empty() && of.bytes().all(|b| b.is_ascii_digit());
-    if !digits(whole) || !digits(part) || part.len() > 2 {
-        return None;
-    }
-    let cents: i64 = format!("{whole}{part:0<2}").parse().ok()?;
-    Some(cents).filter(|cents| *cents <= 999_999_999_999)
+/// A saved payment method, with the consent and the agent's grant it was used under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Instrument<'a> {
+    pub id: &'a str,
+    pub consent: Option<&'a str>,
+    pub grant: Option<&'a str>,
 }
 
 fn ms(at: &str) -> Option<i64> {

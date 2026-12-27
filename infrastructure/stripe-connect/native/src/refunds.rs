@@ -1,14 +1,11 @@
-//! What `createStripePaymentProcessorGateway` asks Stripe about the refunds of a payment
-//! that added funds to a wallet, and how it has Stripe make one. Nothing is asked twice:
-//! what came of a request whose answer did not come is the caller's to look up.
+//! What `createStripePaymentProcessorGateway` asks Stripe about the refunds of a payment, and
+//! how it has Stripe make one. Nothing is asked twice: what came of a request whose answer
+//! did not come is the caller's to look up.
 use super::{Error, LIMIT, Stripe, payments::text, whole};
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// The most pages of a payment's refunds that are read.
-const PAGES: usize = 10;
-
-/// The longest `wallet_refund` may take: no further page is asked for after `LIMIT`.
+/// The longest looking for a refund may take: no further page is asked for after `LIMIT`.
 pub const LOOKUP: Duration = LIMIT.saturating_mul(2);
 
 /// The largest whole number a JavaScript number holds exactly.
@@ -21,11 +18,24 @@ pub struct NewRefund<'a> {
     pub intent: &'a str,
     pub payment_id: &'a str,
     pub refund_id: &'a str,
+    /// The orders it is for, joined by commas.
+    pub order_ids: &'a str,
     /// In minor units.
     pub amount: i64,
     pub reason: &'a str,
-    pub purpose: &'a str,
+    pub purpose: Option<&'a str>,
     pub idempotency_key: &'a str,
+}
+
+/// A refund Stripe made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    pub reference: String,
+    pub status: Status,
+    /// Stripe's own word for its status.
+    pub word: String,
+    /// Why it failed or was cancelled.
+    pub failure_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +89,34 @@ pub struct Rejection {
     pub message_code: Option<String>,
     pub decline_code: Option<String>,
     pub param: Option<String>,
+    pub refusal: Refusal,
 }
+
+/// What an answer says of the refund that was asked for (`createRefund`, and the category
+/// `providerFailureCategory` puts it in, for which alone Stripe's message is read).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// Stripe holds the idempotency key for another request.
+    KeyConflict,
+    /// Stripe will never make it as it was asked for.
+    Final,
+    /// The account's key may not do this.
+    Access,
+    /// The account's balance does not cover it.
+    Balance,
+    Unavailable,
+    Other,
+}
+
+/// `definitiveRefundRefusalCodes`.
+const FINAL: [&str; 5] = [
+    "charge_already_refunded",
+    "charge_disputed",
+    "charge_not_refundable",
+    "refund_disputed_payment",
+    "amount_too_large",
+];
+const KEY_CONFLICT: &str = "idempotency_error";
 
 /// What looking for a refund came to (`ProcessorRefundLookup`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,19 +160,19 @@ pub struct Listed {
 }
 
 impl Stripe {
-    /// Asks for a refund. The reference it got and how it stands.
-    pub async fn refund(&self, refund: &NewRefund<'_>) -> Result<(String, Status), NotMade> {
+    /// Asks for a refund.
+    pub async fn refund(&self, refund: &NewRefund<'_>) -> Result<Made, NotMade> {
         let amount = refund.amount.to_string();
-        let form = [
+        let mut form = vec![
             ("payment_intent", refund.intent),
             ("amount", &amount),
             ("reason", "requested_by_customer"),
             ("metadata[payment_id]", refund.payment_id),
             ("metadata[refund_id]", refund.refund_id),
-            ("metadata[order_ids]", ""),
+            ("metadata[order_ids]", refund.order_ids),
             ("metadata[refund_reason]", refund.reason),
-            ("metadata[purpose]", refund.purpose),
         ];
+        form.extend(refund.purpose.map(|purpose| ("metadata[purpose]", purpose)));
         let request = self.writing(&["refunds"]).map_err(NotMade::Unsure)?;
         let request = request
             .form(&form)
@@ -165,9 +202,11 @@ impl Stripe {
         let refund = match reference {
             Some(reference) => self.the_refund(reference).await,
             None => match self.refunds_of(intent, refund_id).await {
-                Ok((Some(refund), ..)) => Ok(refund),
-                Ok((None, Some(evidence), refunds)) => return Lookup::Absent { evidence, refunds },
-                Ok((None, None, _)) => Err(Error::Unreadable),
+                Ok((mut own, ..)) if own.len() == 1 => Ok(own.remove(0)),
+                Ok((own, Some(evidence), refunds)) if own.is_empty() => {
+                    return Lookup::Absent { evidence, refunds };
+                }
+                Ok(_) => Err(Error::Unreadable),
                 Err(error) => Err(error),
             },
         };
@@ -177,68 +216,68 @@ impl Stripe {
             .map_or(Lookup::Unclear, Lookup::Found)
     }
 
+    /// The refund `refund_id` of the payment `payment_id` that Stripe holds for its payment
+    /// `intent`, if any (`retrievePaymentRefunds`). One it failed or cancelled moved no
+    /// money and is left out.
+    pub async fn held_refund(
+        &self,
+        payment_id: &str,
+        refund_id: &str,
+        intent: &str,
+    ) -> Result<Option<Refund>, Error> {
+        let (own, _, all) = self.refunds_of(intent, refund_id).await?;
+        let mut held = Vec::new();
+        for refund in &own {
+            match Status::of(refund["status"].as_str()) {
+                Status::Failed | Status::Cancelled => {}
+                _ if refund["metadata"]["payment_id"] != payment_id => {
+                    return Err(Error::Unreadable);
+                }
+                _ => held.push(read(refund).ok_or(Error::Unreadable)?),
+            }
+        }
+        if all.iter().any(|refund| refund.amount.is_none()) {
+            return Err(Error::Unreadable);
+        }
+        Ok(held.into_iter().next())
+    }
+
     async fn the_refund(&self, reference: &str) -> Result<Value, Error> {
         self.send(self.reading(&["refunds", reference], &[])?).await
     }
 
-    /// Every refund of the payment `intent`: the only one with `refund_id`, Stripe's id of
-    /// the last request and all of them. An error if the list cannot be read to its end or
-    /// has two of that id.
+    /// Every refund of the payment `intent`: those with `refund_id`, Stripe's id of the last
+    /// request and all of them. An error if the list cannot be read to its end.
     async fn refunds_of(
         &self,
         intent: &str,
         refund_id: &str,
-    ) -> Result<(Option<Value>, Option<String>, Vec<Listed>), Error> {
-        let started = Instant::now();
-        let (mut all, mut wanted) = (Vec::new(), None);
-        let mut last: Option<String> = None;
-        for _ in 0..PAGES {
-            if started.elapsed() >= LIMIT {
-                return Err(Error::Unreachable);
-            }
-            let mut query = vec![("payment_intent", intent), ("limit", "100")];
-            query.extend(last.as_deref().map(|last| ("starting_after", last)));
-            let reply = self.ask(self.reading(&["refunds"], &query)?).await?;
-            if !reply.status().is_success() {
-                return Err(Error::Refused(reply.status().as_u16()));
-            }
-            let evidence = request_id(reply.headers());
-            let page = whole(reply).await?;
-            let (Some(refunds), Some(more)) = (page["data"].as_array(), page["has_more"].as_bool())
-            else {
-                return Err(Error::Unreadable);
-            };
-            for refund in refunds {
-                all.push(listed(refund).ok_or(Error::Unreadable)?);
-                if refund["metadata"]["refund_id"] == refund_id
-                    && wanted.replace(refund.clone()).is_some()
-                {
-                    return Err(Error::Unreadable);
-                }
-            }
-            if !more {
-                return Ok((wanted, evidence, all));
-            }
-            let next = refunds.last().and_then(|refund| refund["id"].as_str());
-            if next.is_none() || next == last.as_deref() {
-                return Err(Error::Unreadable);
-            }
-            last = next.map(str::to_owned);
-        }
-        Err(Error::Unreadable)
+    ) -> Result<(Vec<Value>, Option<String>, Vec<Listed>), Error> {
+        let (mut refunds, evidence) = self
+            .list(&["refunds"], &[("payment_intent", intent)])
+            .await?;
+        let all: Option<Vec<Listed>> = refunds.iter().map(listed).collect();
+        refunds.retain(|refund| refund["metadata"]["refund_id"] == refund_id);
+        Ok((refunds, evidence, all.ok_or(Error::Unreadable)?))
     }
 }
 
-/// The reference a refund got and how it stands. One without a status is pending.
-fn created(refund: &Value) -> Result<(String, Status), Error> {
+/// One without a status is pending.
+fn created(refund: &Value) -> Result<Made, Error> {
     text(refund, "id")?.ok_or(Error::Unreadable)?;
-    let reference = refund["id"].as_str().unwrap_or_default().to_owned();
-    let status = match &refund["status"] {
-        Value::Null => Status::Pending,
-        Value::String(status) => Status::of(Some(status.trim())),
+    let word = match &refund["status"] {
+        Value::Null => "pending",
+        Value::String(status) => status.trim(),
         _ => return Err(Error::Unreadable),
     };
-    Ok((reference, status))
+    let status = Status::of(Some(word));
+    let failed = matches!(status, Status::Failed | Status::Cancelled);
+    Ok(Made {
+        reference: refund["id"].as_str().unwrap_or_default().to_owned(),
+        status,
+        word: word.to_owned(),
+        failure_reason: code(&refund["failure_reason"]).filter(|_| failed),
+    })
 }
 
 /// `refundCreateRejection`.
@@ -255,6 +294,31 @@ fn rejection(status: u16, request_id: Option<String>, error: &Value) -> Rejectio
         message_code: code(&error["message_code"]),
         decline_code: code(&error["decline_code"]),
         param: param.map(str::to_owned),
+        refusal: refusal(status, error),
+    }
+}
+
+fn refusal(status: u16, error: &Value) -> Refusal {
+    // `stripeErrorCode`.
+    let code = match &error["code"] {
+        Value::Null => error["type"].as_str().filter(|kind| *kind == KEY_CONFLICT),
+        code => code.as_str(),
+    };
+    match code {
+        Some(KEY_CONFLICT) if status == 400 => return Refusal::KeyConflict,
+        Some(code) if status == 400 && FINAL.contains(&code) => return Refusal::Final,
+        _ => {}
+    }
+    let message = error["message"].as_str().unwrap_or_default().to_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| message.contains(word));
+    match status {
+        _ if says(&["balance", "insufficient"]) => Refusal::Balance,
+        _ if says(&["capability", "requirement"]) => Refusal::Other,
+        _ if says(&["api key", "auth"]) => Refusal::Access,
+        _ if says(&["config", "url"]) => Refusal::Other,
+        401 | 403 => Refusal::Access,
+        429 | 500.. => Refusal::Unavailable,
+        _ => Refusal::Other,
     }
 }
 
@@ -266,7 +330,11 @@ fn own(refund: &Value, funding_id: &str, refund_id: &str, intent: &str) -> Optio
         && kept["purpose"] == "wallet-funding"
         && refund["payment_intent"] == intent
         && refund["currency"] == "usd";
-    let reference = refund["id"].as_str().filter(|id| own && !id.is_empty())?;
+    read(refund).filter(|_| own)
+}
+
+fn read(refund: &Value) -> Option<Refund> {
+    let reference = refund["id"].as_str().filter(|id| !id.is_empty())?;
     Some(Refund {
         reference: reference.to_owned(),
         amount: amount(refund)?,
@@ -325,7 +393,7 @@ fn object_id(value: &Value, prefix: &str) -> Option<String> {
     id.as_str().and_then(|id| closed_id(id, prefix))
 }
 
-fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+pub(crate) fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
     closed_id(headers.get("Request-Id")?.to_str().ok()?, "req")
 }
 

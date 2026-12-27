@@ -1,10 +1,18 @@
 use super::*;
-use chase_sets_stripe::payments::Kind;
+use crate::{
+    refund::{Refund, Standing, Unmade, Wanted},
+    replay,
+};
+use chase_sets_stripe::{
+    payments::{Hidden, Kind},
+    refunds::{NotMade, Refusal, Rejection},
+};
 
 /// When Stripe was first asked for the payment, and two times it was looked at since.
 const ASKED: &str = "2026-12-24T12:00:00.000Z";
 const AT: &str = "2026-12-24T12:20:00.000Z";
 const LATER: &str = "2026-12-24T12:25:00.000Z";
+const MINUTE: i64 = 60_000;
 
 fn fact(kind: &str, payload: Value) -> Fact {
     Fact {
@@ -155,6 +163,9 @@ fn seen(outcome: Outcome) -> payments::Payment {
         currency: Some("usd".into()),
         failure_code: None,
         failure_message: None,
+        redirect_url: None,
+        client_secret: Some(Hidden("cs_secret".into())),
+        declined: false,
         liability: None,
         returned: None,
     }
@@ -623,37 +634,511 @@ fn who_bears_a_dispute_is_recorded_when_it_changes() {
 }
 
 #[test]
-fn a_payment_that_was_never_one_is_told_from_one_that_failed() {
-    assert!(read([recorded("saved"), rejected(json!("pi_1"))]).rejected());
-    // One that Stripe made and declined later was a payment.
-    assert!(!read([created(), then(FAILED)]).rejected());
-    let mut credit = created();
-    credit.payload["processorPaymentKind"] = BALANCE_CREDIT.into();
-    assert!(read([credit]).by_credit());
+fn what_stripe_made_is_published_without_how_it_was_asked_for() {
+    let made = |outcome| payments::Payment {
+        redirect_url: Some(Hidden("https://stripe.example.test/pay".into())),
+        status: "open".into(),
+        ..seen(outcome)
+    };
+    let provider = with(
+        session("cs_1"),
+        json!({ "processorRedirectUrl": "https://stripe.example.test/pay" }),
+    );
+    for (outcome, last) in [
+        (Outcome::Pending, None),
+        (Outcome::Authorized, Some(AUTHORIZED)),
+        (Outcome::Captured, Some(CAPTURED)),
+        (Outcome::Failed, Some(FAILED)),
+        (Outcome::Cancelled, Some(CANCELLED)),
+    ] {
+        let mut payment = read([recorded("checkout-session")]);
+        payment.attach(&made(outcome), AT).unwrap();
+        let mut events = decided(&mut payment);
+        let own = json!({ "paymentId": "pay_1", "attachedAt": AT });
+        assert_eq!(events.remove(0), (ATTACHED, with(provider.clone(), own)));
+        // It is created when it was recorded, not when Stripe answered.
+        assert_eq!(events.remove(0), (CREATED, with(facts(), provider.clone())));
+        let rest: Vec<_> = events.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(rest, Vec::from_iter(last));
+        assert_eq!(payment.reference(), Some("cs_1"));
+        let again = payment.attach(&made(outcome), LATER).unwrap_err();
+        assert_eq!(again.words, "Payment creation is not pending.");
+    }
 }
 
-/// `tryMoneyToCents`.
 #[test]
-fn an_amount_is_read_as_the_incumbent_reads_it() {
-    for (amount, read) in [
-        ("21.03", Some(2103)),
-        ("\u{feff}21.03\n", Some(2103)),
-        ("21.3", Some(2130)),
-        ("021", Some(2100)),
-        ("9999999999.99", Some(999_999_999_999)),
-        ("10000000000.00", None),
-        ("99999999999999999999", None),
-        ("21.", None),
-        (".03", None),
-        ("21.030", None),
-        ("21.0.3", None),
-        ("-1.00", None),
-        ("+1.00", None),
-        ("1,000.00", None),
-        ("2 1", None),
-        ("", None),
+fn a_payment_by_credit_alone_is_captured_as_it_is_made() {
+    let mut payment = read([recorded("balance")]);
+    payment.attach_credit(AT).unwrap();
+    let credit = json!({
+        "processorPaymentKind": "balance-credit",
+        "processorPaymentReference": "balance-credit:pay_1",
+        "processorClientSecret": null,
+        "processorRedirectUrl": null,
+        "processorStatus": "balance-credit-captured",
+    });
+    let events = decided(&mut payment);
+    let own = json!({ "paymentId": "pay_1", "attachedAt": AT });
+    assert_eq!(events[0], (ATTACHED, with(credit.clone(), own)));
+    assert_eq!(events[1], (CREATED, with(facts(), credit)));
+    assert_eq!((events[2].0, events.len()), (CAPTURED, 3));
+    assert_eq!(events[2].1["processorStatus"], "balance-credit-captured");
+    assert!(payment.by_credit() && payment.captured());
+}
+
+#[test]
+fn a_declined_card_leaves_no_payment() {
+    let mut payment = read([recorded("saved")]);
+    payment.reject("pi_1", AT).unwrap();
+    let rejected = json!({
+        "paymentId": "pay_1", "proof": "provider-rejection",
+        "processorPaymentReference": "pi_1", "rejectedAt": AT,
+    });
+    assert_eq!(decided(&mut payment), [(REJECTED, rejected)]);
+    assert!(payment.rejected());
+    let again = payment.reject("pi_1", AT).unwrap_err();
+    assert_eq!(again.code, "creation-not-pending");
+    // One that Stripe made and declined later was a payment.
+    assert!(!read([created(), then(FAILED)]).rejected());
+}
+
+#[test]
+fn the_credit_of_a_payment_ends_as_the_payment_does() {
+    let open = || vec![recorded("saved"), attached(), created()];
+    let after = |more: &[&str]| {
+        let more = more.iter().map(|kind| then(kind));
+        open().into_iter().chain(more).collect::<Vec<_>>()
+    };
+    let credit_of = |history: &[Fact]| Payment::read(history).unwrap().unwrap().credit();
+    for (mut history, credit) in [
+        (
+            vec![recorded("saved"), rejected(json!("pi_1"))],
+            Credit::Release,
+        ),
+        (open(), Credit::Expire),
+        (after(&[AUTHORIZED]), Credit::Expire),
+        (after(&[CAPTURED]), Credit::Ended("payment-captured")),
+        (
+            after(&[CAPTURED, REFUNDED]),
+            Credit::Ended("payment-captured"),
+        ),
+        (after(&[FAILED]), Credit::Ended("payment-failed")),
+        (after(&[CANCELLED]), Credit::Ended("payment-cancelled")),
+        // Nobody writes this, so nobody knows what it needs.
+        (after(&[REFUNDED]), Credit::Unclear),
     ] {
-        assert_eq!(cents(amount), read, "{amount:?}");
+        let named: Vec<_> = history.iter().map(|fact| fact.kind.clone()).collect();
+        assert_eq!(credit_of(&history), Ok(credit), "{named:?}");
+        history[0].payload["balanceCreditAmount"] = "0.00".into();
+        assert_eq!(credit_of(&history), Ok(Credit::Unused), "{named:?}");
+    }
+    let mut odd = recorded("saved");
+    odd.payload["balanceCreditAmount"] = "five".into();
+    assert_eq!(read([odd]).credit(), Err(UNREADABLE));
+}
+
+#[test]
+fn a_request_may_be_repeated_for_a_quarter_of_an_hour_and_only_as_it_was() {
+    let asked = ms(ASKED).unwrap();
+    let until = |branch, more: Value, digest| {
+        let mut recorded = recorded(branch);
+        recorded.payload = with(recorded.payload, more);
+        read([recorded]).repeatable_until(digest)
+    };
+    let full = Some(asked + 15 * MINUTE);
+    for (branch, may) in [
+        ("checkout-session", full),
+        ("saved", full),
+        ("agentic", None),
+        ("buyer-inline", None),
+        ("balance", None),
+    ] {
+        assert_eq!(until(branch, json!({}), "digest"), may, "{branch}");
+    }
+    let (sooner, later) = ("2026-12-24T12:10:00.000Z", "2026-12-24T12:16:00.000Z");
+    let window = json!({ "windowId": "win_1", "expiresAt": later });
+    for (more, digest, may) in [
+        (json!({}), "another", None),
+        (json!({ "providerRequestDigest": null }), "", None),
+        (json!({ "window": window }), "digest", None),
+        (json!({ "wireKey": "win_1:key" }), "digest", None),
+        (
+            json!({ "journalDeadline": sooner }),
+            "digest",
+            Some(asked + 10 * MINUTE),
+        ),
+        (json!({ "journalDeadline": later }), "digest", full),
+        (json!({ "journalDeadline": "soon" }), "digest", None),
+        (json!({ "providerRequestedAt": "then" }), "digest", None),
+    ] {
+        assert_eq!(until("saved", more.clone(), digest), may, "{more}");
+    }
+    let mut over = read([recorded("saved")]);
+    over.reject("pi_1", AT).unwrap();
+    assert_eq!(over.repeatable_until("digest"), None);
+    assert_eq!(over.asked_ms(), Some(asked));
+}
+
+#[test]
+fn only_what_is_the_creation_s_own_answers_it() {
+    let session = read([recorded("checkout-session")]);
+    let saved = read([recorded("saved")]);
+    let intent = |outcome| payments::Payment {
+        kind: Kind::Intent,
+        reference: "pi_1".into(),
+        ..seen(outcome)
+    };
+    for outcome in [Outcome::Pending, Outcome::Authorized, Outcome::Captured] {
+        assert!(session.made(&seen(outcome)) && saved.made(&intent(outcome)));
+        assert!(!session.made(&intent(outcome)) && !saved.made(&seen(outcome)));
+    }
+    // Its buyer can still pay a session after a card was declined for it.
+    for outcome in [Outcome::Failed, Outcome::Cancelled] {
+        assert!(!session.made(&seen(outcome)) && saved.made(&intent(outcome)));
+    }
+    let unknown = Outcome::Unknown;
+    assert!(!session.made(&seen(unknown)) && !saved.made(&intent(unknown)));
+    let own = || seen(Outcome::Captured);
+    for other in [
+        payments::Payment {
+            payment_id: None,
+            ..own()
+        },
+        payments::Payment {
+            payment_id: Some("pay_2".into()),
+            ..own()
+        },
+    ] {
+        assert!(!session.made(&other));
+    }
+    assert!(!read([created()]).made(&own()));
+
+    let key = "payments:payment:pay_1:create";
+    let of = |key, provider, kind, wire| saved.created_by(key, provider, kind, wire);
+    let kind = "payment-session-create";
+    assert!(of(key, "stripe", kind, key));
+    assert!(!of("payments:payment:pay_2:create", "stripe", kind, key));
+    assert!(!of(key, "adyen", kind, key));
+    assert!(!of(key, "stripe", "balance-credit-capture", key));
+    assert!(!of(key, "stripe", kind, "win_1:key"));
+    let credit = read([recorded("balance")]);
+    assert!(credit.created_by(key, "stripe", "balance-credit-capture", key));
+    assert!(!read([created()]).created_by(key, "stripe", kind, key));
+}
+
+/// The digests are `providerWriteDigest`'s of the same requests.
+#[test]
+fn a_request_is_written_again_as_it_was_sent() {
+    let request = replay::request(&read([recorded("checkout-session")])).unwrap();
+    assert_eq!(request.endpoint, "/v1/checkout/sessions");
+    for field in [
+        "&return_url=https%3A%2F%2Fshop.example.test%2Fcheckout%2Fpayments%2Fpay_1&",
+        "&line_items%5B0%5D%5Bprice_data%5D%5Bunit_amount%5D=2103&",
+        "=Chase+Sets+checkout+for+2+orders&",
+        "&customer=cus_1&",
+        "&metadata%5Bsaved_payment_consent_id%5D=spc_1&",
+        "%5Bthree_d_secure_reason_codes%5D=high-payment-amount%2Cmanual-payout-review&",
+        // In the order of their names, and without the one nobody knew.
+        "&metadata%5Bfulfillment_required%5D=true&metadata%5Bhigh_dollar_order%5D=false\
+         &metadata%5Bmax_seller_order_amount%5D=24.50&metadata%5Bseller_account_count%5D=2\
+         &metadata%5Bseller_account_ids%5D=acc_2%2Cacc_3",
+    ] {
+        assert!(request.body.contains(field), "{field}\n{}", request.body);
+    }
+    assert!(!request.body.contains("unknown"));
+    assert_eq!(
+        replay::digest(&request),
+        "4e3fa87e0f8e5d8d146052fb087a928b26d88f6a8c4c1a96e2818002a02547b2"
+    );
+
+    let instrument = json!({
+        "instrumentId": "sci_1",
+        "providerCustomerReference": "cus_9",
+        "providerReference": "pm_1",
+        "confirmationExperience": "off-session-token",
+        "consentId": "spc_9",
+        "agentGrantId": "agr_1",
+    });
+    let mut saved = recorded("saved");
+    saved.payload["orderIds"] = json!(["ord_1"]);
+    saved.payload["recipe"]["savedInstrument"] = instrument;
+    saved.payload["recipe"]["returnTarget"] = "account".into();
+    let payment = read([fact(RECORDED, saved.payload.clone())]);
+    let request = replay::request(&payment).unwrap();
+    assert_eq!(request.endpoint, "/v1/payment_intents");
+    let start = "amount=2103&currency=usd&customer=cus_9&payment_method=pm_1&confirm=true\
+                 &off_session=true&description=Chase+Sets+order+ord_1&";
+    assert!(request.body.starts_with(start), "{}", request.body);
+    assert_eq!(
+        replay::digest(&request),
+        "18b0741acd9ccbe393ae488d991cbd9d5c8600d656718cee117e18517c2c65b7"
+    );
+    let instrument = Instrument {
+        id: "sci_1",
+        consent: Some("spc_9"),
+        grant: Some("agr_1"),
+    };
+    assert_eq!(payment.instrument(), Some(instrument));
+
+    // What is not known in full is not written.
+    let unwritten = |fact: Fact| replay::request(&read([fact])).is_none();
+    for branch in ["balance", "agentic", "buyer-inline", "saved"] {
+        assert!(unwritten(recorded(branch)), "{branch}");
+    }
+    for (branch, field) in [
+        ("checkout-session", "ipCollected"),
+        ("checkout-session", "marketplaceRiskMetadata"),
+    ] {
+        let mut partial = recorded(branch);
+        partial.payload["recipe"][field] = Value::Null;
+        assert!(unwritten(partial), "{field}");
+    }
+    let mut none = recorded("checkout-session");
+    none.payload["recipe"] = Value::Null;
+    assert!(unwritten(none));
+    saved.payload["branch"] = "checkout-session".into();
+    assert!(unwritten(saved));
+}
+
+#[test]
+fn a_refund_is_asked_for_only_as_it_was_requested() {
+    let request = || {
+        json!({
+            "refundId": "rfd_1", "paymentId": "pay_1", "orderIds": ["ord_1", "ord_2"],
+            "amount": "12.50", "currencyCode": "usd", "reason": "Early fraud warning",
+            "processorName": "stripe", "requestedAt": ASKED,
+        })
+    };
+    let asked = |more| fact(refund::REQUESTED, with(request(), more));
+    let issued = |reference: Value| {
+        fact(
+            refund::ISSUED,
+            json!({ "processorRefundReference": reference }),
+        )
+    };
+    let failed = || {
+        fact(
+            refund::FAILED,
+            json!({ "failureMessage": "It was not made." }),
+        )
+    };
+    let read = |history: &[Fact]| refund::read(history, "rfd_1", "pay_1");
+    let requested = read(&[asked(json!({}))]).unwrap();
+    assert_eq!(requested.standing, Standing::Requested);
+    let wanted = Wanted {
+        orders: vec!["ord_1", "ord_2"],
+        amount: "12.50",
+        cents: 1250,
+        reason: "Early fraud warning",
+    };
+    assert_eq!(requested.wanted(), Ok(wanted));
+    let made = read(&[asked(json!({})), issued(json!("re_1"))]).unwrap();
+    assert_eq!(
+        (made.standing, made.reference()),
+        (Standing::Issued, Some("re_1"))
+    );
+    let nameless = read(&[asked(json!({})), issued(Value::Null)]).unwrap();
+    assert_eq!(
+        (nameless.standing, nameless.reference()),
+        (Standing::Issued, None)
+    );
+    let refused = read(&[asked(json!({})), failed()]).unwrap();
+    assert_eq!(
+        (refused.standing, refused.failure()),
+        (Standing::Failed, Some("It was not made."))
+    );
+    for more in [
+        json!({ "amount": "0.00" }),
+        json!({ "amount": "-1.00" }),
+        json!({ "currencyCode": "eur" }),
+        json!({ "orderIds": ["ord_1", 2] }),
+        json!({ "orderIds": [] }),
+        json!({ "reason": "" }),
+    ] {
+        let refund = read(&[asked(more)]).unwrap();
+        assert_eq!(refund.wanted(), Err(NO_REFUND));
+    }
+    for history in [
+        vec![],
+        vec![failed()],
+        vec![asked(json!({})), asked(json!({}))],
+        vec![asked(json!({ "refundId": "rfd_2" }))],
+        vec![asked(json!({ "paymentId": "pay_2" }))],
+    ] {
+        assert_eq!(read(&history), Err(OTHER_REFUND));
+    }
+    assert_eq!(refund::stream("rfd_1"), "payments.refund-rfd_1");
+
+    // One that failed repeats what was asked for, and fails once.
+    let fail = |refund: &Refund| refund.fail("failed", Some("charge_disputed"), "Not made.", AT);
+    let caused = json!({ "causation": { "kind": "support" } });
+    let (kind, fact) = fail(&read(&[asked(caused.clone())]).unwrap())
+        .unwrap()
+        .unwrap();
+    let expected = with(
+        without(with(request(), caused), &["requestedAt"]),
+        json!({
+            "processorStatus": "failed", "failureCode": "charge_disputed",
+            "failureMessage": "Not made.", "failedAt": AT,
+        }),
+    );
+    assert_eq!((kind, fact), (refund::FAILED, expected));
+    assert_eq!(fail(&refused), Ok(None));
+    assert_eq!(fail(&made), Err(REFUND_ISSUED));
+}
+
+#[test]
+fn a_payment_knows_what_stripe_is_to_give_back_of_a_refund() {
+    let of = |refund: &str, amount: &str, credit: Option<&str>| json!({ "paymentId": "pay_1", "refundId": refund, "amount": amount, "balanceCreditRefundAmount": credit });
+    let asked = || fact(REFUND_REQUESTED, of("rfd_1", "10.00", Some("2.50")));
+    let before = read([created(), then(CAPTURED), asked()]);
+    assert_eq!(before.refund_part("rfd_1"), Some(750));
+    assert_eq!(before.refund_part("rfd_2"), None);
+    assert_eq!(before.status, Status::Captured);
+    // The same request says it once, and what is issued is what counts.
+    let issued = fact(REFUNDED, of("rfd_1", "10.00", None));
+    let after = read([created(), then(CAPTURED), asked(), asked(), issued]);
+    assert_eq!(after.refund_part("rfd_1"), Some(1000));
+    assert!(after.requested.is_empty());
+    // One of these was once recorded without the refund it was of.
+    let old = read([created(), then(CAPTURED), then(REFUNDED)]);
+    assert_eq!(old.refund_part("rfd_1"), None);
+}
+
+#[test]
+fn a_key_is_as_old_as_the_time_an_operator_resumed_it_at() {
+    let key = "payments:refund:rfd_1";
+    for (sent, ms) in [
+        (key, 5),
+        (
+            "payments:refund:rfd_1:resumed:1700000000000",
+            1_700_000_000_000,
+        ),
+        ("payments:refund:rfd_1:resumed:soon", 5),
+        ("payments:refund:rfd_1:resumed:1:resumed:2", 5),
+        ("payments:refund:rfd_10:resumed:7", 5),
+        ("payments:refund:rfd_2:resumed:7", 5),
+    ] {
+        assert_eq!(refund::keyed_ms(key, sent, 5), ms, "{sent}");
+    }
+}
+
+#[test]
+fn nothing_a_person_wrote_goes_to_stripe_with_a_refund() {
+    let order = format!(
+        "Self-service purchase cancellation for order {}.",
+        "o".repeat(80)
+    );
+    for (reason, told) in [
+        (
+            "Support spr_1: platform-coverage remedy refund released.",
+            "Support spr_1: platform-coverage remedy refund released.",
+        ),
+        (
+            "Support spr-1: return refund released after inspection window.",
+            "Support spr-1: return refund released after inspection window.",
+        ),
+        ("Support spr_1: The card\nwas bent: a lot.", "Support spr_1"),
+        ("Support spr_1: ", "Support spr_1"),
+        ("Support spr 1: bent", "Refund"),
+        ("Support : bent", "Refund"),
+        ("support spr_1: bent", "Refund"),
+        (&order, &order),
+        (
+            "Self-service purchase cancellation for order ord_1",
+            "Refund",
+        ),
+        ("Self-service purchase cancellation for order .", "Refund"),
+        ("The buyer changed their mind.", "Refund"),
+    ] {
+        assert_eq!(refund::told_reason(reason), told);
+    }
+    let long = format!(
+        "Self-service purchase cancellation for order {}.",
+        "o".repeat(81)
+    );
+    assert_eq!(refund::told_reason(&long), "Refund");
+}
+
+#[test]
+fn why_a_refund_was_not_made_is_said_in_the_incumbent_s_words() {
+    let rejected = |refusal, code: Option<&str>| {
+        Unmade::from(NotMade::Rejected(Box::new(Rejection {
+            status: 400,
+            request_id: None,
+            kind: None,
+            code: code.map(str::to_owned),
+            message_code: None,
+            decline_code: None,
+            param: None,
+            refusal,
+        })))
+    };
+    let unsure = |error| Unmade::from(NotMade::Unsure(error));
+    use chase_sets_stripe::Error;
+    let source = include_str!("../../../../refunds/integrations/refund-effect-retry.ts");
+    for (unmade, code) in [
+        (Unmade::default(), "request-failed"),
+        (unsure(Error::Unreachable), "request-failed"),
+        (Error::Unreadable.into(), "request-failed"),
+        (Error::Refused(403).into(), "processor-access"),
+        (Error::Refused(429).into(), "processor-unavailable"),
+        (Error::Refused(503).into(), "processor-unavailable"),
+        (Error::Refused(404).into(), "processor-rejected"),
+        (
+            rejected(Refusal::KeyConflict, Some("x")),
+            "processor-key-conflict",
+        ),
+        (rejected(Refusal::Final, None), "processor-refused"),
+        (rejected(Refusal::Access, None), "processor-access"),
+        (rejected(Refusal::Balance, None), "processor-balance"),
+        (
+            rejected(Refusal::Unavailable, None),
+            "processor-unavailable",
+        ),
+        (rejected(Refusal::Other, None), "processor-rejected"),
+    ] {
+        assert_eq!(unmade.code(), code);
+        let message = unmade.message();
+        let words = message.strip_suffix(&format!(" ({code}).")).unwrap();
+        let recorded = [format!("\"{code}\": \"{words}\"")];
+        assert!(source.contains(&recorded[0]), "{message}");
+    }
+    let refused = rejected(Refusal::Final, Some("charge_disputed")).message();
+    assert_eq!(
+        refused,
+        "The payment processor refused this refund (processor-refused, processor code charge_disputed)."
+    );
+    for (code, kept) in [
+        ("a", true),
+        ("a_1", true),
+        ("", false),
+        ("_a", false),
+        ("1a", false),
+        ("Card declined", false),
+    ] {
+        let own = refund::machine_code(Some(code));
+        assert_eq!(own, kept.then_some(code));
+    }
+    assert_eq!(
+        refund::machine_code(Some(&"a".repeat(64))).map(str::len),
+        Some(64)
+    );
+    assert_eq!(refund::machine_code(Some(&"a".repeat(65))), None);
+    assert_eq!(
+        refund::refused("rfd_1", None),
+        "Refund rfd_1 was refused by the payment processor and needs manual review: no reason was recorded."
+    );
+    assert_eq!(
+        refund::undone("rfd_1", "failed", Some("lost_or_stolen_card")),
+        "Refund rfd_1 was accepted by the payment processor, which then failed it (lost_or_stolen_card). It did not reach the buyer and needs manual review."
+    );
+    let runtime = include_str!("../../../../refunds/api/runtime.ts");
+    for words in [
+        refund::unresolved("${refundId}"),
+        refund::conflicting("${refundId}"),
+    ] {
+        assert!(runtime.contains(&format!("`{words}`")), "{words}");
     }
 }
 
@@ -672,7 +1157,7 @@ fn fnv(text: &str) -> u64 {
 /// This job must follow a change of any of these.
 #[test]
 fn what_this_was_written_from_has_not_changed() {
-    let to_end = "";
+    let (from_start, to_end) = ("", "");
     let queries: &[(&str, &str, u64)] = &[
         (
             "export async function listPaymentIdsForOrderDeadline(",
@@ -683,6 +1168,41 @@ fn what_this_was_written_from_has_not_changed() {
             "export async function markPaymentCreationReservationInactive(",
             "export async function recordReservationHoldIntent(",
             0x343d_daae_518e_3b68,
+        ),
+        (
+            "export async function failMarkedPaymentCreationReservation(",
+            "export async function listSavedCheckoutInstruments(",
+            0x0658_4c82_94cd_d8fd,
+        ),
+        (
+            "export async function recordPaymentProviderIdempotencyKey(",
+            "export async function recordPaymentProviderOperationPending(",
+            0x5ce6_af27_36f1_a6e1,
+        ),
+        (
+            "export async function claimPaymentCreations(",
+            "export async function markInlinePaymentDispatched(",
+            0x5910_e3c7_2f37_275e,
+        ),
+        (
+            "export async function blockPaymentCreationReplay(",
+            "export async function enqueueWebhookProviderOperation(",
+            0xa158_98e1_cd75_631b,
+        ),
+        (
+            "export async function recordPaymentProviderOperationSucceeded(",
+            "export async function getPaymentProviderIdempotencyKey(",
+            0x8cbd_3e02_abe5_d961,
+        ),
+        (
+            "export async function listPaymentProviderOperationsNeedingReconciliation(",
+            "export async function listPaymentProviderIdempotencyKeys(",
+            0x00ce_f224_b771_0f89,
+        ),
+        (
+            "export async function listPaymentsNeedingReconciliation(",
+            to_end,
+            0x403e_1ee0_4a0f_c7ab,
         ),
     ];
     let domain: &[(&str, &str, u64)] = &[
@@ -705,9 +1225,19 @@ fn what_this_was_written_from_has_not_changed() {
             0x7e5f_53e9_bc7b_539f,
         ),
         (
+            "function buildMarketplaceRiskMetadata(",
+            "type CardAuthenticationAssessment",
+            0x450f_4de6_a24e_b6a2,
+        ),
+        (
             "  async function applyProviderPaymentResult(",
-            "  async function lookupPaymentForReconciliation(",
-            0x6e71_e7dc_021a_54b5,
+            "  return {\n    commandHandler,",
+            0xd4a4_c40b_1660_a138,
+        ),
+        (
+            "    async scanPaymentsNeedingReconciliation(",
+            "    async processWebhook(",
+            0x046f_6bae_48ab_b07e,
         ),
         (
             "    async reconcileOrderPaymentBeforeDeadline(",
@@ -730,10 +1260,83 @@ fn what_this_was_written_from_has_not_changed() {
             0x858e_7861_f39f_42d9,
         ),
     ];
+    let refunds: &[(&str, &str, u64)] = &[
+        (
+            "const processorRefundPart =",
+            "/**\n * Whether every refund the processor holds",
+            0x9576_4d05_9d1a_8c76,
+        ),
+        (
+            "export async function submitRefundEffectOperation(",
+            "const resumeRefusals",
+            0x46a6_3b3a_e77e_93b7,
+        ),
+    ];
+    let refund_domain: &[(&str, &str, u64)] = &[
+        (
+            "    case \"RecordRefundFailure\":",
+            "    default:",
+            0x2c60_80a3_afe4_6294,
+        ),
+        ("export const evolveRefund", to_end, 0xcea9_ab9d_8ed1_365b),
+    ];
+    let effects: &[(&str, &str, u64)] = &[
+        (
+            "const refundOperationKeyPrefix",
+            "/**\n * Marks the effect waiting on this refund as handed to the payment processor once",
+            0x27d1_047f_2fef_3ac1,
+        ),
+        (
+            "export async function recordRefundEffectAttemptFailed(",
+            "/**\n * Parks the effect of a refund the processor accepted",
+            0x522b_9aa3_4f41_1d78,
+        ),
+        (
+            "export const refundDidNotReachBuyer",
+            "type RefundStream",
+            0x02c3_1380_5b53_e9cf,
+        ),
+    ];
+    let waits = (
+        "export async function listOverdueWaitingRefundEffects(",
+        to_end,
+        0x271b_734e_7b0e_1c00,
+    );
+    let effect = (
+        "export async function submitWebhookProviderOperation(",
+        "export async function tryWebhookProviderOperation(",
+        0x6302_8353_5e8f_d5ff,
+    );
     for (source, parts) in [
         (include_str!("../../../read-model/queries.ts"), queries),
         (include_str!("../../../domain/domain.ts"), domain),
         (include_str!("../../runtime.ts"), runtime),
+        (
+            include_str!("../../creation-recovery.ts"),
+            &[(from_start, to_end, 0x65fe_ab5e_6f80_2760)],
+        ),
+        (
+            include_str!("../../reservation-sweep.ts"),
+            &[(from_start, to_end, 0x82b9_3ccb_b374_c2e5)],
+        ),
+        (include_str!("../../webhook-effects.ts"), &[effect]),
+        (include_str!("../../../../refunds/api/runtime.ts"), refunds),
+        (
+            include_str!("../../../../refunds/domain/domain.ts"),
+            refund_domain,
+        ),
+        (
+            include_str!("../../../../refunds/domain/processor-reason.ts"),
+            &[(from_start, to_end, 0x0726_5d69_857d_b69a)],
+        ),
+        (
+            include_str!("../../../../refunds/integrations/refund-effect-retry.ts"),
+            effects,
+        ),
+        (
+            include_str!("../../../../refunds/integrations/refund-effect-waits.ts"),
+            &[waits],
+        ),
     ] {
         let source = plain(source);
         for (from, until, hash) in parts {
@@ -757,6 +1360,7 @@ fn the_reasons_are_in_the_incumbent_s_words() {
         SECOND_ROOT,
         ODD_ATTACHMENT,
         ODD_REJECTION,
+        NOT_PENDING,
         NOT_ATTACHED,
         CAPTURED_WHEN_CANCELLED,
         ALREADY_CAPTURED,
@@ -780,9 +1384,15 @@ fn the_reasons_are_in_the_incumbent_s_words() {
         OTHER_CAPTURE,
         PAID_OTHERWISE,
         STILL_PENDING,
+        OTHER_REFUND,
+        NO_REFUND,
     ] {
         let words = format!("\"{}\"", reason.words);
         assert!(runtime.contains(&words), "{words}");
+    }
+    let refund = include_str!("../../../../refunds/domain/domain.ts");
+    for kind in [refund::REQUESTED, refund::ISSUED, refund::FAILED] {
+        assert!(refund.contains(&format!("\"{kind}\"")), "{kind}");
     }
 }
 
@@ -801,7 +1411,13 @@ mod sql {
     /// A statement without its spaces and without the types it names for its parameters,
     /// which the incumbent leaves to its driver.
     fn bare(statement: &str) -> String {
-        let types = ["::text::timestamptz", "::text::jsonb", "::text", "::int"];
+        let types = [
+            "::text::timestamptz",
+            "::text::jsonb",
+            "::text::numeric",
+            "::text",
+            "::int",
+        ];
         let bare = statement.split_whitespace().collect::<String>();
         types
             .iter()
@@ -810,16 +1426,56 @@ mod sql {
 
     #[test]
     fn what_changes_a_row_is_the_incumbent_s() {
-        let queries = bare(&plain(include_str!("../../../read-model/queries.ts")));
-        for statement in [RESERVATION_OVER, HELD_BY_ANOTHER, HOLD_AGAIN] {
+        let queries = plain(include_str!("../../../read-model/queries.ts"));
+        for statement in [
+            creations::BLOCK,
+            creations::FINISH,
+            creations::LET_GO,
+            reservations::CLEANED,
+            reservations::FAIL.strip_suffix(" IS TRUE").unwrap(),
+            refunds::DEFER,
+            refunds::PUT_BACK,
+            refunds::CHECKED,
+        ] {
+            assert!(queries.contains(&format!("`{statement}`")), "{statement}");
+        }
+        let queries = bare(&queries);
+        let (succeed, _) = operations::SUCCEED.split_once("AND (status").unwrap();
+        let succeed = format!("`{}", bare(succeed));
+        assert!(queries.contains(&succeed), "{succeed}");
+        let parked = refunds::LIST_PARKED.replace("100", "$1");
+        for statement in [
+            RESERVATION_OVER,
+            HELD_BY_ANOTHER,
+            HOLD_AGAIN,
+            RECORD_KEY,
+            operations::FAIL,
+            &parked,
+        ] {
             let bare = format!("`{}`", bare(statement));
             assert!(queries.contains(&bare), "{statement}");
         }
+        let effects = bare(include_str!(
+            "../../../../refunds/integrations/refund-effect-retry.ts"
+        ));
+        for [cancelled, support] in [refunds::SUBMITTED, refunds::ATTEMPTED, refunds::PARKED] {
+            let of = |statement: &str, table| bare(statement).replace(table, "${table}");
+            let statement = of(cancelled, "payments_order_cancellation_refund_effects");
+            assert_eq!(statement, of(support, "payments_support_refund_effects"));
+            assert!(effects.contains(&format!("`{statement}")), "{statement}");
+        }
+        let wallet = include_str!("../../balance-credit-resolver.ts");
+        assert!(wallet.contains("hasReleasedSpendHold"));
     }
 
     #[test]
-    fn what_stripe_did_is_known_before_the_pass_ends() {
-        assert!(ASKING + LIMIT <= ANSWERED);
+    fn the_schedule_is_the_incumbent_s_and_what_stripe_did_is_recorded() {
+        let schedule = PaymentReconciliation::SCHEDULE;
+        assert!(schedule.valid() && !FURTHER.contains(&schedule.target));
+        let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
+        assert!(worker.contains(&format!("\"{}\"", schedule.name)));
+        assert!(RESERVING < CREATING && CREATING < PAYING && PAYING < ASKING);
+        assert!(ASKING + LIMIT <= ANSWERED && ANSWERED < schedule.pass_timeout);
     }
 
     /// Whether it is for the right amount is asked only of a capture, when it is recorded.
@@ -917,8 +1573,13 @@ mod sql {
         for source in [
             include_str!("reason.rs"),
             include_str!("postgres.rs"),
+            include_str!("postgres/creations.rs"),
             include_str!("postgres/deadline.rs"),
+            include_str!("postgres/operations.rs"),
             include_str!("postgres/payments.rs"),
+            include_str!("postgres/refunds.rs"),
+            include_str!("postgres/reservations.rs"),
+            include_str!("postgres/wallet.rs"),
         ] {
             for said in source.split("reason(").skip(1) {
                 let Some(said) = said.trim_start().strip_prefix('"') else {
@@ -929,7 +1590,7 @@ mod sql {
                 codes += 1;
             }
         }
-        assert!(codes > 30, "{codes}");
+        assert!(codes > 45, "{codes}");
         for error in [
             chase_sets_stripe::Error::Unreachable,
             chase_sets_stripe::Error::Unreadable,
@@ -944,9 +1605,15 @@ mod sql {
             };
             assert!(legible(reason.code), "{}", reason.code);
         }
+        assert_eq!(
+            named("payments:refund:rfd_1-a.b c"),
+            "payments.refund.rfd_1-a.b.c"
+        );
+        assert_eq!(named(&"\u{e9}".repeat(200)), ".".repeat(96));
         let worker = include_str!(
             "../../../../../../../infrastructure/platform-runtime/projection-socket.ts"
         );
+        assert!(worker.contains("[0-9A-Za-z._-]{1,96}="));
         assert!(worker.contains("|[a-z]{2,20}(?:-[a-z]{2,20}){1,3}(?:"));
     }
 }

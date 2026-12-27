@@ -1,0 +1,322 @@
+//! The two requests of `createStripePaymentProcessorGateway` that create a payment and may
+//! be sent again (`replayablePaymentRequest`): a payment with a saved method, confirmed as
+//! it is made, and a Checkout Session. A second one is sent with the key and the body of
+//! the first, so Stripe answers it with what came of that one.
+use super::{
+    Error, Stripe,
+    payments::{FORM, Payment, checkout, payment},
+    whole,
+};
+use reqwest::{Url, header::CONTENT_TYPE};
+use serde_json::Value;
+
+const INTENTS: &str = "/v1/payment_intents";
+const SESSIONS: &str = "/v1/checkout/sessions";
+/// `DEFAULT_STRIPE_STATEMENT_DESCRIPTOR_SUFFIX`.
+const DESCRIPTOR: &str = "CHASESETS";
+/// `STRIPE_METADATA_VALUE_MAX_LENGTH`, in UTF-16 units.
+const LONGEST: usize = 500;
+
+/// What a payment is created from (`CreateProcessorPaymentInput`).
+#[derive(Debug, Clone, Copy)]
+pub struct NewPayment<'a> {
+    pub payment_id: &'a str,
+    pub buyer_account_id: &'a str,
+    pub order_ids: &'a [&'a str],
+    /// In minor units.
+    pub amount: i64,
+    pub currency: &'a str,
+    /// `card` or `bank-account`.
+    pub method: &'a str,
+    pub description: &'a str,
+    pub return_url: Option<&'a str>,
+    pub customer: Option<&'a str>,
+    pub ip_collected: bool,
+    pub user_agent_collected: bool,
+    /// What is asked of 3-D Secure (`any`, `automatic`) and why.
+    pub three_d_secure: Option<(&'a str, &'a [&'a str])>,
+    /// What is known of the risk of it, each as the text JavaScript writes for it.
+    pub risk: &'a [(&'a str, &'a str)],
+    pub saved: Option<Saved<'a>>,
+    /// The consent to save the method the buyer pays with, and its words.
+    pub consent: Option<(&'a str, &'a str)>,
+}
+
+/// A saved payment method.
+#[derive(Debug, Clone, Copy)]
+pub struct Saved<'a> {
+    pub id: &'a str,
+    pub reference: Option<&'a str>,
+    pub customer: Option<&'a str>,
+    pub confirmation: &'a str,
+}
+
+/// A request as it goes to Stripe.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub endpoint: &'static str,
+    pub body: String,
+}
+
+/// What came of a request to create a payment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Created {
+    Made(Box<Payment>),
+    /// The card was declined, which makes no payment. The payment intent Stripe kept of it.
+    Declined(String),
+}
+
+impl Stripe {
+    /// Sends `request`. Only a declined card proves that it made no payment; after any
+    /// error it may have.
+    pub async fn create(&self, request: &Request, key: &str) -> Result<Created, Error> {
+        let url = self
+            .base
+            .join(request.endpoint)
+            .map_err(|_| Error::Unreadable)?;
+        let post = self.client.post(url).header(CONTENT_TYPE, FORM);
+        let post = post
+            .header("Idempotency-Key", key)
+            .body(request.body.clone());
+        let reply = self.ask(post).await?;
+        match reply.status().as_u16() {
+            200..=299 => {
+                let made = whole(reply).await?;
+                let made = match request.endpoint {
+                    SESSIONS => checkout(&made, None)?,
+                    _ => payment(&made)?,
+                };
+                let made = made.ok_or(Error::Unreadable)?;
+                Ok(Created::Made(Box::new(made)))
+            }
+            402 => declined(&whole(reply).await?["error"])
+                .map(|intent| Created::Declined(intent.to_owned()))
+                .ok_or(Error::Refused(402)),
+            status => Err(Error::Refused(status)),
+        }
+    }
+}
+
+/// `classifyPaymentCreateRejection`: the payment intent of a declined card.
+fn declined(error: &Value) -> Option<&str> {
+    let intent = &error["payment_intent"];
+    let kept = error["type"] == "card_error" && intent["status"] == "requires_payment_method";
+    intent["id"].as_str().filter(|id| kept && is_intent(id))
+}
+
+/// Whether `id` is a payment intent's: `^pi_[A-Za-z0-9]{1,253}$`.
+pub(crate) fn is_intent(id: &str) -> bool {
+    id.strip_prefix("pi_").is_some_and(|id| {
+        (1..=253).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+impl NewPayment<'_> {
+    /// The request for it.
+    pub fn request(&self) -> Request {
+        let mut form = Form::default();
+        let known = |saved: Saved<'_>| saved.reference.is_some_and(|known| !known.is_empty());
+        let endpoint = match self.saved.filter(|saved| known(*saved)) {
+            Some(saved) => {
+                self.with_saved(saved, &mut form);
+                INTENTS
+            }
+            None => {
+                self.with_session(&mut form);
+                SESSIONS
+            }
+        };
+        let body = form.text();
+        Request { endpoint, body }
+    }
+
+    fn with_saved(&self, saved: Saved<'_>, form: &mut Form) {
+        let group = format!("payment:{}", self.payment_id);
+        let off_session = match saved.confirmation {
+            "off-session-token" => "true",
+            _ => "false",
+        };
+        form.set("amount", self.amount.to_string());
+        form.set("currency", self.currency);
+        form.given("customer", saved.customer.or(self.customer));
+        form.set("payment_method", saved.reference.unwrap_or_default());
+        form.set("confirm", "true");
+        form.set("off_session", off_session);
+        form.set("description", self.description);
+        form.set("statement_descriptor_suffix", DESCRIPTOR);
+        form.set("transfer_group", &*group);
+        self.authentication(form);
+        self.metadata("metadata", form);
+        form.given("metadata[funds_strategy]", Some("platform-held"));
+        form.given("metadata[transfer_group]", Some(&group));
+        form.given("metadata[saved_checkout_instrument_id]", Some(saved.id));
+        let confirmation = "metadata[saved_checkout_instrument_confirmation]";
+        form.given(confirmation, Some(saved.confirmation));
+        self.authentication_metadata("metadata", form);
+        self.risk_metadata("metadata", form);
+    }
+
+    fn with_session(&self, form: &mut Form) {
+        const INNER: &str = "payment_intent_data[metadata]";
+        let group = format!("payment:{}", self.payment_id);
+        let back = self.return_url.map(str::trim).filter(|url| !url.is_empty());
+        let methods: &[&str] = match self.method {
+            "bank-account" => &["us_bank_account"],
+            _ => &["card", "link"],
+        };
+        form.set("mode", "payment");
+        form.set("ui_mode", "elements");
+        form.set(
+            "return_url",
+            back.unwrap_or("http://localhost/account/payments"),
+        );
+        for (at, method) in methods.iter().enumerate() {
+            form.set(format!("allowed_payment_method_types[{at}]"), *method);
+        }
+        form.set("client_reference_id", self.payment_id);
+        form.set("line_items[0][quantity]", "1");
+        form.set("line_items[0][price_data][currency]", self.currency);
+        let amount = self.amount.to_string();
+        form.set("line_items[0][price_data][unit_amount]", amount);
+        let name = "line_items[0][price_data][product_data][name]";
+        form.set(name, self.description);
+        form.set("payment_intent_data[transfer_group]", &*group);
+        let descriptor = "payment_intent_data[statement_descriptor_suffix]";
+        form.set(descriptor, DESCRIPTOR);
+        form.given("customer", self.customer);
+        self.authentication(form);
+        self.metadata(INNER, form);
+        self.authentication_metadata(INNER, form);
+        self.saved_metadata(INNER, form);
+        if let (Some((consent, words)), Some(customer)) = (self.consent, self.customer) {
+            form.set("customer", customer);
+            form.set("payment_intent_data[setup_future_usage]", "off_session");
+            form.set(format!("{INNER}[saved_payment_consent_id]"), consent);
+            form.set("metadata[saved_payment_consent_id]", consent);
+            form.set("metadata[saved_payment_consent_text]", words);
+        }
+        self.risk_metadata(INNER, form);
+        self.metadata("metadata", form);
+        self.authentication_metadata("metadata", form);
+        self.saved_metadata("metadata", form);
+        let yes = |collected: bool| if collected { "true" } else { "false" };
+        form.set("metadata[funds_strategy]", "platform-held");
+        form.set("metadata[transfer_group]", &*group);
+        form.set("metadata[client_ip_collected]", yes(self.ip_collected));
+        let agent = yes(self.user_agent_collected);
+        form.set("metadata[user_agent_collected]", agent);
+        self.risk_metadata("metadata", form);
+    }
+
+    /// `cardAuthenticationEntries`.
+    fn authentication(&self, form: &mut Form) {
+        if let Some(("any", _)) = self.three_d_secure {
+            form.set(
+                "payment_method_options[card][request_three_d_secure]",
+                "any",
+            );
+        }
+    }
+
+    /// `paymentMetadataEntries`, without the purpose no payment for an order has.
+    fn metadata(&self, prefix: &str, form: &mut Form) {
+        let mut orders = String::new();
+        let mut told = 0;
+        for order in self.order_ids {
+            let next = match told {
+                0 => (*order).to_owned(),
+                _ => format!("{orders},{order}"),
+            };
+            if next.encode_utf16().count() > LONGEST {
+                break;
+            }
+            orders = next;
+            told += 1;
+        }
+        let count = self.order_ids.len();
+        form.set(format!("{prefix}[payment_id]"), self.payment_id);
+        form.set(format!("{prefix}[buyer_account_id]"), self.buyer_account_id);
+        form.set(format!("{prefix}[order_ids]"), orders);
+        form.set(format!("{prefix}[order_count]"), count.to_string());
+        if told < count {
+            form.set(format!("{prefix}[order_ids_truncated]"), "true");
+        }
+        form.set(format!("{prefix}[payment_method_category]"), self.method);
+        let selected = format!("{prefix}[explicit_payment_method_selection]");
+        form.set(selected, "true");
+    }
+
+    /// `cardAuthenticationMetadataEntries`.
+    fn authentication_metadata(&self, prefix: &str, form: &mut Form) {
+        let Some((asked, reasons)) = self.three_d_secure else {
+            return;
+        };
+        form.set(format!("{prefix}[three_d_secure_requested]"), asked);
+        if !reasons.is_empty() {
+            let codes = format!("{prefix}[three_d_secure_reason_codes]");
+            form.set(codes, reasons.join(","));
+        }
+    }
+
+    fn saved_metadata(&self, prefix: &str, form: &mut Form) {
+        if let Some(saved) = self.saved {
+            form.set(format!("{prefix}[saved_checkout_instrument_id]"), saved.id);
+            let confirmation = format!("{prefix}[saved_checkout_instrument_confirmation]");
+            form.set(confirmation, saved.confirmation);
+        }
+    }
+
+    /// `marketplaceRiskMetadataEntries`.
+    fn risk_metadata(&self, prefix: &str, form: &mut Form) {
+        for (key, value) in self.risk {
+            let mut name = String::new();
+            let mut gap = false;
+            for letter in key.trim().to_lowercase().chars() {
+                if !matches!(letter, 'a'..='z' | '0'..='9' | '_') {
+                    gap = true;
+                    continue;
+                }
+                if std::mem::take(&mut gap) {
+                    name.push('_');
+                }
+                name.push(letter);
+            }
+            let units: Vec<u16> = value.trim().encode_utf16().take(LONGEST).collect();
+            let name = name.trim_matches('_');
+            if !name.is_empty() && !units.is_empty() {
+                form.set(
+                    format!("{prefix}[{name}]"),
+                    String::from_utf16_lossy(&units),
+                );
+            }
+        }
+    }
+}
+
+/// A form whose fields are written as `toFormBody` writes an object's: one set again keeps
+/// its place and takes the new value.
+#[derive(Default)]
+struct Form(Vec<(String, String)>);
+
+impl Form {
+    fn set(&mut self, name: impl Into<String>, value: impl Into<String>) {
+        let (name, value) = (name.into(), value.into());
+        match self.0.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, known)) => *known = value,
+            None => self.0.push((name, value)),
+        }
+    }
+
+    /// Sets a field to a text without the space around it, unless there is none.
+    fn given(&mut self, name: &str, value: Option<&str>) {
+        if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+            self.set(name, value);
+        }
+    }
+
+    fn text(&self) -> String {
+        let mut url = Url::parse("http://form/").expect("the address is valid");
+        url.query_pairs_mut().extend_pairs(&self.0);
+        url.query().unwrap_or_default().to_owned()
+    }
+}

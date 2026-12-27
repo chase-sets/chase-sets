@@ -1,4 +1,4 @@
-//! Why a payment stays as it is, or what Stripe says of it cannot be recorded.
+//! Why the job leaves something as it is, or cannot record what it learned.
 
 /// For an operator in the incumbent's words, and for the log in a few letters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,8 @@ pub(crate) const SECOND_ROOT: Reason = reason(
 pub(crate) const ODD_ATTACHMENT: Reason =
     reason("payment-history", "Unexpected Payment attachment.");
 pub(crate) const ODD_REJECTION: Reason = reason("payment-history", "Unexpected Payment rejection.");
+pub(crate) const NOT_PENDING: Reason =
+    reason("creation-not-pending", "Payment creation is not pending.");
 pub(crate) const NOT_ATTACHED: Reason = reason(
     "payment-not-attached",
     "Payment provider session must be attached first.",
@@ -94,3 +96,10 @@ pub(crate) const STILL_PENDING: Reason = reason(
     "still-pending",
     "Provider payment is still pending after the reconciliation stale threshold.",
 );
+
+/// What `reconcileProviderOperation` says of every refund and detachment that a webhook
+/// asked for and that is not over.
+pub(crate) const EFFECT: &str = "Webhook provider operation is still pending and will be retried.";
+pub(crate) const OTHER_REFUND: Reason = reason("refund-mismatch", EFFECT);
+pub(crate) const NO_REFUND: Reason = reason("refund-not-requested", EFFECT);
+pub(crate) const REFUND_ISSUED: Reason = reason("refund-issued", EFFECT);

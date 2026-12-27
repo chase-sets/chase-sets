@@ -484,16 +484,17 @@ impl Item<'_, '_> {
             intent: &submission.intent,
             payment_id: self.id,
             refund_id: id,
+            order_ids: "",
             amount: submission.cents,
             reason: "Wallet Funding Refund",
-            purpose: "wallet-funding",
+            purpose: Some("wallet-funding"),
             idempotency_key: &submission.key,
         };
         let answer = self.stripe.refund(&refund).await;
         let at = now()?;
         let rejected = self.record(false, |funding| match &answer {
-            Ok((reference, status)) => {
-                funding.answered(id, reference, *status, &at)?;
+            Ok(made) => {
+                funding.answered(id, &made.reference, made.status, &at)?;
                 Ok(false)
             }
             Err(NotMade::Rejected(rejection)) if definite(rejection) => {
