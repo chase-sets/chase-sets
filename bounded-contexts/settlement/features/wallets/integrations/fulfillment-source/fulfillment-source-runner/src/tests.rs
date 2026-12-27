@@ -300,7 +300,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "export const evolveWallet",
             "",
-            0x7af2_3196_a033_9f82,
+            0x12c7_eef4_0cc4_dca7,
         ),
         (
             PREPAID_TS,

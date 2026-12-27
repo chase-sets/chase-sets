@@ -45,6 +45,7 @@ const eventTypes = [
   "payments.wallet-funding-fraud-warning-recorded",
   "payments.wallet-funding-quoted",
   "payments.wallet-funding-refund-attention-recorded",
+  "payments.wallet-funding-refund-failed",
   "payments.wallet-funding-refund-operation-recorded",
   "payments.wallet-funding-refunded",
   "payments.wallet-funding-submission-claimed",
@@ -529,6 +530,27 @@ it.skipIf(!config)(
           await fund("created", id, { processorPaymentReference: "pi_" + id, disputes });
           await fund("captured", id, fact(id));
         }
+        // A paid refund that then fails, and an operator's acknowledgement of
+        // one matter: told twice, and the matter again.
+        await fund("quoted", "wfp_i", quote("wfp_i"));
+        await fund("captured", "wfp_i", fact("wfp_i"));
+        await fund("refunded", "wfp_i", { ...fact("wfp_i"), refundAmount: "20.00" });
+        await fund("refund-failed", "wfp_i", { ...fact("wfp_i"), refundAmount: " 5.5 ", failureReason: null });
+        await fund("refund-attention-recorded", "wfp_i", observation("ev_1"));
+        for (const by of ["usr_1", "usr_2"])
+          await fund("refund-attention-recorded", "wfp_i", {
+            ...observation("ev_1"),
+            acknowledgement: { by, reason: "checked", at },
+          });
+        await fund("refund-attention-recorded", "wfp_i", observation("ev_2"));
+        // The same on a disputed funding, and a failure nothing was paid for.
+        await fund("quoted", "wfp_j", quote("wfp_j"));
+        await fund("captured", "wfp_j", fact("wfp_j"));
+        await fund("refunded", "wfp_j", { ...fact("wfp_j"), refundAmount: "1.00" });
+        await fund("dispute-recorded", "wfp_j", { ...fact("wfp_j"), disputeId: "dp_j", lifecycle: "lost" });
+        await fund("refund-failed", "wfp_j", { ...fact("wfp_j"), refundAmount: "1.00" });
+        await fund("quoted", "wfp_k", quote("wfp_k"));
+        await fund("refund-failed", "wfp_k", { ...fact("wfp_k"), refundAmount: "1.00" });
         // The funding id is the stream sliced after the prefix, in UTF-16
         // units: empty for a short stream, a card for an astral one.
         await fund("quoted", "wfp_x", quote("wfp_x"), "payments.payment-x");
@@ -563,6 +585,15 @@ it.skipIf(!config)(
         expect(await page("wfp_e")).toMatchObject({ status: "disputed" });
         expect(Object.keys((await page("wfp_f"))!.state.refunds).sort()).toEqual(["null", "true", "undefined"]);
         expect((await page("wfp_g"))!.state.fraudWarningIds).toEqual(["a", "\u{1F0CF}", 1]);
+        expect(await page("wfp_i")).toMatchObject({
+          status: "partially-refunded",
+          state: {
+            refundedAmount: "14.50",
+            refundAttention: [{ ...observation("ev_1"), acknowledgement: { by: "usr_1", reason: "checked", at } }],
+          },
+        });
+        expect(await page("wfp_j")).toMatchObject({ status: "disputed", state: { refundedAmount: "0.00" } });
+        expect(await page("wfp_k")).toMatchObject({ state: { refundedAmount: "-1.00" } });
         expect(await page("")).toMatchObject({ account_id: "acc_1" });
         expect(await page("\u{1F0CF}")).toMatchObject({ status: "quoted" });
         expect(await page("wfp_z")).toBeUndefined();
@@ -758,37 +789,37 @@ it.skipIf(!config)(
 
 const RECEIPTS = [
   "empty=applied 0 0",
-  // 61 handled facts under the prefix; one outside it and another type
+  // 76 handled facts under the prefix; one outside it and another type
   // are passed over.
-  "a=applied 63 61",
+  "a=applied 78 76",
   "b-incumbent=1",
-  "b-native=applied 65 1",
+  "b-native=applied 80 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
   'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
-  "f-after=applied 65 0",
+  "f-after=applied 80 0",
   "g-steps=reset,completed",
-  "g-after=applied 65 0",
+  "g-after=applied 80 0",
   "h-rebuild=recovery stalled",
   // Throws, a PostgreSQL rejection and a moving stream; wfp_q1's quote is
   // deferred behind its refusal.
-  "d=applied 91 26",
+  "d=applied 106 26",
   'd-blocked=[["payments.wallet-funding-wfp_q1",1],["payments.wallet-funding-wfp_q10",0],["payments.wallet-funding-wfp_q2",0],["payments.wallet-funding-wfp_q3",0],["payments.wallet-funding-wfp_q4",0],["payments.wallet-funding-wfp_q5",0],["payments.wallet-funding-wfp_q6",0],["payments.wallet-funding-wfp_q7",0],["payments.wallet-funding-wfp_q8",0],["payments.wallet-funding-wfp_q9",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
-  "s-setup=applied 95 4",
+  "s-setup=applied 110 4",
   // Each stall is a refused page on the native side.
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 96 0",
+  "c-resume=applied 111 0",
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 97 0",
+  "o-resume=applied 112 0",
   "r-native=page refused",
   "r-incumbent=1",
-  "r-resume=applied 98 0",
+  "r-resume=applied 113 0",
   "e-steps=reset,recovery database error",
   // The native replay stops at wfp_s1's unported fact, one past its checkpoint.
   "e-native-c=transient",
