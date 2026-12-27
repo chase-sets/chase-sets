@@ -82,6 +82,14 @@ describe("the variants of a TCGdex card", () => {
     expect(read(machamp).slice(0, 2)).toEqual([["Standard Set Foil*", "tcgplayer product:42425"], ["Shadowless"]]);
   });
 
+  it("links neither card when one product is named for two that TCGplayer does not tell apart", () => {
+    const card = {
+      variants: { normal: true },
+      variants_detailed: [version("normal", 7), version("normal", 7, { subtype: "shadowless" })],
+    };
+    expect(read(card)).toEqual([["Standard Set*"], ["Shadowless"]]);
+  });
+
   it("gives both editions of a card sold as one product a key", () => {
     // TCGdex base2-1. The print without an expansion symbol and the prerelease one are other cards.
     const clefable = {

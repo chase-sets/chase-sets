@@ -191,7 +191,7 @@ export function tcgdexCardReferencesByVariant(input: {
         }
         const printing = sharedPrintings[variant.key];
         const productId = reference.externalKey.slice("product:".length);
-        return printing ? [{ ...reference, externalKey: tcgplayerSharedProductKey(productId, printing) }] : [];
+        return [printing ? { ...reference, externalKey: tcgplayerSharedProductKey(productId, printing) } : reference];
       }),
     );
   }
