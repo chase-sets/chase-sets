@@ -194,6 +194,8 @@ export async function acceptCanonicalScopeRecordProposal(
     context: EventStoreContext;
     /** Facts of created Scope Records already read; a caller accepting several proposals keeps one map. */
     knownScopes?: Map<string, UnprojectedScope | null>;
+    /** Throws when the caller no longer holds the lease under which the key and name were checked. */
+    confirmCreationLease?: () => Promise<void>;
   }>,
 ): Promise<CanonicalScopeRecordProposalAcceptResult> {
   for (let attempt = 1; ; attempt += 1) {
@@ -300,6 +302,7 @@ async function acceptOnce(
     if (!available.ok) {
       return available;
     }
+    await input.confirmCreationLease?.();
     const result = await dispatchAcceptanceReferenceRecord(deps, ports, plan, {
       streamId: referenceRecordStreamId(plan.referenceRecordId),
       command: {

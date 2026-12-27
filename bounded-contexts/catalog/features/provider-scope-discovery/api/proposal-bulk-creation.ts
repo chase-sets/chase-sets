@@ -22,7 +22,7 @@ import {
   type UnprojectedScope,
 } from "./proposal-acceptance";
 
-export const SCOPE_CREATION_BATCH_LIMIT = 50;
+export const MAX_SCOPES_PER_CREATION = 50;
 /** No further set starts after this, so the answer arrives before a proxy gives up on the request. */
 const SCOPE_CREATION_DEADLINE_MS = 25_000;
 
@@ -114,15 +114,22 @@ export async function createScopesFromProposals(
         continue;
       }
       try {
-        outcomes.push({ ...identity, ...(await createOneAgainOnConflict(deps, ports, input, item, knownScopes)) });
+        outcomes.push({
+          ...identity,
+          ...(await createOneAgainOnConflict(deps, ports, input, item, { knownScopes, lease })),
+        });
       } catch (error) {
+        stopped = true;
+        if (error instanceof RowLeaseLostError) {
+          outcomes.push({ ...identity, outcome: "not-started" });
+          continue;
+        }
         console.warn("[catalog] A Scope Record could not be created from its proposal", {
           proposalId: item.proposalId,
           error,
         });
-        outcomes.push({ ...identity, outcome: "failed" });
         // Its Reference Record may exist without the proposal saying so, and the next check would miss its key.
-        stopped = true;
+        outcomes.push({ ...identity, outcome: "failed" });
       }
     }
     return outcomes;
@@ -158,7 +165,7 @@ async function createOne(
   ports: CanonicalScopeRecordProposalAcceptancePorts,
   input: CreationInput,
   item: ScopeCreationItem,
-  knownScopes: Map<string, UnprojectedScope | null>,
+  batch: Readonly<{ knownScopes: Map<string, UnprojectedScope | null>; lease: RowLease }>,
 ): Promise<OutcomeOf<ScopeCreationOutcome>> {
   const result = await acceptCanonicalScopeRecordProposal(deps, ports, {
     proposalId: item.proposalId,
@@ -170,7 +177,8 @@ async function createOne(
     },
     actor: input.actor,
     context: input.context,
-    knownScopes,
+    knownScopes: batch.knownScopes,
+    confirmCreationLease: batch.lease.confirm,
   });
   if (!result.ok) {
     return { outcome: "refused", refusal: { code: result.refusal.code, details: result.refusal.details } };

@@ -7,7 +7,7 @@ import type {
   CanonicalScopeRecordProposalAcceptRefusal,
   CanonicalScopeRecordProposalAcceptRequest,
 } from "./proposal-acceptance";
-import { SCOPE_CREATION_BATCH_LIMIT, type ScopeCreationItem } from "./proposal-bulk-creation";
+import { MAX_SCOPES_PER_CREATION, type ScopeCreationItem } from "./proposal-bulk-creation";
 import type { ProviderScopeDiscoveryServices } from "./runtime";
 import type { ProviderScopeObservationRecord } from "./refresh-schedule-store";
 import type {
@@ -224,7 +224,7 @@ export function scopeCreationResponse(outcomes: ScopeCreationOutcomes) {
  * `{ "proposalId", "officialSetCode"?, "releaseDate"? }`; anything else is null.
  */
 export function parseScopeCreationItems(value: unknown): readonly ScopeCreationItem[] | null {
-  if (!Array.isArray(value) || value.length === 0 || value.length > SCOPE_CREATION_BATCH_LIMIT) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_SCOPES_PER_CREATION) {
     return null;
   }
   const items: ScopeCreationItem[] = [];
