@@ -225,6 +225,7 @@ export function summarizePlaywrightReports(reports) {
     for (const test of report?.tests ?? []) {
       if (!test || typeof test.file !== "string" || !Array.isArray(test.titlePath) || !Array.isArray(test.results))
         continue;
+      if (test.titlePath.some((part) => typeof part !== "string")) continue;
       const name = playwrightSpecName(test);
       const entry = specs.get(name) ?? { name, passedOnRetryCount: 0, failedJobCount: 0, runIds: [] };
       const { passedOnRetry, failed } = playwrightFlakeTestFinding(test);
@@ -244,8 +245,8 @@ function playwrightSpecName({ file, titlePath }) {
 }
 
 // Run ids grow over time, so the highest are the newest.
-function newestRunIds(...runIds) {
-  return [...new Set(runIds.flat())].sort((left, right) => right - left).slice(0, MAX_PLAYWRIGHT_EXAMPLE_RUNS);
+function newestRunIds(runIds) {
+  return [...new Set(runIds)].sort((left, right) => right - left).slice(0, MAX_PLAYWRIGHT_EXAMPLE_RUNS);
 }
 
 function mergePlaywrightSpecWindows(current, previous) {
@@ -263,7 +264,8 @@ function mergePlaywrightSpecWindows(current, previous) {
         previousFailedJobCount: 0,
         exampleRunIds: [],
       };
-      entry.exampleRunIds = newestRunIds(entry.exampleRunIds, spec.runIds);
+      // The current window comes first, so the links match the counts beside them whenever it has a run.
+      if (entry.exampleRunIds.length === 0) entry.exampleRunIds = newestRunIds(spec.runIds);
       if (windowName === "current") {
         entry.passedOnRetryCount += spec.passedOnRetryCount;
         entry.failedJobCount += spec.failedJobCount;

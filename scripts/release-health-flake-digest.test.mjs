@@ -73,7 +73,7 @@ describe("release health flake digest", () => {
         failedJobCount: 0,
         previousPassedOnRetryCount: 1,
         previousFailedJobCount: 0,
-        exampleRunIds: [1002, 1001],
+        exampleRunIds: [1001],
       },
     ]);
     expect(digest.playwrightSpecTelemetry).toMatchObject({
@@ -85,7 +85,7 @@ describe("release health flake digest", () => {
     expect(digest.playwrightSpecTelemetry.silentLanes).toContain("corten-public");
     expect(digest.playwrightSpecTelemetry.silentLanes).not.toContain("corten-admin");
     expect(digest.markdown).toContain(
-      "| `admin.spec.ts saves settings` | 1 | 0 | [1002](https://github.com/chase-sets/chase-sets/actions/runs/1002), [1001](https://github.com/chase-sets/chase-sets/actions/runs/1001) |",
+      "| `admin.spec.ts saves settings` | 1 | 0 | [1001](https://github.com/chase-sets/chase-sets/actions/runs/1001) |",
     );
     expect(requests.filter((path) => path.endsWith("/zip"))).toHaveLength(2);
     // One listing per lane and outcome, and no request that grows with the number of workflow runs.
@@ -119,8 +119,29 @@ describe("release health flake digest", () => {
     ]);
   });
 
-  it("says so when GitHub does not name the run of a report", async () => {
-    const flaky = flakeReport("a.spec.ts", "a", [{ status: "failed", retry: 0 }]);
+  it("links the previous window's run when a test did not flake in this one", async () => {
+    const flaky = flakeReport("a.spec.ts", "a", [{ status: "passed", retry: 1 }]);
+    const artifact = flakeArtifact(1, "2026-06-28T00:00:00.000Z", flaky);
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(playwrightFetch([], { "playwright-flake-e2e-0-findings": [artifact] })),
+    );
+    expect(digest.topFlakySpecs).toMatchObject([
+      { passedOnRetryCount: 0, previousPassedOnRetryCount: 1, exampleRunIds: [1001] },
+    ]);
+  });
+
+  it("skips a test with a malformed title and keeps the rest of the report", async () => {
+    const report = flakeReport("a.spec.ts", "a", [{ status: "failed", retry: 0 }]);
+    report.tests.unshift({ ...report.tests[0], titlePath: [{ toString: 1 }] });
+    const artifact = flakeArtifact(1, "2026-07-07T00:00:00.000Z", report);
+    const digest = await collectReleaseHealthFlakeDigest(
+      collectorOptions(playwrightFetch([], { "playwright-flake-e2e-0-findings": [artifact] })),
+    );
+    expect(digest.topFlakySpecs.map(({ name }) => name)).toEqual(["a.spec.ts a"]);
+  });
+
+  it("takes the run from GitHub's artifact record, never from the report", async () => {
+    const flaky = { ...flakeReport("a.spec.ts", "a", [{ status: "failed", retry: 0 }]), runId: 7 };
     const artifact = { ...flakeArtifact(1, "2026-07-07T00:00:00.000Z", flaky), workflow_run: null };
     const digest = await collectReleaseHealthFlakeDigest(
       collectorOptions(playwrightFetch([], { "playwright-flake-e2e-0-findings": [artifact] })),
