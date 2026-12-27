@@ -91,7 +91,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "async function processNextCreateBatchWorkUnit",
             "class InventoryImportBatchClaimLostError",
-            0x7269_3ecc_8931_f7d3,
+            0xc5ac_ddf4_385a_8159,
         ),
         (
             RUNTIME,
