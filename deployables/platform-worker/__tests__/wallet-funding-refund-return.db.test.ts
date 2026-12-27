@@ -289,7 +289,7 @@ describe("wallet-funding-refund-return", () => {
     // The money stays reserved in Settlement and the matter waits for an operator.
     const elsewhere = {
       processorRefundReference: "re_synthetic_elsewhere",
-      amount: quote.processor_amount,
+      amount: quoted.quote.processor_amount,
       currencyCode: "usd",
       status: "succeeded",
     };
@@ -298,7 +298,7 @@ describe("wallet-funding-refund-return", () => {
     expect(await h.refund("wfr_synthetic_refused", "4.00")).toMatchObject({
       status: "unknown",
       exception: "create-rejected-unknown-live-refund",
-      otherRefunds: { foreignRefunds: [elsewhere], liveRefundTotal: quote.processor_amount },
+      otherRefunds: { foreignRefunds: [elsewhere], liveRefundTotal: quoted.quote.processor_amount },
     });
     await h.deliver();
     const held = { ...untouched, balance: "10.00", reservedForRefund: "4.00" };
@@ -311,7 +311,7 @@ describe("wallet-funding-refund-return", () => {
       refundId: "wfr_synthetic_refused",
       reason: "create-rejected-unknown-live-refund",
       foreignRefunds: [elsewhere],
-      liveRefundTotal: quote.processor_amount,
+      liveRefundTotal: quoted.quote.processor_amount,
     };
     expect(await h.fundingRefunds.listAttention({})).toMatchObject({
       total: 1,

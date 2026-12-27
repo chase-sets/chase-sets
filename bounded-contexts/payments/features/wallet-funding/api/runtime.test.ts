@@ -78,9 +78,11 @@ const confirmation = {
   processorRedirectUrl: null,
   processorStatus: "requires_payment_method",
 };
+/** What the processor says of the 10.00 funding every test here pays for: 10.61 with its fee. */
 function providerResult(
   outcome: ProcessorPaymentReconciliationResult["outcome"],
   processorStatus: string,
+  patch: Partial<ProcessorPaymentReconciliationResult> = {},
 ): ProcessorPaymentReconciliationResult {
   return {
     processorName: "stripe",
@@ -88,7 +90,10 @@ function providerResult(
     processorPaymentReference: "pi_synthetic",
     processorStatus,
     outcome,
+    amount: "10.61",
+    currencyCode: "usd",
     occurredAt: at,
+    ...patch,
   };
 }
 
@@ -605,6 +610,18 @@ describe("wallet-funding-check", () => {
     await h.runtime.check(identity.accountId, fundingId, context);
     const events = await h.store.readStream({ streamId: `payments.wallet-funding-${fundingId}` });
     expect(events.filter((event) => event.eventType === "payments.wallet-funding-captured")).toHaveLength(1);
+  });
+  it.each([
+    ["another amount", { amount: "0.01" }],
+    ["money that already went back", { returnedMoney: "all" }],
+  ] as const)("answers unknown for a capture of %s, and records none", async (_case, patch) => {
+    const h = await created();
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("captured", "succeeded", patch));
+    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+      paymentState: "unknown",
+      confirmation: null,
+    });
+    expect((await h.runtime.stateFor(fundingId)).capturedAt).toBeNull();
   });
   it("answers unknown when the provider cannot be reached, keeps the recorded state and logs why without secrets", async () => {
     const logged = vi.spyOn(console, "warn").mockImplementation(() => {});

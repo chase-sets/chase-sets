@@ -1541,6 +1541,28 @@ describe("seller batch postage", () => {
     expect(await postage.resume(actor, context, covered.attempt)).toBeNull();
   });
 
+  it("keeps the services chosen in a review the wallet cannot cover, each for its own order", async () => {
+    const money = wallet(73);
+    const { accept, postage, provider } = setup({ funding: money.funding, combine: true });
+    const [a, b] = [await accept(), await accept("letter", { shipTo: { ...fixture.shipTo, line1: "9 Main St" } })];
+    const services = { [b]: "Priority" as const };
+    const short = (await postage.preview(actor, context, [a, b], [], {}, undefined, services)) as PostagePreview;
+    expect(short.funding).toHaveProperty("shortfallCents");
+    money.add(5000);
+    const again = (await postage.resume(actor, context, short.attempt)) as PostagePreview;
+    expect(again.packages).toMatchObject([
+      { recordId: a, service: "First" },
+      { recordId: b, service: "Priority", chosen: true },
+    ]);
+    expect(again.packages[0]).not.toHaveProperty("chosen");
+    const input = { recordIds: again.recordIds, attempt: again.attempt, digest: again.digest };
+    expect(await postage.buy(actor, context, { ...input, services })).toMatchObject({ boughtCount: 2, done: true });
+    expect([...provider.shipments.values()].map(({ serviceLevel }) => serviceLevel).sort()).toEqual([
+      "First",
+      "Priority",
+    ]);
+  });
+
   it("keeps the most orders a review takes in one event", () => {
     const recordIds = Array.from({ length: 500 }, (_, index) => `cfr_${index.toString(16).padStart(64, "0")}`);
     const largest = {
