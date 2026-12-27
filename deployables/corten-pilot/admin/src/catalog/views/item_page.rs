@@ -1,9 +1,8 @@
 //! A catalog item's page (admin-web's \`CatalogItemDetailPage\`): its values, where it came from,
 //! its field values and the reference records they name, its categories, its product contents,
 //! tags, images and external references, and a dialog for each change. Every dialog is a form
-//! that works without JavaScript. The two whose lists are long (Set Field Value: the fields and
-//! reference records; Add content line: the content types, policies and catalog items) are drawn
-//! by the server when opened, so the page does not carry a thousand options it rarely uses.
+//! that works without JavaScript. Those that pick from lists (Assign Blueprint, Assign Category, Set
+//! Field Value and Add content line) are drawn by the server when opened, so the page does not carry a thousand options it rarely uses.
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use corten::{
@@ -23,7 +22,7 @@ use serde_json::Value;
 use super::{
     Draft,
     detail_page::{ActionBar, DetailPage, KeyValues, LifecycleForm, Transition},
-    dialog::{CatalogDialog, Input, Toasts, Trigger},
+    dialog::{CatalogDialog, Input, Opens, RecordPick, Records, Toasts, Trigger},
     ids::item as ids,
     item_list::language,
     list_page::{Empty, Table},
@@ -103,6 +102,30 @@ pub fn choice_label(choice: &ContentChoice) -> String {
     if text.is_empty() { choice.key.clone() } else { text }
 }
 
+/// Which record a form of one record assigns the item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Assign {
+    Blueprint,
+    Category,
+}
+
+impl Assign {
+    /// The form's address, which its opener asks for the dialog.
+    pub fn action(self, id: &str) -> String {
+        match self {
+            Assign::Blueprint => at::Blueprint { id }.href(),
+            Assign::Category => at::Categories { id }.href(),
+        }
+    }
+
+    fn dialog(self) -> ids::ItemId<'static> {
+        match self {
+            Assign::Blueprint => ids::BLUEPRINT_DIALOG,
+            Assign::Category => ids::CATEGORY_DIALOG,
+        }
+    }
+}
+
 /// A form the server drew again (refused, or a dialog it was asked to open), in place of its
 /// default, drawn in its open dialog.
 #[derive(Default)]
@@ -111,9 +134,8 @@ pub enum ItemBack {
     Nothing,
     Lifecycle(Errors),
     Publish(Draft<PublishInput>),
-    Blueprint(Draft<IdInput>),
+    Assign(Assign, Draft<IdInput>, Records),
     Field(Draft<FieldValueInput>, FieldChoices),
-    Category(Draft<IdInput>),
     Metadata(Draft<MetadataInput>),
     Tags(Draft<ListInput>),
     Urls(Draft<ListInput>),
@@ -354,7 +376,7 @@ pub fn item_page<'a>(
                 }
                 if item.status == "draft" && item.blueprint.is_none() {
                     <ItemPage title={t.item_blueprint()}>
-                        <div><Trigger dialog={ids::BLUEPRINT_DIALOG} label={t.item_assign_blueprint()} secondary /></div>
+                        <div><Opens action={&Assign::Blueprint.action(id)} fields={&[]} label={t.item_assign_blueprint()} secondary /></div>
                     </ItemPage>
                 }
                 <FieldValues t={t} id={id} rows={&rows} editable={editable} refused={row_errors.as_ref()} />
@@ -409,8 +431,7 @@ fn dialogs<'a>(t: Cat, p: Pilot, item: &'a ItemDetail, version: Option<u64>, bac
     let id = item.catalog_item_id.as_str();
     let close = p.catalog_close();
     let mut publish = (Draft::new(PublishInput::default()), false);
-    let mut blueprint = (Draft::new(IdInput::default()), false);
-    let mut category = (Draft::new(IdInput::default()), false);
+    let (mut blueprint, mut category) = (None, None);
     let mut metadata = (Draft::new(MetadataInput::of(item)), false);
     let mut tags = (Draft::new(ListInput { text: item.tags.join(", ") }), false);
     let mut urls = (Draft::new(ListInput { text: item.image_urls.join("\n") }), false);
@@ -421,8 +442,8 @@ fn dialogs<'a>(t: Cat, p: Pilot, item: &'a ItemDetail, version: Option<u64>, bac
     let mut content = None;
     match back {
         ItemBack::Publish(d) => publish = (d, true),
-        ItemBack::Blueprint(d) => blueprint = (d, true),
-        ItemBack::Category(d) => category = (d, true),
+        ItemBack::Assign(Assign::Blueprint, d, records) => blueprint = Some((d, records)),
+        ItemBack::Assign(Assign::Category, d, records) => category = Some((d, records)),
         ItemBack::Metadata(d) => metadata = (d, true),
         ItemBack::Tags(d) => tags = (d, true),
         ItemBack::Urls(d) => urls = (d, true),
@@ -452,44 +473,22 @@ fn dialogs<'a>(t: Cat, p: Pilot, item: &'a ItemDetail, version: Option<u64>, bac
             </CatalogDialog>
         }
         if item.status == "draft" && item.blueprint.is_none() {
-            <CatalogDialog
-                p={p}
-                id={ids::BLUEPRINT_DIALOG}
-                title={t.item_assign_blueprint_2()}
-                description={None}
-                open={blueprint.1}
-                close={close}
-            >
-                <IdForm
-                    id={ids::BLUEPRINT}
-                    action={&at::Blueprint { id }.href()}
-                    label={t.item_blueprint_id()}
-                    submit={t.item_assign()}
-                    form={&blueprint.0}
-                />
-            </CatalogDialog>
+            if let Some((draft, records)) = &blueprint {
+                <AssignDialog t={t} p={p} id={id} which={Assign::Blueprint} form={draft} records={records} />
+            } else {
+                <dialog id={ids::BLUEPRINT_DIALOG}></dialog>
+            }
         }
         if let Some((draft, choices)) = &field {
             <FieldDialog t={t} p={p} id={id} form={draft} choices={choices} />
         } else {
             <dialog id={ids::FIELD_DIALOG}></dialog>
         }
-        <CatalogDialog
-            p={p}
-            id={ids::CATEGORY_DIALOG}
-            title={t.item_assign_category_2()}
-            description={None}
-            open={category.1}
-            close={close}
-        >
-            <IdForm
-                id={ids::CATEGORY}
-                action={&at::Categories { id }.href()}
-                label={t.item_category_id()}
-                submit={t.item_assign_2()}
-                form={&category.0}
-            />
-        </CatalogDialog>
+        if let Some((draft, records)) = &category {
+            <AssignDialog t={t} p={p} id={id} which={Assign::Category} form={draft} records={records} />
+        } else {
+            <dialog id={ids::CATEGORY_DIALOG}></dialog>
+        }
         <CatalogDialog
             p={p}
             id={ids::METADATA_DIALOG}
@@ -763,7 +762,7 @@ fn Categories<'a>(
     html! {
         <ItemPage title={t.item_categories()}>
             if editable {
-                <div><Trigger dialog={ids::CATEGORY_DIALOG} label={t.item_assign_category()} secondary /></div>
+                <div><Opens action={&Assign::Category.action(id)} fields={&[]} label={t.item_assign_category()} secondary /></div>
             }
             if item.categories.is_empty() {
                 <p class={Muted}>{t.item_no_categories_assigned()}</p>
@@ -1169,21 +1168,60 @@ pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readi
     }
 }
 
-/// A form of one id (a blueprint's, a category's).
+/// Assign Blueprint's or Assign Category's dialog, drawn open: the server draws it when it is opened.
 #[component(css = ItemPage)]
-pub fn IdForm<'a, I: Id + AttrValue + Copy>(
-    id: I,
-    action: &'a str,
-    label: &'a str,
-    submit: &'a str,
+pub fn AssignDialog<'a>(
+    t: Cat,
+    p: Pilot,
+    id: &'a str,
+    which: Assign,
     form: &'a Draft<IdInput>,
+    records: &'a [(String, String)],
+) -> impl Patch {
+    let title = match which {
+        Assign::Blueprint => t.item_assign_blueprint_2(),
+        Assign::Category => t.item_assign_category_2(),
+    };
+    html! {
+        <CatalogDialog p={p} id={which.dialog()} title={title} description={None} open close={p.catalog_close()}>
+            <AssignForm t={t} p={p} id={id} which={which} form={form} records={records} />
+        </CatalogDialog>
+    }
+}
+
+/// The form of one record, picked by name.
+#[component(css = ItemPage)]
+pub fn AssignForm<'a>(
+    t: Cat,
+    p: Pilot,
+    id: &'a str,
+    which: Assign,
+    form: &'a Draft<IdInput>,
+    records: &'a [(String, String)],
 ) -> impl Patch {
     let f = IdInput::FIELDS;
-    let e = form.errors.within(id);
+    let action = which.action(id);
+    let (form_id, label, typed, choose, submit) = match which {
+        Assign::Blueprint => {
+            (ids::BLUEPRINT, t.item_blueprint(), t.item_blueprint_id(), p.catalog_choose_blueprint(), t.item_assign())
+        }
+        Assign::Category => {
+            (ids::CATEGORY, t.item_category(), t.item_category_id(), p.catalog_choose_category(), t.item_assign_2())
+        }
+    };
+    let e = form.errors.within(form_id);
     html! {
-        <form class={Form} id={id} method="post" action={action} data-patch>
+        <form class={Form} id={form_id} method="post" action={&action} data-patch>
             {form.errors.form_message()}
-            <Input label={label} name={f.id} value={&form.input.id} errors={&e} />
+            <RecordPick
+                label={label}
+                typed={typed}
+                choose={choose}
+                name={f.id}
+                records={records}
+                value={&form.input.id}
+                errors={&e}
+            />
             <div class={Footer}><button type="submit" class={primary()}>{submit}</button></div>
         </form>
     }
