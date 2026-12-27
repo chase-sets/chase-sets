@@ -201,8 +201,10 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.open.templates": "Open display templates",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.outdated.about":
     "This item changed, and the name buyers see is being rebuilt. Check again in a minute.",
-  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.unknown.about": "We couldn't check the name buyers see. Check again in a minute.",
-  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.refused": "This item wasn't published, because the name buyers see isn't ready.",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.unknown.about":
+    "We couldn't check the name buyers see. Check again in a minute.",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.display.identity.refused":
+    "This item wasn't published, because the name buyers see isn't ready.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.reference.attributes": "Attributes",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.reference.key": "Reference key",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.reference.no.attributes": "No attributes",
